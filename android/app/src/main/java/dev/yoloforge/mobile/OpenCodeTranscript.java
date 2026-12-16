@@ -82,6 +82,9 @@ final class OpenCodeTranscript {
         }
     }
     private final List<Activity> activities=new ArrayList<>();
+    private Runnable bluePromptRendered;
+
+    void onBluePromptRendered(Runnable callback){bluePromptRendered=callback;}
     private static final Pattern SHELL_RESULT=Pattern.compile("(?s)^<background-result\\s+([^>]*?\\bkind=(?:\"shell\"|'shell'))\\s+[^>]*?\\bcommand=([\"'])(.*?)\\2>\\s*(.*?)\\s*</background-result>$");
 
     OpenCodeTranscript(LinearLayout rows){this(rows,null);}
@@ -135,8 +138,7 @@ final class OpenCodeTranscript {
     }
 
     private static Activity toolActivity(JSONObject part,String key,int index){
-        String name=part.optString("name",part.optString("tool"));
-        return new Activity("bash".equals(name)||"shell".equals(name)?"command":"tool",part,"",null,key+"/"+index,new ToolKey(key,index,callId(part)));
+        return new Activity(shellTool(toolName(part))?"command":"tool",part,"",null,key+"/"+index,new ToolKey(key,index,callId(part)));
     }
     static JSONArray nativeParts(JSONObject message){
         JSONArray content=message.optJSONArray("content");
@@ -162,6 +164,7 @@ final class OpenCodeTranscript {
     void append(JSONObject message,String key,List<OpenCodeQuestion> forms,TranscriptPrompt.Metadata prompt,
                 DirectAction action,Runnable openAction){
         appendMessage(message,key,forms,prompt,action);
+        bluePromptRendered=null;
         if(action!=null){
             flushTools();
             String title=action.kind()==DirectAction.Kind.FOLLOW_UP?"Folge-Intent erstellen …":"Release anlegen";
@@ -547,6 +550,8 @@ final class OpenCodeTranscript {
         user(text,instructions,factoryOrder,color,null);
     }
     private void user(String text,String instructions,boolean factoryOrder,int color,java.util.function.Consumer<LinearLayout> attachments){
+        Runnable rendered=bluePromptRendered;
+        bluePromptRendered=null;
         if(text.isEmpty()&&instructions.isEmpty()&&attachments==null)return;
         LinearLayout block=new LinearLayout(context);block.setBackgroundColor(factoryOrder?FACTORY_BACKGROUND:CELL);
         block.setBaselineAligned(false);
@@ -568,6 +573,7 @@ final class OpenCodeTranscript {
         }else if(attachments!=null)line(content," ",TEXT);
         if(attachments!=null){attachments.accept(content);line(content," ",TEXT);}
         addBlock(block);
+        if(color==BLUE&&rendered!=null)rendered.run();
     }
 
     static boolean isPromptMarkdown(String text){
@@ -975,35 +981,66 @@ final class OpenCodeTranscript {
         return toolValue(value);
     }
 
+    record ToolHeading(String name,String text,String argumentKey,boolean showRawInput){}
+
+    private static String toolName(JSONObject part){
+        String name=string(part,"name");
+        if(name.trim().isEmpty())name=string(part,"tool");
+        return name.trim().isEmpty()?"":name;
+    }
+
+    private static boolean shellTool(String name){return name.equals("shell")||name.equals("bash");}
+
+    static ToolHeading toolHeading(JSONObject part,Object rawInput,java.util.function.IntFunction<String> label){
+        String name=toolName(part);
+        boolean shell=shellTool(name);
+        JSONObject input=rawInput instanceof JSONObject object?object:null;
+        String argument="", argumentKey="";
+        if(input!=null&&!name.isEmpty())for(String key:shell?new String[]{"command"}:
+                new String[]{"command","filePath","path","pattern","description","query"}){
+            String value=string(input,key);
+            if(!value.trim().isEmpty()){argument=value;argumentKey=key;break;}
+        }
+        // A raw streaming fragment is not a shell command; keep it in the body.
+        boolean showRawInput=shell||name.isEmpty();
+        if(!showRawInput&&rawInput instanceof String text&&!text.trim().isEmpty())argument=text;
+        String status=ProjectAutomation.toolStatus(part);
+        String state=switch(status){
+            case "pending" -> label.apply(R.string.open_code_tool_pending);
+            case "streaming" -> label.apply(shell?R.string.open_code_tool_writing_command:R.string.open_code_tool_writing_input);
+            case "running" -> label.apply(shell&&argument.isEmpty()?R.string.open_code_tool_missing_command:R.string.open_code_tool_running);
+            case "error","failed" -> label.apply(R.string.open_code_tool_error);
+            case "completed","success" -> name.isEmpty()||(shell&&argument.isEmpty())?label.apply(R.string.open_code_tool_completed):"";
+            case "" -> label.apply(R.string.open_code_tool_missing_status);
+            default -> status;
+        };
+        String title="$ "+(shell?"Shell":name.isEmpty()?label.apply(R.string.open_code_tool_unnamed):name);
+        if(!argument.isEmpty())title+=(shell?" · ":" ")+argument;
+        if(!state.isEmpty())title+=" · "+state;
+        return new ToolHeading(name,title,argumentKey,showRawInput);
+    }
+
     private void tool(LinearLayout target,Activity activity,int background){
         JSONObject part=activity.value();
         JSONObject state=part.optJSONObject("state");
         Object rawInput=field(state,part,"input");
         JSONObject input=rawInput instanceof JSONObject object?object:null;
-        String name=part.optString("name",part.optString("tool","Tool"));
-        String argument=rawInput instanceof String text?text:"", argumentKey="";
-        if(input!=null)for(String key:new String[]{"command","filePath","path","pattern","description","query"}){
-            argument=string(input,key);if(!argument.isEmpty()){argumentKey=key;break;}
-        }
-        String status=ProjectAutomation.nativeScriptStatus(part);
+        ToolHeading heading=toolHeading(part,rawInput,context::getString);
         ToolPreview budget=budget(activity);
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);block.setBackgroundColor(background);
         line(block," ",MUTED);
-        String title="$ "+name;
-        String shown=budget.take(title+(argument.isEmpty()?"":" "+argument));
-        OpenCodeRowActivity.set(line(block,shown,MUTED),activity.running());
-        if(toolDialog==null)line(block,status,MUTED);
+        OpenCodeRowActivity.set(line(block,budget.take(heading.text()),MUTED),activity.running());
         if(input!=null){
             var keys=input.keys();
             while(keys.hasNext()&&!budget.cut){
                 String key=keys.next();
-                if(key.equals(argumentKey))continue;
+                if(key.equals(heading.argumentKey()))continue;
                 if("patchText".equals(key)&&input.opt(key) instanceof String patch){
                     String visible=budget.take(patch);
                     if(!visible.isEmpty())code(block,visible,MUTED,true,"patch");
                 }else toolText(block,budget,key+": "+toolValue(input.opt(key)),MUTED);
             }
-        }else if(!(rawInput instanceof String))toolText(block,budget,toolValue(rawInput),MUTED);
+        }else if(heading.showRawInput()||!(rawInput instanceof String))toolText(block,budget,toolValue(rawInput),MUTED);
         JSONObject metadata=state==null?null:state.optJSONObject("metadata");
         if(metadata!=null){
             JSONArray files=metadata.optJSONArray("files");
@@ -1025,7 +1062,7 @@ final class OpenCodeTranscript {
         String error=toolValue(field(state,part,"error"));
         if(!budget.cut){
             String text=budget.take(toolOutput(output));
-            if(fileRead(name,text))fileReadBlock(block,text);
+            if(fileRead(heading.name(),text))fileReadBlock(block,text);
             else if(!text.isEmpty())code(block,text,MUTED,false);
             if(!error.isEmpty())toolText(block,budget,error,RED);
             if((rawInput==null||rawInput==JSONObject.NULL)&&(output==null||output==JSONObject.NULL)&&error.isEmpty())

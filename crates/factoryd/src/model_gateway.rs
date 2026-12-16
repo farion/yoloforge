@@ -11,7 +11,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use factory_protocol::models::{is_copilot_access, COPILOT_INTEGRATION, OPENCODE_FREE_ACCESS};
+use factory_protocol::models::{is_copilot_access, KeyModelProvider, COPILOT_INTEGRATION, OPENCODE_FREE_ACCESS};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use subtle::ConstantTimeEq;
@@ -19,7 +19,8 @@ use url::Url;
 
 pub(super) mod key_provider;
 mod copilot;
-mod oauth_refresh;
+mod native_tokens;
+mod usage;
 pub(super) mod opencode_free;
 pub(super) mod claude_agent;
 
@@ -38,11 +39,10 @@ struct Inner {
     keys: Vec<[u8; 32]>,
     client: reqwest::Client,
     upstream: String,
-    oauth_refresh_url: String,
-    oauth_refresh: tokio::sync::Mutex<()>,
     #[cfg(test)]
     copilot_test_upstream: Option<String>,
     pending: tokio::sync::Mutex<BTreeMap<String, PendingAuth>>,
+    usage_cache: tokio::sync::Mutex<BTreeMap<String, usage::Cached>>,
 }
 
 impl Gateway {
@@ -87,11 +87,10 @@ impl Gateway {
                 .read_timeout(Duration::from_secs(310))
                 .build()?,
             upstream: CODEX.into(),
-            oauth_refresh_url: "https://auth.openai.com/oauth/token".into(),
-            oauth_refresh: Default::default(),
             #[cfg(test)]
             copilot_test_upstream: None,
             pending: Default::default(),
+            usage_cache: Default::default(),
         })))
     }
 
@@ -138,28 +137,117 @@ impl Gateway {
         Some(payload.data)
     }
 
-    async fn credential(&self, id: &str) -> Option<OAuthAccess> {
-        let credential = self
-            .entries()
-            .await?
-            .into_iter()
-            .find(|entry| entry.id == id && entry.integration_id == "openai")?;
-        let access: OAuthAccess = serde_json::from_value(credential.value).ok()?;
-        if access.kind != "oauth"
-            || access.expires <= crate::unix_ms()
-            || access.access.is_empty()
-            || access.metadata.account_id.is_empty()
-        {
-            return None;
-        }
-        Some(access)
-    }
-
     async fn binding(&self, store: Store, alias: String) -> Option<String> {
         tokio::task::spawn_blocking(move || store.model_binding(&alias))
             .await
             .ok()?
             .ok()?
+    }
+
+    async fn native_snapshot(&self, credential_id: &str) -> Result<Value, factory_protocol::provider_usage::UsageIssue> {
+        use factory_protocol::provider_usage::UsageIssue;
+        let entry = self.entries().await.ok_or_else(|| {
+            eprintln!("OpenAI status: central OpenCode credential inventory request failed");
+            UsageIssue::RequestFailed
+        })?.into_iter().find(|entry|
+            entry.id == credential_id && entry.integration_id == "openai" && entry.value["type"] == "oauth")
+            .ok_or(UsageIssue::AuthenticationRequired)?;
+        let response = self.0.client.post(format!("{}/api/rpc/yoloforge.native-auth/resolve",
+            self.0.central.url.trim_end_matches('/')))
+            .basic_auth("opencode",Some(&self.0.central.password))
+            .timeout(Duration::from_secs(30))
+            .json(&json!({"input":{"connection":{"type":"credential","id":entry.id,"label":entry.label,"method":"oauth"},
+                "authorizationOnly":true}}))
+            .send().await.map_err(|error| {
+                eprintln!("OpenAI status: native authorization RPC transport failed (timeout={}, connect={})",
+                    error.is_timeout(), error.is_connect());
+                UsageIssue::RequestFailed
+            })?;
+        let status = response.status();
+        let body = key_provider::read_json(response).await.ok_or_else(|| {
+            eprintln!("OpenAI status: native authorization RPC returned invalid or oversized JSON");
+            UsageIssue::RequestFailed
+        })?;
+        if !status.is_success() {
+            let code = match body["type"].as_str() {
+                Some(code @ ("rpc.unavailable" | "rpc.invalid_input" | "rpc.method_not_found"
+                    | "rpc.invalid_output" | "rpc.internal")) => code,
+                _ => "other",
+            };
+            eprintln!("OpenAI status: native authorization RPC returned HTTP {status}, code={code}");
+            return Err(UsageIssue::RequestFailed);
+        }
+        let snapshot = body.get("output").ok_or_else(|| {
+            // Never log the body: a successful RPC contains bearer credentials.
+            eprintln!("OpenAI status: native authorization RPC returned no output");
+            UsageIssue::RequestFailed
+        })?;
+        if snapshot["credential"].get("refresh").is_some()
+            || snapshot["credential"]["access"].as_str().is_none_or(str::is_empty)
+            || snapshot["credential"]["expires"].as_u64().is_none_or(|expires|expires<=crate::unix_ms())
+            || snapshot["credential"]["accountID"].as_str().is_none_or(str::is_empty) {
+            eprintln!("OpenAI status: native authorization RPC returned an incomplete or expired credential");
+            return Err(UsageIssue::RequestFailed);
+        }
+        Ok(snapshot.clone())
+    }
+
+    async fn native_input(&self, alias: &str, credential_id: &str, models: &[String]) -> Option<Value> {
+        let provider = factory_opencode::native_access::integration(alias)?;
+        let entry = self.entries().await?.into_iter().find(|entry|
+            entry.id == credential_id && entry.integration_id == provider)?;
+        let method = if provider == "openai" || provider == "github-copilot" { "oauth" } else { "key" };
+        if entry.value["type"] != method { return None; }
+        let mut input = json!({"providerID":provider,"models":models,
+            "connection":{"type":"credential","id":entry.id,"label":entry.label,"method":method}});
+        if provider == "github-copilot" {
+            copilot::credential(self,credential_id).await?;
+        }
+        if let Some(provider) = KeyModelProvider::from_access_id(alias) {
+            let credential = key_provider::credential(self,provider,credential_id).await?;
+            if let Some(endpoint) = key_provider::native_endpoint(&credential) {
+                input["endpoint"] = json!(endpoint);
+            }
+        }
+        Some(input)
+    }
+
+    async fn native_access_snapshot(&self, alias: &str, credential_id: &str, models: &[String]) -> Option<Value> {
+        let input = self.native_input(alias,credential_id,models).await?;
+        let response = self.0.client.post(format!("{}/api/rpc/yoloforge.native-auth/resolve",
+            self.0.central.url.trim_end_matches('/')))
+            .basic_auth("opencode",Some(&self.0.central.password))
+            .timeout(Duration::from_secs(30)).json(&json!({"input":input}))
+            .send().await.ok()?.error_for_status().ok()?;
+        let body = key_provider::read_json(response).await?;
+        let snapshot = body.get("output")?;
+        if snapshot["credential"].get("refresh").is_some()
+            || snapshot["credential"]["expires"].as_u64().is_none_or(|expires|expires<=crate::unix_ms())
+            || !snapshot["models"].is_array()
+            || snapshot["provider"]["id"].as_str() != factory_opencode::native_access::integration(alias) {
+            return None;
+        }
+        Some(snapshot.clone())
+    }
+
+    /// Prepare a native account alias in the existing central OpenCode. Only
+    /// control metadata crosses this boundary; generation stays in OpenCode.
+    pub async fn prepare_native_merger(&self, store: Store, alias: &str, directory: &str) -> Result<()> {
+        let id=self.binding(store.clone(),alias.to_owned()).await.context("Native model access is not connected")?;
+        let alias=alias.to_owned();
+        let access=tokio::task::spawn_blocking(move ||store.factory_models()).await?
+            .map_err(|error|anyhow::anyhow!("Factory model catalog: {error:?}"))?
+            .accesses.into_iter().find(|access|access.id==alias).context("Native model access is missing")?;
+        let mut input = self.native_input(&access.id,&id,&access.models).await
+            .context("Native model credential or endpoint is unavailable")?;
+        input.as_object_mut().expect("native input").remove("models");
+        input["access"] = json!({"id":access.id,"name":access.name,"models":access.models});
+        self.0.client.post(format!("{}/api/rpc/yoloforge.native-auth/bind",self.0.central.url.trim_end_matches('/')))
+            .query(&[("location[directory]",directory)])
+            .basic_auth("opencode",Some(&self.0.central.password)).timeout(Duration::from_secs(30))
+            .json(&json!({"input":input}))
+            .send().await?.error_for_status()?;
+        Ok(())
     }
 
     pub(super) async fn access_status(&self, store: Store, alias: String) -> &'static str {
@@ -181,7 +269,7 @@ impl Gateway {
         let ready = match provider {
             Some(provider) => key_provider::credential(self, provider, &credential_id).await.is_some(),
             None if copilot => copilot::credential(self, &credential_id).await.is_some(),
-            None => oauth_refresh::resolve(self,store.clone(),&alias,&credential_id).await.is_some(),
+            None => native_tokens::resolve(self,store.clone(),&alias,&credential_id).await.is_some(),
         };
         if ready {
             "ready"
@@ -219,29 +307,51 @@ struct Entry {
     active: bool,
     value: Value,
 }
-#[derive(Deserialize)]
 struct OAuthAccess {
-    #[serde(rename = "type")]
-    kind: String,
     access: String,
-    expires: u64,
     metadata: Account,
 }
-#[derive(Deserialize)]
 struct Account {
-    #[serde(rename = "accountID")]
     account_id: String,
 }
 
 pub(super) fn routes(gateway: Gateway, store: Store) -> Router {
     Router::new()
         .route("/v1/model-gateway/catalog", get(catalog))
+        .route("/v1/model-access/{access}/native", get(native_access))
         .route("/v1/model-gateway/{access}/responses", post(responses))
         .route("/v1/model-gateway/{access}/chat/completions", post(key_provider::chat))
         .route("/v1/model-gateway/{access}/messages", post(key_provider::messages))
         .route("/v1/model-gateway/{access}/models/{operation}", post(key_provider::gemini))
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .with_state((gateway, store))
+}
+
+async fn native_access(
+    State((gateway,store)): State<(Gateway,Store)>, Path(alias): Path<String>, headers: HeaderMap,
+) -> Response {
+    if !gateway.allows_runner(&headers,&store).await {
+        return error(StatusCode::UNAUTHORIZED,"Factory runner authorization required");
+    }
+    if factory_opencode::native_access::integration(&alias).is_none() {
+        return error(StatusCode::BAD_REQUEST,"This access does not use a native provider");
+    }
+    let catalog_store = store.clone();
+    let Ok(Ok(settings)) = tokio::task::spawn_blocking(move ||catalog_store.factory_models()).await else {
+        return error(StatusCode::SERVICE_UNAVAILABLE,"Factory model catalog unavailable");
+    };
+    let Some(access) = settings.accesses.into_iter().find(|access|access.id==alias) else {
+        return error(StatusCode::NOT_FOUND,"Factory model access unavailable");
+    };
+    let Some(id) = gateway.binding(store,alias.clone()).await else {
+        return error(StatusCode::NOT_FOUND,"Native model access is not connected");
+    };
+    let Some(mut snapshot) = gateway.native_access_snapshot(&alias,&id,&access.models).await else {
+        return error(StatusCode::SERVICE_UNAVAILABLE,"Native OpenCode provider authorization failed; check the Factory OpenCode log");
+    };
+    snapshot["models"].as_array_mut().expect("validated models")
+        .retain(|model|model["id"].as_str().is_some_and(|id|access.models.iter().any(|allowed|allowed==id)));
+    private_json(snapshot)
 }
 
 fn error(status: StatusCode, message: &str) -> Response {
@@ -326,7 +436,7 @@ async fn responses(
     body.remove("max_output_tokens");
     body.entry("instructions")
         .or_insert_with(|| json!(factory_core::embedded_prompt!("shared/responses-instructions.md")));
-    let Some(credential) = oauth_refresh::resolve(&gateway,store.clone(),&alias,&credential_id).await else {
+    let Some(credential) = native_tokens::resolve(&gateway,store.clone(),&alias,&credential_id).await else {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
             "Factory model access not ready",
@@ -1429,6 +1539,11 @@ mod tests {
             .route("/api/credential", get(|State(state): State<Login>| async move {
                 Json(json!({"data":state.lock().await.credentials}))
             }))
+            .route("/api/rpc/yoloforge.native-auth/resolve",post(|Json(body):Json<Value>|async move {
+                let id=body["input"]["connection"]["id"].as_str().unwrap();
+                Json(json!({"output":{"credential":{"access":format!("oauth-{id}"),
+                    "expires":crate::unix_ms()+3_600_000,"accountID":id},"models":[]}}))
+            }))
             .route("/api/model", get(|| async {
                 Json(json!({"data":[
                     {"id":"example-alias","modelID":"example-model","providerID":"openai","type":"chat","enabled":true},
@@ -1483,10 +1598,9 @@ mod tests {
                 .collect(),
             client: reqwest::Client::builder().no_proxy().build().unwrap(),
             upstream: format!("{mock}/responses"),
-            oauth_refresh_url: format!("{mock}/oauth/token"),
-            oauth_refresh: Default::default(),
             copilot_test_upstream: None,
             pending: Default::default(),
+            usage_cache: Default::default(),
         }));
         let (factory, server) = serve(crate::router_with_model_gateway(
             admin,

@@ -469,7 +469,8 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     };
     ui.add_space(12.0);
     if o.history.is_empty() {
-        design::list_empty_state(ui, Page::Releases.icon(), crate::tr!("Noch keine Releases."));
+        design::list_empty_state_with_hint(ui, Page::Releases.icon(), crate::tr!("Noch keine Releases."),
+            Some(crate::tr!("Bitte den Project Engineer, einen Release-Ablauf zu erstellen.")));
         return;
     }
     let mut picked = None;
@@ -923,7 +924,7 @@ mod tests {
     }
 
     #[test]
-    fn project_menu_opens_engineer_from_any_page_with_or_without_cached_direct() {
+    fn project_menu_has_no_agent_links_with_or_without_cached_direct() {
         use factory_protocol::directs::{Direct,DirectState};
         for page in [Page::Tasks,Page::Overview,Page::Synchronization,Page::Releases] {
             for cached in [false,true] {
@@ -951,18 +952,31 @@ mod tests {
                     egui::Id::new("test-project-controls"))).unwrap();
                 let _=draw(&mut app,crate::tests::click_events(menu.center()));
                 for _ in 0..2 {let _=draw(&mut app,vec![]);}
-                let engineer=ctx.data(|d|d.get_temp::<egui::Rect>(
-                    egui::Id::new("test-project-menu-engineer"))).unwrap();
-                let _=draw(&mut app,crate::tests::click_events(engineer.center()));
-                if !cached {
-                    let request=*app.releases.pending.iter().find(|(_,op)|**op==Operation::Agent(project))
-                        .expect("menu must request the Engineer").0;
-                    assert!(response(&mut app,request,&Ok(json!(direct))));
+                let output=draw(&mut app,vec![]);
+                let mut text=vec![];
+                for shape in &output.shapes {
+                    crate::tests::shape_text(&shape.shape,&mut text);
                 }
-                assert!(app.active_tab>0,"Engineer did not open from {page:?}, cached={cached}");
-                assert_eq!(app.tabs[app.active_tab-1].direct_id,Some(direct.id));
-                open_engineer(&mut app,project);
-                assert_eq!(app.tabs.len(),1,"existing Engineer tab must be reused");
+                for label in [crate::tr!("Integrator öffnen"),crate::tr!("Projekt-Engineer öffnen")] {
+                    assert!(!text.iter().any(|text|text==label),"{page:?}, cached={cached}: {label}");
+                }
+                assert_eq!(app.active_tab,0);
+                if matches!(page,Page::Overview|Page::Releases) {
+                    let _=draw(&mut app,crate::tests::click_events(menu.center()));
+                    let button=ctx.data(|d|d.get_temp::<egui::Rect>(
+                        egui::Id::new("test-header-project-engineer"))).unwrap();
+                    let header=ctx.data(|d|d.get_temp::<egui::Rect>(
+                        egui::Id::new("test-page-header"))).unwrap();
+                    assert!(header.contains_rect(button));
+                    let _=draw(&mut app,crate::tests::click_events(button.center()));
+                    if !cached {
+                        let request=*app.releases.pending.iter().find(|(_,op)|**op==Operation::Agent(project))
+                            .expect("header must request the Engineer").0;
+                        assert!(response(&mut app,request,&Ok(json!(direct))));
+                    }
+                    assert!(app.active_tab>0);
+                    assert_eq!(app.tabs[app.active_tab-1].direct_id,Some(direct.id));
+                }
             }
         }
     }

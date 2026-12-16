@@ -95,7 +95,7 @@ impl Picker {
     fn open(&mut self, ctx: egui::Context) {
         let (send, receive) = mpsc::channel();
         self.receiver = Some(receive);
-        std::thread::spawn(move || {
+        crate::native_dialog::spawn(move || {
             let result = rfd::FileDialog::new()
                 .set_title(crate::tr!("Projektbild auswählen"))
                 .add_filter(crate::tr!("Bilder"), &["png", "jpg", "jpeg", "webp", "gif"])
@@ -252,10 +252,17 @@ pub(crate) fn project_picker(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             ui.set_min_width(ui.available_width());
+            let row_gap = 2.0;
+            let content_height = projects.len() as f32 * design::PICKER_ROW_HEIGHT
+                + projects.len().saturating_sub(1) as f32 * row_gap;
+            let menu_height = content_height.min((room - 24.0).max(design::PICKER_ROW_HEIGHT));
+            // Do not let a previously measured popup size clip a short list.
+            ui.set_height(menu_height);
             egui::ScrollArea::vertical()
-                .max_height((room - 24.0).max(design::PICKER_ROW_HEIGHT))
+                .max_height(menu_height)
+                .min_scrolled_height(0.0)
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().item_spacing.y = row_gap;
                     for project in projects {
                         let option = design::picker_row_with_logo(
                             ui, &project.name, Some(project.id) == *selected, project.logo.as_ref(),
@@ -317,6 +324,31 @@ mod tests {
         assert_eq!(image.get_pixel(64, 20).0, [0, 255, 0, 128]);
         assert!(prepare_image(b"<svg/>").is_err());
         assert!(prepare_image(&source(9000, 1)).is_err());
+    }
+
+    #[test]
+    fn sidebar_project_picker_fully_shows_both_projects_without_scrolling() {
+        let mut app = fixture();
+        let template = app.available_projects()[0].clone();
+        let mut second = template.clone();
+        second.id = ProjectId::new();
+        second.name = "Second project".into();
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).projects = vec![template.clone(), second.clone()];
+        let ctx = app.backend.context().clone();
+        let mut draw = |events| ctx.run(egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0))),
+            events, ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        for _ in 0..3 { draw(vec![]); }
+        let trigger = ctx.data_mut(|data| data.get_temp::<(Rect, Rect)>(
+            egui::Id::new("test-project-controls"))).unwrap().0;
+        draw(click_events(trigger.center()));
+        for _ in 0..3 { draw(vec![]); }
+        for project in [&template, &second] {
+            let (row, clip) = ctx.data_mut(|data| data.get_temp::<(Rect, Rect)>(
+                egui::Id::new(("test-project-picker-option", project.id)))).unwrap();
+            assert!(clip.contains_rect(row), "{row:?} outside {clip:?}");
+        }
     }
 
     #[test]
@@ -538,6 +570,8 @@ mod tests {
             };
             if editing {
                 form.stage_in_project_settings();
+            } else {
+                form.body["_create_kind"] = serde_json::json!("new");
             }
             form.logo_picker.complete(Ok(Some(logo.clone())));
             for _ in 0..3 {

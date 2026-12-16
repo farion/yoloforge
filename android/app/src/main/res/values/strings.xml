@@ -1,9 +1,32 @@
 <resources>
+    <string name="go_to_integrator">Zum Integrator</string>
+    <string name="overview_missing_validation">Kein Validate-Script vorhanden.</string>
+    <string name="overview_create_validation">Mit dem Project Engineer erstellen</string>
+    <string name="count_value" translatable="false">%1$d</string>
+    <string name="required_field_title">%1$s *</string>
+    <string name="overview_lane_count">%1$s (%2$d)</string>
+    <string name="overview_lane_count_limit">%1$s (%2$d/%3$d)</string>
+    <string name="value_unknown">Unbekannt</string>
+    <string name="values_load_failed">Werte und Secrets konnten nicht geladen werden.</string>
+    <string name="secret_replace">Secret ersetzen</string>
+    <string name="reload_list">Liste neu laden</string>
+    <string name="model_selection">Modell: %1$s</string>
+    <string name="grill_me" translatable="false">Grill me</string>
+    <string name="mcp_required_name">%1$s · erforderlich</string>
+    <string name="load_older_entries">Ältere Einträge laden…</string>
+    <string name="opencode_name" translatable="false">OpenCode</string>
+    <string name="question_reply_title">%1$s · %2$s</string>
+    <string name="question_reply_ready">Bereit</string>
+    <string name="question_reply_open">Offen</string>
+    <string name="question_reply_optional">Optional</string>
     <string name="project_agent_steerable">Nimmt Prompts an</string>
     <string name="project_agent_direct_description">Zeigt die arbeitenden Chats dieses Projekts.</string>
     <string name="project_agent_loading">Wird geladen …</string>
     <string name="project_agent_load_failed">Agenten konnten nicht geladen werden.</string>
-    <string name="project_agent_direct_working">%1$d in Arbeit</string>
+    <plurals name="project_agent_direct_working">
+        <item quantity="one">%1$d Chat in Arbeit</item>
+        <item quantity="other">%1$d Chats in Arbeit</item>
+    </plurals>
     <string name="project_agent_direct_empty">Keine Chats in Arbeit.</string>
     <string name="project_agent_direct_unavailable">Chat-Aktivität nicht verfügbar.</string>
     <string name="project_agent_direct_fallback_title">Chat</string>
@@ -26,7 +49,10 @@
     <string name="milestone_open">Offen</string>
     <string name="milestone_summary">%1$s: %2$s</string>
     <string name="page_title">YoloForge · %1$s</string>
-    <string name="attached_images">%1$d Bilder angehaengt</string>
+    <plurals name="attached_images">
+        <item quantity="one">%1$d Bild angehängt</item>
+        <item quantity="other">%1$d Bilder angehängt</item>
+    </plurals>
     <string name="open_code_thinking">Überlege …</string>
     <string name="open_code_retry_scheduled">Modellanfrage: Wiederholung geplant (Versuch %1$d)</string>
     <string name="open_code_details">OpenCode-Details</string>
@@ -51,6 +77,15 @@
     <string name="git_output_truncated">Git-Ausgabe gekürzt (maximal 64 KiB pro Ausgabestrom).</string>
     <string name="validation_log_offline">Keine Verbindung zur Factory.</string>
     <string name="open_code_tool_title">Toolcall</string>
+    <string name="open_code_tool_unnamed">Tool-Aufruf ohne Namen</string>
+    <string name="open_code_tool_writing_command">Befehl wird geschrieben …</string>
+    <string name="open_code_tool_writing_input">Eingabe wird geschrieben …</string>
+    <string name="open_code_tool_missing_command">läuft – kein Befehl übermittelt</string>
+    <string name="open_code_tool_running">läuft</string>
+    <string name="open_code_tool_pending">Noch nicht gestartet</string>
+    <string name="open_code_tool_completed">abgeschlossen</string>
+    <string name="open_code_tool_error">Fehler</string>
+    <string name="open_code_tool_missing_status">Kein Status übermittelt</string>
     <string name="open_code_close_tool">Toolcall schließen</string>
     <string name="open_code_tool_truncated">Die erfasste Toolausgabe ist gekürzt.</string>
     <string name="factory_order_prompt">Factory-Auftrag · Prompt</string>
@@ -106,6 +141,9 @@
     <string name="phase_blocked">Übernahme blockiert</string>
     <string name="phase_idle">Inaktiv</string>
     <string name="intent_blocked_without_error_details">Die Factory meldet eine Blockade ohne Fehlerdetails. Prüfe den Verlauf der Factory-Phasen dieses Intents.</string>
-    <string name="overview_more_intents">%1$d weitere Intents</string>
+    <plurals name="overview_more_intents">
+        <item quantity="one">%1$d weiterer Intent</item>
+        <item quantity="other">%1$d weitere Intents</item>
+    </plurals>
     <string name="overview_show_less">Weniger anzeigen</string>
 </resources>

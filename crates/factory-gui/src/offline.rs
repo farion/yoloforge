@@ -63,9 +63,10 @@ impl App {
         let allowed = matches!(
             &self.dialog,
             None | Some(
-                Dialog::ConnectionInfo
+                Dialog::Onboarding
+                    | Dialog::ConnectionInfo
                     | Dialog::Connection { .. }
-                    | Dialog::LocalFactory { .. }
+                    | Dialog::LocalFactory
                     | Dialog::LocalCopy { .. }
                     | Dialog::RemoveOfflineTask(_)
             )

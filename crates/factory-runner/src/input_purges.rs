@@ -21,6 +21,9 @@ fn save(journal: &Journal, receipt: &Receipt) -> Result<()> {
 /// A lost confirmation repeats the receipt, never recreates attachments or a session.
 pub(crate) async fn step(factory: &FactoryClient, journal: &Journal, args: &Args, registration: RegistrationId) -> Result<()> {
     let Some(job) = factory.pending_input_purges(args.id, registration).await?.into_iter().next() else { return Ok(()); };
+    let roots: BTreeSet<_> = job.commands.iter().map(|item| item.root).collect();
+    let Some(_claims) = roots.into_iter().map(|root| journal.claim(None, root)).collect::<Option<Vec<_>>>()
+        else { return Ok(()); };
     let request = job.request_id;
     let result = discard(journal, args, job).await;
     let report = match result {

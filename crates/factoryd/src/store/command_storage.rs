@@ -225,6 +225,8 @@ fn update_observation_row(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<
 }
 
 pub(super) fn save_result(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
+    // Completion may release admission slots for other runners.
+    tx.wake_all_on_commit();
     update_observation_row(tx,value)?;
     outputs::write(tx,value.id,value.result.as_ref())?;
     progress(tx,value)?;
@@ -235,11 +237,19 @@ pub(super) fn insert(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
     tx.execute("INSERT INTO commands(id,stream_id,runner_id,ownership_epoch,kind,state,intent_key,created_ms)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8)",values(value))?;
     children(tx,value)?;
+    if value.state == CommandState::Pending {
+        tx.wake_runner_on_commit(value.runner_id);
+        if factory_protocol::directs::reports_agent_startup(value)
+            || (value.kind == CommandKind::PrepareWorkspace && factory_protocol::directs::startup_step(value.agent_progress.as_ref()).is_some()) {
+            tx.log_work_on_commit(value);
+        }
+    }
     super::intent_state::observe(tx,value.id)
 }
 
 pub(super) fn save(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
     save_record(tx,value)?;
+    if value.state == CommandState::Pending { tx.wake_runner_on_commit(value.runner_id); }
     super::intent_state::observe(tx,value.id)
 }
 

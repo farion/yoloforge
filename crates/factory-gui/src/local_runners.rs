@@ -118,7 +118,7 @@ fn private_dir(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    factory_platform::private_dir(path)
+    factory_platform::repair_private_dir(path)
 }
 fn read_catalog(dir: &Path) -> Result<Vec<LocalRunner>> {
     match fs::read(dir.join("local-runners.json")) {
@@ -965,6 +965,7 @@ fn incompatible_registration(error: &anyhow::Error) -> bool {
 }
 
 /// Register the original local-Factory runner in the same durable catalog.
+#[cfg(not(test))]
 pub async fn ensure_builtin(client: &FactoryClient, server: &str, root: &Path) -> Result<()> {
     let dir = config_dir()?;
     let _lock = lock(&dir)?;

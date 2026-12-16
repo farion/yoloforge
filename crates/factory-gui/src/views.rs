@@ -320,6 +320,7 @@ impl App {
     pub fn draw_shell(&mut self, ctx: &egui::Context) {
         self.session_attachment_target = None;
         crate::project_sync_view::poll_status(self, ctx);
+        crate::ai_providers::poll(self, ctx);
         crate::tab_activity::poll(self, ctx);
         if !self.online {
             self.enter_offline_mode();
@@ -379,6 +380,19 @@ impl App {
                             ui.spacing_mut().item_spacing.y = design::MAIN_MENU_ITEM_GAP;
                             ui.colored_label(MUTED, crate::tr!("PROJEKT"));
                             let mut selected_project = self.settings.project;
+                            if self.available_projects().is_empty() {
+                                let width = ui.available_width();
+                                let create = design::accent_button(ui, egui::Button::new(crate::tr!("Projekt anlegen"))
+                                    .min_size(egui::vec2(width, 36.0)),
+                                    design::offline(self.online).or(self.models.configuration_pending()
+                                        .then_some(crate::tr!("Verbindung und OpenCode-Einrichtung werden geprüft …"))), BLUE.gamma_multiply(0.7));
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|data| {
+                                    data.remove::<(egui::Rect, egui::Rect)>(egui::Id::new("test-project-controls"));
+                                    data.insert_temp(egui::Id::new("test-create-first-project"), (create.rect, create.enabled()));
+                                });
+                                if create.clicked() { self.begin_project_creation(); }
+                            } else {
                             ui.horizontal(|ui| {
                                 let width =
                                     (ui.available_width() - 36.0 - ui.spacing().item_spacing.x)
@@ -422,6 +436,7 @@ impl App {
                                 design::disabled_tooltip(menu, design::offline(self.online))
                                     .on_hover_text(crate::tr!("Projektmenü"));
                             });
+                            }
                              ui.add_space(8.0);
                             let selected_page = (self.active_tab == 0).then(|| self.page());
                             let reveal_selected = selected_page.is_some_and(|page| {
@@ -465,9 +480,9 @@ impl App {
                                      )
                                  };
                                     let blocked = design::offline(self.online || page.available_offline())
-                                        .or_else(|| design::no_project(page == Page::Overview && self.settings.project.is_none()));
+                                        .or_else(|| design::no_project(self.project().is_none()));
                                     let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
-                                       let selected = selected_page == Some(page);
+                                        let selected = selected_page == Some(page) && self.project().is_some();
                                        if page == Page::Overview {
                                             crate::overview::navigation(ui, selected, attention, self.factory_flow.animations_enabled())
                                         } else if matches!(page, Page::Tasks | Page::Sessions) {
@@ -508,7 +523,8 @@ impl App {
                                  let row = if hint.is_empty() { row } else { row.on_hover_text(hint) };
                                   #[cfg(test)]
                                   ui.ctx().data_mut(|d| {
-                                      d.insert_temp(egui::Id::new(("test-project-navigation", page)), row.rect);
+                                       d.insert_temp(egui::Id::new(("test-project-navigation", page)), row.rect);
+                                       d.insert_temp(egui::Id::new(("test-project-navigation-enabled", page)), row.enabled());
                                       d.insert_temp(egui::Id::new(("test-project-navigation-badges", page)), badges.clone());
                                   });
                                 if reveal_selected && selected_page == Some(page) {
@@ -546,7 +562,8 @@ impl App {
                                     self.set_page(page);
                                 }
                             }
-                            let version = egui::WidgetText::from(RichText::new(
+                             crate::ai_providers::menu(ui, self);
+                             let version = egui::WidgetText::from(RichText::new(
                                 concat!("YoloForge GUI ", env!("CARGO_PKG_VERSION")),
                              ).color(ui.visuals().hyperlink_color))
                             .into_galley(ui, None, ui.available_width(), egui::TextStyle::Body);
@@ -595,25 +612,27 @@ impl App {
                     let page = self.page();
                     let project = (!page.global()).then(|| self.project()).flatten();
                     let name = project.map_or("Factory", |p| p.name.as_str());
-                    let breadcrumb = egui::Label::new(RichText::new(format!("{name}  ›  {}", page.title()))
+                    let breadcrumb = if !page.global() && self.available_projects().is_empty() {
+                        "Factory".to_owned()
+                    } else { format!("{name}  ›  {}", page.title()) };
+                    let breadcrumb = egui::Label::new(RichText::new(breadcrumb)
                         .size(design::PAGE_TITLE_FONT_SIZE)).truncate();
-                    let integrator = project.filter(|_| page == Page::Overview).map(|p| p.id)
-                        .zip(snapshot.as_deref());
+                    let engineer = project.filter(|_| matches!(page, Page::Overview | Page::Releases)).map(|p| p.id);
                     page_header_row(ui, |ui| {
-                        if let Some((project, snapshot)) = integrator {
-                            let blocked = design::offline(self.online).or((!server_supports(snapshot,
-                                factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY))
-                                .then_some(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren.")));
+                        if let Some(project) = engineer {
                             let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let open = design::button(ui, egui::Button::new(crate::tr!("Integrator öffnen")), blocked);
-                                // Give the breadcrumb only the width left by the action.
+                                let open = design::button(ui, egui::Button::new(format!("{}  {}", Page::ProjectActivity.icon(), crate::tr!("Project Engineer"))),
+                                    design::offline(self.online));
+                                if page == Page::Overview {
+                                    ui.label(crate::tr!("Fragen oder Probleme?"));
+                                }
                                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(breadcrumb));
                                 open
                             }).inner;
                             #[cfg(test)]
-                            ui.data_mut(|d| d.insert_temp(egui::Id::new("test-open-project-merger"), open.rect));
+                            ui.data_mut(|d| d.insert_temp(egui::Id::new("test-header-project-engineer"), open.rect));
                             if open.clicked() {
-                                crate::project_merger_view::open(self, project);
+                                crate::releases::open_engineer(self, project);
                             }
                         } else {
                             ui.add(breadcrumb);
@@ -677,7 +696,15 @@ impl App {
                     self.factory_flow.reset_card_positions();
                 }
                 if self.active_tab == 0 {
-                    crate::view_background::paint(ui, self.page());
+                    crate::view_background::paint(ui, if self.available_projects().is_empty() && !self.page().global() {
+                        Page::Overview
+                    } else { self.page() });
+                }
+                if self.active_tab == 0 && self.snapshot.is_some() && !self.page().global() && self.available_projects().is_empty() {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(egui::RichText::new(crate::tr!("Noch kein Projekt angelegt")).size(24.0).color(MUTED));
+                    });
+                    return;
                 }
                 if self.active_tab == 0 && self.page() == Page::Synchronization && self.settings.project.is_some() {
                     crate::project_sync_view::show(ui, self);
@@ -709,17 +736,13 @@ impl App {
                         ui.heading(crate::tr!("Deine Factory im Blick"));
                         ui.label(crate::tr!("Mit einem Server verbinden oder eine lokale Factory starten."));
                         if ui.button(crate::tr!("Verbindung einrichten …")).clicked() {
-                            self.dialog = Some(Dialog::connection(self.server.clone()));
+                            self.dialog = Some(Dialog::Onboarding);
                         }
                     });
                     return;
                 }
                 if !self.page().global() && self.settings.project.is_none() {
-                    ui.heading(crate::tr!("Noch kein Projekt"));
-                    ui.label(crate::tr!("Lege ein Projekt an, um Aufgaben zu verwalten."));
-                    if ui.button(crate::tr!("Projekt anlegen …")).clicked() {
-                        self.project_editor(None);
-                    }
+                    ui.heading(crate::tr!("Projekt auswählen"));
                     return;
                 }
                 match self.page() {
@@ -779,7 +802,7 @@ impl App {
             let host = endpoint.as_ref().and_then(url::Url::host_str).unwrap_or(&self.server);
             (crate::tr!("Verbinde ... {host}", host = host), BLUE)
         } else {
-            (crate::tr!("Offline").into(), AMBER)
+            (crate::tr!("Nicht verbunden").into(), MUTED)
         }
     }
 
@@ -824,7 +847,7 @@ impl App {
             d.insert_temp(egui::Id::new("test-header-local-copy"), local.as_ref().map(|local| local.rect));
         });
         if connection.clicked() {
-            self.dialog = Some(Dialog::ConnectionInfo);
+            self.dialog = Some(if self.connection_active() { Dialog::ConnectionInfo } else { Dialog::Onboarding });
         } else if let Some(id) = runner_clicked {
             if let Some((name, metadata)) = crate::connection_info::runner_identity(self, id) {
                 crate::dialogs::RunnerEditor::open(self, id, name, metadata);
@@ -1093,19 +1116,13 @@ impl App {
         ui.set_width(310.0);
         let create = design::navigation_row(ui, crate::tr!("Neues Projekt …"), false, None);
         if create.clicked() {
-            self.project_editor(None);
+            self.begin_project_creation();
             ui.close();
         }
         let project = self.project().cloned();
         ui.add_enabled_ui(project.is_some(),|ui| {
         let blocked = design::no_project(project.is_none());
         let settings=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Projekteinstellungen …"),false,None), blocked);
-        let merger=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Integrator öffnen"),false,None),
-            blocked.or(design::offline(self.online)).or(self.snapshot.as_ref().is_none_or(|s|
-                !server_supports(s,factory_protocol::project_sync::TARGETS_CAPABILITY))
-                 .then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))));
-        let engineer=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Projekt-Engineer öffnen"),false,None),
-            blocked.or(design::offline(self.online)));
         let local_copy = design::disabled_tooltip(
             design::navigation_row(ui, crate::tr!("Lokale Kopie"), false, None), blocked,
         );
@@ -1121,17 +1138,8 @@ impl App {
         ui.ctx().data_mut(|data| {
             data.insert_temp(egui::Id::new("test-project-menu-rows"), [create.rect, settings.rect, pause.rect, usage.rect, delete.rect]);
             data.insert_temp(egui::Id::new("test-project-menu-local-copy"), local_copy.rect);
-            data.insert_temp(egui::Id::new("test-project-menu-engineer"), engineer.rect);
         });
         let Some(p)=project else {return;};
-        if merger.clicked() {
-            crate::project_merger_view::open(self,p.id);
-            ui.close();
-        }
-        if engineer.clicked() {
-            crate::releases::open_engineer(self,p.id);
-            ui.close();
-        }
         if settings.clicked() {
             self.dialog=Some(Dialog::project_settings(p.id));
             ui.close();
@@ -1154,6 +1162,14 @@ impl App {
         }
         });
     }
+    pub(crate) fn begin_project_creation(&mut self) {
+        if self.models.needs_setup() || (self.models.managed() && self.models.factory.value.is_none()) {
+            crate::model_settings::open_setup(self);
+        } else {
+            self.project_editor(None);
+        }
+    }
+
     pub(crate) fn project_editor(&mut self, project: Option<&Project>) {
         let dialog = if let Some(p) = project {
             Dialog::form(
@@ -2314,8 +2330,6 @@ impl App {
                 conversation::factory_order_block(ui, |ui| {
                     ui.horizontal(|ui| {ui.spinner();ui.label(crate::tr!("Integrator wird vorbereitet."));});
                 });
-            } else if self.tabs[index].merger_integration.is_none() {
-                ui.label(crate::tr!("Der Integrator ist bereit und startet bei einem Factory-Auftrag."));
             }
         } else if self.tabs[index].merger {
             crate::project_merger_view::blocker(ui,self,index);

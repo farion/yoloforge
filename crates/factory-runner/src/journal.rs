@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions},
     path::Path,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -55,7 +56,45 @@ pub(crate) fn remove_harness_schema_for_test(db:&Connection) {
 pub struct Journal {
     pub(crate) db: Connection,
     path: std::path::PathBuf,
-    _lock: File,
+    lock: Arc<JournalLock>,
+    work_claims: Arc<Mutex<std::collections::BTreeSet<WorkKey>>>,
+}
+
+struct JournalLock(File);
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum WorkKey { Stream(StreamId), Session(CommandId) }
+
+pub(crate) struct WorkClaim<'a> {
+    journal: &'a Journal,
+    keys: Vec<WorkKey>,
+}
+
+impl Drop for WorkClaim<'_> {
+    fn drop(&mut self) {
+        let mut active = self.journal.work_claims.lock().unwrap();
+        for key in &self.keys { active.remove(key); }
+    }
+}
+
+impl Journal {
+    // Inbox and maintenance share a journal. Only jobs touching the same
+    // stream/session exclude each other; never wait behind unrelated I/O.
+    pub(crate) fn claim(&self, stream: Option<StreamId>, root: CommandId) -> Option<WorkClaim<'_>> {
+        let keys: Vec<_> = stream.map(WorkKey::Stream).into_iter().chain([WorkKey::Session(root)]).collect();
+        let mut active = self.work_claims.lock().unwrap();
+        if keys.iter().any(|key| active.contains(key)) { return None; }
+        active.extend(keys.iter().copied());
+        Some(WorkClaim { journal: self, keys })
+    }
+
+    pub(crate) fn claim_command(&self, command: &RunnerCommand) -> Option<WorkClaim<'_>> {
+        self.claim(Some(command.stream_id), command.session_root())
+    }
+
+    pub(crate) fn claim_record(&self, id: CommandId) -> Result<Option<WorkClaim<'_>>> {
+        Ok(self.record(id)?.and_then(|record| self.claim_command(&record.command)))
+    }
 }
 pub(crate) struct TargetGitEvidence {
     pub id: CommandId,
@@ -64,12 +103,12 @@ pub(crate) struct TargetGitEvidence {
     pub recovery_required: bool,
     pub explicitly_unstarted: bool,
 }
-impl Drop for Journal {
+impl Drop for JournalLock {
     fn drop(&mut self) {
         // Explicit unlock also releases the lock if a concurrent fork briefly
         // inherited the descriptor before close-on-exec. Closing alone can keep
         // the lock alive until that child reaches exec.
-        let _ = fs2::FileExt::unlock(&self._lock);
+        let _ = fs2::FileExt::unlock(&self.0);
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -198,7 +237,17 @@ impl Journal {
         );
         tx.commit()?;
         drop(hosting_locks);
-        Ok(Self { db, path: path.canonicalize()?, _lock: lock })
+        Ok(Self { db, path: path.canonicalize()?, lock: Arc::new(JournalLock(lock)), work_claims: Default::default() })
+    }
+
+    /// A separate SQLite connection on the maintenance thread; share the
+    /// process lock and stream claims, not a non-Sync rusqlite connection.
+    pub(crate) fn maintenance_lane(&self) -> Result<Self> {
+        let db = Connection::open(&self.path)?;
+        predicates::register(&db)?;
+        db.busy_timeout(Duration::from_secs(3))?;
+        db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
+        Ok(Self { db, path: self.path.clone(), lock: self.lock.clone(), work_claims: self.work_claims.clone() })
     }
 
     pub(crate) fn path(&self) -> &Path {

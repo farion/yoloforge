@@ -72,7 +72,7 @@ fn adopted_process_identity_uses_start_time_not_pid_or_name() {
 }
 
 #[cfg(target_os = "linux")]
-async fn adopt_running(registration: &Path, binary: &Path, port: u16) -> Result<Option<ManagedChild>> {
+async fn adopt_running(registration: &Path, binary: &Path, server: &Path, port: u16) -> Result<Option<ManagedChild>> {
     if check_loopback_port(port).is_ok() || !registration.is_file() {
         return Ok(None);
     }
@@ -83,13 +83,28 @@ async fn adopt_running(registration: &Path, binary: &Path, port: u16) -> Result<
     let expected = binary.canonicalize()?;
     let port = port.to_string();
     for entry in fs::read_dir("/proc")?.flatten() {
-        if entry.file_name().to_string_lossy().parse::<u32>().is_err() { continue; }
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<libc::pid_t>() else { continue; };
+        if pid <= 0 { continue; }
         let process = entry.path();
         if fs::read_link(process.join("exe")).ok().as_ref() != Some(&expected) { continue; }
         let Ok(cmdline) = fs::read(process.join("cmdline")) else { continue; };
         let args = cmdline.split(|b| *b == 0).filter(|a| !a.is_empty()).collect::<Vec<_>>();
-        let expected_args: [&[u8]; 5] = [b"serve", b"--hostname", b"127.0.0.1", b"--port", port.as_bytes()];
-        if args.get(1..) != Some(expected_args.as_slice()) { continue; }
+        let expected_arguments = factory_opencode::isolated_runtime::server_arguments(
+            server, factory_opencode::isolated_runtime::Scope::Repository, port.parse().expect("validated port"));
+        let expected_args = expected_arguments.iter().map(|arg| arg.as_encoded_bytes()).collect::<Vec<_>>();
+        let current = args.get(1..) == Some(expected_args.as_slice());
+        let legacy_args: [&[u8]; 5] = [b"serve", b"--hostname", b"127.0.0.1", b"--port", port.as_bytes()];
+        let legacy = args.get(1..) == Some(legacy_args.as_slice());
+        let tail = args.get(args.len().saturating_sub(3)..).unwrap_or_default();
+        let previous_isolated = tail.get(1..) == Some([b"repo".as_slice(), port.as_bytes()].as_slice())
+            && tail.first().and_then(|path| std::str::from_utf8(path).ok()).is_some_and(|path| {
+                let path = Path::new(path);
+                path.file_name().is_some_and(|name| name == "server.js")
+                    && path.parent().and_then(Path::parent) == registration.parent()
+                    && path.parent().and_then(Path::file_name).is_some_and(|name|
+                        name.to_string_lossy().starts_with("isolated-server-"))
+            });
+        if !current && !legacy && !previous_isolated { continue; }
         let stat_path = process.join("stat");
         let stat = fs::read_to_string(&stat_path)?;
         // Only recover orphaned instances; never share another runner's child.
@@ -100,26 +115,77 @@ async fn adopt_running(registration: &Path, binary: &Path, port: u16) -> Result<
         let client = factory_opencode::OpenCodeClient::from_registration(registration)?;
         ensure!(matches!(client.status().await, OpenCodeStatus::Ready { version } if version == VERSION),
             "Zurückgebliebenes Factory-OpenCode antwortet nicht mit der erwarteten Version");
+        if !current {
+            // Only a verified orphan belonging to this registration is replaced.
+            // Never adopt an older process that still discovers ambient config.
+            eprintln!("Verwaistes Factory-OpenCode wird auf isolierte Konfigurationssuche umgestellt.");
+            use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+            // Pin the process before signalling it; never risk a reused PID.
+            // SAFETY: pid is positive; pidfd_open takes no pointers.
+            let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+            ensure!(fd >= 0, "Verwaistes Factory-OpenCode kann nicht sicher beendet werden: {}",
+                std::io::Error::last_os_error());
+            // SAFETY: the successful syscall returned an owned descriptor.
+            let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+            ensure!(process_start_identity(&fs::read_to_string(&stat_path)?) == Some(identity.as_str()),
+                "OpenCode-Prozess wurde während der Prüfung ersetzt");
+            // SAFETY: fd pins the verified process; null siginfo means a
+            // standard signal without a user-provided siginfo structure.
+            ensure!(unsafe { libc::syscall(libc::SYS_pidfd_send_signal,
+                fd.as_raw_fd(), libc::SIGTERM, std::ptr::null::<libc::siginfo_t>(), 0) } == 0,
+                "Verwaistes Factory-OpenCode konnte nicht beendet werden: {}", std::io::Error::last_os_error());
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while check_loopback_port(port.parse().expect("validated port")).is_err() {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }).await.context("Verwaistes Factory-OpenCode gibt seinen Port nicht frei")?;
+            return Ok(None);
+        }
         eprintln!("Laufendes Factory-OpenCode auf Port {port} wieder angebunden; Sessions bleiben aktiv.");
         return Ok(Some(ManagedChild { child: None, adopted: Some((stat_path, identity)) }));
     }
     Ok(None)
 }
 
-async fn prepare_loopback_port(port: u16, root: &Path, binary: &Path) -> Result<()> {
+async fn prepare_loopback_port(port: u16, root: &Path, binary: &Path, server: &Path) -> Result<()> {
     if let Err(error) = check_loopback_port(port) {
         #[cfg(windows)]
         if binary.canonicalize()?.starts_with(root) {
             let port_arg = port.to_string();
-            let recovered = tokio::task::block_in_place(|| factory_platform::child_job::stop_orphan(
-                binary, &["serve", "--hostname", "127.0.0.1", "--port", &port_arg]))?;
+            let recovered = tokio::task::block_in_place(|| -> Result<bool> {
+                let arguments = factory_opencode::isolated_runtime::server_arguments(
+                    server, factory_opencode::isolated_runtime::Scope::Repository, port);
+                let arguments = arguments.iter().map(|arg| arg.to_str().context("OpenCode server argument is not UTF-8"))
+                    .collect::<Result<Vec<_>>>()?;
+                if factory_platform::child_job::stop_orphan(
+                    binary, &arguments)? {
+                    return Ok(true);
+                }
+                for entry in fs::read_dir(root)? {
+                    let entry = entry?;
+                    if !entry.file_type()?.is_dir() || !entry.file_name().to_string_lossy().starts_with("isolated-server-") {
+                        continue;
+                    }
+                    let script = entry.path().join("server.js");
+                    if script == server { continue; }
+                    let arguments = factory_opencode::isolated_runtime::server_arguments(
+                        &script, factory_opencode::isolated_runtime::Scope::Repository, port);
+                    let arguments = arguments.iter().map(|arg| arg.to_str().context("OpenCode server argument is not UTF-8"))
+                        .collect::<Result<Vec<_>>>()?;
+                    if factory_platform::child_job::stop_orphan(binary, &arguments)? {
+                        return Ok(true);
+                    }
+                }
+                factory_platform::child_job::stop_orphan(
+                    binary, &["serve", "--hostname", "127.0.0.1", "--port", &port_arg])
+            })?;
             if recovered {
                 eprintln!("Zurückgebliebenes Factory-OpenCode auf 127.0.0.1:{port} beendet; verwalteter Neustart läuft.");
                 return check_loopback_port(port);
             }
         }
         #[cfg(not(windows))]
-        let _ = (root, binary);
+        let _ = (root, binary, server);
         return Err(error);
     }
     Ok(())
@@ -202,40 +268,6 @@ fn exists(path: &Path) -> Result<bool> {
     }
 }
 
-fn no_ambient_config(path: &Path) -> Result<()> {
-    for relative in CONFIGS.iter().copied() {
-        let file = path.join(relative);
-        ensure!(
-            !exists(&file)?,
-            "Externe OpenCode-Konfiguration nicht erlaubt: {}",
-            file.display()
-        );
-    }
-    let directory = path.join(".opencode");
-    if exists(&directory)? {
-        // The installer also uses ~/.opencode for binaries and npm dependencies.
-        // That alone is not configuration. Keep rejecting every discovery source
-        // (agents, plugins, skills, commands, etc.) and unknown entries, without
-        // touching or importing the user's installation.
-        ensure!(
-            fs::symlink_metadata(&directory)?.file_type().is_dir(),
-            "Externes OpenCode-Verzeichnis muss ein reguläres Verzeichnis sein: {}",
-            directory.display()
-        );
-        for entry in fs::read_dir(&directory)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            ensure!(
-                matches!(name.to_str(), Some("bin" | "node_modules" | "package.json"
-                    | "package-lock.json" | "bun.lock" | "bun.lockb" | ".gitignore")),
-                "Externe OpenCode-Konfiguration nicht erlaubt: {}",
-                entry.path().display()
-            );
-        }
-    }
-    Ok(())
-}
-
 pub(crate) async fn start(
     settings: &Path,
     registration: &Path,
@@ -249,14 +281,7 @@ pub(crate) async fn start(
         port != 0,
         "Verwaltetes OpenCode braucht einen festen Loopback-Port"
     );
-    ensure!(
-        !exists(Path::new("/etc/opencode"))?,
-        "System-Konfiguration /etc/opencode ist sichtbar; Runner isoliert starten"
-    );
     let root = owned_dir(registration.parent().context("Missing runtime directory")?)?;
-    for ancestor in root.ancestors().skip(1) {
-        no_ambient_config(ancestor)?;
-    }
     let home = owned_dir(&root.join("home"))?;
     let config_dir = owned_dir(&root.join("config"))?;
     let config_home = owned_dir(&config_dir.join("opencode"))?;
@@ -267,21 +292,10 @@ pub(crate) async fn start(
     let runtime = owned_dir(&root.join("runtime"))?;
     let tmp = owned_dir(&root.join("tmp"))?;
     let base = owned_dir(&root.join("workspace"))?;
-    no_ambient_config(&base)?;
-    no_ambient_config(&root)?;
     let override_path = std::env::var_os("FACTORY_OPENCODE_BIN").map(PathBuf::from);
     let binary = distribution::binary(&root, settings.binary.as_deref().or(override_path.as_deref())).await?;
-    #[cfg(target_os = "linux")]
-    if let Some(child) = adopt_running(registration, &binary, port).await? {
-        // An adopted OpenCode may have missed an earlier link, e.g. before the user signed in.
-        if settings.claude_agent_config_dir.is_some() {
-            let client = factory_opencode::OpenCodeClient::from_registration(registration)?;
-            tokio::spawn(link_claude_agent(client, base.to_string_lossy().into_owned(), Duration::from_secs(1)));
-        }
-        return Ok(child);
-    }
-    prepare_loopback_port(port, &root, &binary).await?;
-    write_config(&settings, &config_home.join("opencode.jsonc"), factory_url, local).await?;
+    let rtk = factory_opencode::rtk::binary(&root).await?;
+    write_config(&settings, &config_home.join("opencode.jsonc"), factory_url, local, &rtk).await?;
     #[cfg(target_os = "macos")]
     // A broken link only disables Claude Agent, never the managed OpenCode.
     if let Err(error) = factory_platform::link_login_keychain(&home, settings.claude_agent_config_dir.is_some(),
@@ -296,10 +310,12 @@ pub(crate) async fn start(
         command
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("FACTORY_RTK_BIN", &rtk)
             .env("HOME", &home)
             // Claude Code names its macOS keychain entry after the user.
             .envs(claude_agent.then(|| std::env::var_os("USER")).flatten().map(|user| ("USER", user)))
             .env("XDG_CONFIG_HOME", &config_dir)
+            .env("OPENCODE_CONFIG_DIR", &config_home)
             .env("XDG_DATA_HOME", &data)
             .env("XDG_STATE_HOME", &state)
             .env("XDG_CACHE_HOME", &cache)
@@ -329,20 +345,27 @@ pub(crate) async fn start(
         command
     };
     probe_version(command(), Duration::from_secs(20)).await?;
+    let server = factory_opencode::isolated_runtime::prepare(&root, &binary).await?;
+    #[cfg(target_os = "linux")]
+    if let Some(child) = adopt_running(registration, &binary, &server, port).await? {
+        // An adopted OpenCode may have missed an earlier link, e.g. before the user signed in.
+        if settings.claude_agent_config_dir.is_some() {
+            let client = factory_opencode::OpenCodeClient::from_registration(registration)?;
+            tokio::spawn(link_claude_agent(client, base.to_string_lossy().into_owned(), Duration::from_secs(1)));
+        }
+        return Ok(child);
+    }
+    prepare_loopback_port(port, &root, &binary, &server).await?;
     let stderr_path = root.join("opencode-startup.log");
     let stderr = tempfile::NamedTempFile::new_in(&root)?;
     factory_platform::private_file(stderr.path())?;
     let stderr = stderr.persist(&stderr_path)?;
     #[cfg(windows)]
     let job = factory_platform::child_job::ChildJob::new()?;
-    let mut child = command()
-        .args([
-            "serve",
-            "--hostname",
-            "127.0.0.1",
-            "--port",
-            &port.to_string(),
-        ])
+    let mut child = factory_opencode::isolated_runtime::server_command(
+        command(), &server, factory_opencode::isolated_runtime::Scope::Repository, port,
+    )
+        .stdout(Stdio::from(stderr.try_clone()?))
         .stderr(Stdio::from(stderr))
         .spawn()
         .context("Factory-OpenCode konnte nicht gestartet werden")?;
@@ -413,7 +436,8 @@ pub(crate) async fn refresh(settings: &Path, registration: &Path, factory_url: &
             .parent()
             .context("Missing runtime directory")?
             .join("config/opencode/opencode.jsonc");
-        write_config(&settings, &config, factory_url, local).await?;
+        let rtk = factory_opencode::rtk::binary(registration.parent().context("Missing runtime directory")?).await?;
+        write_config(&settings, &config, factory_url, local, &rtk).await?;
     }
     Ok(())
 }
@@ -452,7 +476,7 @@ fn claude_agent_is_native_and_requires_local_opt_in() {
     assert_eq!(config["providers"]["claude-agent"], serde_json::json!({"settings":{"configDir":directory.path()}}));
 }
 
-async fn write_config(settings: &Settings, output: &Path, factory_url: &str, local: bool) -> Result<()> {
+async fn write_config(settings: &Settings, output: &Path, factory_url: &str, local: bool, rtk: &Path) -> Result<()> {
     ensure!(
         settings
             .config
@@ -470,6 +494,10 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str, loc
     if let Some(key_file) = &settings.model_key_file {
         ensure!(key_file.is_absolute(), "Model key file path must be absolute");
         add_gateway_config(factory_url, key_file, &mut content).await?;
+        let key = fs::read_to_string(key_file)?;
+        factory_opencode::native_access::configure_client(&mut content,
+            output.parent().context("Missing configuration directory")?,
+            factory_url,key.trim_end_matches(['\n','\r']))?;
     }
     configure_claude_agent(&mut content, settings.claude_agent_config_dir.as_deref(), local)?;
     let plugin = owned_dir(&output.parent().context("Missing configuration directory")?.join("yoloforge-direct-intents"))?;
@@ -503,6 +531,7 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str, loc
         }
     }
     content["plugins"].as_array_mut().unwrap().push(serde_json::json!(cache_plugin));
+    factory_opencode::token_saving::configure(&mut content, output.parent().context("Missing configuration directory")?, Some(rtk))?;
     let content = serde_json::to_vec(&content)?;
     if fs::read(output).is_ok_and(|existing| existing == content) {
         return Ok(());
@@ -666,6 +695,12 @@ async fn add_gateway_config(factory_url: &str, key_file: &Path, config: &mut Val
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
             "Invalid Factory provider alias"
         );
+        if factory_opencode::native_access::integration(&access.id).is_some() {
+            rules_list.push(serde_json::json!({"action":"provider.use","resource":access.id,"effect":"allow"}));
+            let provider = factory_opencode::native_access::provider_for_access(&access.id,&access.name,access.models);
+            providers.insert(access.id,provider);
+            continue;
+        }
         let models = access
             .models
             .into_iter()
@@ -894,9 +929,6 @@ pub(crate) fn validate_workspace(workspace: &Path) -> Result<()> {
 
 pub(crate) fn validate_workspace_with_profile(workspace: &Path, managed_integrations: bool) -> Result<()> {
     let workspace = workspace.canonicalize()?;
-    for ancestor in workspace.ancestors().skip(1) {
-        no_ambient_config(ancestor)?;
-    }
     let oc = workspace.join(".opencode");
     if exists(&oc)? {
         ensure!(
@@ -1135,7 +1167,7 @@ mod tests {
     }
 
     #[test]
-    fn personal_binary_installation_does_not_block_a_private_runtime_or_workspace() {
+    fn personal_configuration_outside_the_repo_is_ignored() {
         let dir = tempfile::tempdir().unwrap();
         let install = dir.path().join(".opencode");
         fs::create_dir_all(install.join("bin")).unwrap();
@@ -1145,35 +1177,30 @@ mod tests {
         fs::write(install.join(".gitignore"), "*").unwrap();
         let workspace = dir.path().join("factory/runtime/workspace");
         fs::create_dir_all(&workspace).unwrap();
-        no_ambient_config(dir.path()).unwrap();
         validate_workspace(&workspace).unwrap();
         assert_eq!(fs::read_to_string(install.join("package-lock.json")).unwrap(), "{}");
         for name in ["agents", "commands", "skills", "plugins", "plugin", "unknown"] {
             let external = install.join(name);
             fs::create_dir(&external).unwrap();
-            assert!(no_ambient_config(dir.path()).is_err(), "{name} must remain blocked");
-            assert!(validate_workspace(&workspace).is_err());
+            validate_workspace(&workspace).unwrap();
             fs::remove_dir(external).unwrap();
         }
         for name in ["opencode.json", "opencode.jsonc"] {
             let external = install.join(name);
             fs::write(&external, "{}").unwrap();
-            assert!(no_ambient_config(dir.path()).is_err(), "{name} must remain blocked");
+            validate_workspace(&workspace).unwrap();
             fs::remove_file(external).unwrap();
         }
     }
 
     #[test]
-    fn rejects_config_in_a_worktree_ancestor_and_symlinks() {
+    fn ignores_ancestor_configuration_but_rejects_repo_symlinks() {
         let dir = tempfile::tempdir().unwrap();
         let workspace = dir.path().join("repo");
         fs::create_dir(&workspace).unwrap();
         let foreign = dir.path().join("opencode.json");
         fs::write(&foreign, "{}").unwrap();
-        assert!(validate_workspace(&workspace)
-            .unwrap_err()
-            .to_string()
-            .contains("Externe OpenCode-Konfiguration"));
+        validate_workspace(&workspace).unwrap();
         fs::remove_file(&foreign).unwrap();
         crate::test_symlink_file(&foreign, workspace.join(".opencode")).unwrap();
         assert!(validate_workspace(&workspace).is_err());

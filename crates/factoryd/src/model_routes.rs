@@ -19,6 +19,21 @@ pub(super) async fn setup(
     Json(serde_json::json!({"managed": gateway.is_some()}))
 }
 
+pub(super) async fn usage(
+    State(app): State<App>,
+    gateway: Option<axum::Extension<model_gateway::Gateway>>,
+) -> Response {
+    let Some(axum::Extension(gateway))=gateway else {
+        return error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,
+            "Die native Provider-Verbindung ist gerade nicht verfügbar");
+    };
+    match gateway.provider_usage(app.store).await {
+        Ok(rows)=>([(axum::http::header::CACHE_CONTROL,"no-store")],Json(rows)).into_response(),
+        Err(_)=>error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,
+            "Provider-Kontingente können gerade nicht geladen werden"),
+    }
+}
+
 pub(super) async fn set_factory(
     State(app): State<App>,
     axum::Extension(principal): axum::Extension<Principal>,

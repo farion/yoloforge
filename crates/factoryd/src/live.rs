@@ -66,6 +66,8 @@ async fn stream_response(
         },
         |mut feed| async move {
             loop {
+                let store = feed.app.store.clone();
+                let changed = store.events_changed().notified();
                 if feed.app.stopping.load(std::sync::atomic::Ordering::Relaxed) {
                     return None;
                 }
@@ -101,7 +103,8 @@ async fn stream_response(
                 .ok()?;
                 feed.pending = page.events.into();
                 if feed.pending.is_empty() {
-                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    // Standalone events and shutdown still get a bounded reconciliation.
+                    let _ = tokio::time::timeout(Duration::from_millis(250), changed).await;
                 }
             }
         },

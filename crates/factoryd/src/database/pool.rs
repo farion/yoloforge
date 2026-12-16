@@ -6,6 +6,7 @@ struct Runtime {
     url: String,
     schema: String,
     setup: String,
+    work_wakeups: Arc<crate::work_wakeup::Wakeups>,
     // Outlives every pooled connection and runtime-schema cleanup.
     _embedded: Option<Arc<super::embedded::Server>>,
 }
@@ -25,7 +26,8 @@ impl r2d2::ManageConnection for Manager {
     type Error = Error;
 
     fn connect(&self) -> Result<Connection> {
-        let connection = Connection::connect(self.0.url.clone())?;
+        let mut connection = Connection::connect(self.0.url.clone())?;
+        connection.work_wakeups = Some(self.0.work_wakeups.clone());
         connection.execute_batch(&self.0.setup)?;
         if self.1 {
             connection.execute_batch("SET default_transaction_read_only=on")?;
@@ -84,6 +86,7 @@ impl Drop for Lease {
 pub struct Pool {
     general: r2d2::Pool<Manager>,
     readers: r2d2::Pool<Manager>,
+    pub(crate) work_wakeups: Arc<crate::work_wakeup::Wakeups>,
 }
 
 impl Pool {
@@ -121,6 +124,7 @@ impl Pool {
             url: connection.url.clone(),
             schema,
             setup,
+            work_wakeups: Default::default(),
             _embedded: connection.embedded.clone(),
         });
         connection.execute_batch(&runtime.setup)?;
@@ -139,7 +143,7 @@ impl Pool {
         };
         let readers = build(size / 2, true)?;
         let general = build(size - size / 2, false)?;
-        let pool = Self { general, readers };
+        let pool = Self { general, readers, work_wakeups: runtime.work_wakeups.clone() };
         // Fail startup rather than discover unusable session setup on first request.
         drop(pool.get()?);
         drop(pool.read()?);

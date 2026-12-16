@@ -129,10 +129,10 @@ final class ProjectAutomation {
         return "";
     }
     private static String unquote(String word){return word.replaceAll("^[\"']+|[\"']+$","");}
-    private static String toolStatus(JSONObject tool){
+    static String toolStatus(JSONObject tool){
         JSONObject details=tool.optJSONObject("state");
-        String status=IntentFlow.field(details,"status");
-        return status.isEmpty()?IntentFlow.field(tool,"status"):status;
+        if(details!=null&&details.opt("status") instanceof String status&&!status.trim().isEmpty())return status;
+        return tool.opt("status") instanceof String status&&!status.trim().isEmpty()?status:"";
     }
     static boolean toolRunning(JSONObject tool){
         String status=toolStatus(tool);

@@ -4,39 +4,51 @@ def versionParts = (cargoVersion =~ /^(\d+)\.(\d+)\.(\d+)/)[0]
 def androidVersionCode = versionParts[1].toInteger() * 1000000 + versionParts[2].toInteger() * 10000 + versionParts[3].toInteger() * 100 + (cargoVersion.contains('-') ? 1 : 99)
 def signingPath = System.getenv('YOLOFORGE_ANDROID_KEYSTORE')
 android {
-    namespace 'dev.yoloforge.mobile'
-    compileSdk 36
+    namespace = 'dev.yoloforge.mobile'
+    compileSdk = 36
     defaultConfig {
-        applicationId 'com.trigonmedia.yoloforge'
-        minSdk 26
-        targetSdk 36
-        versionCode androidVersionCode
-        versionName cargoVersion
-        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        applicationId = 'com.trigonmedia.yoloforge'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = androidVersionCode
+        versionName = cargoVersion
+        testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
         buildConfigField 'String', 'RELEASE_CERTIFICATE', '"' + rootProject.file('release-certificate.sha256').text.trim() + '"'
     }
-    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-    buildFeatures { buildConfig true }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    buildFeatures { buildConfig = true }
+    lint {
+        warningsAsErrors = true
+        // Dependency update notices are network-dependent advice, not source defects.
+        // Keep the build reproducible with the reviewed, pinned toolchain/dependencies.
+        disable += ['AndroidGradlePluginVersion', 'GradleDependency', 'NewerVersionAvailable']
+        // API 37 adds a LAN runtime permission. Retain the tested API 36 behavior
+        // until that user-facing permission flow is implemented and tested.
+        disable += ['OldTargetApi']
+    }
     sourceSets { main { assets.srcDir(rootProject.file('../assets')) } }
     signingConfigs {
         if (signingPath) {
             release {
-                storeFile file(signingPath)
-                storePassword System.getenv('YOLOFORGE_ANDROID_STORE_PASSWORD')
-                keyAlias System.getenv('YOLOFORGE_ANDROID_KEY_ALIAS')
-                keyPassword System.getenv('YOLOFORGE_ANDROID_KEY_PASSWORD')
+                storeFile = file(signingPath)
+                storePassword = System.getenv('YOLOFORGE_ANDROID_STORE_PASSWORD')
+                keyAlias = System.getenv('YOLOFORGE_ANDROID_KEY_ALIAS')
+                keyPassword = System.getenv('YOLOFORGE_ANDROID_KEY_PASSWORD')
             }
         }
     }
     buildTypes {
         debug {
-            if (providers.gradleProperty('isolatedAndroidSmoke').isPresent()) { applicationIdSuffix '.smoke' }
+            if (providers.gradleProperty('isolatedAndroidSmoke').isPresent()) { applicationIdSuffix = '.smoke' }
         }
         release {
-            minifyEnabled false
-            if (signingPath) { signingConfig signingConfigs.release }
+            minifyEnabled = false
+            if (signingPath) { signingConfig = signingConfigs.release }
         }
     }
+}
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs.addAll(['-Xlint:deprecation', '-Werror'])
 }
 dependencies {
     implementation 'androidx.activity:activity:1.10.1'

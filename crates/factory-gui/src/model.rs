@@ -61,7 +61,7 @@ impl Page {
             Self::Tasks => icons::LIST_CHECKS,
             Self::Sessions => icons::TERMINAL_WINDOW,
             Self::Releases => icons::PACKAGE,
-            Self::ProjectActivity => icons::PULSE,
+            Self::ProjectActivity => icons::ROBOT,
             Self::Synchronization => icons::ARROWS_CLOCKWISE,
             Self::Reviewer => icons::CLIPBOARD_TEXT,
             Self::Orchestrator => icons::FLOW_ARROW,

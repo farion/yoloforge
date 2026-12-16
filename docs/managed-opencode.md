@@ -1,8 +1,86 @@
 # Factory-verwaltetes OpenCode (Vorschau)
 
+RTK OSS und Caveman gehören zu den verwalteten Runner-/Merger-Umgebungen.
+Versionen, automatische Installation und Schutzregeln: [Tokenverbrauch](token-efficiency.md).
+
+## Nativer Modellverkehr
+
+Verwaltete ChatGPT-Ausführungen verwenden OpenCodes natives
+`@opencode/ai/providers/openai/responses`, nicht den generischen
+OpenAI-kompatiblen Provider und nicht den Factory-Modellrelay.
+OpenCode sendet direkt an OpenAI; WebSocket-/Responses-Verarbeitung,
+Prompt-Cache-Key, Toolformate und Komprimierung bleiben native OpenCode-Logik.
+Modelllimits, Varianten und Fähigkeiten kommen aus dem nativen OpenCode-Katalog.
+
+Die zentrale Factory-OpenCode-Instanz bleibt Eigentümerin der Logins.
+Sie löst Zugangsdaten über ihre native Integration auf und erneuert OAuth-Tokens.
+Autorisierte Runner erhalten über `/v1/model-access/{access}/native` die zum
+gebundenen Zugang gehörige Autorisierung und freigegebene native Modellmetadaten.
+ChatGPT delegiert nur den kurzlebigen Zugriffstoken und die Account-ID;
+rotierende OAuth-Refresh-Tokens werden nicht verteilt. Diese Freigabe setzt
+einen vertrauenswürdigen Runner voraus: Modellverkehr geht nicht mehr durch
+einen zentralen Proxy, der jede Anfrage einzeln begrenzen könnte.
+Antworten sind mit `Cache-Control: no-store` markiert.
+
+Der Factory-Merger bindet seine bisherigen Zugangs-Aliasse über eine private
+native OpenCode-RPC. Dabei bleiben Credentials im zentralen OpenCode.
+Bestehende Factory-Zugangs-IDs und Session-IDs ändern sich nicht.
+Die alten Relays bleiben zur Kompatibilität mit älteren Clients vorhanden;
+neue verwaltete Konfigurationen dieser sieben Provider verwenden sie nicht.
+Die Factory implementiert keinen eigenen OAuth-Refresh mehr.
+
+| Zugang | Nativer Modellpfad |
+|---|---|
+| ChatGPT | Nativer OpenAI-Responses-Provider, direkt zu OpenAI |
+| Gemini, Anthropic, OpenRouter | Eigene native Protokollpakete und native Katalogmetadaten, direkt zum Anbieter |
+| GitHub Copilot | Unverändertes natives Copilot-Plugin für Discovery, Protokollwahl und Request-Header, direkt zu GitHub |
+| Ollama | Unverändertes natives Ollama-Plugin für `/api/tags` und `/api/show`, direkter kompatibler Modellverkehr |
+| LiteLLM | Nativer kompatibler Provider; native Basismodell-Metadaten plus explizite Deployment-Limits aus `/model/info`, sofern dieser Endpunkt freigegeben ist |
+| Claude Agent, OpenCode Free | Bereits native Direktanbindung, unverändert |
+| OpenCode Console | Weiterhin Factory-Relay; nicht Bestandteil dieser Umstellung |
+
+Ein schmaler Identitätsadapter führt die nativen Copilot-/Ollama-Plugins pro
+Factory-Zugang aus. Er übersetzt Provider-IDs, bindet den richtigen Credential
+und beschränkt die Modellauswahl; er implementiert weder Discovery noch Inferenz
+ein zweites Mal. Konten werden nicht global umgeschaltet. Ollama-Modelle werden
+erst nach nativer Discovery aktiv, damit keine geratenen Toolfähigkeiten oder
+Kontextlimits zum Start verwendet werden.
+
+API-Schlüssel und Copilots GitHub-Device-Token sind beim Anbieter nicht automatisch
+kurzlebig. Die Factory erneuert die delegierte Freigabe spätestens nach fünf
+Minuten; der Runner hält die enthaltenen Geheimnisse nur im Speicher, nicht im
+Credential-Store oder in seiner Konfiguration. Ein bereits ausgegebener
+API-Schlüssel lässt sich nur beim Anbieter selbst widerrufen. Daher dürfen nur
+vertrauenswürdige Runner diesen Zugang erhalten.
+
+Direktverkehr setzt voraus, dass die konfigurierten LiteLLM-/Ollama-Endpunkte vom
+ausführenden Host erreichbar sind. `127.0.0.1` bezeichnet dort den jeweiligen
+Runner, nicht den Factory-Host. Es gibt keinen stillen Rückfall auf einen Relay.
+
+Für die übrigen Provider wurde kein gleicher Cache-Verlust wie bei ChatGPT
+gemessen; die Umstellung erhält deren natives Verhalten, ohne eine bestimmte
+Cachequote zu versprechen.
+
 Die zentrale OpenCode-Instanz ist Teil jedes `factoryd`-Starts. Persönliche
 Dienste, Einstellungen und Logins werden nicht übernommen. Serverdatenbank
 vor einem Upgrade auf Schema 35 sichern.
+
+## Restkontingente im Menü
+
+Desktop und Android zeigen unter **AI Provider** die verbundenen, konfigurierten
+Zugänge. Der Balken nutzt die niedrigste verbleibende Prozentzahl der von OpenAI
+gemeldeten kontoweiten Codex-Zeitfenster. Modellbezogene Zusatzlimits, Abo,
+Reset-Zeiten und Aktualisierungszeit stehen im Tooltip; unter Android öffnet
+Antippen dieselben Details. Fehlende, abgelaufene oder offline nicht abrufbare
+Werte erscheinen grau, nicht als 0 %. Andere Provider ohne Kontingentmeldung
+bleiben ebenfalls grau.
+
+`GET /v1/models/usage` liefert ausschließlich Anzeigeinformationen, keine
+Credentials. Die Factory fragt OpenAIs `/backend-api/wham/usage` lesend mit dem
+gebundenen Login ab und hält das Ergebnis maximal 30 Sekunden bis zum nächsten
+Refresh im Arbeitsspeicher. Gleichzeitige Clients teilen sich diese Abfragen;
+langsame Anbieter werden im Hintergrund aktualisiert. Es entstehen keine
+Modellaufrufe und keine zusätzlichen Datenbanktabellen.
 
 ## Betrieb
 
@@ -14,6 +92,56 @@ Bedarf in dieses private Verzeichnis, prüft die fest hinterlegte SHA-512-Summe
 und verwendet es bei weiteren Starts wieder. Ein absoluter Pfad in
 `FACTORY_OPENCODE_BIN` hat Vorrang; persönliche Installationen aus dem `PATH`
 werden nicht übernommen. Es gibt keinen Gateway-Schalter.
+
+Das zentrale OpenCode liest seine Konfiguration ausschließlich aus
+`factory.sqlite3.opencode/config/opencode/`. Automatische Projektkonfiguration
+und Claude-Code-Konfigurationsübernahme sind dort abgeschaltet; geerbte
+OpenCode-Umgebungsvariablen werden ebenfalls nicht übernommen. Persönliche
+`.opencode`-Verzeichnisse und `opencode.json(c)` neben oder oberhalb der
+Factory-Datenbank werden weder eingelesen noch als Startfehler behandelt.
+Beim Runner kommen die freigegebenen Konfigurationen im jeweiligen Repository
+hinzu: Die Suche endet an der Wurzel des aktuellen Checkouts/Worktrees. Native
+Repo-Agents, Commands, Skills und Konfigurations-Neuladen bleiben erhalten.
+Übergeordnete und systemweite OpenCode-Konfiguration (auch `/etc/opencode`)
+wird nicht geladen und blockiert den Start nicht. Die bestehenden Prüfungen
+für nicht freigegebene Provider, Modelle und Plugins **im Repo** bleiben aktiv.
+
+Die Isolation verwendet den nativen `@opencode/server` und dessen
+Konfigurationsloader in derselben gepinnten Version wie das Binary. Nur die
+Suchgrenze und Systemkonfigurationssuche werden angepasst; es gibt keinen
+zweiten Konfigurationsparser. Das Binary bringt die benötigte Bun-Runtime mit.
+Auch diese Runtime erhält feste eigene Bun-/TypeScript-Konfigurationsdateien;
+automatisches Laden von `.env` und automatisches Nachinstallieren beim
+Serverstart sind deaktiviert. Die Grenze betrifft die Konfigurationserkennung,
+nicht die normalen, durch Permissions geregelten Dateizugriffe der Agenten.
+Beim ersten direkten Start werden die zusätzlich benötigten Servermodule über
+das eingebettete `bun.lock` integritätsgeprüft und ohne Installationsskripte im
+privaten Runtime-Verzeichnis installiert. Weitere Starts verwenden diesen Cache.
+Container-Images installieren die Module bereits beim Build. Für andere
+Offline-Installationen kann `FACTORY_OPENCODE_RUNTIME_DIR` auf ein entsprechend
+vorbereitetes Verzeichnis zeigen; Quellen und Lockfile müssen exakt zum
+Factory-Build passen. Die bisherige private `data/opencode/opencode.db` mit
+Sessions und Zugängen wird unverändert weiterverwendet.
+Startdiagnosen beider Instanzen stehen im jeweiligen privaten
+`opencode-startup.log`.
+
+Zustandslose Grenztests sind Teil des nativen Preflights. Zusätzlicher Test
+gegen den echten gepinnten Loader, ohne Server oder Datenbank:
+
+```sh
+cd crates/factory-opencode/runtime
+BUN_BE_BUN=1 /pfad/zum/opencode install --frozen-lockfile --ignore-scripts
+BUN_BE_BUN=1 /pfad/zum/opencode test ./native-discovery.test.mjs
+BUN_BE_BUN=1 /pfad/zum/opencode server.js --check
+FACTORY_TEST_OPENCODE_MODULES="$PWD/node_modules" BUN_BE_BUN=1 /pfad/zum/opencode test \
+  ../tests/native_access.test.mjs ../tests/native_provider_runtime.test.mjs
+```
+
+Die Provider-Tests verwenden die echten gepinnten Plugin-/Protokollmodule mit
+In-Memory-Registries und simuliertem HTTP. Sie prüfen unter anderem Copilot-
+Header, Protokollwahl und Kontenwechsel sowie Ollama-Kontextlimits und
+Tool-/Bildfähigkeiten. Es werden weder Dienste noch Datenbanken gestartet und
+keine echten Anbieteranfragen gesendet.
 
 Der Server erzeugt dort auch `model.key`. Dieser Schlüssel gewährt ausschließlich
 Zugriff auf den Modellkatalog und Modellaufrufe, nicht auf Zugangsdaten oder die
@@ -46,7 +174,7 @@ OpenCode-Hintergrunddiensts entfällt auch für alte Runner; explizit
 registrierte Alt-Instanzen bleiben kompatibel.
 
 Das Runner-Image wird mit `docker build -f deploy/Dockerfile.runner -t yoloforge-runner:development .`
-gebaut und bringt das geprüfte Binary bereits mit. Pro Container eine eigene
+gebaut und bringt das geprüfte Binary samt Servermodulen bereits mit. Pro Container eine eigene
 Runner-ID und ein eigenes persistentes `/data` für Journal, Worktrees und
 OpenCode verwenden. Dem Runner außerdem seine Zugangsdaten und die Datei mit
 dem Modellschlüssel bereitstellen. `--server` muss auf die vom Runner erreichbare

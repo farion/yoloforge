@@ -1,0 +1,93 @@
+package dev.yoloforge.mobile;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+/** Only provider-reported quotas. Never estimate from local token counters. */
+final class ProviderUsage {
+    interface Reader {Object read(String path)throws Exception;}
+    record Read(JSONArray rows,String error){}
+
+    static Read read(Reader reader){
+        String error=null;
+        try{
+            Object value=reader.read("/v1/models/usage");
+            if(!(value instanceof JSONArray rows))throw new IllegalArgumentException("quota response");
+            if(rows.length()>0)return new Read(rows,null);
+        }catch(Exception failure){
+            error=failure instanceof Api.HttpFailure http&&http.status==404
+                ?"Diese Factory unterstützt die Kontingentabfrage noch nicht."
+                :"Kontingente konnten nicht geladen werden. Wird automatisch erneut versucht.";
+        }
+        // Use the established connected-access API when quota data is absent.
+        // Configuration alone is not proof of an active connection.
+        JSONArray rows=new JSONArray();
+        boolean incomplete=false;
+        try{
+            JSONObject settings=(JSONObject)reader.read("/v1/model-settings");
+            JSONArray accesses=settings.getJSONArray("accesses");
+            for(int i=0;i<accesses.length();i++){
+                JSONObject access=accesses.getJSONObject(i);
+                try{
+                    String id=access.getString("id");
+                    JSONObject status=(JSONObject)reader.read("/v1/model-settings/accesses/"+id+"/status");
+                    String state=status.getString("state");
+                    if(!state.equals("ready")&&!state.equals("local_only"))continue;
+                    rows.put(new JSONObject().put("access_id",id).put("name",access.getString("name"))
+                        .put("provider_id",id).put("windows",new JSONArray())
+                        .put("plan",JSONObject.NULL).put("checked_unix_ms",JSONObject.NULL)
+                        .put("issue","request_failed"));
+                }catch(Exception failure){incomplete=true;}
+            }
+        }catch(Exception failure){incomplete=true;}
+        if(incomplete&&error==null)error="Provider konnten nicht geladen werden. Wird automatisch erneut versucht.";
+        return new Read(incomplete&&rows.length()==0?null:rows,error);
+    }
+
+    static Double remaining(JSONObject row,long now,boolean online){
+        if(!online||!row.isNull("issue"))return null;
+        Double remaining=null;
+        JSONArray windows=row.optJSONArray("windows");
+        if(windows==null)return null;
+        for(int i=0;i<windows.length();i++){
+            JSONObject window=windows.optJSONObject(i);
+            if(window==null||!window.isNull("scope"))continue;
+            if(!window.isNull("resets_unix_ms")&&window.optLong("resets_unix_ms")<=now)return null;
+            double value=window.optDouble("remaining_percent",Double.NaN);
+            if(!Double.isFinite(value))continue;
+            value=Math.max(0,Math.min(100,value));
+            remaining=remaining==null?value:Math.min(remaining,value);
+        }
+        return remaining;
+    }
+    static String time(long millis){
+        return new SimpleDateFormat("dd.MM. HH:mm",Locale.getDefault()).format(new Date(millis));
+    }
+    static String details(JSONObject row,boolean online,long now){
+        StringBuilder text=new StringBuilder(row.optString("name")).append("\n").append(row.optString("provider_id"));
+        if(!row.isNull("plan"))text.append("\nAbo: ").append(row.optString("plan"));
+        if(!online)text.append("\nKeine Verbindung zur Factory.");
+        JSONArray windows=row.optJSONArray("windows");
+        if(windows!=null)for(int i=0;i<windows.length();i++){
+            JSONObject window=windows.optJSONObject(i);if(window==null)continue;
+            double seconds=window.optDouble("duration_seconds");
+            text.append("\n");
+            if(!window.isNull("scope"))text.append(window.optString("scope")).append(": ");
+            text.append(String.format(Locale.getDefault(),"%.1f %s: %.0f %% verbleibend",
+                seconds/(seconds>=86400?86400:3600),seconds>=86400?"Tage":"Stunden",
+                window.optDouble("remaining_percent")));
+            if(!window.isNull("resets_unix_ms"))text.append("\nZurücksetzung: ").append(time(window.optLong("resets_unix_ms")));
+        }
+        switch(row.optString("issue","")){
+            case "not_reported" -> text.append("\nDieser Provider meldet kein Restkontingent.");
+            case "authentication_required" -> text.append("\nKontingentabfrage erfordert eine gültige Anmeldung.");
+            case "request_failed" -> text.append("\nKontingentabfrage fehlgeschlagen. Wird automatisch erneut versucht.");
+            default -> {if(online&&remaining(row,now,true)==null)text.append("\nKontingent wird aktualisiert.");}
+        }
+        if(!row.isNull("checked_unix_ms"))text.append("\nAktualisiert: ").append(time(row.optLong("checked_unix_ms")));
+        return text.toString();
+    }
+}
