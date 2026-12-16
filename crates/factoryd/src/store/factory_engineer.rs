@@ -17,6 +17,10 @@ pub(super) fn track(tx: &Transaction<'_>, direct: &Direct, command: CommandId) -
 }
 
 pub(super) fn prompt(tx: &Transaction<'_>, direct: &mut Direct, body: &PromptDirect) -> Result<()> {
+    admit(tx,direct,Some(body))
+}
+
+fn admit(tx: &Transaction<'_>, direct: &mut Direct, body: Option<&PromptDirect>) -> Result<()> {
     let actor = super::factory_merger::actor();
     let factory = direct.stream_id.map(|id| work::stream(tx,id))
         .transpose()?.is_some_and(|stream| stream.runner_id == actor);
@@ -28,7 +32,7 @@ pub(super) fn prompt(tx: &Transaction<'_>, direct: &mut Direct, body: &PromptDir
                 VALUES($1,$2) ON CONFLICT(previous_command_id) DO NOTHING",
                 params![previous.id.to_string(),direct.id.to_string()])?;
         }
-        let requested = body.selection.as_ref().or(direct.selection.as_ref());
+        let requested = body.and_then(|body|body.selection.as_ref()).or(direct.selection.as_ref());
         let model = requested.and_then(|selection| selection.model.clone())
             .or(models::role_selection(tx,project.id,"implementer")?)
             .unwrap_or(factory_protocol::models::ModelSelection {
@@ -52,7 +56,7 @@ pub(super) fn prompt(tx: &Transaction<'_>, direct: &mut Direct, body: &PromptDir
         direct.root_command_id=None;
         direct.current_command_id=None;
         direct.preparation_failed=false;
-        directs::prepare_turn(tx,direct,owner.id,body.request_id)?;
+        directs::prepare_turn(tx,direct,owner.id,body.map_or_else(RequestId::new,|body|body.request_id))?;
         // Keep the FIFO order of unsent inputs. Never replay a native legacy turn.
         let old_pending=workflow_storage::load_direct_pending_turn(tx,direct.id)?;
         let queued=if old_pending.is_none() {workflow_storage::next_direct_prompt(tx,direct.id)?} else {None};
@@ -62,22 +66,47 @@ pub(super) fn prompt(tx: &Transaction<'_>, direct: &mut Direct, body: &PromptDir
                 Some(directs::Turn {request_id:Some(input.request_id),prompt:input.prompt,
                     images:input.images,files:input.files,mcps:Some(mcps.clone())})
             } else {None};
-        let incoming=directs::Turn {request_id:Some(body.request_id),prompt:body.prompt.clone(),
-            images:body.images.clone(),files:body.files.clone(),mcps:Some(mcps.clone())};
+        let incoming=body.map(|body|directs::Turn {request_id:Some(body.request_id),prompt:body.prompt.clone(),
+            images:body.images.clone(),files:body.files.clone(),mcps:Some(mcps.clone())});
         if let Some(mut first)=first {
             first.mcps=Some(mcps);
             workflow_storage::save_direct_pending_turn(tx,direct.id,&first)?;
-            queue(tx,direct,body)?;
-        } else {
+            if let Some(body)=body {queue(tx,direct,body)?;}
+        } else if let Some(incoming)=incoming {
             workflow_storage::save_direct_pending_turn(tx,direct.id,&incoming)?;
+        } else {
+            return Err(StoreError::WorkConflict);
         }
         event(tx,"direct.state",direct.id.to_string(),direct)?;
     } else {
-        queue(tx,direct,body)?;
+        if let Some(body)=body {queue(tx,direct,body)?;}
         directs::advance(tx,direct)?;
     }
     workflow_storage::save_direct(tx,direct)?;
     event(tx,"direct.prompted",direct.id.to_string(),direct)?;
+    Ok(())
+}
+
+pub(super) fn migrate_queued(tx: &Transaction<'_>) -> Result<()> {
+    let ids=tx.prepare("SELECT d.id FROM directs d JOIN streams s ON s.id=d.stream_id
+        JOIN active_projects p ON p.id=d.project_id WHERE d.release_agent AND NOT d.deleted
+        AND d.state='open' AND NOT p.paused AND s.runner_id<>$1
+        AND (EXISTS(SELECT 1 FROM session_prompt_queue q WHERE q.deferred_direct_id=d.id)
+            OR EXISTS(SELECT 1 FROM direct_pending_turns turn WHERE turn.direct_id=d.id))
+        ORDER BY d.created_ms LIMIT 16")?.query_map([FACTORY_EXECUTOR_ID],|r|r.get::<_,String>(0))?
+        .collect::<pg::Result<Vec<_>>>()?;
+    for id in ids {
+        let mut direct=workflow_storage::load_direct(tx,id.parse().map_err(|_|StoreError::Internal)?)?;
+        tx.execute_batch("SAVEPOINT factory_engineer_admit")?;
+        match admit(tx,&mut direct,None) {
+            Ok(())=>tx.execute_batch("RELEASE factory_engineer_admit")?,
+            Err(error @ (StoreError::Invalid(_) | StoreError::WorkConflict))=>{
+                tx.execute_batch("ROLLBACK TO factory_engineer_admit; RELEASE factory_engineer_admit")?;
+                eprintln!("Project Engineer {id}: Factory-Start wird erneut versucht: {error:?}");
+            }
+            Err(error)=>return Err(error),
+        }
+    }
     Ok(())
 }
 

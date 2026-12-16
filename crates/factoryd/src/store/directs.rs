@@ -605,6 +605,7 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
 /// Retry admission on the scheduler as well as on completion. Pauses and
 /// temporarily unavailable integrations must not discard an accepted prompt.
 pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
+    super::factory_engineer::migrate_queued(tx)?;
     let mut statement = tx.prepare("SELECT d.id FROM directs d JOIN commands c ON c.id=d.current_command_id
         JOIN active_projects p ON p.id=d.project_id
         WHERE NOT d.deleted AND d.state!='archived' AND NOT p.paused AND c.state IN ('succeeded','failed')
