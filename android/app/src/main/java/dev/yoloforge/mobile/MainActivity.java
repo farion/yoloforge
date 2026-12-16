@@ -1203,19 +1203,22 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ui(()->{if(generation!=opened)return;
                 page.removeView(loading);
                 for(String kind:new String[]{"value","secret"}){
-                    sectionLabel(page,"secret".equals(kind)?"Secrets":"Werte");
+                    LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);page.addView(heading);
+                    TextView title=label(this,"secret".equals(kind)?"Secrets":"Werte",16,TEXT);
+                    title.setTypeface(null,android.graphics.Typeface.BOLD);
+                    heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+                    iconButton(heading,R.drawable.ic_plus,"Hinzufügen",()->valueEditor(project,data,null,kind));
                     valueTableHeader();
                     for(JSONObject entry:records(data.optJSONArray("entries"))){
                         if(!kind.equals(entry.optString("kind")))continue;
                         String key=entry.optString("key");
-                        String name=key+(entry.optBoolean("shadows_factory")?"\nÜberschreibt Factory-Eintrag":"");
-                        valueTableRow(name,"secret".equals(kind)?"Gespeichert (verdeckt)":entry.optString("value"),entry.optString("description"),false);
-                        LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END);page.addView(actions);
-                        button(actions,"Bearbeiten",()->valueEditor(project,data,entry,kind));
-                         button(actions,"Löschen",()->valueDelete(project,path,key));
+                        LinearLayout row=valueTableRow(key,"secret".equals(kind)?"Gespeichert (verdeckt)":entry.optString("value"),entry.optString("description"),false);
+                        if(entry.optBoolean("shadows_factory"))row.getChildAt(0).setTooltipText(key+"\nÜberschreibt Factory-Eintrag");
+                        LinearLayout actions=(LinearLayout)row.getChildAt(3);
+                        iconButton(actions,R.drawable.ic_pencil_simple,"Bearbeiten",()->valueEditor(project,data,entry,kind));
+                        iconButton(actions,R.drawable.ic_trash,"Löschen",()->valueDelete(project,path,key));
                         divider(page);
                     }
-                    button("Hinzufügen",()->valueEditor(project,data,null,kind));
                 }
             });
         }catch(Exception failure){ui(()->{if(generation==opened){
@@ -1226,13 +1229,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     private void valueTableHeader(){valueTableRow("Key","Wert","Beschreibung",true);}
 
-    private void valueTableRow(String key,String value,String description,boolean heading){
-        LinearLayout row=new LinearLayout(this);row.setPadding(0,dp(8),0,dp(8));page.addView(row);
+    private LinearLayout valueTableRow(String key,String value,String description,boolean heading){
+        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8),dp(4),dp(8),dp(4));page.addView(row,new LinearLayout.LayoutParams(-1,-2));
+        if(heading)row.setBackgroundColor(INPUT);
         for(String word:new String[]{key,value,description}){
-            TextView cell=label(this,word,heading?13:14,heading?MUTED:TEXT);
+            TextView cell=label(this,word.replace('\n',' ').replace('\r',' '),heading?13:14,TEXT);
+            cell.setSingleLine(true);cell.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            cell.setGravity(Gravity.CENTER_VERTICAL);cell.setTooltipText(word);
+            if(heading)cell.setTypeface(null,android.graphics.Typeface.BOLD);
             cell.setPadding(0,0,dp(8),0);
             row.addView(cell,new LinearLayout.LayoutParams(0,-2,1));
         }
+        LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
+        row.addView(actions,new LinearLayout.LayoutParams(dp(96),heading?dp(32):-2));
+        return row;
     }
 
     private void valueEditor(JSONObject project,JSONObject data,JSONObject entry,String kind){

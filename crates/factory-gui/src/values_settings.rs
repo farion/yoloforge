@@ -298,7 +298,6 @@ impl View {
                 }
             }
         }
-        design::section_heading(ui, crate::tr!("Werte und Secrets"));
         if !self.dialog_open() {
             if self.pending.is_some() {
                 ui.spinner();
@@ -320,65 +319,50 @@ impl View {
             egui::ScrollArea::vertical()
                 .id_salt((project, "values-list"))
                 .max_height((bottom - ui.cursor().top()).max(0.0))
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
                     for (kind, title) in [
                         (Kind::Value, crate::tr!("Werte")),
                         (Kind::Secret, "Secrets"),
                     ] {
                         ui.horizontal(|ui| {
-                            ui.heading(title);
-                            let add = ui.button(crate::tr!("Hinzufügen"));
-                            #[cfg(test)]
-                            if kind == Kind::Value {
-                                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-values-add"), add.rect));
-                            }
-                            if add.clicked() {
-                                self.dialog = Some(Dialog::Edit(Form::new(kind)));
-                            }
-                        });
-                        egui::Grid::new((project, title, "entries"))
-                            .striped(true)
-                            .max_col_width((ui.available_width() / 4.0).max(70.0))
-                            .show(ui, |ui| {
-                                ui.strong(crate::tr!("Key"));
-                                ui.strong(crate::tr!("Wert"));
-                                ui.strong(crate::tr!("Beschreibung"));
-                                ui.label("");
-                                ui.end_row();
-                                for entry in catalog
-                                    .entries
-                                    .iter()
-                                    .filter(|e| e.metadata.input.kind == kind)
-                                {
-                                    ui.vertical(|ui| {
-                                        ui.monospace(&entry.metadata.input.key);
-                                        if entry.shadows_factory {
-                                            ui.small(crate::tr!("Überschreibt Factory-Eintrag"));
-                                        }
-                                    });
-                                    ui.label(
-                                        if kind == Kind::Secret { crate::tr!("Gespeichert (verdeckt)") }
-                                        else { entry.value.as_deref().unwrap_or_default() },
-                                    );
-                                    ui.label(&entry.metadata.description);
-                                    ui.vertical(|ui| {
-                                        let edit = ui.button(crate::tr!("Bearbeiten"));
-                                        let delete = ui.button(crate::tr!("Löschen"));
-                                        #[cfg(test)]
-                                        ui.ctx().data_mut(|data| {
-                                            data.insert_temp(egui::Id::new("test-values-edit"), edit.rect);
-                                            data.insert_temp(egui::Id::new("test-values-delete"), delete.rect);
-                                        });
-                                        if edit.clicked() {
-                                            self.dialog = Some(Dialog::Edit(Form::edit(entry)));
-                                        }
-                                        if delete.clicked() {
-                                            self.dialog = Some(Dialog::Delete(entry.metadata.input.key.clone()));
-                                        }
-                                    });
-                                    ui.end_row();
+                            design::section_heading(ui, title);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let add = design::icon_button(ui, egui_phosphor::regular::PLUS, crate::tr!("Hinzufügen"), None);
+                                #[cfg(test)]
+                                if kind == Kind::Value {
+                                    ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-values-add"), add.rect));
+                                }
+                                if add.clicked() {
+                                    self.dialog = Some(Dialog::Edit(Form::new(kind)));
                                 }
                             });
+                        });
+                        values_row(ui, [crate::tr!("Key"), crate::tr!("Wert"), crate::tr!("Beschreibung")], true, false, false, |_| {});
+                        for (index, entry) in catalog.entries.iter()
+                            .filter(|e| e.metadata.input.kind == kind).enumerate()
+                        {
+                            let value = if kind == Kind::Secret { crate::tr!("Gespeichert (verdeckt)") }
+                                else { entry.value.as_deref().unwrap_or_default() };
+                            ui.push_id((title, &entry.metadata.input.key), |ui| {
+                                values_row(ui, [&entry.metadata.input.key, value, &entry.metadata.description],
+                                    false, index % 2 == 0, entry.shadows_factory, |ui| {
+                                    let edit = design::icon_button(ui, egui_phosphor::regular::PENCIL_SIMPLE, crate::tr!("Bearbeiten"), None);
+                                    let delete = design::icon_button(ui, egui_phosphor::regular::TRASH, crate::tr!("Löschen"), None);
+                                    #[cfg(test)]
+                                    ui.ctx().data_mut(|data| {
+                                        data.insert_temp(egui::Id::new("test-values-edit"), edit.rect);
+                                        data.insert_temp(egui::Id::new("test-values-delete"), delete.rect);
+                                    });
+                                    if edit.clicked() {
+                                        self.dialog = Some(Dialog::Edit(Form::edit(entry)));
+                                    }
+                                    if delete.clicked() {
+                                        self.dialog = Some(Dialog::Delete(entry.metadata.input.key.clone()));
+                                    }
+                                });
+                            });
+                        }
                         ui.separator();
                     }
                 });
@@ -501,6 +485,53 @@ impl View {
     }
 }
 
+/// Shared full-width geometry for Factory and project values, including the header.
+fn values_row(
+    ui: &mut egui::Ui,
+    cells: [&str; 3],
+    heading: bool,
+    striped: bool,
+    shadows_factory: bool,
+    actions: impl FnOnce(&mut egui::Ui),
+) {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), design::LIST_ROW_HEIGHT), egui::Sense::hover(),
+    );
+    if heading || striped {
+        ui.painter().rect_filled(rect, 0.0, if heading {
+            design::SEPARATOR_COLOR
+        } else {
+            ui.visuals().faint_bg_color
+        });
+    }
+    let padding = 8.0;
+    let action_width = 2.0 * design::ICON_BUTTON_SIZE + ui.spacing().item_spacing.x;
+    let text_width = (rect.width() - action_width - 5.0 * padding).max(0.0);
+    let widths = [text_width * 0.30, text_width * 0.27, text_width * 0.43];
+    let mut left = rect.left() + padding;
+    for (index, (text, width)) in cells.into_iter().zip(widths).enumerate() {
+        let cell = egui::Rect::from_min_size(egui::pos2(left, rect.top()), egui::vec2(width, rect.height()));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(cell).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+            let display = text.replace(['\r', '\n'], " ");
+            let mut rich = egui::RichText::new(display);
+            if heading { rich = rich.strong(); }
+            else if index == 0 { rich = rich.monospace(); }
+            let response = ui.add_sized(cell.size(), egui::Label::new(rich).truncate().halign(egui::Align::LEFT));
+            let tooltip = if index == 0 && shadows_factory {
+                format!("{text}\n{}", crate::tr!("Überschreibt Factory-Eintrag"))
+            } else { text.to_owned() };
+            response.on_hover_text(tooltip);
+        });
+        left += width + padding;
+    }
+    let actions_rect = egui::Rect::from_min_max(egui::pos2(left, rect.top()), rect.right_bottom() - egui::vec2(padding, 0.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(actions_rect).layout(egui::Layout::left_to_right(egui::Align::Center)), actions);
+    #[cfg(test)]
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(egui::Id::new(if heading { "test-values-header" } else { "test-values-row" }), rect);
+    });
+}
+
 fn grant_group<'a, T: Ord>(
     ui: &mut egui::Ui,
     title: &str,
@@ -544,6 +575,63 @@ fn grant_group<'a, T: Ord>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn values_table_uses_full_width_and_single_centered_action_row() {
+        let app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        for width in [360.0, 900.0] {
+            let mut rows = vec![];
+            let mut buttons = vec![];
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let available = ui.available_width();
+                    for heading in [true, false] {
+                        values_row(ui, ["A_VERY_LONG_KEY_THAT_MUST_BE_TRUNCATED", "long value ".repeat(30).as_str(), "first line\nsecond line"],
+                            heading, false, false, |ui| {
+                                if !heading {
+                                    buttons.push(design::icon_button(ui, egui_phosphor::regular::PENCIL_SIMPLE, crate::tr!("Bearbeiten"), None).rect);
+                                    buttons.push(design::icon_button(ui, egui_phosphor::regular::TRASH, crate::tr!("Löschen"), None).rect);
+                                }
+                            });
+                        let rect = ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(
+                            if heading { "test-values-header" } else { "test-values-row" }
+                        ))).unwrap();
+                        assert!((rect.width() - available).abs() < 0.1);
+                        assert_eq!(rect.height(), design::LIST_ROW_HEIGHT);
+                        rows.push(rect);
+                    }
+                });
+            });
+            assert_eq!(rows[0].x_range(), rows[1].x_range());
+            assert!(buttons[0].right() < buttons[1].left());
+            for button in buttons {
+                assert!(rows[1].contains_rect(button));
+                assert!((button.center().y - rows[1].center().y).abs() < 0.1);
+            }
+            let mut text = vec![];
+            for shape in &output.shapes {
+                crate::tests::shape_text(&shape.shape, &mut text);
+            }
+            assert!(text.iter().all(|text| !text.contains('\n')), "{text:?}");
+            fn check_galleys(shape: &egui::Shape, truncated: &mut bool) {
+                match shape {
+                    egui::Shape::Vec(shapes) => for shape in shapes { check_galleys(shape, truncated); },
+                    egui::Shape::Text(text) => {
+                        assert_eq!(text.galley.rows.len(), 1);
+                        *truncated |= text.galley.rows.iter().any(|row| row.glyphs.iter().any(|glyph| glyph.chr == '…'));
+                    }
+                    _ => {}
+                }
+            }
+            let mut truncated = false;
+            for shape in &output.shapes { check_galleys(&shape.shape, &mut truncated); }
+            assert!(truncated);
+        }
+    }
 
     #[test]
     fn agent_grants_show_current_names_and_preserve_wire_roles() {
