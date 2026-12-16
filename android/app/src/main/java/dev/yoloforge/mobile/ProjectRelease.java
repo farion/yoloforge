@@ -5,6 +5,11 @@ import org.json.*;
 
 final class ProjectRelease {
     private ProjectRelease(){}
+    static String busyReason(JSONObject overview){
+        return hasRunningRelease(overview)
+            ?"Ein anderer Release reserviert Tags und Veröffentlichung. Nach seinem Abschluss wird der Release-Start automatisch freigegeben."
+            :"Das Projekt ist pausiert. Projekt fortsetzen, um ein Release zu starten.";
+    }
     static boolean hasRunningRelease(JSONObject overview){
         JSONArray history=overview==null?null:overview.optJSONArray("history");
         if(history!=null)for(int i=0;i<history.length();i++)

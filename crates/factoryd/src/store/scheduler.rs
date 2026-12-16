@@ -488,8 +488,8 @@ impl Store {
                 return Err(StoreError::WorkConflict);
             }
             let project = super::relational::load_project(tx, ticket.project_id)?;
-            if project.paused || super::releases::locked(tx, project.id)? {
-                return Err(StoreError::Invalid("Projekt zuerst fortsetzen oder den laufenden Release abschließen."));
+            if project.paused {
+                return Err(StoreError::Invalid("Projekt zuerst fortsetzen."));
             }
             let stream: String = tx.query_row("SELECT stream_id FROM scheduler_runs WHERE ticket_id=$1",[id.to_string()],|r|r.get(0)).optional()?.ok_or(StoreError::WorkConflict)?;
             let owner = super::work::stream(tx, stream.parse().map_err(|_| StoreError::Internal)?)?;
@@ -1545,7 +1545,7 @@ impl Store {
         let policies=super::scheduler_policy::query(&tx,"WHERE p.enabled ORDER BY p.rowid NULLS FIRST",[])?;
         for mut p in policies {
             let since = super::super::unix_ms().saturating_sub(30_000);
-            if !p.enabled || super::releases::locked(&tx, p.project_id)? {
+            if !p.enabled {
                 continue;
             }
             let paused: bool = tx.query_row(

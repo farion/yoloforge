@@ -185,7 +185,6 @@ pub(super) fn recoverable_publication(tx: &Transaction<'_>, runner: RunnerId, id
     let command = super::command_storage::load(tx, command.parse().map_err(|_| StoreError::Internal)?)?;
     let owner=super::relational::load_stream(tx,owner.parse().map_err(|_|StoreError::Internal)?)?;
     let project=super::relational::load_project(tx,project.parse().map_err(|_|StoreError::Internal)?)?;
-    if super::releases::locked(tx, project.id)? { return Ok(None); }
     if command.kind != CommandKind::RunAgent || command.requires_target_git()
         || owner.runner_id != runner || owner.ownership_epoch != command.ownership_epoch
         || !matches!(owner.status, StreamState::Blocked | StreamState::Review)

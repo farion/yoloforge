@@ -37,10 +37,13 @@ public final class DesktopParityTest {
         JSONObject overview=new JSONObject().put("busy",true);
         assertFalse(ProjectRelease.hasRunningRelease(null));
         assertFalse(ProjectRelease.hasRunningRelease(overview));
+        assertTrue(ProjectRelease.busyReason(overview).contains("Projekt fortsetzen"));
         JSONObject release=new JSONObject().put("status","running").put("cancel_requested",true);
         overview.put("history",new JSONArray().put(new JSONObject().put("status","succeeded")).put(release));
         assertTrue(ProjectRelease.hasRunningRelease(overview));
+        assertTrue(ProjectRelease.busyReason(overview).contains("automatisch freigegeben"));
         release.put("status","cancelled");
         assertFalse(ProjectRelease.hasRunningRelease(overview));
+        assertTrue(ProjectRelease.busyReason(overview).contains("Projekt fortsetzen"));
     }
 }

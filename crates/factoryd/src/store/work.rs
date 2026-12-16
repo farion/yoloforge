@@ -598,9 +598,6 @@ impl Store {
         if owner.runner_id==super::factory_merger::actor() && !project_merger {
             return Err(StoreError::Invalid("Factory-Merger über den Projekt-Merger-Tab verwenden"));
         }
-        if super::releases::locked(tx, owner.project_id)? {
-            return Err(StoreError::WorkConflict);
-        }
         if super::manual_sessions::held(tx, id)? != manual_turn {
             return Err(StoreError::WorkConflict);
         }

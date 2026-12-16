@@ -122,9 +122,12 @@ fn checked_source(checkout: &Checkout, workspace_root: &Path) -> Result<(PathBuf
 /// A later release must never reset a previous execution or a personal workspace.
 fn snapshot_job(job: &Job, workspace_root: &Path) -> Result<Job> {
     ensure!(job.checkout.path == PROJECT_CHECKOUT, "Release requires a confirmed Factory project snapshot");
-    let (source, commit) = checked_source(&job.checkout, workspace_root)?;
-    ensure!(job.run.checkout_commit.as_ref() == Some(&commit),
-        "Release differs from the verified project commit; start a new release");
+    // Admission pins the object, not the mutable branch or synchronization ref.
+    // A concurrent integration may already have advanced both by dispatch time.
+    let source = crate::project_sync::repo(workspace_root, job.checkout.project);
+    let commit = job.run.checkout_commit.as_ref().context("Release has no pinned commit")?.clone();
+    ensure!(git(&source, &["rev-parse", "--verify", &format!("{commit}^{{commit}}")])? == commit,
+        "Pinned release commit is missing from the Runner project cache");
     ensure!(definition(&source, &commit)? == Configuration::Ready(job.definition.clone()),
         "Release configuration changed; confirm a new release");
     let releases = workspace_root.join(".project-releases");
@@ -135,6 +138,8 @@ fn snapshot_job(job: &Job, workspace_root: &Path) -> Result<Job> {
     ensure!(!path.exists(), "Release execution checkout already exists; inspect the previous execution before retrying");
     git(&parent, &["clone", "--no-checkout", "--no-hardlinks", "--",
         git_path(&source)?.as_ref(), git_path(&path)?.as_ref()])?;
+    // The pinned object can have become unreachable from the cloned branch refs.
+    git(&path, &["fetch", "--no-tags", "--", git_path(&source)?.as_ref(), &commit])?;
     // The local cache is an object source, never a publication destination.
     git(&path, &["remote", "remove", "origin"])?;
     git(&path, &["checkout", "-B", &job.checkout.branch, &commit])?;
@@ -558,7 +563,20 @@ mod tests {
         let mut personal_source = job.clone();
         personal_source.checkout.path = personal.to_str().unwrap().into();
         assert!(snapshot_job(&personal_source, &workspace).is_err());
+        // An integration after admission must not change or reject this release.
+        // Neither the mutable branch nor the sync acknowledgement is its pin.
+        git(&personal, &["add", SCRIPT]).unwrap();
+        git(&personal, &["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "-m", "Concurrent intent merge"]).unwrap();
+        let next = git(&personal, &["rev-parse", "HEAD"]).unwrap();
+        git(&source, &["fetch", "--", personal.to_str().unwrap(), "main:refs/heads/main"]).unwrap();
         let resolved = snapshot_job(&job, &workspace).unwrap();
+        assert_eq!(git(Path::new(&resolved.checkout.path), &["rev-parse", "HEAD"]).unwrap(), commit);
+        assert_eq!(git(&source, &["rev-parse", "refs/heads/main"]).unwrap(), next);
+        // Writes to a release branch cannot compete with the project target.
+        std::fs::write(Path::new(&resolved.checkout.path).join("release-artifact"), "isolated").unwrap();
+        assert!(!source.join("release-artifact").exists());
+        std::fs::remove_file(Path::new(&resolved.checkout.path).join("release-artifact")).unwrap();
         let updates = Mutex::new(Vec::new());
         execute_inner(&resolved, |update| {
             updates.lock().unwrap().push(update);
