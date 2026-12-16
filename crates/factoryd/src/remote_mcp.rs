@@ -32,6 +32,7 @@ pub struct Gateway(Arc<Keys>);
 struct Keys {
     vault: aead::LessSafeKey,
     lease: hmac::Key,
+    factory_lease: hmac::Key,
     oauth_pending: tokio::sync::Mutex<BTreeMap<String, oauth::Attempt>>,
     oauth_results: tokio::sync::Mutex<BTreeMap<String, oauth::Outcome>>,
     oauth_refresh: tokio::sync::Mutex<()>,
@@ -55,9 +56,15 @@ impl Gateway {
             .map_err(|_| anyhow::anyhow!("Invalid MCP vault key"))?;
         let lease = hmac::Key::generate(hmac::HMAC_SHA256, &rng)
             .map_err(|_| anyhow::anyhow!("MCP lease key generation failed"))?;
+        // A Factory execution has no reconnecting Runner registration. Its
+        // command-scoped token must survive a Factory restart; accepted-command
+        // and current-grant checks in the relay still revoke it immediately.
+        let derived=hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256,&key),b"yoloforge/factory-mcp/v1");
+        let factory_lease=hmac::Key::new(hmac::HMAC_SHA256,derived.as_ref());
         Ok(Self(Arc::new(Keys {
             vault: aead::LessSafeKey::new(vault),
             lease,
+            factory_lease,
             oauth_pending: Default::default(),
             oauth_results: Default::default(),
             oauth_refresh: Default::default(),
@@ -147,7 +154,8 @@ impl Gateway {
     }
 
     fn token(&self, path: &str, registration: RegistrationId) -> String {
-        hmac::sign(&self.0.lease, format!("{registration}:{path}").as_bytes())
+        let key=if registration.0==store::factory_merger::actor().0 {&self.0.factory_lease} else {&self.0.lease};
+        hmac::sign(key, format!("{registration}:{path}").as_bytes())
             .as_ref()
             .iter()
             .map(|b| format!("{b:02x}"))
