@@ -16,18 +16,22 @@ final class ConversationHistory {
     private record Older(String id, long before) {}
 
     static boolean currentTurnEnded(List<Message> messages,String source){
-        if(source.isEmpty())return false;
-        long sequence=Long.MIN_VALUE;boolean ended=false;
+        return currentTurnOutcome(messages,source)!=null;
+    }
+
+    static String currentTurnOutcome(List<Message> messages,String source){
+        if(source.isEmpty())return null;
+        long sequence=Long.MIN_VALUE;String outcome=null;
         for(Message message:messages){
             if(!source.equals(message.source())||message.sequence()<sequence)continue;
             JSONObject row=message.value();
             String type=row.optString("type",row.optString("role"));
-            if("user".equals(type)){sequence=message.sequence();ended=false;}
+            if("user".equals(type)){sequence=message.sequence();outcome=null;}
             else if("idle".equals(type)&&Set.of("error","failed","succeeded","interrupted").contains(row.optString("outcome"))){
-                sequence=message.sequence();ended=true;
+                sequence=message.sequence();outcome=row.optString("outcome");
             }
         }
-        return ended;
+        return outcome;
     }
 
     static List<String> sources(IntentFlow flow, JSONObject run) {

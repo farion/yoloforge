@@ -1038,7 +1038,25 @@ impl App {
     fn direct_current_activity(&self, s: &Snapshot, direct: &factory_protocol::directs::Direct, index: Option<usize>) -> design::SessionTabStatus {
         let ended = index.is_some_and(|index| direct.current_command_id.and_then(|id|
             s.commands.iter().find(|c| c.id == id)).is_some_and(|c| self.session_turn_has_ended(index, c, true)));
-        crate::directs::status(s, direct, self.online, index.is_some_and(|index| self.tab_prompt_pending(index)), ended)
+        let sending = index.is_some_and(|index| self.tab_prompt_pending(index));
+        if self.online && !sending && direct.state != factory_protocol::directs::DirectState::Archived {
+            if ended && index.and_then(|index| direct.current_command_id
+                .and_then(|id| self.tabs[index].archives.get(&id))
+                .and_then(|entries| conversation::current_turn_outcome(entries)))
+                .is_some_and(|outcome| matches!(outcome, "failed" | "error")) {
+                return crate::directs::activity(crate::tr!("Fehlgeschlagen"), RED, false);
+            }
+            if let Some(session) = index.and_then(|index| crate::tab_activity::session(self, index)) {
+                use factory_protocol::desktop_reads::TabSessionStatus::*;
+                return match session {
+                    Idle | Done | NeedsAnswer => crate::directs::activity(crate::tr!("Eingabe nötig"), AMBER, false),
+                    Queued => crate::directs::activity(crate::tr!("Warte auf Runner"), BLUE, true),
+                    Working => crate::directs::activity(crate::tr!("Überlege …"), BLUE, true),
+                    other => crate::tab_activity::session_status(other, true),
+                };
+            }
+        }
+        crate::directs::status(s, direct, self.online, sending, ended)
     }
 
     fn header_tab_status(&self, index: usize) -> design::SessionTabStatus {

@@ -693,9 +693,14 @@ final class IntentFlow {
     }
 
     DirectActivity directActivity(JSONObject direct,JSONObject run,boolean online,boolean sending,boolean ended){
+        return directActivity(direct,run,online,sending,ended,null);
+    }
+
+    DirectActivity directActivity(JSONObject direct,JSONObject run,boolean online,boolean sending,boolean ended,String outcome){
         if(!online)return new DirectActivity("Keine Verbindung zur Factory.",false);
         if("archived".equals(field(direct,"state")))return new DirectActivity("Archiviert",false);
         if(sending)return new DirectActivity("Prüfe Startvoraussetzungen",true);
+        if(ended&&("failed".equals(outcome)||"error".equals(outcome)))return new DirectActivity("Fehlgeschlagen",false);
         if(field(direct,"current_command_id").isEmpty())return new DirectActivity("Eingabe nötig",false);
         String state=field(run,"state");
         JSONObject project=find("projects",field(direct,"project_id"));

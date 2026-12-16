@@ -432,9 +432,10 @@ fn lifecycle_pending(app: &App, direct: &Direct) -> bool {
 }
 
 fn lifecycle_blocker(app: &App, s: &Snapshot, direct: &Direct, capability: &str) -> Option<&'static str> {
+    // Scoped reads need not contain the current command. Lifecycle writes are
+    // checked transactionally by the server; a missing cached row is not work.
     design::offline(app.online).or(design::incompatible(!server_supports(s,capability)))
         .or(design::pending(lifecycle_pending(app,direct)))
-        .or(busy(s,direct).then_some(crate::tr!("Warte, bis der laufende OpenCode-Turn beendet ist.")))
 }
 
 pub(crate) fn delete_blocker(app: &App, s: &Snapshot, direct: &Direct) -> Option<&'static str> {

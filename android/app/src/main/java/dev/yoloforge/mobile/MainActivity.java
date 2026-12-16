@@ -5961,10 +5961,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(!flow.supports(capability))return "Factory aktualisieren.";
             String pending=sessionWriteBlocker();
             if(pending!=null)return pending;
-            String currentId=IntentFlow.field(direct,"current_command_id");
-            JSONObject current=flow.find("commands",currentId);
-            return !currentId.isEmpty()&&(current==null||IntentFlow.live(current))
-                ?"Warte, bis der laufende OpenCode-Turn beendet ist.":null;
+            // The server checks live work transactionally. A scoped response
+            // can omit the command; that must not permanently disable deletion.
+            return null;
         }
         private void updateFactoryNotice(String agent){
             if(factoryNotice!=null&&!agent.equals(factoryNotice.getTag())){
@@ -6078,7 +6077,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     &&command.equals(e.getValue().command()));
                 boolean ended=history.finalScanComplete(command)||!queuedFollowup&&ConversationHistory.currentTurnEnded(lastMessages,command);
                 // Archived IDs have already been removed from sentSessionPrompts.
-                var status=flow.directActivity(direct,run,online,sending,ended);
+                var status=flow.directActivity(direct,run,online,sending,ended,
+                    queuedFollowup?null:ConversationHistory.currentTurnOutcome(lastMessages,command));
                 if(online&&!sending&&IntentFlow.directOpen(direct)){
                     // The write receipt precedes the scoped snapshot. Don't flash idle between the two.
                     if((preparing!=null&&direct.isNull("current_command_id"))||awaitingRun&&run==null)

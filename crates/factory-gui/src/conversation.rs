@@ -1148,6 +1148,10 @@ impl WorkingIndicator {
 }
 
 pub fn current_turn_ended(entries: &[std::sync::Arc<ArchivedMessage>]) -> bool {
+    current_turn_outcome(entries).is_some()
+}
+
+pub(crate) fn current_turn_outcome(entries: &[std::sync::Arc<ArchivedMessage>]) -> Option<&str> {
     // An archive can include older turns from the same OpenCode session.
     // Only a terminal event after the latest user prompt ends this turn.
     entries
@@ -1155,20 +1159,20 @@ pub fn current_turn_ended(entries: &[std::sync::Arc<ArchivedMessage>]) -> bool {
         .filter_map(|entry| {
             let message = &entry.message;
             match message["type"].as_str().or(message["role"].as_str()) {
-                Some("user") => Some((entry.sequence, false)),
+                Some("user") => Some((entry.sequence, None)),
                 Some("idle")
                     if matches!(
                         message["outcome"].as_str(),
                         Some("error" | "failed" | "succeeded" | "interrupted")
                     ) =>
                 {
-                    Some((entry.sequence, true))
+                    Some((entry.sequence, message["outcome"].as_str()))
                 }
                 _ => None,
             }
         })
         .max_by_key(|(sequence, _)| *sequence)
-        .is_some_and(|(_, ended)| ended)
+        .and_then(|(_, outcome)| outcome)
 }
 
 pub(crate) struct ExecutionOutcome {
