@@ -52,6 +52,22 @@ public final class ApiIntentStateTest {
         assertFalse(Api.missingIntentSettingsRoute("<html>404 Not Found</html>"));
     }
 
+    @Test public void modelSubmissionKeepsChoicesAndOnlyTheTaskRequestId() throws Exception {
+        JSONObject model=new JSONObject().put("access_id","provider").put("model_id","model");
+        JSONObject submission=new JSONObject().put("request_id","request")
+            .put("task",new JSONObject().put("request_id","request")).put("grill_me",true);
+        JSONObject pending=new JSONObject().put("request_id","request").put("submission",submission)
+            .put("implementer",model).put("local_mcps",new JSONArray().put("tool"));
+        JSONObject wire=Outbox.wireBody("/v1/tasks/submit-with-model",pending);
+        assertTrue(pending.has("request_id"));
+        assertFalse(wire.has("request_id"));
+        assertFalse(wire.getJSONObject("submission").has("request_id"));
+        assertEquals("request",wire.getJSONObject("submission").getJSONObject("task").getString("request_id"));
+        assertTrue(wire.getJSONObject("submission").getBoolean("grill_me"));
+        assertEquals("model",wire.getJSONObject("implementer").getString("model_id"));
+        assertEquals("tool",wire.getJSONArray("local_mcps").getString(0));
+    }
+
     @Test public void releaseWaitNamesTheAutomaticGateWithoutAskingForAnAnswer() throws Exception {
         IntentState state=IntentState.parse("waiting_release");
         JSONObject ticket=new JSONObject().put("status",state.code);
