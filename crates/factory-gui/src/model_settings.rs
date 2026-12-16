@@ -798,7 +798,7 @@ impl FactoryPane {
         if factory_changed {
             let mut settings = app.settings.clone();
             settings.local_factory_claude_login = login.clone();
-            // Persist before announcing success or launching any runner restart.
+            // Persist before announcing success.
             crate::persistence::save_settings(&settings)?;
             app.settings.local_factory_claude_login = login.clone();
             app.notice(crate::tr!("Factory-Freigabe gespeichert. Sie wirkt nach einem Neustart von YoloForge; laufende Aufträge werden nicht unterbrochen."));
@@ -828,14 +828,11 @@ impl FactoryPane {
             return;
         }
         if let Some(id) = saving.runners.front().copied() {
-            // Recheck the live snapshot before each restart; the server also fences new work.
-            if app.snapshot.as_deref().is_none_or(|snapshot| crate::local_runners::restart_blocked(snapshot, id)) {
-                app.notice_error(crate::tr!("Claude-Freigabe wartet auf freie Runner. Laufende Aufträge zuerst abschließen oder beenden; danach erneut speichern."));
+            let Some(login) = saving.login.clone() else {
+                app.notice_error(crate::tr!("Zuerst lokal claude auth login ausführen"));
                 return;
-            }
-            app.manage_local_runners(crate::local_runners::Action::Restart {
-                id, recovery_start: false, claude_login: saving.login.clone(),
-            });
+            };
+            app.manage_local_runners(crate::local_runners::Action::GrantClaude { id, login });
             saving.awaiting_runner = true;
             self.claude_save = Some(saving);
             return;
@@ -845,8 +842,8 @@ impl FactoryPane {
             self.claude_runner = Some(runner);
             self.key_request = Some(ephemeral(app, "POST", "/v1/model-settings/claude-agent".into(),
                 json!({"name":saving.name,"runner_id":runner})));
-        } else if saving.factory_changed && !saving.wait_for_catalog {
-            // Factory-only consent is useful even without an available runner catalogue.
+        } else if saving.factory_changed || saving.wait_for_catalog {
+            // Saved consent does not require an already active catalogue.
             // No empty or invented model catalogue is registered.
             self.naming = false;
         } else if saving.started.elapsed() >= Duration::from_secs(90) {
@@ -1008,7 +1005,7 @@ impl FactoryPane {
                               ui.add(egui::Label::new(if !app.online {
                                   crate::tr!("Wartet auf Verbindung zu dieser Factory.")
                               } else if !saving.runners.is_empty() {
-                                  crate::tr!("Claude-Freigaben werden angewendet; lokale Runner werden nacheinander neu gestartet …")
+                                  crate::tr!("Claude-Freigaben werden gespeichert …")
                               } else {
                                   crate::tr!("Modelle werden geladen …")
                               }).wrap());
@@ -1066,7 +1063,7 @@ impl FactoryPane {
                     ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-provider-form-cancel"), cancel.rect));
                     if pending {
                         ui.spinner().on_hover_text(if self.claude_save.as_ref().is_some_and(|saving| !saving.runners.is_empty()) {
-                            crate::tr!("Claude-Freigaben werden angewendet; lokale Runner werden nacheinander neu gestartet …")
+                            crate::tr!("Claude-Freigaben werden gespeichert …")
                         } else if provider.is_some() {
                             crate::tr!("API-Schlüssel wird geprüft …")
                         } else {
@@ -1741,7 +1738,7 @@ pub(crate) fn confirm_project_save(app: &mut App, project: ProjectId, value: Val
 #[cfg(test)]
 mod tests {
     #[test]
-    fn claude_restarts_advance_one_at_a_time_and_stop_after_a_concrete_error() {
+    fn claude_grants_advance_one_at_a_time_and_stop_after_a_concrete_error() {
         let mut app = crate::tests::fixture();
         let first = RunnerId::new();
         let second = RunnerId::new();

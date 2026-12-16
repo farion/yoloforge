@@ -908,7 +908,7 @@ impl Dialog {
                           d.insert_temp(egui::Id::new("test-runner-restart-confirm-enabled"), confirm.enabled());
                       });
                        if confirm.clicked() {
-                          app.manage_local_runners(crate::local_runners::Action::Restart { id: *id, recovery_start, claude_login: None });
+                          app.manage_local_runners(crate::local_runners::Action::Restart { id: *id, recovery_start });
                           close = true;
                       }
                       if ui.button(crate::tr!("Abbrechen")).clicked() { close = true; }

@@ -1,4 +1,9 @@
 {
+  "Claude-Integration aktiv": ["Claude-Integration aktiv", "Claude integration active"],
+  "Freigabe gespeichert; gilt für künftig gestartete OpenCode-Prozesse": ["Freigabe gespeichert; gilt für künftig gestartete OpenCode-Prozesse", "Permission saved; applies to OpenCode processes started in the future"],
+  "Gilt für künftig gestartete OpenCode-Prozesse; laufende Sessions bleiben unverändert": ["Gilt für künftig gestartete OpenCode-Prozesse; laufende Sessions bleiben unverändert", "Applies to OpenCode processes started in the future; running sessions remain unchanged"],
+  "Runner-Freigabe gespeichert. Künftig gestartete OpenCode-Prozesse nutzen sie; laufende Sessions bleiben unverändert.": ["Runner-Freigabe gespeichert. Künftig gestartete OpenCode-Prozesse nutzen sie; laufende Sessions bleiben unverändert.", "Runner permission saved. OpenCode processes started in the future will use it; running sessions remain unchanged."],
+  "Claude-Freigaben werden gespeichert …": ["Claude-Freigaben werden gespeichert …", "Saving Claude permissions …"],
   "Ein anderer Release reserviert Tags und Veröffentlichung. Nach seinem Abschluss wird der Release-Start automatisch freigegeben.": ["Ein anderer Release reserviert Tags und Veröffentlichung. Nach seinem Abschluss wird der Release-Start automatisch freigegeben.", "Another release has reserved tags and publication. Starting a release will be enabled automatically when it finishes."],
   "Das Projekt ist pausiert. Projekt fortsetzen, um ein Release zu starten.": ["Das Projekt ist pausiert. Projekt fortsetzen, um ein Release zu starten.", "The project is paused. Resume it to start a release."],
   "Engineer-Verlauf leeren": ["Engineer-Verlauf leeren", "Clear Engineer history"],
