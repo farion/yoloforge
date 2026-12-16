@@ -16,7 +16,7 @@ spec.loader.exec_module(preflight)
 class PreflightTests(unittest.TestCase):
     def test_windows_output_preserves_unicode_diagnostics(self):
         data = io.BytesIO()
-        stream = io.TextIOWrapper(data, encoding="cp1252")
+        stream = io.TextIOWrapper(data, encoding="cp1252", newline="\n")
         with patch("sys.stdout", stream), patch("sys.stderr", io.StringIO()):
             preflight.configure_output()
             print("Projekt 界 – Überlege …", flush=True)
