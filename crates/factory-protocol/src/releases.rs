@@ -4,10 +4,10 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const CAPABILITY: &str = "project-releases-v1";
-pub const MANAGED_CAPABILITY: &str = "managed-project-releases-v1";
+pub const SNAPSHOT_CAPABILITY: &str = "project-release-snapshots-v1";
 /// Logical checkout resolved by the Runner from its confirmed project cache,
 /// never from a personal mirror.
-pub const MANAGED_CHECKOUT: &str = "factory:managed";
+pub const PROJECT_CHECKOUT: &str = "factory:project";
 pub const ENGINEER_PROMPT_QUEUE_CAPABILITY: &str = "engineer-prompt-queue-v1";
 pub const AGENT_ROLE: &str = "release-agent";
 pub const AGENT_WORKSPACE: &str = "factory:release-agent";

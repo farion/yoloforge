@@ -27,8 +27,8 @@ fn available(registry: &Registry, runners: &Runners, project: ProjectId) -> Vec<
                 .observations
                 .iter()
                 .find(|o| o.checkout.project == project)?;
-            if observation.checkout.path == MANAGED_CHECKOUT
-                && !entry.input.capabilities.iter().any(|c| c == MANAGED_CAPABILITY) {
+            if observation.checkout.path == PROJECT_CHECKOUT
+                && !entry.input.capabilities.iter().any(|c| c == SNAPSHOT_CAPABILITY) {
                 return None;
             }
             if matches!(&observation.configuration, Configuration::Ready(d) if
