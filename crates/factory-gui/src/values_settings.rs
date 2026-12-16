@@ -536,6 +536,9 @@ mod tests {
     #[test]
     fn agent_grants_show_current_names_and_preserve_wire_roles() {
         let app = crate::tests::fixture();
+        let mut command = app.snapshot.as_ref().unwrap().commands[0].clone();
+        command.agent_spec.as_mut().unwrap().role = "direct".into();
+        assert_eq!(crate::model::intent_run_role(&command), crate::tr!("Chat"));
         let ctx = app.backend.context().clone();
         let roles = factory_protocol::settings_values::AGENTS;
         let catalog = Catalog {
