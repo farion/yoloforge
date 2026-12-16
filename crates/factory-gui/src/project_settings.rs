@@ -121,7 +121,7 @@ pub(crate) fn advance_background(app: &mut App) {
             // A receipt may have been removed from the transport journal just before
             // shutdown. Reconstruct the exact immutable operation, not a fresh save.
             let write = &settings.batch.as_ref().unwrap().current.0;
-            let request = crate::persistence::PendingWrite { id, server: save.server, label: write.label.clone(),
+            let request = crate::persistence::PendingWrite { import_existing: false, local_copy_path: None, id, server: save.server, label: write.label.clone(),
                 method: write.method.clone(), path: write.path.clone(), body: write.body.clone() };
             app.settings.pending.push(request);
             app.settings_dirty = true;

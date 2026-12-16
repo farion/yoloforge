@@ -6,6 +6,10 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 COPY --chmod=0755 factoryd /usr/local/bin/factoryd
 COPY install-opencode.sh /tmp/install-opencode.sh
 RUN sh /tmp/install-opencode.sh && rm /tmp/install-opencode.sh
+COPY install-rtk.py rtk-distribution.json /tmp/
+RUN python3 /tmp/install-rtk.py --manifest /tmp/rtk-distribution.json --directory /usr/local/bin \
+    && rm /tmp/install-rtk.py /tmp/rtk-distribution.json
+ENV FACTORY_RTK_BIN=/usr/local/bin/rtk
 ENV FACTORY_OPENCODE_BIN=/usr/local/bin/opencode
 COPY --chmod=0755 factory-backup.py /usr/local/bin/factory-backup
 COPY --chmod=0755 migrate-factory-store.py /usr/local/bin/migrate-factory-store

@@ -34,6 +34,14 @@ mod scoped_read_tests {
     use super::*;
 
     #[test]
+    fn stateless_provider_usage_is_a_client_read_not_a_runner_or_credential_export() {
+        for role in [DeviceRole::Admin,DeviceRole::Operator,DeviceRole::Runner] {
+            let principal=Principal {role,runner_id:Some(RunnerId::new()),device_id:None};
+            assert_eq!(principal.allows("/v1/models/usage"),role!=DeviceRole::Runner);
+        }
+    }
+
+    #[test]
     fn stateless_runner_work_status_keeps_desktop_and_runner_permissions_separate() {
         let runner=RunnerId::new();
         let read=format!("/v1/desktop/runners/{runner}/work-status");

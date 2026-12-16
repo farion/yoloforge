@@ -7,6 +7,10 @@ use serde::Deserialize;
 use std::{fs, path::Path, time::Duration};
 
 pub mod distribution;
+pub mod isolated_runtime;
+pub mod token_saving;
+pub mod rtk;
+pub mod native_access;
 
 fn supported_version(version: &str) -> bool {
     let mut parts = version.trim().split(['-', '+']).next().unwrap_or("").split('.');

@@ -190,6 +190,7 @@ pub struct Connection {
     url: String,
     broken: std::cell::Cell<bool>,
     embedded: Option<std::sync::Arc<embedded::Server>>,
+    work_wakeups: Option<std::sync::Arc<crate::work_wakeup::Wakeups>>,
     #[cfg(test)]
     statement_counts: std::cell::Cell<(u64,u64)>,
 }
@@ -309,6 +310,7 @@ impl Connection {
             url,
             broken: std::cell::Cell::new(false),
             embedded: None,
+            work_wakeups: None,
             #[cfg(test)]
             statement_counts: std::cell::Cell::new((0,0)),
         })
@@ -430,6 +432,10 @@ impl Connection {
         Ok(Transaction {
             connection: self,
             finished: false,
+            wake_runners: Default::default(),
+            wake_all: Default::default(),
+            wake_events: Default::default(),
+            created_work: Default::default(),
         })
     }
     /// MVCC snapshot: no writer advisory lock, including while a writer commits.
@@ -443,6 +449,10 @@ impl Connection {
         Ok(Transaction {
             connection: self,
             finished: false,
+            wake_runners: Default::default(),
+            wake_all: Default::default(),
+            wake_events: Default::default(),
+            created_work: Default::default(),
         })
     }
     pub fn transaction_with_behavior(&mut self, _: TransactionBehavior) -> Result<Transaction<'_>> {
@@ -482,6 +492,10 @@ pub enum TransactionBehavior {
 pub struct Transaction<'a> {
     connection: &'a Connection,
     finished: bool,
+    wake_runners: std::cell::RefCell<std::collections::BTreeSet<factory_core::RunnerId>>,
+    wake_all: std::cell::Cell<bool>,
+    wake_events: std::cell::Cell<bool>,
+    created_work: std::cell::RefCell<Vec<(factory_core::CommandId, factory_core::CommandKind, factory_core::StreamId)>>,
 }
 impl std::ops::Deref for Transaction<'_> {
     type Target = Connection;
@@ -490,10 +504,42 @@ impl std::ops::Deref for Transaction<'_> {
     }
 }
 impl Transaction<'_> {
+    pub(crate) fn wake_runner_on_commit(&self, runner: factory_core::RunnerId) {
+        self.wake_runners.borrow_mut().insert(runner);
+    }
+
+    pub(crate) fn wake_all_on_commit(&self) {
+        self.wake_all.set(true);
+    }
+
+    pub(crate) fn wake_events_on_commit(&self) {
+        self.wake_events.set(true);
+    }
+
+    pub(crate) fn log_work_on_commit(&self, command: &factory_core::RunnerCommand) {
+        self.created_work.borrow_mut().push((command.id, command.kind, command.stream_id));
+    }
+
     pub fn commit(mut self) -> Result<()> {
         self.connection.execute_batch("COMMIT")?;
         self.connection.in_transaction.set(false);
         self.finished = true;
+        let committed_ms = (!self.created_work.get_mut().is_empty()).then(crate::unix_ms);
+        if let Some(wakeups) = &self.connection.work_wakeups {
+            if self.wake_all.get() {
+                wakeups.wake_all();
+            } else {
+                for runner in self.wake_runners.get_mut().iter() {
+                    wakeups.wake(*runner);
+                }
+            }
+            if self.wake_events.get() { wakeups.events.notify_waiters(); }
+        }
+        if let Some(at_ms) = committed_ms {
+            for (id, kind, stream) in self.created_work.get_mut().iter() {
+                eprintln!("direct_start event=committed stream={stream} command={id} kind={kind:?} at_ms={at_ms}");
+            }
+        }
         Ok(())
     }
 }

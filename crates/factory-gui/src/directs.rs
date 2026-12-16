@@ -69,9 +69,9 @@ pub(crate) fn navigation_indicator(s: &Snapshot, project: ProjectId, online: boo
 }
 
 pub(crate) fn prompt_received(command: &RunnerCommand) -> bool {
-    command.state == CommandState::Succeeded || command.state == CommandState::Accepted
+    command.kind == CommandKind::RunAgent && (command.state == CommandState::Succeeded || command.state == CommandState::Accepted
         && command.agent_progress.as_ref().is_some_and(|p|
-            matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput | AgentPhase::Finalizing | AgentPhase::Succeeded))
+            matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput | AgentPhase::Finalizing | AgentPhase::Succeeded)))
 }
 
 pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool, ended: bool) -> design::SessionTabStatus {

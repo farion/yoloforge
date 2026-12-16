@@ -1,0 +1,186 @@
+use crate::{app::{App, AMBER, GREEN, MUTED, RED}, design};
+use factory_protocol::provider_usage::{ProviderUsage, UsageIssue};
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+pub(crate) struct State {
+    scope: Option<(u64,factory_core::BootId)>,
+    request: u64,
+    loading: bool,
+    polled: Option<Instant>,
+    rows: Vec<ProviderUsage>,
+    error: Option<String>,
+}
+
+pub(crate) fn poll(app: &mut App, ctx: &egui::Context) {
+    let scope=app.snapshot.as_ref().map(|snapshot|(app.backend.generation,snapshot.boot_id));
+    let state=&mut app.ai_providers;
+    if state.scope!=scope {
+        *state=State {scope,request:state.request,..Default::default()};
+    }
+    if !app.online || !app.backend.is_connected() || scope.is_none() || state.loading {return;}
+    let interval=Duration::from_secs(if state.error.is_some() || state.rows.iter().any(|row|
+        row.issue.is_none() && row.checked_unix_ms.is_none()
+        || matches!(row.issue,Some(UsageIssue::RequestFailed | UsageIssue::AuthenticationRequired))) {2} else {30});
+    let remaining=state.polled.map_or(Duration::ZERO,|last|interval.saturating_sub(last.elapsed()));
+    if remaining.is_zero() {
+        state.request=state.request.wrapping_add(1);
+        state.loading=true;
+        app.backend.provider_usage(state.request);
+    } else {ctx.request_repaint_after(remaining);}
+}
+
+pub(crate) fn receive(app: &mut App, request: u64,
+    result: Result<Vec<ProviderUsage>,crate::backend::Failure>) {
+    let scope=app.snapshot.as_ref().map(|snapshot|(app.backend.generation,snapshot.boot_id));
+    let state=&mut app.ai_providers;
+    if state.request!=request || state.scope!=scope {return;}
+    state.loading=false;
+    state.polled=Some(Instant::now());
+    match result {
+        Ok(rows)=>{state.rows=rows;state.error=None;}
+        Err(error)=>{
+            state.error=Some(error.message);
+            for row in &mut state.rows {
+                row.windows.clear();
+                row.issue=Some(UsageIssue::RequestFailed);
+            }
+        }
+    }
+}
+
+fn menu_rows(app: &App) -> Vec<ProviderUsage> {
+    let mut rows=app.ai_providers.rows.iter().filter(|row| {
+        app.models.factory.value.as_ref().is_none_or(|settings|
+            settings.accesses.iter().any(|access|access.id==row.access_id))
+            && app.models.access_state(&row.access_id)
+                .is_none_or(|status|matches!(status,"ready"|"local_only"))
+    }).cloned().collect::<Vec<_>>();
+    // The existing connected-access catalog is authoritative even when the
+    // independent quota endpoint fails, is missing on an older server, or
+    // returns no quota row. Do not equate missing quota data with no providers.
+    for access in app.models.ready_catalog() {
+        if let Some(row)=rows.iter_mut().find(|row|row.access_id==access.id) {
+            row.name=access.name;
+        } else {
+            rows.push(ProviderUsage {provider_id:access.id.clone(),access_id:access.id,name:access.name,
+                issue:Some(UsageIssue::RequestFailed),..Default::default()});
+        }
+    }
+    rows
+}
+
+fn timestamp(ms: u64) -> String {
+    i64::try_from(ms).ok().and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|date|date.with_timezone(&chrono::Local).format("%d.%m. %H:%M").to_string())
+        .unwrap_or_else(||"—".into())
+}
+
+fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> String {
+    let mut lines=vec![row.name.clone(),row.provider_id.clone()];
+    if let Some(plan)=&row.plan {lines.push(format!("{}: {plan}",crate::tr!("Abo")));}
+    if !online {lines.push(crate::tr!("Keine Verbindung zur Factory.").into());}
+    for window in &row.windows {
+        let period=if window.duration_seconds>=86400 {
+            format!("{} {}",window.duration_seconds as f64/86400.0,crate::tr!("Tage"))
+        } else {
+            format!("{} {}",window.duration_seconds as f64/3600.0,crate::tr!("Stunden"))
+        };
+        let scope=window.scope.as_ref().map(|scope|format!("{scope}: ")).unwrap_or_default();
+        lines.push(format!("{scope}{period}: {:.0} % {}",window.remaining_percent,crate::tr!("verbleibend")));
+        if let Some(reset)=window.resets_unix_ms {
+            lines.push(format!("{}: {}",crate::tr!("Zurücksetzung"),timestamp(reset)));
+        }
+    }
+    if let Some(issue)=row.issue {
+        lines.push(match issue {
+            UsageIssue::NotReported=>crate::tr!("Dieser Provider meldet kein Restkontingent."),
+            UsageIssue::AuthenticationRequired=>crate::tr!("Kontingentabfrage erfordert eine gültige Anmeldung."),
+            UsageIssue::RequestFailed=>crate::tr!("Kontingentabfrage fehlgeschlagen. Wird automatisch erneut versucht."),
+        }.into());
+    } else if online && row.remaining_percent(now).is_none() {
+        lines.push(crate::tr!("Kontingent wird aktualisiert.").into());
+    }
+    if let Some(checked)=row.checked_unix_ms {
+        lines.push(format!("{}: {}",crate::tr!("Aktualisiert"),timestamp(checked)));
+    }
+    lines.join("\n")
+}
+
+fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: Option<&str>) {
+    let remaining=online.then(||value.remaining_percent(now)).flatten();
+    let (rect,response)=ui.allocate_exact_size(egui::vec2(ui.available_width(),42.0),egui::Sense::hover());
+    let label=remaining.map_or_else(||"—".into(),|percent|format!("{percent:.0} %"));
+    let right=ui.painter().layout_no_wrap(label,egui::FontId::proportional(12.0),MUTED);
+    let name=ui.painter().layout_job(design::elided_text_job(value.name.clone(),
+        egui::FontId::proportional(13.0),ui.visuals().text_color(),(rect.width()-right.size().x-12.0).max(0.0),1));
+    ui.painter().galley(rect.left_top()+egui::vec2(0.0,4.0),name,ui.visuals().text_color());
+    ui.painter().galley(egui::pos2(rect.right()-right.size().x,rect.top()+4.0),right,MUTED);
+    let bar=egui::Rect::from_min_size(egui::pos2(rect.left(),rect.bottom()-8.0),egui::vec2(rect.width(),4.0));
+    let color=match remaining {
+        None=>MUTED,
+        Some(percent) if percent<=5.0=>RED,
+        Some(percent) if percent<=20.0=>AMBER,
+        _=>GREEN,
+    };
+    ui.painter().rect_filled(bar,2,if remaining.is_some() {design::SEPARATOR_COLOR} else {MUTED.gamma_multiply(0.45)});
+    if let Some(percent)=remaining {
+        let fill=egui::Rect::from_min_size(bar.min,egui::vec2(bar.width()*percent as f32/100.0,bar.height()));
+        ui.painter().rect_filled(fill,2,color);
+    }
+    let mut details=tooltip(value,online,now);
+    if let Some(error)=error {details.push('\n');details.push_str(error);}
+    response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Label,true,&details));
+    response.on_hover_text(details);
+    #[cfg(test)]
+    ui.ctx().data_mut(|data|data.insert_temp(egui::Id::new(("test-provider-bar",&value.access_id)),(bar,remaining,color)));
+}
+
+pub(crate) fn menu(ui: &mut egui::Ui, app: &App) {
+    ui.add_space(16.0);
+    ui.separator();
+    ui.add_space(10.0);
+    ui.colored_label(MUTED,"AI Provider");
+    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+    let rows=menu_rows(app);
+    for value in &rows {row(ui,value,app.online,now,app.ai_providers.error.as_deref());}
+    if rows.is_empty() {
+        let label=if !app.online {crate::tr!("Keine Verbindung zur Factory.")}
+        else if app.ai_providers.loading || app.ai_providers.polled.is_none() {
+            crate::tr!("Provider werden geladen …")
+        } else if app.ai_providers.error.is_some() {
+            crate::tr!("Provider konnten nicht geladen werden. Wird automatisch erneut versucht.")
+        } else {crate::tr!("Keine aktiven Provider")};
+        let response=ui.label(egui::RichText::new(label).color(MUTED).small());
+        if let Some(error)=&app.ai_providers.error {response.on_hover_text(error);}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn quota_bar_uses_full_menu_width_and_unreported_or_offline_values_are_gray() {
+        let ctx=egui::Context::default();
+        let value=ProviderUsage {access_id:"account".into(),name:"ChatGPT".into(),
+            windows:vec![factory_protocol::provider_usage::UsageWindow {scope:None,duration_seconds:18000,
+                remaining_percent:40.0,resets_unix_ms:Some(10000)}],..Default::default()};
+        for online in [true,false] {
+            let _=ctx.run(egui::RawInput::default(),|ctx| {
+                egui::CentralPanel::default().show(ctx,|ui| {
+                    ui.set_width(220.0);
+                    let width=ui.available_width();
+                    row(ui,&value,online,100,None);
+                    let (bar,remaining,color)=ctx.data(|data|data.get_temp::<(egui::Rect,Option<f64>,egui::Color32)>(
+                        egui::Id::new(("test-provider-bar","account"))).unwrap());
+                    assert!((bar.width()-width).abs()<0.1);
+                    assert_eq!(remaining,online.then_some(40.0));
+                    if !online {assert_eq!(color,MUTED);}
+                });
+            });
+        }
+        let missing=ProviderUsage {issue:Some(UsageIssue::NotReported),..value};
+        assert!(tooltip(&missing,true,100).contains("Restkontingent") ||
+            tooltip(&missing,true,100).contains("quota"));
+    }
+}

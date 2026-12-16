@@ -1,0 +1,9 @@
+Caveman skill v5.1.0, unchanged SKILL.md:
+https://github.com/JuliusBrussee/caveman/tree/v5.1.0/skills/caveman
+Copyright the Caveman contributors. Apache-2.0.
+Only the caveman voice skill is bundled, not ultra/wenyan modes or the proxy.
+
+RTK OSS v1.3.0:
+https://github.com/rtk-ai/rtk/tree/v1.3.0
+Copyright 2026 RTK AI Labs. Apache-2.0.
+Only the OSS CLI is distributed, not the BUSL pipeline engine or proxy.

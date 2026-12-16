@@ -753,8 +753,9 @@ final class IntentFlow {
     }
 
     static boolean directPromptReceived(JSONObject command){
-        return "succeeded".equals(field(command,"state"))||"accepted".equals(field(command,"state"))
-            &&List.of("running","waiting_input","finalizing","succeeded").contains(phase(command));
+        return "run_agent".equals(field(command,"kind"))&&("succeeded".equals(field(command,"state"))
+            ||"accepted".equals(field(command,"state"))
+            &&List.of("running","waiting_input","finalizing","succeeded").contains(phase(command)));
     }
 
     String implementationStartupLabel(JSONObject ticket){

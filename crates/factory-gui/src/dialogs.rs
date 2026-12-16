@@ -12,6 +12,79 @@ use std::time::{Duration, Instant};
 
 pub(crate) const ABOUT_GITHUB: &str = "https://github.com/farion/yoloforge";
 
+fn factory_artwork(local: bool) -> egui::Image<'static> {
+    let (uri, bytes, label) = if local {
+        ("bytes://onboarding-local.png",
+            include_bytes!("../../../assets/onboarding/local-factory.png").as_slice(),
+            crate::tr!("Lokale Factory"))
+    } else {
+        ("bytes://onboarding-connect.png",
+            include_bytes!("../../../assets/onboarding/connect-factory.png").as_slice(),
+            crate::tr!("Mit laufender Factory verbinden"))
+    };
+    egui::Image::from_bytes(uri, bytes).show_loading_spinner(false).alt_text(label)
+}
+
+fn factory_dialog_header(ui: &mut egui::Ui, title: &str, local: bool) -> bool {
+    ui.horizontal_top(|ui| {
+        let artwork_width = (ui.available_width() * 0.22).clamp(72.0, 128.0);
+        let image = ui.add(factory_artwork(local)
+            .fit_to_exact_size(egui::vec2(artwork_width, artwork_width * 0.56)));
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-factory-dialog-artwork"), (local, image.rect)));
+        let _ = image;
+        ui.add_space(12.0);
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width());
+            if local {
+                design::content_header(ui, title, [], None, None, false, false);
+                false
+            } else {
+                design::dialog_header(ui, title).clicked()
+            }
+        }).inner
+    }).inner
+}
+
+fn onboarding_tile(ui: &mut egui::Ui, local: bool, max_height: f32) -> egui::Response {
+    let (title, description) = if local {
+        (
+            crate::tr!("Lokale Factory starten"),
+            crate::tr!("Auf diesem Rechner starten und automatisch verbinden."),
+        )
+    } else {
+        (
+            crate::tr!("Mit laufender Factory verbinden"),
+            crate::tr!("Adresse und Zugangstoken einer bestehenden Factory eingeben."),
+        )
+    };
+    let width = ui.available_width();
+    let text_width = (width - 32.0).max(1.0);
+    let heading = ui.painter().layout(title.into(), egui::FontId::proportional(18.0),
+        ui.visuals().text_color(), text_width);
+    let detail = ui.painter().layout(description.into(), egui::FontId::proportional(14.0),
+        MUTED, text_width);
+    let image_height = (width * 0.56).min((max_height - 135.0).max(0.0));
+    // Both choices have the same size, including on narrow windows with wrapped titles.
+    let height = image_height + 24.0 + 2.0 * 22.0 + 3.0 * 17.0 + 16.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
+    ui.painter().rect_filled(rect, 12.0, if response.hovered() || response.has_focus() {
+        design::HOVER_FILL
+    } else { ui.visuals().extreme_bg_color });
+    factory_artwork(local)
+        .paint_at(ui, egui::Rect::from_min_size(rect.min + egui::vec2(12.0, 12.0),
+            egui::vec2(width - 24.0, image_height)));
+    let text_origin = rect.min + egui::vec2(16.0, image_height + 24.0);
+    ui.painter().galley(text_origin, heading, ui.visuals().text_color());
+    ui.painter().galley(text_origin + egui::vec2(0.0, 52.0), detail, MUTED);
+    #[cfg(test)]
+    ui.ctx().data_mut(|data| data.insert_temp(
+        egui::Id::new(if local { "test-onboarding-local" } else { "test-onboarding-connect" }), rect));
+    response
+}
+
 pub struct RunnerEditor {
     id: RunnerId,
     original: String,
@@ -271,12 +344,13 @@ fn show_about(ctx: &egui::Context) -> bool {
 
 pub enum Dialog {
     About,
+    Onboarding,
     ConnectionInfo,
     Connection {
         server: String,
         token: String,
     },
-    LocalFactory { starting: bool },
+    LocalFactory,
     RemoveLocalRunner { id: RunnerId, name: String },
     RestartLocalRunner { id: RunnerId, name: String },
     RestartOfflineIntent { ticket: TicketId, revision: Revision, summary: String },
@@ -502,6 +576,9 @@ impl Dialog {
     }
 
     pub fn show(&mut self, ctx: &egui::Context, app: &mut App) -> bool {
+        if matches!(self, Self::ConnectionInfo) && !app.connection_active() {
+            *self = Self::Onboarding;
+        }
         if let Self::DirectFollowUp(follow_up) = self {
             return follow_up.show(ctx, app);
         }
@@ -582,6 +659,10 @@ impl Dialog {
             // Reserve room for the frame stroke and the spacing around the footer divider.
             content_size.y = (content_size.y - 16.0).max(0.0);
         }
+        if matches!(self, Self::LocalFactory) {
+            content_size.x = content_size.x.min(560.0);
+            content_size.y = (content_size.y - 12.0).max(0.0);
+        }
         if matches!(self, Self::RestartOfflineIntent { .. }) {
             content_size.x = content_size.x.min(440.0);
         }
@@ -590,8 +671,9 @@ impl Dialog {
         let height = (body_height - 160.0).max(80.0);
         let title = match &*self {
             Self::About => unreachable!("About uses its own full-bleed layout"),
+            Self::Onboarding => crate::tr!("Willkommen bei YoloForge").into(),
             Self::Connection { .. } => crate::tr!("Mit Factory verbinden").into(),
-            Self::LocalFactory { .. } => crate::tr!("Lokale Factory").into(),
+            Self::LocalFactory => crate::tr!("Lokale Factory").into(),
             Self::RemoveLocalRunner { .. } => crate::tr!("Lokalen Runner entfernen").into(),
             Self::RestartLocalRunner { .. } => crate::tr!("Lokalen Runner neu starten").into(),
             Self::RestartOfflineIntent { .. } => crate::tr!("Intent neu starten").into(),
@@ -608,6 +690,11 @@ impl Dialog {
             .into(),
             Self::TaskEditing { .. } | Self::TaskQueue(_) | Self::DirectFollowUp(_) => unreachable!("Task admission uses a window overlay"),
             Self::IntentHistory { .. } => crate::tr!("Verlauf").into(),
+            Self::Form(form) if form.is_project_create() => match form.body["_create_kind"].as_str() {
+                Some("new") => crate::tr!("Neues Projekt"),
+                Some("import") => crate::tr!("Projekt importieren"),
+                _ => crate::tr!("Projekt hinzufügen"),
+            }.into(),
             Self::Form(form) => crate::i18n::label(&form.title).into(),
             Self::SessionOptions(options) => options.kind.title().into(),
              Self::ProjectSettings(settings) => settings.title(app),
@@ -615,7 +702,7 @@ impl Dialog {
              Self::LocalCopy { .. } => crate::tr!("Lokale Kopie").into(),
             Self::ConnectionInfo => crate::tr!("Verbindungsübersicht").into(),
             Self::FactorySettings => crate::tr!("Factory-Einstellungen").into(),
-            Self::ModelSetupRequired => crate::tr!("OpenCode einrichten").into(),
+            Self::ModelSetupRequired => crate::tr!("Modellprovider einrichten").into(),
             Self::ModelDefaultsConfigured { .. } => crate::tr!("Default-Modelle eingerichtet").into(),
             Self::Read { title, .. } => crate::i18n::label(title).into(),
         };
@@ -667,7 +754,13 @@ impl Dialog {
                            .and_then(|project| project.logo.as_ref()),
                        _ => None,
                    };
-                   header_close = design::dialog_header_with_logo(ui, &title, logo).clicked();
+                    if matches!(self, Self::LocalFactory | Self::Connection { .. }) {
+                        header_close = factory_dialog_header(ui, &title, matches!(self, Self::LocalFactory));
+                    } else if matches!(self, Self::Onboarding) {
+                        design::content_header(ui, &title, [], None, None, false, false);
+                    } else {
+                        header_close = design::dialog_header_with_logo(ui, &title, logo).clicked();
+                    }
                   ui.separator();
                   let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
                   if let Self::SessionOptions(options) = self {
@@ -700,25 +793,7 @@ impl Dialog {
                       return;
                  }
                  if let Self::ModelSetupRequired = self {
-                     ui.add_space(4.0);
-                     ui.label(crate::tr!("Du bist mit einer Factory verbunden, für die noch kein Standardmodell eingerichtet ist."));
-                     if app.access.as_ref().is_some_and(|access| access.role != DeviceRole::Admin) {
-                         ui.label(crate::tr!("Ein Factory-Admin muss einen Anbieter verbinden und ein Standardmodell auswählen, bevor Aufgaben eingereiht werden können."));
-                     } else {
-                         ui.label(crate::tr!("Verbinde in den Einstellungen einen Anbieter. Die Factory richtet dann automatisch ein Standardmodell ein."));
-                     }
-                     ui.add_space(8.0);
-                     ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                         let settings = design::accent_button(ui, egui::Button::new(crate::tr!("Zu den Modell-Anbietern")), None, BLUE.gamma_multiply(0.7));
-                         #[cfg(test)]
-                         ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-model-setup-continue"), settings.rect));
-                         if settings.clicked() {
-                             crate::model_settings::open_setup(app);
-                             close = true;
-                         } else if ui.button(crate::tr!("Später")).clicked() {
-                             close = true;
-                         }
-                     }));
+                     crate::model_settings::show_setup_wizard(ui, app, body_height);
                      return;
                  }
                  if let Self::ModelDefaultsConfigured { model } = self {
@@ -740,8 +815,29 @@ impl Dialog {
                          .show(ui, |ui| crate::connection_info::show(ui, app));
                      ui.add_space(12.0);
                      crate::connection_info::actions(ui, app);
-                     return;
-                 }
+                      return;
+                  }
+                  if matches!(self, Self::LocalFactory) {
+                      let progress = app.local_startup.get_or_insert_with(Default::default);
+                       let has_actions = progress.error.is_some()
+                           || (progress.connected_at.is_some() && progress.runner_warning.is_some());
+                      let _body = egui::ScrollArea::vertical().id_salt((modal_id, "local-startup"))
+                          .animated(false)
+                          .max_height((body_height - if has_actions { 72.0 } else { 0.0 }).max(0.0))
+                          .min_scrolled_height(0.0).auto_shrink([false, true])
+                          .show(ui, |ui| progress.show_body(ui, app.error.as_deref()));
+                      #[cfg(test)]
+                      ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-local-startup-body"),
+                          egui::Rect::from_min_size(_body.inner_rect.min,
+                              egui::vec2(_body.inner_rect.width(), _body.inner_rect.height().min(_body.content_size.y)))));
+                      let (retry, finished) = if has_actions {
+                          ui.separator();
+                          design::dialog_footer(ui, |ui| progress.show_actions(ui))
+                       } else { progress.show_actions(ui) };
+                      if retry { app.start_local_factory(); close = true; }
+                      else if finished { close = true; }
+                      return;
+                  }
                 if let Self::RunnerDetails(editor) = self {
                     close = editor.show(ui, app, body_height, modal_id);
                     return;
@@ -819,8 +915,12 @@ impl Dialog {
                    });
                    return;
               }
-             match self {
-                 Self::Form(form) if form.is_project_delete() => {
+              match self {
+                  Self::Form(form) if form.is_project_create() => {
+                      close = form.show_project_create(ui, app, body_height);
+                      return;
+                  }
+                  Self::Form(form) if form.is_project_delete() => {
                      let body = egui::ScrollArea::vertical().id_salt((modal_id, "body"))
                          .max_height((body_height - design::SETTINGS_FOOTER_HEIGHT - 12.0).max(0.0))
                          .auto_shrink([false, true])
@@ -868,6 +968,20 @@ impl Dialog {
              }
              let _body = egui::ScrollArea::vertical().id_salt((modal_id, "body")).max_height(body_height).auto_shrink([false, true]).show(ui, |ui| {
              match self {
+                 Self::Onboarding => {
+                     ui.label(crate::tr!("Wie möchtest du deine Factory nutzen?"));
+                     ui.add_space(16.0);
+                     ui.columns(2, |columns| {
+                         if onboarding_tile(&mut columns[0], true, body_height - 52.0).clicked() {
+                             app.start_local_factory();
+                             close = true;
+                         }
+                         if onboarding_tile(&mut columns[1], false, body_height - 52.0).clicked() {
+                             app.dialog = Some(Self::connection(app.server.clone()));
+                             close = true;
+                         }
+                     });
+                 }
                   Self::About => unreachable!("About uses its own full-bleed layout"),
                   Self::RestartLocalRunner { .. } => unreachable!("Restart uses a fixed footer"),
                   Self::RestartOfflineIntent { .. } => unreachable!("Restart uses a fixed footer"),
@@ -888,21 +1002,13 @@ impl Dialog {
                         }
                     });
                 }
-                Self::LocalFactory { starting } => {
-                    if *starting {
-                        ui.horizontal(|ui| { ui.spinner(); ui.label(crate::tr!("Lokale Dienste starten …")); });
-                    } else if ui.button(crate::tr!("Erneut versuchen")).clicked() {
-                        *starting = true;
-                        app.backend.start_local();
-                    }
-                    ui.label(crate::tr!("Laufende Aufgaben bleiben beim Schließen der GUI erhalten."));
-                }
+                Self::LocalFactory => unreachable!("Local startup has a fixed footer"),
                 Self::RemoveLocalRunner { id, name } => {
                     ui.label(crate::tr!("„{name}“ stoppen und aus den gespeicherten lokalen Runnern entfernen?", name = name));
                     ui.label(crate::tr!("Der Runner wird beim nächsten GUI-Start nicht mehr gestartet. Journale und Arbeitsdaten bleiben erhalten."));
                     let busy = app.snapshot.as_ref().is_none_or(|s| crate::local_runners::busy(s, *id));
                     if busy {
-                        ui.label(crate::tr!("Dieser Runner hat laufende oder ungeklärte Aufträge. Diese zuerst abschließen."));
+                        ui.label(crate::tr!("Dieser Runner hat noch nicht abgeschlossene Aufträge. Diese zuerst abschließen."));
                     }
                     ui.horizontal(|ui| {
                          if design::button(ui, egui::Button::new(crate::tr!("Runner entfernen")),
@@ -1031,10 +1137,13 @@ impl Dialog {
             || matches!(self, Self::Form(form) if form.intent_confirmation_loading(app))
         {
             design::dialog_loading_overlay(&response.response, frame.corner_radius);
-        } else if app.image_preview.is_none() && (header_close || response.should_close()) {
+        } else if !matches!(self, Self::Onboarding | Self::LocalFactory) && app.image_preview.is_none() && (header_close || response.should_close()) {
             close = true;
         }
         if !close && matches!(self, Self::FactorySettings) {
+            crate::model_settings::show_add_dialog(ctx, app);
+        }
+        if !close && matches!(self, Self::ModelSetupRequired) {
             crate::model_settings::show_add_dialog(ctx, app);
         }
         // Closing always preserves task drafts, including unconfirmed requests in the journal.
@@ -1045,6 +1154,12 @@ impl Dialog {
             }
         }
         if close {
+            if matches!(self, Self::ModelSetupRequired) {
+                crate::model_settings::cancel_setup(app);
+            }
+            if matches!(self, Self::Connection { .. }) && !app.connection_active() && app.dialog.is_none() {
+                app.dialog = Some(Self::Onboarding);
+            }
             if matches!(self, Self::ModelDefaultsConfigured { .. }) {
                 crate::model_settings::open_defaults(app);
             }
@@ -1114,6 +1229,7 @@ fn show_local_copy(ui: &mut egui::Ui, app: &mut App, project: ProjectId, confirm
             if remove.clicked() {
                 app.settings.local_copies.retain(|c| c.server != app.server || c.project != project);
                 app.local_copy_status.remove(&project);
+                app.clear_local_copy_error(project);
                 app.backend.persist(app.settings.clone());
                 app.sync_details.refresh = true;
                 app.project_notice(ToastKind::Success, Some(project), crate::tr!("Zuordnung entfernt. Dateien bleiben erhalten."));
@@ -3010,6 +3126,271 @@ pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question:
 }
 
 impl FormDialog {
+    fn is_project_create(&self) -> bool {
+        self.method == "POST" && self.path == "/v1/projects"
+    }
+
+    fn show_project_create(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32) -> bool {
+        self.restore_pending(app);
+        if let Some(Ok(value)) = self.request.and_then(|id| app.responses.get(&id)) {
+            if let Ok(project) = serde_json::from_value::<Project>(value.clone()) {
+                app.set_project(Some(project.id));
+            }
+            return true;
+        }
+        self.poll_project_import_folder(ui.ctx());
+        if !matches!(self.body["_create_kind"].as_str(), Some("new" | "import")) {
+            return self.show_project_create_choice(ui, app, height);
+        }
+        let importing = self.body["_create_kind"] == "import";
+        let second = !importing && self.body["_create_step"].as_u64().unwrap_or(0) == 1;
+        let pending = self.request.is_some();
+        let failure = self.request.and_then(|id| app.responses.get(&id))
+            .and_then(|result| result.as_ref().err()).filter(|failure| !failure.uncertain)
+            .map(|failure| failure.message.clone());
+        let mut invalid = None;
+        egui::ScrollArea::vertical().id_salt((self.id, "project-create", second))
+            .max_height((height - design::SETTINGS_FOOTER_HEIGHT - 12.0).max(0.0))
+            .min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
+                design::action_scope(ui, design::pending(pending), |ui| {
+                    if second {
+                        ui.label(egui::RichText::new(crate::tr!("Möchtest du eine lokale Kopie anlegen?")).strong());
+                        ui.add_space(8.0);
+                        ui.add(egui::Label::new(crate::tr!("Runner arbeiten für die Factory in eigenen Arbeitsverzeichnissen. Diese sind nicht für den direkten Zugriff durch Nutzer gedacht.")).wrap());
+                        ui.add_space(8.0);
+                        ui.add(egui::Label::new(crate::tr!("Wenn du selbst direkt am Projekt arbeiten möchtest, brauchst du eine lokale Kopie. Sie wird automatisch synchronisiert; deine lokalen Commits werden automatisch in die Factory übernommen.")).wrap());
+                        ui.add_space(12.0);
+                        let mut copy = self.body["_create_copy"].as_bool().unwrap_or(false);
+                        let checkbox = ui.checkbox(&mut copy, crate::tr!("Lokale Kopie anlegen"));
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-project-create-copy"), checkbox.rect));
+                        if checkbox.changed() { self.error = None; }
+                        self.body["_create_copy"] = json!(copy);
+                        if copy {
+                            ui.add_space(8.0);
+                            self.project_create_copy_path(ui);
+                            if app.snapshot.as_deref().is_none_or(|snapshot| !server_supports(snapshot, project_sync::TARGETS_CAPABILITY)) {
+                                invalid = Some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."));
+                            } else if self.body["_create_copy_path"].as_str().is_none_or(|path| path.trim().is_empty()) {
+                                invalid = Some(crate::tr!("Wähle einen lokalen Ordner für die Kopie."));
+                            }
+                            invalid = invalid.or(design::picking(self.folder_picker.is_some()));
+                        }
+                    } else {
+                        if importing {
+                            ui.label(egui::RichText::new(crate::tr!("Importordner")).strong());
+                            ui.add(egui::Label::new(self.body["_create_copy_path"].as_str().unwrap_or("")).wrap());
+                            ui.label(crate::tr!("Dieser Ordner wird automatisch deine lokale Kopie. Dateien und vorhandene Git-Historie werden übernommen; .gitignore wird beachtet."));
+                            if ui.button(crate::tr!("Anderen Ordner auswählen")).clicked() {
+                                self.body["_create_kind"] = json!("import_pick");
+                                self.open_project_folder_picker(ui.ctx());
+                            }
+                            ui.add_space(12.0);
+                        }
+                        invalid = self.project_fields(ui, app);
+                    }
+                });
+                if let Some(message) = self.error.as_deref().or(failure.as_deref()) {
+                    ui.add_space(8.0);
+                    ui.add(egui::Label::new(egui::RichText::new(message).color(RED)).wrap());
+                }
+                if pending && failure.is_none() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(crate::tr!("Das Projekt wird angelegt. Die Zustellung wird automatisch abgeglichen."));
+                    });
+                }
+            });
+        ui.separator();
+        let (forward, back, correct) = design::dialog_footer(ui, |ui| {
+            if pending {
+                let correct = failure.is_some() && ui.button(crate::tr!("Eingaben korrigieren")).clicked();
+                return (false, false, correct);
+            }
+            let blocked = design::offline(app.online).or(invalid)
+                .or(design::picking(self.logo_picker.busy() || self.folder_picker.is_some()));
+            let forward = design::accent_button(ui, egui::Button::new(if importing {
+                crate::tr!("Projekt importieren")
+            } else if second {
+                crate::tr!("Projekt anlegen")
+            } else { crate::tr!("Weiter") }), blocked, BLUE.gamma_multiply(0.7));
+            let back = Some(ui.button(crate::tr!("Zurück")));
+            #[cfg(test)]
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(egui::Id::new("test-project-create-forward"), (forward.rect, forward.enabled()));
+                data.insert_temp(egui::Id::new("test-project-create-back"), back.as_ref().map(|back| back.rect));
+            });
+            (forward.clicked(), back.is_some_and(|back| back.clicked()), false)
+        });
+        if correct {
+            self.request = None;
+            self.error = None;
+            self.body["request_id"] = json!(RequestId::new());
+        }
+        if back {
+            if second { self.body["_create_step"] = json!(0); }
+            else { self.body["_create_kind"] = Value::Null; }
+            self.error = None;
+        }
+        if forward {
+            match self.project_request(app) {
+                Err(error) => self.error = Some(error),
+                Ok(body) if !second && !importing => {
+                    let _ = body;
+                    self.body["_create_step"] = json!(1);
+                    self.error = None;
+                }
+                Ok(body) => {
+                    let copy = importing || self.body["_create_copy"].as_bool().unwrap_or(false);
+                    let path = self.body["_create_copy_path"].as_str().unwrap_or("").trim();
+                    let local_path = if copy {
+                        let validated = if importing { validate_import_path(path) }
+                            else { validate_new_copy_path(path).map(|()| path.to_owned()) };
+                        match validated {
+                            Ok(path) => Some(path),
+                            Err(error) => { self.error = Some(error); return false; }
+                        }
+                    } else { None };
+                    self.request = Some(app.create_project(if importing { crate::tr!("Projekt importieren") } else { &self.title },
+                        body, local_path, importing));
+                }
+            }
+        }
+        false
+    }
+
+    fn show_project_create_choice(&mut self, ui: &mut egui::Ui, app: &App, height: f32) -> bool {
+        egui::ScrollArea::vertical().id_salt((self.id, "project-kind"))
+            .max_height(height).min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
+                let blocked = design::offline(app.online).or(design::picking(self.folder_picker.is_some()));
+                let unsupported = app.snapshot.as_deref().is_none_or(|snapshot|
+                    !server_supports(snapshot, project_sync::TARGETS_CAPABILITY));
+                let gap = 16.0;
+                let side = ((ui.available_width() - gap) / 2.0).max(0.0);
+                let (new, import) = ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    let new = design::choice_tile(ui, side, egui_phosphor::regular::PLUS,
+                        crate::tr!("Neues Projekt"), blocked);
+                    let import = design::choice_tile(ui, side, egui_phosphor::regular::FOLDER_SIMPLE,
+                        crate::tr!("Lokalen Ordner importieren"), blocked.or(unsupported
+                            .then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))));
+                    (new, import)
+                }).inner;
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(egui::Id::new("test-project-kind-new"), new.rect);
+                    data.insert_temp(egui::Id::new("test-project-kind-import"), (import.rect, import.enabled()));
+                });
+                if new.clicked() {
+                    self.body["_create_kind"] = json!("new");
+                    self.body["_create_copy"] = json!(false);
+                    self.body["_create_copy_path"] = json!("");
+                    self.body["_create_step"] = json!(0);
+                    self.error = None;
+                }
+                if import.clicked() {
+                    self.body["_create_copy_path"] = json!("");
+                    self.body["_create_kind"] = json!("import_pick");
+                    self.error = None;
+                    self.open_project_folder_picker(ui.ctx());
+                }
+                if self.folder_picker.is_some() {
+                    ui.horizontal(|ui| { ui.spinner(); ui.label(crate::tr!("Ordnerauswahl geöffnet …")); });
+                }
+                if let Some(error) = &self.error { ui.colored_label(RED, error); }
+            });
+        false
+    }
+
+    fn open_project_folder_picker(&mut self, context: &egui::Context) {
+        let (send, receive) = std::sync::mpsc::channel();
+        self.folder_picker = Some(receive);
+        #[cfg(not(test))]
+        {
+            let context = context.clone();
+            crate::native_dialog::spawn(move || {
+                let path = rfd::FileDialog::new().pick_folder()
+                    .and_then(|path| path.into_os_string().into_string().ok());
+                let _ = send.send(path);
+                context.request_repaint();
+            });
+        }
+        #[cfg(test)]
+        let _ = (send, context);
+    }
+
+    fn poll_project_import_folder(&mut self, context: &egui::Context) {
+        if self.body["_create_kind"] != "import_pick" { return; }
+        let selection = self.folder_picker.as_ref().map(|picker| picker.try_recv());
+        match selection {
+            Some(Ok(Some(path))) => {
+                match validate_import_path(&path) {
+                    Ok(path) => {
+                        if self.body["name"].as_str().is_none_or(|name| name.trim().is_empty()) {
+                            self.body["name"] = json!(std::path::Path::new(&path).file_name()
+                                .map(|name| name.to_string_lossy().to_string()).unwrap_or_default());
+                        }
+                        self.body["_create_copy_path"] = json!(path);
+                        self.body["_create_kind"] = json!("import");
+                        self.body["_create_step"] = json!(0);
+                        self.body["_create_copy"] = json!(true);
+                        self.error = None;
+                    }
+                    Err(error) => { self.error = Some(error); self.body["_create_kind"] = Value::Null; }
+                }
+                self.folder_picker = None;
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {
+                context.request_repaint_after(Duration::from_millis(100));
+            }
+            _ => {
+                self.folder_picker = None;
+                self.body["_create_kind"] = if self.body["_create_copy_path"].as_str().is_some_and(|path| !path.is_empty()) {
+                    json!("import")
+                } else { Value::Null };
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn complete_project_import_picker(&mut self, path: Option<String>) {
+        let (send, receive) = std::sync::mpsc::channel();
+        send.send(path).unwrap();
+        self.folder_picker = Some(receive);
+    }
+
+    fn project_create_copy_path(&mut self, ui: &mut egui::Ui) {
+        if let Some(picker) = &self.folder_picker {
+            match picker.try_recv() {
+                Ok(path) => {
+                    if let Some(path) = path {
+                        self.body["_create_copy_path"] = json!(path);
+                        self.error = None;
+                    }
+                    self.folder_picker = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ui.ctx().request_repaint_after(Duration::from_millis(100)),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.folder_picker = None,
+            }
+        }
+        let mut path = self.body["_create_copy_path"].as_str().unwrap_or("").to_owned();
+        design::settings_field(ui, crate::tr!("Lokaler Pfad"), |ui| {
+            ui.horizontal(|ui| {
+                let width = (ui.available_width() - design::ICON_BUTTON_SIZE
+                    - ui.spacing().item_spacing.x - design::INPUT_MARGIN.sum().x).max(1.0);
+                let input = ui.add(design::singleline(&mut path)
+                    .hint_text(design::input_hint(crate::tr!("/pfad/zur/lokalen-kopie"))).desired_width(width));
+                if input.changed() { self.error = None; }
+                if design::icon_button(ui, egui_phosphor::regular::FOLDER_OPEN,
+                    crate::tr!("Ordner für lokale Kopie auswählen"), design::picking(self.folder_picker.is_some())).clicked() {
+                    self.open_project_folder_picker(ui.ctx());
+                }
+            });
+        });
+        self.body["_create_copy_path"] = json!(path);
+        ui.small(crate::tr!("Wähle einen leeren Ordner oder einen neuen absoluten Pfad. Vorhandene Dateien werden nicht überschrieben."));
+    }
+
     pub(crate) fn stage_in_project_settings(&mut self) {
         if self.saves_project_settings() && self.settings_baseline.is_none() {
             self.settings_baseline = Some(self.body.clone());
@@ -3165,13 +3546,7 @@ impl FormDialog {
             egui::Id::new("test-project-basic-field-rects"),
             [name_field.rect, key_field.rect],
         ));
-        ui.colored_label(MUTED, crate::tr!("Das Repository wird von der Factory verwaltet."));
-        if !editing {
-            ui.add_space(8.0);
-            design::settings_field(ui, crate::tr!("Runner-Zuordnung"), |ui| {
-                self.runner_mapping_field(ui, app);
-            });
-        }
+        if editing { ui.colored_label(MUTED, crate::tr!("Das Repository wird von der Factory verwaltet.")); }
         if let Some(error) = self.logo_picker.show(ui, &mut self.body, editing, design::pending(self.request.is_some())) {
             app.notice_error(error);
         }
@@ -3296,7 +3671,7 @@ impl FormDialog {
                         let (send, receive) = std::sync::mpsc::channel();
                         let ctx = ui.ctx().clone();
                         let current = std::path::PathBuf::from(path.trim());
-                        std::thread::spawn(move || {
+                        crate::native_dialog::spawn(move || {
                             let mut picker = rfd::FileDialog::new()
                                 .set_title(crate::tr!("Testordner auswählen"));
                             if current.parent().is_some_and(|parent| parent.is_dir()) {
@@ -3326,8 +3701,12 @@ impl FormDialog {
             return Ok(body);
         }
         let name = body["name"].as_str().unwrap_or("").trim().to_owned();
+        if name.is_empty() { return Err(crate::tr!("Bitte einen Projektnamen eingeben.").into()); }
         let key = body["key"].as_str().unwrap_or("").trim().to_ascii_uppercase();
         body.as_object_mut().unwrap().remove("_repository_kind");
+        for key in ["_create_kind", "_create_step", "_create_copy", "_create_copy_path"] {
+            body.as_object_mut().unwrap().remove(key);
+        }
         let existing = self.path.strip_prefix("/v1/projects/")
             .and_then(|id| id.parse::<ProjectId>().ok())
             .and_then(|id| app.snapshot.as_ref()?.projects.iter().find(|project| project.id == id));
@@ -3351,6 +3730,7 @@ impl FormDialog {
         } else {
             body["base_branch"] = json!("main");
             body["repository"] = json!("factory:managed");
+            body["runner_mapping"] = json!(ProjectRunnerMapping::Automatic);
         }
         Ok(body)
     }
@@ -3381,6 +3761,7 @@ impl FormDialog {
         app.settings_dirty = true;
     }
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32) -> bool {
+        if self.is_project_create() { return self.show_project_create(ui, app, height); }
         self.show_form(ui, app, height, None, false)
     }
 
@@ -3409,6 +3790,12 @@ impl FormDialog {
                         if let Some(value) = pending.body.get(key).filter(|value| key == "logo" || !value.is_null()) {
                             self.body[key] = value.clone();
                         }
+                    }
+                    if self.is_project_create() {
+                        self.body["_create_kind"] = json!(if pending.import_existing { "import" } else { "new" });
+                        self.body["_create_step"] = json!(if pending.import_existing { 0 } else { 1 });
+                        self.body["_create_copy"] = json!(pending.local_copy_path.is_some());
+                        self.body["_create_copy_path"] = json!(pending.local_copy_path.as_deref().unwrap_or(""));
                     }
                 } else {
                     self.body = pending.body.clone();
@@ -3836,6 +4223,36 @@ impl FormDialog {
 pub(crate) fn is_project_update(method: &str, path: &str) -> bool {
     method == "PATCH" && path.strip_prefix("/v1/projects/")
         .is_some_and(|id| id.parse::<ProjectId>().is_ok())
+}
+
+fn validate_new_copy_path(path: &str) -> Result<(), String> {
+    if path.len() > 2048 || path.chars().any(char::is_control) {
+        return Err(crate::tr!("Der lokale Pfad ist zu lang oder enthält ungültige Zeichen.").into());
+    }
+    let path = std::path::Path::new(path);
+    if !path.is_absolute() {
+        return Err(crate::tr!("Bitte einen absoluten lokalen Pfad angeben.").into());
+    }
+    if path.exists() {
+        if !path.is_dir() {
+            return Err(crate::tr!("Der lokale Pfad muss ein Ordner sein.").into());
+        }
+        let mut entries = std::fs::read_dir(path).map_err(|error| error.to_string())?;
+        if entries.next().is_some() {
+            return Err(crate::tr!("Wähle für das neue Projekt einen leeren Ordner. Vorhandene Dateien bleiben unverändert.").into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_import_path(path: &str) -> Result<String, String> {
+    if path.len() > 2048 || path.chars().any(char::is_control) || !std::path::Path::new(path).is_absolute() {
+        return Err(crate::tr!("Bitte einen absoluten lokalen Pfad angeben.").into());
+    }
+    let path = std::path::Path::new(path).canonicalize().map_err(|error| error.to_string())?;
+    if !path.is_dir() { return Err(crate::tr!("Der lokale Pfad muss ein Ordner sein.").into()); }
+    std::fs::read_dir(&path).map_err(|error| error.to_string())?;
+    path.into_os_string().into_string().map_err(|_| crate::tr!("Ungültiger lokaler Pfad.").into())
 }
 
 pub(crate) fn same_form_body(method: &str, path: &str, first: &Value, second: &Value) -> bool {
@@ -4875,7 +5292,7 @@ mod tests {
         assert_eq!(request["base_branch"], "main");
         assert!(request.get("setup").is_none());
         assert!(request.get("runner_id").is_none());
-        assert!(request.get("runner_mapping").is_none());
+        assert_eq!(request["runner_mapping"], json!(ProjectRunnerMapping::Automatic));
         form.body["_repository_kind"] = json!("runner");
         form.body["repository"] = json!("/srv/projects/example");
         form.body["base_branch"] = json!("release");
@@ -4891,7 +5308,7 @@ mod tests {
         let runner = app.snapshot.as_ref().unwrap().runners[0].id;
         form.body["runner_mapping"] = json!(ProjectRunnerMapping::Runner(runner));
         let request = form.project_request(&app).unwrap();
-        assert_eq!(request["runner_mapping"], json!({"runner": runner}));
+        assert_eq!(request["runner_mapping"], json!(ProjectRunnerMapping::Automatic));
         let nested = dir.path().join("unterordner");
         assert_eq!(local_project_branch(nested.to_str().unwrap()).unwrap(), "main");
         assert!(!nested.exists());
@@ -4977,5 +5394,21 @@ mod tests {
             .map(|p| text_page(&text, p))
             .collect::<String>();
         assert_eq!(reconstructed, text);
+    }
+
+    #[test]
+    fn new_local_copy_validation_does_not_modify_existing_content() {
+        let directory = tempfile::tempdir().unwrap();
+        let empty = directory.path().join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        assert!(validate_new_copy_path(empty.to_str().unwrap()).is_ok());
+        assert!(!empty.join(".git").exists());
+        let new = directory.path().join("new");
+        assert!(validate_new_copy_path(new.to_str().unwrap()).is_ok());
+        assert!(!new.exists());
+        std::fs::write(empty.join("keep.txt"), b"user content").unwrap();
+        assert!(validate_new_copy_path(empty.to_str().unwrap()).is_err());
+        assert_eq!(std::fs::read(empty.join("keep.txt")).unwrap(), b"user content");
+        assert!(validate_new_copy_path("relative").is_err());
     }
 }

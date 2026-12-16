@@ -135,7 +135,7 @@ async fn main() -> Result<()> {
     );
     let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut merger = tokio::spawn(factory_merger::run(store.clone(),opencode.execution_client()?,
-        format!("http://127.0.0.1:{}",listener.local_addr()?.port()),stopping.clone(),args.claude_agent_config_dir.clone()));
+        format!("http://127.0.0.1:{}",listener.local_addr()?.port()),stopping.clone(),args.claude_agent_config_dir.clone(),gateway.clone()));
     let push = push_config
         .map(|config| tokio::spawn(factoryd::push::run(store.clone(), config, stopping.clone())));
     let supervisor_store = store.clone();

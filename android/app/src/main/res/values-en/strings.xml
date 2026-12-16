@@ -1,4 +1,21 @@
 <resources>
+    <string name="go_to_integrator">Go to Integrator</string>
+    <string name="overview_missing_validation">No validate script is present.</string>
+    <string name="overview_create_validation">Create one with the Project Engineer</string>
+    <string name="required_field_title">%1$s *</string>
+    <string name="overview_lane_count">%1$s (%2$d)</string>
+    <string name="overview_lane_count_limit">%1$s (%2$d/%3$d)</string>
+    <string name="value_unknown">Unknown</string>
+    <string name="values_load_failed">Values and secrets could not be loaded.</string>
+    <string name="secret_replace">Replace secret</string>
+    <string name="reload_list">Reload list</string>
+    <string name="model_selection">Model: %1$s</string>
+    <string name="mcp_required_name">%1$s · required</string>
+    <string name="load_older_entries">Load older entries…</string>
+    <string name="question_reply_title">%1$s · %2$s</string>
+    <string name="question_reply_ready">Ready</string>
+    <string name="question_reply_open">Open</string>
+    <string name="question_reply_optional">Optional</string>
     <string name="component_log_export">Export log</string>
     <string name="component_log_export_anonymize">Anonymize</string>
     <string name="component_log_export_details">Exports the loaded entries in the current selection.</string>
@@ -13,7 +30,10 @@
     <string name="project_agent_direct_description">Shows this project’s working chats.</string>
     <string name="project_agent_loading">Loading …</string>
     <string name="project_agent_load_failed">Could not load agents.</string>
-    <string name="project_agent_direct_working">%1$d working</string>
+    <plurals name="project_agent_direct_working">
+        <item quantity="one">%1$d chat working</item>
+        <item quantity="other">%1$d chats working</item>
+    </plurals>
     <string name="project_agent_direct_empty">No chats are working.</string>
     <string name="project_agent_direct_unavailable">Chat activity is unavailable.</string>
     <string name="project_agent_direct_fallback_title">Chat</string>
@@ -36,7 +56,10 @@
     <string name="milestone_open">Open</string>
     <string name="milestone_summary">%1$s: %2$s</string>
     <string name="page_title">YoloForge · %1$s</string>
-    <string name="attached_images">%1$d images attached</string>
+    <plurals name="attached_images">
+        <item quantity="one">%1$d image attached</item>
+        <item quantity="other">%1$d images attached</item>
+    </plurals>
     <string name="open_code_thinking">Thinking …</string>
     <string name="open_code_retry_scheduled">Model request: retry scheduled (attempt %1$d)</string>
     <string name="open_code_details">OpenCode details</string>
@@ -61,6 +84,15 @@
     <string name="git_output_truncated">Git output truncated (up to 64 KiB per stream).</string>
     <string name="validation_log_offline">No connection to Factory.</string>
     <string name="open_code_tool_title">Tool call</string>
+    <string name="open_code_tool_unnamed">Unnamed tool call</string>
+    <string name="open_code_tool_writing_command">Writing command…</string>
+    <string name="open_code_tool_writing_input">Writing input…</string>
+    <string name="open_code_tool_missing_command">running – no command provided</string>
+    <string name="open_code_tool_running">running</string>
+    <string name="open_code_tool_pending">Not started yet</string>
+    <string name="open_code_tool_completed">completed</string>
+    <string name="open_code_tool_error">Error</string>
+    <string name="open_code_tool_missing_status">No status provided</string>
     <string name="open_code_close_tool">Close tool call</string>
     <string name="open_code_tool_truncated">The captured tool output is truncated.</string>
     <string name="factory_order_prompt">Factory order · Prompt</string>
@@ -106,6 +138,9 @@
     <string name="phase_blocked">Integration blocked</string>
     <string name="phase_idle">Idle</string>
     <string name="intent_blocked_without_error_details">The Factory reports a blocker without error details. Check the history of this Intent’s Factory phases.</string>
-    <string name="overview_more_intents">%1$d more Intents</string>
+    <plurals name="overview_more_intents">
+        <item quantity="one">%1$d more Intent</item>
+        <item quantity="other">%1$d more Intents</item>
+    </plurals>
     <string name="overview_show_less">Show less</string>
 </resources>

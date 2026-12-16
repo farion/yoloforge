@@ -439,6 +439,39 @@ pub fn accent_button(
     }).inner
 }
 
+/// Inline actions are omitted entirely when they are unavailable.
+pub(crate) fn action_link(ui: &mut egui::Ui, label: &str, blocked: Option<&str>) -> Option<egui::Response> {
+    (blocked.is_none() && ui.is_enabled()).then(|| ui.link(label))
+}
+
+pub(crate) fn choice_tile(ui: &mut egui::Ui, side: f32, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
+    let response = action_widget(ui, |ui: &mut egui::Ui| {
+        let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::click());
+        let active = response.hovered() || response.has_focus() || response.is_pointer_button_down_on();
+        ui.painter().rect_filled(rect, 10, if active { HOVER_FILL } else { ui.visuals().widgets.inactive.bg_fill });
+        let text_color = ui.visuals().text_color();
+        let icon_color = if ui.is_enabled() { crate::app::BLUE } else { text_color };
+        let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(32.0), icon_color);
+        let mut job = egui::text::LayoutJob::simple(label.into(),
+            egui::TextStyle::Button.resolve(ui.style()), text_color, (side - 40.0).max(1.0));
+        job.halign = egui::Align::Center;
+        let title = ui.painter().layout_job(job);
+        let gap = 16.0;
+        let top = rect.center().y - (glyph.mesh_bounds.height() + gap + title.mesh_bounds.height()) / 2.0;
+        let icon_pos = egui::pos2(rect.center().x - glyph.mesh_bounds.center().x, top - glyph.mesh_bounds.top());
+        let title_pos = egui::pos2(rect.center().x - title.mesh_bounds.center().x,
+            top + glyph.mesh_bounds.height() + gap - title.mesh_bounds.top());
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new(("test-choice-tile-content", label)),
+            (rect, glyph.mesh_bounds.translate(icon_pos.to_vec2()), title.mesh_bounds.translate(title_pos.to_vec2()))));
+        ui.painter().galley(icon_pos, glyph, icon_color);
+        ui.painter().galley(title_pos, title, text_color);
+        response
+    }, blocked);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 pub const TASK_METADATA_LINE_GAP: f32 = 6.0;
 pub const TASK_ROUTING_NOTE_GAP: f32 = 12.0;
 
@@ -2063,6 +2096,10 @@ pub fn section_heading(ui: &mut egui::Ui, title: &str) -> egui::Response {
 
 /// Center a single empty-list message in the content area below the toolbar.
 pub fn list_empty_state(ui: &mut egui::Ui, icon: &str, message: &str) {
+    list_empty_state_with_hint(ui, icon, message, None);
+}
+
+pub fn list_empty_state_with_hint(ui: &mut egui::Ui, icon: &str, message: &str, hint: Option<&str>) {
     let bounds = ui.available_rect_before_wrap();
     if !bounds.is_positive() || !bounds.is_finite() {
         return;
@@ -2074,7 +2111,11 @@ pub fn list_empty_state(ui: &mut egui::Ui, icon: &str, message: &str) {
         message.to_owned(), egui::TextStyle::Body.resolve(ui.style()), color, bounds.width(),
     );
     let gap = 8.0;
-    let top = bounds.center().y - (glyph.size().y + gap + text.size().y) / 2.0;
+    let hint = hint.map(|hint| egui::WidgetText::from(RichText::new(hint).strong()).into_galley(
+        ui, Some(egui::TextWrapMode::Wrap), bounds.width(), egui::TextStyle::Body,
+    ));
+    let hint_height = hint.as_ref().map_or(0.0, |hint| gap + hint.size().y);
+    let top = bounds.center().y - (glyph.size().y + gap + text.size().y + hint_height) / 2.0;
     let icon_pos = egui::pos2(bounds.center().x - glyph.size().x / 2.0, top);
     let label_rect = egui::Rect::from_min_size(
         egui::pos2(bounds.center().x - text.size().x / 2.0, top + glyph.size().y + gap),
@@ -2082,6 +2123,13 @@ pub fn list_empty_state(ui: &mut egui::Ui, icon: &str, message: &str) {
     );
     ui.painter().with_clip_rect(bounds).galley(icon_pos, glyph, color);
     let _label = ui.put(label_rect, egui::Label::new(text).selectable(false));
+    if let Some(hint) = hint {
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(bounds.center().x - hint.size().x / 2.0, label_rect.bottom() + gap),
+            hint.size(),
+        );
+        ui.put(rect, egui::Label::new(hint).selectable(false));
+    }
     #[cfg(test)]
     ui.ctx().data_mut(|d| d.insert_temp(
         egui::Id::new("test-list-empty-state"),

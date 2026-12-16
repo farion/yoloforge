@@ -14,6 +14,30 @@ spec.loader.exec_module(preflight)
 
 
 class PreflightTests(unittest.TestCase):
+    def test_android_preflight_checks_the_release_signing_configuration(self):
+        self.assertIn(
+            (False, [preflight.sys.executable, "scripts/check-android-signing.py"]),
+            preflight.checks(["android"]),
+        )
+
+    def test_signing_check_uses_only_fixture_values_and_does_not_create_keys(self):
+        spec = importlib.util.spec_from_file_location(
+            "android_signing_check", Path(__file__).with_name("check-android-signing.py"))
+        signing = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(signing)
+
+        def configured(command, *, cwd, env, check):
+            self.assertIn("help", command)
+            self.assertIn("fail", command)
+            self.assertNotIn(":app:assembleRelease", command)
+            self.assertFalse(Path(env["YOLOFORGE_ANDROID_KEYSTORE"]).exists())
+            for name in ("STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"):
+                self.assertEqual(env["YOLOFORGE_ANDROID_" + name], "fixture")
+            return type("Result", (), {"returncode": 0})()
+
+        with patch.object(signing.subprocess, "run", side_effect=configured):
+            self.assertEqual(signing.check(), 0)
+
     def test_scopes_partition_the_default_plan(self):
         combined = [item for scope in preflight.SCOPES for item in preflight.checks([scope])]
         self.assertEqual(preflight.checks(preflight.SCOPES), combined)
@@ -114,6 +138,12 @@ class PreflightTests(unittest.TestCase):
         server = next(command for command in commands if "factoryd" in command)
         self.assertEqual(server[-1], "stateless_")
         self.assertNotIn("with-test-postgres.py", str(commands))
+
+    def test_native_partition_checks_configuration_isolation_without_starting_services(self):
+        commands = [command for _, command in preflight.checks(["native"])]
+        self.assertIn(["node", "--test", "crates/factory-opencode/runtime/scope.test.mjs"], commands)
+        self.assertIn(["cargo", "test", "--locked", "-p", "factoryd", "--bin", "factoryd",
+                       "managed_opencode::tests"], commands)
 
     def test_ci_cannot_add_a_second_native_test_plan_or_start_a_test_database(self):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"

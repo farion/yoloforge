@@ -48,6 +48,7 @@ pub(crate) fn backfill_candidate(journal: &Journal) -> Result<Option<Record>> {
 pub(crate) async fn backfill(factory: &FactoryClient, journal: &Journal, args: &Args,
     registration: RegistrationId) -> Result<()> {
     if let Some(record) = backfill_candidate(journal)? {
+        let Some(_claim) = journal.claim_command(&record.command) else { return Ok(()); };
         backfill_record(factory, journal, args, registration, record).await?;
     }
     Ok(())

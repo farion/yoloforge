@@ -125,6 +125,8 @@ struct App {
     file_previews: Arc<file_preview::Broker>,
 }
 
+mod work_wakeup;
+
 pub fn router(token: &str, store: Store) -> Router {
     router_with_shutdown(
         token,
@@ -185,6 +187,7 @@ pub fn router_with_shutdown(
             get(model_routes::factory).put(model_routes::set_factory),
         )
         .route("/v1/model-settings/setup", get(model_routes::setup))
+        .route("/v1/models/usage", get(model_routes::usage))
         .route(
             "/v1/model-settings/accesses/{access}",
             axum::routing::delete(model_gateway::remove_access),

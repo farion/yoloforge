@@ -1,5 +1,6 @@
 /target/
 /.test-toolchain/
+/crates/factory-opencode/runtime/node_modules/
 /spikes/opencode/workspace/
 /spikes/opencode/.runtime/
 .env

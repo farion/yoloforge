@@ -121,6 +121,7 @@ pub enum Event {
     Preview(String, Result<egui::ColorImage, String>),
     Saved(Result<String, String>),
     Local(Result<crate::persistence::LocalConnection, String>),
+    LocalProgress(crate::local_startup::Step),
     LocalRunners(crate::local_runners::Report),
     Access(Result<AccessView, String>),
     TaskPayload(TicketId, Revision, u64, Result<Ticket, String>),
@@ -133,6 +134,7 @@ pub enum Event {
     TaskHistory(RequestId, Option<u64>, Result<TaskHistoryPage, String>),
     IntegrationPage(ProjectId, u64, Result<project_sync::IntegrationPage, Failure>),
     ProjectSyncStatus(ProjectId, u64, Option<project_sync::StatusView>),
+    ProviderUsage(u64, Result<Vec<factory_protocol::provider_usage::ProviderUsage>,Failure>),
     TabStatus(u64, Vec<(desktop_reads::TabStatusTarget, desktop_reads::TabStatus)>),
     IntegrationWrite(ProjectId, Result<project_sync::Integration, Failure>),
     LocalTarget(ProjectId, project_sync::TargetReport),
@@ -745,6 +747,15 @@ impl Backend {
         });
     }
 
+    pub(crate) fn provider_usage(&self, request: u64) {
+        let Some(client)=self.client.clone() else {return;};
+        let sender=self.sender();
+        self.runtime.spawn(async move {
+            let rows=read_provider_usage(&client).await;
+            sender.send(Event::ProviderUsage(request,rows));
+        });
+    }
+
     pub(crate) fn integrations(&self, project: ProjectId, revision: u64) {
         let Some(client) = self.client.clone() else { return; };
         let sender = self.sender();
@@ -772,9 +783,9 @@ impl Backend {
         // the connection changes while the system picker is open.
         let mut sender = self.sender();
         sender.generation = u64::MAX;
-        self.runtime.spawn(async move {
-            let folder=tokio::task::spawn_blocking(||rfd::FileDialog::new().pick_folder()
-                .and_then(|path|path.into_os_string().into_string().ok())).await.ok().flatten();
+        crate::native_dialog::spawn(move || {
+            let folder=rfd::FileDialog::new().pick_folder()
+                .and_then(|path|path.into_os_string().into_string().ok());
             sender.send(Event::LocalCopyFolder(project,folder));
         });
     }
@@ -1314,14 +1325,23 @@ impl Backend {
         });
     }
     pub fn start_local(&self) {
-        let s = self.sender();
-        self.runtime.spawn(async move {
-            s.send(Event::Local(
-                crate::persistence::start_local()
-                    .await
-                    .map_err(|e| e.to_string()),
-            ));
-        });
+        // Render/interaction tests must never start user services.
+        #[cfg(test)]
+        {
+            self.context().data_mut(|data| data.insert_temp(egui::Id::new("test-local-factory-started"), true));
+            return;
+        }
+        #[cfg(not(test))]
+        {
+            let s = self.sender();
+            self.runtime.spawn(async move {
+                s.send(Event::Local(
+                    crate::persistence::start_local(|step| s.send(Event::LocalProgress(step)))
+                        .await
+                        .map_err(|e| e.to_string()),
+                ));
+            });
+        }
     }
     pub fn local_runners(&self, server: String, action: crate::local_runners::Action) {
         let Some(client) = self.client.clone() else { return; };
@@ -1997,11 +2017,18 @@ async fn sync_local_copy(client: &FactoryClient, copy: &crate::persistence::Loca
 async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalCopy,
     report: &mut project_sync::TargetReport, sender: &Sender, state: project_sync::CheckoutState,
     desktop: Option<RequestId>) -> anyhow::Result<bool> {
-    let head=state.head.ok_or_else(||anyhow::anyhow!("Bestätigter Factory-Stand fehlt; Synchronisation prüfen"))?;
     anyhow::ensure!(!state.conflicted,"Factory-Stand widersprüchlich; Synchronisation prüfen");
+    // Project creation can be confirmed before its initial repository is ready.
+    // Wait for the first Factory commit; the next background pass retries.
+    let Some(head) = state.head else {
+        report.phase = project_sync::TargetPhase::Waiting;
+        return Ok(true);
+    };
     let path=copy.path.clone();let branch=state.branch;let target=head.clone();
+    let importing = copy.import_existing;
     let checkout=tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        crate::personal_checkout::prepare(&path,&branch)?;
+        if importing { crate::personal_checkout::prepare_import(&path, &branch)?; }
+        else { crate::personal_checkout::prepare(&path,&branch)?; }
         let Some(lock)=crate::personal_checkout::try_lock(&path)? else {return Ok(None);};
         let (commit,phase)=crate::personal_checkout::local_phase(&path,&target)?;
         let present=crate::personal_checkout::contains(&path,&target);
@@ -2034,6 +2061,7 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
         let scope=format!("{}/{desktop}",copy.project);
         let path=copy.path.clone();let target=head.clone();let receipt_scope=scope.clone();
         let (oid,submission)=tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            if importing { crate::personal_checkout::attach_import_base(&path, &target)?; }
             let oid=crate::personal_checkout::commit_all(&path,&target)?;
             let submission=if crate::personal_checkout::submitted(&path,&receipt_scope)?.as_ref()==Some(&oid) {None}
                 else {Some(crate::personal_checkout::bundle(&path,&target,&oid)?)};
@@ -2056,6 +2084,44 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
 #[cfg(test)]
 mod local_sync_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn new_project_copy_waits_for_the_first_factory_commit_without_an_error() {
+        use project_sync::TargetPhase;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("checkout");
+        let copy = crate::persistence::LocalCopy {
+            import_existing: false,
+            server: "http://127.0.0.1:1".into(), project: ProjectId::new(),
+            path: path.to_str().unwrap().into(),
+        };
+        let client = FactoryClient::new(&copy.server, "desktop-sync-test-token-at-least-32-bytes").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let sender = Sender { tx, ctx: egui::Context::default(), generation: 0 };
+        let mut report = project_sync::TargetReport {
+            name: "Desktop".into(), path: copy.path.clone(), commit: None, phase: TargetPhase::Waiting,
+        };
+        let preparing = || project_sync::CheckoutState { head: None, branch: "main".into(), conflicted: false };
+        for _ in 0..2 {
+            assert!(sync_checkout(&client, &copy, &mut report, &sender, preparing(), None).await.unwrap());
+            assert_eq!(report.phase, TargetPhase::Waiting);
+            assert!(!path.exists(), "Initial preparation must not touch the user's destination yet");
+            assert!(rx.try_recv().is_err());
+        }
+        crate::personal_checkout::prepare(&copy.path, "main").unwrap();
+        assert!(std::process::Command::new("git").current_dir(&path)
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-m", "initial"])
+            .output().unwrap().status.success());
+        let head = crate::personal_checkout::current(&copy.path).unwrap().unwrap();
+        let ready = project_sync::CheckoutState { head: Some(head.clone()), branch: "main".into(), conflicted: false };
+        assert!(sync_checkout(&client, &copy, &mut report, &sender, ready, None).await.unwrap());
+        assert_eq!(report.phase, TargetPhase::Current);
+        assert_eq!(report.commit, Some(head));
+        let conflicted = project_sync::CheckoutState { head: None, branch: "main".into(), conflicted: true };
+        assert!(sync_checkout(&client, &copy, &mut report, &sender, conflicted, None).await.is_err(),
+            "A real Factory conflict must still fail");
+    }
 
     #[tokio::test]
     async fn automatic_sync_submits_local_work_once_then_applies_factory_merger_result() {
@@ -2124,7 +2190,7 @@ mod local_sync_tests {
             }
             uploads
         });
-        let copy=crate::persistence::LocalCopy {server:server.clone(),project,path:path.into()};
+        let copy=crate::persistence::LocalCopy {import_existing: false,server:server.clone(),project,path:path.into()};
         let client=FactoryClient::new_desktop(&server,"desktop-sync-test-token-at-least-32-bytes",desktop).unwrap();
         let (tx,_rx)=mpsc::channel();
         let sender=Sender {tx,ctx:egui::Context::default(),generation:0};
@@ -2177,6 +2243,7 @@ mod local_sync_tests {
             head: Some(head.clone()), branch: "main".into(), conflicted: false,
         };
         let copy = crate::persistence::LocalCopy {
+            import_existing: false,
             server: "http://127.0.0.1:1".into(), project: ProjectId::new(), path: path.into(),
         };
         let client = FactoryClient::new(&copy.server, "desktop-sync-test-token-at-least-32-bytes").unwrap();
@@ -2269,6 +2336,46 @@ fn missing_settings_route_is_distinct_from_a_missing_intent() {
     assert!(!missing_intent_settings_route("GET", &path, &failure(503, "Route not found")));
     assert!(!missing_intent_settings_route("GET", "/v1/model-settings", &missing_route));
     assert!(!missing_intent_settings_route("POST", &path, &missing_route));
+}
+
+async fn read_provider_usage(client: &FactoryClient) -> Result<Vec<factory_protocol::provider_usage::ProviderUsage>,Failure> {
+    let response=client.management_request_detailed("GET","/v1/models/usage",&Value::Null).await
+        .map_err(|error| {
+            if matches!(&error.error,ClientError::Http {status,..} if status.as_u16()==404) {
+                local_failure(crate::tr!("Diese Factory unterstützt die Kontingentabfrage noch nicht."))
+            } else {Failure::from(error)}
+        })?;
+    serde_json::from_value(response)
+        .map_err(|_|local_failure(crate::tr!("Die Factory hat ungültige Kontingentdaten geliefert.")))
+}
+
+#[cfg(test)]
+mod provider_usage_tests {
+    use super::*;
+    #[tokio::test]
+    async fn quota_errors_and_invalid_responses_are_not_converted_to_empty_provider_lists() {
+        use tokio::io::{AsyncReadExt,AsyncWriteExt};
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint=format!("http://{}",listener.local_addr().unwrap());
+        let server=tokio::spawn(async move {
+            for (status,body) in [("404 Not Found","{}"),("200 OK","{}"),("200 OK","[]")] {
+                let (mut stream,_)=listener.accept().await.unwrap();
+                let mut header=Vec::new();
+                while !header.ends_with(b"\r\n\r\n") {
+                    header.push(stream.read_u8().await.unwrap());
+                    assert!(header.len()<16384);
+                }
+                assert!(String::from_utf8_lossy(&header).starts_with("GET /v1/models/usage HTTP/1.1"));
+                let response=format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let client=FactoryClient::new(&endpoint,&"t".repeat(32)).unwrap();
+        assert!(read_provider_usage(&client).await.is_err(),"A missing endpoint is not an empty catalog");
+        assert!(read_provider_usage(&client).await.is_err(),"A malformed response is not an empty catalog");
+        assert!(read_provider_usage(&client).await.unwrap().is_empty());
+        server.await.unwrap();
+    }
 }
 
 async fn perform_request(

@@ -1,6 +1,8 @@
 //! OS primitives used by managed runtimes. Security checks must not become no-ops on Windows.
 use anyhow::{ensure, Result};
 use std::{fs, path::Path};
+mod git_paths;
+pub use git_paths::git_path;
 pub mod runner_control;
 pub mod resources;
 #[cfg(windows)]
@@ -82,6 +84,32 @@ pub fn ensure_private(path: &Path) -> Result<()> {
     #[cfg(windows)]
     windows::ensure_private(path)?;
     Ok(())
+}
+
+/// Prepare an application-owned runtime directory, tightening legacy permissions.
+/// Unlike `private_dir`, callers explicitly opt into repairing an existing path.
+/// Never follow a symlink or change ownership; chmod uses the opened directory.
+pub fn repair_private_dir(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+        match fs::DirBuilder::new().mode(0o700).create(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+        let directory = fs::OpenOptions::new().read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(path)?;
+        let metadata = directory.metadata()?;
+        ensure!(metadata.uid() == unsafe { libc::geteuid() },
+            "Runtime directory must be owned by this user: {}", path.display());
+        if metadata.permissions().mode() & 0o077 != 0 {
+            directory.set_permissions(fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    #[cfg(not(unix))]
+    private_dir(path)?;
+    ensure_private(path)
 }
 
 pub fn set_private_executable(path: &Path) -> Result<()> {
@@ -298,6 +326,37 @@ mod tests {
             fs::metadata(root.path()).unwrap().permissions().mode() & 0o777,
             0o755
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn explicitly_repairing_owned_runtime_permissions_preserves_contents() {
+        use std::os::unix::fs::PermissionsExt;
+        let parent = tempfile::tempdir().unwrap();
+        let directory = parent.path().join("local");
+        repair_private_dir(&directory).unwrap();
+        let data = directory.join("runner.sqlite3");
+        fs::write(&data, b"existing journal").unwrap();
+        for mode in [0o755, 0o775] {
+            fs::set_permissions(&directory, fs::Permissions::from_mode(mode)).unwrap();
+            repair_private_dir(&directory).unwrap();
+            assert_eq!(fs::metadata(&directory).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(fs::read(&data).unwrap(), b"existing journal");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn runtime_permission_repair_rejects_symlinks_without_changing_the_target() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let parent = tempfile::tempdir().unwrap();
+        let target = parent.path().join("target");
+        fs::create_dir(&target).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o775)).unwrap();
+        let link = parent.path().join("local");
+        symlink(&target, &link).unwrap();
+        assert!(repair_private_dir(&link).is_err());
+        assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o775);
     }
 }
 

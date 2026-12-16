@@ -1,7 +1,10 @@
 //! Compile the bilingual catalog into type-checked Rust format expressions.
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
+#[path = "../windows-icon.rs"]
+mod windows_icon;
 
 fn main() {
+    windows_icon::embed();
     println!("cargo:rerun-if-env-changed=YOLOFORGE_BUILD_SOURCE");
     embed_factory_runtime();
     let mut messages = read_catalog("locales/messages.json");
