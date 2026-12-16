@@ -1325,7 +1325,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             CheckBox box=new CheckBox(this);
             box.setText(choice.getKey());box.setTag(choice.getValue());
             box.setChecked(choice.getValue().stream().anyMatch(selected::contains));
-            if(box.isChecked())box.setTag(choice.getValue().stream().filter(selected::contains).toList());
+            if(box.isChecked())box.setTag(choice.getValue().stream().filter(selected::contains)
+                .collect(java.util.stream.Collectors.toList()));
             box.setOnCheckedChangeListener((button,checked)->box.setTag(choice.getValue()));
              content.addView(box);boxes.add(box);
         }

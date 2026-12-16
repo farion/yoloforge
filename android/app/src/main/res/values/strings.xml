@@ -50,10 +50,6 @@
     <string name="milestone_open">Offen</string>
     <string name="milestone_summary">%1$s: %2$s</string>
     <string name="page_title">YoloForge · %1$s</string>
-    <plurals name="attached_images">
-        <item quantity="one">%1$d Bild angehängt</item>
-        <item quantity="other">%1$d Bilder angehängt</item>
-    </plurals>
     <string name="open_code_thinking">Überlege …</string>
     <string name="open_code_retry_scheduled">Modellanfrage: Wiederholung geplant (Versuch %1$d)</string>
     <string name="open_code_details">OpenCode-Details</string>
