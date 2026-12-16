@@ -269,9 +269,12 @@ impl Store {
     pub(crate) fn engineer_publication(&self, runner: RunnerId, project: ProjectId) -> Result<Option<CommandId>> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         Ok(db.query_row("SELECT c.id FROM release_agents a JOIN directs d ON d.id=a.direct_id
-            JOIN commands c ON c.id=d.current_command_id
+            JOIN commands c ON c.id=d.current_command_id OR EXISTS(
+                SELECT 1 FROM factory_engineer_origins old WHERE old.direct_id=d.id AND old.previous_command_id=c.id)
             WHERE a.project_id=$1 AND c.runner_id=$2 AND c.state='succeeded'
-            AND NOT EXISTS(SELECT 1 FROM project_engineer_publications p WHERE p.command_id=c.id)",
+            AND c.kind='run_agent'
+            AND NOT EXISTS(SELECT 1 FROM project_engineer_publications p WHERE p.command_id=c.id)
+            ORDER BY c.rowid LIMIT 1",
             params![project.to_string(),runner.to_string()],|r|r.get::<_,String>(0)).optional()?
             .map(|s|s.parse().map_err(|_|StoreError::Internal)).transpose()?)
     }
@@ -290,6 +293,23 @@ impl Store {
         }
         if self.engineer_publication(runner,project)?!=Some(input.command) {return Err(StoreError::WorkConflict);}
         let repo=self.import_integration(project,&input.oid,bundle)?;
+        self.record_engineer_publication(runner,project,input,&repo,false)
+    }
+
+    pub fn capture_factory_engineer(&self, id: CommandId, oid: &str) -> Result<()> {
+        if !valid_git_oid(oid) {return Err(StoreError::Invalid("Invalid Engineer commit"));}
+        let project={
+            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let command=super::command_storage::load(&db,id)?;
+            if !super::factory_engineer::is_factory(&command) {return Err(StoreError::WorkConflict);}
+            super::work::stream(&db,command.stream_id)?.project_id
+        };
+        self.record_engineer_publication(super::factory_merger::actor(),project,
+            wire::Publish {command:id,oid:oid.into()},&self.2.join(project.to_string()),true)
+    }
+
+    fn record_engineer_publication(&self, runner: RunnerId, project: ProjectId, input: wire::Publish,
+        repo: &Path, factory: bool) -> Result<()> {
         // Build replacement candidates outside the database writer lock.
         let pending={
             let db=self.0.read().map_err(|_|StoreError::Internal)?;
@@ -298,15 +318,17 @@ impl Store {
                 [project.to_string()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?))).optional()?
         };
         let replacement=if let Some((_,candidate))=&pending {
-            super::project_sync::merge_tips(&repo,candidate,std::slice::from_ref(&input.oid))?
+            super::project_sync::merge_tips(repo,candidate,std::slice::from_ref(&input.oid))?
         } else {None};
-        if let Some(oid)=&replacement {super::project_sync::keep(&repo,oid)?;}
+        if let Some(oid)=&replacement {super::project_sync::keep(repo,oid)?;}
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
         let current:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM release_agents a JOIN directs d ON d.id=a.direct_id
-            JOIN commands c ON c.id=d.current_command_id WHERE a.project_id=$1 AND c.id=$2
-            AND c.runner_id=$3 AND c.state='succeeded')",
-            params![project.to_string(),input.command.to_string(),runner.to_string()],|r|r.get(0))?;
+             JOIN commands c ON c.id=d.current_command_id OR EXISTS(
+                SELECT 1 FROM factory_engineer_origins old WHERE old.direct_id=d.id AND old.previous_command_id=c.id)
+             WHERE a.project_id=$1 AND c.id=$2 AND c.runner_id=$3 AND c.state=$4 AND c.kind='run_agent')",
+             params![project.to_string(),input.command.to_string(),runner.to_string(),
+                 if factory {"accepted"} else {"succeeded"}],|r|r.get(0))?;
         if !current {return Err(StoreError::WorkConflict);}
         if db.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_publications WHERE command_id=$1)",
             [input.command.to_string()],|r|r.get::<_,bool>(0))? {return Ok(());}
