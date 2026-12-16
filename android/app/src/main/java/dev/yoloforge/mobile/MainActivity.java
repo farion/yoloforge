@@ -5413,7 +5413,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     ui(()->{
                         if(liveConversation!=this||!foreground||archiveImageDialog!=null){finish();return;}
                         if(observedAutomation!=null){
-                            automation=ProjectAutomation.timeline(observedAutomation);
+                            automation=ProjectAutomation.engineerTimeline(observedAutomation);
                             automationKey=automation.stream().map(entry->entry.kind+":"+entry.value).collect(java.util.stream.Collectors.joining("\n"));
                             if(validationOutput!=null)validationOutput.refresh(observedAutomation);
                             if(releaseOutput!=null&&releaseOutput.running())releaseOutput.load();

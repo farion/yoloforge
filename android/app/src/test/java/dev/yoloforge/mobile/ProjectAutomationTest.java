@@ -6,6 +6,32 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectAutomationTest {
+    @Test public void engineerTimelineKeepsOnlyItsOwnReleaseAndLeavesIntegrationRecordsVisible() throws Exception {
+        JSONArray handoffs=new JSONArray();
+        for(String reason:java.util.List.of("engineer_release","release_failed","script_changes",
+                "script_conflict","validation_retry","product_repair")){
+            handoffs.put(new JSONObject().put("reason",reason).put("release","owned").put("at_ms",10));
+        }
+        handoffs.put(new JSONObject().put("reason","engineer_release").put("release","integration-release").put("integration",1));
+        handoffs.put(new JSONObject().put("reason","engineer_release"));
+        JSONObject run=new JSONObject().put("id","validation").put("state","failed").put("started_ms",10)
+            .put("finished_ms",20).put("log","test failure").put("next_action","repair_product");
+        JSONObject view=new JSONObject().put("handoffs",handoffs).put("validations",new JSONArray().put(run))
+            .put("history",new JSONArray().put(new JSONObject().put("id","owned").put("started_unix_ms",11))
+                .put(new JSONObject().put("id","unrelated")).put(new JSONObject().put("id","integration-release")));
+        var engineer=ProjectAutomation.engineerTimeline(view);
+        assertEquals(2,engineer.size());
+        assertEquals("handoffs",engineer.get(0).kind);
+        assertEquals("engineer_release",engineer.get(0).value.getString("reason"));
+        assertEquals("history",engineer.get(1).kind);
+        assertEquals("owned",engineer.get(1).value.getString("id"));
+        var integration=ProjectAutomation.timeline(view);
+        assertTrue(integration.stream().anyMatch(entry->"validations".equals(entry.kind)&&entry.value==run));
+        assertTrue(integration.stream().anyMatch(entry->"validation_handoff".equals(entry.kind)));
+        assertEquals(8,integration.stream().filter(entry->"handoffs".equals(entry.kind)).count());
+        assertTrue(ProjectAutomation.engineerTimeline(new JSONObject()).isEmpty());
+    }
+
     @Test public void validationStatusUsesServerFactsNotLogText() throws Exception {
         JSONObject run=new JSONObject().put("state","failed").put("commit","abc")
             .put("exit_code",1).put("next_action","repair_product")
