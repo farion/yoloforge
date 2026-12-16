@@ -1,4 +1,5 @@
-//! Direct Factory execution. The compatibility actor ID is never registered as
+//! Shared direct Factory execution for Integrator and Project Engineer.
+//! The compatibility actor ID is never registered as
 //! a device or Runner; native sessions and archives remain ordinary commands.
 use super::*;
 use std::{path::PathBuf,collections::BTreeMap};

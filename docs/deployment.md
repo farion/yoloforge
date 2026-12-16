@@ -7,6 +7,39 @@ keine Deployments aus. Ein GitHub Release veröffentlicht lediglich Artefakte.
 
 ## Factory-Release auf rs9tm
 
+### Project Engineer auf der Factory
+
+Ab Schema 130 und Capability `factory-owned-engineer-v1` arbeitet der manuelle
+Project Engineer in der vorhandenen Factory-OpenCode-Laufzeit. Pro Projekt bleibt
+ein dauerhaftes Repository unter `factory-engineer/<Projekt-ID>/repository` im
+Projekt-Git-Datenverzeichnis erhalten. Es gibt keinen Worktree pro Auftrag,
+keinen zusätzlichen Runner und keinen zusätzlichen Dienst.
+
+Desktop und Android zeigen für den Engineer **Factory** statt einer Runner-Auswahl.
+Offline-Laptops, fehlende Runner-Sync-Quittungen, andere Integrationen und noch
+nicht kopierte Archivseiten verhindern keinen neuen Engineer-Turn. Nur ein
+bereits laufender Turn derselben Engineer-Session wird nicht unterbrochen.
+Ein ausdrücklich pausiertes Projekt bleibt pausiert.
+
+Vorhandene lokale Engineer-Verläufe und Dateien werden nicht verschoben oder
+gelöscht. Beim nächsten Prompt beziehungsweise automatisch bei bereits
+wartenden Eingaben beginnt eine neue Factory-Session. Unangenommene
+Runner-Aufträge werden vor dem Runner-Start abgesichert übernommen; bereits
+angenommene native Turns werden weder wiederholt noch als beendet ausgegeben.
+Die alten Sessions bleiben über die Session-Auswahl erreichbar.
+
+Der Engineer darf auch in seinem veränderten Repository weiterarbeiten.
+Neue Factory-Basen werden als Git-Ref bereitgestellt, nicht durch einen Reset.
+Seine committierten Ergebnisse übernimmt derselbe Executor direkt; Validierung
+und Integration laufen anschließend separat. Eine fehlgeschlagene Übernahme
+meldet den konkreten Git-/Speicherfehler und lässt einen Reparatur-Prompt zu.
+Uncommittierte Dateien bleiben für die nächsten Eingaben erhalten. Bereits
+angeforderte Releases behalten ihre Idempotenz und verwenden echte
+Release-Runner, nicht die interne Factory-Executor-Kennung.
+
+Factory/API, Desktop und Android gemeinsam aktualisieren. Kein manuelles
+Umhängen einer Laptop-Session und keine Datenbanksicherung erforderlich.
+
 ### Keine projektweite Runner-Zuordnung
 
 Ab Schema 129 gibt es keine feste Runner-Zuordnung eines Projekts mehr.

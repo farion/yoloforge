@@ -1,4 +1,4 @@
-//! Merger execution on the Factory's existing native OpenCode service.
+//! Integrator and Engineer execution on the Factory's existing native service.
 //! No device credential, runner registration, journal DB or child worker exists.
 use anyhow::{Context,Result,ensure};
 use factory_core::*;
