@@ -6,7 +6,7 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class DirectOptionsTest {
-    @Test public void firstPromptUsesRunnerBindingsFromProjectDetail() throws Exception {
+    @Test public void chatsOfferOnlineCapableRunnersWithoutCheckoutBindings() throws Exception {
         JSONObject runner=new JSONObject().put("id","bound").put("connection","online")
             .put("opencode",new JSONObject().put("status","ready"))
             .put("capabilities",new JSONArray().put("direct-sessions-v1"));
@@ -18,13 +18,26 @@ public final class DirectOptionsTest {
         JSONObject detail=new JSONObject().put("id","project").put("runner_bindings",
             new JSONObject().put("bound",new JSONObject()).put("offline",new JSONObject()));
 
-        assertTrue(DirectOptions.runners(view,metadata,null).isEmpty());
+        assertEquals(2,DirectOptions.runners(view,metadata,null).size());
         var choices=DirectOptions.runners(view,detail,null);
-        assertEquals(1,choices.size());
-        String selection=new DirectOptions().selection(choices.get(0).getString("id"),0,java.util.List.of()).getString("runner_id");
-        assertEquals("bound",selection);
+        assertEquals(2,choices.size());
+        String selection=new DirectOptions().selection(choices.get(1).getString("id"),0,java.util.List.of()).getString("runner_id");
+        assertEquals("unbound",selection);
         JSONObject release=new JSONObject().put("runners",new JSONArray()
             .put(new JSONObject().put("id","bound").put("agent_ready",false)));
         assertTrue(DirectOptions.runners(view,detail,release).isEmpty());
+    }
+
+    @Test public void chatsStillRequireNativeReadinessAndChatCapability() throws Exception {
+        JSONObject ready=new JSONObject().put("id","ready").put("connection","online")
+            .put("opencode",new JSONObject().put("status","ready"))
+            .put("capabilities",new JSONArray().put("direct-sessions-v1"));
+        JSONObject unsupported=new JSONObject(ready.toString()).put("id","unsupported").put("capabilities",new JSONArray());
+        JSONObject unavailable=new JSONObject(ready.toString()).put("id","unavailable")
+            .put("opencode",new JSONObject().put("status","unavailable"));
+        IntentFlow view=new IntentFlow(new JSONObject().put("runners",new JSONArray().put(ready).put(unsupported).put(unavailable)));
+        var choices=DirectOptions.runners(view,new JSONObject(),null);
+        assertEquals(1,choices.size());
+        assertEquals("ready",choices.get(0).getString("id"));
     }
 }

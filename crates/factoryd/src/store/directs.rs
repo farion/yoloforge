@@ -124,15 +124,7 @@ impl Store {
             }
             let mut pinned_mcps = None;
             if let Some(selection) = &body.selection {
-                if !runner_supports_directs {
-                    return Err(StoreError::Invalid("Runner does not support chats"));
-                }
-                if !project.runner_bindings.contains_key(&selection.runner_id) {
-                    return Err(StoreError::Invalid("Runner is not bound to the project"));
-                }
-                if direct.release_agent && super::releases::checkout(&project, selection.runner_id).is_none() {
-                    return Err(StoreError::Invalid("Runner requires an existing target-branch checkout"));
-                }
+                validate_chat_runner(&project, selection.runner_id, direct.release_agent, runner_supports_directs)?;
                 let model = match &selection.model {
                     Some(model) => Some(model.clone()),
                     None => super::models::role_selection(tx, project.id, "implementer")?,
@@ -470,6 +462,19 @@ fn busy(tx: &Transaction<'_>, direct: &Direct) -> Result<bool> {
         )?);
     }
     Ok(false)
+}
+
+fn validate_chat_runner(project: &Project, runner: RunnerId, engineer: bool, supports_chats: bool) -> Result<()> {
+    if !supports_chats {
+        return Err(StoreError::Invalid("Runner does not support chats"));
+    }
+    // Ordinary chats use the synchronized project snapshot prepared by
+    // enqueue_in. Checkout-location metadata is not a Runner allowlist.
+    // Only the Engineer works directly in an existing target-branch checkout.
+    if engineer && super::releases::checkout(project, runner).is_none() {
+        return Err(StoreError::Invalid("Runner requires an existing target-branch checkout"));
+    }
+    Ok(())
 }
 
 fn validate_turn(body: &PromptDirect) -> Result<()> {

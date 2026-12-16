@@ -11,7 +11,6 @@ final class DirectOptions {
 
     DirectOptions(){models.add(new Model("Default",null));}
     static List<JSONObject> runners(IntentFlow flow,JSONObject project,JSONObject release){
-        JSONObject bindings=project.optJSONObject("runner_bindings");
         Set<String> ready=new HashSet<>();
         JSONArray candidates=release==null?null:release.optJSONArray("runners");
         if(candidates!=null)for(int i=0;i<candidates.length();i++){
@@ -19,7 +18,7 @@ final class DirectOptions {
             if(runner!=null&&runner.optBoolean("agent_ready"))ready.add(runner.optString("id"));
         }
         List<JSONObject> runners=flow.list("runners");
-        runners.removeIf(r->bindings==null||!bindings.has(r.optString("id"))||!"online".equals(r.optString("connection"))
+        runners.removeIf(r->!"online".equals(r.optString("connection"))
             ||!"ready".equals(IntentFlow.field(r.optJSONObject("opencode"),"status"))
             ||!IntentFlow.contains(r.optJSONArray("capabilities"),"direct-sessions-v1")
             ||release!=null&&!ready.contains(r.optString("id")));

@@ -365,8 +365,8 @@ fn initial_choices(controls: Option<[egui::Ui; 3]>, app: &mut App, index: usize,
         if direct.selection.is_some() || direct.state == DirectState::Archived { return None; }
         let s = app.snapshot.clone()?;
         let project = s.projects.iter().find(|p| p.id == direct.project_id)?;
-        let runners = s.runners.iter().filter(|r| project.runner_bindings.contains_key(&r.id)
-            && r.connection == ConnectionState::Online && matches!(r.opencode, OpenCodeStatus::Ready { .. })
+        let runners = s.runners.iter().filter(|r| r.connection == ConnectionState::Online
+            && matches!(r.opencode, OpenCodeStatus::Ready { .. })
             && (!direct.release_agent || app.releases.overviews.get(&project.id)
                 .is_some_and(|o| o.runners.iter().any(|candidate| candidate.id == r.id && candidate.agent_ready)))
             && r.capabilities.iter().any(|cap| cap == CAPABILITY)).collect::<Vec<_>>();
