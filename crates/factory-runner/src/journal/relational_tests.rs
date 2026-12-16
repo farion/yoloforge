@@ -84,7 +84,10 @@ fn legacy_fingerprint_v19_upgrade_defaults_to_absent_without_changing_records() 
     let path=dir.path().join("journal.db");
     let runner=RunnerId::new();
     let input=command(runner);
-    let mut record=Record::new(input);
+    let mut record:Record=serde_json::from_value(serde_json::json!({
+        "command":input,"ack_request":RequestId::new(),"result_request":RequestId::new(),
+        "result":null,"reported":false
+    })).unwrap();
     record.agent=Some(execution(record.command.stream_id));
     let tree=serde_json::to_value(&record).unwrap();
     let mut db=super::legacy_fixtures_tests::legacy_journal(&path,18,"http://test",&record,&tree).unwrap();
