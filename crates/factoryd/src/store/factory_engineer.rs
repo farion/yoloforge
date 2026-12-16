@@ -112,7 +112,8 @@ fn initial_turn(saved: Option<directs::Turn>, queued: Option<QueuedSessionPrompt
 }
 
 fn unstarted_turn(command: &RunnerCommand) -> Option<directs::Turn> {
-    if command.kind!=CommandKind::RunAgent || command.state!=CommandState::Pending
+    if command.runner_id==super::factory_merger::actor()
+        || command.kind!=CommandKind::RunAgent || command.state!=CommandState::Pending
         || command.agent_progress.is_some() {return None;}
     let spec=command.agent_spec.as_ref()?;
     if spec.role!=factory_protocol::releases::AGENT_ROLE {return None;}
@@ -167,6 +168,17 @@ fn stateless_factory_engineer_is_not_an_external_runner_or_an_intent_worktree() 
     command.runner_id=super::factory_merger::actor();
     command.workspace_spec.as_mut().unwrap().branch="intent/worktree".into();
     assert!(!is_factory(&command));
+    command.runner_id=RunnerId::new();
+    command.kind=CommandKind::RunAgent;
+    command.agent_spec=Some(serde_json::from_value(serde_json::json!({
+        "role":factory_protocol::releases::AGENT_ROLE,"prompt":"instructions\nrepair",
+        "user_prompt":"repair","profile":ExecutionProfile::default()
+    })).unwrap());
+    assert_eq!(unstarted_turn(&command).unwrap().prompt,"repair");
+    for state in [CommandState::Accepted,CommandState::Succeeded,CommandState::Failed] {
+        command.state=state;
+        assert!(unstarted_turn(&command).is_none(),"Admitted or completed native inputs must never be replayed");
+    }
 }
 
 #[test]
