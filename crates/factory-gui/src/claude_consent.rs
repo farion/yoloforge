@@ -150,6 +150,8 @@ mod tests {
     fn rows_include_factory_offline_remote_and_all_local_runners_without_writing_consent() {
         let mut app = crate::tests::fixture();
         app.server = crate::persistence::LOCAL_FACTORY_URL.into();
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
+            .server_capabilities.push(factory_core::RUNNER_RESTART_CAPABILITY.into());
         let login = tempfile::tempdir().unwrap();
         let local = RunnerId::new();
         let remote = RunnerId::new();

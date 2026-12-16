@@ -1740,6 +1740,62 @@ pub(crate) fn confirm_project_save(app: &mut App, project: ProjectId, value: Val
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn claude_restarts_advance_one_at_a_time_and_stop_after_a_concrete_error() {
+        let mut app = crate::tests::fixture();
+        let first = RunnerId::new();
+        let second = RunnerId::new();
+        app.models.pane.claude_save = Some(ClaudeSave {
+            server: app.server.clone(), name: "Claude".into(), login: None,
+            runners: [first, second].into(), awaiting_runner: true,
+            started: Instant::now(), factory_changed: false, wait_for_catalog: true,
+        });
+        claude_runner_result(&mut app, &crate::local_runners::Outcome::Finished(None));
+        let saving = app.models.pane.claude_save.as_mut().unwrap();
+        assert_eq!(saving.runners, [second]);
+        assert!(!saving.awaiting_runner);
+        saving.awaiting_runner = true;
+        claude_runner_result(&mut app, &crate::local_runners::Outcome::Failed {
+            diagnostic: "Runner port already in use".into(), message: None,
+        });
+        assert!(app.models.pane.claude_save.is_none());
+    }
+
+    #[test]
+    fn claude_dialog_puts_consent_below_name_and_keeps_actions_outside_scroll_area() {
+        for size in [egui::vec2(640.0, 480.0), egui::vec2(1280.0, 1000.0)] {
+            let mut app = crate::tests::fixture();
+            let ctx = app.backend.context().clone();
+            let mut pane = FactoryPane { provider: Provider::ClaudeAgent,
+                name: "Claude".into(), naming: true, ..Default::default() };
+            pane.claude_options.value = Some(ClaudeRunnerOptions {
+                selected: None, factory_granted: false,
+                runners: (0..12).map(|i| ClaudeRunner {
+                    id: RunnerId::new(), name: format!("Remote Runner {i}"), online: false,
+                    catalog_ready: false, models: vec![],
+                }).collect(),
+            });
+            for _ in 0..3 {
+                let _ = ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                }, |ctx| pane.show_key_dialog(ctx, &mut app));
+                let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(id))).unwrap();
+                let name = rect("test-provider-form-name");
+                let explanation = rect("test-claude-explanation");
+                let body = rect("test-provider-form-body");
+                let save = rect("test-settings-save");
+                let cancel = rect("test-provider-form-cancel");
+                assert!(name.bottom() <= explanation.top());
+                assert!(body.bottom() <= save.top(), "{body:?} {save:?}");
+                assert!(cancel.right() <= save.left());
+                assert!(save.bottom() <= size.y && save.right() <= size.x);
+            }
+            assert!(app.settings.local_factory_claude_login.is_none());
+            assert!(pane.claude_save.is_none()); // Rendering alone never grants consent.
+        }
+    }
+
     use super::*;
 
     #[test]
