@@ -744,6 +744,25 @@ fn validate_intent(intent: &DirectIntent) -> Result<()> {
 }
 
 #[test]
+fn stateless_chat_runner_selection_does_not_require_a_checkout_binding() {
+    let source = RunnerId::new();
+    let server = RunnerId::new();
+    let mut project: Project = serde_json::from_value(serde_json::json!({
+        "id":ProjectId::new(),"revision":1,"name":"Project","repository":"/laptop/project",
+        "base_branch":"main","created_unix_ms":1,
+        "runner_bindings":{source.to_string():{"repository_path":"/laptop/project","service_registration":""}}
+    })).unwrap();
+    let before = serde_json::to_value(&project).unwrap();
+    assert!(validate_chat_runner(&project, server, false, true).is_ok());
+    assert!(validate_chat_runner(&project, server, false, false).is_err());
+    assert!(validate_chat_runner(&project, server, true, true).is_err());
+    assert_eq!(serde_json::to_value(&project).unwrap(), before, "selection must not rewrite the source anchor");
+    project.runner_bindings.clear();
+    assert!(validate_chat_runner(&project, server, false, true).is_ok());
+    assert!(validate_chat_runner(&project, server, true, true).is_err());
+}
+
+#[test]
 fn stateless_direct_archiving_requires_an_idle_manual_session_and_is_idempotent() {
     use DirectState::*;
     for state in [Open, Archiving] {

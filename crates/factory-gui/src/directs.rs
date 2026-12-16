@@ -613,6 +613,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn new_chat_can_select_a_server_runner_without_checkout_binding() {
+        let mut app = crate::tests::fixture();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let project_id = snapshot.projects[0].id;
+        let source = snapshot.runners[0].id;
+        snapshot.runners[0].connection = ConnectionState::Online;
+        snapshot.runners[0].opencode = OpenCodeStatus::Ready { version: "2.4.1".into() };
+        snapshot.runners[0].capabilities.push(CAPABILITY.into());
+        let mut server = snapshot.runners[0].clone();
+        server.id = RunnerId::new();
+        server.name = "Hetzner".into();
+        server.location = RunnerLocation::Server;
+        let server_id = server.id;
+        snapshot.runners.push(server);
+        snapshot.projects[0].runner_bindings = [(source, ProjectLocation {
+            repository_path: "/laptop/project".into(), service_registration: String::new(),
+        })].into();
+        let direct = Direct {
+            reference: None, release_agent: false,
+            id: CommandId::new(), project_id, state: DirectState::Open,
+            created_unix_ms: 1, stream_id: None, selection: None,
+            root_command_id: None, current_command_id: None, preparation_failed: false,
+        };
+        snapshot.directs.push(direct.clone());
+        app.open_direct(&direct);
+        let index = app.active_tab - 1;
+        app.tabs[index].direct_options.runner = Some(server_id);
+        let selected = initial_choices(None, &mut app, index, &direct).expect("unbound server is selectable");
+        assert_eq!(selected.runner_id, server_id);
+        assert!(!app.snapshot.as_ref().unwrap().projects[0].runner_bindings.contains_key(&server_id));
+
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).runners.last_mut().unwrap().connection = ConnectionState::Unreachable;
+        assert!(initial_choices(None, &mut app, index, &direct).is_none());
+        let runner = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).runners.last_mut().unwrap();
+        runner.connection = ConnectionState::Online;
+        runner.opencode = OpenCodeStatus::Unavailable;
+        assert!(initial_choices(None, &mut app, index, &direct).is_none());
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).runners.last_mut().unwrap().opencode =
+            OpenCodeStatus::Ready { version: "2.4.1".into() };
+        assert!(initial_choices(None, &mut app, index, &Direct { release_agent: true, ..direct }).is_none(),
+            "Engineer still requires a ready target checkout");
+    }
+
+    #[test]
     fn failed_native_turn_is_not_input_needed_and_missing_scoped_commands_do_not_lock_deletion() {
         let mut app = crate::tests::fixture();
         app.online = true;
