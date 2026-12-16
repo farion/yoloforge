@@ -181,7 +181,10 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
            Layer.succeed(AISDK.Service,{}),
            Layer.succeed(Npm.Service,{}),
          ))))
-         const resolved = yield* Context.get(resolverContext,ModelResolver.Service).resolveModel(model)
+         const resolved = yield* Context.get(resolverContext,ModelResolver.Service).resolveModel({
+           ...model,package:model.package ?? records.get(id).provider.package,
+           canonical:model.canonical ?? records.get(id).provider.canonical,
+         })
          const runtime = resolved.model
         const nativeHeaders = yield* runtime.route.auth.apply({headers:event.headers})
         assert.deepEqual(nativeHeaders,event.headers,

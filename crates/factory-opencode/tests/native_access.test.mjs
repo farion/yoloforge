@@ -57,10 +57,12 @@ test("native aliases satisfy the installed pinned OpenCode schemas without servi
   const broken = {...definition.info,settings:{apiKey:false}}
   rewrite(broken)
   assert.throws(() => AISDKNative.mergeOverlay(broken.settings,{}),/Expected JSON value/u)
-  rewrite(definition.info)
-  rewrite(definition.models[0])
-  const settings = AISDKNative.mergeOverlay(definition.info.settings,definition.models[0].settings)
+  const bootstrap = {...definition.info,settings:{apiKey:""}}
+  rewrite(bootstrap)
+  const settings = AISDKNative.mergeOverlay(bootstrap.settings,{})
   assert.equal(settings.apiKey,"")
+  assert.equal(definition.info.settings.apiKey,false)
+  assert.equal(definition.models[0].settings.apiKey,false)
   // Run the real resolver, not module.model(...,{apiKey:false}), which
   // bypasses the broken compatibility path. Keyless dispatch must preserve
   // our hook's bearer token even when no native credential is selected.
@@ -385,7 +387,7 @@ test("native model registration preserves limits, freeform tools, variants and W
   assert.deepEqual(model.variants, nativeModel.variants)
   assert.equal(model.settings.transport, "websocket")
   assert.equal(model.settings.encoding, "zstd")
-  assert.equal(model.settings.apiKey, "")
+  assert.equal(model.settings.apiKey, false)
   assert.ok(!JSON.stringify(registered).includes("model-gateway"))
   f.cleanup()
 })
