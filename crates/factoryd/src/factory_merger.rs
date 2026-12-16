@@ -78,6 +78,16 @@ fn validate_input(value: &serde_json::Value, prompt: &str, images: &[PromptImage
     Ok(())
 }
 
+fn assistant_text(message: &serde_json::Value) -> Option<String> {
+    if message["type"]!="assistant" {return None;}
+    if let Some(text)=message["text"].as_str().filter(|text|!text.is_empty()) {
+        return Some(text.into());
+    }
+    let text=message["content"].as_array()?.iter().filter(|part|part["type"]=="text")
+        .filter_map(|part|part["text"].as_str()).collect::<Vec<_>>().join("\n");
+    (!text.is_empty()).then_some(text)
+}
+
 fn git(store: &Store, project: ProjectId, path: &Path, args: &[&str]) -> Result<String> {
     let (ok,text)=store.factory_merger_git(project,path,args).map_err(store_error)?;
     ensure!(ok,"Factory Git command failed: {}",args.first().unwrap_or(&"git"));
@@ -452,11 +462,11 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
             Ok(())
         })} else {Ok(())};
         let (messages,_,_)=client.excerpt(&session,&message).await?;
+        let fallback=if success {"Engineer-Auftrag beendet."} else {"Engineer-Ausführung fehlgeschlagen; Arbeitsstand bleibt erhalten."};
         let mut summary=if let Some(message)=messages.iter().rev().find(|m|m.kind=="assistant") {
-            client.message(&session,&message.id).await?.and_then(|message|message["text"].as_str().map(str::to_owned))
-                .unwrap_or_else(||message.text.clone())
-        } else if success {"Engineer-Auftrag beendet.".into()}
-        else {"Engineer-Ausführung fehlgeschlagen; Arbeitsstand bleibt erhalten.".into()};
+            client.message(&session,&message.id).await?.as_ref().and_then(assistant_text)
+                .unwrap_or_else(||fallback.into())
+        } else {fallback.into()};
         if let Err(error)=&captured {
             summary.push_str(&format!("\n\nFactory konnte den Engineer-Commit nicht übernehmen: {error:#}. Das Repository bleibt erhalten; der nächste Prompt kann die Ursache direkt beheben."));
         }
@@ -838,4 +848,19 @@ mod tests {
         assert!(validate_input(&receipt,"repair",&[],&[]).is_err());
         assert!(validate_input(&receipt,"other",&[],&files).is_err());
         assert!(validate_input(&serde_json::json!({"text":"repair"}),"repair",&[],&files).is_err());
+    }
+    #[test]
+    fn engineer_release_requests_come_from_full_assistant_text_not_tool_output() {
+        let line="FACTORY_RELEASE_REQUEST:{}";
+        let text=format!("{}\n{line}","x".repeat(9000));
+        let message=serde_json::json!({"type":"assistant","content":[
+            {"type":"tool","state":{"content":[{"type":"text","text":"FACTORY_RELEASE_REQUEST:{\"UNTRUSTED\":true}"}]}},
+            {"type":"text","text":text},
+        ]});
+        assert_eq!(assistant_text(&message).as_deref(),Some(text.as_str()));
+        assert!(assistant_text(&message).unwrap().ends_with(line));
+        assert!(assistant_text(&serde_json::json!({"type":"user","text":line})).is_none());
+        assert!(assistant_text(&serde_json::json!({"type":"assistant","content":[
+            {"type":"tool","state":{"content":[{"type":"text","text":line}]}}
+        ]})).is_none());
     }
