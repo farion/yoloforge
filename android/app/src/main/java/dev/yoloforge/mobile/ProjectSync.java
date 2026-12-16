@@ -132,6 +132,16 @@ final class ProjectSync {
         return head.isEmpty()?Status.UNKNOWN:Status.CURRENT;
     }
 
+    Status copyStatus(JSONObject copy,boolean online){
+        if(!online||!copy.optBoolean("fresh"))return Status.OFFLINE;
+        return switch(field(copy,"phase")){
+            case "syncing" -> Status.RUNNING;
+            case "unavailable" -> Status.UNAVAILABLE;
+            case "local_changes" -> Status.LOCAL_CHANGES;
+            default -> !field(copy,"commit").isEmpty()&&head.equals(field(copy,"commit"))?Status.CURRENT:Status.QUEUED;
+        };
+    }
+
     String validationDetail(){
         JSONObject check=child(child(state,"integration"),"check");
         if(check==null)return child(state,"integration")!=null&&child(state,"integration").optBoolean("working")

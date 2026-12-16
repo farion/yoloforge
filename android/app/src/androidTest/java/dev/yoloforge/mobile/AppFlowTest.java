@@ -295,21 +295,24 @@ public final class AppFlowTest {
                 assertNull(findLabel(decor,"Verbunden · "+android.net.Uri.parse(factory.endpoint()).getAuthority()));
             });
             click("Navigation öffnen");
-            View status=waitView("Verbunden",false);
+            View status=(View)waitLabel("Factory").getParent().getParent();
             View settings=waitView("App-Einstellungen",false);
             instrument.runOnMainSync(()->{
-                var rows=(ViewGroup)status.getParent();
-                assertSame(rows.getChildAt(rows.getChildCount()-1),status);
-                assertEquals(settings.getLayoutParams().width,status.getLayoutParams().width);
+                var strip=(ConnectionHeaderView)status.getParent().getParent();
+                var rows=(ViewGroup)strip.getParent();
+                assertSame(rows.getChildAt(0),strip);
+                assertTrue(strip.getY()<settings.getY());
+                assertTrue(status.getContentDescription().toString().contains("Verbunden"));
+                status.performClick();
             });
-            click("Verbunden");
             waitLabel("Factory-Verbindung");waitLabel("Dieses Gerät");waitLabel("Factory-Server");
             waitLabel(factory.endpoint());waitLabel("1.2.3-test");waitLabel("operator");
             waitView("Trennen",false);click("Zurück");click("Navigation öffnen");
 
             String health="GET /v1/health";
             factory.reply(health,503,"{}");
-            click("Verbinde...");
+            View retry=(View)waitLabel("Factory").getParent().getParent();
+            instrument.runOnMainSync(retry::performClick);
             waitLabel("Verbinde...");
             waitLabel("1.2.3-test");
             String draftKey="draft:"+factory.endpoint()+":demo";
