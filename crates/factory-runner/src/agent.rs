@@ -1063,10 +1063,10 @@ async fn advance(
         } else if spec.role==factory_protocol::releases::AGENT_ROLE {
             let project=command.workspace_spec.as_ref().context("Project Engineer workspace missing")?.project_id;
             let cache=crate::project_checks::cache(args.workspace_root.as_deref().context("Runner workspace missing")?,project)?;
-            format!("{}\n\nRunner-owned project tool/build cache: {}. Validation and Release receive this path as \
+            format!("Runner-owned project tool/build cache: {}. Validation and Release receive this path as \
                 FACTORY_PROJECT_CACHE. Install tools only in this cache or other project-local caches; \
-                do not hardcode this machine-specific path into committed scripts.",
-                spec.prompt,crate::workspace::git_path(&cache)?)
+                do not hardcode this machine-specific path into committed scripts.\n\n{}",
+                crate::workspace::git_path(&cache)?,spec.prompt)
         } else { spec.prompt.clone() };
         record.agent.as_mut().unwrap().input_prompt = Some(input_prompt.clone());
         tokio::task::block_in_place(|| journal.save(record))?;
