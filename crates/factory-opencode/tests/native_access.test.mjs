@@ -33,7 +33,7 @@ test("native aliases satisfy the installed pinned OpenCode schemas without servi
 }, async () => {
   const root = process.env.FACTORY_TEST_OPENCODE_MODULES
   const module = file => import(pathToFileURL(path.join(root,file)).href)
-  const { Schema, Effect, Layer } = await module("effect/dist/index.js")
+  const { Schema, Effect, Layer, Context } = await module("effect/dist/index.js")
   const { AISDKNative } = await module("@opencode/core/dist/aisdk-native.js")
   const { ModelResolver } = await module("@opencode/core/dist/model-resolver.js")
   const { Provider: Providers } = await module("@opencode/core/dist/provider.js")
@@ -72,7 +72,7 @@ test("native aliases satisfy the installed pinned OpenCode schemas without servi
       Layer.succeed(AISDK.Service,{}),
       Layer.succeed(Npm.Service,{}),
     ))))
-    const resolver = context.get(ModelResolver.Service)
+    const resolver = Context.get(context,ModelResolver.Service)
     const resolved = yield* resolver.resolveModel(definition.models[0])
     const headers = {authorization:"Bearer bound-account"}
     assert.deepEqual(yield* resolved.model.route.auth.apply({headers}),headers)
