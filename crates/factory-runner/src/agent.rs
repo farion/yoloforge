@@ -1270,7 +1270,7 @@ async fn advance(
     }
     if !admitted && restartable_controller(spec) {
         record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::WaitForPromptReceipt);
-        ensure!(session["permissions"] == serde_json::json!([{"action":"*","resource":"*","effect":"deny"}]),
+        ensure!(session.get("permissions") == permissions.as_ref(),
             "Automatic controller recovery requires native tool-denied permissions");
         if record_idle_observation(journal, record, true)? {
             record_idle_observation(journal, record, false)?;
