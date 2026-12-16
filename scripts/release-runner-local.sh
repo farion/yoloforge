@@ -11,8 +11,12 @@ while IFS=/ read -ra cgroup; do
     done
 done < /proc/self/cgroup
 
+if [[ -z $unit ]]; then
+    exec python3 scripts/release-runner-local.py "$@"
+fi
+
 binary=$HOME/.local/bin/factory-runner
-if [[ -z $unit || ! -f $binary || -L $binary || ! -w ${binary%/*} ]] ||
+if [[ ! -f $binary || -L $binary || ! -w ${binary%/*} ]] ||
    ! systemctl --user is-active --quiet "$unit" ||
    [[ $(systemctl --user show --property=ExecStart --value "$unit") != *"{ path=$binary ;"* ]]; then
     printf '%s\n' 'Lokales Deployment benötigt den ausführenden Linux-Runner aus deploy/factory-runner@.service (~/.local/bin/factory-runner).' >&2
