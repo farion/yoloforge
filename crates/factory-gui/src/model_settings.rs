@@ -596,6 +596,23 @@ struct ClaudeSave {
     awaiting_runner: bool,
     started: Instant,
     factory_changed: bool,
+    wait_for_catalog: bool,
+}
+
+pub(crate) fn claude_runner_result(app: &mut App, outcome: &crate::local_runners::Outcome) {
+    let pane = &mut app.models.pane;
+    let Some(saving) = pane.claude_save.as_mut().filter(|saving| saving.awaiting_runner) else { return };
+    match outcome {
+        crate::local_runners::Outcome::Finished(_) => {
+            saving.runners.pop_front();
+            saving.awaiting_runner = false;
+            saving.started = Instant::now();
+            pane.claude_refresh = None;
+        }
+        // The normal report handler displays the precise process/server error.
+        // Keep already applied permissions; another Save retries only missing ones.
+        _ => { pane.claude_save = None; }
+    }
 }
 
 fn claude_runner_state(runner: &ClaudeRunner) -> &'static str {
@@ -785,12 +802,12 @@ impl FactoryPane {
             app.settings.local_factory_claude_login = login.clone();
             app.notice(crate::tr!("Factory-Freigabe gespeichert. Sie wirkt nach einem Neustart von YoloForge; laufende Aufträge werden nicht unterbrochen."));
         }
-        let runners = selected.into_iter().filter_map(|target| match target {
+        let runners: std::collections::VecDeque<_> = selected.into_iter().filter_map(|target| match target {
             crate::claude_consent::Target::Runner(id) => Some(id),
             crate::claude_consent::Target::Factory => None,
         }).collect();
         self.claude_save = Some(ClaudeSave { server: app.server.clone(), name: self.name.trim().into(),
-            login, runners, awaiting_runner: false, started: Instant::now(), factory_changed });
+            wait_for_catalog: !runners.is_empty(), login, runners, awaiting_runner: false, started: Instant::now(), factory_changed });
         self.advance_claude_save(app);
         Ok(())
     }
@@ -827,7 +844,7 @@ impl FactoryPane {
             self.claude_runner = Some(runner);
             self.key_request = Some(ephemeral(app, "POST", "/v1/model-settings/claude-agent".into(),
                 json!({"name":saving.name,"runner_id":runner})));
-        } else if saving.factory_changed {
+        } else if saving.factory_changed && !saving.wait_for_catalog {
             // Factory-only consent is useful even without an available runner catalogue.
             // No empty or invented model catalogue is registered.
             self.naming = false;
@@ -1032,7 +1049,9 @@ impl FactoryPane {
                     #[cfg(test)]
                     ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-provider-form-cancel"), cancel.rect));
                     if pending {
-                        ui.spinner().on_hover_text(if provider.is_some() {
+                        ui.spinner().on_hover_text(if self.claude_save.as_ref().is_some_and(|saving| !saving.runners.is_empty()) {
+                            crate::tr!("Claude-Freigaben werden angewendet; lokale Runner werden nacheinander neu gestartet …")
+                        } else if provider.is_some() {
                             crate::tr!("API-Schlüssel wird geprüft …")
                         } else {
                             crate::tr!("Modelle werden geladen …")
@@ -1160,7 +1179,7 @@ impl FactoryPane {
         ui.add_space(8.0);
         design::section_heading(ui, crate::tr!("Anbieter hinzufügen"));
         ui.horizontal_wrapped(|ui| {
-            let blocked = blocked.or(design::pending(self.login.is_some() || self.key_request.is_some()));
+            let blocked = blocked.or(design::pending(self.login.is_some() || self.key_request.is_some() || self.claude_save.is_some()));
             ui.add_enabled_ui(blocked.is_none(), |ui| {
                 design::disabled_tooltip(self.provider_picker(ui), blocked);
                 let already_added = saved.accesses.iter().any(|access|

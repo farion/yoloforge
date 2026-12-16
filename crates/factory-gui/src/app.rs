@@ -4351,6 +4351,7 @@ impl App {
                 Event::LocalRunners(report) => {
                     use crate::local_runners::{Outcome, Report};
                     let Report { runners, outcome } = report;
+                    crate::model_settings::claude_runner_result(self, &outcome);
                     self.local_runners_busy = false;
                     self.restarting_runner = None;
                     if let Some(runners) = runners { self.local_runners = runners; }
