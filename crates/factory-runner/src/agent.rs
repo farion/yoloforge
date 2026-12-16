@@ -1196,6 +1196,21 @@ async fn advance(
         record_idle_observation(journal, record, false)?;
         return Ok(progress(&command, AgentPhase::Starting, factory_protocol::directs::PROMPT_QUEUED_WAIT));
     }
+    // A provider/configuration failure can terminate before an assistant
+    // message exists. Old native forms must not keep that failed turn in
+    // WaitingInput forever. Bind the terminal receipt to this delivered prompt,
+    // never to an older run or a follow-up still waiting in the inbox.
+    if admitted && execution.queued_prompt.is_none()
+        && failed_prompt_outcome(&session, prompt_created, prompt_queued)
+        && !client.active(&session_id).await?
+    {
+        let messages = client.session_items(&session_id, "message?type=assistant&order=desc&limit=1").await?;
+        let summary = if messages.as_array().and_then(|items| items.first()).is_some_and(transient_provider_failure) {
+            PROVIDER_INTERRUPTED_SUMMARY
+        } else { "OpenCode execution failed; inspect session history" };
+        record_idle_observation(journal, record, false)?;
+        return Ok(progress(&command, AgentPhase::Failed, summary));
+    }
     if waiting > 0 {
         record_idle_observation(journal, record, false)?;
         if manual_session && !admitted {
@@ -1395,6 +1410,29 @@ fn manual_continue_after_provider_failure_preserves_role_and_completion_guards()
     previous.agent_spec.as_mut().unwrap().role.clear();
     previous.agent_spec.as_mut().unwrap().read_only = true;
     assert!(!allows_failed_predecessor(&spec, &previous, &result));
+}
+
+fn failed_prompt_outcome(session: &serde_json::Value, prompt_created: Option<f64>, queued: bool) -> bool {
+    if queued || session["outcome"] != "failed" { return false; }
+    let idle = session.pointer("/time/idle").and_then(serde_json::Value::as_f64);
+    prompt_created.zip(idle).is_some_and(|(prompt, idle)| idle >= prompt
+        && session.pointer("/time/busy").and_then(serde_json::Value::as_f64).is_none_or(|busy| busy <= idle))
+}
+
+#[test]
+fn failed_turn_without_an_assistant_ends_only_its_delivered_prompt() {
+    let mut session = serde_json::json!({"outcome":"failed","time":{"busy":10,"idle":20}});
+    assert!(failed_prompt_outcome(&session, Some(10.0), false));
+    assert!(!failed_prompt_outcome(&session, Some(21.0), false));
+    assert!(!failed_prompt_outcome(&session, Some(10.0), true));
+    assert!(!failed_prompt_outcome(&session, None, false));
+    session["time"]["busy"] = serde_json::json!(30);
+    assert!(!failed_prompt_outcome(&session, Some(10.0), false), "a newer execution must not inherit the previous failure");
+    session["time"]["busy"] = serde_json::json!(10);
+    for outcome in ["succeeded", "interrupted"] {
+        session["outcome"] = serde_json::json!(outcome);
+        assert!(!failed_prompt_outcome(&session, Some(10.0), false));
+    }
 }
 
 fn transient_provider_failure(message: &serde_json::Value) -> bool {
