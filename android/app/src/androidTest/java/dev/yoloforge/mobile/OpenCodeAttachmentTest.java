@@ -48,10 +48,13 @@ public final class OpenCodeAttachmentTest {
 
             var group=(LinearLayout)transcript.getChildAt(0);
             var toggle=(Button)group.getChildAt(0);
-            var image=(Button)transcript.getChildAt(transcript.getChildCount()-1);
-            assertEquals("Bild öffnen: example.png",image.getText().toString());
+            var strip=(LinearLayout)transcript.getChildAt(transcript.getChildCount()-1);
+            var image=(ImageView)strip.getChildAt(0);
+            assertEquals("Bild vergrößern: example.png",image.getContentDescription().toString());
+            assertEquals(FactoryStyle.dp(context,80),image.getWidth());
+            assertEquals(image.getWidth(),image.getHeight());
             int markerLeft=group.getLeft()+toggle.getLeft()+toggle.getPaddingStart();
-            assertEquals(markerLeft,image.getLeft());
+            assertEquals(markerLeft,strip.getLeft()+image.getLeft());
         });
     }
 }

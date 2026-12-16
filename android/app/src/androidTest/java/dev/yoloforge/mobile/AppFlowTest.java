@@ -963,7 +963,6 @@ public final class AppFlowTest {
             click("Anmelden");click("Navigation öffnen");selectProject("Projekt auswählen","Testprojekt");click("+ Intent");
             EditText first=(EditText)windowControl("Was soll bearbeitet werden?",true);
             View title=waitLabel("neuer Intent");
-            Toolbar more=intentComposerToolbar(title);
             Button mode=intentModePicker(),send=(Button)windowControl("Einreihen",false);
             View filter=windowControl("Erweiterte Optionen",false);
             View attach=windowControl("Bilder und Dateien hinzufügen",false);
@@ -972,18 +971,17 @@ public final class AppFlowTest {
                 var row=(ViewGroup)send.getParent();
                 assertNotNull(find(activity.getWindow().getDecorView(),"Zurück",false));
                 assertNotNull(find(activity.getWindow().getDecorView(),"Navigation öffnen",false));
-                assertSame(title.getParent(),more.getParent());
-                assertTrue(title.getRight()<=more.getLeft());
-                assertEquals(1,more.getMenu().size());
-                assertEquals("Anhänge entfernen",more.getMenu().getItem(0).getTitle().toString());
-                assertSame(attach,row.getChildAt(0));
-                assertSame(filter,row.getChildAt(1));
+                ViewGroup header=(ViewGroup)title.getParent();
+                for(int i=0;i<header.getChildCount();i++)assertFalse(header.getChildAt(i) instanceof Toolbar);
+                assertSame(filter,row.getChildAt(0));
+                assertSame(attach,row.getChildAt(1));
                 assertSame(modeSlot,row.getChildAt(2));
                 assertSame(send,row.getChildAt(row.getChildCount()-1));
                 assertTrue(attach instanceof android.widget.ImageButton);
                 assertTrue(attach.hasOnClickListeners());
-                assertEquals(attach.getRight(),filter.getLeft());
+                assertEquals(filter.getRight(),attach.getLeft());
                 assertTrue(modeSlot.getRight()<=send.getLeft());
+                assertEquals(modeSlot.getWidth()-modeSlot.getPaddingRight(),mode.getRight());
                 assertNull(find(activity.getWindow().getDecorView(),"Grill me",false));
                 assertEquals(android.view.Gravity.TOP,first.getGravity()&android.view.Gravity.VERTICAL_GRAVITY_MASK);
                 assertEquals(first.getPaddingTop(),first.getTotalPaddingTop());
@@ -997,6 +995,7 @@ public final class AppFlowTest {
                 assertNull(spinner(activity.getWindow().getDecorView()));
             });
             click("Erweiterte Optionen");
+            dialogNode("Modell");dialogNode("MCPs");
             clickMenuItem("Grill me");
             click("Erweiterte Optionen");
             clickMenuItem("Runner: Auto Runner");
@@ -1096,15 +1095,6 @@ public final class AppFlowTest {
         do{instrument.runOnMainSync(()->detached[0]=!view.isAttachedToWindow());if(!detached[0])Thread.sleep(25);}
         while(!detached[0]&&SystemClock.uptimeMillis()<deadline);
         assertTrue("Previous composer stayed attached after confirmation",detached[0]);
-    }
-
-    private Toolbar intentComposerToolbar(View title){
-        Toolbar[] toolbar={null};
-        instrument.runOnMainSync(()->{
-            ViewGroup header=(ViewGroup)title.getParent();
-            toolbar[0]=(Toolbar)header.getChildAt(header.getChildCount()-1);
-        });
-        return toolbar[0];
     }
 
     private Button intentModePicker(){
@@ -1559,7 +1549,13 @@ public final class AppFlowTest {
                     .put("status",new JSONObject().put("final_scan_complete",true)).toString());
             openDemoSessions(factory,vault);click("Testsession");
             View original=waitLabel("Nachricht mit Bild");
-            click("Bild öffnen: Testbild");
+            View thumbnail=windowControl("Bild vergrößern: Testbild",false);
+            instrument.runOnMainSync(()->{
+                assertTrue(thumbnail instanceof android.widget.ImageView);
+                assertEquals(FactoryStyle.dp(activity,80),thumbnail.getWidth());
+                assertEquals(thumbnail.getWidth(),thumbnail.getHeight());
+            });
+            click("Bild vergrößern: Testbild");
             View close=windowControl("Bildvorschau schließen",false,true);
             long deadline=SystemClock.uptimeMillis()+5000;
             boolean[] shown={false};
@@ -1570,6 +1566,7 @@ public final class AppFlowTest {
                     if(!(preview instanceof android.widget.ImageView image)||image.getDrawable()==null)return;
                     assertTrue(image.getHeight()>image.getResources().getDisplayMetrics().heightPixels/2);
                     assertTrue(close.isShown());
+                    assertNull(find(root,"Bild entfernen: Testbild",false));
                     shown[0]=true;
                 });
                 if(!shown[0])Thread.sleep(30);
@@ -1577,6 +1574,65 @@ public final class AppFlowTest {
             assertTrue("The dialog shows the decoded attachment",shown[0]);
             instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
             assertSame(original,waitLabel("Nachricht mit Bild"));
+        });
+    }
+
+    @Test public void composerImageDeletesOnlyFromTheLargePreviewAndPersists()throws Exception{
+        withDelayedFactory((factory,vault)->{
+            var bitmap=android.graphics.Bitmap.createBitmap(4,4,android.graphics.Bitmap.Config.ARGB_8888);
+            var bytes=new java.io.ByteArrayOutputStream();
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,bytes);bitmap.recycle();
+            JSONObject image=new JSONObject().put("name","Entwurfsbild").put("mime","image/png")
+                .put("data",android.util.Base64.encodeToString(bytes.toByteArray(),android.util.Base64.NO_WRAP));
+            String key="draft:"+factory.endpoint()+":demo";
+            vault.put(key,new JSONObject().put("prompt","Bildentwurf").put("images",new org.json.JSONArray().put(image)));
+            click("Anmelden");click("Navigation öffnen");selectProject("Projekt auswählen","Testprojekt");click("+ Intent");
+            View thumbnail=windowControl("Bild vergrößern: Entwurfsbild",false);
+            instrument.runOnMainSync(()->{
+                assertEquals(FactoryStyle.dp(activity,80),thumbnail.getWidth());
+                assertEquals(thumbnail.getWidth(),thumbnail.getHeight());
+                assertNull(find(activity.getWindow().getDecorView(),"Bild entfernen: Entwurfsbild",false));
+            });
+            click("Bild vergrößern: Entwurfsbild");
+            click("Bildvorschau schließen");
+            assertNotNull(windowControl("Bild vergrößern: Entwurfsbild",false));
+            click("Bild vergrößern: Entwurfsbild");
+            click("Bild entfernen: Entwurfsbild");
+            instrument.runOnMainSync(()->assertFalse(thumbnail.isAttachedToWindow()));
+            assertEquals(0,vault.get(key).getJSONArray("images").length());
+            assertEquals("Bildentwurf",vault.get(key).getString("prompt"));
+        });
+    }
+
+    @Test public void composerModelAndMcpChoicesAreRestoredAndSubmitted()throws Exception{
+        withDelayedFactory((factory,vault)->{
+            factory.reply("GET /v1/model-settings/setup",200,"{\"managed\":true}");
+            factory.reply("GET /v1/model-settings",200,
+                "{\"accesses\":[{\"id\":\"provider\",\"name\":\"Test-Provider\",\"models\":[\"test-model\"]}]}");
+            factory.reply("GET /v1/model-settings/accesses/provider/status",200,"{\"state\":\"ready\"}");
+            factory.reply("GET /v1/projects/demo/mcp/local",200,"{\"required\":[],\"optional\":[\"test-mcp\"]}");
+            factory.reply("GET /v1/mcp/local/choices",200,"[{\"id\":\"test-mcp\",\"name\":\"Test-MCP\"}]");
+            click("Anmelden");click("Navigation öffnen");selectProject("Projekt auswählen","Testprojekt");click("+ Intent");
+            fill("Was soll bearbeitet werden?","Modellauswahl testen");
+            click("Erweiterte Optionen");clickMenuItem("Modell");clickMenuItem("test-model / Test-Provider");
+            click("Erweiterte Optionen");clickMenuItem("MCPs");clickMenuItem("Test-MCP");clickMenuItem("Speichern");
+            click("Zurück");click("Navigation öffnen");click("+ Intent");
+            JSONObject draft=vault.get("draft:"+factory.endpoint()+":demo");
+            assertEquals("test-model",draft.getJSONObject("implementer").getString("model_id"));
+            assertEquals(0,draft.getJSONArray("local_mcps").length());
+            selectIntentMode("Einreihen");
+            try(var gate=factory.hold("POST /v1/tasks/submit-with-model",200,
+                "{\"id\":\"admitted\",\"project_id\":\"demo\",\"status\":\"backlog\"}")){
+                click("Einreihen");gate.await();
+                JSONObject body=new JSONObject(gate.body);
+                assertFalse(body.has("request_id"));
+                assertFalse(body.getJSONObject("submission").has("request_id"));
+                assertEquals("Modellauswahl testen",body.getJSONObject("submission").getJSONObject("task").getString("prompt"));
+                assertEquals("provider",body.getJSONObject("implementer").getString("access_id"));
+                assertEquals("test-model",body.getJSONObject("implementer").getString("model_id"));
+                assertEquals(0,body.getJSONArray("local_mcps").length());
+            }
+            waitLabel("Intents");
         });
     }
 
@@ -2335,8 +2391,8 @@ public final class AppFlowTest {
             waitLabel("Antwort gespeichert – wartet auf OpenCode");click("Zurück");
             waitLabel("Chats");
             click("Navigation öffnen");click("+ Intent");fill("Was soll bearbeitet werden?","Prompt from Android UI");
-            tap(center(intentComposerToolbar(waitLabel("neuer Intent"))));
-            clickMenuItem("Session-Zuordnung");clickMenuItem("Android UI acceptance");
+            click("Erweiterte Optionen");
+            clickMenuItem("Runner: Auto Runner");clickMenuItem("Android fixture");
             click("Zurück");click("Navigation öffnen");click("+ Intent");
             EditText restored=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->assertEquals("Prompt from Android UI",restored.getText().toString()));
@@ -2351,7 +2407,7 @@ public final class AppFlowTest {
             JSONObject credential=vault.get("credentials");Api api=new Api(credential.getString("base"),credential.getString("token"));JSONObject snapshot=api.view(new JSONObject().put("view","overview"));
             boolean answered=false,created=false;
             for(int i=0;i<snapshot.getJSONArray("questions").length();i++){JSONObject q=snapshot.getJSONArray("questions").getJSONObject(i);if(q.optJSONObject("answer")!=null && "Android UI proof".equals(q.getJSONObject("answer").optString("name")))answered=true;}
-            for(int i=0;i<snapshot.getJSONArray("tickets").length();i++){JSONObject t=snapshot.getJSONArray("tickets").getJSONObject(i);if("Prompt from Android UI".equals(t.optString("prompt"))){created=true;assertFalse("Fixed session must survive saved draft",t.isNull("requested_session"));}}
+            for(int i=0;i<snapshot.getJSONArray("tickets").length();i++){JSONObject t=snapshot.getJSONArray("tickets").getJSONObject(i);if("Prompt from Android UI".equals(t.optString("prompt"))){created=true;assertFalse("Runner choice must survive saved draft",t.isNull("requested_runner"));}}
             assertTrue("Question answer must reach real Factory API",answered);assertTrue("Prompt must reach real Factory API",created);assertNull(vault.get("pending"));
             click("Navigation öffnen");click("Chats");click("Android UI acceptance");click("OpenCode-Aktionen");
             var archive=dialogNode("Archiv und Anhänge");

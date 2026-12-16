@@ -175,9 +175,11 @@ final class OpenCodeTranscript {
             for(JSONObject file:ArchiveContent.files(message)){
                 if(!"captured".equals(file.optString("status"))||!MainActivity.previewableImage(file))continue;
                 flushTools();
-                Button image=button(context,"Bild öffnen: "+file.optString("name","Anhang"),false);
-                image.setOnClickListener(v->preview.accept(file));
-                addBlock(image,LOG_INSET_DP);
+                var image=ImageAttachments.thumbnail(context,file,()->ArchiveContent.bytes(file),()->preview.accept(file));
+                int size=dp(80);
+                LinearLayout strip=new LinearLayout(context);
+                strip.addView(image,new LinearLayout.LayoutParams(size,size));
+                addBlock(strip,LOG_INSET_DP);
             }
         }catch(Exception ignored){
             // A malformed attachment does not hide the rest of the message.

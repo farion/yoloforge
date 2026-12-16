@@ -78,7 +78,8 @@ final class Outbox {
         if(!direct&&!"/v1/tasks/submit".equals(path)&&!"/v1/tasks/submit-with-model".equals(path))return body;
         JSONObject copy=new JSONObject(body.toString());
         JSONObject submission=direct||"/v1/tasks/submit-with-model".equals(path)?copy.optJSONObject("submission"):copy;
-        if(direct||submission==copy)copy.remove("request_id"); // Local delivery key; the server reads task.request_id.
+        copy.remove("request_id"); // Local delivery key; the server reads task.request_id.
+        if(submission!=null)submission.remove("request_id");
         if(submission!=null&&!submission.has("include_project_knowledge"))submission.put("include_project_knowledge",false);
         return copy;
     }
