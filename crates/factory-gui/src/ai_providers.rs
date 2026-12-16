@@ -107,6 +107,14 @@ fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> String {
     lines.join("\n")
 }
 
+fn reset_countdown(value: &ProviderUsage, online: bool, now: u64) -> Option<String> {
+    let reset=online.then(||value.resets_unix_ms(now)).flatten()?;
+    let minutes=reset.saturating_sub(now)/60_000;
+    Some(if minutes>=1440 {format!("{}d {}h",minutes/1440,minutes/60%24)}
+        else if minutes>=60 {format!("{}h {}m",minutes/60,minutes%60)}
+        else if minutes>0 {format!("{minutes}m")} else {"<1m".into()})
+}
+
 fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: Option<&str>) {
     let remaining=online.then(||value.remaining_percent(now)).flatten();
     let (rect,response)=ui.allocate_exact_size(egui::vec2(ui.available_width(),42.0),egui::Sense::hover());
@@ -114,9 +122,17 @@ fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: 
     let rect=egui::Rect::from_min_max(rect.min+egui::vec2(14.0,0.0),rect.max-egui::vec2(14.0,0.0));
     let label=remaining.map_or_else(||"—".into(),|percent|format!("{percent:.0} %"));
     let right=ui.painter().layout_no_wrap(label,egui::FontId::proportional(12.0),MUTED);
+    let reset_color=MUTED.gamma_multiply(0.7);
+    let reset=reset_countdown(value,online,now).map(|label|
+        ui.painter().layout_no_wrap(label,egui::FontId::proportional(12.0),reset_color));
+    let reset_width=reset.as_ref().map_or(0.0,|text|text.size().x+10.0);
     let name=ui.painter().layout_job(design::elided_text_job(value.name.clone(),
-        egui::FontId::proportional(13.0),ui.visuals().text_color(),(rect.width()-right.size().x-12.0).max(0.0),1));
+        egui::FontId::proportional(13.0),ui.visuals().text_color(),(rect.width()-right.size().x-reset_width-12.0).max(0.0),1));
     ui.painter().galley(rect.left_top()+egui::vec2(0.0,4.0),name,ui.visuals().text_color());
+    if let Some(reset)=reset {
+        ui.painter().galley(egui::pos2(rect.right()-right.size().x-reset_width,rect.top()+4.0),reset,reset_color);
+        ui.ctx().request_repaint_after(Duration::from_secs(30));
+    }
     ui.painter().galley(egui::pos2(rect.right()-right.size().x,rect.top()+4.0),right,MUTED);
     let bar=egui::Rect::from_min_size(egui::pos2(rect.left(),rect.bottom()-8.0),egui::vec2(rect.width(),4.0));
     let color=match remaining {
@@ -163,6 +179,51 @@ pub(crate) fn menu(ui: &mut egui::Ui, app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn countdown_is_dimmed_left_of_percentage_without_overlapping_name() {
+        let value=ProviderUsage {name:"OpenAI Sub".into(),windows:vec![
+            factory_protocol::provider_usage::UsageWindow {scope:None,duration_seconds:604800,
+                remaining_percent:85.0,resets_unix_ms:Some(7740*60_000+100)}],..Default::default()};
+        for width in [220.0,300.0] {
+            let ctx=egui::Context::default();
+            let output=ctx.run(egui::RawInput::default(),|ctx| {
+                egui::CentralPanel::default().show(ctx,|ui| {
+                    ui.set_width(width);
+                    row(ui,&value,true,100,None);
+                });
+            });
+            let text=|label:&str|output.shapes.iter().find_map(|shape|match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text==label=>Some(text),
+                _=>None,
+            }).unwrap();
+            let name=text("OpenAI Sub");
+            let reset=text("5d 9h");
+            let percent=text("85 %");
+            assert!(name.pos.x+name.galley.size().x<reset.pos.x);
+            assert!(reset.pos.x+reset.galley.size().x<percent.pos.x);
+            assert_eq!(reset.pos.y,percent.pos.y);
+            assert_eq!(reset.galley.job.sections[0].format.color,MUTED.gamma_multiply(0.7));
+            assert_eq!(percent.galley.job.sections[0].format.color,MUTED);
+        }
+    }
+    #[test]
+    fn countdown_uses_binding_window_and_compact_units() {
+        let now=100;
+        let mut value=ProviderUsage {windows:vec![
+            factory_protocol::provider_usage::UsageWindow {scope:None,duration_seconds:604800,
+                remaining_percent:40.0,resets_unix_ms:None}],..Default::default()};
+        assert_eq!(reset_countdown(&value,true,now),None);
+        for (minutes,label) in [(7740,"5d 9h"),(1440,"1d 0h"),(1439,"23h 59m"),
+            (60,"1h 0m"),(59,"59m"),(0,"<1m")] {
+            value.windows[0].resets_unix_ms=Some(now+minutes*60_000+1);
+            assert_eq!(reset_countdown(&value,true,now).as_deref(),Some(label));
+            assert_eq!(reset_countdown(&value,false,now),None);
+        }
+        value.windows[0].resets_unix_ms=Some(now);
+        assert_eq!(reset_countdown(&value,true,now),None);
+        value.issue=Some(UsageIssue::RequestFailed);
+        assert_eq!(reset_countdown(&value,true,now),None);
+    }
     #[test]
     fn quota_bar_starts_without_an_empty_icon_column_and_offline_values_are_gray() {
         let ctx=egui::Context::default();

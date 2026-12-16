@@ -60,4 +60,23 @@ public class ProviderUsageTest {
         row.put("issue",JSONObject.NULL).put("windows",new JSONArray().put(window(null,null,null)));
         assertNull(ProviderUsage.remaining(row,100,true));
     }
+    @Test public void resetCountdownMatchesDesktopAndBindingPercentage()throws Exception{
+        long now=100;
+        JSONObject binding=window(32.0,null,null);
+        JSONObject row=new JSONObject().put("windows",new JSONArray().put(window(65.0,200L,null))
+            .put(binding).put(window(0.0,300L,"model")));
+        assertNull(ProviderUsage.resetCountdown(row,now,true));
+        long[] minutes={7740,1440,1439,60,59,0};
+        String[] labels={"5d 9h","1d 0h","23h 59m","1h 0m","59m","<1m"};
+        for(int i=0;i<minutes.length;i++){
+            binding.put("resets_unix_ms",now+minutes[i]*60000+1);
+            assertEquals(labels[i],ProviderUsage.resetCountdown(row,now,true));
+            assertNull(ProviderUsage.resetCountdown(row,now,false));
+        }
+        binding.put("resets_unix_ms",now);
+        assertNull(ProviderUsage.resetCountdown(row,now,true));
+        binding.put("resets_unix_ms",1000).put("remaining_percent",0);
+        row.put("issue","request_failed");
+        assertNull(ProviderUsage.resetCountdown(row,now,true));
+    }
 }

@@ -55,6 +55,15 @@ impl ProviderUsage {
             window.remaining_percent.is_finite().then_some(window.remaining_percent.clamp(0.0,100.0))
         }).reduce(f64::min)
     }
+
+    /// Reset of the account-wide window driving the displayed percentage.
+    pub fn resets_unix_ms(&self, now: u64) -> Option<u64> {
+        let remaining = self.remaining_percent(now)?;
+        self.windows.iter().find(|window| window.scope.is_none()
+            && window.remaining_percent.is_finite()
+            && window.remaining_percent.clamp(0.0,100.0) == remaining)
+            .and_then(|window| window.resets_unix_ms)
+    }
 }
 
 #[cfg(test)]
@@ -84,8 +93,11 @@ mod tests {
         usage.windows=vec![window(None,65.0,Some(200)),window(None,32.0,Some(300)),
             window(Some("model".into()),0.0,None)];
         assert_eq!(usage.remaining_percent(100),Some(32.0));
+        assert_eq!(usage.resets_unix_ms(100),Some(300));
         assert_eq!(usage.remaining_percent(200),None);
+        assert_eq!(usage.resets_unix_ms(200),None);
         usage.issue=Some(UsageIssue::RequestFailed);
         assert_eq!(usage.remaining_percent(100),None);
+        assert_eq!(usage.resets_unix_ms(100),None);
     }
 }

@@ -20,6 +20,14 @@ final class ProviderUsageView {
         TextView name=new TextView(context);name.setText(data.optString("name"));name.setTextColor(FactoryStyle.TEXT);
         name.setTextSize(13);name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         labels.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        String countdown=ProviderUsage.resetCountdown(data,now,online);
+        if(countdown!=null){
+            TextView reset=new TextView(context);reset.setText(countdown);reset.setTextSize(12);
+            reset.setTextColor(FactoryStyle.MUTED);reset.setAlpha(0.7f);reset.setSingleLine(true);
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);
+            params.setMarginStart(FactoryStyle.dp(context,12));params.setMarginEnd(FactoryStyle.dp(context,10));
+            labels.addView(reset,params);
+        }
         TextView percent=new TextView(context);percent.setTextColor(FactoryStyle.MUTED);percent.setTextSize(12);
         percent.setText(remaining==null?"—":String.format(java.util.Locale.getDefault(),"%.0f %%",remaining));
         labels.addView(percent,new LinearLayout.LayoutParams(-2,-2));

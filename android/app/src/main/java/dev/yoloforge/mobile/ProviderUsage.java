@@ -63,6 +63,23 @@ final class ProviderUsage {
         }
         return remaining;
     }
+    static String resetCountdown(JSONObject row,long now,boolean online){
+        Double remaining=remaining(row,now,online);
+        if(remaining==null)return null;
+        JSONArray windows=row.optJSONArray("windows");
+        for(int i=0;i<windows.length();i++){
+            JSONObject window=windows.optJSONObject(i);
+            if(window==null||!window.isNull("scope"))continue;
+            double value=window.optDouble("remaining_percent",Double.NaN);
+            if(!Double.isFinite(value)||Math.max(0,Math.min(100,value))!=remaining)continue;
+            if(window.isNull("resets_unix_ms"))return null;
+            long minutes=(window.optLong("resets_unix_ms")-now)/60000;
+            if(minutes>=1440)return minutes/1440+"d "+minutes/60%24+"h";
+            if(minutes>=60)return minutes/60+"h "+minutes%60+"m";
+            return minutes>0?minutes+"m":"<1m";
+        }
+        return null;
+    }
     static String time(long millis){
         return new SimpleDateFormat("dd.MM. HH:mm",Locale.getDefault()).format(new Date(millis));
     }
