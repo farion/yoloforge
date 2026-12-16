@@ -72,8 +72,12 @@ struct Entry {
 const SYNC_ACTIVITY_LEASE: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl Entry {
+    fn connection(&self) -> ConnectionState {
+        runner_connection(self.departed, self.seen.elapsed())
+    }
+
     fn view(&self, id: RunnerId, overview: Option<&store::project_sync::Overview>) -> RunnerView {
-        let connection = ConnectionState::from_age(self.seen.elapsed());
+        let connection = self.connection();
         let project_sync = overview.map(|overview| {
             let activity = self.sync_activity.lock().unwrap();
             overview.status(id, self.registered_unix_ms, |project, head|
@@ -1015,10 +1019,12 @@ async fn depart(
     let (Ok(id), Ok(registration)) = (id.parse::<RunnerId>(), registration.parse::<RegistrationId>()) else {
         return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid runner registration");
     };
-    if let Some(entry) = app.registry.write().await.entries.get_mut(&id)
+    let mut registry = app.registry.write().await;
+    if let Some(entry) = registry.entries.get_mut(&id)
         .filter(|entry| entry.registration == registration)
     {
         entry.departed = true;
+        registry.revision.0 += 1;
     }
     StatusCode::NO_CONTENT.into_response()
 }
@@ -1147,7 +1153,7 @@ async fn runner_presence_candidates(State(app): State<App>, Path(id): Path<Runne
 }
 async fn activity_count(State(app): State<App>) -> Response {
     let online=app.registry.read().await.entries.iter()
-        .filter(|(_,entry)|ConnectionState::from_age(entry.seen.elapsed())==ConnectionState::Online)
+        .filter(|(_,entry)|entry.connection()==ConnectionState::Online)
         .map(|(id,_)|id.to_string()).collect::<Vec<_>>();
     db_call(RequestId::new(),move ||app.store.running_agent_count(online)
         .map(|count|serde_json::json!({"running":count}))).await
@@ -1234,13 +1240,13 @@ async fn indexed_session_context(
 }
 async fn tab_activity(State(app): State<App>, Json(query): Json<factory_protocol::desktop_reads::TabActivityQuery>) -> Response {
     let online = app.registry.read().await.entries.iter()
-        .filter(|(_, entry)| ConnectionState::from_age(entry.seen.elapsed()) == ConnectionState::Online)
+        .filter(|(_, entry)| entry.connection() == ConnectionState::Online)
         .map(|(id, _)| id.to_string()).collect::<Vec<_>>();
     db_call(RequestId::new(), move || app.store.tab_activity(&query.roots, &online)).await
 }
 async fn tab_status(State(app): State<App>, Json(query): Json<factory_protocol::desktop_reads::TabStatusQuery>) -> Response {
     let online = app.registry.read().await.entries.iter()
-        .filter(|(_, entry)| ConnectionState::from_age(entry.seen.elapsed()) == ConnectionState::Online)
+        .filter(|(_, entry)| entry.connection() == ConnectionState::Online)
         .map(|(id, _)| id.to_string()).collect::<Vec<_>>();
     db_call(RequestId::new(), move || app.store.tab_status(&query.tabs, &online)).await
 }
@@ -1259,7 +1265,7 @@ async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_read
     match gate.run(move || {
         let mut query=query;
         let online = app.registry.blocking_read().entries.iter()
-            .filter(|(_, entry)| ConnectionState::from_age(entry.seen.elapsed()) == ConnectionState::Online)
+            .filter(|(_, entry)| entry.connection() == ConnectionState::Online)
             .map(|(id, _)| id.to_string()).collect::<Vec<_>>();
         loop {
         let read = match app.store.desktop_view_with_online(&query, &online) {
