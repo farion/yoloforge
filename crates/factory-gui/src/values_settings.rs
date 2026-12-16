@@ -534,6 +534,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn agent_grants_show_current_names_and_preserve_wire_roles() {
+        let app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let roles = factory_protocol::settings_values::AGENTS;
+        let catalog = Catalog {
+            entries: vec![], projects: vec![], workflows: vec![],
+            agents: roles.iter().map(|role| (*role).to_owned()).collect(),
+        };
+        let mut form = Form::new(Kind::Value);
+        form.input.grants.agents = catalog.agents.iter().cloned().collect();
+        let original = form.input.grants.clone();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| form.show(ui, &catalog, false));
+        });
+        let mut text = vec![];
+        for shape in &output.shapes {
+            crate::tests::shape_text(&shape.shape, &mut text);
+        }
+        for name in ["Implementer", "Reviewer", "Integrator", "Chat",
+            crate::tr!("Projekt-Engineer"), "Supervisor", "Orchestrator", "Memorizer"] {
+            assert!(text.iter().any(|label| label == name), "missing {name}: {text:?}");
+        }
+        for role in roles {
+            assert!(!text.iter().any(|label| label == role), "raw role displayed: {role}");
+        }
+        assert_eq!(form.input.grants, original);
+        assert_eq!(serde_json::from_value::<Save>(json!(form.input)).unwrap().grants, original);
+        assert_eq!(agent_name("future-role"), "future-role");
+    }
+
+    #[test]
     fn values_write_failure_keeps_the_form_and_success_accepts_a_fresh_list() {
         let mut app = crate::tests::fixture();
         let project = app.project().unwrap().id;

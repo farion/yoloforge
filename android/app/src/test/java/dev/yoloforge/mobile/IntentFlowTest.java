@@ -10,6 +10,17 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void valueGrantsUseCurrentAgentNames(){
+        String[][] names={
+            {"implementer","Implementer"},{"reviewer","Reviewer"},{"merger","Integrator"},
+            {"integrator","Integrator"},{"direct","Chat"},{"release-agent","Projekt-Engineer"},
+            {"supervisor","Supervisor"},{"orchestrator","Orchestrator"},
+            {"orchestrator-question","Orchestrator"},{"orchestrator-memory","Memorizer"},
+            {"memorizer","Memorizer"},{"future-role","future-role"}
+        };
+        for(String[] pair:names)assertEquals(pair[0],pair[1],IntentFlow.valueAgentName(pair[0]));
+    }
+
     @Test public void intentMilestonesFollowCurrentWorkAndStopWhileWaiting() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject("""
             {"commands":[{"id":"git","state":"accepted","agent_spec":{"role":"merger"}}]}

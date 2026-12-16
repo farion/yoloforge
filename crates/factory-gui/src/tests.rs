@@ -6793,6 +6793,7 @@ fn reviewer_runs_remain_on_the_intent_and_out_of_directs() {
         ("orchestrator-question", "Orchestrator", true),
         ("supervisor", "Supervisor", true),
         ("orchestrator-memory", "Memorizer", true),
+        ("direct", "Chat", false),
         (MERGER_ROLE, "Integrator", false),
     ] {
         let mut command = s.commands[0].clone();
