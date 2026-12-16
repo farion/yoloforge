@@ -2,6 +2,30 @@ use crate::{app::*, design, views};
 use factory_core::TicketState;
 
 #[test]
+fn integrator_uses_intent_state_instead_of_stale_progress() {
+    use design::RunTabStatus;
+    let mut app = crate::tests::fixture();
+    let mut ticket = app.snapshot.as_ref().unwrap().tickets[0].clone();
+    for (status, working) in [("proposed", true), ("integrated", false)] {
+        app.intent_integrations.insert(ticket.id, std::sync::Arc::new(serde_json::from_value(
+            serde_json::json!({"progress":{"integration":1,"status":status,
+                "target_confirmed":false,"working":working},"steps":[]})
+        ).unwrap()));
+        for state in [TicketState::IntegrationQueued, TicketState::TargetMainConfirmed,
+            TicketState::WaitingAcceptance, TicketState::Accepted, TicketState::MergerExhausted] {
+            ticket.status = state;
+            let RunTabStatus::Glyph(icon, color, label) = app.integration_tab_status(&ticket).unwrap()
+                else { panic!("{} must not appear running", state.code()); };
+            assert_eq!(color, views::intent_pill_color(state));
+            assert_eq!(icon, design::labeled_status_icon(label, color));
+            assert_eq!(label, crate::model::intent_status_label(state));
+        }
+        ticket.status = TicketState::TargetMainPending;
+        assert!(matches!(app.integration_tab_status(&ticket), Some(RunTabStatus::Working(BLUE))));
+    }
+}
+
+#[test]
 fn all_intent_pills_use_the_shared_six_status_palette_in_both_languages() {
     let mut used = std::collections::BTreeSet::new();
     for &state in TicketState::ALL {
