@@ -94,6 +94,9 @@ nicht (etwa mit tcsh, dessen Syntax abweicht), gilt der kurze `PATH` von macOS. 
 Factory-eigene OpenCode sucht Werkzeuge weiter in einem festen `PATH`, außer mit
 `--claude-agent-config-dir`; bereits
 laufende Runner übernehmen den neuen `PATH` erst nach einem Neustart.
+Die Abfrage liest höchstens 1 MiB Shell-Ausgabe über eine nichtblockierende Pipe.
+Ihre Prozessgruppe wird auch bei Erfolg beendet, damit Hintergrundjobs aus
+Shell-Startdateien nicht weiterlaufen oder unbegrenzt Ausgaben schreiben.
 
 Der lokale Start verwendet einen eigenen Datenbestand im lokalen
 Benutzerdatenverzeichnis (`$XDG_DATA_HOME/yoloforge/local` bzw.
