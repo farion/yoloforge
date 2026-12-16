@@ -171,13 +171,28 @@ pub(super) fn require_runner(db: &Connection, runner: RunnerId, provider: &str) 
     // The Factory's own Merger uses its OpenCode, not a Runner's catalog.
     if runner == super::factory_merger::actor() { return Ok(()); }
     if provider == CLAUDE_AGENT_ACCESS && !claude_runner_ready(db, runner)? {
-        return Err(StoreError::Invalid("Claude Agent benötigt den zugeordneten lokalen Runner mit erreichbarem OpenCode-Modellkatalog."));
+        return Err(StoreError::Invalid("Claude Agent benötigt einen freigegebenen lokalen Runner mit erreichbarem OpenCode-Modellkatalog."));
     }
     Ok(())
 }
 
 pub(super) fn claude_runner_ready(db: &Connection, runner: RunnerId) -> Result<bool> {
-    Ok(claude_runner(db)? == Some(runner) && local_runner(db, runner)? && claude_catalog_ready(db, runner)?)
+    // The selected runner supplies the public catalogue; it is not an exclusive
+    // execution assignment. Each runner proves its own consent through its catalogue.
+    Ok(claude_runner_available(claude_runner(db)?.is_some(),
+        local_runner(db, runner)?, claude_catalog_ready(db, runner)?))
+}
+
+fn claude_runner_available(access: bool, local: bool, catalog_ready: bool) -> bool {
+    access && local && catalog_ready
+}
+
+#[test]
+fn stateless_claude_all_configured_runners_can_execute_not_only_the_catalogue_source() {
+    assert!(claude_runner_available(true, true, true));
+    assert!(!claude_runner_available(false, true, true));
+    assert!(!claude_runner_available(true, false, true));
+    assert!(!claude_runner_available(true, true, false));
 }
 
 pub(super) fn claude_model_ready(db: &Connection, runner: RunnerId, model: &str) -> Result<bool> {

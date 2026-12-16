@@ -1058,10 +1058,10 @@ impl Store {
              AND (c.state='accepted' OR NOT EXISTS(
                  SELECT 1 FROM command_agents a WHERE a.command_id=c.id AND a.provider_id=$3
                  AND NOT EXISTS(SELECT 1 FROM factory_model_settings f
-                     JOIN live_automatic_runners l ON l.runner_id=f.claude_runner_id
+                      JOIN live_automatic_runners l ON l.runner_id=c.runner_id
                      JOIN claude_runner_catalogs k ON k.runner_id=l.runner_id
                      JOIN claude_runner_models m ON m.runner_id=k.runner_id
-                     WHERE f.id=1 AND l.runner_id=c.runner_id AND l.server_runner=0 AND l.seen_ms >= $4
+                      WHERE f.id=1 AND f.claude_runner_id IS NOT NULL AND l.server_runner=0 AND l.seen_ms >= $4
                          AND k.verified_ms >= $4 AND m.model_id=a.model_id)))
              ORDER BY CASE WHEN EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
                  THEN 0 WHEN c.state='accepted' THEN 1 WHEN EXISTS(SELECT 1 FROM validations v WHERE v.rework_id=c.id)

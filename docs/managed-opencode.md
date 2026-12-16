@@ -336,8 +336,9 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    **Projekteinstellungen → Modell-Anbieter → Agenten-Overrides** das Modell
    explizit für **Orchestrator, Implementer, Reviewer, Supervisor oder Memorizer**
    wählen. Für einen einzelnen Intent lässt es sich auch in der Modellauswahl
-   des Aufgabendialogs setzen; bei einem neuen Direct in dessen Modellauswahl
-   den dem Zugang zugeordneten Runner wählen.
+   des Aufgabendialogs setzen. Jeder freigegebene lokale Runner mit frischem
+   Claude-Modellkatalog kann Aufträge für die von ihm gemeldeten Modelle ausführen;
+   die Katalogquelle ist keine exklusive Runner-Zuordnung.
 
 Bei einer lokalen Factory können auch das Factory-Standardmodell und der zentral
 ausgeführte Merger Claude Agent verwenden. Im selben Claude-Dialog die lokale
