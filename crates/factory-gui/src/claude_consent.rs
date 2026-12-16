@@ -4,7 +4,7 @@ use factory_core::RunnerId;
 use factory_protocol::models::ClaudeRunnerOptions;
 use std::{collections::BTreeMap, path::PathBuf};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Target {
     Factory,
     Runner(RunnerId),
