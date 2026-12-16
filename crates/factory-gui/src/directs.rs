@@ -613,6 +613,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn failed_native_turn_is_not_input_needed_and_missing_scoped_commands_do_not_lock_deletion() {
+        let mut app = crate::tests::fixture();
+        app.online = true;
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        snapshot.server_capabilities.extend([DELETE_CAPABILITY.into(), ARCHIVE_CAPABILITY.into()]);
+        let command = &mut snapshot.commands[0];
+        command.agent_spec.as_mut().unwrap().role = ROLE.into();
+        command.state = CommandState::Accepted;
+        command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        let command_id = command.id;
+        let direct = Direct {
+            reference: None, release_agent: false,
+            id: CommandId::new(), project_id: snapshot.projects[0].id, state: DirectState::Open,
+            created_unix_ms: 1, stream_id: Some(command.stream_id),
+            selection: Some(DirectSelection { runner_id: command.runner_id, model: None, optional_mcps: None }),
+            root_command_id: Some(command_id), current_command_id: Some(command_id), preparation_failed: false,
+        };
+        snapshot.directs.push(direct.clone());
+        app.open_direct(&direct);
+        let index = app.active_tab - 1;
+        let entry = |sequence, message| std::sync::Arc::new(factory_core::ArchivedMessage {
+            sequence, sample_revision: 1, captured_unix_ms: sequence, message,
+        });
+        app.tabs[index].archives.insert(command_id, vec![
+            entry(1, json!({"type":"user"})),
+            entry(2, json!({"type":"idle","outcome":"failed","error":{"message":"Expected JSON value"}})),
+        ]);
+        let failed = app.top_tab_status(index);
+        assert_eq!(failed.label.as_deref(), Some(crate::tr!("Fehlgeschlagen")));
+        assert_eq!(failed.color, RED);
+        assert!(!failed.working);
+        app.tabs[index].archives.get_mut(&command_id).unwrap().push(entry(3, json!({"type":"user"})));
+        assert!(app.top_tab_status(index).working, "an older failure cannot end a newer prompt");
+
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.clear();
+        let snapshot = app.snapshot.as_deref().unwrap();
+        assert!(delete_blocker(&app, snapshot, &direct).is_none());
+        assert!(archive_blocker(&app, snapshot, &direct).is_none());
+        confirm_delete(&mut app, &direct);
+        assert!(matches!(app.dialog, Some(Dialog::Form(ref form)) if form.method == "DELETE"));
+    }
+
+    #[test]
     fn a_completed_direct_answer_can_open_an_editable_follow_up_without_a_request() {
         let mut app = crate::tests::fixture();
         let project = app.settings.project.unwrap();
@@ -716,7 +760,9 @@ mod tests {
         let request_id = request.id;
         let _ = draw(&mut app, vec![]);
         assert!(!add().1);
-        let created = Direct { id: CommandId::new(), ..manual };
+        // Scoped reads can omit the current command. Both lifecycle buttons
+        // must still reach their confirmation and the server-side guard.
+        let created = Direct { id: CommandId::new(), current_command_id: Some(CommandId::new()), ..manual };
         app.backend.emit_for_test(crate::backend::Event::Request(request_id, Ok(json!(created))));
         app.receive();
         assert_eq!(app.tabs[app.active_tab - 1].direct_id, Some(created.id));

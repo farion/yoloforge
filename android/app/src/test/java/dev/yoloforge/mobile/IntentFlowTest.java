@@ -328,6 +328,26 @@ public final class IntentFlowTest {
         assertEquals(FactoryStyle.RED,flow.directActivity(direct,run,true,false,false).color());
     }
 
+    @Test public void failedNativeTurnIsFailedNotInputNeededAndDoesNotEndANewerPrompt() throws Exception {
+        IntentFlow flow=new IntentFlow(new JSONObject());
+        JSONObject direct=new JSONObject("{\"state\":\"open\",\"current_command_id\":\"run\"}");
+        JSONObject run=new JSONObject("{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"accepted\",\"agent_progress\":{\"phase\":\"running\"}}");
+        var prompt=new ConversationHistory.Message("run",new JSONObject("{\"type\":\"user\"}"),1,1);
+        for(String outcome:List.of("failed","error")){
+            var failure=new ConversationHistory.Message("run",new JSONObject().put("type","idle").put("outcome",outcome),2,2);
+            var messages=List.of(prompt,failure);
+            var status=flow.directActivity(direct,run,true,false,ConversationHistory.currentTurnEnded(messages,"run"),
+                ConversationHistory.currentTurnOutcome(messages,"run"));
+            assertEquals("Fehlgeschlagen",status.label());
+            assertEquals(FactoryStyle.RED,status.color());
+            assertFalse(status.working());
+            assertEquals("Prüfe Startvoraussetzungen",flow.directActivity(direct,run,true,true,true,outcome).label());
+            var newer=new ConversationHistory.Message("run",new JSONObject("{\"type\":\"user\"}"),3,3);
+            assertNull(ConversationHistory.currentTurnOutcome(List.of(newer,failure,prompt),"run"));
+            assertNull(ConversationHistory.currentTurnOutcome(messages,"another-command"));
+        }
+    }
+
     @Test public void removedStateAliasesAreRejected() {
         for(String removed:new String[]{"blocked","target_main_blocked","discussion_uncertain","implementation_uncertain"}){
             assertThrows(IllegalArgumentException.class,()->IntentState.parse(removed));
