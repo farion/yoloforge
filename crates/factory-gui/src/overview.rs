@@ -53,8 +53,8 @@ impl FactoryAttention {
     pub(crate) fn indicator(self) -> design::RowIndicator {
         let (icon, color, hint) = match self {
             Self::Working => return design::RowIndicator::Activity(BLUE, crate::tr!("Factory arbeitet")),
+            Self::Waiting => return design::RowIndicator::Activity(PURPLE, crate::tr!("Wartende Intents")),
             Self::Blocked => (icons::WARNING_CIRCLE, RED, crate::tr!("Blockierte oder fehlgeschlagene Intents")),
-            Self::Waiting => (icons::CLOCK, PURPLE, crate::tr!("Wartende Intents")),
             Self::Questions => (icons::QUESTION, AMBER, crate::tr!("Antwort oder Entscheidung erforderlich")),
             Self::WaitingAcceptance => (design::ACCEPTANCE_ICON, AMBER, crate::tr!("Warten auf Abnahme")),
             Self::Completed => (icons::CHECK_CIRCLE, GREEN, crate::tr!("Nur erledigte Intents")),
@@ -2927,6 +2927,32 @@ mod tests {
         assert!(rendered(&app));
         assert!(text_rect(&expanded, "Weniger anzeigen").is_some());
         assert!(text_rect(&expanded, "Implementer (1/8)").is_some());
+    }
+
+    #[test]
+    fn overview_waiting_uses_a_purple_gear_unless_work_or_attention_takes_priority() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        let project = Some(s.tickets[0].project_id);
+        let flow = FlowState::default();
+        s.tickets[0].status = TicketState::WaitingRunner;
+        assert_eq!(factory_attention(&s, &flow, project), Some(FactoryAttention::Waiting));
+        assert!(matches!(FactoryAttention::Waiting.indicator(),
+            design::RowIndicator::Activity(color, _) if color == PURPLE));
+
+        let mut other = s.tickets[0].clone();
+        other.id = TicketId::new();
+        s.tickets.push(other);
+        for (status, expected) in [
+            (TicketState::InProgress, FactoryAttention::Working),
+            (TicketState::WaitingAcceptance, FactoryAttention::WaitingAcceptance),
+            (TicketState::ImplementationNeedsReply, FactoryAttention::Questions),
+            (TicketState::HandoffBlocked, FactoryAttention::Blocked),
+        ] {
+            s.tickets[1].status = status;
+            assert_eq!(factory_attention(&s, &flow, project), Some(expected));
+        }
+        assert!(matches!(FactoryAttention::Working.indicator(),
+            design::RowIndicator::Activity(color, _) if color == BLUE));
     }
 
     #[test]
