@@ -130,9 +130,11 @@ export function nativePlugin(mode) {
                // definition afterwards so false survives for every protocol,
                // including Copilot's openai-compatible/responses transport.
                const record = editor.get(access.id)
-               if (record) editor.add(nativeDefinition(access,{
-                 provider:record.provider,models:[...record.models.values()],
-               }))
+               if (record) editor.add({
+                 info:{...record.provider,settings:{...record.provider.settings,apiKey:false}},
+                 models:[...record.models.values()].map(model =>
+                   ({...model,settings:{...model.settings,apiKey:false}})),
+               })
              })},
           model:{...ctx.model,
              transform:callback => ctx.model.transform(editor => {
