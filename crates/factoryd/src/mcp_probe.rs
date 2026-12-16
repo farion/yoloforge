@@ -71,7 +71,7 @@ pub(super) async fn start(
         .entries
         .get(&body.runner)
         .filter(|entry| {
-            entry.seen.elapsed() < SUSPECT_AFTER
+            entry.connection() == ConnectionState::Online
                 && matches!(entry.input.opencode, OpenCodeStatus::Ready { .. })
                 && entry
                     .input

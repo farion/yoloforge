@@ -33,7 +33,7 @@ pub(super) async fn session_options(State(app): State<App>, Path(root): Path<Com
 
 pub(super) async fn set_session_options(State(app): State<App>, Path(root): Path<CommandId>, Json(body): Json<SetSessionOptions>) -> Response {
     let runners: Vec<_> = app.registry.read().await.entries.iter()
-        .filter(|(_, runner)| ConnectionState::from_age(runner.seen.elapsed()) == ConnectionState::Online
+        .filter(|(_, runner)| runner.connection() == ConnectionState::Online
             && runner.input.capabilities.iter().any(|c| c == SESSION_OPTIONS_CAPABILITY))
         .map(|(id, _)| *id).collect();
     db_call(body.request_id, move || app.store.set_session_options(root, body, &runners).map(|saved|serde_json::json!({"saved":saved}))).await
@@ -59,7 +59,7 @@ pub(super) async fn preview(State(app): State<App>, Path(id): Path<CommandId>) -
 
 pub(super) async fn generate_follow_up(State(app): State<App>, Path(id): Path<CommandId>, Json(body): Json<GenerateDirectFollowUp>) -> Response {
     let online: Vec<_> = app.registry.read().await.entries.iter()
-        .filter(|(_, runner)| ConnectionState::from_age(runner.seen.elapsed()) == ConnectionState::Online)
+        .filter(|(_, runner)| runner.connection() == ConnectionState::Online)
         .map(|(id, _)| *id).collect();
     db_call(body.request_id, move || app.store.generate_direct_follow_up(id, body, &online)).await
 }

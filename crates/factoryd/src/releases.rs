@@ -19,7 +19,7 @@ fn available(registry: &Registry, runners: &Runners, project: ProjectId) -> Vec<
             let entry = registry.entries.get(id)?;
             if listening.sender.is_closed()
                 || entry.registration != listening.registration
-                || entry.seen.elapsed() >= UNREACHABLE_AFTER
+                || entry.connection() == ConnectionState::Unreachable
             {
                 return None;
             }

@@ -282,7 +282,7 @@ pub(super) async fn presence(State(app): State<App>) -> Response {
         instances: registry.instances.values().flatten().filter(|instance|
             now.saturating_sub(instance.observed_unix_ms) < 30_000
                 && registry.entries.get(&instance.runner_id)
-                    .is_some_and(|entry| entry.seen.elapsed() < SUSPECT_AFTER))
+                    .is_some_and(|entry| entry.connection() == ConnectionState::Online))
             .cloned().collect(),
         clients: registry.clients.values().filter(|client|
             now.saturating_sub(client.observed_unix_ms) < 300_000)
@@ -433,7 +433,7 @@ pub(super) async fn intent_agent_log(
 }
 pub(super) async fn project_agents(State(app): State<App>, Path(id): Path<ProjectId>) -> Response {
     let online = app.registry.read().await.entries.iter()
-        .filter(|(_, entry)| ConnectionState::from_age(entry.seen.elapsed()) == ConnectionState::Online)
+        .filter(|(_, entry)| entry.connection() == ConnectionState::Online)
         .map(|(id, _)| id.to_string()).collect::<Vec<_>>();
     db_call(RequestId::new(), move || app.store.project_agents(id, &online)).await
 }

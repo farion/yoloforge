@@ -282,7 +282,7 @@ pub(super) async fn runner_access<'a>(
             "Runner must register",
         )));
     };
-    if registration != Some(entry.registration) || entry.seen.elapsed() >= UNREACHABLE_AFTER {
+    if registration != Some(entry.registration) || entry.connection() == ConnectionState::Unreachable {
         return Err(Box::new(error(
             StatusCode::CONFLICT,
             ErrorCode::RegistrationExpired,

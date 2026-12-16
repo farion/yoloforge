@@ -131,7 +131,7 @@ pub(super) async fn set_verified_mirror(app: App, id: ProjectId, body: SetProjec
     let registration = {
         let registry = app.registry.read().await;
         let Some(entry) = registry.entries.get(&body.runner_id).filter(|entry|
-            ConnectionState::from_age(entry.seen.elapsed()) == ConnectionState::Online
+            entry.connection() == ConnectionState::Online
                 && entry.input.capabilities.iter().any(|c| c == wire::CHECKOUT_VERIFICATION_CAPABILITY))
         else { return db_error(StoreError::Invalid("Zuständigen Runner aktualisieren und verbinden, um die Arbeitskopie zu prüfen"), request); };
         let mut pending = entry.checkout_verification.lock().unwrap();
@@ -200,7 +200,7 @@ pub(super) async fn integrations(State(app): State<App>, Path(project): Path<Pro
     {
         let registry = app.registry.read().await;
         storage.extend(registry.entries.iter().filter_map(|(&runner, entry)| {
-            if entry.seen.elapsed() >= UNREACHABLE_AFTER { return None; }
+            if entry.connection() == ConnectionState::Unreachable { return None; }
             entry.sync_storage.lock().unwrap().clone().map(|storage| (runner, storage))
         }).take(24));
     }

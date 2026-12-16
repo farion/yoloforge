@@ -27,7 +27,7 @@ pub(super) async fn lookup(
     };
     let guard = app.registry.read().await;
     let registration = if runner == store::factory_merger::actor() { None } else {
-        let Some(entry) = guard.entries.get(&runner).filter(|entry| entry.seen.elapsed() < UNREACHABLE_AFTER) else {
+        let Some(entry) = guard.entries.get(&runner).filter(|entry| entry.connection() != ConnectionState::Unreachable) else {
             return error(StatusCode::NOT_FOUND, ErrorCode::NotFound, "Project knowledge not available for this session");
         };
         Some(entry.registration)

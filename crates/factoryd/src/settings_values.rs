@@ -179,7 +179,7 @@ pub(super) async fn agent(
         let Some(entry) = guard
             .entries
             .get(&runner)
-            .filter(|entry| entry.seen.elapsed() < UNREACHABLE_AFTER)
+            .filter(|entry| entry.connection() != ConnectionState::Unreachable)
         else {
             return db_error(StoreError::NotFound, RequestId::new());
         };
