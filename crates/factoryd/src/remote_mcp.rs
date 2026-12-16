@@ -41,7 +41,7 @@ struct Keys {
 impl Gateway {
     /// Command-scoped native Factory access; no fake Runner is registered.
     pub fn factory_lease(&self, store: &store::Store, command: CommandId, id: &str)
-        -> store::Result<RemoteMcpLease> {
+        -> std::result::Result<RemoteMcpLease,store::StoreError> {
         let actor=store::factory_merger::actor();
         store.remote_for_command(actor,command,id)?;
         let path=path_for(actor,command,id);

@@ -370,21 +370,26 @@ fn initial_choices(controls: Option<[egui::Ui; 3]>, app: &mut App, index: usize,
         if direct.selection.is_some() || direct.state == DirectState::Archived { return None; }
         let s = app.snapshot.clone()?;
         let project = s.projects.iter().find(|p| p.id == direct.project_id)?;
+        let factory_engineer = direct.release_agent
+            && server_supports(&s,factory_protocol::releases::FACTORY_ENGINEER_CAPABILITY);
         let runners = s.runners.iter().filter(|r| r.connection == ConnectionState::Online
             && matches!(r.opencode, OpenCodeStatus::Ready { .. })
             && (!direct.release_agent || app.releases.overviews.get(&project.id)
                 .is_some_and(|o| o.runners.iter().any(|candidate| candidate.id == r.id && candidate.agent_ready)))
             && r.capabilities.iter().any(|cap| cap == CAPABILITY)).collect::<Vec<_>>();
-        let default = project.setup.as_ref().map(|setup| setup.runner_id).filter(|id| runners.iter().any(|r| r.id == *id))
-            .or_else(|| runners.first().map(|r| r.id));
+        let default = if factory_engineer {Some(FACTORY_EXECUTOR_ID.parse().expect("Factory actor"))}
+            else {project.setup.as_ref().map(|setup| setup.runner_id).filter(|id| runners.iter().any(|r| r.id == *id))
+                .or_else(|| runners.first().map(|r| r.id))};
         let mut options = std::mem::take(&mut app.tabs[index].direct_options);
-        let selected = options.runner.or(default);
+        let selected = if factory_engineer {default} else {options.runner.or(default)};
         if let Some([mut runner_ui, mut model_ui, mut mcps_ui]) = controls {
             let blocked = design::offline(app.online).or(design::pending(pending(app, &format!("/v1/directs/{}/prompt", direct.id))));
             let runner_name = runners.iter().find(|r| Some(r.id) == selected)
                 .map_or(crate::tr!("Kein verfügbarer Runner"), |r| r.name.as_str());
             let runner_width = runner_ui.available_width();
-            runner_ui.add_enabled_ui(blocked.is_none(), |ui| {
+            if factory_engineer {
+                runner_ui.label("Factory");
+            } else { runner_ui.add_enabled_ui(blocked.is_none(), |ui| {
                 let runner = egui::ComboBox::from_id_salt(("direct-runner", direct.id))
                     .selected_text(runner_name)
                     .width(runner_width)
@@ -399,7 +404,7 @@ fn initial_choices(controls: Option<[egui::Ui; 3]>, app: &mut App, index: usize,
                         }
                     }).response.on_hover_text(runner_name).on_hover_cursor(egui::CursorIcon::PointingHand);
                 design::disabled_tooltip(runner, blocked);
-            });
+            }); }
             let model_width = model_ui.available_width();
             crate::model_settings::choice_with_width(&mut model_ui, ("direct-model", direct.id),
                 &app.models.ready_catalog(), &mut options.model, "Default", blocked, model_width);
@@ -413,7 +418,7 @@ fn initial_choices(controls: Option<[egui::Ui; 3]>, app: &mut App, index: usize,
                 design::disabled_tooltip(mcps, blocked);
             });
         }
-        let selection = options.runner.or(default).filter(|id| runners.iter().any(|r| r.id == *id))
+        let selection = selected.filter(|id| factory_engineer || runners.iter().any(|r| r.id == *id))
             .map(|runner_id| DirectSelection { runner_id, model: options.model.clone(), optional_mcps: options.mcps.clone() });
         app.tabs[index].direct_options = options;
         selection

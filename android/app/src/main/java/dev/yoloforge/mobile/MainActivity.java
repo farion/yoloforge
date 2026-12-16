@@ -4303,13 +4303,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             try{
                 Api client=api();
                 JSONObject detail=client.request("GET","/v1/projects/"+project,null);
-                JSONObject release=direct.optBoolean("release_agent")?client.request("GET","/v1/projects/"+project+"/releases",null):null;
+                 boolean factoryEngineer=direct.optBoolean("release_agent")
+                     &&new IntentFlow(snapshot).supports("factory-owned-engineer-v1");
+                 JSONObject release=direct.optBoolean("release_agent")&&!factoryEngineer?client.request("GET","/v1/projects/"+project+"/releases",null):null;
                 DirectOptions options=DirectOptions.load(client,project);
                 ui(()->{
                     if(generation!=started||liveConversation!=live)return;
                     loading(false);
                      if(!IntentFlow.directOpen(live.direct)||!live.direct.isNull("selection"))return;
-                    List<JSONObject> choices=DirectOptions.runners(new IntentFlow(snapshot),detail,release);
+                     List<JSONObject> choices;
+                     if(factoryEngineer){
+                         JSONObject factory=new JSONObject();
+                         try{factory.put("id","00000000-0000-4000-8000-000000000001").put("name","Factory");}
+                         catch(org.json.JSONException failure){throw new IllegalStateException(failure);}
+                         choices=List.of(factory);
+                     }else choices=DirectOptions.runners(new IntentFlow(snapshot),detail,release);
                     if(choices.isEmpty()){
                         LinearLayout actions=live.startOptions();
                         addControl(actions,label(this,"Kein geeigneter Runner verfügbar. Projektbindung und OpenCode des Runners prüfen.",14,TEXT),true);
@@ -4329,8 +4337,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void renderDirectOptions(LiveConversation live,String path,List<JSONObject> choices,String preferred,DirectOptions options){
         LinearLayout optionsPanel=live.startOptions();
         live.initialOptions=options;
-        Spinner select=spinner(optionsPanel,"Runner",choices.stream().map(r->r.optString("name","Runner")).collect(java.util.stream.Collectors.toList()));
-        for(int i=0;i<choices.size();i++)if(preferred.equals(choices.get(i).optString("id")))select.setSelection(i);
+         boolean factoryEngineer=choices.size()==1
+             &&"00000000-0000-4000-8000-000000000001".equals(choices.get(0).optString("id"));
+         Spinner select=factoryEngineer?null:spinner(optionsPanel,"Runner",choices.stream().map(r->r.optString("name","Runner")).collect(java.util.stream.Collectors.toList()));
+         if(factoryEngineer)addControl(optionsPanel,label(this,"Factory",14,TEXT),true);
+         for(int i=0;select!=null&&i<choices.size();i++)if(preferred.equals(choices.get(i).optString("id")))select.setSelection(i);
         for(DirectOptions.Mcp m:options.mcps)if(!m.required())live.initialMcps.add(m.id());
         live.initialModelPicker=spinner(optionsPanel,"Modell",
             options.models.stream().map(DirectOptions.Model::label).collect(java.util.stream.Collectors.toList()));
@@ -4342,7 +4353,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Button mcps=new Button(this);mcps.setText(R.string.session_mcps);addControl(optionsPanel,mcps,true);
         mcps.setOnClickListener(v->openSessionOptions(live,false));
         live.editor=sessionComposer(path,path,
-            ()->options.selection(choices.get(select.getSelectedItemPosition()).getString("id"),live.initialModel,live.initialMcps),null);
+             ()->options.selection(choices.get(select==null?0:select.getSelectedItemPosition()).getString("id"),live.initialModel,live.initialMcps),null);
         live.updateDirect(new IntentFlow(snapshot));
     }
     private void infrastructure(){

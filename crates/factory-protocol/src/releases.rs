@@ -9,6 +9,7 @@ pub const SNAPSHOT_CAPABILITY: &str = "project-release-snapshots-v1";
 /// never from a personal mirror.
 pub const PROJECT_CHECKOUT: &str = "factory:project";
 pub const ENGINEER_PROMPT_QUEUE_CAPABILITY: &str = "engineer-prompt-queue-v1";
+pub const FACTORY_ENGINEER_CAPABILITY: &str = "factory-owned-engineer-v1";
 pub const AGENT_ROLE: &str = "release-agent";
 pub const AGENT_WORKSPACE: &str = "factory:release-agent";
 pub const AGENT_SESSION_MISSING: &str = "Release Agent session no longer exists; reopening it.";
