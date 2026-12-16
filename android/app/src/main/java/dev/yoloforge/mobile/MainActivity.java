@@ -702,8 +702,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         View providerSpace=new View(this);rows.addView(providerSpace,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
         sectionLabel(rows,"AI PROVIDER");
         providerUsageMenuRows=new LinearLayout(this);providerUsageMenuRows.setOrientation(LinearLayout.VERTICAL);
-        // Match navigation labels (marker + icon + margins) and trailing content.
-        providerUsageMenuRows.setPaddingRelative(dp(42),0,dp(10),0);
+        // No icon: align with the navigation icon's leading edge (marker + margin).
+        providerUsageMenuRows.setPaddingRelative(dp(13),0,dp(10),0);
         rows.addView(providerUsageMenuRows,new LinearLayout.LayoutParams(-1,-2));
         renderProviderUsage();refreshProviderUsage();
         View appSpace=new View(this);rows.addView(appSpace,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);

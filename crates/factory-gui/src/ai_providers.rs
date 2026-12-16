@@ -110,8 +110,8 @@ fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> String {
 fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: Option<&str>) {
     let remaining=online.then(||value.remaining_percent(now)).flatten();
     let (rect,response)=ui.allocate_exact_size(egui::vec2(ui.available_width(),42.0),egui::Sense::hover());
-    // Match the text and trailing-content edges of icon navigation rows.
-    let rect=egui::Rect::from_min_max(rect.min+egui::vec2(42.0,0.0),rect.max-egui::vec2(14.0,0.0));
+    // No icon: start at the navigation's leading content edge, not its label column.
+    let rect=egui::Rect::from_min_max(rect.min+egui::vec2(14.0,0.0),rect.max-egui::vec2(14.0,0.0));
     let label=remaining.map_or_else(||"—".into(),|percent|format!("{percent:.0} %"));
     let right=ui.painter().layout_no_wrap(label,egui::FontId::proportional(12.0),MUTED);
     let name=ui.painter().layout_job(design::elided_text_job(value.name.clone(),
@@ -153,7 +153,7 @@ pub(crate) fn menu(ui: &mut egui::Ui, app: &App) {
         } else if app.ai_providers.error.is_some() {
             crate::tr!("Provider konnten nicht geladen werden. Wird automatisch erneut versucht.")
         } else {crate::tr!("Keine aktiven Provider")};
-        egui::Frame::NONE.inner_margin(egui::Margin {left:42,right:14,top:0,bottom:0}).show(ui,|ui| {
+        egui::Frame::NONE.inner_margin(egui::Margin {left:14,right:14,top:0,bottom:0}).show(ui,|ui| {
             let response=ui.label(egui::RichText::new(label).color(MUTED).small());
             if let Some(error)=&app.ai_providers.error {response.on_hover_text(error);}
         });
@@ -164,7 +164,7 @@ pub(crate) fn menu(ui: &mut egui::Ui, app: &App) {
 mod tests {
     use super::*;
     #[test]
-    fn quota_bar_aligns_with_menu_content_and_unreported_or_offline_values_are_gray() {
+    fn quota_bar_starts_without_an_empty_icon_column_and_offline_values_are_gray() {
         let ctx=egui::Context::default();
         let value=ProviderUsage {access_id:"account".into(),name:"ChatGPT".into(),
             windows:vec![factory_protocol::provider_usage::UsageWindow {scope:None,duration_seconds:18000,
@@ -178,7 +178,7 @@ mod tests {
                     row(ui,&value,online,100,None);
                     let (bar,remaining,color)=ctx.data(|data|data.get_temp::<(egui::Rect,Option<f64>,egui::Color32)>(
                         egui::Id::new(("test-provider-bar","account"))).unwrap());
-                    assert!((bar.left()-left-42.0).abs()<0.1);
+                    assert!((bar.left()-left-14.0).abs()<0.1);
                     assert!((bar.right()-(left+width-14.0)).abs()<0.1);
                     assert_eq!(remaining,online.then_some(40.0));
                     if !online {assert_eq!(color,MUTED);}
