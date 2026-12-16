@@ -11064,16 +11064,15 @@ fn project_limits_only_expose_one_value_and_save_with_the_revision_internally() 
 }
 
 #[test]
-fn project_settings_keep_general_and_runner_drafts_separate() {
+fn project_settings_keep_general_and_limit_drafts_without_runner_mapping() {
     use crate::project_settings::ProjectSection;
     let mut app = fixture();
     let ctx = app.backend.context().clone();
     let project = app.settings.project.unwrap();
-    let runner = app.snapshot.as_ref().unwrap().runners[0].id;
     let title = crate::tr!("Projekteinstellungen - {}", app.project().unwrap().name);
     let mut dialog = Dialog::project_settings(project);
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
-        for section in [ProjectSection::General, ProjectSection::Runner, ProjectSection::Limits] {
+        for section in [ProjectSection::General, ProjectSection::Limits] {
             if let Dialog::ProjectSettings(settings) = &mut dialog {
                 settings.selected = section;
             }
@@ -11093,10 +11092,7 @@ fn project_settings_keep_general_and_runner_drafts_separate() {
                 }
                 if frame == 4 {
                     assert!(text.contains(&title), "{text:?}");
-                    if section == ProjectSection::Runner {
-                        assert_eq!(text.iter().filter(|label| *label == section.title()).count(), 2,
-                            "Legacy Runner mapping appears in the sidebar and above the dropdown: {text:?}");
-                    }
+                    assert!(!text.iter().any(|label| label == crate::tr!("Runner-Zuordnung")), "{text:?}");
                     // In Allgemein the existing name is still painted inside its text field.
                     let name_count = text.iter().filter(|item| *item == &app.project().unwrap().name).count();
                     assert!(name_count <= usize::from(section == ProjectSection::General), "{text:?}");
@@ -11128,7 +11124,6 @@ fn project_settings_keep_general_and_runner_drafts_separate() {
                 {
                     match section {
                         ProjectSection::General => form.body["name"] = json!("Mein Projekt"),
-                        ProjectSection::Runner => form.body["runner_mapping"] = json!(ProjectRunnerMapping::Runner(runner)),
                         _ => form.body["max_sessions"] = json!(3),
                     }
                 }
@@ -11146,8 +11141,8 @@ fn project_settings_keep_general_and_runner_drafts_separate() {
         .form_drafts
         .iter()
         .any(|d| d.path == format!("/v1/projects/{project}") && d.body["name"] == "Mein Projekt" && d.body.get("runner_mapping").is_none()));
-    assert!(app.settings.form_drafts.iter().any(|d| d.path == format!("/v1/projects/{project}")
-        && d.body.get("name").is_none() && d.body["runner_mapping"] == json!(ProjectRunnerMapping::Runner(runner))));
+    assert!(!app.settings.form_drafts.iter().any(|d| d.path == format!("/v1/projects/{project}")
+        && d.body.get("runner_mapping").is_some()));
     let mut restored = Dialog::project_settings(project);
     if let Dialog::ProjectSettings(settings) = &mut restored {
         settings.selected = ProjectSection::Limits;

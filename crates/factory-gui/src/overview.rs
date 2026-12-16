@@ -1272,10 +1272,7 @@ fn card_actor(s: &Snapshot, card: &Card<'_>) -> String {
         .or_else(|| s.streams.iter().rev()
             .find(|stream| stream.ticket_ids.contains(&card.ticket.id))
             .map(|stream| stream.runner_id))
-        .or_else(|| project.and_then(|project| match project.runner_mapping {
-            Some(ProjectRunnerMapping::Runner(id)) => Some(id),
-            _ => project.setup.as_ref().map(|setup| setup.runner_id),
-        }))
+        .or_else(|| project.and_then(|project| project.setup.as_ref().map(|setup| setup.runner_id)))
         .or_else(|| s.scheduler_policies.iter()
             .find(|policy| policy.project_id == card.ticket.project_id)
             .and_then(|policy| {

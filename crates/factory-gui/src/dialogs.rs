@@ -3419,7 +3419,7 @@ impl FormDialog {
             if self.folder_picker.is_some() {
                 return Err(crate::tr!("Die Ordnerauswahl ist noch geöffnet.").into());
             }
-            if !self.is_runner_mapping() && self.body["name"].as_str().is_none_or(|name| name.trim().is_empty()) {
+            if self.body["name"].as_str().is_none_or(|name| name.trim().is_empty()) {
                 return Err(crate::tr!("Bitte einen Projektnamen eingeben.").into());
             }
             self.project_request(app)
@@ -3450,10 +3450,6 @@ impl FormDialog {
     }
     pub(crate) fn is_project_update(&self) -> bool {
         is_project_update(&self.method, &self.path)
-    }
-
-    pub(crate) fn is_runner_mapping(&self) -> bool {
-        self.is_project_update() && self.body.get("name").is_none()
     }
 
     pub(crate) fn matches_body(&self, other: &Value) -> bool {
@@ -3559,47 +3555,6 @@ impl FormDialog {
             .or(name.trim().is_empty().then_some(crate::tr!("Gib einen Namen ein.")))
     }
 
-    fn runner_mapping_field(&mut self, ui: &mut egui::Ui, app: &App) {
-        let mut mapping = serde_json::from_value::<Option<ProjectRunnerMapping>>(
-            self.body["runner_mapping"].clone(),
-        ).ok().flatten().unwrap_or(ProjectRunnerMapping::Automatic);
-        let current_mapping = mapping;
-        let runners = app.snapshot.as_ref().map_or(&[][..], |s| s.runners.as_slice());
-        let selected = match mapping {
-            ProjectRunnerMapping::Automatic => crate::tr!("Automatisch").into(),
-            ProjectRunnerMapping::Runner(id) => runners.iter().find(|runner| runner.id == id)
-                .map_or_else(|| crate::tr!("Runner nicht verfügbar").into(), |runner| runner.name.clone()),
-        };
-        let _runner_select = egui::ComboBox::from_id_salt("project-runner-mapping")
-            .selected_text(selected)
-            .wrap_mode(egui::TextWrapMode::Truncate)
-            .width(ui.available_width())
-            .show_ui(ui, |ui| {
-                if design::navigation_row(ui, crate::tr!("Automatisch"), mapping == ProjectRunnerMapping::Automatic, None).clicked() {
-                    mapping = ProjectRunnerMapping::Automatic;
-                    ui.close();
-                }
-                for runner in runners.iter().filter(|runner| !app.runner_removed(runner.id)) {
-                    let option = ProjectRunnerMapping::Runner(runner.id);
-                    if design::navigation_row(ui, &runner.name, mapping == option, None).clicked() {
-                        mapping = option;
-                        ui.close();
-                    }
-                }
-            })
-            .response
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        let _runner_select = design::action_tooltip(ui, _runner_select, None);
-        #[cfg(test)]
-        ui.ctx().data_mut(|d| d.insert_temp(
-            egui::Id::new("test-project-runner-select"),
-            _runner_select.rect,
-        ));
-        if mapping != current_mapping {
-            self.body["runner_mapping"] = json!(mapping);
-            self.error = None;
-        }
-    }
     fn project_mirror_fields(&mut self, ui: &mut egui::Ui, app: &App) -> bool {
         use std::sync::mpsc::TryRecvError;
         if let Some(picker) = &self.folder_picker {
@@ -3697,9 +3652,7 @@ impl FormDialog {
 
     fn project_request(&self, app: &App) -> Result<Value, String> {
         let mut body = self.body.clone();
-        if self.is_runner_mapping() {
-            return Ok(body);
-        }
+        body.as_object_mut().unwrap().remove("runner_mapping");
         let name = body["name"].as_str().unwrap_or("").trim().to_owned();
         if name.is_empty() { return Err(crate::tr!("Bitte einen Projektnamen eingeben.").into()); }
         let key = body["key"].as_str().unwrap_or("").trim().to_ascii_uppercase();
@@ -3730,7 +3683,6 @@ impl FormDialog {
         } else {
             body["base_branch"] = json!("main");
             body["repository"] = json!("factory:managed");
-            body["runner_mapping"] = json!(ProjectRunnerMapping::Automatic);
         }
         Ok(body)
     }
@@ -3909,21 +3861,7 @@ impl FormDialog {
             let form_id = self.id;
             let fields = |ui: &mut egui::Ui| {
                 design::action_scope(ui, design::pending(self.request.is_some()), |ui| {
-                    if self.is_runner_mapping() {
-                        if !self.help.is_empty() {
-                            ui.label(crate::i18n::label(&self.help));
-                            ui.add_space(design::SETTINGS_FIELD_GAP);
-                        }
-                        self.runner_mapping_field(ui, app);
-                        invalid = match self.path.rsplit('/').next().and_then(|id| id.parse::<ProjectId>().ok())
-                            .and_then(|id| app.snapshot.as_ref()?.projects.iter().find(|p| p.id == id)) {
-                            Some(p) => (self.body["runner_mapping"] == json!(p.runner_mapping.unwrap_or(ProjectRunnerMapping::Automatic)))
-                                .then_some(crate::tr!("Wähle eine andere Runner-Zuordnung aus.")),
-                            None => Some(crate::tr!("Die aktuellen Projektdaten sind nicht verfügbar.")),
-                        };
-                    } else {
-                        invalid = self.project_fields(ui, app);
-                    }
+                    invalid = self.project_fields(ui, app);
                 });
                 if let Some(error) = &self.error {
                     ui.colored_label(RED, error);
@@ -4007,17 +3945,7 @@ impl FormDialog {
             {
                 if let Some((revision, current)) = current_revision(app, &self.path, &self.body) {
                     ui.collapsing(crate::tr!("Aktuellen Serverstand mit meinem Entwurf vergleichen"), |ui| {
-                        if self.is_runner_mapping() {
-                            let mapping = serde_json::from_value::<ProjectRunnerMapping>(current["runner_mapping"].clone())
-                                .unwrap_or(ProjectRunnerMapping::Automatic);
-                            let label = match mapping {
-                                ProjectRunnerMapping::Automatic => crate::tr!("Automatisch"),
-                                ProjectRunnerMapping::Runner(id) => app.snapshot.as_ref()
-                                    .and_then(|s| s.runners.iter().find(|runner| runner.id == id))
-                                    .map_or(crate::tr!("Runner nicht verfügbar"), |runner| runner.name.as_str()),
-                            };
-                            ui.label(label);
-                        } else if project_editor {
+                        if project_editor {
                             for (label, key) in [("Name", "name"), (crate::tr!("Projektkürzel"), "key"), (crate::tr!("Lokaler Pfad"), "repository")] {
                                 let value = current[key].as_str().unwrap_or("");
                                 if key != "repository" || value.starts_with('/') {
@@ -5298,7 +5226,7 @@ mod tests {
         assert_eq!(request["base_branch"], "main");
         assert!(request.get("setup").is_none());
         assert!(request.get("runner_id").is_none());
-        assert_eq!(request["runner_mapping"], json!(ProjectRunnerMapping::Automatic));
+        assert!(request.get("runner_mapping").is_none());
         form.body["_repository_kind"] = json!("runner");
         form.body["repository"] = json!("/srv/projects/example");
         form.body["base_branch"] = json!("release");
@@ -5314,7 +5242,7 @@ mod tests {
         let runner = app.snapshot.as_ref().unwrap().runners[0].id;
         form.body["runner_mapping"] = json!(ProjectRunnerMapping::Runner(runner));
         let request = form.project_request(&app).unwrap();
-        assert_eq!(request["runner_mapping"], json!(ProjectRunnerMapping::Automatic));
+        assert!(request.get("runner_mapping").is_none());
         let nested = dir.path().join("unterordner");
         assert_eq!(local_project_branch(nested.to_str().unwrap()).unwrap(), "main");
         assert!(!nested.exists());
@@ -5354,7 +5282,7 @@ mod tests {
     }
 
     #[test]
-    fn runner_mapping_request_does_not_update_general_fields() {
+    fn retired_runner_mapping_only_form_cannot_be_submitted() {
         let app = crate::tests::fixture();
         let project = app.project().unwrap();
         let runner = app.snapshot.as_ref().unwrap().runners[0].id;
@@ -5369,9 +5297,7 @@ mod tests {
                 "runner_mapping": ProjectRunnerMapping::Runner(runner),
             }),
         ) else { unreachable!() };
-        let request = form.project_request(&app).unwrap();
-        assert_eq!(request["runner_mapping"], json!({"runner": runner}));
-        assert_eq!(request.as_object().unwrap().len(), 3);
+        assert!(form.project_request(&app).is_err());
     }
 
     #[test]

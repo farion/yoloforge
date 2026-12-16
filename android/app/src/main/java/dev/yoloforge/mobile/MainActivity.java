@@ -1138,7 +1138,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 try{
                     JSONObject body=new JSONObject().put("request_id",UUID.randomUUID().toString())
                         .put("name",draft.optString("name").trim()).put("repository","factory:managed")
-                        .put("base_branch","main").put("runner_mapping","automatic");
+                        .put("base_branch","main");
                     String key=draft.optString("key").trim().toUpperCase(Locale.ROOT);
                     if(!key.isEmpty())body.put("key",key);
                     if(draft.has("logo"))body.put("logo",draft.getJSONObject("logo"));

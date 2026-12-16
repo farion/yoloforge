@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, VecDeque};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ProjectSection {
     General,
-    Runner,
     // Legacy mirror forms are retained only for saved-batch regression fixtures.
     #[cfg(test)]
     Mirrors,
@@ -27,9 +26,8 @@ pub enum ProjectSection {
     Language,
 }
 impl ProjectSection {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 7] = [
         Self::General,
-        Self::Runner,
         Self::Models,
         Self::Skills,
         Self::Mcps,
@@ -49,7 +47,6 @@ impl ProjectSection {
     pub fn title(self) -> &'static str {
         match self {
             Self::General => crate::tr!("Allgemein"),
-            Self::Runner => crate::tr!("Runner-Zuordnung"),
             #[cfg(test)]
             Self::Mirrors => crate::tr!("Lokale Spiegelkopie"),
             Self::Models => crate::tr!("Modell-Anbieter"),
@@ -565,17 +562,12 @@ impl ProjectSettings {
     }
     fn show_mode(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32, embedded: bool) -> bool {
         let mut close = false;
-        let synced = self.project.is_some_and(|id| crate::project_sync_view::state(app, id).is_some());
-        if synced && self.selected == ProjectSection::Runner {
-            self.selected = ProjectSection::General;
-        }
         ui.horizontal_top(|ui| {
             let nav_width=(ui.available_width()*0.27).clamp(215.0,245.0);
             let _nav=ui.allocate_ui_with_layout(egui::vec2(nav_width,height),egui::Layout::top_down(egui::Align::LEFT),|ui| {
                 egui::ScrollArea::vertical().id_salt((self.project,"project-settings-nav")).max_height(height).show(ui,|ui| {
                     ui.set_width(nav_width);
                     for &section in if self.project.is_some() {ProjectSection::ALL.as_slice()} else {ProjectSection::FACTORY.as_slice()} {
-                        if synced && section == ProjectSection::Runner { continue; }
                         let row=design::navigation_row(ui,section.title(),self.selected==section,None);
                         #[cfg(test)]
                         ui.ctx().data_mut(|data|data.insert_temp(egui::Id::new(("test-project-section",section.title())),row.rect));
@@ -640,7 +632,7 @@ impl ProjectSettings {
                     return;
                 }
                   if self.project.is_some() && matches!(self.selected,
-                      ProjectSection::General | ProjectSection::Runner
+                      ProjectSection::General
                           | ProjectSection::Limits | ProjectSection::Supervisor
                   ) {
                      design::section_heading(ui, self.selected.title());
@@ -829,25 +821,12 @@ fn content(app: &mut App, id: Option<ProjectId>, section: ProjectSection) -> Opt
         .iter()
         .find(|p| p.id == id)?
         .clone();
-    if matches!(section, ProjectSection::General | ProjectSection::Runner) {
-        split_legacy_project_draft(app, &p);
+    if section == ProjectSection::General {
+        retire_runner_drafts(app, &p);
     }
     let saved = app.dialog.take();
     match section {
         ProjectSection::General => app.project_editor(Some(&p)),
-        ProjectSection::Runner => {
-            app.dialog = Some(Dialog::form(
-                crate::tr!("Runner-Zuordnung"),
-                "",
-                "PATCH",
-                format!("/v1/projects/{}", p.id),
-                json!({
-                    "request_id": RequestId::new(),
-                    "expected_revision": p.revision,
-                    "runner_mapping": p.runner_mapping.unwrap_or(ProjectRunnerMapping::Automatic),
-                }),
-            ))
-        }
         #[cfg(test)]
         ProjectSection::Mirrors => {
             let local = app.local_runners.iter().find(|runner| runner.visible(&app.server));
@@ -891,40 +870,22 @@ fn content(app: &mut App, id: Option<ProjectId>, section: ProjectSection) -> Opt
     result
 }
 
-fn split_legacy_project_draft(app: &mut App, project: &Project) {
+fn retire_runner_drafts(app: &mut App, project: &Project) {
     let path = format!("/v1/projects/{}", project.id);
     let drafts = &mut app.settings.form_drafts;
     let for_project = |draft: &crate::persistence::FormDraft| {
         draft.server == app.server && draft.path == path && draft.method == "PATCH"
     };
-    let has_runner_draft = drafts.iter().any(|d| for_project(d) && d.body.get("name").is_none());
-    let Some(legacy) = drafts.iter_mut().find(|d| {
-        for_project(d) && d.body.get("name").is_some() && d.body.get("runner_mapping").is_some()
-    }) else {
-        return;
-    };
-    let Some(mapping) = legacy.body.as_object_mut().and_then(|body| body.remove("runner_mapping")) else {
-        return;
-    };
-    if !has_runner_draft
-        && !mapping.is_null()
-        && mapping != json!(project.runner_mapping.unwrap_or(ProjectRunnerMapping::Automatic))
-    {
-        let runner = crate::persistence::FormDraft {
-            server: app.server.clone(),
-            title: ProjectSection::Runner.title().into(),
-            help: String::new(),
-            method: "PATCH".into(),
-            path,
-            body: json!({
-                "request_id": RequestId::new(),
-                "expected_revision": legacy.body["expected_revision"],
-                "runner_mapping": mapping,
-            }),
-        };
-        drafts.push(runner);
+    let before = drafts.len();
+    drafts.retain(|d| !(for_project(d) && d.body.get("name").is_none()
+        && d.body.get("runner_mapping").is_some()));
+    let mut changed = drafts.len() != before;
+    for draft in drafts.iter_mut().filter(|d| for_project(d)) {
+        if let Some(body) = draft.body.as_object_mut() {
+            changed |= body.remove("runner_mapping").is_some();
+        }
     }
-    app.settings_dirty = true;
+    app.settings_dirty |= changed;
 }
 
 pub(crate) fn restore_form(app: &App, result: &mut Option<Dialog>) {
@@ -944,7 +905,7 @@ pub(crate) fn restore_form(app: &App, result: &mut Option<Dialog>) {
                 form.body = draft.body.clone();
             }
         }
-        if form.is_project_update() && !form.is_runner_mapping() {
+        if form.is_project_update() {
             // Older edit dialogs stored both sets of fields in a single draft.
             form.body.as_object_mut().unwrap().remove("runner_mapping");
         }
@@ -1133,7 +1094,7 @@ mod tests {
             "The limits section appears in the sidebar and as the pane heading");
         assert!(!text.iter().any(|text|text==ProjectSection::Mirrors.title()),
             "Legacy mirror batches remain supported without restoring the removed settings pane");
-        assert!(!text.iter().any(|text| text == ProjectSection::Runner.title()),
+        assert!(!text.iter().any(|text| text == crate::tr!("Runner-Zuordnung")),
             "Synced projects do not use the legacy Runner mapping");
         let save: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-settings-save"))).unwrap();
         assert!(!draw(&mut app, &mut dialog, crate::tests::click_events(save.center())).0);

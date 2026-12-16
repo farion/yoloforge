@@ -393,7 +393,6 @@ fn preferred<'a>(
         .iter()
         .find(|p| p.id == project)?;
     runners.iter().filter_map(|r| Some((r.id, configuration(r)?))).min_by_key(|(id, _)| (
-        !matches!(p.runner_mapping, Some(factory_core::ProjectRunnerMapping::Runner(r)) if r == *id),
         p.setup.as_ref().is_none_or(|s| s.runner_id != *id), *id,
     )).map(|(_, def)| def)
 }
