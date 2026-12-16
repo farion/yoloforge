@@ -313,6 +313,9 @@ public final class IntentFlowTest {
         direct.put("root_command_id","run");
         assertEquals(new IntentFlow.DirectActivity("Warte auf Runner",true),flow.directActivity(direct,run,true,false,false));
         assertFalse(IntentFlow.directPromptReceived(run));
+        run.getJSONObject("agent_progress").put("summary","direct-start:runner_wait:Git-Zugriff wartet: command-1");
+        assertEquals(new IntentFlow.DirectActivity("Git-Zugriff wartet: command-1",false),
+            flow.directActivity(direct,run,true,false,false));
         run.put("state","accepted").getJSONObject("agent_progress").put("summary","direct-start:mcp_wait:GitHub");
         assertEquals(new IntentFlow.DirectActivity("Warte auf MCP: GitHub",true),flow.directActivity(direct,run,true,false,false));
         run.put("state","accepted").put("agent_progress",new JSONObject().put("phase","running"));
