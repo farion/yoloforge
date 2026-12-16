@@ -5520,7 +5520,8 @@ fn project_creation_wizard_sends_only_after_both_steps_and_retains_the_local_cop
         let request = app.settings.pending.iter().find(|request| request.path == "/v1/projects").unwrap().clone();
         let body: CreateProject = serde_json::from_value(request.body.clone()).unwrap();
         assert_eq!(body.key.as_deref(), Some("MINE"));
-        assert_eq!(body.runner_mapping, Some(ProjectRunnerMapping::Automatic));
+        assert_eq!(body.runner_mapping, None, "Projects no longer have a runner mapping");
+        assert!(request.body.get("runner_mapping").is_none());
         assert_eq!(request.local_copy_path.as_deref(), with_copy.then(|| copy_path.to_str().unwrap()));
         assert!(!copy_path.exists(), "Creating the project must not touch the checkout before confirmation");
         // Simulate closing the wizard and reloading the durable outbox before admission completes.
