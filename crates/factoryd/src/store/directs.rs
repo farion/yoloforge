@@ -151,7 +151,7 @@ impl Store {
                 let owner = Store::create_stream_in(tx, &CreateStream {
                     request_id: body.request_id,
                     project_id: project.id,
-                    goal: if direct.release_agent { "Project Engineer" } else { "Direct" }.into(),
+                    goal: if direct.release_agent { "Project Engineer" } else { "Chat" }.into(),
                     runner_id: selection.runner_id,
                     ticket_ids: vec![],
                 })?;

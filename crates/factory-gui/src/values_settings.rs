@@ -152,7 +152,7 @@ impl Form {
             catalog
                 .agents
                 .iter()
-                .map(|role| (role.as_str(), role.clone())),
+                .map(|role| (agent_name(role), role.clone())),
             &mut self.input.grants.agents,
         );
         grant_group(
@@ -164,6 +164,20 @@ impl Form {
                 .map(|workflow| (workflow.as_str(), workflow.clone())),
             &mut self.input.grants.workflows,
         );
+    }
+}
+
+fn agent_name(role: &str) -> &str {
+    match role {
+        "implementer" => "Implementer",
+        "reviewer" => "Reviewer",
+        "merger" | "integrator" => "Integrator",
+        "direct" => crate::tr!("Chat"),
+        "release-agent" => crate::tr!("Projekt-Engineer"),
+        "supervisor" => "Supervisor",
+        "orchestrator" | "orchestrator-question" => "Orchestrator",
+        "memorizer" | "orchestrator-memory" => "Memorizer",
+        _ => role,
     }
 }
 
@@ -482,7 +496,7 @@ fn grant_group<'a, T: Ord>(
     title: &str,
     options: impl Iterator<Item = (&'a str, T)>,
     set: &mut std::collections::BTreeSet<T>,
-) {
+) where T: std::fmt::Display {
     ui.scope(|ui| {
         ui.spacing_mut().interact_size.y = 28.0;
         ui.spacing_mut().item_spacing.y = 4.0;
@@ -490,7 +504,7 @@ fn grant_group<'a, T: Ord>(
             ui.horizontal_wrapped(|ui| {
                 for (label, value) in options {
                     let mut selected = set.contains(&value);
-                    if ui.checkbox(&mut selected, label).changed() {
+                    if ui.checkbox(&mut selected, label).on_hover_text(value.to_string()).changed() {
                         if selected {
                             set.insert(value);
                         } else {

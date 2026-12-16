@@ -153,6 +153,19 @@ final class IntentFlow {
         String root=field(child(spec(command),"continuation"),"root_command_id");
         return root.isEmpty()?field(command,"id"):root;
     }
+    static String valueAgentName(String role){
+        return switch(role){
+            case "implementer" -> "Implementer";
+            case "reviewer" -> "Reviewer";
+            case "merger","integrator" -> "Integrator";
+            case "direct" -> "Chat";
+            case "release-agent" -> "Projekt-Engineer";
+            case "supervisor" -> "Supervisor";
+            case "orchestrator","orchestrator-question" -> "Orchestrator";
+            case "memorizer","orchestrator-memory" -> "Memorizer";
+            default -> role;
+        };
+    }
     static String runRole(JSONObject command){
         return switch(role(command)){
             case "orchestrator","orchestrator-question" -> "Orchestrator";

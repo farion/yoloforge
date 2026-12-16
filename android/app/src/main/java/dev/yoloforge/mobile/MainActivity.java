@@ -1263,8 +1263,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             });
         }
         JSONObject grants=entry==null?null:entry.optJSONObject("grants");
-        List<CheckBox> agents=valueGrants(content,"Agenten",data.optJSONArray("agents"),grants==null?null:grants.optJSONArray("agents"));
-        List<CheckBox> workflows=valueGrants(content,"Workflows",data.optJSONArray("workflows"),grants==null?null:grants.optJSONArray("workflows"));
+        List<CheckBox> agents=valueGrants(content,"Agenten",data.optJSONArray("agents"),grants==null?null:grants.optJSONArray("agents"),true);
+        List<CheckBox> workflows=valueGrants(content,"Workflows",data.optJSONArray("workflows"),grants==null?null:grants.optJSONArray("workflows"),false);
         AlertDialog dialog=showValueDialog((secret?"Secret":"Wert")+(create?" hinzufügen":" bearbeiten"),"Speichern",content);
         Button save=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         save.setOnClickListener(v->{
@@ -1310,14 +1310,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             valueMutation(project,"DELETE",path+"/"+key,null,opened,dialog,content));
     }
 
-    private List<CheckBox> valueGrants(LinearLayout content,String title,JSONArray options,JSONArray active){
+    private List<CheckBox> valueGrants(LinearLayout content,String title,JSONArray options,JSONArray active,boolean agents){
         sectionLabel(content,title);
         Set<String> selected=new HashSet<>();
         if(active!=null)for(int i=0;i<active.length();i++)selected.add(active.optString(i));
         List<CheckBox> boxes=new ArrayList<>();
         if(options!=null)for(int i=0;i<options.length();i++){
             String option=options.optString(i);
-            CheckBox box=new CheckBox(this);box.setText(option);box.setChecked(selected.contains(option));
+            CheckBox box=new CheckBox(this);
+            box.setText(agents?IntentFlow.valueAgentName(option):option);
+            box.setTag(option);box.setTooltipText(option);box.setChecked(selected.contains(option));
              content.addView(box);boxes.add(box);
         }
         return boxes;
@@ -1325,7 +1327,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     private static JSONArray checkedValueGrants(List<CheckBox> boxes){
         JSONArray out=new JSONArray();
-        for(CheckBox box:boxes)if(box.isChecked())out.put(box.getText().toString());
+        for(CheckBox box:boxes)if(box.isChecked())out.put(box.getTag().toString());
         return out;
     }
 
