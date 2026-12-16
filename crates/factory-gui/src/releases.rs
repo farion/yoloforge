@@ -25,6 +25,36 @@ pub(crate) struct State {
     errors: BTreeSet<Operation>,
 }
 
+fn busy_reason(overview: &Overview) -> Option<&'static str> {
+    overview.busy.then(|| {
+        if overview.history.iter().any(|r| r.status == Status::Running) {
+            crate::tr!("Ein anderer Release reserviert Tags und Veröffentlichung. Nach seinem Abschluss wird der Release-Start automatisch freigegeben.")
+        } else {
+            crate::tr!("Das Projekt ist pausiert. Projekt fortsetzen, um ein Release zu starten.")
+        }
+    })
+}
+
+#[test]
+fn release_admission_reason_tracks_publication_and_automatically_clears() {
+    let mut overview = Overview {
+        runners: vec![], history: vec![], busy: false, validations: vec![], handoffs: vec![],
+    };
+    assert_eq!(busy_reason(&overview), None);
+    overview.busy = true;
+    assert_eq!(busy_reason(&overview), Some(crate::tr!("Das Projekt ist pausiert. Projekt fortsetzen, um ein Release zu starten.")));
+    overview.history.push(Release {
+        id: RequestId::new(), project: ProjectId::new(), runner: RunnerId::new(),
+        status: Status::Running, cancel_requested: false, started_unix_ms: 0,
+        script: String::new(), checkout_commit: Some("a".repeat(40)),
+        checkout_dirty: None, tag: None, attributes: Values::new(),
+    });
+    assert_eq!(busy_reason(&overview), Some(crate::tr!("Ein anderer Release reserviert Tags und Veröffentlichung. Nach seinem Abschluss wird der Release-Start automatisch freigegeben.")));
+    overview.history[0].status = Status::Succeeded;
+    overview.busy = false;
+    assert_eq!(busy_reason(&overview), None);
+}
+
 pub(crate) fn is_running(app: &App, project: ProjectId) -> bool {
     app.releases.overviews.get(&project).is_some_and(|overview| {
         overview.history.iter().any(|release| release.status == Status::Running)
@@ -251,7 +281,7 @@ pub(crate) fn response(
                 if app.dialog.is_none() && app.active_tab.checked_sub(1).and_then(|i| app.tabs.get(i)).and_then(|tab| tab.direct_id) == Some(direct) {
                     let overview = app.releases.overviews.get(&owner);
                     let issue = blocked(app).or(overview_error(app, owner)).or_else(|| {
-                        overview.filter(|o| o.busy).map(|_| crate::tr!("Ein Auftrag läuft bereits oder das Projekt ist pausiert."))
+                        overview.and_then(busy_reason)
                     });
                     let definition = overview.and_then(|o| preferred(app, owner, &o.runners)).cloned();
                     match (issue, definition) {
@@ -443,9 +473,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     }
     let start_blocked = unavailable.or(refresh_error).or_else(|| match overview {
         None => Some(crate::tr!("Die Release-Konfiguration liegt noch nicht vor.")),
-        Some(o) if o.busy => Some(crate::tr!(
-            "Ein Auftrag läuft bereits oder das Projekt ist pausiert."
-        )),
+        Some(o) if o.busy => busy_reason(o),
         Some(_) if def.is_none() => Some(crate::tr!(
             "Kein erreichbarer Runner meldet eine gültige Release-Konfiguration."
         )),
@@ -666,7 +694,7 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
             design::action_scope(ui, design::pending(pending), |ui| fields(ui, draft, &ready));
             unavailable.or(design::pending(pending)).or(refresh_error)
                 .or(ready.is_empty().then_some(crate::tr!("Diese Script-Version ist gerade nicht verfügbar. Schließe den Dialog und prüfe die aktuelle Version.")))
-                .or(overview.is_none_or(|o| o.busy).then_some(crate::tr!("Ein Auftrag läuft bereits oder das Projekt ist pausiert.")))
+                .or(overview.and_then(busy_reason))
                 .or((draft.definition.manifest.runner_selection && !ready.iter().any(|r| Some(r.id) == draft.runner))
                     .then_some(crate::tr!("Wähle einen verfügbaren Runner aus.")))
                 .or_else(|| draft.values().err())
@@ -1236,7 +1264,7 @@ mod tests {
         crate::tests::assert_hover_tooltip(
             &ctx,
             pos,
-            crate::tr!("Ein Auftrag läuft bereits oder das Projekt ist pausiert."),
+            crate::tr!("Das Projekt ist pausiert. Projekt fortsetzen, um ein Release zu starten."),
             |events| draw(&mut app, events),
         );
         draw(&mut app, crate::tests::click_events(pos));

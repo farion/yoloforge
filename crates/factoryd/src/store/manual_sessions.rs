@@ -278,7 +278,7 @@ pub(super) fn advance_deferred(tx: &Transaction<'_>) -> Result<()> {
             super::desktop::require_intent_attention(tx, &ticket, &ticket.routing_note)?;
             continue;
         }
-        if !idle(tx, &previous)? || super::releases::locked(tx, owner.project_id)? || super::termination::active(tx, owner.id)?
+        if !idle(tx, &previous)? || super::termination::active(tx, owner.id)?
             || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
             || tx.query_row("SELECT paused FROM active_projects WHERE id=$1",
                 [owner.project_id.to_string()], |r| r.get::<_, bool>(0))?

@@ -4027,7 +4027,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         JSONObject definition=runners.stream().map(ProjectRelease::definition).filter(Objects::nonNull).findFirst().orElse(null);
         if(!failed){
             if(online&&definition!=null&&!data.optBoolean("busy"))releaseButton(list,"Neues Release",()->releaseEditor(project,definition,ProjectRelease.matchingRunners(runners,definition)));
-            else if(data.optBoolean("busy"))releaseText(list,"Projekt ist pausiert oder beschäftigt. Projektstatus prüfen, bevor ein Release gestartet wird.");
+            else if(data.optBoolean("busy"))releaseText(list,ProjectRelease.busyReason(data));
             else if(online&&definition==null)releaseText(list,"Der Projekt-Engineer richtet das Release-Skript automatisch ein oder wartet auf einen geeigneten Runner.");
         }
         sectionLabel(list,"Release-Verlauf");
@@ -6314,7 +6314,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(blocked!=null){toast(blocked);return;}
         String project=direct.optString("project_id");
         readRelease(releasesPath(project),data->{
-            if(data.optBoolean("busy")){toast("Ein Auftrag läuft bereits oder das Projekt ist pausiert.");return;}
+            if(data.optBoolean("busy")){toast(ProjectRelease.busyReason(data));return;}
             List<JSONObject> runners=records(data.optJSONArray("runners"));
             JSONObject definition=runners.stream().map(ProjectRelease::definition).filter(Objects::nonNull).findFirst().orElse(null);
             if(definition==null){toast("Kein erreichbarer Runner meldet eine gültige Release-Konfiguration.");return;}

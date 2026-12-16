@@ -84,23 +84,28 @@ pub(super) fn failure_notices(db: &Connection) -> Result<Vec<FailureNotice>> {
     .collect()
 }
 
-const COMMANDS_BUSY_SQL:&str="SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
-          LEFT JOIN command_progress p ON p.command_id=c.id
-          LEFT JOIN command_results r ON r.command_id=c.id
-          WHERE s.project_id=$1 AND (c.state IN ('pending','accepted') OR COALESCE(r.agent_phase,p.phase)='unknown')
-          AND (c.kind IN ('target_git','integrate_review')
-            OR NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.stream_id=s.id)
-            OR EXISTS(SELECT 1 FROM stream_tickets st WHERE st.stream_id=s.id
-                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=st.ticket_id))))";
-
 fn busy(db: &Connection, id: ProjectId) -> Result<bool> {
-    let commands:bool=db.query_row(COMMANDS_BUSY_SQL,[id.to_string()],|r|r.get(0))?;
-    Ok(locked(db, id)? || commands || db.query_row(
-        "SELECT
-          EXISTS(SELECT 1 FROM draft_resets d JOIN streams s ON s.id=d.stream_id WHERE s.project_id=$1 AND d.completed=0)
-          OR EXISTS(SELECT 1 FROM runtime_terminations r JOIN streams s ON s.id=r.stream_id WHERE s.project_id=$1 AND r.state<>'stopped')
-          OR EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=$1 AND i.status<>'integrated')",
-        [id.to_string()], |r| r.get(0))?)
+    // Release scripts have private refs and no remote to the project cache.
+    // Only another release can compete for their external tags/publication.
+    locked(db, id)
+}
+
+fn pinned_commit(observed: &str, confirmed: Option<&str>) -> Option<String> {
+    (valid_object(observed) && confirmed.is_none_or(|head| head == observed))
+        .then(|| observed.to_owned())
+}
+
+#[test]
+fn stateless_release_pins_only_verified_objects() {
+    let head = "b".repeat(40);
+    let later = "c".repeat(40);
+    let pin = pinned_commit(&head, Some(&head)).unwrap();
+    assert_eq!(pin, head);
+    assert_eq!(pinned_commit(&head, None), Some(head.clone()));
+    assert_eq!(pinned_commit(&head, Some(&later)), None);
+    assert_eq!(pinned_commit("main", None), None);
+    assert_eq!(pinned_commit("", None), None);
+    assert_eq!(pin, head, "a later confirmed head cannot mutate an admitted pin");
 }
 
 fn hide_engineer_validation(run: &factory_protocol::project_checks::Run, through: u64) -> bool {
@@ -258,8 +263,7 @@ impl Store {
                 [id.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
             let mut candidates = candidates.into_iter().filter_map(|(reg, candidate)| {
                 let runner = candidate.id;
-                if verified_head.as_ref().is_some_and(|head|candidate.checks.commit!=*head) {return None;}
-                let observed_commit=valid_object(&candidate.checks.commit).then_some(candidate.checks.commit.clone());
+                let observed_commit=Some(pinned_commit(&candidate.checks.commit, verified_head.as_deref())?);
                 let Configuration::Ready(def) = candidate.configuration else { return None; };
                 if def.script != body.script || def.manifest_blob != body.manifest_blob
                     || def.manifest.runner_selection != body.runner.is_some()
@@ -518,35 +522,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn release_busy_ignores_deleted_intent_history_but_keeps_live_and_target_writes() {
-        let dir=tempfile::tempdir().unwrap();
-        let store=Store::open_test(&dir.path().join("factory.db")).unwrap();
-        let db=store.0.read().unwrap();
-        for (kind,has_ticket,deleted,second_live,expected) in [
-            ("run_agent",true,true,false,false),
-            ("run_agent",true,false,false,true),
-            ("run_agent",true,true,true,true),
-            ("run_agent",false,false,false,true),
-            ("target_git",true,true,false,true),
-            ("integrate_review",true,true,false,true),
-        ] {
-            let query=format!("WITH
-                streams(id,project_id) AS (VALUES ('stream','project')),
-                commands(id,stream_id,state,kind) AS (VALUES ('command','stream','accepted','{kind}')),
-                command_progress(command_id,phase) AS (VALUES ('command','finalizing')),
-                command_results(command_id,agent_phase) AS (SELECT 'command',NULL::text WHERE false),
-                stream_tickets(stream_id,ticket_id) AS (
-                    SELECT 'stream','ticket' WHERE {has_ticket}
-                    UNION ALL SELECT 'stream','other' WHERE {second_live}),
-                deleted_intents(ticket_id) AS (SELECT 'ticket' WHERE {deleted})
-                {COMMANDS_BUSY_SQL}");
-            let actual:bool=db.query_row(&query,["project"],|row|row.get(0)).unwrap();
-            assert_eq!(actual,expected,"kind={kind}, ticket={has_ticket}, deleted={deleted}, live={second_live}");
-        }
-    }
-
-    #[test]
-    fn releases_fence_project_work_and_never_redispatch() {
+    fn releases_allow_project_work_and_never_redispatch() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_test(&dir.path().join("factory.db")).unwrap();
         let runner = RunnerId::new();
@@ -568,7 +544,7 @@ mod tests {
             manifest: Manifest::default(),
         };
         let candidate = AvailableRunner {
-            checks:Default::default(),
+            checks:factory_protocol::project_checks::Observation { commit: "b".repeat(40), validation: None },
             id: runner,
             name: "test runner".into(),
             agent_ready: true,
@@ -642,7 +618,7 @@ mod tests {
                 },
             )
         };
-        assert!(matches!(enqueue(), Err(StoreError::WorkConflict)));
+        assert!(enqueue().is_ok());
         assert_eq!(
             store
                 .update_release(runner, RegistrationId::new(), run.id, Update::default())
@@ -717,11 +693,9 @@ mod tests {
             store.snapshot().unwrap().release_failures[0].project,
             project.id
         );
-        enqueue().unwrap();
-        assert!(matches!(
-            store.start_release(project.id, &start(), candidates()),
-            Err(StoreError::WorkConflict)
-        ));
+        // The workspace command queued during the first release is still
+        // pending; it does not reserve this release's publication destination.
+        assert!(store.start_release(project.id, &start(), candidates()).is_ok());
     }
 
     #[test]

@@ -9,7 +9,6 @@ const CLAIM_CHECK: &str = "SELECT v.id,i.project_id,v.commit_oid,p.base_branch F
     WHERE v.state='queued' AND NOT p.paused AND i.status='proposed' AND i.resolution_oid=v.commit_oid
     AND (EXISTS(SELECT 1 FROM project_runner_bindings b WHERE b.project_id=p.id AND b.runner_id=$1)
         OR EXISTS(SELECT 1 FROM project_mirrors m WHERE m.project_id=p.id AND m.runner_id=$1))
-    AND NOT EXISTS(SELECT 1 FROM project_releases r WHERE r.project_id=p.id AND r.active=1)
     ORDER BY v.started_ms LIMIT 1 FOR UPDATE OF v SKIP LOCKED";
 
 #[test]
@@ -18,7 +17,7 @@ fn stateless_project_validation_uses_available_checkouts_not_project_placement()
     assert!(CLAIM_CHECK.contains("project_mirrors"));
     assert!(CLAIM_CHECK.contains("i.resolution_oid=v.commit_oid"));
     assert!(CLAIM_CHECK.contains("NOT p.paused"));
-    assert!(CLAIM_CHECK.contains("r.active=1"));
+    assert!(!CLAIM_CHECK.contains("project_releases"));
     for retired in ["mapping_kind", "mapping_runner", "runner_mapping", "project_sync_ready"] {
         assert!(!CLAIM_CHECK.contains(retired));
     }

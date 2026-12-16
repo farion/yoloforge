@@ -19,8 +19,7 @@ const ROW_SQL: &str = "t.id,t.project_id,t.revision,t.key,
     t.prompt IS NOT NULL AS has_prompt,
     CASE WHEN char_length(text.preview)>320 THEN left(text.preview,319)||'…'
         ELSE text.preview END AS preview,
-     t.status,EXISTS(SELECT 1 FROM project_releases release
-         WHERE release.project_id=t.project_id AND release.active=1) AS release_active,
+     t.status,
      t.state_changed_ms,t.draft,t.execution_command,t.requested_session,t.requested_runner,
     CASE WHEN t.status='state_unresolved' THEN
         'Altzustand nicht eindeutig. Originalverlauf und gespeicherten Arbeitsstand öffnen und prüfen; anschließend ausdrücklich Zustand klären oder abbrechen. Originalnotiz bleibt in den Details erhalten.'
@@ -35,9 +34,7 @@ fn intent_row(row: &pg::Row) -> pg::Result<IntentRow> {
         project_id:row.get::<_,String>("project_id")?.parse().map_err(|_|pg::Error::Conversion)?,
         revision:Revision(row.get("revision")?),key:row.get("key")?,title:row.get("title")?,
         intent_title:row.get("intent_title")?,has_prompt:row.get("has_prompt")?,preview:row.get("preview")?,
-        status:release_wait_status(
-            super::relational::read_status(&row.get::<_,String>("status")?).map_err(|_|pg::Error::Conversion)?,
-            row.get("release_active")?),
+        status:super::relational::read_status(&row.get::<_,String>("status")?).map_err(|_|pg::Error::Conversion)?,
         state_changed_unix_ms:row.get("state_changed_ms")?,
         draft:row.get("draft")?,execution_command:row.get::<_,Option<String>>("execution_command")?
             .map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
@@ -51,38 +48,13 @@ fn intent_row(row: &pg::Row) -> pg::Result<IntentRow> {
     })
 }
 
-// Project release ownership is already stored relationally. Project this
-// temporary gate on public reads, never overwrite the queued business state:
-// after release completion the original state and its actions return at once.
-fn release_wait_status(status:TicketState,release_active:bool)->TicketState {
-    if release_active && matches!(status,TicketState::Backlog|TicketState::Ready
-        |TicketState::DispatchWaiting|TicketState::DispatchRetry
-        |TicketState::WaitingRunner|TicketState::WaitingSource|TicketState::WaitingSession
-        |TicketState::DiscussionQueued|TicketState::ImplementationQueued|TicketState::RecoveryQueued) {
-        TicketState::WaitingRelease
-    } else {status}
-}
-
 #[test]
-fn stateless_release_wait_is_scoped_to_queued_work_and_automatically_clears() {
-    for &state in TicketState::ALL {
-        assert_eq!(release_wait_status(state,false),state);
-        let projected=release_wait_status(state,true);
-        if projected!=state {
-            assert_eq!(projected,TicketState::WaitingRelease);
-            assert_eq!(state.overview(),IntentOverviewColumn::Orchestrator);
-        }
-    }
-    for state in [TicketState::Backlog,TicketState::Ready,TicketState::DiscussionQueued,
-        TicketState::ImplementationQueued,TicketState::RecoveryQueued] {
-        assert_eq!(release_wait_status(state,true),TicketState::WaitingRelease);
-        assert_eq!(release_wait_status(state,false),state);
-    }
-    for state in [TicketState::Draft,TicketState::Dispatching,TicketState::InProgress,
-        TicketState::Validating,TicketState::WaitingAcceptance,TicketState::Accepted,TicketState::Cancelled] {
-        assert_eq!(release_wait_status(state,true),state);
-    }
-    assert!(ROW_SQL.contains("release.project_id=t.project_id AND release.active=1"));
+fn stateless_release_does_not_override_intent_status() {
+    // Both clients receive the actual lifecycle, including queue/recovery
+    // actions. A private release checkout cannot gate an Intent's workspace.
+    assert!(ROW_SQL.contains("t.status,"));
+    assert!(!ROW_SQL.contains("project_releases"));
+    assert!(!ROW_SQL.contains("release_active"));
 }
 
 /// `selected` is an internally constructed, bounded ID query. Attachment

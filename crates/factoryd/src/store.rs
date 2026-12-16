@@ -689,7 +689,6 @@ impl Store {
             &body,
             |tx| {
                 tasks::require_no_publication_recovery(tx, id)?;
-                if releases::locked(tx, id)? { return Err(StoreError::WorkConflict); }
                 let mut project=relational::load_project(tx,id)?;
                 if project.revision != body.expected_revision {
                     return Err(StoreError::RevisionConflict(project.revision));
@@ -706,6 +705,7 @@ impl Store {
                         .as_ref()
                         .is_some_and(|v| v != &project.base_branch)
                 {
+                    if releases::locked(tx, id)? { return Err(StoreError::WorkConflict); }
                     let has_streams: bool = tx.query_row(
                         "SELECT EXISTS(SELECT 1 FROM streams WHERE project_id=$1)",
                         [id.to_string()],
