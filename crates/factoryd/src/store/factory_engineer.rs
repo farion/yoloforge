@@ -65,22 +65,16 @@ fn admit(tx: &Transaction<'_>, direct: &mut Direct, body: Option<&PromptDirect>)
         // Keep the FIFO order of unsent inputs. Never replay a native legacy turn.
         let old_pending=workflow_storage::load_direct_pending_turn(tx,direct.id)?;
         let queued=if old_pending.is_none() {workflow_storage::next_direct_prompt(tx,direct.id)?} else {None};
-        let first = if let Some(turn)=old_pending {Some(turn)}
-            else if let Some(QueuedSessionPrompt {sequence,input})=queued {
-                workflow_storage::remove_direct_prompts(tx,direct.id,Some(sequence))?;
-                Some(directs::Turn {request_id:Some(input.request_id),prompt:input.prompt,
-                    images:input.images,files:input.files,mcps:Some(mcps.clone())})
-            } else {None};
         let incoming=body.map(|body|directs::Turn {request_id:Some(body.request_id),prompt:body.prompt.clone(),
             images:body.images.clone(),files:body.files.clone(),mcps:Some(mcps.clone())});
-        if let Some(mut first)=first {
-            first.mcps=Some(mcps);
-            workflow_storage::save_direct_pending_turn(tx,direct.id,&first)?;
-            if let Some(body)=body {queue(tx,direct,body)?;}
-        } else if let Some(incoming)=incoming {
-            workflow_storage::save_direct_pending_turn(tx,direct.id,&incoming)?;
-        } else {
-            return Err(StoreError::WorkConflict);
+        let (mut first,consumed,remaining)=initial_turn(old_pending,queued,incoming).ok_or(StoreError::WorkConflict)?;
+        first.mcps=Some(mcps);
+        workflow_storage::save_direct_pending_turn(tx,direct.id,&first)?;
+        if let Some(sequence)=consumed {
+            workflow_storage::remove_direct_prompts(tx,direct.id,Some(sequence))?;
+        }
+        if remaining.is_some() {
+            queue(tx,direct,body.ok_or(StoreError::Internal)?)?;
         }
         event(tx,"direct.state",direct.id.to_string(),direct)?;
     } else {
@@ -90,6 +84,16 @@ fn admit(tx: &Transaction<'_>, direct: &mut Direct, body: Option<&PromptDirect>)
     workflow_storage::save_direct(tx,direct)?;
     event(tx,"direct.prompted",direct.id.to_string(),direct)?;
     Ok(())
+}
+
+fn initial_turn(saved: Option<directs::Turn>, queued: Option<QueuedSessionPrompt>, incoming: Option<directs::Turn>)
+    -> Option<(directs::Turn,Option<u64>,Option<directs::Turn>)> {
+    if let Some(saved)=saved {return Some((saved,None,incoming));}
+    if let Some(QueuedSessionPrompt {sequence,input})=queued {
+        return Some((directs::Turn {request_id:Some(input.request_id),prompt:input.prompt,
+            images:input.images,files:input.files,mcps:None},Some(sequence),incoming));
+    }
+    incoming.map(|turn|(turn,None,None))
 }
 
 pub(super) fn migrate_queued(tx: &Transaction<'_>) -> Result<()> {
@@ -154,4 +158,34 @@ fn stateless_engineer_relocation_preserves_legacy_execution_and_unsent_queue() {
     assert!(!source.contains("project_integrations"));
     assert!(!source.contains("live_automatic_runners"));
     assert!(!source.contains("interrupt"));
+}
+
+#[test]
+fn stateless_engineer_initial_prompt_preserves_fifo_request_ids_and_attachments() {
+    let turn=|prompt:&str|directs::Turn {
+        request_id:Some(RequestId::new()),prompt:prompt.into(),
+        files:vec![PromptFile {name:"note.txt".into(),mime:"text/plain".into(),data:"dGVzdA==".into()}],
+        images:vec![],mcps:None,
+    };
+    let saved=turn("saved");
+    let saved_id=saved.request_id;
+    let incoming=turn("new");
+    let incoming_id=incoming.request_id;
+    let (first,sequence,remaining)=initial_turn(Some(saved),None,Some(incoming)).unwrap();
+    assert_eq!(first.request_id,saved_id);
+    assert_eq!(first.files[0].name,"note.txt");
+    assert!(sequence.is_none());
+    assert_eq!(remaining.unwrap().request_id,incoming_id);
+    let queued=QueuedSessionPrompt {sequence:7,input:PromptSession {
+        request_id:RequestId::new(),prompt:"queued".into(),images:vec![],files:vec![],
+    }};
+    let queued_id=queued.input.request_id;
+    let (first,sequence,remaining)=initial_turn(None,Some(queued),Some(turn("new"))).unwrap();
+    assert_eq!(first.request_id,Some(queued_id));
+    assert_eq!(sequence,Some(7));
+    assert_eq!(remaining.unwrap().prompt,"new");
+    let (first,sequence,remaining)=initial_turn(None,None,Some(turn("first"))).unwrap();
+    assert_eq!(first.prompt,"first");
+    assert!(sequence.is_none() && remaining.is_none());
+    assert!(initial_turn(None,None,None).is_none());
 }
