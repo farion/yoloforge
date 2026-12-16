@@ -510,6 +510,65 @@ mod tests {
     use std::sync::Mutex;
 
     #[tokio::test]
+    async fn managed_releases_discover_and_execute_the_confirmed_snapshot_without_personal_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let personal = dir.path().join("personal");
+        std::fs::create_dir(&personal).unwrap();
+        git(&personal, &["init", "-b", "main"]).unwrap();
+        std::fs::create_dir(personal.join(".factory")).unwrap();
+        std::fs::write(personal.join(SCRIPT),
+            "test \"$(git symbolic-ref HEAD)\" = refs/heads/main\n\
+             test ! -e personal-only\n\
+             test -z \"$(git remote)\"\n\
+             printf 'managed snapshot\\n'\n").unwrap();
+        git(&personal, &["add", "."]).unwrap();
+        git(&personal, &["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "-m", "Fixture"]).unwrap();
+        let commit = git(&personal, &["rev-parse", "HEAD"]).unwrap();
+        let project = ProjectId::new();
+        let workspace = dir.path().join("workspaces");
+        let source = crate::project_sync::repo(&workspace, project);
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        git(dir.path(), &["clone", "--bare", "--", personal.to_str().unwrap(), source.to_str().unwrap()]).unwrap();
+        let checkout = Checkout { project, branch: "main".into(), path: MANAGED_CHECKOUT.into() };
+        assert!(checked_source(&checkout, &workspace).is_err(), "wait for synchronization acknowledgement");
+        git(&source, &["update-ref", "refs/factory/synced-base", &commit]).unwrap();
+        let (path, observed) = checked_source(&checkout, &workspace).unwrap();
+        assert_eq!(observed, commit);
+        let Configuration::Ready(definition) = definition(&path, &commit).unwrap() else { panic!("ready"); };
+        std::fs::write(personal.join(SCRIPT), "exit 99\n").unwrap();
+        std::fs::write(personal.join("personal-only"), "leave untouched").unwrap();
+        let job = Job {
+            run: Release {
+                id: RequestId::new(), project, runner: RunnerId::new(), status: Status::Running,
+                cancel_requested: false, started_unix_ms: 0, script: definition.script.clone(),
+                checkout_commit: Some(commit.clone()), checkout_dirty: None, tag: None, attributes: Values::new(),
+            },
+            checkout, definition, script_inputs: Default::default(),
+        };
+        let mut stale = job.clone();
+        stale.run.checkout_commit = Some("a".repeat(40));
+        assert!(managed_job(&stale, &workspace).is_err());
+        stale = job.clone();
+        stale.definition.script = "b".repeat(40);
+        assert!(managed_job(&stale, &workspace).is_err());
+        let resolved = managed_job(&job, &workspace).unwrap();
+        let updates = Mutex::new(Vec::new());
+        execute_inner(&resolved, |update| {
+            updates.lock().unwrap().push(update);
+            std::future::ready(Ok(Directive::Continue))
+        }).await.unwrap();
+        let updates = updates.into_inner().unwrap();
+        assert_eq!(updates[0].checkout, Some((commit, false)));
+        assert_eq!(updates.last().unwrap().finish, Some(Status::Succeeded));
+        assert!(updates.iter().any(|u| u.log.contains("managed snapshot")));
+        assert!(managed_job(&job, &workspace).is_err(), "never overwrite an earlier release execution");
+        assert!(Path::new(&resolved.checkout.path).is_dir(), "retain execution checkout");
+        assert_eq!(std::fs::read_to_string(personal.join(SCRIPT)).unwrap(), "exit 99\n");
+        assert_eq!(std::fs::read_to_string(personal.join("personal-only")).unwrap(), "leave untouched");
+    }
+
+    #[tokio::test]
     async fn releases_run_committed_script_with_literal_attributes_and_inputs_in_dirty_checkout() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
