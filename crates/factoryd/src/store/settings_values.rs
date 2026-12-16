@@ -754,7 +754,8 @@ mod tests {
         assert!(message(workflow_script_inputs(
             std::slice::from_ref(&entry),
             project,
-            &spec
+            &spec,
+            None
         ))
         .contains("URL is not granted"));
         entry.grants.workflows.insert(RELEASE.into());
@@ -766,7 +767,7 @@ mod tests {
             "value-only"
         );
         assert_eq!(
-            workflow_script_inputs(&entries, project, &spec).unwrap()["URL"],
+            workflow_script_inputs(&entries, project, &spec, None).unwrap()["URL"],
             "value-only"
         );
         assert!(agent_list(&entries, ProjectId::new(), "implementer").is_empty());
@@ -786,10 +787,10 @@ mod tests {
         );
         assert!(agent_list(std::slice::from_ref(&entry), project, "reviewer").is_empty());
         let spec = [input("URL", Kind::Value)];
-        assert!(workflow_script_inputs(std::slice::from_ref(&entry), project, &spec).is_err());
+        assert!(workflow_script_inputs(std::slice::from_ref(&entry), project, &spec, None).is_err());
         entry.grants.workflows.insert(RELEASE.into());
-        assert!(workflow_script_inputs(std::slice::from_ref(&entry), project, &spec).is_ok());
-        assert!(workflow_script_inputs(&[entry], ProjectId::new(), &spec).is_err());
+        assert!(workflow_script_inputs(std::slice::from_ref(&entry), project, &spec, None).is_ok());
+        assert!(workflow_script_inputs(&[entry], ProjectId::new(), &spec, None).is_err());
     }
 
     #[test]
@@ -802,7 +803,7 @@ mod tests {
         let mut entries = [row(Some(project), "URL", Kind::Secret), global];
         let spec = [input("URL", Kind::Value)];
         assert!(agent_list(&entries, project, "implementer").is_empty());
-        assert!(message(workflow_script_inputs(&entries, project, &spec))
+        assert!(message(workflow_script_inputs(&entries, project, &spec, None))
             .contains("URL is not granted"));
         entries[0].grants.agents.insert("implementer".into());
         entries[0].grants.workflows.insert(RELEASE.into());
@@ -814,18 +815,19 @@ mod tests {
             agent_value(&entries, project, "implementer", "URL".into()),
             Err(StoreError::NotFound)
         ));
-        assert!(message(workflow_script_inputs(&entries, project, &spec))
+        assert!(message(workflow_script_inputs(&entries, project, &spec, None))
             .contains("URL must be a normal value"));
         assert!(message(workflow_script_inputs(
             &entries,
             project,
-            &[input("MISSING", Kind::Value)]
+            &[input("MISSING", Kind::Value)],
+            None
         ))
         .contains("MISSING is missing. Create"));
     }
 
     #[test]
-    fn stateless_values_secret_is_only_used_by_fixed_action_and_never_serialized() {
+    fn stateless_values_secret_is_scoped_to_authorized_release_and_never_in_public_metadata() {
         const SECRET: &str = "ghp_example123";
         let vault = Vault::new(&[4; 32]).unwrap();
         let project = ProjectId::new();
@@ -845,7 +847,14 @@ mod tests {
             .grants
             .agents
             .insert(factory_protocol::releases::AGENT_ROLE.into());
+        let spec = [input("TOKEN", Kind::Secret)];
+        assert!(message(workflow_script_inputs(std::slice::from_ref(&secret), project, &spec, Some(&vault)))
+            .contains("TOKEN is not granted"));
         secret.grants.workflows.insert(RELEASE.into());
+        assert_eq!(
+            workflow_script_inputs(std::slice::from_ref(&secret), project, &spec, Some(&vault)).unwrap()["TOKEN"],
+            SECRET
+        );
         let mut tag = row(Some(project), "TAG", Kind::Value);
         tag.value = Some("v1.2.3".into());
         tag.grants.workflows.insert(RELEASE.into());

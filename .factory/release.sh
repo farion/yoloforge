@@ -63,7 +63,10 @@ except (ValueError, KeyError, TypeError):
 PY
 fi
 unset ssh_key play_json
-if [[ $local_runner == true ]]; then bash scripts/release-runner-local.sh --check; fi
+if [[ $local_runner == true ]]; then
+    export YOLOFORGE_RELEASE_RUNNER_PID=$PPID
+    bash scripts/release-runner-local.sh --check
+fi
 
 tag=${FACTORY_RELEASE_RESUME_TAG:-}
 if [[ -n $tag ]]; then
