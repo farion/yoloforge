@@ -285,9 +285,13 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    z. B. `"claude_agent_config_dir": "/home/operator/.claude"`. Das Verzeichnis
    muss dasselbe sein wie bei `claude auth login` (ggf. `CLAUDE_CONFIG_DIR` setzen).
    Bei einem Runner, den der Desktop angelegt hat, geht das ohne Datei: Der
-   Dialog in Schritt 3 bietet dann **Bestehende Claude-Code-Anmeldung für
-   diesen Runner freigeben** an (wie der Runner-Neustart nur mit Admin-Zugang,
-   einer Factory mit Runner-Neustart und ohne laufende Aufträge). Der Button startet den Runner neu und
+   Dialog in Schritt 3 bietet Checkboxen für die **Factory und alle Runner**
+   an (Runner-Neustarts nur mit Admin-Zugang, einer Factory mit Runner-Neustart
+   und ohne laufende Aufträge). Mögliche lokale Freigaben sind vorausgewählt und
+   lassen sich abwählen. Bestehende Freigaben sind angehakt und gesperrt; Abwählen
+   widerruft also keine vorhandene Freigabe. Entfernte Dienste bleiben sichtbar,
+   werden aber auf ihrem eigenen Rechner eingerichtet. **Speichern** startet
+   ausgewählte lokale Runner nacheinander neu und
    trägt dabei, erst nach dem Beenden des alten Prozesses, nur
    `claude_agent_config_dir` (Ordner aus `CLAUDE_CONFIG_DIR` oder `~/.claude`)
    in die `managed-opencode.json` dieses Runners ein; er meldet niemanden an und
@@ -322,12 +326,12 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    > Abo. Dort ist für gemeinsame Rollen der API-Key-Zugang „Anthropic (Claude)“
    > zu verwenden.
 3. Im Desktop als Factory-Admin **Factory-Einstellungen → Modell-Anbieter →
-   Claude Agent (OpenCode) → Hinzufügen** wählen. Namen eingeben und den lokalen
-   Runner auswählen. Die Factory übernimmt alle von dessen OpenCode gemeldeten
+   Claude Agent (OpenCode) → Hinzufügen** wählen. Namen eingeben und die gewünschten
+   Freigaben auswählen. Die Factory übernimmt automatisch die von einem bereiten Runner gemeldeten
    Claude-Agent-Modelle automatisch und aktualisiert die Liste, solange der Runner
    verbunden ist. Dabei wird kein Modell aufgerufen; Zugangsdaten bleiben lokal.
-   Für einen bestehenden Zugang unter **Vorhandene Zugänge** auf Bearbeiten klicken
-   und einmalig einen Runner zuordnen. Dort lässt sich der Runner später auch ändern.
+   Für weitere Freigaben einen bestehenden Zugang unter **Vorhandene Zugänge**
+   bearbeiten. Eine bestehende Katalogquelle bleibt erhalten.
 4. Unter **Factory-Einstellungen → Default-Modelle → Agenten Overrides** oder
    **Projekteinstellungen → Modell-Anbieter → Agenten-Overrides** das Modell
    explizit für **Orchestrator, Implementer, Reviewer, Supervisor oder Memorizer**
@@ -336,7 +340,11 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    den dem Zugang zugeordneten Runner wählen.
 
 Bei einer lokalen Factory können auch das Factory-Standardmodell und der zentral
-ausgeführte Merger Claude Agent verwenden. Dafür `factoryd` mit
+ausgeführte Merger Claude Agent verwenden. Im selben Claude-Dialog die lokale
+**Factory – Integrator und Default-Modell** auswählen und speichern. Die Desktop-App
+merkt sich nur den Ordnerpfad und startet ihre Factory ab dem nächsten
+YoloForge-Start mit der Freigabe; eine laufende Factory wird nicht unterbrochen.
+Bei einer selbst gestarteten oder entfernten Factory stattdessen `factoryd` mit
 `--claude-agent-config-dir <absoluter Pfad, z. B. ~/.claude>` auf demselben Rechner
 und mit demselben Benutzer starten, der in Claude Code angemeldet ist. Der
 Merger verknüpft Claude Agent im Factory-eigenen OpenCode dann mit dieser

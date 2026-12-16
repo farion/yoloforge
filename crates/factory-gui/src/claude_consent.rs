@@ -1,5 +1,5 @@
 //! Per-host consent, never credentials. Opening the form has no side effects.
-use crate::{app::{App, MUTED}, design};
+use crate::app::{App, MUTED};
 use factory_core::RunnerId;
 use factory_protocol::models::ClaudeRunnerOptions;
 use std::{collections::BTreeMap, path::PathBuf};
@@ -25,7 +25,11 @@ impl Row {
 
     fn status(&self) -> &'static str {
         if self.granted {
-            crate::tr!("Bereits freigegeben")
+            if self.target == Target::Factory {
+                self.blocked.unwrap_or(crate::tr!("Bereits freigegeben"))
+            } else {
+                crate::tr!("Bereits freigegeben")
+            }
         } else if !self.local {
             crate::tr!("Auf dem jeweiligen Rechner freigeben")
         } else if let Some(reason) = self.blocked {
@@ -61,8 +65,11 @@ impl Selection {
                 let mut checked = self.checked(row);
                 // Every service has the same full-width row, including long names.
                 ui.vertical(|ui| {
-                    let response = ui.add_enabled(row.selectable(),
-                        egui::Checkbox::new(&mut checked, &row.name));
+                    let response = ui.scope(|ui| {
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                        ui.add_enabled(row.selectable(), egui::Checkbox::new(&mut checked, &row.name))
+                            .on_hover_text(&row.name)
+                    }).inner;
                     if response.changed() {
                         self.choices.insert(row.target, checked);
                     }
@@ -89,14 +96,17 @@ pub(crate) fn login_dir() -> Option<PathBuf> {
 
 pub(crate) fn rows(app: &App, options: Option<&ClaudeRunnerOptions>, login: Option<&std::path::Path>) -> Vec<Row> {
     let missing_login = login.is_none().then_some(crate::tr!("Zuerst lokal claude auth login ausführen"));
+    let local_factory = app.server == crate::persistence::LOCAL_FACTORY_URL;
+    let factory_active = options.is_some_and(|options| options.factory_granted);
+    let factory_pending = local_factory && !factory_active && app.settings.local_factory_claude_login.is_some();
     let mut rows = vec![Row {
         target: Target::Factory,
         name: crate::tr!("Factory – Integrator und Default-Modell").into(),
-        local: app.server == crate::persistence::LOCAL_FACTORY_URL,
-        granted: options.is_some_and(|options| options.factory_granted)
-            || (app.server == crate::persistence::LOCAL_FACTORY_URL
-                && app.settings.local_factory_claude_login.is_some()),
-        blocked: missing_login,
+        local: local_factory,
+        granted: factory_active || factory_pending,
+        blocked: if factory_pending {
+            Some(crate::tr!("Wirkt nach einem Neustart von YoloForge"))
+        } else if factory_active { None } else { missing_login },
     }];
     let mut runners = BTreeMap::new();
     if let Some(options) = options {
