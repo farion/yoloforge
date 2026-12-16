@@ -93,9 +93,9 @@ impl Manifest {
         use crate::settings_values::{valid_key, Kind};
         let mut input_keys = BTreeSet::new();
         if self.inputs.len() > 32 || self.inputs.iter().any(|input| {
-            input.kind != Kind::Value || !valid_key(&input.key) || !input_keys.insert(&input.key)
+            !valid_key(&input.key) || !input_keys.insert(&input.key)
         }) {
-            return Err("Release script inputs must be unique normal value keys; use a fixed release step for secrets");
+            return Err("Release script inputs must use unique value or secret keys");
         }
         if self.github_publish.as_ref().is_some_and(|step| {
             step.token.kind != Kind::Secret || step.tag.kind != Kind::Value || step.token.key == step.tag.key
@@ -263,7 +263,7 @@ pub struct Start {
     pub attributes: Values,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Job {
     pub run: Release,
     pub checkout: Checkout,

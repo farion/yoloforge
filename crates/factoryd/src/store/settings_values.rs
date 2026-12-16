@@ -516,6 +516,7 @@ fn workflow_script_inputs(
     rows: &[Stored],
     project: ProjectId,
     inputs: &[Input],
+    vault: Option<&Vault>,
 ) -> Result<BTreeMap<String, String>> {
     let rows = effective(rows);
     inputs
@@ -527,7 +528,19 @@ fn workflow_script_inputs(
                 &Consumer::Workflow(RELEASE),
                 input,
             )?;
-            Ok((input.key.clone(), resolved_value(entry)?))
+            let value = match input.kind {
+                Kind::Value => resolved_value(entry)?,
+                Kind::Secret => {
+                    let unavailable = || StoreError::ValueInput(format!(
+                        "{} cannot be opened. Replace the secret in Values and Secrets.", input.key
+                    ));
+                    vault.ok_or_else(unavailable)?.decrypt(
+                        &aad(entry.project, &input.key),
+                        entry.ciphertext.clone().ok_or_else(unavailable)?,
+                    ).map_err(|_| unavailable())?
+                }
+            };
+            Ok((input.key.clone(), value))
         })
         .collect()
 }
@@ -647,9 +660,11 @@ impl Store {
         // Avoid pulling unrelated values into the runner-facing path.
         let mut rows = Vec::new();
         for input in inputs {
-            rows.extend(load(db, Some(project), true, Some(&input.key), false)?);
+            rows.extend(load(db, Some(project), true, Some(&input.key), input.kind == Kind::Secret)?);
         }
-        workflow_script_inputs(&rows, project, inputs)
+        let vault = inputs.iter().any(|input| input.kind == Kind::Secret)
+            .then(|| self.value_vault()).transpose()?;
+        workflow_script_inputs(&rows, project, inputs, vault)
     }
 
     pub(super) fn release_github_inputs(
