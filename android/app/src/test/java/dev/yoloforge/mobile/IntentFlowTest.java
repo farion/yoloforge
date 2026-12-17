@@ -474,6 +474,15 @@ public final class IntentFlowTest {
         assertEquals(IntentFlow.DirectsAttention.IDLE,flow.directsAttention("demo",true,null));
     }
 
+    @Test public void completedDirectPreservesServerDecisionUntilItIsHandled() throws Exception {
+        var direct=new JSONObject().put("state","open").put("current_command_id","turn").put("decision_pending",true);
+        var run=new JSONObject().put("id","turn").put("state","succeeded");
+        var flow=new IntentFlow(new JSONObject());
+        assertEquals("Eingabe nötig",flow.directActivity(direct,run,true,false,true).label());
+        direct.put("decision_pending",false);
+        assertEquals("Leerlauf",flow.directActivity(direct,run,true,false,true).label());
+    }
+
     @Test public void legacyDirectsIndicatorKeepsWorkVisibleWithIdleChatsAndQuestions() throws Exception {
         var running=new JSONObject("{\"id\":\"running\",\"project_id\":\"demo\",\"state\":\"open\",\"current_command_id\":\"loading\"}");
         var idle=new JSONObject("{\"id\":\"idle\",\"project_id\":\"demo\",\"state\":\"open\"}");

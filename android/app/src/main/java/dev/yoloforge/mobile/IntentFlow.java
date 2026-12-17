@@ -765,6 +765,7 @@ final class IntentFlow {
         if(!online)return new DirectActivity("Keine Verbindung zur Factory.",false);
         if("archived".equals(field(direct,"state")))return new DirectActivity("Archiviert",false);
         if(sending)return new DirectActivity("Prüfe Startvoraussetzungen",true);
+        if(direct.optBoolean("decision_pending"))return new DirectActivity("Eingabe nötig",false);
         if(ended&&("failed".equals(outcome)||"error".equals(outcome)))return new DirectActivity("Fehlgeschlagen",false);
         if(field(direct,"current_command_id").isEmpty())return new DirectActivity("Leerlauf",false);
         String state=field(run,"state");

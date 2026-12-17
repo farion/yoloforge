@@ -14,3 +14,4 @@ serde_json.workspace = true
 reqwest = { workspace = true, optional = true, features = ["stream"] }
 tokio = { workspace = true, optional = true, features = ["fs", "io-util"] }
 anyhow = { workspace = true, optional = true }
+pulldown-cmark = { version = "0.13", default-features = false }

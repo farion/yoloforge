@@ -39377,6 +39377,9 @@
       "protocol.directs.Direct": {
         "type": "object",
         "properties": {
+          "decision_pending": {
+            "type": "boolean"
+          },
           "reference": {
             "anyOf": [
               {
