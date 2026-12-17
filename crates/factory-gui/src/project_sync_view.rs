@@ -394,12 +394,12 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             let os = target.operating_system.as_deref().unwrap_or(crate::tr!("OS nicht gemeldet"));
             let title = format!("{} ({os})", target.name);
             let distance = distance_label(state, target.commit.as_deref(), comparison.as_ref());
-            design::sync_status_tile(ui, design::SyncTile {
+            let response = design::sync_status_tile(ui, design::SyncTile {
                 title: &title, subtitle: Some(&target.path), status: target_label(target.phase, current, connected),
                 icon: if !connected {Status::Offline.icon()}
                     else if target.phase == wire::TargetPhase::LocalChanges {Status::LocalChanges.icon()}
                     else {design::status_icon(color)}, color, working,
-                clickable: false, commit: target.commit.as_deref(), distance: Some(&distance),
+                clickable: true, commit: target.commit.as_deref(), distance: Some(&distance),
             }, |ui| {
             if app.backend.desktop_id==Some(target.desktop) {
                 if let Some(copy)=own.as_ref().filter(|_| !current || target.phase != wire::TargetPhase::Current) {
@@ -428,6 +428,17 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
                 ui.label(RichText::new(crate::tr!("Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein.")).size(design::LIST_CARD_DETAIL_SIZE));
             }
             });
+            if response.clicked() {
+                if app.backend.desktop_id == Some(target.desktop) && own.is_some() {
+                    app.dialog = Some(crate::dialogs::Dialog::local_copy(project));
+                } else {
+                    app.dialog = Some(crate::dialogs::Dialog::form(crate::tr!("Lokale Kopie"),
+                        &crate::tr!("{name} ({os})\n{path}\n\nEntfernt nur die Registrierung dieser lokalen Kopie aus diesem Projekt. Dateien bleiben erhalten. Eine aktive GUI kann die Kopie erneut registrieren.",
+                            name=target.name, os=os, path=target.path),
+                        "DELETE", format!("/v1/projects/{project}/local-targets/{}", target.desktop),
+                        serde_json::json!({"request_id": RequestId::new()})));
+                }
+            }
         });
     }
     let next = app.sync_details.targets.as_ref().and_then(|p| p.next.clone());
@@ -450,6 +461,12 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             }
         }
     });
+}
+
+pub(crate) fn local_target_removal(method: &str, path: &str) -> Option<(ProjectId, RequestId)> {
+    if method != "DELETE" { return None; }
+    let (project, desktop) = path.strip_prefix("/v1/projects/")?.split_once("/local-targets/")?;
+    Some((project.parse().ok()?, desktop.parse().ok()?))
 }
 
 fn distance_label(state: &wire::State, commit: Option<&str>, comparison: Option<&wire::CommitComparison>) -> String {

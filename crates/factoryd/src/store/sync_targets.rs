@@ -69,6 +69,7 @@ impl Store {
     pub(crate) fn remove_local_target(&self, project: ProjectId, desktop: RequestId) -> Result<()> {
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
+        super::relational::load_project(&db,project)?;
         let removed=db.execute(
             "DELETE FROM project_local_targets WHERE project_id=$1 AND desktop_id=$2",
             params![project.to_string(),desktop.to_string()])?;

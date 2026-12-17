@@ -3631,6 +3631,23 @@ impl App {
                             }
                         }
                     }
+                    if let Some((project, desktop)) = self.settings.pending.iter()
+                        .find(|r| r.id == id && r.server == self.server)
+                        .and_then(|r| crate::project_sync_view::local_target_removal(&r.method, &r.path))
+                        .filter(|_| result.is_ok())
+                    {
+                        if self.sync_details.project == Some(project) {
+                            if let Some(page) = &mut self.sync_details.targets {
+                                page.entries.retain(|entry| entry.desktop != desktop);
+                            }
+                            // Fence any older in-flight page before refreshing.
+                            self.sync_details.request = self.sync_details.request.wrapping_add(1);
+                            self.sync_details.targets_loading = false;
+                            self.sync_details.loading = false;
+                            self.sync_details.refresh = true;
+                        }
+                        task_notice = Some(crate::tr!("Registrierung entfernt. Dateien bleiben erhalten.").into());
+                    }
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id &&
                         r.path.starts_with("/v1/devices/") && r.path.ends_with("/revoke")).cloned()
                     {

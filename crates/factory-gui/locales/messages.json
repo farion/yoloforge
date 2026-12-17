@@ -1,4 +1,6 @@
 {
+  "{name} ({os})\n{path}\n\nEntfernt nur die Registrierung dieser lokalen Kopie aus diesem Projekt. Dateien bleiben erhalten. Eine aktive GUI kann die Kopie erneut registrieren.": ["{name} ({os})\n{path}\n\nEntfernt nur die Registrierung dieser lokalen Kopie aus diesem Projekt. Dateien bleiben erhalten. Eine aktive GUI kann die Kopie erneut registrieren.", "{name} ({os})\n{path}\n\nRemoves only this local copy's registration from this project. Files are preserved. An active GUI may register the copy again."],
+  "Registrierung entfernt. Dateien bleiben erhalten.": ["Registrierung entfernt. Dateien bleiben erhalten.", "Registration removed. Files are preserved."],
   "Runner wechseln": ["Runner wechseln", "Change Runner"],
   "Fortsetzen": ["Fortsetzen", "Resume"],
   "Pausieren": ["Pausieren", "Pause"],

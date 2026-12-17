@@ -6,6 +6,7 @@ pub const REPAIR_CAPABILITY: &str = "project-sync-repair-v1";
 pub const INTEGRATION_CAPABILITY: &str = "project-integration-v1";
 pub const CHECKOUT_VERIFICATION_CAPABILITY: &str = "personal-checkout-verification-v1";
 pub const TARGETS_CAPABILITY: &str = "project-sync-targets-v1";
+pub const REMOVE_TARGET_CAPABILITY: &str = "project-sync-remove-target-v1";
 pub const FACTORY_MERGER_CAPABILITY: &str = "factory-owned-merger-v1";
 pub const MERGER_TIMELINE_CAPABILITY: &str = "merger-timeline-v1";
 pub const MAIN_DELIVERY_CAPABILITY: &str = "verified-target-main-v1";

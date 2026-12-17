@@ -142,6 +142,15 @@ impl ProcessGroup {
 }
 impl Drop for ProcessGroup {fn drop(&mut self) {self.stop();}}
 
+fn validation_command(root:&Path) -> Command {
+    let mut command=Command::from(factory_platform::background_command("bash"));
+    // Bash may be MSYS or WSL on Windows; neither portably accepts C:/...
+    // script arguments. The OS sets cwd, so the tracked relative path works
+    // without translating a native absolute path into a shell-specific path.
+    command.arg("--").arg(wire::SCRIPT).current_dir(root);
+    command
+}
+
 async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire::Job,
     offset:&AtomicU64,cache_root:&Path) -> Result<()> {
     let directory=tempfile::Builder::new().prefix("factory-validation-").tempdir()?;
@@ -156,9 +165,8 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
     ensure!(entry.starts_with("100644 blob ") || entry.starts_with("100755 blob "),
         "Validation script must be an ordinary tracked file");
     ensure!(script.is_file() && !script.is_symlink(),"Missing ordinary tracked .factory/validate.sh; Project Engineer setup required");
-    let mut command=Command::from(factory_platform::background_command("bash"));
-    command.arg("--").arg(crate::workspace::git_path(&script)?.as_ref()).current_dir(&root)
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    let mut command=validation_command(&root);
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     for (name,_) in std::env::vars_os() {
         let name_upper=name.to_string_lossy().to_ascii_uppercase();
         if matches!(name_upper.as_str(),"FACTORY_TOKEN"|"FACTORY_TOKEN_FILE"|"BASH_ENV"|"ENV"|
@@ -242,6 +250,25 @@ fn prepare(root:&Path,bundle:&Path,oid:&str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn validation_bash_uses_relative_script_and_preserves_failures() {
+        let directory=tempfile::tempdir().unwrap();
+        let root=directory.path().join("checkout with spaces");
+        std::fs::create_dir_all(root.join(".factory")).unwrap();
+        for code in [0,7] {
+            std::fs::write(root.join(wire::SCRIPT),
+                format!("printf 'validation fixture\\n'\nprintf 'diagnostic\\n' >&2\nexit {code}\n")).unwrap();
+            let mut command=validation_command(&root);
+            assert_eq!(command.as_std().get_args().collect::<Vec<_>>(),
+                vec![std::ffi::OsStr::new("--"),std::ffi::OsStr::new(wire::SCRIPT)]);
+            assert_eq!(command.as_std().get_current_dir(),Some(root.as_path()));
+            let output=command.output().await.unwrap();
+            assert_eq!(output.status.code(),Some(code));
+            assert!(String::from_utf8_lossy(&output.stdout).contains("validation fixture"));
+            assert!(String::from_utf8_lossy(&output.stderr).contains("diagnostic"));
+        }
+    }
+
     #[test]
     fn lease_and_reporting_failures_request_an_automatic_retry_not_code_repair() {
         let error=anyhow::Error::new(ValidationInterrupted("Factory unavailable".into()))

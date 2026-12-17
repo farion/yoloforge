@@ -257,6 +257,7 @@ pub fn router_with_shutdown(
         .route("/v1/runners/{id}/main-delivery/{request}/offer", axum::routing::put(main_delivery_routes::offer))
         .route("/v1/projects/{id}/local-targets", get(project_sync_routes::local_targets)
             .put(project_sync_routes::report_local_target).delete(project_sync_routes::remove_local_target))
+        .route("/v1/projects/{id}/local-targets/{desktop}", delete(project_sync_routes::remove_registered_local_target))
         .route("/v1/projects/{id}/local-sync", get(project_sync_routes::local_sync_state))
         .route("/v1/projects/{id}/local-sync/bundle", get(project_sync_routes::local_bundle))
         .route("/v1/projects/{id}/merger/open", post(project_sync_routes::open_merger))
@@ -1315,6 +1316,7 @@ async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_read
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::TAB_ACTIVITY_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::INTEGRATION_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::TARGETS_CAPABILITY.into());
+        snapshot.server_capabilities.push(factory_protocol::project_sync::REMOVE_TARGET_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::STATUS_CAPABILITY.into());
         let response = factory_protocol::desktop_reads::ViewResponse { overview_counts:read.overview_counts,activity_counts:read.activity_counts,direct_counts:read.direct_counts,navigation:read.navigation,snapshot,rows:read.rows,next:read.next,
             previous:read.previous,next_sequence:read.next_sequence,counts:read.counts,runner_offline:read.runner_offline,project_picker:read.project_picker };
