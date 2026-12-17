@@ -78,6 +78,19 @@ final class DirectOptions {
             }
         }
     }
+    static DirectOptions loadMcps(Api api,String project)throws Exception{
+        DirectOptions options=new DirectOptions();
+        JSONObject grants=object(api,"/v1/projects/"+project+"/mcp/local");
+        if(grants.has("required")||grants.has("optional"))
+            options.addMcps(grants,api.array("/v1/mcp/local/choices"));
+        return options;
+    }
+    JSONArray reconcile(JSONArray selected)throws JSONException{
+        if(selected==null)return null; // Defaults are resolved against current server grants.
+        JSONArray result=new JSONArray();
+        for(Mcp m:mcps)if(!m.required()&&IntentFlow.contains(selected,m.id()))result.put(m.id());
+        return result;
+    }
     JSONObject selection(String runner,int model,Collection<String> checked)throws JSONException{
         JSONArray selected=new JSONArray();boolean changed=false;
         for(Mcp m:mcps)if(!m.required()){

@@ -431,6 +431,8 @@ pub struct TaskDialog {
     pub request: Option<u64>,
     delete_confirmation: Option<Box<Dialog>>,
     submit_action: TaskSubmitAction,
+    mcp_check: Option<(u64, TaskSubmitAction)>,
+    mcp_prompt_check: Option<(u64, String, Value)>,
     pub(crate) keep_queued: bool,
     history: TaskHistory,
     model: crate::model_settings::Load<Option<factory_protocol::models::TaskModels>>,
@@ -529,6 +531,8 @@ impl Dialog {
             request: None,
             delete_confirmation: None,
             submit_action: TaskSubmitAction::Queue,
+            mcp_check: None,
+            mcp_prompt_check: None,
             keep_queued: false,
             history: TaskHistory::default(),
             model: Default::default(),
@@ -599,6 +603,22 @@ impl Dialog {
             return false;
         }
         if let Self::Task(task) = self {
+            if let Some((id, action)) = task.mcp_check {
+                if let Some(result) = app.responses.remove(&id) {
+                    task.mcp_check = None;
+                    match result.ok().and_then(|v| serde_json::from_value::<factory_protocol::mcp::ProjectLocalMcps>(v).ok()) {
+                        Some(grants) => {
+                            crate::mcp_settings::receive_project(app, task.draft.project, grants);
+                            task.submit_checked(app, action, true);
+                        }
+                        None => app.notice_error(crate::tr!("MCP-Einstellungen konnten nicht geladen werden.")),
+                    }
+                } else {
+                    design::window_loading_overlay(ctx, egui::Id::new(("task-mcp-check", task.id)),
+                        crate::tr!("MCPs werden geladen …"));
+                    return false;
+                }
+            }
             if let Some(confirmation) = &mut task.delete_confirmation {
                 if confirmation.show(ctx, app) {
                     let Self::Form(form) = confirmation.as_ref() else { unreachable!() };
@@ -1471,7 +1491,8 @@ impl TaskDialog {
                 _ => {},
             }
         }
-        let blocked = design::offline(app.online).or(design::incompatible(incompatible)).or(design::pending(self.request.is_some()))
+        let mcp_submitted = self.poll_mcp_prompt(app);
+        let blocked = design::offline(app.online).or(design::incompatible(incompatible)).or(design::pending(self.request.is_some() || self.mcp_prompt_check.is_some()))
             .or(direct.as_ref().map_or(session_blocked, |(blocked, _)| *blocked));
         if blocked.is_none() && ui.is_enabled() && ui.is_visible() && app.dialog.is_none() && app.image_preview.is_none() {
             app.session_attachment_target = Some((root, self.id));
@@ -1492,7 +1513,7 @@ impl TaskDialog {
         if footer.pick_attachments {
             app.backend.pick_attachments(self.id);
         }
-        let mut submitted = None;
+        let mut submitted = mcp_submitted;
         if submit.clicked() || (submit.enabled() && (submit_from_prompt || delivery.is_some()) && app.dialog.is_none()) {
             let validation = if !self.has_prompt_content() {
                 Err(crate::tr!("Bitte Text oder Anhänge angeben."))
@@ -1520,7 +1541,13 @@ impl TaskDialog {
                      body["delivery"] = json!(delivery.unwrap_or_default());
                  }
                  let path=if !native_queue && delivery.is_some_and(|mode|mode!=PromptDelivery::Queue) {idle_path.clone()}else{path.clone()};
-                 self.request = Some(app.write(crate::tr!("Session prompten"), "POST", path, body));
+                  if body.pointer("/selection/optional_mcps").is_some_and(Value::is_array) {
+                      let read = crate::model_settings::ephemeral(app, "GET",
+                          format!("/v1/projects/{}/mcp/local", self.draft.project), Value::Null);
+                      self.mcp_prompt_check = Some((read, path, body));
+                  } else {
+                      self.request = Some(app.write(crate::tr!("Session prompten"), "POST", path, body));
+                  }
                 submitted = self.request;
                 if let Some(tab) = app.tabs.iter_mut().find(|tab| tab.root == native_root.unwrap_or(root)) {
                      if let Some((intent, _)) = reopen { tab.intent = Some(intent); }
@@ -2188,6 +2215,28 @@ impl TaskDialog {
     }
 
     fn submit(&mut self, app: &mut App, action: TaskSubmitAction) {
+        self.submit_checked(app, action, false);
+    }
+
+    fn poll_mcp_prompt(&mut self, app: &mut App) -> Option<u64> {
+        let (read, _, _) = self.mcp_prompt_check.as_ref()?;
+        let result = app.responses.remove(read)?;
+        let (_, path, mut body) = self.mcp_prompt_check.take().unwrap();
+        let Some(grants) = result.ok().and_then(|v|
+            serde_json::from_value::<factory_protocol::mcp::ProjectLocalMcps>(v).ok())
+        else {
+            app.notice_error(crate::tr!("MCP-Einstellungen konnten nicht geladen werden."));
+            return None;
+        };
+        crate::mcp_settings::receive_project(app, self.draft.project, grants);
+        let mut selected = serde_json::from_value(body["selection"]["optional_mcps"].clone()).ok();
+        crate::mcp_settings::reconcile_selection(app, self.draft.project, &mut selected);
+        body["selection"]["optional_mcps"] = json!(selected);
+        self.request = Some(app.write(crate::tr!("Session prompten"), "POST", path, body));
+        self.request
+    }
+
+    fn submit_checked(&mut self, app: &mut App, action: TaskSubmitAction, mcp_checked: bool) {
         if self.direct_conversion.is_some() && !app.online {
             return;
         }
@@ -2222,6 +2271,14 @@ impl TaskDialog {
             self.error = Some(error.into());
             return;
         }
+        if !mcp_checked && self.draft.local_mcps.is_some() {
+            if self.mcp_check.is_none() {
+                let id = crate::model_settings::ephemeral(app, "GET",
+                    format!("/v1/projects/{}/mcp/local", self.draft.project), Value::Null);
+                self.mcp_check = Some((id, action));
+            }
+            return;
+        }
         self.error = None;
         if app.snapshot.as_ref().is_some_and(|snapshot| snapshot.tickets.iter().any(|ticket|
             Some(ticket.id) == self.draft.ticket && ticket.revision.0 > self.draft.revision.0))
@@ -2232,6 +2289,7 @@ impl TaskDialog {
             return;
         }
         self.submit_action = action;
+        crate::mcp_settings::reconcile_selection(app, self.draft.project, &mut self.draft.local_mcps);
         self.draft.requested_session = None;
         let body = SubmitTask {
             runner_selection: (supports_runner && (self.draft.ticket.is_some() || self.draft.requested_runner.is_some()))
@@ -5217,6 +5275,46 @@ fn current_revision(app: &App, path: &str, body: &Value) -> Option<(u64, Value)>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn initial_chat_prompt_rechecks_remote_grants_without_changing_the_prompt() {
+        let mut app = crate::tests::fixture();
+        let project = app.settings.project.unwrap();
+        let root = CommandId::new();
+        let mut composer = TaskDialog::session(&app, project, root);
+        composer.mcp_prompt_check = Some((98766, format!("/v1/directs/{root}/prompt"), json!({
+            "request_id":RequestId::new(),"prompt":"Local chat draft",
+            "selection":{"runner_id":RunnerId::new(),"optional_mcps":["revoked","remote"]}
+        })));
+        app.responses.insert(98766, Ok(json!({"revision":3,"required":[],"optional":["remote"]})));
+        let id = composer.poll_mcp_prompt(&mut app).unwrap();
+        let sent = app.settings.pending.iter().find(|r| r.id == id).unwrap();
+        assert_eq!(sent.body["selection"]["optional_mcps"], json!(["remote"]));
+        assert_eq!(sent.body["prompt"], "Local chat draft");
+        assert!(composer.mcp_prompt_check.is_none());
+    }
+
+    #[test]
+    fn task_submission_reloads_grants_before_sending_an_explicit_mcp_selection() {
+        let mut app = crate::tests::fixture();
+        let project = app.settings.project.unwrap();
+        let mut dialog = Dialog::task(app.server.clone(), project, None);
+        let Dialog::Task(task) = &mut dialog else { unreachable!() };
+        task.draft.prompt = "Keep this local prompt".into();
+        task.draft.local_mcps = Some(vec!["revoked".into(), "promoted".into(), "remote".into()]);
+        task.submit(&mut app, TaskSubmitAction::SaveDraft);
+        let (read, _) = task.mcp_check.expect("Read grants before preparing a write");
+        assert!(task.request.is_none());
+        assert!(app.settings.pending.is_empty());
+        app.responses.insert(read, Ok(json!({
+            "revision":7,"required":["promoted"],"optional":["remote"]
+        })));
+        let ctx = app.backend.context().clone();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| { dialog.show(ctx, &mut app); });
+        let request = app.settings.pending.iter().find(|r| r.path == "/v1/tasks/submit-with-model").unwrap();
+        assert_eq!(request.body["local_mcps"], json!(["remote"]));
+        assert_eq!(request.body["submission"]["task"]["prompt"], "Keep this local prompt");
+    }
+
     #[test]
     fn prompt_delivery_shortcuts_are_one_shot_and_shift_remains_a_newline() {
         for (modifiers,repeat,expected) in [

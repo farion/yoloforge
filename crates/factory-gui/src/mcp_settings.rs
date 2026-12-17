@@ -39,7 +39,7 @@ enum CatalogDialog {
     },
 }
 
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Deserialize, Clone, PartialEq)]
 struct Choice {
     id: String,
     name: String,
@@ -54,6 +54,7 @@ struct Editor<T> {
     draft: Option<T>,
     pending: Option<(u64, bool)>,
     load_failed: bool,
+    checked_at: Option<Instant>,
 }
 
 impl<T> Default for Editor<T> {
@@ -63,11 +64,43 @@ impl<T> Default for Editor<T> {
             draft: None,
             pending: None,
             load_failed: false,
+            checked_at: None,
         }
     }
 }
 
-impl<T: Clone + DeserializeOwned> Editor<T> {
+impl<T: Clone + DeserializeOwned + PartialEq> Editor<T> {
+    fn accept(&mut self, value: T, writing: bool) {
+        // Keep the entire dirty draft, including its original revision. Rebasing
+        // only its revision would let a stale GUI overwrite another device's save.
+        if writing || self.draft.is_none() || self.draft == self.saved {
+            self.draft = Some(value.clone());
+        }
+        self.saved = Some(value);
+        self.checked_at = Some(Instant::now());
+        self.load_failed = false;
+    }
+
+    fn sync(&mut self, app: &mut App, path: &str) {
+        // Initial loads and writes are handled by the visible editor. Background
+        // reads continue even when the settings pane or MCP menu is closed.
+        if self.saved.is_none() { return; }
+        if let Some((id, false)) = self.pending {
+            if let Some(result) = app.responses.remove(&id) {
+                self.pending = None;
+                self.checked_at = Some(Instant::now());
+                if let Some(value) = result.ok().and_then(|v| serde_json::from_value(v).ok()) {
+                    self.accept(value, false);
+                }
+            }
+        }
+        if app.online && self.pending.is_none()
+            && self.checked_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3))
+        {
+            self.pending = Some((ephemeral(app, "GET", path.into(), Value::Null), false));
+        }
+    }
+
     /// Returns true only for a confirmed save.
     fn refresh(&mut self, ui: &mut egui::Ui, app: &mut App, path: &str) -> bool {
         let mut saved = false;
@@ -79,8 +112,7 @@ impl<T: Clone + DeserializeOwned> Editor<T> {
                     .and_then(|value| serde_json::from_value::<T>(value).ok())
                 {
                     Some(value) => {
-                        self.draft = Some(value.clone());
-                        self.saved = Some(value);
+                        self.accept(value, writing);
                         if writing {
                             app.notice_success(crate::tr!("MCP-Einstellungen gespeichert."));
                             saved = true;
@@ -118,6 +150,34 @@ impl<T: Clone + DeserializeOwned> Editor<T> {
     fn save(&mut self, app: &mut App, path: &str, value: Value) {
         self.pending = Some((ephemeral(app, "PUT", path.into(), value), true));
     }
+}
+
+pub(crate) fn tick(app: &mut App) {
+    let mut state = std::mem::take(&mut app.mcp_settings);
+    state.catalog.sync(app, CATALOG);
+    state.choices.sync(app, CHOICES);
+    state.remote.entries.sync(app, REMOTE);
+    for (project, editor) in &mut state.projects {
+        editor.sync(app, &format!("/v1/projects/{project}/mcp/local"));
+    }
+    app.mcp_settings = state;
+}
+
+pub(crate) fn reconcile_selection(app: &App, project: ProjectId, selected: &mut Option<Vec<String>>) {
+    if let (Some(grants), Some(selected)) = (
+        app.mcp_settings.projects.get(&project).and_then(|e| e.saved.as_ref()), selected,
+    ) {
+        selected.retain(|id| grants.optional.contains(id) && !grants.required.contains(id));
+    }
+}
+
+pub(crate) fn receive_project(app: &mut App, project: ProjectId, grants: ProjectLocalMcps) {
+    let editor = app.mcp_settings.projects.entry(project).or_default();
+    // Supersede an older read before applying the pre-submit response.
+    if editor.pending.is_some_and(|(_, writing)| !writing) {
+        editor.pending = None;
+    }
+    editor.accept(grants, false);
 }
 
 pub fn show_catalog(ui: &mut egui::Ui, app: &mut App, bottom: f32) {
@@ -796,7 +856,9 @@ pub(crate) fn discard_project_draft(app: &mut App, project: ProjectId) {
 
 pub(crate) fn confirm_project_save(app: &mut App, project: ProjectId, value: Value) -> bool {
     let Ok(saved) = serde_json::from_value(value) else { return false; };
-    app.mcp_settings.projects.entry(project).or_default().saved = Some(saved);
+    let editor = app.mcp_settings.projects.entry(project).or_default();
+    editor.pending = None;
+    editor.accept(saved, true);
     discard_project_draft(app, project);
     true
 }
@@ -807,9 +869,9 @@ pub(crate) fn show_project(ui: &mut egui::Ui, app: &mut App, id: ProjectId, bott
     let editor = state.projects.entry(id).or_default();
     let first_load = editor.saved.is_none();
     editor.refresh(ui, app, &path);
-    if let Some(saved) = editor.saved.as_ref().filter(|_| first_load) {
-        if let Some(mut draft) = crate::project_settings::saved_pane_draft::<SetProjectLocalMcps>(app, &path) {
-            draft.settings.revision = saved.revision;
+    if editor.saved.is_some() && first_load {
+        if let Some(draft) = crate::project_settings::saved_pane_draft::<SetProjectLocalMcps>(app, &path) {
+            // A persisted draft must retain the revision it was edited against.
             editor.draft = Some(draft.settings);
         }
     }
@@ -920,7 +982,7 @@ pub fn task_choices(
     if let (Some(grants), Some(choices)) = (&editor.saved, &state.choices.saved) {
         let mut selection = selected.clone().unwrap_or_else(|| grants.optional.clone());
         let before = selection.clone();
-        selection.retain(|id| !grants.required.contains(id));
+        selection.retain(|id| grants.optional.contains(id) && !grants.required.contains(id));
         if grants.optional.is_empty() && selection.is_empty() && grants.required.is_empty() {
             ui.label(crate::tr!("Für dieses Projekt sind keine MCPs freigegeben."));
         }
@@ -944,16 +1006,6 @@ pub fn task_choices(
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-mcp-choice", &choice.id)), (response.rect, enabled, true)));
             }
         }
-        for stale in selection.clone() {
-            if !grants.optional.contains(&stale) {
-                membership(
-                    ui,
-                    &mut selection,
-                    stale.clone(),
-                    &crate::tr!("{stale} · nicht mehr freigegeben", stale = stale),
-                );
-            }
-        }
         if selection != before {
             *selected = Some(selection);
             changed = true;
@@ -964,18 +1016,6 @@ pub fn task_choices(
     }
     app.mcp_settings = state;
     changed
-}
-
-fn membership<T: Ord>(ui: &mut egui::Ui, values: &mut Vec<T>, value: T, label: &str) {
-    let mut selected = values.contains(&value);
-    if ui.checkbox(&mut selected, label).changed() {
-        if selected {
-            values.push(value);
-            values.sort_unstable();
-        } else {
-            values.retain(|entry| entry != &value);
-        }
-    }
 }
 
 mod oauth_loopback;
@@ -1659,6 +1699,57 @@ fn uses_loopback(auth: &RemoteMcpAuth) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_open_guis_refresh_grants_without_rebasing_a_local_draft() {
+        let project = ProjectId::new();
+        let initial = ProjectLocalMcps {
+            revision: Revision(1), required: vec![], optional: vec!["old".into()],
+        };
+        let current = ProjectLocalMcps {
+            revision: Revision(2), required: vec!["required".into()], optional: vec!["remote".into()],
+        };
+        let mut first = crate::tests::fixture();
+        let mut second = crate::tests::fixture();
+        for app in [&mut first, &mut second] {
+            let editor = app.mcp_settings.projects.entry(project).or_default();
+            editor.accept(initial.clone(), false);
+            editor.pending = Some((98765, false));
+            app.responses.insert(98765, Ok(json!(current)));
+        }
+        second.mcp_settings.projects.get_mut(&project).unwrap().draft.as_mut().unwrap()
+            .optional.push("local-edit".into());
+        tick(&mut first);
+        tick(&mut second);
+        assert_eq!(first.mcp_settings.projects[&project].draft.as_ref(), Some(&current));
+        assert!(project_draft(&first, project).is_none());
+        assert_eq!(second.mcp_settings.projects[&project].saved.as_ref(), Some(&current));
+        let draft = project_draft(&second, project).unwrap();
+        assert_eq!(draft["settings"]["revision"], 1, "A stale draft must conflict, not overwrite remote grants");
+        assert_eq!(draft["settings"]["optional"], json!(["old", "local-edit"]));
+        let mut selection = Some(vec!["old".into(), "required".into(), "remote".into()]);
+        reconcile_selection(&second, project, &mut selection);
+        assert_eq!(selection, Some(vec!["remote".into()]));
+        let mut defaults = None;
+        reconcile_selection(&second, project, &mut defaults);
+        assert!(defaults.is_none(), "Resolve defaults on the server, not from a cached GUI");
+    }
+
+    #[test]
+    fn confirmed_save_supersedes_an_older_background_read() {
+        let mut app = crate::tests::fixture();
+        let project = ProjectId::new();
+        let old = ProjectLocalMcps { revision: Revision(1), required: vec![], optional: vec![] };
+        let saved = ProjectLocalMcps { revision: Revision(2), optional: vec!["remote".into()], ..old.clone() };
+        let editor = app.mcp_settings.projects.entry(project).or_default();
+        editor.accept(old.clone(), false);
+        editor.pending = Some((98765, false));
+        assert!(confirm_project_save(&mut app, project, json!(saved)));
+        app.responses.insert(98765, Ok(json!(old)));
+        tick(&mut app);
+        assert_eq!(app.mcp_settings.projects[&project].saved.as_ref(), Some(&saved));
+        assert!(project_draft(&app, project).is_none());
+    }
 
     #[test]
     fn project_mcp_keeps_existing_required_grants_and_adds_new_ones_as_optional() {
