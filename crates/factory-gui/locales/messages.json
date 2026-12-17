@@ -5097,6 +5097,7 @@
   "Die Verbindung wird gerade hergestellt.": ["Die Verbindung wird gerade hergestellt.", "A connection is being established."],
   "Die vollständigen Intent-Daten müssen zuerst geladen werden.": ["Die vollständigen Intent-Daten müssen zuerst geladen werden.", "Load the full Intent data first."],
   "Dieser Anbieter ist bereits hinzugefügt.": ["Dieser Anbieter ist bereits hinzugefügt.", "This provider has already been added."],
+  "Wartet auf Claude-Modelle eines Runners.": ["Wartet auf Claude-Modelle eines Runners.", "Waiting for a Runner's Claude models."],
   "Ein Admin-Zugang ist erforderlich.": ["Ein Admin-Zugang ist erforderlich.", "Admin access is required."],
   "Ein Auswahldialog ist bereits geöffnet.": ["Ein Auswahldialog ist bereits geöffnet.", "A picker is already open."],
   "Ein Skill-Import ist bereits geöffnet.": ["Ein Skill-Import ist bereits geöffnet.", "A skill import is already open."],

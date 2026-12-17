@@ -31,6 +31,23 @@ fn claude_runner(db: &Connection) -> Result<Option<RunnerId>> {
         .map(|id| id.parse().map_err(|_| StoreError::Internal)).transpose()
 }
 
+fn bind_pending_claude_catalog(settings: &FactoryModelSettings, selected: Option<RunnerId>, eligible: bool) -> bool {
+    selected.is_none() && eligible && settings.accesses.iter().any(|access| access.id == CLAUDE_AGENT_ACCESS)
+}
+
+#[test]
+fn stateless_claude_pending_provider_binds_only_its_first_eligible_catalog() {
+    let mut settings = FactoryModelSettings {
+        revision: Revision(0), accesses: vec![], roles: RoleModels::default(), default_model: None,
+    };
+    assert!(!bind_pending_claude_catalog(&settings, None, true));
+    settings.accesses.push(ModelAccess { id: CLAUDE_AGENT_ACCESS.into(), name: "Arbeit".into(),
+        models: vec![], transports: Default::default() });
+    assert!(!bind_pending_claude_catalog(&settings, None, false));
+    assert!(bind_pending_claude_catalog(&settings, None, true));
+    assert!(!bind_pending_claude_catalog(&settings, Some(RunnerId::new()), true));
+}
+
 pub(super) fn fresh_after() -> u64 { super::super::unix_ms().saturating_sub(30_000) }
 
 fn claude_catalog_ready(db: &Connection, runner: RunnerId) -> Result<bool> {
@@ -588,38 +605,58 @@ impl Store {
             }
             _ => { tx.execute("UPDATE claude_runner_catalogs SET verified_ms=0 WHERE runner_id=$1 AND verified_ms<>0", [&key])?; }
         }
+        // A saved provider can precede its first real catalogue (e.g. consent
+        // takes effect only for newly started OpenCode processes).
+        let selected = claude_runner(&tx)?;
+        let eligible = selected.is_none() && local_runner(&tx, runner)?
+            && claude_catalog_ready(&tx, runner)? && !claude_models(&tx, runner)?.is_empty();
+        if eligible {
+            if let Some(mut settings) = factory(&tx)?.filter(|settings|
+                bind_pending_claude_catalog(settings, selected, eligible)) {
+                tx.execute("UPDATE factory_model_settings SET claude_runner_id=$1 WHERE id=1", [&key])?;
+                settings.revision.0 = settings.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
+                save_factory(&tx, &settings)?;
+                settings.accesses.iter_mut().find(|access| access.id == CLAUDE_AGENT_ACCESS)
+                    .ok_or(StoreError::Internal)?.models = claude_models(&tx, runner)?;
+                event(&tx, "models.factory_changed", "factory".into(), &settings)?;
+                changed = true;
+            }
+        }
         let ready_changed = was_ready != claude_catalog_ready(&tx, runner)?;
         tx.commit()?;
         if changed || ready_changed { self.wake_scheduler(); }
         Ok(())
     }
 
-    pub(crate) fn save_claude_agent_access(&self, name: String, runner: RunnerId) -> Result<()> {
+    pub(crate) fn save_claude_agent_access(&self, name: String, runner: Option<RunnerId>) -> Result<()> {
         let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut settings = factory(&tx)?.ok_or(StoreError::Internal)?;
         let current_runner = claude_runner(&tx)?;
-        if current_runner == Some(runner) && settings.accesses.iter().any(|a| a.id == CLAUDE_AGENT_ACCESS && a.name == name) {
+        let runner = runner.or(current_runner);
+        if current_runner == runner && settings.accesses.iter().any(|a| a.id == CLAUDE_AGENT_ACCESS && a.name == name) {
             return Ok(());
         }
-        if current_runner != Some(runner)
-            && (!local_runner(&tx, runner)? || !claude_catalog_ready(&tx, runner)? || claude_models(&tx, runner)?.is_empty()) {
-            return Err(StoreError::Invalid("Der gewählte lokale Runner meldet keine Claude-Agent-Modelle."));
+        if let Some(runner) = runner.filter(|runner| current_runner != Some(*runner)) {
+            if !local_runner(&tx, runner)? || !claude_catalog_ready(&tx, runner)? || claude_models(&tx, runner)?.is_empty() {
+                return Err(StoreError::Invalid("Der gewählte lokale Runner meldet keine Claude-Agent-Modelle."));
+            }
         }
         let exists = settings.accesses.iter().any(|a| a.id == CLAUDE_AGENT_ACCESS);
         if settings.accesses.iter().any(|a| a.id != CLAUDE_AGENT_ACCESS && a.name.trim().to_lowercase() == name.to_lowercase())
             || (!exists && settings.accesses.len() >= 64) {
             return Err(StoreError::WorkConflict);
         }
+        let models = runner.map(|runner| claude_models(&tx, runner)).transpose()?.unwrap_or_default();
         if let Some(access) = settings.accesses.iter_mut().find(|a| a.id == CLAUDE_AGENT_ACCESS) {
             access.name = name;
-            access.models = claude_models(&tx, runner)?;
+            access.models = models;
         } else {
-            settings.accesses.push(ModelAccess { id: CLAUDE_AGENT_ACCESS.into(), name, models: claude_models(&tx, runner)?, transports: Default::default() });
+            settings.accesses.push(ModelAccess { id: CLAUDE_AGENT_ACCESS.into(), name, models, transports: Default::default() });
         }
         settings.revision.0 = settings.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
         save_factory(&tx, &settings)?;
-        tx.execute("UPDATE factory_model_settings SET claude_runner_id=$1 WHERE id=1", [runner.to_string()])?;
+        tx.execute("UPDATE factory_model_settings SET claude_runner_id=$1 WHERE id=1", [runner.map(|runner| runner.to_string())])?;
         event(&tx, "models.factory_changed", "factory".into(), &settings)?;
         tx.commit()?;
         self.wake_scheduler();
