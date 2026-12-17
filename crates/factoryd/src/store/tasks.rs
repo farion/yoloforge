@@ -934,11 +934,9 @@ pub(super) fn submit_in_transaction(
               t.requested_session=None;t.routing_note=routing_note.into();
                let models = super::models::for_task(tx, t.id, t.project_id, implementer, t.draft)?;
                let repo_skills = super::skills::selected(tx, t.project_id)?;
-                let optional_mcps = match requested_mcps {
-                    Some(requested) => requested.to_vec(),
-                    None if b.id.is_none() => super::mcp::default_optional(tx, t.project_id)?,
-                    None => super::mcp::task_optional(tx, t.id)?,
-               };
+                 let optional_mcps = super::mcp::submission_optional(
+                     tx, t.project_id, t.id, requested_mcps, b.id.is_none(),
+                 )?;
                 let local_mcps = super::mcp::resolve(tx, t.project_id, &optional_mcps)?;
                super::relational::save_ticket(tx,&mut t)?;
                match submission.grill_me {

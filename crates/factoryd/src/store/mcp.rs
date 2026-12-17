@@ -181,15 +181,7 @@ pub(super) fn selected(db: &Connection, id: ProjectId) -> Result<McpProfile> {
 
 pub(super) fn resolve(db: &Connection, id: ProjectId, optional: &[String]) -> Result<McpProfile> {
     let grants = project(db, id)?;
-    let mut wanted = grants.required;
-    let allowed = optional.iter().collect::<BTreeSet<_>>();
-    if allowed.len() != optional.len() || allowed.iter().any(|id| !grants.optional.contains(id)) {
-        return Err(StoreError::Invalid(
-            "Nicht freigegebener MCP in der Aufgabenauswahl",
-        ));
-    }
-    wanted.extend(optional.iter().cloned());
-    wanted.sort_unstable();
+    let wanted = selected_ids(&grants, optional)?;
     if wanted.is_empty() {
         return Ok(McpProfile::default());
     }
@@ -206,6 +198,49 @@ pub(super) fn resolve(db: &Connection, id: ProjectId, optional: &[String]) -> Re
         }
     }
     Ok(result)
+}
+
+fn selected_ids(grants: &ProjectLocalMcps, optional: &[String]) -> Result<Vec<String>> {
+    let allowed = optional.iter().collect::<BTreeSet<_>>();
+    if allowed.len() != optional.len()
+        || allowed.iter().any(|id| !grants.optional.contains(id) && !grants.required.contains(id))
+    {
+        return Err(StoreError::Invalid(
+            "Nicht freigegebener MCP in der Aufgabenauswahl",
+        ));
+    }
+    // A formerly optional MCP may now be required. Include it once, rather
+    // than rejecting a still-authorized selection from an older client/draft.
+    let mut wanted = grants.required.clone();
+    wanted.extend(optional.iter().cloned());
+    wanted.sort_unstable();
+    wanted.dedup();
+    Ok(wanted)
+}
+
+fn reconcile_optional(grants: &ProjectLocalMcps, requested: &[String], previous: &[String]) -> Result<Vec<String>> {
+    // Only persisted selections may lose a revoked grant automatically. A new
+    // request for an unrelated MCP must still fail validation.
+    let current = requested.iter().filter(|id|
+        grants.optional.contains(id) || grants.required.contains(id) || !previous.contains(id)
+    ).cloned().collect::<Vec<_>>();
+    selected_ids(grants, &current)?;
+    Ok(current.into_iter().filter(|id| grants.optional.contains(id)).collect())
+}
+
+pub(super) fn submission_optional(
+    db: &Connection,
+    project_id: ProjectId,
+    ticket: TicketId,
+    requested: Option<&[String]>,
+    new: bool,
+) -> Result<Vec<String>> {
+    let grants = project(db, project_id)?;
+    let previous = if new { Vec::new() } else {
+        super::catalog_storage::load_task_mcps(db, ticket)?.map_or_else(Vec::new, |(_, ids)| ids)
+    };
+    let selected = requested.unwrap_or_else(|| if new { &grants.optional } else { &previous });
+    reconcile_optional(&grants, selected, &previous)
 }
 
 pub(super) fn pin(
@@ -286,7 +321,12 @@ pub(super) fn waiting_note(profile: &McpProfile) -> String {
 }
 
 pub(super) fn task_optional(db: &Connection, ticket: TicketId) -> Result<Vec<String>> {
-    Ok(super::catalog_storage::load_task_mcps(db, ticket)?.map_or_else(Vec::new, |(_, opt)| opt))
+    let project_id = db.query_row("SELECT project_id FROM tickets WHERE id=$1",
+        [ticket.to_string()], |row| row.get::<_, String>(0))?;
+    let project_id = project_id.parse().map_err(|_| StoreError::Internal)?;
+    let grants = project(db, project_id)?;
+    let previous = super::catalog_storage::load_task_mcps(db, ticket)?.map_or_else(Vec::new, |(_, opt)| opt);
+    reconcile_optional(&grants, &previous, &previous)
 }
 
 pub(super) fn default_optional(db: &Connection, project_id: ProjectId) -> Result<Vec<String>> {
@@ -342,6 +382,70 @@ pub(super) fn runner_ready(db: &Connection, runner: RunnerId, pinned: &McpProfil
 
 fn local_mcps_enabled_on(profile: &McpProfile, runner: RunnerId) -> bool {
     profile.local.iter().all(|mcp| mcp.enabled_on(runner))
+}
+
+#[cfg(test)]
+mod stateless_mcp_selection {
+    use super::*;
+
+    fn grants() -> ProjectLocalMcps {
+        ProjectLocalMcps {
+            revision: Revision(2),
+            required: vec!["required".into()],
+            optional: vec!["local".into(), "remote".into()],
+        }
+    }
+
+    fn ids(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).into()).collect()
+    }
+
+    #[test]
+    fn promoted_optional_is_required_exactly_once() {
+        assert_eq!(selected_ids(&grants(), &ids(&["required", "remote"])).unwrap(),
+            ids(&["remote", "required"]));
+        assert_eq!(reconcile_optional(&grants(), &ids(&["required", "remote"]), &[]).unwrap(),
+            ids(&["remote"]));
+    }
+
+    #[test]
+    fn revoked_persisted_selection_does_not_block_saving() {
+        let previous = ids(&["revoked", "required", "local"]);
+        assert_eq!(reconcile_optional(&grants(), &previous, &previous).unwrap(), ids(&["local"]));
+        assert_eq!(reconcile_optional(&grants(), &ids(&["revoked", "remote"]), &previous).unwrap(),
+            ids(&["remote"]));
+    }
+
+    #[test]
+    fn revoked_selection_is_not_replaced_by_new_optional_defaults() {
+        let previous = ids(&["revoked"]);
+        assert!(reconcile_optional(&grants(), &previous, &previous).unwrap().is_empty());
+        assert!(reconcile_optional(&grants(), &[], &previous).unwrap().is_empty());
+        assert_eq!(selected_ids(&grants(), &[]).unwrap(), ids(&["required"]));
+    }
+
+    #[test]
+    fn unrelated_requested_mcp_stays_forbidden() {
+        let previous = ids(&["revoked"]);
+        assert!(matches!(reconcile_optional(&grants(), &ids(&["foreign"]), &previous),
+            Err(StoreError::Invalid(_))));
+        assert!(matches!(selected_ids(&grants(), &ids(&["foreign"])),
+            Err(StoreError::Invalid(_))));
+    }
+
+    #[test]
+    fn duplicate_authorized_selections_stay_invalid() {
+        for id in ["required", "local"] {
+            assert!(matches!(reconcile_optional(&grants(), &ids(&[id, id]), &[]),
+                Err(StoreError::Invalid(_))));
+        }
+    }
+
+    #[test]
+    fn new_intent_keeps_all_optional_defaults() {
+        let grants = grants();
+        assert_eq!(reconcile_optional(&grants, &grants.optional, &[]).unwrap(), grants.optional);
+    }
 }
 
 #[test]
