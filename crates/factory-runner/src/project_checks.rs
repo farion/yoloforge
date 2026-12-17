@@ -73,14 +73,18 @@ async fn pipe<R:AsyncRead+Unpin>(mut reader:R,sender:mpsc::Sender<Vec<u8>>) {
 async fn report(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,id:RequestId,
     update:&wire::Update) -> Result<()> {
     // Same offset and bytes are safe to retry after an acknowledgement is lost.
+    let mut last_error=String::new();
     for _ in 0..3 {
         match client.update_project_check(runner,reg,id,update).await {
             Ok(true)=>return Ok(()),
             Ok(false)=>return Err(ValidationInterrupted("Factory rejected the validation lease; execution stopped".into()).into()),
-            Err(_)=>tokio::time::sleep(Duration::from_secs(1)).await,
+            Err(error)=>{
+                last_error=format!("{error:#}");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            },
         }
     }
-    Err(ValidationInterrupted("Factory did not acknowledge validation updates after three attempts; execution stopped".into()).into())
+    Err(ValidationInterrupted(format!("Factory did not acknowledge validation updates after three attempts: {last_error}; execution stopped")).into())
 }
 
 #[derive(Debug)]
