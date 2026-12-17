@@ -475,6 +475,29 @@ public final class IntentFlowTest {
         assertEquals(IntentFlow.DirectsAttention.IDLE,new IntentFlow(snapshot).directsAttention("demo",true,null));
     }
 
+    @Test public void directsIndicatorKeepsInputVisibleWhenNavigationOnlyContainsCounts() throws Exception {
+        var question=new JSONObject("{\"id\":\"question\",\"project_id\":\"demo\",\"state\":\"open\",\"current_command_id\":\"waiting\"}");
+        var snapshot=new JSONObject().put("directs",new JSONArray().put(question)).put("commands",new JSONArray().put(
+            new JSONObject("{\"id\":\"waiting\",\"kind\":\"run_agent\",\"state\":\"accepted\",\"agent_progress\":{\"phase\":\"waiting_input\"}}")));
+        var navigation=new JSONObject().put("project_id","demo").put("working_agents",0).put("activity_working",0);
+        var attention=new IntentFlow(snapshot).directsAttention("demo",true,navigation);
+        assertEquals(IntentFlow.DirectsAttention.NEEDS_INPUT,attention);
+        assertEquals(FactoryStyle.AMBER,attention.color);
+        assertEquals(R.drawable.ic_question,attention.icon);
+        assertNotEquals(0,attention.icon);
+        assertEquals(IntentFlow.DirectsAttention.NEEDS_INPUT,
+            new IntentFlow(snapshot).directsAttention("demo",true,navigation.put("directs_attention",JSONObject.NULL)));
+        assertEquals(IntentFlow.DirectsAttention.IDLE,
+            new IntentFlow(snapshot).directsAttention("other",true,navigation));
+        assertEquals(IntentFlow.DirectsAttention.IDLE,
+            new IntentFlow(snapshot).directsAttention("demo",false,navigation));
+        navigation.put("directs_attention","idle");
+        assertEquals(IntentFlow.DirectsAttention.IDLE,new IntentFlow(snapshot).directsAttention("demo",true,navigation));
+        navigation.remove("directs_attention");
+        snapshot.put("server_capabilities",new JSONArray().put("indexed-desktop-reads-v1"));
+        assertEquals(IntentFlow.DirectsAttention.IDLE,new IntentFlow(snapshot).directsAttention("demo",true,navigation));
+    }
+
     @Test public void intentMenuCountsOnlyProjectDraftsAndDoesNotCountAPagedSnapshot() throws Exception {
         JSONArray tickets=new JSONArray()
             .put(new JSONObject().put("project_id","demo").put("status","draft"))
