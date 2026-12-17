@@ -653,9 +653,22 @@ final class IntentFlow {
             .thenComparing(t->t.optString("id"));
         // Match the server page order so older results cannot jump ahead on refill.
         if(stage==RESULT)tickets.sort(createdOrder.reversed());
-        else tickets.sort(Comparator.comparingInt(this::attention)
+        else tickets.sort(Comparator.comparingInt(this::overviewOrder)
             .thenComparing(Comparator.comparingInt((JSONObject t)->t.optInt("priority")).reversed())
             .thenComparing(createdOrder));
+    }
+    private int overviewOrder(JSONObject ticket){
+        // Same activity/attention groups as the desktop overview's Card sort key.
+        IntentState state=state(ticket);
+        boolean waiting=state.requiresAttention()&&(state.permits("answer")||state.permits("implement"));
+        boolean failure=!waiting&&state.requiresAttention()&&List.of("warning","error").contains(state.tone());
+        JSONObject run=currentRun(ticket);
+        boolean active=!"Hidden".equals(state.column)&&!waiting&&!failure&&"accepted".equals(field(run,"state"));
+        boolean analyzing=analyzing(ticket);
+        boolean running=active&&agent(run)&&List.of("Wird gestartet","In Bearbeitung","Wird fortgesetzt","Wird abgeschlossen")
+            .contains(sessionStatus(run));
+        int group=waiting?0:failure?1:active||analyzing?2:3;
+        return (running||analyzing||waiting?0:4)+group;
     }
     boolean working(JSONObject c){return "accepted".equals(field(c,"state"))&&"online".equals(field(runner(c),"connection"))
         && (phase(c).isEmpty()||Arrays.asList("starting","running","finalizing").contains(phase(c)))
