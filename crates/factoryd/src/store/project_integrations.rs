@@ -584,6 +584,7 @@ impl Store {
     fn personal_merger_tick(&self) -> Result<()> {
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = connection.transaction()?;
+        super::project_checks::recover_lease_interruptions(&db)?;
         let now = super::super::unix_ms();
         // Keep the failed candidate as the required source parent. A repair
         // must pass the same deterministic gate before it can advance main.
