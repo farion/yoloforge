@@ -42821,6 +42821,17 @@
           },
           "timeline": {
             "type": "boolean"
+          },
+          "git_integration": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
@@ -42836,6 +42847,26 @@
             "type": "string"
           },
           "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "intent_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_name": {
             "anyOf": [
               {
                 "type": "string"
@@ -42918,6 +42949,17 @@
             "items": {
               "$ref": "#/components/schemas/protocol.project_sync.MergerGitOperation"
             }
+          },
+          "git_integration": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "git_next_before": {
             "anyOf": [

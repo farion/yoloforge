@@ -50,17 +50,19 @@ final class ProjectAutomation {
         boolean complete(){return metadata!=null&&"integrated".equals(IntentFlow.child(metadata,"progress").optString("status"));}
         String title(){
             if(metadata==null){
-                if(key.startsWith("git-batch/"))return "Repository abgleichen";
-                if(key.startsWith("step/git_operations/")&&!steps.isEmpty()){
-                    JSONArray args=steps.values().iterator().next().value.optJSONArray("arguments");
-                    return "Git "+(args==null?"":args.optString("-c".equals(args.optString(0))?6:0))+" durchführen";
-                }
+                if(!steps.isEmpty()&&"git_operations".equals(steps.values().iterator().next().kind))
+                    return gitTaskTitle(steps.values().iterator().next().value);
                 return "Integrator-Auftrag ausführen";
             }
             String title=IntentFlow.field(metadata,"title");
-            return !title.isEmpty()?"Intent „"+title+"“ integrieren":
-                metadata.optString("source").startsWith("engineer/")?"Skriptänderungen integrieren · "+metadata.optString("source"):
-                metadata.optString("source").startsWith("desktop/")||metadata.optString("source").startsWith("personal/")?"Lokale Änderungen synchronisieren · "+metadata.optString("source"):
+            String source=metadata.optString("source");
+            String name=IntentFlow.field(metadata,"source_name");
+            if(name.isEmpty())name=source.substring(source.indexOf('/')+1);
+            String intentKey=IntentFlow.field(metadata,"intent_key");
+            return !title.isEmpty()?(intentKey.isEmpty()?"Intent":intentKey)+" „"+title+"“ integrieren":
+                source.startsWith("engineer/")?"Skriptänderungen integrieren":
+                source.startsWith("desktop/")?"Lokale Kopie "+name+" → Factory abgleichen":
+                source.startsWith("personal/")?"Runner "+name+" → Factory abgleichen":
                     "Änderungen integrieren #"+metadata.optLong("integration");
         }
         String current(){
@@ -71,11 +73,27 @@ final class ProjectAutomation {
             if(repairing())return progress.optBoolean("working")?"Validierungsfehler beheben":"Wartet auf den Integrator";
             String status=integrationStatus(progress);
             String commit=IntentFlow.field(progress,"commit");
-            return complete()&&!commit.isEmpty()?status+" · "+commit.substring(0,Math.min(12,commit.length())):status;
+            return complete()?commit.substring(0,Math.min(12,commit.length())):status;
         }
         boolean repairing(){return metadata!=null&&"conflict".equals(IntentFlow.child(metadata,"progress").optString("status"))
             &&steps.values().stream().filter(e->"validations".equals(e.kind))
                 .max(Comparator.comparingLong(e->e.time)).map(ProjectAutomation::stepFailed).orElse(false);}
+    }
+    static String gitTaskTitle(JSONObject git){
+        JSONArray args=git.optJSONArray("arguments");
+        String operation=args==null?"":args.optString("-c".equals(args.optString(0))?6:0);
+        return switch(operation){
+            case "symbolic-ref" -> "Factory-Arbeitsbranch lesen";
+            case "rev-parse" -> "Factory-Commit ermitteln";
+            case "status" -> "Factory-Arbeitsbereich prüfen";
+            case "fetch" -> "Commits in den Factory-Arbeitsbereich laden";
+            case "merge-tree" -> "Änderungen im Factory-Arbeitsbereich zusammenführen";
+            case "update-ref" -> "Factory-Referenz aktualisieren";
+            case "checkout","switch" -> "Factory-Arbeitsbranch wechseln";
+            case "log" -> "Factory-Commitverlauf lesen";
+            case "diff" -> "Änderungen im Factory-Arbeitsbereich vergleichen";
+            default -> "Factory · git "+operation+" · "+git.optString("directory");
+        };
     }
     /** Insertion-ordered presentation cache. Updates replace facts, never parent rows. */
     static final class TaskList {

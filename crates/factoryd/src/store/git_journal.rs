@@ -4,6 +4,7 @@ use factory_protocol::project_sync::{MergerGitLog, MergerGitOperation, MergerInt
 use std::{cell::RefCell,path::Path,process::Output};
 
 struct Operation {
+    integration: Option<u64>,
     started: u64,
     finished: u64,
     directory: String,
@@ -15,6 +16,17 @@ struct Operation {
     truncated: bool,
 }
 thread_local! { static CAPTURES: RefCell<Vec<Vec<Operation>>> = const {RefCell::new(Vec::new())}; }
+thread_local! { static INTEGRATION: std::cell::Cell<Option<u64>> = const {std::cell::Cell::new(None)}; }
+
+/// Keep batched merges attached to the job whose tip is being merged.
+pub(super) fn for_integration<T>(integration:u64, action:impl FnOnce()->T)->T {
+    struct Restore(Option<u64>);
+    impl Drop for Restore {
+        fn drop(&mut self) {INTEGRATION.with(|current|current.set(self.0));}
+    }
+    let _restore=Restore(INTEGRATION.with(|current|current.replace(Some(integration))));
+    action()
+}
 
 const STREAM_LIMIT: usize = 64 * 1024;
 
@@ -63,7 +75,7 @@ pub(super) fn record(directory: &Path, args: &[&str], started: u64, output: &std
                 Ok(o)=>bounded_output(&o.stdout,&o.stderr),
                 Err(error)=>bounded_output(&[],error.to_string().as_bytes()),
             };
-            capture.push(Operation {started,finished:crate::unix_ms().max(started),
+            capture.push(Operation {integration:INTEGRATION.with(|current|current.get()),started,finished:crate::unix_ms().max(started),
                 directory:directory.to_string_lossy().into_owned(),args:args.iter().map(|s|(*s).to_owned()).collect(),
                 exit:output.as_ref().ok().and_then(|o|o.status.code()),spawn_failed:output.is_err(),stdout,stderr,truncated});
         }
@@ -81,6 +93,7 @@ impl Capture {
         self.finished=true;
         let mut batch=None;
         for operation in operations {
+            let integration=operation.integration.or(integration);
             // Exact JSON escaping is measured only in the application. Persist
             // the typed byte bound, never a serialized command document.
             let response_bytes=response_bytes(&operation.directory,&operation.args)?;
@@ -158,7 +171,8 @@ pub(super) fn milestone(db: &Transaction<'_>, project: ProjectId, integration: u
 }
 
 pub(super) fn page(db: &Connection, project: ProjectId, before: Option<u64>, timeline: bool, view: &mut MergerView) -> Result<()> {
-    let filter=if timeline {""} else {" AND integration_step IS NULL"};
+    let filter=format!("{}{}",if timeline {""} else {" AND integration_step IS NULL"},
+        view.git_integration.map(|id|format!(" AND integration_sequence={id}")).unwrap_or_default());
     // Budget before loading arguments. The extra candidate is only a lookahead.
     let candidates=db.prepare(&format!("WITH candidates AS (
         SELECT sequence,integration_sequence,started_ms,finished_ms,directory,exit_code,spawn_failed,response_bytes,
@@ -213,6 +227,26 @@ pub(super) fn page(db: &Connection, project: ProjectId, before: Option<u64>, tim
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_batched_merges_keep_each_intents_git_owner_and_restore_scope() {
+        let capture=Capture::start();
+        let directory=Path::new("/factory");
+        let failed=Err(std::io::Error::other("test"));
+        record(directory,&["rev-parse","HEAD"],1,&failed);
+        for id in [7,8] {
+            for_integration(id,||record(directory,&["merge-tree"],2,&failed));
+        }
+        for_integration(9,|| {
+            for_integration(10,||record(directory,&["merge-tree"],3,&failed));
+            record(directory,&["log"],4,&failed);
+        });
+        record(directory,&["log"],5,&failed);
+        CAPTURES.with(|captures|assert_eq!(captures.borrow().last().unwrap().iter()
+            .map(|operation|operation.integration).collect::<Vec<_>>(),
+            [None,Some(7),Some(8),Some(10),Some(9),None]));
+        drop(capture);
+    }
 
     #[test]
     fn stateless_capture_identity_is_a_project_scoped_foreign_key_not_a_copied_status() {
