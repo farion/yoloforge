@@ -8,15 +8,18 @@ final class ModelLabels {
     static String label(JSONObject selection,String providerKey,JSONArray accesses){
         if(selection==null)return "";
         String model=selection.optString("model_id",""),provider=selection.optString(providerKey,"");
+        String providerId=provider;
+        boolean named=false;
         if(accesses!=null&&!provider.isEmpty())for(int i=0;i<accesses.length();i++){
             JSONObject access=accesses.optJSONObject(i);
             if(access!=null&&provider.equals(access.optString("id"))){
                 String name=access.optString("name","");
-                if(!name.isBlank())provider=name;
+                if(!name.isBlank()){provider=name;named=true;}
                 break;
             }
         }
-        return model.isEmpty()||provider.isEmpty()?model:model+" / "+provider;
+        if(!named&&providerId.startsWith("factory-"))provider="";
+        return model.isEmpty()?provider:provider.isEmpty()?model:model+" / "+provider;
     }
 
     static boolean sameSelection(JSONObject first,JSONObject second){
