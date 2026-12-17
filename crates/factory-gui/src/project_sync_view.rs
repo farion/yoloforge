@@ -1128,6 +1128,11 @@ mod tests {
         assert_ne!(gear_angle(&earlier), gear_angle(&output));
         frame(&mut app, size, crate::tests::click_events(bounds.center()));
         assert!(matches!(app.dialog, Some(crate::dialogs::Dialog::RunnerDetails(_))));
+        app.dialog=None;
+        frame(&mut app,size,vec![]);
+        frame(&mut app,size,crate::tests::click_events(local.center()));
+        assert!(matches!(app.dialog,Some(crate::dialogs::Dialog::LocalCopy {project:id,..}) if id==project));
+        assert!(app.settings.pending.is_empty());
     }
 
     #[test]
