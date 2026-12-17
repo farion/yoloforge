@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const SCHEMA_VERSION: u32 = 30;
+pub(crate) const SCHEMA_VERSION: u32 = 31;
 
 mod storage;
 mod checkpoints;
@@ -78,6 +78,12 @@ impl Drop for WorkClaim<'_> {
 }
 
 impl Journal {
+    /// Write ahead: a lost response must never interrupt a subsequent native turn.
+    pub(crate) fn begin_session_interrupt(&self, command: CommandId, request: RequestId) -> Result<bool> {
+        Ok(self.db.execute("INSERT OR IGNORE INTO session_interrupt_attempts(request_id,command_id) VALUES(?1,?2)",
+            params![request.to_string(), command.to_string()])? == 1)
+    }
+
     // Inbox and maintenance share a journal. Only jobs touching the same
     // stream/session exclude each other; never wait behind unrelated I/O.
     pub(crate) fn claim(&self, stream: Option<StreamId>, root: CommandId) -> Option<WorkClaim<'_>> {
@@ -225,6 +231,12 @@ impl Journal {
             tx.execute_batch("CREATE TABLE failed_inbox_cancellations(
                 command_id TEXT PRIMARY KEY REFERENCES commands(id) ON DELETE CASCADE);
                 PRAGMA user_version=30")?;
+        }
+        if version < 31 {
+            tx.execute_batch("CREATE TABLE session_interrupt_attempts(
+                request_id TEXT PRIMARY KEY,
+                command_id TEXT NOT NULL REFERENCES commands(id) ON DELETE CASCADE);
+                PRAGMA user_version=31")?;
         }
         let json_artifacts: i64 = tx.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE sql IS NOT NULL AND sql LIKE '%json_%'",

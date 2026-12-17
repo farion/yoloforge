@@ -15448,6 +15448,107 @@
         }
       }
     },
+    "/v1/commands/{id}/interrupt": {
+      "post": {
+        "operationId": "post_v1_commands_id_interrupt",
+        "tags": [
+          "review_routes"
+        ],
+        "summary": "Interrupt session",
+        "description": "Implemented by `review_routes::interrupt_session` in `crates/factoryd/src/review_routes.rs`.",
+        "x-rust-handler": "review_routes::interrupt_session",
+        "x-rust-source": "crates/factoryd/src/review_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.InterruptSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.InterruptSession"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/commands/{id}/manual-prompt": {
       "post": {
         "operationId": "post_v1_commands_id_manual_prompt",
@@ -26997,6 +27098,132 @@
         }
       }
     },
+    "/v1/runners/{runner}/commands/{id}/interrupt": {
+      "post": {
+        "operationId": "post_v1_runners_runner_commands_id_interrupt",
+        "tags": [
+          "work_routes"
+        ],
+        "summary": "Poll session interrupt",
+        "description": "Implemented by `work_routes::poll_session_interrupt` in `crates/factoryd/src/work_routes.rs`.",
+        "x-rust-handler": "work_routes::poll_session_interrupt",
+        "x-rust-source": "crates/factoryd/src/work_routes.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/core.RequestId"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.SessionInterruptPoll"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/runners/{runner}/commands/{command}/project-knowledge-grant": {
       "post": {
         "operationId": "post_v1_runners_runner_commands_command_project_knowledge_grant",
@@ -35115,6 +35342,23 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
+      "protocol.InterruptSession": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "command_id": {
+            "$ref": "#/components/schemas/core.CommandId"
+          }
+        },
+        "required": [
+          "request_id",
+          "command_id"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
       "protocol.ManualPromptReceipt": {
         "allOf": [
           {
@@ -36273,6 +36517,29 @@
           "images"
         ],
         "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
+      "protocol.SessionInterruptPoll": {
+        "type": "object",
+        "properties": {
+          "ownership_epoch": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "settled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.RequestId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ownership_epoch"
+        ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
       "protocol.SessionPromptQueuePoll": {

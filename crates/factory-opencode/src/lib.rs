@@ -113,6 +113,27 @@ fn claude_catalog_uses_enabled_native_ids_not_provider_ids_or_variants() {
 }
 
 #[tokio::test]
+async fn session_interrupt_turn_resumes_control_work_but_pause_does_not() {
+    use axum::{extract::Query, routing::post, Json, Router};
+    use std::{collections::BTreeMap, sync::{Arc, Mutex}};
+    let queries = Arc::new(Mutex::new(Vec::new()));
+    let observed = queries.clone();
+    let router = Router::new().route("/api/session/ses_test/interrupt", post(
+        move |Query(query): Query<BTreeMap<String, String>>| {
+            observed.lock().unwrap().push(query["resume"].clone());
+            async { Json(serde_json::json!({"data":{"interrupted":true}})) }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = OpenCodeClient::from_credentials(format!("http://{}", listener.local_addr().unwrap()), "test".into()).unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    client.interrupt_turn("ses_test").await.unwrap();
+    client.interrupt("ses_test").await.unwrap();
+    assert_eq!(*queries.lock().unwrap(), ["true", "false"]);
+    assert!(client.interrupt_turn("../other").await.is_err());
+    server.abort();
+}
+
+#[tokio::test]
 async fn claude_catalog_uses_the_registered_opencode_server() {
     use axum::{http::{HeaderMap, StatusCode}, routing::get, Json, Router};
     let server = Router::new().route("/api/model", get(|headers: HeaderMap| async move {
@@ -575,6 +596,13 @@ impl OpenCodeClient {
             None,
         )
         .await?;
+        Ok(())
+    }
+    /// Cancel only the running turn. Pending steering/control work may continue;
+    /// ordinary queued messages remain queued, as in OpenCode's session shortcut.
+    pub async fn interrupt_turn(&self, session: &str) -> Result<()> {
+        safe_id(session)?;
+        self.request(Method::POST, &format!("/api/session/{session}/interrupt?resume=true"), None).await?;
         Ok(())
     }
     pub async fn question_detail(

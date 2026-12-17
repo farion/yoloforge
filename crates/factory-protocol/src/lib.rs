@@ -753,6 +753,27 @@ pub struct PromptSession {
 pub const SESSION_PROMPT_QUEUE_CAPABILITY: &str = "session-prompt-queue-v1";
 pub const SESSION_PROMPT_CONTINUATION_CAPABILITY: &str = "session-prompt-continuation-v1";
 pub const SESSION_PROMPT_STEERING_CAPABILITY: &str = "session-prompt-steering-v3";
+pub const SESSION_INTERRUPT_CAPABILITY: &str = "session-interrupt-v1";
+
+/// Pin cancellation to an execution, never to whichever turn runs later.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InterruptSession {
+    pub request_id: RequestId,
+    pub command_id: CommandId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SessionInterruptPoll {
+    pub ownership_epoch: u64,
+    pub settled: Option<RequestId>,
+}
+
+pub fn session_interruptible(command: &RunnerCommand) -> bool {
+    command.state == CommandState::Accepted && command.kind == CommandKind::RunAgent
+        && command.agent_spec.as_ref().is_some_and(|s| factory_agent_name(&s.role).is_none())
+        && command.agent_progress.as_ref().is_some_and(|p| matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput))
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

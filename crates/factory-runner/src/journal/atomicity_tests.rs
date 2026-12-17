@@ -3,6 +3,23 @@ use factory_protocol::input_purges::{InputPurgeCommand, InputPurgeJob};
 
 const SERVER: &str = "http://factory.invalid";
 
+#[test]
+fn session_interrupt_attempt_survives_restart_without_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let runner = RunnerId::new();
+    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    let command = command(runner);
+    journal.receive(command.clone()).unwrap();
+    let request = RequestId::new();
+    assert!(journal.begin_session_interrupt(command.id, request).unwrap());
+    assert!(!journal.begin_session_interrupt(command.id, request).unwrap());
+    drop(journal);
+    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    assert!(!journal.begin_session_interrupt(command.id, request).unwrap());
+    assert!(journal.begin_session_interrupt(command.id, RequestId::new()).unwrap());
+}
+
 fn command(runner_id: RunnerId) -> RunnerCommand {
     RunnerCommand {
         id: CommandId::new(),

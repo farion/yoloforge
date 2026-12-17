@@ -405,6 +405,16 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),None).map_err(store_error)?;
         return Ok(());
     }
+    if factory_protocol::session_interruptible(command) {
+        let native = observed.as_ref().context("Native session missing for interrupt")?;
+        ensure!(native["id"] == session && native["metadata"]["factory_command"] == command.session_root().to_string(),
+            "Session interrupt identity differs");
+        let active = client.active(&session).await?;
+        if store.take_factory_session_interrupt(command).map_err(store_error)? {
+            if active { client.interrupt_turn(&session).await?; }
+            return Ok(());
+        }
+    }
     let mut external=Vec::new();
     for (kind,name) in [(QuestionKind::Form,"form"),(QuestionKind::Permission,"permission")] {
         let values=client.session_items(&session,name).await?;

@@ -3373,6 +3373,8 @@ impl App {
                 .and_then(|spec| factory_core::factory_agent_name(&spec.role))
         };
         let panel_id = ui.make_persistent_id(("session-prompt", root));
+        let interrupt_target = execution.filter(|_| factory_agent.is_none()).cloned();
+        crate::session_interrupt::handle(ui, self, interrupt_target);
         let footer_height = crate::dialogs::SessionPromptFooter::ROW_HEIGHT + conversation::SURFACE_INSET.sum().y + 8.0;
         let previous_height = egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
             .map_or(footer_height, |state| state.rect.height());
@@ -4253,10 +4255,9 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
         crate::tr!("Wartet auf OpenCode"), crate::tr!("OpenCode-Modell prüfen"), crate::tr!("Wartet auf Ausführungsumgebung"),
         crate::tr!("Runner offline"), crate::tr!("Orchestrator · Runner offline"),
         crate::tr!("Unterbrochen"), crate::tr!("Pause angefordert – wartet auf Runner"),
-        crate::tr!("Stopp nicht nachgewiesen – Runner-Verbindung prüfen"), crate::tr!("Beendigung ungeklärt"),
-        crate::tr!("Offen"), crate::tr!("Abgelehnt"), crate::tr!("Ungeklärt"),
+        crate::tr!("Offen"), crate::tr!("Abgelehnt"),
         crate::tr!("Antwort erforderlich"), crate::tr!("Antwort abgelehnt · erneut prüfen"),
-        crate::tr!("Wartet auf Wiederholung"), crate::tr!("Orchestrator wartet"), crate::tr!("Zustellung ungeklärt"),
+        crate::tr!("Wartet auf Wiederholung"), crate::tr!("Orchestrator wartet"),
         crate::tr!("Merger-Wiederaufnahme braucht einen neueren Runner"),
         crate::tr!("Runner unterstützt Merger nicht"), crate::tr!("Runner unterstützt Git Merge nicht"),
         crate::tr!("Projekt pausiert"), crate::tr!("Verteilung pausiert"),

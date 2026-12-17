@@ -61,6 +61,20 @@ pub(super) async fn queue_session_prompt(
     db_call(request_id, move || app.store.admit_session_prompt(root, body, &runners, allow_continuation)).await
 }
 
+pub(super) async fn interrupt_session(
+    State(app): State<App>, Path(root): Path<CommandId>,
+    body: Result<Json<InterruptSession>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid session interrupt request");
+    };
+    let mut runners: Vec<_> = app.registry.read().await.entries.iter()
+        .filter(|(_, runner)| runner.input.capabilities.iter().any(|c| c == SESSION_INTERRUPT_CAPABILITY))
+        .map(|(id, _)| *id).collect();
+    runners.push(FACTORY_EXECUTOR_ID.parse().expect("Factory executor ID"));
+    db_call(body.request_id, move || app.store.interrupt_session(root, body, &runners)).await
+}
+
 pub(super) async fn steer_session_prompt(
     State(app): State<App>, Path(root): Path<CommandId>,
     body: Result<Json<SteerSessionPrompt>, JsonRejection>,

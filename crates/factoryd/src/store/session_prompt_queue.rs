@@ -1,6 +1,62 @@
 use super::*;
 
 impl Store {
+    /// Factory-hosted sessions have no remote Runner journal. Consume the same
+    /// durable request locally before making the non-idempotent native call.
+    pub fn take_factory_session_interrupt(&self, command: &RunnerCommand) -> Result<bool> {
+        let actor = super::factory_merger::actor();
+        if command.runner_id != actor { return Err(StoreError::WorkConflict); }
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let tx = db.transaction()?;
+        check_poll(&tx, actor, command.id, command.ownership_epoch, 0)?;
+        let taken = tx.execute("UPDATE session_interrupts SET settled=TRUE WHERE request_id=(
+            SELECT request_id FROM session_interrupts WHERE command_id=$1 AND NOT settled ORDER BY request_id LIMIT 1)",
+            [command.id.to_string()])? != 0;
+        tx.commit()?;
+        Ok(taken)
+    }
+
+    pub fn interrupt_session(&self, root: CommandId, body: InterruptSession, supported: &[RunnerId]) -> Result<InterruptSession> {
+        self.mutate(body.request_id, &format!("session.interrupt/{root}"), &body, |tx| {
+            let command = super::command_storage::load(tx, body.command_id)?;
+            check_poll(tx, command.runner_id, command.id, command.ownership_epoch, 0)?;
+            if command.session_root() != root || !supported.contains(&command.runner_id)
+                || !session_interruptible(&command) || sealed(tx, command.id)?
+                || super::sessions::closed(tx, root)?
+                || super::tasks::deletion_stop_requested(tx, command.id)?
+            {
+                return Err(StoreError::WorkConflict);
+            }
+            // Hold automatic scheduling just as an explicit user prompt does.
+            if super::workflow_storage::direct_by_root(tx, root)?.is_none() {
+                let (_, owner, mut ticket) = super::manual_sessions::context(tx, root)?;
+                if !super::manual_sessions::held(tx, owner.id)? {
+                    super::manual_sessions::take_over(tx, &command, &owner, &mut ticket)?;
+                }
+            }
+            super::agent_handoff::supersede(tx, root)?;
+            // Multiple gestures before the Runner polls mean one interruption.
+            tx.execute("INSERT INTO session_interrupts(request_id,command_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
+                params![body.request_id.to_string(), command.id.to_string()])?;
+            Ok(body.clone())
+        })
+    }
+
+    pub fn poll_session_interrupt(&self, runner: RunnerId, id: CommandId, poll: SessionInterruptPoll) -> Result<Option<RequestId>> {
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let tx = db.transaction()?;
+        check_poll(&tx, runner, id, poll.ownership_epoch, 0)?;
+        if let Some(settled) = poll.settled {
+            tx.execute("UPDATE session_interrupts SET settled=TRUE WHERE command_id=$1 AND request_id=$2",
+                params![id.to_string(), settled.to_string()])?;
+        }
+        let next: Option<String> = tx.query_row(
+            "SELECT request_id FROM session_interrupts WHERE command_id=$1 AND NOT settled ORDER BY request_id LIMIT 1",
+            [id.to_string()], |r| r.get(0)).optional()?;
+        tx.commit()?;
+        next.map(|id| id.parse().map_err(|_| StoreError::Internal)).transpose()
+    }
+
     pub fn queue_session_prompt(
         &self, root: CommandId, body: PromptSession, supported: &[RunnerId],
     ) -> Result<QueuedPromptReceipt> {
