@@ -6,15 +6,30 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectAutomationTest {
+    @Test public void legacyGitReadsStayUnderOneSyncWithAllCommandsVisible() throws Exception {
+        var list=new ProjectAutomation.TaskList();
+        JSONArray git=new JSONArray();
+        for(String operation:java.util.List.of("symbolic-ref","status","rev-parse","fetch"))
+            git.put(new JSONObject().put("sequence",git.length()+1).put("arguments",new JSONArray().put(operation)));
+        var view=new JSONObject().put("git_operations",git);
+        var rows=list.update(view,ProjectAutomation.timeline(view),java.util.List.of());
+        assertEquals(1,rows.size());
+        assertEquals("Sync durchführen",rows.get(0).title());
+        assertEquals(4,rows.get(0).steps.size());
+    }
+
     @Test public void intentTitlesUseServerKeysAndNamedSyncEndpoints() throws Exception {
         var a=new ProjectAutomation.Task("integration/7");
         a.metadata=task(7,"command","integrated").put("intent_key","YOLO-123").put("title","foobar");
         assertEquals("YOLO-123 „foobar“ integrieren",a.title());
         a.metadata.remove("title");
+        a.metadata.remove("intent_key");
         a.metadata.put("source","personal/id").put("source_name","Laptop");
-        assertEquals("Runner Laptop → Factory abgleichen",a.title());
+        assertEquals("Sync durchführen · Laptop",a.title());
         a.metadata.put("source","desktop/id").put("source_name","Desktop (Linux)");
-        assertEquals("Lokale Kopie Desktop (Linux) → Factory abgleichen",a.title());
+        assertEquals("Sync durchführen · Desktop (Linux)",a.title());
+        a.metadata.getJSONObject("progress").put("status","conflict");
+        assertEquals("Sync reparieren · Desktop (Linux)",a.title());
     }
 
     @Test public void lazyGitPagesStayWithTheirIntentAndDeduplicate() throws Exception {
@@ -28,7 +43,6 @@ public class ProjectAutomationTest {
         var rows=list.update(page,ProjectAutomation.timeline(page),java.util.List.of());
         assertEquals(1,rows.size());assertEquals(1,rows.get(0).steps.size());
         assertTrue(rows.get(0).complete());
-        assertEquals("Änderungen im Factory-Arbeitsbereich zusammenführen",ProjectAutomation.gitTaskTitle(git));
     }
     @Test public void syncRowsNameTheirSourceAndTheirActualResultCommit() throws Exception {
         var a=new ProjectAutomation.Task("integration/7");
@@ -36,8 +50,8 @@ public class ProjectAutomationTest {
             .put("progress",new JSONObject().put("status","integrated").put("commit","abcdef1234567890"));
         var b=new ProjectAutomation.Task("integration/8");
         b.metadata=new JSONObject(a.metadata.toString()).put("source","personal/bob");
-        assertEquals("Lokale Kopie alice → Factory abgleichen",a.title());
-        assertEquals("Runner bob → Factory abgleichen",b.title());
+        assertEquals("Sync durchführen · alice",a.title());
+        assertEquals("Sync durchführen · bob",b.title());
         assertNotEquals(a.title(),b.title());
         assertEquals("abcdef123456",a.current());
     }

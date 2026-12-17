@@ -106,16 +106,17 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query
     super::git_journal::page(db,project,query.git_before,query.timeline,&mut view)?;
     if query.timeline {
         let tasks=db.prepare("SELECT i.sequence,i.source,
-                ticket.title,i.status,i.result_oid,p.base_branch,ticket.key,
+                ticket.title,i.status,i.result_oid,p.base_branch,COALESCE(NULLIF(ticket.key,''),origin.intent_key),
                 COALESCE(r.name,d.name)
             FROM project_integrations i JOIN projects p ON p.id=i.project_id
+            LEFT JOIN commands origin ON origin.id=i.command_id
             LEFT JOIN LATERAL (
                 SELECT COALESCE(t.intent_title,t.title) AS title,t.key FROM tickets t
                  JOIN commands c ON c.id=t.execution_command
                  LEFT JOIN command_agents a ON a.command_id=c.id
                  LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent
                  WHERE t.project_id=i.project_id
-                   AND COALESCE(a.merge_source,parent.merge_source,a.approved_publication_source,c.id)=i.command_id
+                   AND i.command_id IN (c.id,a.merge_source,parent.merge_source,a.approved_publication_source)
                   ORDER BY t.created_ms LIMIT 1) ticket ON true
             LEFT JOIN runner_identities r ON i.source='personal/'||r.id
             LEFT JOIN project_local_targets d ON d.project_id=i.project_id AND i.source='desktop/'||d.desktop_id

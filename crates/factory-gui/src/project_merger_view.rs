@@ -289,6 +289,7 @@ fn row_owner(row:&crate::conversation::TranscriptRow, tasks:&[factory_protocol::
     match row {
         Message(command,_)=>format!("command/{command}"),
         Question(q)=>format!("command/{}",q.command_id),
+        Factory(TimelineStep::Git(_))=>"sync/legacy".into(),
         Factory(step)=>format!("step/{:?}",step.key()),
     }
 }
@@ -298,30 +299,14 @@ fn retain_task_order(order:&mut Vec<String>, incoming:impl Iterator<Item=String>
 }
 
 fn task_title(task:&factory_protocol::project_sync::MergerTask)->String {
-    if let Some(title)=&task.title {
-        return crate::tr!("{} „{}“ integrieren",task.intent_key.as_deref().unwrap_or("Intent"),title);
+    if task.title.is_some() || task.intent_key.is_some() {
+        return crate::tr!("{} „{}“ integrieren",task.intent_key.as_deref().unwrap_or("Intent"),task.title.as_deref().unwrap_or(""));
     }
     let name=task.source_name.as_deref().unwrap_or_else(||task.source.split_once('/').map(|(_,id)|id).unwrap_or(&task.source));
-    if task.source.starts_with("desktop/") {crate::tr!("Lokale Kopie {} → Factory abgleichen",name)}
-    else if task.source.starts_with("personal/") {crate::tr!("Runner {} → Factory abgleichen",name)}
-    else if task.source.starts_with("engineer/") {crate::tr!("Skriptänderungen integrieren").into()}
-    else {crate::tr!("Änderungen integrieren #{}",task.integration)}
-}
-
-fn git_task_title(git:&MergerGitOperation)->String {
-    let operation=git.arguments.get(if git.arguments.first().is_some_and(|s|s=="-c") {6} else {0}).map(String::as_str).unwrap_or("");
-    match operation {
-        "symbolic-ref"=>crate::tr!("Factory-Arbeitsbranch lesen"),
-        "rev-parse"=>crate::tr!("Factory-Commit ermitteln"),
-        "status"=>crate::tr!("Factory-Arbeitsbereich prüfen"),
-        "fetch"=>crate::tr!("Commits in den Factory-Arbeitsbereich laden"),
-        "merge-tree"=>crate::tr!("Änderungen im Factory-Arbeitsbereich zusammenführen"),
-        "update-ref"=>crate::tr!("Factory-Referenz aktualisieren"),
-        "checkout"|"switch"=>crate::tr!("Factory-Arbeitsbranch wechseln"),
-        "log"=>crate::tr!("Factory-Commitverlauf lesen"),
-        "diff"=>crate::tr!("Änderungen im Factory-Arbeitsbereich vergleichen"),
-        _=>return crate::tr!("Factory · git {} · {}",operation,git.directory),
-    }.into()
+    if task.source.starts_with("desktop/") || task.source.starts_with("personal/") || task.source.starts_with("merger/") {
+        let action=if task.progress.status==IntegrationStatus::Conflict {crate::tr!("Sync reparieren")} else {crate::tr!("Sync durchführen")};
+        format!("{action} · {name}")
+    } else {crate::tr!("Intents integrieren").into()}
 }
 
 fn repairing_validation(progress:&MergerIntegrationProgress, rows:&[crate::conversation::TranscriptRow])->bool {
@@ -370,11 +355,10 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
         let Some(children)=groups.remove(&key) else {continue;};
         let task=tasks.iter().find(|t|key==format!("integration/{}",t.integration));
         let title=task.map(task_title).unwrap_or_else(|| {
-            if key=="workspace" {return crate::tr!("Integrator-Arbeitsbereich vorbereiten").into();}
-            if let Some(TranscriptRow::Factory(TimelineStep::Git(git)))=children.first() {
-                return git_task_title(git);
+            if key=="workspace" || matches!(children.first(),Some(TranscriptRow::Factory(TimelineStep::Git(_)))) {
+                return crate::tr!("Sync durchführen").into();
             }
-            crate::tr!("Integrator-Auftrag ausführen").into()
+            crate::tr!("Sync reparieren").into()
         });
         let command=children.iter().find_map(|r|if let TranscriptRow::Message(id,_)=r {
             app.snapshot.as_ref()?.commands.iter().find(|c|c.id==*id)
@@ -427,8 +411,7 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
             toggled=true;
         }
         if expanded {ui.scope(|ui| {
-          ui.visuals_mut().indent_has_left_vline=false;
-          ui.indent((&key,"steps"),|ui| {
+          conversation::task_body(ui,true,|ui| {
             if let Some(task)=task {
                 let id=task.integration;
                 let loaded=ui.data(|d|d.get_temp::<bool>(egui::Id::new(("task-git-loaded",project,id)))).unwrap_or(false);
@@ -467,10 +450,12 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
                     let mut open=ui.data(|d|d.get_temp::<bool>(id)).unwrap_or_default();
                     let response=conversation::task_header(ui,label,"OpenCode",crate::app::MUTED,open);
                     if response.clicked() {open=!open;ui.data_mut(|d|d.insert_temp(id,open));toggled=true;}
-                    if open {
-                        for child in conversation::display_rows(&native,false) {
-                            toggled|=conversation::show_display_row(ui,app,&child,false,false);
-                        }
+                     if open {
+                       conversation::task_body(ui,false,|ui| {
+                         for child in conversation::display_rows(&native,false) {
+                             toggled|=conversation::show_display_row(ui,app,&child,false,false);
+                         }
+                       });
                     }
                 } else {
                     toggled|=conversation::show_display_row(ui,app,&conversation::DisplayRow::Original(row),false,false);
@@ -991,10 +976,11 @@ mod tests {
         let mut job=task(7,CommandId::new());
         job.intent_key=Some("YOLO-123".into());job.title=Some("foobar".into());
         assert_eq!(task_title(&job),"YOLO-123 „foobar“ integrieren");
-        job.title=None;job.source="personal/id".into();job.source_name=Some("Laptop".into());
-        assert_eq!(task_title(&job),"Runner Laptop → Factory abgleichen");
+        job.title=None;job.intent_key=None;job.source="personal/id".into();job.source_name=Some("Laptop".into());
+        assert_eq!(task_title(&job),"Sync reparieren · Laptop");
+        job.progress.status=IntegrationStatus::Integrated;
         job.source="desktop/id".into();job.source_name=Some("Desktop (Linux)".into());
-        assert_eq!(task_title(&job),"Lokale Kopie Desktop (Linux) → Factory abgleichen");
+        assert_eq!(task_title(&job),"Sync durchführen · Desktop (Linux)");
     }
 
     #[test]
@@ -1021,12 +1007,14 @@ mod tests {
         let mut app=crate::tests::fixture();
         let project=app.settings.project.unwrap();open(&mut app,project);
         app.tabs[0].merger_tasks=vec![task(7,CommandId::new())];
+        app.tabs[0].merger_tasks[0].intent_key=Some("YOLO-123".into());
         let git=MergerGitOperation {sequence:11,batch:None,batch_failed:false,integration:Some(7),
             started_ms:10,finished_ms:11,directory:"/factory".into(),arguments:vec!["merge-tree".into()],
             exit_code:Some(0),spawn_failed:false};
         app.tabs[0].merger_git.push(std::sync::Arc::new(git));
         let ctx=app.backend.context().clone();
         ctx.data_mut(|d|d.insert_temp(egui::Id::new(("integrator-task",project,"integration/7")),true));
+        ctx.data_mut(|d|d.insert_temp(egui::Id::new(("factory-step",(0_u8,"11".to_owned()))),true));
         let output=ctx.run(egui::RawInput::default(),|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{
                 let rows=timeline_steps(&app.tabs[0]).into_iter().map(crate::conversation::TranscriptRow::Factory).collect::<Vec<_>>();
@@ -1035,7 +1023,15 @@ mod tests {
         });
         let parent=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("test-integrator-task",project,"integration/7")))).unwrap();
         let child=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-factory-step-header"))).unwrap();
-        assert!(child.left()>parent.left()+10.0);
+        let block=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-factory-step-block"))).unwrap();
+        let text=output.shapes.iter().filter_map(|s|if let egui::Shape::Text(t)=&s.shape {Some(t)} else {None}).collect::<Vec<_>>();
+        let parent_text=text.iter().find(|t|t.galley.text().starts_with("- YOLO-123")).unwrap();
+        let command=text.iter().find(|t|t.galley.text().starts_with("$ git")).unwrap();
+        let header=text.iter().find(|t|t.galley.text().starts_with("- Factory")).unwrap();
+        let glyph=ctx.fonts_mut(|f|f.glyph_width(&egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE),'+'));
+        assert!((block.left()-(parent_text.pos.x+2.0*glyph)).abs()<1.0,"block starts at the parent's caption");
+        assert!((command.pos.x-(header.pos.x+2.0*glyph)).abs()<1.0,"command starts at its own caption");
+        assert!(child.left()>parent.left()+40.0);
         assert!(!output.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Rect(rect)
             if rect.fill==crate::app::PURPLE && rect.rect.width()<=6.0)));
     }
@@ -1090,6 +1086,17 @@ mod tests {
         assert_eq!(row_owner(&TranscriptRow::Factory(TimelineStep::Git(std::sync::Arc::new(earlier))),&[]),"git-batch/10");
         let mut parallel=git;parallel.batch=Some(12);
         assert_eq!(row_owner(&TranscriptRow::Factory(TimelineStep::Git(std::sync::Arc::new(parallel))),&[]),"git-batch/12");
+    }
+
+    #[test]
+    fn legacy_git_reads_are_sync_children_not_individual_tasks() {
+        use crate::conversation::TranscriptRow;
+        for (sequence,operation) in [(1,"symbolic-ref"),(2,"status"),(3,"rev-parse"),(4,"fetch")] {
+            let git=MergerGitOperation {sequence,batch:None,batch_failed:false,integration:None,
+                started_ms:sequence,finished_ms:sequence,directory:"/factory".into(),arguments:vec![operation.into()],
+                exit_code:Some(0),spawn_failed:false};
+            assert_eq!(row_owner(&TranscriptRow::Factory(TimelineStep::Git(std::sync::Arc::new(git))),&[]),"sync/legacy");
+        }
     }
 
     #[test]
@@ -1452,7 +1459,7 @@ mod tests {
             let mut text=Vec::new();
             for shape in &output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
             assert!(!text.iter().any(|text| text.contains("Factory-Agent") || text.contains("Factory agent")));
-            assert!(text.iter().any(|text|text.contains(crate::tr!("Integrator-Arbeitsbereich vorbereiten"))),"{text:?}");
+            assert!(text.iter().any(|text|text.contains(crate::tr!("Sync durchführen"))),"{text:?}");
             assert!(text.iter().any(|text|text.contains(blocker_label("model_missing"))),"{text:?}");
         }
     }

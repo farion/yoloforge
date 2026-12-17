@@ -525,6 +525,13 @@ pub(crate) fn task_header(ui: &mut egui::Ui, title: &str, status: &str, color: C
     task_status_header(ui,title,status,color,open,None)
 }
 
+/// Align expanded content with the header text, after its result and disclosure.
+pub(crate) fn task_body<R>(ui:&mut egui::Ui, result:bool, body:impl FnOnce(&mut egui::Ui)->R) -> egui::InnerResponse<R> {
+    let glyph=activity_glyph_width(ui,&FontId::monospace(CLI_FONT_SIZE));
+    let left=(f32::from(LOG_INSET)+if result {24.0} else {0.0}+2.0*glyph).round() as i8;
+    egui::Frame::new().inner_margin(egui::Margin {left,right:0,top:0,bottom:0}).show(ui,body)
+}
+
 pub(crate) fn task_status_header(ui: &mut egui::Ui, title: &str, status: &str, color: Color32, open: bool, result: Option<Option<bool>>) -> egui::Response {
     let font = FontId::monospace(CLI_FONT_SIZE);
     let height = line_height(ui) + 8.0;
@@ -2734,7 +2741,7 @@ pub(crate) fn factory_step_log(ui: &mut egui::Ui, key: impl std::hash::Hash, tit
             let mut open=ui.data(|d|d.get_temp::<bool>(id)).unwrap_or_default();
             let response=task_header(ui,title,"",Color32::from_rgb(218,190,250),open);
             if response.clicked() {open=!open;ui.data_mut(|d|d.insert_temp(id,open));}
-            if open {
+            if open {task_body(ui,false,|ui| {
                      let mut preview = ToolPreview::new(true);
                      if let Some(text) = preview.take(details) {
                          ui.add(egui::Label::new(RichText::new(text).monospace()).wrap());
@@ -2748,12 +2755,15 @@ pub(crate) fn factory_step_log(ui: &mut egui::Ui, key: impl std::hash::Hash, tit
                               else { open_factory_log_dialog(ui.ctx(), title.to_owned(), details.to_owned()); }
                          }
                      }
-                 }
+                 });}
             response
         });
     copy_block(ui,&block.response,||format!("{title}\n{details}{}", if remote { "\n…" } else { "" }));
     #[cfg(test)]
-    ui.data_mut(|d|d.insert_temp(egui::Id::new("test-factory-step-header"),block.inner.rect));
+    ui.data_mut(|d|{
+        d.insert_temp(egui::Id::new("test-factory-step-header"),block.inner.rect);
+        d.insert_temp(egui::Id::new("test-factory-step-block"),block.response.rect);
+    });
     block.inner.clicked()
 }
 
@@ -4062,7 +4072,7 @@ mod tests {
         );
     }
     #[test]
-    fn factory_prompt_and_deterministic_order_have_a_purple_bar() {
+    fn only_factory_prompts_have_a_purple_bar_not_git_tool_blocks() {
         let mut app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
         let command = {
@@ -4088,7 +4098,7 @@ mod tests {
                 _ => 0,
             }
         }
-        assert_eq!(output.shapes.iter().map(|shape| bars(&shape.shape)).sum::<usize>(), 2);
+        assert_eq!(output.shapes.iter().map(|shape| bars(&shape.shape)).sum::<usize>(), 1);
     }
 
     #[test]

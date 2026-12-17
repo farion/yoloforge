@@ -911,6 +911,10 @@ final class OpenCodeTranscript {
         toggle.setGravity(android.view.Gravity.CENTER_VERTICAL|android.view.Gravity.START);
         block.addView(toggle,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout details=new LinearLayout(context);details.setOrientation(LinearLayout.VERTICAL);
+        if(factory){
+            // activityButton uses a 16 dp drawable followed by an 8 dp gap.
+            details.setPaddingRelative(dp(24),0,0,0);
+        }
         if(initiallyOpen)fill.accept(details);
         details.setVisibility(initiallyOpen?View.VISIBLE:View.GONE);block.addView(details);
         toggle.setOnClickListener(v->{

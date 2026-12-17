@@ -3598,7 +3598,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             status.setText(text);status.setVisibility(text.isEmpty()?View.GONE:View.VISIBLE);
             if(!text.isEmpty()&&status.getParent()==null){
                 LinearLayout item=column();timeline.addView(item);
-                item.addView(label(MainActivity.this,"Integrator-Arbeitsbereich vorbereiten",14,TEXT));item.addView(status);
+                item.addView(label(MainActivity.this,"Sync durchführen",14,TEXT));item.addView(status);
             }
         }
         void complete(long cursor,JSONObject view,String error){
@@ -3655,7 +3655,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(nativePage.hasOlder())button(timeline,"Ältere OpenCode-Einträge laden …",()->{older=true;schedule(0);});
             if(!status.getText().toString().isEmpty()){
                 LinearLayout item=column();timeline.addView(item);
-                item.addView(label(MainActivity.this,"Integrator-Arbeitsbereich vorbereiten",14,TEXT));
+                item.addView(label(MainActivity.this,"Sync durchführen",14,TEXT));
                 if(status.getParent() instanceof ViewGroup parent)parent.removeView(status);
                 if(retryMerger.getParent() instanceof ViewGroup parent)parent.removeView(retryMerger);
                 item.addView(status);item.addView(retryMerger);
@@ -3692,7 +3692,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(!current.isEmpty())caption.setSpan(new android.text.style.ForegroundColorSpan(failed?RED:complete?GREEN:BLUE),
                     title.length()+3,caption.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 LinearLayout item=taskRenderer.taskGroup(caption,"task/"+task.key,failed?-1:complete?1:0,body->{
-                body.setPadding(dp(20),0,0,0);
                 if(task.metadata!=null){
                     long integration=task.metadata.optLong("integration");
                     String gitError=taskGitErrors.get(integration);
@@ -4073,6 +4072,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(separator>0)headingRow.addView(statusPill(this,title.substring(separator+3),statusColor));
         block.addView(headingRow);
         LinearLayout output=column();
+        output.setPaddingRelative(dp(22),0,0,0);
         ToolPreview preview=new ToolPreview(true);
         TextView log=OpenCodeTranscript.mono(this,preview.take(details),TEXT);log.setTextIsSelectable(true);
         output.addView(log);

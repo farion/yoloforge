@@ -88,19 +88,22 @@ fn assistant_text(message: &serde_json::Value) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-fn git(store: &Store, project: ProjectId, path: &Path, args: &[&str]) -> Result<String> {
-    let (ok,text)=store.factory_merger_git(project,path,args).map_err(store_error)?;
+fn git(store: &Store, execution: &Execution, path: &Path, args: &[&str]) -> Result<String> {
+    let project=execution.command.workspace_spec.as_ref().context("Merger workspace missing")?.project_id;
+    let (ok,text)=store.factory_merger_git(project,&execution.command,path,args).map_err(store_error)?;
     ensure!(ok,"Factory Git command failed: {}",args.first().unwrap_or(&"git"));
     Ok(text)
 }
 
 fn prepare(store: &Store, execution: &Execution) -> Result<Workspace> {
     let spec=execution.command.workspace_spec.as_ref().context("Merger workspace missing")?;
-    if is_engineer(&execution.command) {
-        return prepare_engineer_with(spec,&execution.repository,&execution.directory,
-            |path,args|git(store,spec.project_id,path,args));
-    }
-    prepare_with(spec,&execution.repository,&execution.directory,|path,args|git(store,spec.project_id,path,args))
+    store.capture_factory_merger_git(spec.project_id,&execution.command,|| {
+        if is_engineer(&execution.command) {
+            prepare_engineer_with(spec,&execution.repository,&execution.directory,|path,args|git(store,execution,path,args))
+        } else {
+            prepare_with(spec,&execution.repository,&execution.directory,|path,args|git(store,execution,path,args))
+        }
+    }).map_err(store_error)?
 }
 
 fn is_engineer(command: &RunnerCommand) -> bool {
@@ -390,7 +393,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
                 }
             }
             for oid in commits {
-                git(store,project,&execution.directory,&["fetch","--no-tags","--no-write-fetch-head","--",
+                git(store,execution,&execution.directory,&["fetch","--no-tags","--no-write-fetch-head","--",
                     execution.repository.to_str().context("Factory Git path encoding")?,
                     &format!("{oid}:refs/factory/inputs/{oid}")])?;
             }
@@ -464,9 +467,9 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         // executor, without waiting for another Runner or integration/archival.
         // Uncommitted files stay in this persistent repo for the next prompt.
         let captured=if success {tokio::task::block_in_place(|| -> Result<()> {
-            let oid=git(store,project,&execution.directory,&["rev-parse","HEAD"])?;
+            let oid=git(store,execution,&execution.directory,&["rev-parse","HEAD"])?;
             ensure!(valid_git_oid(&oid),"Invalid Engineer commit");
-            git(store,project,&execution.repository,&["fetch","--no-tags","--no-write-fetch-head","--",path,
+            git(store,execution,&execution.repository,&["fetch","--no-tags","--no-write-fetch-head","--",path,
                 &format!("{oid}:refs/factory/commits/{oid}")])?;
             store.capture_factory_engineer(command.id,&oid).map_err(store_error)?;
             Ok(())
@@ -488,22 +491,22 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     }
     let result=if success {
         let result=tokio::task::block_in_place(|| -> Result<String> {
-            ensure!(git(store,project,&execution.directory,&["symbolic-ref","--short","HEAD"])?==spec.branch,
+            ensure!(git(store,execution,&execution.directory,&["symbolic-ref","--short","HEAD"])?==spec.branch,
                 "Merger changed its workspace branch; no publication performed");
-            ensure!(git(store,project,&execution.directory,&["status","--porcelain=v1","--untracked-files=all"])?.is_empty(),
+            ensure!(git(store,execution,&execution.directory,&["status","--porcelain=v1","--untracked-files=all"])?.is_empty(),
                 "Merger left uncommitted changes; preserve work and continue in the Merger tab");
-            let oid=git(store,project,&execution.directory,&["rev-parse","HEAD"])?;
+            let oid=git(store,execution,&execution.directory,&["rev-parse","HEAD"])?;
             ensure!(valid_git_oid(&oid),"Invalid Merger commit");
             if let Some((sequence,base,source))=personal_merger(command) {
-                git(store,project,&execution.directory,&["merge-base","--is-ancestor",base,&oid])?;
-                git(store,project,&execution.directory,&["merge-base","--is-ancestor",source,&oid])?;
+                git(store,execution,&execution.directory,&["merge-base","--is-ancestor",base,&oid])?;
+                git(store,execution,&execution.directory,&["merge-base","--is-ancestor",source,&oid])?;
                 for repair in store.engineer_repair_commits(project,sequence).map_err(store_error)? {
-                    git(store,project,&execution.directory,&["merge-base","--is-ancestor",&repair,&oid])?;
+                    git(store,execution,&execution.directory,&["merge-base","--is-ancestor",&repair,&oid])?;
                 }
             } else if let Some(base)=project_merger_base(command) {
-                git(store,project,&execution.directory,&["merge-base","--is-ancestor",base,&oid])?;
+                git(store,execution,&execution.directory,&["merge-base","--is-ancestor",base,&oid])?;
             }
-            git(store,project,&execution.repository,&["fetch","--no-tags","--no-write-fetch-head","--",path,
+            git(store,execution,&execution.repository,&["fetch","--no-tags","--no-write-fetch-head","--",path,
                 &format!("{oid}:refs/factory/commits/{oid}")])?;
             Ok(oid)
         });

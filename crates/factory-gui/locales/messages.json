@@ -1,4 +1,7 @@
 {
+  "Sync durchführen": ["Sync durchführen", "Run sync"],
+  "Sync reparieren": ["Sync reparieren", "Repair sync"],
+  "Intents integrieren": ["Intents integrieren", "Integrate Intents"],
   "Freigabe gespeichert. Der Runner wird im Leerlauf automatisch neu gestartet und lädt die Claude-Modelle; laufende Sessions bleiben unverändert.": ["Freigabe gespeichert. Der Runner wird im Leerlauf automatisch neu gestartet und lädt die Claude-Modelle; laufende Sessions bleiben unverändert.", "Permission saved. The Runner will restart automatically when idle and load Claude models; running sessions remain unchanged."],
   "Freigabe gespeichert; automatischer Runner-Neustart im Leerlauf, danach werden Claude-Modelle geladen": ["Freigabe gespeichert; automatischer Runner-Neustart im Leerlauf, danach werden Claude-Modelle geladen", "Permission saved; automatic Runner restart when idle, then Claude models will load"],
   "Wird im Leerlauf automatisch aktiviert; laufende Sessions bleiben unverändert": ["Wird im Leerlauf automatisch aktiviert; laufende Sessions bleiben unverändert", "Activates automatically when idle; running sessions remain unchanged"],

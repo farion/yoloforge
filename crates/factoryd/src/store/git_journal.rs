@@ -145,12 +145,27 @@ impl Store {
         Ok(log)
     }
 
-    pub fn factory_merger_git(&self, project: ProjectId, directory: &Path, args: &[&str]) -> Result<(bool,String)> {
+    pub fn capture_factory_merger_git<T>(&self, project: ProjectId, command: &RunnerCommand, action: impl FnOnce()->T) -> Result<T> {
+        let capture=Capture::start();
+        let result=action();
+        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+        let db=connection.transaction()?;
+        // Preparation belongs to the same durable integration as the repair
+        // prompt, not to a new top-level task for each Git subprocess.
+        capture.save(&db,project,personal_merger(command).map(|(integration,_,_)|integration))?;
+        db.commit()?;
+        Ok(result)
+    }
+
+    pub fn factory_merger_git(&self, project: ProjectId, command: &RunnerCommand, directory: &Path, args: &[&str]) -> Result<(bool,String)> {
+        if CAPTURES.with(|captures|!captures.borrow().is_empty()) {
+            return super::project_sync::git(directory,args);
+        }
         let capture=Capture::start();
         let result=super::project_sync::git(directory,args);
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
-        capture.save(&db,project,None)?;
+        capture.save(&db,project,personal_merger(command).map(|(integration,_,_)|integration))?;
         db.commit()?;
         result
     }
