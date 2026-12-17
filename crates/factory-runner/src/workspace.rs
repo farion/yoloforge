@@ -507,6 +507,10 @@ fn path_key(command: &RunnerCommand) -> String {
     }
 }
 
+pub(crate) fn expected_paths(command: &RunnerCommand, root: &Path) -> [PathBuf; 2] {
+    [root.join(path_key(command)), root.join(key(command))]
+}
+
 pub(crate) fn has_plan(journal: &Journal, command: &RunnerCommand) -> Result<bool> {
     journal.has_workspace_plan(&key(command))
 }

@@ -8,13 +8,13 @@ use factory_opencode::OpenCodeClient;
 pub async fn observe(record: &Record, args: &Args) -> AgentProgress {
     let detail = match inspect(record, args).await {
         Ok(detail) => detail,
-        Err(_) => "Native evidence unavailable or identity differs".into(),
+        Err(error) => format!("Die bestehende OpenCode-Ausführung kann nicht gelesen werden: {error:#}"),
     };
     AgentProgress {
         session_id: record.command.session_id(),
         message_id: agent_message_id(record.command.id),
         phase: AgentPhase::Unknown,
-        summary: format!("{EXECUTION_JOURNAL_MISSING} quarantined without external writes. {detail}. Restore the owning runner journal; observation alone cannot prove prior writes or authorize replay."),
+        summary: format!("Das lokale Ausführungsjournal für diesen Auftrag fehlt; der Runner liest die bestehende Session ohne den Auftrag erneut zu senden. {detail}"),
     }
 }
 
@@ -35,23 +35,18 @@ async fn inspect(record: &Record, args: &Args) -> Result<String> {
     )?;
     let id = command.session_id();
     let Some(session) = client.session(&id).await? else {
-        return Ok("Native session absent; prior execution remains unprovable".into());
+        return Ok("Die zugehörige OpenCode-Session ist ebenfalls nicht mehr vorhanden".into());
     };
     let root = args
         .workspace_root
         .as_ref()
         .context("Workspace root missing")?;
-    let key = if command.ownership_epoch == 1 {
-        command.stream_id.to_string()
-    } else {
-        format!("{}-epoch-{}", command.stream_id, command.ownership_epoch)
-    };
-    let expected = root.join(key);
-    let expected = expected.to_str().context("Workspace is not UTF-8")?;
+    let expected = crate::workspace::expected_paths(command, root);
     ensure!(
         session["id"] == id
             && session["metadata"]["factory_command"] == command.session_root().to_string()
-            && session["location"]["directory"] == expected
+            && expected.iter().any(|path| session["location"]["directory"].as_str()
+                == path.to_str())
             && session["model"]["providerID"] == spec.profile.provider_id
             && session["model"]["id"] == spec.profile.model_id,
         "Native identity differs"
