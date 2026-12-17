@@ -49,6 +49,40 @@ impl TicketState {
 mod tests {
     use super::*;
     #[test]
+    fn every_state_has_localized_explanation_and_errors_do_not_look_like_waits() {
+        for &state in TicketState::ALL {
+            for german in [true,false] {
+                let detail=state.explanation(german);
+                assert!(!detail.trim().is_empty(),"{state:?}");
+                assert!(!detail.contains('\n'),"{state:?}");
+                assert!(detail.ends_with('.'),"{state:?}");
+            }
+        }
+        for state in [TicketState::TokenLimit,TicketState::McpProblem,TicketState::ModelProblem,
+            TicketState::RunnerIncompatible,TicketState::StorageFull,TicketState::PermissionDenied,
+            TicketState::InternalFailure,TicketState::ValidationGitFailure] {
+            assert_eq!(state.pill_status(),"error","{state:?}");
+            assert_eq!(state.tone(),"error","{state:?}");
+        }
+        assert_eq!(TicketState::ModelProblem.label_de(),TicketState::ExecutionModelMissing.label_de());
+        assert_eq!(TicketState::McpProblem.label_de(),TicketState::ExecutionMcpProblem.label_de());
+        for state in [TicketState::WaitingRunner,TicketState::WaitingWorktree,TicketState::WaitingSynchronization] {
+            assert_eq!(state.pill_status(),"technical");
+            assert!(!state.requires_attention());
+        }
+    }
+
+    #[test]
+    fn changing_runner_never_migrates_an_existing_execution_or_native_session() {
+        for state in [TicketState::RunnerIncompatible,TicketState::RunnerUnavailable,
+            TicketState::WaitingRunner,TicketState::ModelProblem,TicketState::McpProblem] {
+            assert!(state.allows_runner_reassignment(false,false));
+            assert!(!state.allows_runner_reassignment(true,false));
+            assert!(!state.allows_runner_reassignment(false,true));
+        }
+        assert!(!TicketState::InProgress.allows_runner_reassignment(false,false));
+    }
+    #[test]
     fn removing_a_state_does_not_lock_existing_clients_out_of_updates() {
         assert!(supports_intent_state_capability(INTENT_STATE_CAPABILITY));
         assert!(!supports_intent_state_capability(PREVIOUS_INTENT_STATE_CAPABILITY));

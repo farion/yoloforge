@@ -474,6 +474,21 @@ pub(crate) fn failure_action(error:&anyhow::Error)->factory_protocol::AgentRecov
     InternalError
 }
 
+#[test]
+fn errors_are_classified_by_typed_causes_not_error_text() {
+    use factory_protocol::AgentRecoveryAction::*;
+    for (kind,expected) in [
+        (std::io::ErrorKind::StorageFull,StorageFull),
+        (std::io::ErrorKind::PermissionDenied,PermissionDenied),
+        (std::io::ErrorKind::NotFound,InternalError),
+        (std::io::ErrorKind::ConnectionReset,ReconnectOpenCode),
+    ] {
+        let error=anyhow::Error::new(std::io::Error::new(kind,"arbitrary text")).context("workspace operation");
+        assert_eq!(failure_action(&error),expected);
+    }
+    assert_eq!(failure_action(&anyhow::anyhow!("Storage full is only text")),InternalError);
+}
+
 #[cfg(test)]
 async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: Option<(&FactoryClient, RegistrationId)>) -> Result<AgentProgress> {
     // Keep the large native-reconciliation future off nested test stack frames.
