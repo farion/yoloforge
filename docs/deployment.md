@@ -56,6 +56,16 @@ wird nicht unter Verlust seines Arbeitsstands auf einen anderen Runner verschobe
 
 ### Kurzzeitige OpenCode-Verbindungsfehler
 
+Bei einer verlorenen HTTP-Bestätigung von `factory_handoff` gleicht der Runner
+die gespeicherte Berechtigungsantwort automatisch mit dem ursprünglichen
+nativen Tool-Aufruf ab. Nur derselbe erfolgreich abgeschlossene Handoff-Aufruf
+mit denselben Nachrichten-/Tool-IDs und leerer Eingabe bestätigt die Übergabe.
+Das repariert auch bereits wartende Übergaben nach einem Runner-Neustart:
+Die alte Freigabe blockiert den Review-Snapshot nicht mehr. Es wird weder eine
+Berechtigung erneut erteilt noch ein Modellturn wiederholt. Andere verschwundene
+Berechtigungen werden dadurch nicht freigegeben. Für diesen Fix genügt ein
+Update des betroffenen Runners; keine Datenmigration oder Clientänderung.
+
 Ein fehlgeschlagener Erreichbarkeitstest oder nativer Lesezugriff ist kein
 Ausführungsergebnis. Der Runner schreibt den Fehler ausschließlich ins Log,
 behält den letzten bestätigten Intent-/Turn-Zustand und versucht die Beobachtung
