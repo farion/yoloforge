@@ -774,7 +774,7 @@ final class IntentFlow {
             if(direct.optBoolean("preparation_failed"))return new DirectActivity("Fehlgeschlagen",false);
             JSONObject runner=find("runners",field(child(direct,"selection"),"runner_id"));
             if("unreachable".equals(field(runner,"connection")))return new DirectActivity("Wartet auf Runner-Rückmeldung",false);
-            return new DirectActivity("Lade Startstatus …",true);
+            return new DirectActivity("Warte auf Runner-Rückmeldung",true);
         }
         String failure=field(child(run,"result"),"workspace_error");
         if(failure.isBlank()&&"failed".equals(field(result(run),"phase")))failure=field(result(run),"summary");
@@ -798,16 +798,13 @@ final class IntentFlow {
             return new DirectActivity("Eingabe nötig",false);
         if("succeeded".equals(state)||"succeeded".equals(phase(run)))return new DirectActivity("Leerlauf",false);
         String step="accepted".equals(state)&&"starting".equals(phase(run))?directStartupLabel(field(child(run,"agent_progress"),"summary")):null;
-        return new DirectActivity(step!=null?step:directPromptReceived(run)?"Überlege …":"Lade Startstatus …",true);
+        return new DirectActivity(step!=null?step:directPromptReceived(run)?"Überlege …":"Warte auf Runner-Rückmeldung",true);
     }
 
     private static String directStartupLabel(String summary){
         if(!summary.startsWith("direct-start:")){
             if(summary.startsWith("Wartet auf MCP: "))return "Warte auf MCP: "+summary.substring("Wartet auf MCP: ".length());
-            return summary.startsWith("MCP-Verbindung wird erneut versucht:")||summary.startsWith("Wartet auf Factory-MCP-Freigabe:")
-                ||summary.startsWith("Wartet auf Factory-Skill")
-                ||List.of("Prompt wartet auf Zustellung durch OpenCode","Prompt wartet in der OpenCode-Warteschlange",
-                    "Wartet auf den Prompt im OpenCode-Verlauf").contains(summary)?summary:null;
+            return summary.isBlank()?null:summary;
         }
         String[] parts=summary.substring("direct-start:".length()).split(":",2);
         String detail=parts.length==2?parts[1]:"";
@@ -824,7 +821,7 @@ final class IntentFlow {
             case "mcp" -> "Verbinde MCP: "+detail;
             case "mcp_wait" -> "Warte auf MCP: "+detail;
             case "send" -> "Sende Prompt an OpenCode";
-            default -> null;
+            default -> summary;
         };
     }
 
