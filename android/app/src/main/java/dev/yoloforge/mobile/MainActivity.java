@@ -6373,7 +6373,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(online&&!sending&&IntentFlow.directOpen(direct)){
                     // The write receipt precedes the scoped snapshot. Don't flash idle between the two.
                     if((preparing!=null&&direct.isNull("current_command_id"))||awaitingRun&&run==null)
-                        status=new IntentFlow.DirectActivity("Lade Startstatus …",true);
+                        status=new IntentFlow.DirectActivity("Warte auf Runner-Rückmeldung",true);
                 }
                 activityStatus.setText(status.label());
                 activityStatus.setTextColor(status.color());
