@@ -10136,12 +10136,13 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
         }
         let Some(Dialog::TaskQueue(task)) = &app.dialog else { panic!("Queue action must not open the editor"); };
         assert!(task.request.is_none(), "Wait for current MCP grants before submitting");
-        let (mcp_read, _) = task.mcp_check.expect("Queue action must check MCP grants");
+        let mcp_read = app.next_request - 1;
+        assert!(app.in_flight.contains(&mcp_read));
         let _ = ctx.run(input(vec![]), |ctx| app.draw_dialog(ctx));
         assert!(matches!(&app.dialog, Some(Dialog::TaskQueue(task))
-            if task.request.is_none() && task.mcp_check.is_some()),
+            if task.request.is_none()),
             "Keep the loading overlay open while MCP grants are loading");
-        app.backend.emit_for_test(Event::Read(mcp_read, Ok(json!({
+        app.backend.emit_for_test(Event::Request(mcp_read, Ok(json!({
             "revision": 0, "required": [], "optional": [],
         }))));
         app.receive();
