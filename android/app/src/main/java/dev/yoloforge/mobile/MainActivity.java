@@ -5131,7 +5131,41 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }).show();
     }
 
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event){
+        if(liveConversation!=null&&liveConversation.editor!=null&&liveConversation.editor.input.isShown()){
+            if(event.getKeyCode()==android.view.KeyEvent.KEYCODE_ESCAPE&&event.hasNoModifiers()){
+                if(event.getAction()==android.view.KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)
+                    liveConversation.interruptKey();
+                return true;
+            }
+            if(event.getAction()==android.view.KeyEvent.ACTION_DOWN)liveConversation.interruptEscape.reset();
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
     private final class LiveConversation {
+        private final DoubleEscape interruptEscape=new DoubleEscape();
+        private void interruptKey(){
+            JSONObject spec=run==null?null:run.optJSONObject("agent_spec");
+            JSONObject progress=run==null?null:run.optJSONObject("agent_progress");
+            JSONObject runner=run==null?null:find("runners",IntentFlow.field(run,"runner_id"));
+            JSONArray capabilities=runner==null?null:runner.optJSONArray("capabilities");
+            boolean supported=false;
+            if(capabilities!=null)for(int i=0;i<capabilities.length();i++)
+                if("session-interrupt-v1".equals(capabilities.optString(i)))supported=true;
+            if(run!=null&&"00000000-0000-4000-8000-000000000001".equals(IntentFlow.field(run,"runner_id"))
+                &&new IntentFlow(snapshot).supports("session-interrupt-v1"))supported=true;
+            if(!online||editor==null||!editor.input.isShown()||spec==null||progress==null||!supported
+                ||!"accepted".equals(IntentFlow.field(run,"state"))
+                ||!Set.of("running","waiting_input").contains(IntentFlow.field(progress,"phase"))
+                ||!IntentFlow.factoryAgentName(IntentFlow.role(run)).isEmpty()){interruptEscape.reset();return;}
+            if(!interruptEscape.press(IntentFlow.field(run,"id"),android.os.SystemClock.uptimeMillis()))return;
+            try{
+                if(vault.get("pending")!=null){deliveryNotice();return;}
+                write("POST","/v1/commands/"+IntentFlow.root(run)+"/interrupt",
+                    newRequest().put("command_id",IntentFlow.field(run,"id")));
+            }catch(Exception failure){toast("Prompt konnte nicht abgebrochen werden.");}
+        }
         private String selected;
         private final String directId;
         private final Runnable back;

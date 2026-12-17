@@ -6,6 +6,7 @@ mod conversation;
 mod design;
 mod diagnostics;
 mod dialogs;
+mod session_interrupt;
 mod directs;
 mod infrastructure;
 mod intent_archive;

@@ -1,4 +1,5 @@
 {
+  "Prompt abbrechen": ["Prompt abbrechen", "Interrupt prompt"],
   "Entwurf gespeichert. Öffnen": ["Entwurf gespeichert. Öffnen", "Draft saved. Open"],
   "Intent gespeichert und eingereiht. Öffnen": ["Intent gespeichert und eingereiht. Öffnen", "Intent saved and enqueued. Open"],
   "Claude-Integration aktiv": ["Claude-Integration aktiv", "Claude integration active"],

@@ -833,6 +833,22 @@ async fn advance(
         anyhow::bail!("OpenCode session directory no longer matches the pinned worktree");
     }
     let mut scoped_mcp_update = false;
+    if execution.prompt_attempted && factory_core::factory_agent_name(&spec.role).is_none() {
+        if let Some((factory, registration)) = factory {
+            let poll = factory_protocol::SessionInterruptPoll { ownership_epoch: command.ownership_epoch, settled: None };
+            if let Some(request) = factory.poll_session_interrupt(command.runner_id, registration, command.id, &poll).await? {
+                let active = client.active(&session_id).await?;
+                if tokio::task::block_in_place(|| journal.begin_session_interrupt(command.id, request))?
+                    && active
+                {
+                    client.interrupt_turn(&session_id).await?;
+                }
+                factory.poll_session_interrupt(command.runner_id, registration, command.id,
+                    &factory_protocol::SessionInterruptPoll { settled: Some(request), ..poll }).await?;
+                return Ok(progress(&command, AgentPhase::Running, "OpenCode interrupt requested; reading turn outcome"));
+            }
+        }
+    }
     if args.managed_opencode.is_some() {
         if let Some((factory, registration)) = factory {
             crate::managed_opencode::sync_project_knowledge(args, factory, registration, &command).await?;

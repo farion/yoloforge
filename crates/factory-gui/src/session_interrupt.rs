@@ -1,0 +1,141 @@
+use crate::app::App;
+use factory_core::RunnerCommand;
+use factory_protocol::{InterruptSession, SESSION_INTERRUPT_CAPABILITY};
+
+/// Shared by every OpenCode session surface, before TextEdit can surrender focus.
+pub(crate) fn handle(ui: &mut egui::Ui, app: &mut App, command: Option<RunnerCommand>) {
+    let key = egui::Id::new("opencode-double-escape");
+    let target = command.filter(|c| app.online && app.dialog.is_none() && app.image_preview.is_none()
+        && ui.is_enabled() && ui.is_visible() && !egui::Popup::is_any_open(ui.ctx())
+        && factory_protocol::session_interruptible(c)
+        && app.snapshot.as_deref().is_some_and(|s|
+            c.runner_id.to_string() == factory_core::FACTORY_EXECUTOR_ID
+                && s.server_capabilities.iter().any(|v| v == SESSION_INTERRUPT_CAPABILITY)
+            || s.runners.iter().any(|r| r.id == c.runner_id
+                && r.capabilities.iter().any(|v| v == SESSION_INTERRUPT_CAPABILITY))))
+        .filter(|c| !app.settings.pending.iter().any(|p| p.server == app.server
+            && p.path == format!("/v1/commands/{}/interrupt", c.session_root())));
+    let Some(command) = target else {
+        ui.ctx().data_mut(|d| d.remove::<(factory_core::CommandId, f64)>(key));
+        return;
+    };
+    let (escape, other, now) = ui.input(|i| (
+        i.events.iter().any(|e| matches!(e, egui::Event::Key {
+            key: egui::Key::Escape, pressed: true, repeat: false, modifiers, ..
+        } if *modifiers == egui::Modifiers::NONE)),
+        i.pointer.any_pressed() || i.events.iter().any(|e| match e {
+            egui::Event::Text(_) | egui::Event::Paste(_) => true,
+            egui::Event::Key { key, pressed: true, .. } => *key != egui::Key::Escape,
+            _ => false,
+        }),
+        i.time,
+    ));
+    if other {
+        ui.ctx().data_mut(|d| d.remove::<(factory_core::CommandId, f64)>(key));
+    }
+    if !escape { return; }
+    ui.input_mut(|i| { i.consume_key(egui::Modifiers::NONE, egui::Key::Escape); });
+    let previous = ui.ctx().data_mut(|d| {
+        let previous = d.get_temp::<(factory_core::CommandId, f64)>(key);
+        d.remove::<(factory_core::CommandId, f64)>(key);
+        previous
+    });
+    if previous.is_some_and(|(id, time)| id == command.id && (0.0..=1.0).contains(&(now - time))) {
+        app.write(crate::tr!("Prompt abbrechen"), "POST",
+            format!("/v1/commands/{}/interrupt", command.session_root()),
+            serde_json::json!(InterruptSession { request_id: factory_core::RequestId::new(), command_id: command.id }));
+    } else {
+        ui.ctx().data_mut(|d| d.insert_temp(key, (command.id, now)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use factory_core::{AgentPhase, CommandState};
+
+    #[test]
+    fn double_escape_in_opencode_view_preserves_prompt_draft() {
+        let mut app = crate::tests::fixture();
+        let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        s.runners[0].capabilities.push(SESSION_INTERRUPT_CAPABILITY.into());
+        s.server_capabilities.push(factory_protocol::SESSION_CHAT_CAPABILITY.into());
+        let root = s.commands[0].id;
+        s.manual_sessions.push(root);
+        s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        let project = app.settings.project.unwrap();
+        app.open_session(project, root);
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, time, events| {
+            let _ = ctx.run(egui::RawInput {
+                time: Some(time), events,
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+                ..Default::default()
+            }, |ctx| app.draw_shell(ctx));
+        };
+        draw(&mut app, 0.0, vec![]);
+        app.session_prompts.get_mut(&root).expect("visible composer").draft.prompt = "Keep my draft".into();
+        draw(&mut app, 0.1, escape(false));
+        assert!(app.settings.pending.is_empty());
+        draw(&mut app, 0.2, escape(false));
+        assert_eq!(app.settings.pending.len(), 1);
+        assert!(app.settings.pending[0].path.ends_with("/interrupt"));
+        assert_eq!(app.session_prompts[&root].draft.prompt, "Keep my draft");
+        assert_eq!(app.tabs[app.active_tab - 1].root, root);
+    }
+
+    fn escape(repeat: bool) -> Vec<egui::Event> {
+        let mut events = Vec::new();
+        if !repeat {
+            events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE });
+        }
+        events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat, modifiers: egui::Modifiers::NONE });
+        events
+    }
+
+    #[test]
+    fn double_escape_interrupts_once_and_ignores_timeout_repeat_and_other_keys() {
+        for scenario in ["double", "factory-hosted", "timeout", "repeat", "typing", "offline", "modal", "other-run", "idle", "factory"] {
+            let mut app = crate::tests::fixture();
+            let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.runners[0].capabilities.push(SESSION_INTERRUPT_CAPABILITY.into());
+            let mut command = snapshot.commands[0].clone();
+            if scenario == "factory-hosted" {
+                command.runner_id = factory_core::FACTORY_EXECUTOR_ID.parse().unwrap();
+                snapshot.server_capabilities.push(SESSION_INTERRUPT_CAPABILITY.into());
+            }
+            command.state = CommandState::Accepted;
+            command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+            let ctx = egui::Context::default();
+            let draw = |app: &mut App, command: &RunnerCommand, time, events| {
+                let _ = ctx.run(egui::RawInput { time: Some(time), events, ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| handle(ui, app, Some(command.clone())));
+                });
+            };
+            draw(&mut app, &command, 0.0, escape(false));
+            assert!(app.settings.pending.is_empty(), "{scenario}: first ESC");
+            if scenario == "typing" {
+                draw(&mut app, &command, 0.1, vec![egui::Event::Text("draft".into())]);
+            }
+            if scenario == "offline" { app.online = false; }
+            if scenario == "modal" { app.dialog = Some(crate::dialogs::Dialog::Read {
+                title: "Test".into(), request: 99, path: "/test".into(),
+            }); }
+            if scenario == "other-run" { command.id = factory_core::CommandId::new(); }
+            if scenario == "idle" { command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded; }
+            if scenario == "factory" { command.agent_spec.as_mut().unwrap().role = "reviewer".into(); }
+            draw(&mut app, &command, if scenario == "timeout" { 2.0 } else { 0.2 }, escape(scenario == "repeat"));
+            if matches!(scenario, "double" | "factory-hosted") {
+                assert_eq!(app.settings.pending.len(), 1);
+                assert_eq!(app.settings.pending[0].path, format!("/v1/commands/{}/interrupt", command.session_root()));
+                assert_eq!(app.settings.pending[0].body["command_id"], serde_json::json!(command.id));
+                draw(&mut app, &command, 0.3, escape(false));
+                draw(&mut app, &command, 0.4, escape(false));
+                assert_eq!(app.settings.pending.len(), 1);
+            } else {
+                assert!(app.settings.pending.is_empty(), "{scenario}");
+            }
+        }
+    }
+}

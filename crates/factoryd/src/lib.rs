@@ -396,6 +396,7 @@ pub fn router_with_shutdown(
         .route("/v1/commands/{id}/queued-prompt", post(review_routes::queue_session_prompt)
             .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
         .route("/v1/commands/{id}/steer-prompt", post(review_routes::steer_session_prompt))
+        .route("/v1/commands/{id}/interrupt", post(review_routes::interrupt_session))
         .route("/v1/commands/{id}/manual-prompt", post(review_routes::manual_prompt)
             .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
         .route("/v1/directs/{id}/archive", post(direct_routes::archive))
@@ -596,6 +597,7 @@ pub fn router_with_shutdown(
         .route("/v1/runners/{runner}/commands/{id}/prompt-queue", post(work_routes::poll_session_prompt_queue))
         .route("/v1/runners/{runner}/commands/{id}/waiting-turn", post(work_routes::settle_waiting_turn))
         .route("/v1/runners/{runner}/commands/{id}/prompt-steering", post(work_routes::poll_session_prompt_steering))
+        .route("/v1/runners/{runner}/commands/{id}/interrupt", post(work_routes::poll_session_interrupt))
         .route("/v1/runners/{runner}/commands/{command}/project-knowledge-grant", post(project_knowledge_tool::issue))
         .route("/project-knowledge-runtime/{runner}/{command}", post(project_knowledge_tool::lookup)
             .layer(axum::extract::DefaultBodyLimit::max(4096)))
@@ -1360,7 +1362,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
         draft_resets: durable.draft_resets,
         intent_problems: durable.intent_problems,
         directs: durable.directs,
-         server_capabilities: vec![QUESTION_ANSWER_IMAGES_CAPABILITY.into(), DESKTOP_PRESENCE_CAPABILITY.into(), RUNNER_MANAGEMENT_CAPABILITY.into(), DISCUSSION_CAPABILITY.into(), DISCUSSION_PROMPT_CAPABILITY.into(), IMPLEMENTATION_PROMPT_CAPABILITY.into(), MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into(), SESSION_PROMPT_CONTINUATION_CAPABILITY.into(), SESSION_PROMPT_STEERING_CAPABILITY.into(), TARGET_GIT_CAPABILITY.into(), RUNNER_RESTART_CAPABILITY.into(), factory_protocol::directs::CAPABILITY.into(), DELETE_FAILED_TASK_CAPABILITY.into(), DELETE_INACTIVE_TASK_CAPABILITY.into(), DELETE_TASK_CAPABILITY.into(), DRAFT_RESET_CAPABILITY.into(), MERGER_DRAFT_RESET_CAPABILITY.into(), CANCEL_INTENT_CAPABILITY.into(), factory_protocol::releases::CAPABILITY.into(), factory_protocol::project_checks::CAPABILITY.into(), INTENT_ACTION_CAPABILITY.into(), factory_protocol::project_sync::REPAIR_CAPABILITY.into()],
+         server_capabilities: vec![SESSION_INTERRUPT_CAPABILITY.into(), QUESTION_ANSWER_IMAGES_CAPABILITY.into(), DESKTOP_PRESENCE_CAPABILITY.into(), RUNNER_MANAGEMENT_CAPABILITY.into(), DISCUSSION_CAPABILITY.into(), DISCUSSION_PROMPT_CAPABILITY.into(), IMPLEMENTATION_PROMPT_CAPABILITY.into(), MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into(), SESSION_PROMPT_CONTINUATION_CAPABILITY.into(), SESSION_PROMPT_STEERING_CAPABILITY.into(), TARGET_GIT_CAPABILITY.into(), RUNNER_RESTART_CAPABILITY.into(), factory_protocol::directs::CAPABILITY.into(), DELETE_FAILED_TASK_CAPABILITY.into(), DELETE_INACTIVE_TASK_CAPABILITY.into(), DELETE_TASK_CAPABILITY.into(), DRAFT_RESET_CAPABILITY.into(), MERGER_DRAFT_RESET_CAPABILITY.into(), CANCEL_INTENT_CAPABILITY.into(), factory_protocol::releases::CAPABILITY.into(), factory_protocol::project_checks::CAPABILITY.into(), INTENT_ACTION_CAPABILITY.into(), factory_protocol::project_sync::REPAIR_CAPABILITY.into()],
         token_totals: durable.token_totals,
         session_activity_unix_ms: durable.session_activity_unix_ms,
         command_failed_unix_ms: durable.command_failed_unix_ms,
