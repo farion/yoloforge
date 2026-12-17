@@ -3205,10 +3205,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         boolean overview=section==Section.OVERVIEW;
         JSONObject run=flow.currentRun(ticket), command=flow.command(ticket);
         JSONObject assigned=run!=null?run:command;
-        JSONObject stream=assigned==null?null:flow.find("streams",assigned.optString("stream_id"));
-        JSONObject runner=flow.runner(assigned);
-        if(runner==null&&stream!=null)runner=flow.find("runners",IntentFlow.field(stream,"runner_id"));
-        String actor=runner==null?"Auto Runner":runner.optString("name","Runner");
+        String runnerId=flow.cardRunnerId(ticket,assigned);
+        String actor=intentRunnerLabel(runnerId);
         JSONObject profile=IntentFlow.child(IntentFlow.spec(assigned),"profile");
         if(profile==null)profile=IntentFlow.child(flow.find("projects",ticket.optString("project_id")),"profile");
         String model=intentModel(profile,"provider_id");

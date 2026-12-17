@@ -576,6 +576,14 @@ final class IntentFlow {
     }
 
     JSONObject runner(JSONObject command){return find("runners",field(command,"runner_id"));}
+    String cardRunnerId(JSONObject ticket,JSONObject assigned){
+        String selected=field(ticket,"requested_runner");
+        // Naming/MCP analysis may run elsewhere; it does not choose placement.
+        if("Orchestrator".equals(state(ticket).column)&&!selected.isEmpty())return selected;
+        String actual=field(assigned,"runner_id");
+        if(actual.isEmpty())actual=field(find("streams",field(assigned,"stream_id")),"runner_id");
+        return actual.isEmpty()?selected:actual;
+    }
     boolean problemOpen(JSONObject problem){
         if(problem==null)return false;
         JSONObject ticket=find("tickets",field(problem,"ticket_id"));

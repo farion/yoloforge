@@ -1265,13 +1265,17 @@ pub(crate) fn card_model_label(profile: &ExecutionProfile, accesses: &[ModelAcce
 
 fn card_actor(s: &Snapshot, card: &Card<'_>) -> String {
     let project = s.projects.iter().find(|project| project.id == card.ticket.project_id);
-    let runner_id = card.command
+    // The Orchestrator's host is not an execution placement decision. A fixed
+    // Intent assignment is already final while title/MCP analysis is running.
+    let runner_id = (card.stage == Stage::Routing).then_some(card.ticket.requested_runner).flatten()
+        .or_else(|| card.command
         .map(|command| command.runner_id)
         .or_else(|| card.ticket.requested_session.and_then(|id|
             s.commands.iter().find(|command| command.id == id).map(|command| command.runner_id)))
         .or_else(|| s.streams.iter().rev()
             .find(|stream| stream.ticket_ids.contains(&card.ticket.id))
-            .map(|stream| stream.runner_id))
+            .map(|stream| stream.runner_id)))
+        .or(card.ticket.requested_runner)
         .or_else(|| project.and_then(|project| project.setup.as_ref().map(|setup| setup.runner_id)))
         .or_else(|| s.scheduler_policies.iter()
             .find(|policy| policy.project_id == card.ticket.project_id)
@@ -1298,6 +1302,32 @@ mod tests {
     use super::*;
     use crate::{app::{AMBER, RED}, model::{Page, task_bucket, TaskBucket}};
     use std::sync::Arc;
+
+    #[test]
+    fn fixed_runner_is_shown_during_orchestration_without_overriding_actual_execution() {
+        let app = crate::tests::fixture();
+        let mut snapshot = app.snapshot.as_deref().unwrap().clone();
+        let mut selected = snapshot.runners[0].clone();
+        selected.id = RunnerId::new();
+        selected.name = "Selected Runner".into();
+        let runner = selected.id;
+        snapshot.runners.push(selected);
+        let mut ticket = snapshot.tickets[0].clone();
+        ticket.requested_runner = Some(runner);
+        for status in [TicketState::Backlog, TicketState::Dispatching, TicketState::WaitingRunner] {
+            ticket.status = status;
+            assert_eq!(card_actor(&snapshot, &card(&snapshot, &ticket)), "Selected Runner");
+        }
+        // Once work is assigned, show the real execution rather than hiding a
+        // discrepancy behind the requested assignment.
+        ticket.status = TicketState::InProgress;
+        ticket.execution_command = Some(snapshot.commands[0].id);
+        let actual = snapshot.runners.iter().find(|r| r.id == snapshot.commands[0].runner_id).unwrap();
+        assert_eq!(card_actor(&snapshot, &card(&snapshot, &ticket)), actual.name);
+        ticket.status = TicketState::Dispatching;
+        snapshot.runners.retain(|r| r.id != runner);
+        assert_eq!(card_actor(&snapshot, &card(&snapshot, &ticket)), crate::tr!("Unbekannter Runner"));
+    }
 
     #[test]
     fn validation_notice_uses_the_factory_script_not_the_legacy_test_command() {

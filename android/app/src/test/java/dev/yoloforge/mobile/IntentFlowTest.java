@@ -10,6 +10,27 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void fixedRunnerIsShownDuringOrchestrationWithoutHidingActualExecution() throws Exception {
+        IntentFlow flow=new IntentFlow(new JSONObject("""
+            {"streams":[{"id":"stream","runner_id":"actual"}]}
+            """));
+        JSONObject ticket=new JSONObject().put("requested_runner","selected");
+        JSONObject assigned=new JSONObject().put("runner_id","actual").put("stream_id","stream");
+        for(String status:List.of("backlog","dispatching","waiting_runner")){
+            ticket.put("status",status);
+            assertEquals("selected",flow.cardRunnerId(ticket,assigned));
+            assertEquals("selected",flow.cardRunnerId(ticket,null));
+        }
+        ticket.put("status","in_progress");
+        assertEquals("actual",flow.cardRunnerId(ticket,assigned));
+        assigned.remove("runner_id");
+        assertEquals("actual",flow.cardRunnerId(ticket,assigned));
+        assertEquals("selected",flow.cardRunnerId(ticket,null));
+        ticket.put("status","dispatching").remove("requested_runner");
+        assertEquals("actual",flow.cardRunnerId(ticket,assigned));
+        assertEquals("",flow.cardRunnerId(ticket,null));
+    }
+
     @Test public void phaseRefreshRestoresImplementerWithoutDroppingOlderRuns() throws Exception {
         JSONObject ticket=new JSONObject("""
             {"id":"intent","project_id":"project","status":"waiting_acceptance","execution_command":"merge"}
