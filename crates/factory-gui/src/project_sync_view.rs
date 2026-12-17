@@ -469,6 +469,19 @@ pub(crate) fn local_target_removal(method: &str, path: &str) -> Option<(ProjectI
     Some((project.parse().ok()?, desktop.parse().ok()?))
 }
 
+pub(crate) fn target_removed(app: &mut App, project: ProjectId, desktop: RequestId) {
+    let details = &mut app.sync_details;
+    if details.project != Some(project) { return; }
+    if let Some(page) = &mut details.targets {
+        page.entries.retain(|entry| entry.desktop != desktop);
+    }
+    // Fence older in-flight pages so they cannot resurrect the removed entry.
+    details.request = details.request.wrapping_add(1);
+    details.targets_loading = false;
+    details.loading = false;
+    details.refresh = true;
+}
+
 fn distance_label(state: &wire::State, commit: Option<&str>, comparison: Option<&wire::CommitComparison>) -> String {
     let Some(commit) = commit else { return crate::tr!("Kein Stand zum Vergleichen").into(); };
     let Some(head) = state.head.as_deref().filter(|_| state.conflict.is_empty()) else {
@@ -972,7 +985,6 @@ mod tests {
     #[test]
     fn local_copy_details_remove_only_the_selected_registration_after_confirmation() {
         for language in [crate::i18n::Language::German, crate::i18n::Language::English] {
-            let _language = crate::i18n::test_language(language);
             for (size, supported, online) in [
                 (egui::vec2(820.0,560.0),true,true),
                 (egui::vec2(1440.0,900.0),true,true),
@@ -980,6 +992,7 @@ mod tests {
                 (egui::vec2(820.0,560.0),true,false),
             ] {
                 let mut app=fixture();
+                crate::i18n::set_language(language);
                 let project=app.settings.project.unwrap();
                 let old=RequestId::new();
                 let current=RequestId::new();
@@ -1029,6 +1042,7 @@ mod tests {
                 assert!(app.dialog.is_none());
             }
         }
+        crate::i18n::set_language(crate::i18n::Language::German);
     }
 
     #[test]
