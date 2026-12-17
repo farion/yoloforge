@@ -531,7 +531,7 @@ fn evaluate(
     if let Some(model) = pins.as_ref().and_then(|m| m.implementer.as_ref()).filter(|_| !title_only) {
         match super::models::require_available(tx, model) {
             Err(StoreError::Invalid(reason)) => {
-                if !title_only {t.status=TicketState::DispatchBlocked;}
+                if !title_only {t.status=TicketState::ModelProblem;}
                 note(tx, t, reason)?;
                 return Ok(Route::Pending);
             }
@@ -546,7 +546,7 @@ fn evaluate(
     if let Some(model) = orchestrator {
         match super::models::require_available(tx, model) {
             Err(StoreError::Invalid(reason)) => {
-                if !title_only {t.status=TicketState::DispatchBlocked;}
+                if !title_only {t.status=TicketState::ModelProblem;}
                 note(tx, t, reason)?;
                 return Ok(Route::Pending);
             }
@@ -883,7 +883,7 @@ fn evaluate(
     if orchestrator.is_none() && (project.profile.provider_id.is_empty() || project.profile.model_id.is_empty()) {
         let reason = "Orchestrator benötigt ein Modell. Unter Default-Modelle das Orchestrator-Modell beziehungsweise den Zugang konfigurieren; danach wird automatisch erneut geprüft.";
         if !title_only {
-            t.status=TicketState::DispatchBlocked;
+            t.status=TicketState::ModelProblem;
             note(tx, t, reason)?;
             event(tx, "scheduler.blocked", t.id.to_string(),
                 &serde_json::json!({"reason": reason, "missing_model": true}))?;
@@ -1051,7 +1051,8 @@ pub(super) fn continue_task(
         }
         Err(StoreError::Invalid(reason)) if super::token_budgets::budget_reason(reason) => {
             tx.execute_batch("ROLLBACK TO routed_continue; RELEASE routed_continue")?;
-            note(tx,t,"Fortsetzung wartet auf Tokenbudget: Projektverbrauch (u) und Tokenlimits (b) pruefen.")?;
+            t.status=TicketState::TokenLimit;
+            note(tx,t,reason)?;
             Ok(None)
         }
         Err(StoreError::WorkConflict | StoreError::Invalid(_)) => {
