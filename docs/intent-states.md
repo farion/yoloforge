@@ -45,63 +45,84 @@ ist sein Icon gelb und animiert nicht.
 | `ready` | Bereit | Ready | Orchestrator | ready |
 | `in_progress` | Implementieren | Implementing | Implementer | working |
 | `review` | Wartet auf Review | Waiting for review | Validierung | technical |
-| `validating` | In Validierung | In validation | Validierung | working |
-| `validation_queued` | Wartet auf Reviewer | Waiting for Reviewer | Validierung | technical |
+| `validating` | Review läuft | Review running | Validierung | working |
+| `validation_queued` | Wartet auf Review | Waiting for review | Validierung | technical |
 | `validation_starting` | Reviewer wird gestartet | Starting Reviewer | Validierung | working |
-| `validation_recovering` | Reviewer wird wiederhergestellt | Recovering Reviewer | Validierung | working |
-| `validation_needs_reply` | Reviewer benötigt Antwort | Reviewer needs a reply | Validierung | user |
+| `validation_recovering` | Automatische Reparatur läuft | Automatic repair running | Validierung | working |
+| `validation_needs_reply` | Antwort benötigt | Reply needed | Validierung | user |
 | `validation_finalizing` | Review wird gespeichert | Saving review | Validierung | working |
 | `rework_queued` | Nacharbeit eingereiht | Rework queued | Orchestrator | technical |
 | `done` | Abgeschlossen | Completed | Nicht im Overview | ready |
 | `cancelled` | Abgebrochen | Cancelled | Nicht im Overview | inactive |
 | `draft` | Entwurf | Draft | Nicht im Overview | inactive |
 | `dispatch_preparing` | Orchestrator wird vorbereitet | Preparing Orchestrator | Orchestrator | working |
-| `dispatching` | Dispatching | Dispatching | Orchestrator | working |
-| `dispatch_waiting` | Orchestrator wartet | Orchestrator waiting | Orchestrator | technical |
-| `dispatch_retry` | Wartet auf Wiederholung | Waiting to retry | Orchestrator | technical |
-| `dispatch_blocked` | Dispatching blockiert | Dispatching blocked | Orchestrator | error |
+| `dispatching` | Analysiere Intent | Analyzing intent | Orchestrator | working |
+| `dispatch_waiting` | Wartet auf Kapazität | Waiting for capacity | Orchestrator | technical |
+| `dispatch_retry` | Wiederholung geplant | Retry scheduled | Orchestrator | technical |
+| `dispatch_blocked` | Interner Fehler | Internal error | Orchestrator | error |
 | `waiting_runner` | Wartet auf Runner | Waiting for Runner | Orchestrator | technical |
-| `waiting_source` | Warte auf freien Runner | Waiting for an available Runner | Orchestrator | technical |
+| `waiting_source` | Wartet auf Synchronisierung | Waiting for synchronization | Orchestrator | technical |
 | `waiting_session` | Wartet auf Session | Waiting for session | Orchestrator | technical |
 | `waiting_release` | Wartet auf Release | Waiting for release | Orchestrator | technical |
 | `discussion_queued` | Diskussion eingereiht | Discussion queued | Orchestrator | technical |
 | `discussion_preparing` | Diskussion wird vorbereitet | Preparing discussion | Implementer | working |
 | `discussion_running` | Diskussion läuft | Discussion running | Implementer | working |
-| `discussion_needs_reply` | Diskussion: Antwort benötigt | Discussion: reply needed | Implementer | user |
-| `discussion_needs_decision` | Diskussion: Entscheidung benötigt | Discussion: decision needed | Implementer | user |
-| `discussion_waiting_runner` | Wartet auf Runner-Rückmeldung | Waiting for Runner update | Implementer | technical |
+| `discussion_needs_reply` | Antwort benötigt | Reply needed | Implementer | user |
+| `discussion_needs_decision` | Entscheidung benötigt | Decision needed | Implementer | user |
+| `discussion_waiting_runner` | Verbindung wird wiederhergestellt | Reconnecting | Implementer | technical |
 | `discussion_closed` | Diskussion abgeschlossen | Discussion closed | Nicht im Overview | ready |
 | `implementation_queued` | Umsetzung eingereiht | Implementation queued | Orchestrator | technical |
 | `implementation_preparing` | Wird vorbereitet | Preparing | Implementer | working |
 | `implementation_starting` | Wird gestartet | Starting | Implementer | working |
 | `implementation_needs_reply` | Antwort benötigt | Reply needed | Implementer | user |
-| `implementation_waiting_runner` | Wartet auf Runner-Rückmeldung | Waiting for Runner update | Implementer | technical |
-| `execution_reconnecting` | Runner verbindet sich mit OpenCode | Runner reconnecting to OpenCode | Implementer | technical |
-| `execution_restoring_session` | OpenCode-Session wird neu angelegt | Recreating OpenCode session | Implementer | working |
-| `execution_delivering_prompt` | Runner übermittelt Prompt an OpenCode | Runner delivering prompt to OpenCode | Implementer | working |
-| `execution_delivering_followup` | Runner übermittelt Zwischenprompt | Runner delivering follow-up | Implementer | working |
-| `execution_model_missing` | Modellzugang ist nicht vollständig konfiguriert | Model access configuration is incomplete | Implementer | error |
-| `execution_model_mismatch` | Gespeicherte Modellzuordnung weicht vom Auftrag ab | Saved model assignment differs from command | Implementer | error |
-| `execution_waiting_session` | OpenCode-Session fehlt | OpenCode session missing | Implementer | error |
+| `implementation_waiting_runner` | Verbindung wird wiederhergestellt | Reconnecting | Implementer | technical |
+| `execution_reconnecting` | Verbindung wird wiederhergestellt | Reconnecting | Implementer | technical |
+| `execution_restoring_session` | Automatische Reparatur läuft | Automatic repair running | Implementer | working |
+| `execution_delivering_prompt` | Wird gestartet | Starting | Implementer | working |
+| `execution_delivering_followup` | Wird gestartet | Starting | Implementer | working |
+| `execution_model_missing` | Modellproblem | Model problem | Implementer | error |
+| `execution_model_mismatch` | Interner Fehler | Internal error | Implementer | error |
+| `execution_waiting_session` | Interner Fehler | Internal error | Implementer | error |
 | `execution_waiting_prompt_receipt` | Wartet auf Prompt-Annahme durch OpenCode | Waiting for OpenCode prompt admission | Implementer | technical |
 | `execution_waiting_runtime` | Wartet auf OpenCode-Laufzeitumgebung | Waiting for OpenCode runtime | Implementer | technical |
-| `manual_held` | Wartet auf Prompt oder Übergabe | Waiting for prompt or handoff | Implementer | user |
-| `handoff_pending` | Übergabe an Factory läuft | Handing over to Factory | Implementer | working |
-| `handoff_blocked` | Fehler bei der Übergabe | Handoff error | Orchestrator | error |
-| `snapshot_retry` | Review-Snapshot wird erneut gesichert | Retrying review snapshot | Validierung | working |
-| `validation_manual_queued` | Wartet auf Reviewer | Waiting for Reviewer | Validierung | technical |
-| `validation_blocked` | Validierung blockiert | Validation blocked | Validierung | error |
-| `validation_exhausted` | Nacharbeit benötigt Entscheidung | Rework needs a decision | Validierung | user |
+| `manual_held` | Eingabe benötigt | Input needed | Implementer | user |
+| `handoff_pending` | Übergabe läuft | Handoff running | Implementer | working |
+| `handoff_blocked` | Interner Fehler | Internal error | Orchestrator | error |
+| `snapshot_retry` | Ergebnis wird gespeichert | Saving result | Validierung | working |
+| `validation_manual_queued` | Wartet auf Review | Waiting for review | Validierung | technical |
+| `validation_blocked` | Interner Fehler | Internal error | Validierung | error |
+| `validation_exhausted` | Entscheidung benötigt | Decision needed | Validierung | user |
 | `integration_queued` | Wartet auf Integration | Waiting for integration | Validierung | technical |
-| `integration_retry` | Integration wird erneut versucht | Retrying integration | Validierung | working |
-| `integration_checkout_blocked` | Integrator wird fortgesetzt | Resuming Integrator | Validierung | working |
-| `integration_checkout_resume` | Git-Übernahme wird fortgesetzt | Resuming Git delivery | Validierung | working |
-| `target_main_pending` | Factory-Integration läuft | Factory integration in progress | Validierung | working |
-| `target_main_confirmed` | Warten auf Abnahme | Waiting for acceptance | Warten auf Abnahme | user |
-| `waiting_acceptance` | Warten auf Abnahme | Waiting for acceptance | Warten auf Abnahme | user |
+| `integration_retry` | Integration läuft | Integration running | Validierung | working |
+| `integration_checkout_blocked` | Automatische Reparatur läuft | Automatic repair running | Validierung | working |
+| `integration_checkout_resume` | Integration läuft | Integration running | Validierung | working |
+| `target_main_pending` | Integration läuft | Integration running | Validierung | working |
+| `target_main_confirmed` | Wartet auf Abnahme | Waiting for acceptance | Warten auf Abnahme | user |
+| `waiting_acceptance` | Wartet auf Abnahme | Waiting for acceptance | Warten auf Abnahme | user |
 | `accepted` | Abgeschlossen | Completed | Nicht im Overview | ready |
-| `legacy_factory_confirmed` | Factory-Stand wird geprüft | Checking Factory state | Validierung | user |
-| `merger_exhausted` | Integrator benötigt Entscheidung | Integrator needs a decision | Validierung | user |
-| `recovery_queued` | Recovery eingereiht | Recovery queued | Orchestrator | technical |
-| `recovery_needs_reply` | Recovery: Antwort benötigt | Recovery: reply needed | Orchestrator | user |
-| `state_unresolved` | Altabschluss prüfen | Check legacy completion | Orchestrator | user |
+| `legacy_factory_confirmed` | Interner Fehler | Internal error | Validierung | error |
+| `merger_exhausted` | Entscheidung benötigt | Decision needed | Validierung | user |
+| `recovery_queued` | Wiederholung geplant | Retry scheduled | Orchestrator | technical |
+| `recovery_needs_reply` | Antwort benötigt | Reply needed | Orchestrator | user |
+| `state_unresolved` | Interner Fehler | Internal error | Orchestrator | error |
+| `token_limit` | Tokenlimit | Token limit | Orchestrator | error |
+| `mcp_problem` | MCP Problem | MCP problem | Orchestrator | error |
+| `model_problem` | Modellproblem | Model problem | Orchestrator | error |
+| `runner_unavailable` | Runner nicht verfügbar | Runner unavailable | Orchestrator | error |
+| `runner_incompatible` | Inkompatibler Runner | Incompatible Runner | Orchestrator | error |
+| `source_unavailable` | Projektquelle nicht erreichbar | Project source unavailable | Orchestrator | error |
+| `execution_mcp_problem` | MCP Problem | MCP problem | Implementer | error |
+| `storage_full` | Speicher voll | Storage full | Implementer | error |
+| `permission_denied` | Keine Rechte | Permission denied | Implementer | error |
+| `file_missing` | Externe Datei fehlt | External file missing | Implementer | error |
+| `git_failure` | Gitfehler | Git error | Implementer | error |
+| `service_unavailable` | Dienst nicht verfügbar | Service unavailable | Implementer | error |
+| `internal_failure` | Interner Fehler | Internal error | Implementer | error |
+| `validation_model_problem` | Modellproblem | Model problem | Validierung | error |
+| `validation_storage_full` | Speicher voll | Storage full | Validierung | error |
+| `validation_permission_denied` | Keine Rechte | Permission denied | Validierung | error |
+| `validation_git_failure` | Gitfehler | Git error | Validierung | error |
+| `validation_service_unavailable` | Dienst nicht verfügbar | Service unavailable | Validierung | error |
+| `waiting_capacity` | Wartet auf Kapazität | Waiting for capacity | Orchestrator | technical |
+| `waiting_worktree` | Wartet auf Worktree | Waiting for worktree | Implementer | technical |
+| `waiting_synchronization` | Wartet auf Synchronisierung | Waiting for synchronization | Orchestrator | technical |

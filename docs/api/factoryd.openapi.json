@@ -33054,7 +33054,28 @@
           "merger_exhausted",
           "recovery_queued",
           "recovery_needs_reply",
-          "state_unresolved"
+          "state_unresolved",
+          "token_limit",
+          "mcp_problem",
+          "model_problem",
+          "runner_unavailable",
+          "runner_incompatible",
+          "source_unavailable",
+          "execution_mcp_problem",
+          "storage_full",
+          "permission_denied",
+          "file_missing",
+          "git_failure",
+          "service_unavailable",
+          "internal_failure",
+          "validation_model_problem",
+          "validation_storage_full",
+          "validation_permission_denied",
+          "validation_git_failure",
+          "validation_service_unavailable",
+          "waiting_capacity",
+          "waiting_worktree",
+          "waiting_synchronization"
         ],
         "x-intent-state-contract": [
           {
@@ -33114,8 +33135,8 @@
             "code": "validating",
             "overview": "Validation",
             "labels": {
-              "de": "In Validierung",
-              "en": "In validation"
+              "de": "Review läuft",
+              "en": "Review running"
             },
             "actions": [
               "validate",
@@ -33128,8 +33149,8 @@
             "code": "validation_queued",
             "overview": "Validation",
             "labels": {
-              "de": "Wartet auf Reviewer",
-              "en": "Waiting for Reviewer"
+              "de": "Wartet auf Review",
+              "en": "Waiting for review"
             },
             "actions": [
               "manual",
@@ -33152,8 +33173,8 @@
             "code": "validation_recovering",
             "overview": "Validation",
             "labels": {
-              "de": "Reviewer wird wiederhergestellt",
-              "en": "Recovering Reviewer"
+              "de": "Automatische Reparatur läuft",
+              "en": "Automatic repair running"
             },
             "actions": [
               "manual",
@@ -33164,8 +33185,8 @@
             "code": "validation_needs_reply",
             "overview": "Validation",
             "labels": {
-              "de": "Reviewer benötigt Antwort",
-              "en": "Reviewer needs a reply"
+              "de": "Antwort benötigt",
+              "en": "Reply needed"
             },
             "actions": [
               "answer",
@@ -33247,8 +33268,8 @@
             "code": "dispatching",
             "overview": "Orchestrator",
             "labels": {
-              "de": "Dispatching",
-              "en": "Dispatching"
+              "de": "Analysiere Intent",
+              "en": "Analyzing intent"
             },
             "actions": [
               "cancel"
@@ -33258,8 +33279,8 @@
             "code": "dispatch_waiting",
             "overview": "Orchestrator",
             "labels": {
-              "de": "Orchestrator wartet",
-              "en": "Orchestrator waiting"
+              "de": "Wartet auf Kapazität",
+              "en": "Waiting for capacity"
             },
             "actions": [
               "edit",
@@ -33270,8 +33291,8 @@
             "code": "dispatch_retry",
             "overview": "Orchestrator",
             "labels": {
-              "de": "Wartet auf Wiederholung",
-              "en": "Waiting to retry"
+              "de": "Wiederholung geplant",
+              "en": "Retry scheduled"
             },
             "actions": [
               "retry",
@@ -33282,8 +33303,8 @@
             "code": "dispatch_blocked",
             "overview": "Orchestrator",
             "labels": {
-              "de": "Dispatching blockiert",
-              "en": "Dispatching blocked"
+              "de": "Interner Fehler",
+              "en": "Internal error"
             },
             "actions": [
               "edit",
@@ -33307,8 +33328,8 @@
             "code": "waiting_source",
             "overview": "Orchestrator",
             "labels": {
-              "de": "Warte auf freien Runner",
-              "en": "Waiting for an available Runner"
+              "de": "Wartet auf Synchronisierung",
+              "en": "Waiting for synchronization"
             },
             "actions": [
               "edit",
@@ -33378,8 +33399,8 @@
             "code": "discussion_needs_reply",
             "overview": "Implementer",
             "labels": {
-              "de": "Diskussion: Antwort benötigt",
-              "en": "Discussion: reply needed"
+              "de": "Antwort benötigt",
+              "en": "Reply needed"
             },
             "actions": [
               "answer",
@@ -33390,8 +33411,8 @@
             "code": "discussion_needs_decision",
             "overview": "Implementer",
             "labels": {
-              "de": "Diskussion: Entscheidung benötigt",
-              "en": "Discussion: decision needed"
+              "de": "Entscheidung benötigt",
+              "en": "Decision needed"
             },
             "actions": [
               "prompt",
@@ -33404,8 +33425,8 @@
             "code": "discussion_waiting_runner",
             "overview": "Implementer",
             "labels": {
-              "de": "Wartet auf Runner-Rückmeldung",
-              "en": "Waiting for Runner update"
+              "de": "Verbindung wird wiederhergestellt",
+              "en": "Reconnecting"
             },
             "actions": [
               "cancel"
@@ -33473,8 +33494,8 @@
             "code": "implementation_waiting_runner",
             "overview": "Implementer",
             "labels": {
-              "de": "Wartet auf Runner-Rückmeldung",
-              "en": "Waiting for Runner update"
+              "de": "Verbindung wird wiederhergestellt",
+              "en": "Reconnecting"
             },
             "actions": [
               "cancel"
@@ -33484,8 +33505,8 @@
             "code": "execution_reconnecting",
             "overview": "Implementer",
             "labels": {
-              "de": "Runner verbindet sich mit OpenCode",
-              "en": "Runner reconnecting to OpenCode"
+              "de": "Verbindung wird wiederhergestellt",
+              "en": "Reconnecting"
             },
             "actions": [
               "cancel"
@@ -33495,8 +33516,8 @@
             "code": "execution_restoring_session",
             "overview": "Implementer",
             "labels": {
-              "de": "OpenCode-Session wird neu angelegt",
-              "en": "Recreating OpenCode session"
+              "de": "Automatische Reparatur läuft",
+              "en": "Automatic repair running"
             },
             "actions": [
               "cancel"
@@ -33506,8 +33527,8 @@
             "code": "execution_delivering_prompt",
             "overview": "Implementer",
             "labels": {
-              "de": "Runner übermittelt Prompt an OpenCode",
-              "en": "Runner delivering prompt to OpenCode"
+              "de": "Wird gestartet",
+              "en": "Starting"
             },
             "actions": [
               "cancel"
@@ -33517,8 +33538,8 @@
             "code": "execution_delivering_followup",
             "overview": "Implementer",
             "labels": {
-              "de": "Runner übermittelt Zwischenprompt",
-              "en": "Runner delivering follow-up"
+              "de": "Wird gestartet",
+              "en": "Starting"
             },
             "actions": [
               "cancel"
@@ -33528,8 +33549,8 @@
             "code": "execution_model_missing",
             "overview": "Implementer",
             "labels": {
-              "de": "Modellzugang ist nicht vollständig konfiguriert",
-              "en": "Model access configuration is incomplete"
+              "de": "Modellproblem",
+              "en": "Model problem"
             },
             "actions": [
               "cancel"
@@ -33539,8 +33560,8 @@
             "code": "execution_model_mismatch",
             "overview": "Implementer",
             "labels": {
-              "de": "Gespeicherte Modellzuordnung weicht vom Auftrag ab",
-              "en": "Saved model assignment differs from command"
+              "de": "Interner Fehler",
+              "en": "Internal error"
             },
             "actions": [
               "cancel"
@@ -33550,8 +33571,8 @@
             "code": "execution_waiting_session",
             "overview": "Implementer",
             "labels": {
-              "de": "OpenCode-Session fehlt",
-              "en": "OpenCode session missing"
+              "de": "Interner Fehler",
+              "en": "Internal error"
             },
             "actions": [
               "manual",
@@ -33584,8 +33605,8 @@
             "code": "manual_held",
             "overview": "Implementer",
             "labels": {
-              "de": "Wartet auf Prompt oder Übergabe",
-              "en": "Waiting for prompt or handoff"
+              "de": "Eingabe benötigt",
+              "en": "Input needed"
             },
             "actions": [
               "prompt",
@@ -33598,8 +33619,8 @@
             "code": "handoff_pending",
             "overview": "Implementer",
             "labels": {
-              "de": "Übergabe an Factory läuft",
-              "en": "Handing over to Factory"
+              "de": "Übergabe läuft",
+              "en": "Handoff running"
             },
             "actions": [
               "prompt",
@@ -33611,8 +33632,8 @@
             "code": "handoff_blocked",
             "overview": "Orchestrator",
             "labels": {
-              "de": "Fehler bei der Übergabe",
-              "en": "Handoff error"
+              "de": "Interner Fehler",
+              "en": "Internal error"
             },
             "actions": [
               "prompt",
@@ -33625,8 +33646,8 @@
             "code": "snapshot_retry",
             "overview": "Validation",
             "labels": {
-              "de": "Review-Snapshot wird erneut gesichert",
-              "en": "Retrying review snapshot"
+              "de": "Ergebnis wird gespeichert",
+              "en": "Saving result"
             },
             "actions": [
               "manual",
@@ -33637,8 +33658,8 @@
             "code": "validation_manual_queued",
             "overview": "Validation",
             "labels": {
-              "de": "Wartet auf Reviewer",
-              "en": "Waiting for Reviewer"
+              "de": "Wartet auf Review",
+              "en": "Waiting for review"
             },
             "actions": [
               "manual",
@@ -33649,8 +33670,8 @@
             "code": "validation_blocked",
             "overview": "Validation",
             "labels": {
-              "de": "Validierung blockiert",
-              "en": "Validation blocked"
+              "de": "Interner Fehler",
+              "en": "Internal error"
             },
             "actions": [
               "prompt",
@@ -33664,8 +33685,8 @@
             "code": "validation_exhausted",
             "overview": "Validation",
             "labels": {
-              "de": "Nacharbeit benötigt Entscheidung",
-              "en": "Rework needs a decision"
+              "de": "Entscheidung benötigt",
+              "en": "Decision needed"
             },
             "actions": [
               "prompt",
@@ -33690,8 +33711,8 @@
             "code": "integration_retry",
             "overview": "Validation",
             "labels": {
-              "de": "Integration wird erneut versucht",
-              "en": "Retrying integration"
+              "de": "Integration läuft",
+              "en": "Integration running"
             },
             "actions": [
               "retry",
@@ -33702,8 +33723,8 @@
             "code": "integration_checkout_blocked",
             "overview": "Validation",
             "labels": {
-              "de": "Integrator wird fortgesetzt",
-              "en": "Resuming Integrator"
+              "de": "Automatische Reparatur läuft",
+              "en": "Automatic repair running"
             },
             "actions": [
               "cancel"
@@ -33713,8 +33734,8 @@
             "code": "integration_checkout_resume",
             "overview": "Validation",
             "labels": {
-              "de": "Git-Übernahme wird fortgesetzt",
-              "en": "Resuming Git delivery"
+              "de": "Integration läuft",
+              "en": "Integration running"
             },
             "actions": [
               "cancel"
@@ -33724,8 +33745,8 @@
             "code": "target_main_pending",
             "overview": "Validation",
             "labels": {
-              "de": "Factory-Integration läuft",
-              "en": "Factory integration in progress"
+              "de": "Integration läuft",
+              "en": "Integration running"
             },
             "actions": [
               "cancel"
@@ -33735,7 +33756,7 @@
             "code": "target_main_confirmed",
             "overview": "Completed",
             "labels": {
-              "de": "Warten auf Abnahme",
+              "de": "Wartet auf Abnahme",
               "en": "Waiting for acceptance"
             },
             "actions": [
@@ -33747,7 +33768,7 @@
             "code": "waiting_acceptance",
             "overview": "Completed",
             "labels": {
-              "de": "Warten auf Abnahme",
+              "de": "Wartet auf Abnahme",
               "en": "Waiting for acceptance"
             },
             "actions": [
@@ -33771,8 +33792,8 @@
             "code": "legacy_factory_confirmed",
             "overview": "Validation",
             "labels": {
-              "de": "Factory-Stand wird geprüft",
-              "en": "Checking Factory state"
+              "de": "Interner Fehler",
+              "en": "Internal error"
             },
             "actions": [
               "reconcile",
@@ -33783,8 +33804,8 @@
             "code": "merger_exhausted",
             "overview": "Validation",
             "labels": {
-              "de": "Integrator benötigt Entscheidung",
-              "en": "Integrator needs a decision"
+              "de": "Entscheidung benötigt",
+              "en": "Decision needed"
             },
             "actions": [
               "validate",
@@ -33796,8 +33817,8 @@
             "code": "recovery_queued",
             "overview": "Orchestrator",
             "labels": {
-              "de": "Recovery eingereiht",
-              "en": "Recovery queued"
+              "de": "Wiederholung geplant",
+              "en": "Retry scheduled"
             },
             "actions": [
               "prompt",
@@ -33810,8 +33831,8 @@
             "code": "recovery_needs_reply",
             "overview": "Orchestrator",
             "labels": {
-              "de": "Recovery: Antwort benötigt",
-              "en": "Recovery: reply needed"
+              "de": "Antwort benötigt",
+              "en": "Reply needed"
             },
             "actions": [
               "answer",
@@ -33822,12 +33843,256 @@
             "code": "state_unresolved",
             "overview": "Orchestrator",
             "labels": {
-              "de": "Altabschluss prüfen",
-              "en": "Check legacy completion"
+              "de": "Interner Fehler",
+              "en": "Internal error"
             },
             "actions": [
               "reconcile",
               "enqueue",
+              "cancel"
+            ]
+          },
+          {
+            "code": "token_limit",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Tokenlimit",
+              "en": "Token limit"
+            },
+            "actions": [
+              "edit",
+              "cancel"
+            ]
+          },
+          {
+            "code": "mcp_problem",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "MCP Problem",
+              "en": "MCP problem"
+            },
+            "actions": [
+              "edit",
+              "cancel"
+            ]
+          },
+          {
+            "code": "model_problem",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Modellproblem",
+              "en": "Model problem"
+            },
+            "actions": [
+              "edit",
+              "cancel"
+            ]
+          },
+          {
+            "code": "runner_unavailable",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Runner nicht verfügbar",
+              "en": "Runner unavailable"
+            },
+            "actions": [
+              "edit",
+              "cancel"
+            ]
+          },
+          {
+            "code": "runner_incompatible",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Inkompatibler Runner",
+              "en": "Incompatible Runner"
+            },
+            "actions": [
+              "edit",
+              "cancel"
+            ]
+          },
+          {
+            "code": "source_unavailable",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Projektquelle nicht erreichbar",
+              "en": "Project source unavailable"
+            },
+            "actions": [
+              "edit",
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_mcp_problem",
+            "overview": "Implementer",
+            "labels": {
+              "de": "MCP Problem",
+              "en": "MCP problem"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "storage_full",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Speicher voll",
+              "en": "Storage full"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "permission_denied",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Keine Rechte",
+              "en": "Permission denied"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "file_missing",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Externe Datei fehlt",
+              "en": "External file missing"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "git_failure",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Gitfehler",
+              "en": "Git error"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "service_unavailable",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Dienst nicht verfügbar",
+              "en": "Service unavailable"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "internal_failure",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Interner Fehler",
+              "en": "Internal error"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_model_problem",
+            "overview": "Validation",
+            "labels": {
+              "de": "Modellproblem",
+              "en": "Model problem"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_storage_full",
+            "overview": "Validation",
+            "labels": {
+              "de": "Speicher voll",
+              "en": "Storage full"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_permission_denied",
+            "overview": "Validation",
+            "labels": {
+              "de": "Keine Rechte",
+              "en": "Permission denied"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_git_failure",
+            "overview": "Validation",
+            "labels": {
+              "de": "Gitfehler",
+              "en": "Git error"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_service_unavailable",
+            "overview": "Validation",
+            "labels": {
+              "de": "Dienst nicht verfügbar",
+              "en": "Service unavailable"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "waiting_capacity",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Wartet auf Kapazität",
+              "en": "Waiting for capacity"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "waiting_worktree",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Wartet auf Worktree",
+              "en": "Waiting for worktree"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "waiting_synchronization",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Wartet auf Synchronisierung",
+              "en": "Waiting for synchronization"
+            },
+            "actions": [
               "cancel"
             ]
           }
