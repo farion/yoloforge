@@ -218,7 +218,7 @@ Lokal zusaetzlich geprueft: Installation des stabil signierten Release-APK,
 erneute Installation mit demselben Schluessel und Aufruf des Fragen-Deep-Links
 bis zur Anmeldung im dedizierten Emulator.
 
-## Stabile Release-Signierung
+## Lokale Kopien entfernen
 
 Lokale Kopien in der Synchronisierungsansicht öffnen per Antippen einen Dialog.
 „Entfernen“ entfernt ausschließlich die Registrierung im gewählten Projekt;
@@ -226,6 +226,8 @@ Dateien auf dem anderen Gerät bleiben unverändert. Eine noch aktive Desktop-GU
 kann ihre Kopie erneut registrieren. Die Aktion benötigt eine Factory mit
 `project-sync-remove-target-v1`; ältere Server zeigen die Details ohne verfügbare
 Entfernen-Aktion.
+
+## Stabile Release-Signierung
 
 Auf ausdrücklichen Wunsch wurde ein dauerhafter RSA-4096-Release-Schlüssel lokal
 angelegt: `$XDG_DATA_HOME/yoloforge/signing/android`, standardmäßig
