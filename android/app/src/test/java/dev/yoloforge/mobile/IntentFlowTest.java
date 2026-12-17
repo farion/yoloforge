@@ -494,6 +494,54 @@ public final class IntentFlowTest {
         assertFalse(current.directPromptQueue(direct));
     }
 
+    @Test public void overviewActiveLanesMatchDesktopActivityGroups() throws Exception {
+        IntentState[][] states={
+            {IntentState.RecoveryNeedsReply,IntentState.DispatchBlocked,IntentState.ReworkQueued},
+            {IntentState.ImplementationNeedsReply,IntentState.ExecutionModelMissing,IntentState.InProgress},
+            {IntentState.ValidationNeedsReply,IntentState.ValidationBlocked,IntentState.Validating}
+        };
+        for(int stage=IntentFlow.ROUTING;stage<=IntentFlow.VALIDATION;stage++){
+            JSONArray commands=new JSONArray();
+            JSONObject reply=new JSONObject().put("id","reply").put("status",states[stage][0].code);
+            JSONObject failure=new JSONObject().put("id","failure").put("status",states[stage][1].code).put("priority",255);
+            List<JSONObject> activity=new ArrayList<>();
+            for(String phase:List.of("running","starting","finalizing","waiting_input","unknown")){
+                String id="run-"+phase;
+                commands.put(new JSONObject().put("id",id).put("kind","run_agent").put("state","accepted")
+                    .put("agent_spec",new JSONObject().put("role",stage==IntentFlow.VALIDATION?"reviewer":"implementer"))
+                    .put("agent_progress",new JSONObject().put("phase",phase)));
+                activity.add(new JSONObject().put("id",id).put("status",states[stage][2].code)
+                    .put("execution_command",id).put("created_unix_ms",activity.size()));
+            }
+            JSONObject idle=new JSONObject().put("id","idle").put("status",states[stage][2].code);
+            List<JSONObject> lane=new ArrayList<>(List.of(idle,failure,activity.get(4),activity.get(3),
+                activity.get(2),activity.get(1),activity.get(0),reply));
+            IntentFlow flow=new IntentFlow(new JSONObject().put("commands",commands));
+            flow.sortOverviewLane(stage,lane);
+            // Running (including resumed waiting_input) precedes failures; accepted
+            // but non-running commands follow failures, ahead of queued work.
+            assertEquals("stage "+stage,List.of(reply,activity.get(0),activity.get(1),activity.get(2),
+                activity.get(3),failure,activity.get(4),idle),lane);
+        }
+    }
+
+    @Test public void overviewActivityUsesPriorityCreationAndStableIdTies() throws Exception {
+        IntentFlow flow=new IntentFlow(new JSONObject());
+        JSONObject a=new JSONObject().put("id","a").put("status","dispatching").put("prompt","Analyze")
+            .put("created_unix_ms",20).put("priority",1);
+        JSONObject b=new JSONObject(a.toString()).put("id","b");
+        JSONObject older=new JSONObject(a.toString()).put("id","older").put("created_unix_ms",10);
+        JSONObject priority=new JSONObject(a.toString()).put("id","priority").put("priority",2).put("created_unix_ms",30);
+        JSONObject failure=new JSONObject().put("id","failure").put("status","dispatch_blocked").put("priority",255);
+        List<JSONObject> lane=new ArrayList<>(List.of(failure,b,a,priority,older));
+        flow.sortOverviewLane(IntentFlow.ROUTING,lane);
+        assertEquals(List.of(priority,older,a,b,failure),lane);
+        lane.remove(older);
+        lane.add(0,new JSONObject(a.toString()).put("id","c"));
+        flow.sortOverviewLane(IntentFlow.ROUTING,lane);
+        assertEquals(List.of("priority","a","b","c","failure"),lane.stream().map(t->t.optString("id")).toList());
+    }
+
     @Test public void overviewAcceptanceKeepsOrderWhenTheServerPageRefills() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject());
         JSONObject first=new JSONObject().put("id","b").put("status","waiting_acceptance").put("created_unix_ms",20);
