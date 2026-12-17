@@ -920,6 +920,7 @@ pub fn task_choices(
     if let (Some(grants), Some(choices)) = (&editor.saved, &state.choices.saved) {
         let mut selection = selected.clone().unwrap_or_else(|| grants.optional.clone());
         let before = selection.clone();
+        selection.retain(|id| !grants.required.contains(id));
         if grants.optional.is_empty() && selection.is_empty() && grants.required.is_empty() {
             ui.label(crate::tr!("Für dieses Projekt sind keine MCPs freigegeben."));
         }
@@ -1972,6 +1973,28 @@ mod tests {
             .any(|command| matches!(command, egui::OutputCommand::OpenUrl(_))));
         assert!(editor.oauth_wait.is_some());
         assert!(app.settings.pending.is_empty());
+    }
+
+    #[test]
+    fn task_mcp_menu_does_not_offer_required_mcp_as_revoked() {
+        let mut app = crate::tests::fixture();
+        let project = app.settings.project.unwrap();
+        app.mcp_settings.projects.entry(project).or_default().saved = Some(ProjectLocalMcps {
+            revision: Revision(2), required: vec!["promoted".into()], optional: vec!["remote".into()],
+        });
+        app.mcp_settings.choices.saved = Some(["promoted", "remote"].into_iter()
+            .map(|id| Choice { id: id.into(), name: id.into(), remote: id == "remote", revision: None }).collect());
+        let mut selected = Some(vec!["promoted".into(), "remote".into()]);
+        let ctx = app.backend.context().clone();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                assert!(task_choices(ui, &mut app, project, &mut selected));
+            });
+        });
+        assert_eq!(selected, Some(vec!["remote".into()]));
+        let mut text = Vec::new();
+        for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+        assert!(!text.iter().any(|text| text.contains("nicht mehr freigegeben")));
     }
 
     #[test]
