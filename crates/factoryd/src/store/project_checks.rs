@@ -451,8 +451,11 @@ impl Store {
         let db=connection.transaction()?;
         // Restart/disconnect retries get a new run identity. A delayed result
         // from the old attempt can never authorize the new attempt.
-        db.execute("UPDATE project_validation_runs SET state='interrupted',registration=NULL,finished_ms=$1
-            WHERE state='running' AND lease_until<$1",[crate::unix_ms()])?;
+        let expired=db.prepare("UPDATE project_validation_runs SET state='interrupted',finished_ms=$1
+            WHERE state='running' AND lease_until<$1 RETURNING integration,commit_oid")?
+            .query_map([crate::unix_ms()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
+            .collect::<pg::Result<Vec<_>>>()?;
+        for (integration,commit) in expired {queue(&db,integration,&commit)?;}
         let row=db.query_row(CLAIM_CHECK,
             [runner.to_string()],|r|Ok(wire::Job {
                 id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
@@ -594,6 +597,16 @@ const SETUP_AUTOMATION:&str="Set up or repair .factory/release.sh and .factory/v
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stateless_legacy_transport_errors_are_retried_without_relabeling_real_script_failures() {
+        let log=b"\nValidation execution error: Runner validation lease could not be renewed; execution stopped\n";
+        assert!(legacy_lease_interruption("script_error",Some(2),log));
+        assert!(!legacy_lease_interruption("failed",Some(2),log));
+        assert!(!legacy_lease_interruption("script_error",Some(1),log));
+        assert!(!legacy_lease_interruption("script_error",Some(2),b"compiler failed\n"));
+        let mut extended=log.to_vec();extended.extend_from_slice(b"project script failed\n");
+        assert!(!legacy_lease_interruption("script_error",Some(2),&extended));
+    }
     #[test]
     fn stateless_candidate_validation_reuse_requires_exact_commit_same_project_and_latest_result() {
         assert!(CANDIDATE_SUCCEEDED.contains("checked.project_id=candidate.project_id"));
