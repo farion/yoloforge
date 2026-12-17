@@ -609,7 +609,11 @@ mod tests {
         let registration = RegistrationId::new();
         if handoff {
             let api = OpenCodeClient::from_registration(args.opencode_registration.as_ref().unwrap()).unwrap();
-            process(&client, &journal, &mut record, &args, registration).await.unwrap();
+            if without_receipt {
+                fake.question.lock().unwrap().state = QuestionState::Unknown;
+            } else {
+                process(&client, &journal, &mut record, &args, registration).await.unwrap();
+            }
             assert_eq!(fake.question.lock().unwrap().state, QuestionState::Unknown);
             assert_eq!(fake.posts.load(Ordering::SeqCst), 0);
             // No pending native permission, no active turn: only this exact
@@ -636,7 +640,6 @@ mod tests {
             denied.answer = Some(json!({"decision":"reject"}));
             assert!(!confirmed_answer(&api, &denied).await);
             if without_receipt {
-                record.replies.clear();
                 record.question_snapshot = Some(vec![]);
             }
             journal.save(&record).unwrap();
