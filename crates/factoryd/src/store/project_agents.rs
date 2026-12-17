@@ -42,7 +42,10 @@ const SESSIONS: &str = "WITH roots AS (
 )
 SELECT role,root,id,CASE WHEN state='accepted' AND phase='waiting_input' THEN 'waiting_input'
     WHEN state='accepted' AND phase='finalizing' THEN 'finalizing'
-    ELSE state END,created_ms::text AS created_ms FROM roots ORDER BY role,rank";
+    ELSE state END,created_ms::text AS created_ms FROM roots
+    WHERE role<>'engineer' OR root=(SELECT d.root_command_id FROM release_agents owner
+        JOIN directs d ON d.id=owner.direct_id WHERE owner.project_id=$1)
+    ORDER BY role,rank";
 
 // Every turn on the candidate root must be terminal, of the same role and
 // project, and have no pending input. An idle Engineer Direct may be reset;
@@ -94,6 +97,26 @@ const NEXT_DELETION: &str = "SELECT j.root_id,c.id,c.ownership_epoch::text AS ow
 pub(super) fn deleting(tx: &Connection, root: CommandId) -> Result<bool> {
     Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM project_agent_session_deletions WHERE root_id=$1)",
         [root.to_string()], |row| row.get(0))?)
+}
+
+pub(super) fn engineer_deletion(tx: &Connection, project: ProjectId) -> Result<Option<CommandId>> {
+    tx.query_row("SELECT deletion.root_id FROM project_agent_session_deletions deletion
+        JOIN command_agents a ON a.command_id=deletion.root_id
+        JOIN commands c ON c.id=a.command_id JOIN streams s ON s.id=c.stream_id
+        WHERE s.project_id=$1 AND a.role='release-agent' AND NOT deletion.complete
+        ORDER BY c.rowid LIMIT 1", [project.to_string()],
+        |r|r.get::<_,String>(0)).optional()?
+        .map(|id|id.parse().map_err(|_|StoreError::Internal)).transpose()
+}
+
+fn engineer_clear_blocker(clearing: bool, active_input: bool, protected_history: bool) -> Option<&'static str> {
+    if clearing {
+        Some("Der Engineer-Verlauf wird gerade geleert. Neue Nachrichten werden danach verarbeitet.")
+    } else if active_input {
+        Some("Leeren ist erst möglich, wenn die laufende Engineer-Arbeit und alle wartenden Nachrichten verarbeitet sind.")
+    } else if protected_history {
+        Some("Leeren ist durch laufende Engineer-Arbeit, wartende Nachrichten oder eine ausstehende Veröffentlichung gesperrt.")
+    } else {None}
 }
 
 fn session_heads_sql() -> String {
@@ -154,18 +177,46 @@ impl Store {
         if !matches!(role, "orchestrator" | "merger" | "memorizer" | "supervisor" | "engineer") { return Err(StoreError::NotFound); }
         self.mutate(body.request_id, &format!("project.agent.cleanup/{project}/{role}"), &body, |tx| {
             super::relational::load_project(tx, project)?;
+            if role == "engineer" {
+                if let Some(message)=engineer_clear_blocker(engineer_deletion(tx,project)?.is_some(),false,false) {
+                    return Err(StoreError::Invalid(message));
+                }
+                let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM directs d WHERE d.project_id=$1
+                    AND d.release_agent AND (
+                        EXISTS(SELECT 1 FROM commands c WHERE c.stream_id=d.stream_id AND c.state IN ('pending','accepted'))
+                        OR EXISTS(SELECT 1 FROM direct_pending_turns p WHERE p.direct_id=d.id)
+                        OR EXISTS(SELECT 1 FROM session_prompt_queue q WHERE q.deferred_direct_id=d.id)))",
+                    [project.to_string()],|r|r.get(0))?;
+                if let Some(message)=engineer_clear_blocker(false,active,false) {
+                    return Err(StoreError::Invalid(message));
+                }
+            }
             let queued = tx.execute(&DELETE_SCOPE.replace("{turns}", TURNS).replace("{role}", ROLE),
                 params![project.to_string(), FACTORY_EXECUTOR_ID, role, factory_protocol::models::CLAUDE_AGENT_ACCESS])?;
             if role == "engineer" {
+                // All-or-nothing: never clear only the idle part of a history
+                // while another native turn, input or publication still waits.
+                let remaining:bool=tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM ({}) heads
+                    WHERE role='engineer' AND NOT EXISTS(
+                        SELECT 1 FROM project_agent_session_deletions j WHERE j.root_id=heads.root))",
+                    session_heads_sql()),params![project.to_string(),FACTORY_EXECUTOR_ID],|r|r.get(0))?;
+                if remaining && tx.query_row("SELECT EXISTS(SELECT 1 FROM command_agents a
+                    JOIN commands c ON c.id=a.command_id JOIN streams s ON s.id=c.stream_id
+                    WHERE s.project_id=$1 AND a.role='release-agent' AND a.provider_id=$2
+                        AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions j
+                            WHERE j.root_id=COALESCE(a.continuation_root,a.command_id) AND j.complete))",
+                    params![project.to_string(),factory_protocol::models::CLAUDE_AGENT_ACCESS],
+                    |r|r.get::<_,bool>(0))? {
+                    return Err(StoreError::Invalid("Der native Claude-Provider unterstützt das Löschen dieser Session nicht. Der Engineer-Verlauf bleibt erhalten."));
+                }
+                if let Some(message)=engineer_clear_blocker(false,false,remaining) {
+                    return Err(StoreError::Invalid(message));
+                }
                 super::directs::reset_deleted_engineer(tx, project)?;
             }
             let cleared_timeline = role == "engineer" && super::releases::clear_engineer_timeline(tx, project)?;
-            if queued == 0 && !cleared_timeline {
-                return Err(StoreError::Invalid(if role == "engineer" {
-                    "Keine beendeten Engineer-Sessions oder früheren Factory-Schritte zum Löschen verfügbar. Laufende Arbeit und ausstehende Eingaben oder Veröffentlichungen bleiben erhalten."
-                } else {
-                    "Keine älteren Sessions zum Löschen verfügbar."
-                }));
+            if queued == 0 && !cleared_timeline && role != "engineer" {
+                return Err(StoreError::Invalid("Keine älteren Sessions zum Löschen verfügbar."));
             }
             Ok(())
         })
@@ -208,6 +259,22 @@ impl Store {
             JOIN commands c ON c.id=e.command_id WHERE e.command_id=$1 AND c.runner_id=$2 AND e.workspace_path<>''",
             params![command.to_string(), FACTORY_EXECUTOR_ID], |row| row.get(0)).optional()?.ok_or(StoreError::NotFound)?)
     }
+}
+
+#[test]
+fn stateless_engineer_clear_requires_the_entire_conversation_to_be_idle() {
+    assert!(engineer_clear_blocker(false,false,false).is_none());
+    for clearing in [false,true] {
+        for input in [false,true] {
+            for publication in [false,true] {
+                assert_eq!(engineer_clear_blocker(clearing,input,publication).is_some(),
+                    clearing || input || publication);
+            }
+        }
+    }
+    assert!(engineer_clear_blocker(false,true,false).unwrap().contains("wartenden Nachrichten"));
+    assert!(engineer_clear_blocker(false,false,true).unwrap().contains("Veröffentlichung"));
+    assert!(engineer_clear_blocker(true,false,false).unwrap().contains("danach verarbeitet"));
 }
 
 #[test]

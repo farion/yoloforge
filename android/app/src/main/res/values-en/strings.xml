@@ -1,4 +1,7 @@
 <resources>
+    <string name="engineer_clear_title">Clear Engineer history</string>
+    <string name="engineer_clear_action">Clear</string>
+    <string name="engineer_clear_confirmation">The entire Engineer conversation context, including earlier sessions, will be permanently deleted. Clearing is blocked by running work, queued messages or pending publications. Intent, validation and release logs are preserved.</string>
     <string name="chat_intent_enqueue">Enqueue Intent</string>
     <string name="chat_intent_save_draft">Save draft</string>
     <string name="chat_intent_saved">Intent saved and enqueued. Open</string>

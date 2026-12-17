@@ -112,7 +112,9 @@ pub(super) fn list_directs(db: &Connection, project: Option<ProjectId>) -> Resul
         db,
         &format!(
             "SELECT {DIRECT_COLS} FROM directs d JOIN active_projects p ON p.id=d.project_id
-             WHERE NOT d.deleted AND ($1::text IS NULL OR d.project_id=$1) ORDER BY d.rowid DESC NULLS LAST"
+             WHERE NOT d.deleted AND ($1::text IS NULL OR d.project_id=$1)
+                AND (NOT d.release_agent OR d.id=(SELECT owner.direct_id FROM release_agents owner WHERE owner.project_id=d.project_id))
+             ORDER BY d.rowid DESC NULLS LAST"
         ),
         [project.map(|p| p.to_string())],
     )

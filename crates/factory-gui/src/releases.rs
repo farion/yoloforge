@@ -432,6 +432,10 @@ pub(crate) fn open_engineer(app:&mut App,project:ProjectId) {
     if let Some(direct)=app.snapshot.as_ref().and_then(|s|s.directs.iter()
         .find(|d|d.project_id==project && d.release_agent)).cloned() {
         app.open_direct(&direct);
+        if direct.root_command_id.is_none() {
+            request(app,Operation::Agent(project),"POST",
+                format!("/v1/projects/{project}/project-engineer"),Value::Null);
+        }
     } else {
         request(app,Operation::Agent(project),"POST",
             format!("/v1/projects/{project}/project-engineer"),Value::Null);

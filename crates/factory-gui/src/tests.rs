@@ -2840,10 +2840,11 @@ fn engineer_history_tab_reuses_the_direct_composer_while_busy() {
         root_command_id: Some(root), current_command_id: Some(command.id), preparation_failed: false,
     };
     app.open_session(project, root);
-    assert_eq!(app.tabs[0].title, crate::tr!("Projekt-Engineer"));
+    assert!(app.tabs.is_empty(),"A missing Direct must resolve through the Engineer endpoint, not a read-only session tab");
     Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.push(direct.clone());
     app.open_direct(&direct);
     assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.tabs[0].title, crate::tr!("Projekt-Engineer"));
     assert_eq!(app.tabs[0].direct_id, Some(direct.id));
     let ctx = app.backend.context().clone();
     let render = |app: &mut App, events| ctx.run(egui::RawInput {
@@ -4603,6 +4604,94 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
 }
 
 #[test]
+fn engineer_entrypoints_reuse_the_direct_not_the_agents_cached_session() {
+    use factory_protocol::directs::{Direct, DirectState};
+    use factory_protocol::project_agents::{AgentSession, ProjectAgents};
+    let mut app=fixture();
+    let project=app.settings.project.unwrap();
+    let root=CommandId::new();
+    let direct=Direct {id:CommandId::new(),reference:None,project_id:project,
+        release_agent:true,state:DirectState::Open,created_unix_ms:1,stream_id:None,
+        selection:None,root_command_id:Some(root),current_command_id:Some(root),preparation_failed:false};
+    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.push(direct.clone());
+    let stale=CommandId::new();
+    crate::project_agents::set_test_data(&mut app,ProjectAgents {sessions:vec![AgentSession {
+        role:"engineer".into(),root:stale,latest:stale,state:"succeeded".into(),created_unix_ms:0,
+    }],..Default::default()});
+    crate::releases::open_engineer(&mut app,project);
+    app.tabs[0].follow=false;
+    app.set_page(Page::ProjectActivity);
+    app.active_tab=0;
+    let ctx=app.backend.context().clone();
+    let draw=|app:&mut App,events|ctx.run(egui::RawInput {
+        screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1100.0,750.0))),
+        events,..Default::default()
+    },|ctx|app.draw_shell(ctx));
+    let _=draw(&mut app,vec![]);
+    let card=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-card","engineer")))).unwrap();
+    let _=draw(&mut app,click_events(card.center()));
+    assert_eq!(app.tabs.len(),1);
+    assert_eq!(app.tabs[0].root,root);
+    assert_eq!(app.tabs[0].direct_id,Some(direct.id));
+    assert!(!app.tabs[0].follow);
+    let mut text=vec![];
+    for shape in draw(&mut app,vec![]).shapes {shape_text(&shape.shape,&mut text);}
+    assert!(ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-agent-session-choose"))).is_none());
+    assert!(ctx.data(|d|d.get_temp::<(egui::Rect,bool)>(egui::Id::new("test-agent-session-delete"))).is_some());
+    let delete=ctx.data(|d|d.get_temp::<(egui::Rect,bool)>(egui::Id::new("test-agent-session-delete"))).unwrap().0;
+    let path=format!("/v1/projects/{project}/agents/engineer/cleanup");
+    let _=draw(&mut app,click_events(delete.center()));
+    let _=draw(&mut app,vec![]);
+    let _=draw(&mut app,vec![egui::Event::Key {key:egui::Key::Escape,physical_key:None,
+        pressed:true,repeat:false,modifiers:egui::Modifiers::NONE}]);
+    assert!(!app.settings.pending.iter().any(|r|r.path==path));
+    assert_eq!(app.tabs[0].root,root);
+    let _=draw(&mut app,vec![egui::Event::Key {key:egui::Key::Escape,physical_key:None,
+        pressed:false,repeat:false,modifiers:egui::Modifiers::NONE}]);
+    let _=draw(&mut app,vec![]);
+    let delete=ctx.data(|d|d.get_temp::<(egui::Rect,bool)>(egui::Id::new("test-agent-session-delete"))).unwrap().0;
+    let _=draw(&mut app,click_events(delete.center()));
+    let _=draw(&mut app,vec![]);
+    let _=draw(&mut app,vec![]);
+    let confirm=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-agent-session-confirm-cleanup"))).unwrap();
+    let _=draw(&mut app,click_events(confirm.center()));
+    assert!(app.settings.pending.iter().any(|r|r.path==path && r.method=="POST"));
+}
+
+#[test]
+fn engineer_survives_partial_snapshots_and_ignores_delayed_pre_clear_roots() {
+    use factory_protocol::directs::{Direct,DirectState};
+    use crate::backend::Event;
+    let mut app=fixture();
+    let project=app.settings.project.unwrap();
+    let direct=Direct {id:CommandId::new(),reference:None,project_id:project,
+        release_agent:true,state:DirectState::Open,created_unix_ms:1,stream_id:None,
+        selection:None,root_command_id:None,current_command_id:None,preparation_failed:false};
+    let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.event_cursor=10;
+    snapshot.directs.push(direct.clone());
+    app.open_direct(&direct);
+    let mut partial=app.snapshot.as_ref().unwrap().as_ref().clone();
+    partial.event_cursor=11;
+    partial.directs.clear();
+    app.backend.emit_for_test(Event::Snapshot(Ok(partial.clone())));
+    app.receive();
+    assert_eq!(app.snapshot.as_ref().unwrap().directs.len(),1);
+    assert_eq!(app.snapshot.as_ref().unwrap().directs[0].id,direct.id);
+    partial.event_cursor=9;
+    let mut stale=direct.clone();
+    stale.root_command_id=Some(CommandId::new());
+    stale.current_command_id=stale.root_command_id;
+    partial.directs=vec![stale];
+    app.backend.emit_for_test(Event::Snapshot(Ok(partial)));
+    app.receive();
+    crate::releases::open_engineer(&mut app,project);
+    assert_eq!(app.tabs.len(),1);
+    assert_eq!(app.tabs[0].root,direct.id);
+    assert_eq!(app.snapshot.as_ref().unwrap().directs[0].root_command_id,None);
+}
+
+#[test]
 fn engineer_cleanup_snapshot_switches_the_open_tab_to_an_empty_session() {
     use factory_protocol::directs::{Direct, DirectState};
     let mut app = fixture();
@@ -4631,7 +4720,7 @@ fn agent_session_actions_are_in_the_top_right_header() {
     let mut app = fixture();
     let sessions: Vec<_> = [(120_000, "waiting_input"), (60_000, "succeeded")].into_iter().map(|(created_unix_ms, state)| {
         let root = CommandId::new();
-        AgentSession { role: "engineer".into(), root, latest: root, state: state.into(), created_unix_ms }
+        AgentSession { role: "orchestrator".into(), root, latest: root, state: state.into(), created_unix_ms }
     }).collect();
     let first = sessions[0].root;
     let older = crate::model::timestamp(sessions[1].created_unix_ms);
@@ -4653,7 +4742,7 @@ fn agent_session_actions_are_in_the_top_right_header() {
     };
 
     let _ = draw(&mut app, 1100.0, vec![]);
-    let engineer = rect(egui::Id::new(("test-agent-card", "engineer")));
+    let engineer = rect(egui::Id::new(("test-agent-card", "orchestrator")));
     let _ = draw(&mut app, 1100.0, click_events(engineer.left_center() + egui::vec2(6.0, 0.0)));
     assert_eq!(app.tabs[app.active_tab - 1].root, first);
     for width in [820.0, 1100.0] {
@@ -4679,9 +4768,9 @@ fn agent_session_actions_are_in_the_top_right_header() {
     let _ = draw(&mut app, 1100.0, vec![]);
     let _ = draw(&mut app, 1100.0, click_events(delete().0.center()));
     assert!(text(draw(&mut app, 1100.0, vec![])).iter().any(|label| {
-        label == crate::tr!("Alle beendeten Engineer-Sessions einschließlich der aktuellen werden dauerhaft gelöscht. Laufende Arbeit, ausstehende Eingaben oder Veröffentlichungen und Intent-Logs bleiben erhalten.")
+        label == crate::tr!("Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.")
     }));
-    let path = format!("/v1/projects/{}/agents/engineer/cleanup", app.tabs[app.active_tab - 1].project);
+    let path = format!("/v1/projects/{}/agents/orchestrator/cleanup", app.tabs[app.active_tab - 1].project);
     assert!(!app.settings.pending.iter().any(|r| r.path == path));
     let confirm = rect(egui::Id::new("test-agent-session-confirm-cleanup"));
     let _ = draw(&mut app, 1100.0, click_events(confirm.center()));

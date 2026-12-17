@@ -2,6 +2,38 @@ use super::*;
 use factory_protocol::{RunnerActivity, RunnerWork};
 use std::collections::BTreeMap;
 
+// Preserve old Engineer histories in the one conversation, without copying
+// messages, relabelling native roots or introducing an archive picker.
+const ENGINEER_ARCHIVE_SOURCES: &str = "SELECT c.id FROM commands c
+    JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id
+    JOIN release_agents owner ON owner.project_id=s.project_id
+    JOIN directs d ON d.id=owner.direct_id
+    JOIN command_agents requested ON requested.command_id=$1
+    WHERE a.role='release-agent'
+        AND COALESCE(requested.continuation_root,requested.command_id)=d.root_command_id
+        AND COALESCE(a.continuation_root,a.command_id)<>d.root_command_id
+        AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions deletion
+            WHERE deletion.root_id=COALESCE(a.continuation_root,a.command_id))
+    UNION SELECT $1";
+
+fn engineer_archive_sources(tx: &Transaction<'_>, id: CommandId) -> Result<Vec<String>> {
+    Ok(tx.prepare(ENGINEER_ARCHIVE_SOURCES)?.query_map([id.to_string()],|r|r.get(0))?
+        .collect::<pg::Result<_>>()?)
+}
+
+#[test]
+fn stateless_engineer_history_is_project_scoped_without_copying_or_discarding_legacy_messages() {
+    assert!(ENGINEER_ARCHIVE_SOURCES.contains("owner.project_id=s.project_id"));
+    assert!(ENGINEER_ARCHIVE_SOURCES.contains("requested.command_id=$1"));
+    assert!(ENGINEER_ARCHIVE_SOURCES.contains("=d.root_command_id"));
+    assert!(ENGINEER_ARCHIVE_SOURCES.contains("a.role='release-agent'"));
+    assert!(ENGINEER_ARCHIVE_SOURCES.contains("project_agent_session_deletions"));
+    assert!(ENGINEER_ARCHIVE_SOURCES.ends_with("UNION SELECT $1"));
+    for destructive in ["INSERT","DELETE","UPDATE"] {
+        assert!(!ENGINEER_ARCHIVE_SOURCES.contains(destructive));
+    }
+}
+
 const LIVE_AGENT_SQL: &str = "c.kind='run_agent' AND c.state='accepted'
     AND (progress.phase IS NULL OR progress.phase IN ('starting','running','finalizing'))
     AND NOT EXISTS(SELECT 1 FROM controls control WHERE control.stream_id=c.stream_id AND control.state<>'released')
@@ -269,23 +301,24 @@ impl Store {
             if !complete { return Err(StoreError::NotFound); }
         }
         let status = if child.is_none() { super::archive_state_storage::status(&tx, id)? } else { None };
+        let sources=if child.is_none() {engineer_archive_sources(&tx,id)?} else {vec![id.to_string()]};
         let latest_sequence = tx.query_row(
-            "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=$1 AND
+            "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=ANY($1::text[]) AND
                 (($2::text IS NULL AND child_session_id IS NULL) OR child_session_id=$2)",
-            params![id.to_string(),child],
+            params![sources.clone(),child],
             |r| r.get(0),
         )?;
         let mut stmt = if child.is_some() {
             tx.prepare("SELECT sequence,sample_revision,captured_unix_ms,estimated_bytes,sequence FROM archive_messages
-                WHERE command_id=$1 AND sequence<$2 AND child_session_id=$3 ORDER BY sequence DESC LIMIT 33")?
+                WHERE command_id=ANY($1::text[]) AND sequence<$2 AND child_session_id=$3 ORDER BY sequence DESC LIMIT 33")?
         } else {
             tx.prepare("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,m.position FROM archive_messages a
-                JOIN (SELECT message_id,MIN(sequence) position,MAX(sequence) latest FROM archive_messages WHERE command_id=$1
+                JOIN (SELECT message_id,MIN(sequence) position,MAX(sequence) latest FROM archive_messages WHERE command_id=ANY($1::text[])
                     AND child_session_id IS NULL AND $3::text IS NULL GROUP BY message_id) m ON a.sequence=m.latest
                 WHERE m.position<$2 ORDER BY m.position DESC NULLS LAST LIMIT 33")?
         };
         let rows = stmt.query_map(
-            params![id.to_string(), before.unwrap_or(i64::MAX as u64),child],
+            params![sources, before.unwrap_or(i64::MAX as u64),child],
             |r| {
                 Ok((
                     r.get::<_, u64>(0)?,
@@ -758,18 +791,19 @@ impl Store {
             return Err(StoreError::NotFound);
         }
         let status = super::archive_state_storage::status(&tx, id)?;
+        let sources=engineer_archive_sources(&tx,id)?;
         let latest_sequence = tx.query_row(
-            "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=$1 AND child_session_id IS NULL",
-            [id.to_string()],
+            "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=ANY($1::text[]) AND child_session_id IS NULL",
+            [sources.clone()],
             |r| r.get(0),
         )?;
         let (sql, cursor) = if let Some(after) = after {
-            ("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,(SELECT MIN(m.sequence) FROM archive_messages m WHERE m.command_id=a.command_id AND m.message_id=a.message_id AND m.child_session_id IS NULL) FROM archive_messages a WHERE a.command_id=$1 AND a.child_session_id IS NULL AND a.sequence>$2 ORDER BY a.sequence ASC NULLS FIRST LIMIT 33", after)
+            ("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,(SELECT MIN(m.sequence) FROM archive_messages m WHERE m.command_id=a.command_id AND m.message_id=a.message_id AND m.child_session_id IS NULL) FROM archive_messages a WHERE a.command_id=ANY($1::text[]) AND a.child_session_id IS NULL AND a.sequence>$2 ORDER BY a.sequence ASC NULLS FIRST LIMIT 33", after)
         } else {
-            ("SELECT sequence,sample_revision,captured_unix_ms,estimated_bytes,NULL::bigint FROM archive_messages WHERE command_id=$1 AND child_session_id IS NULL AND sequence<$2 ORDER BY sequence DESC NULLS LAST LIMIT 33", before.unwrap_or(i64::MAX as u64))
+            ("SELECT sequence,sample_revision,captured_unix_ms,estimated_bytes,NULL::bigint FROM archive_messages WHERE command_id=ANY($1::text[]) AND child_session_id IS NULL AND sequence<$2 ORDER BY sequence DESC NULLS LAST LIMIT 33", before.unwrap_or(i64::MAX as u64))
         };
         let mut stmt = tx.prepare(sql)?;
-        let rows = stmt.query_map(params![id.to_string(), cursor], |r| {
+        let rows = stmt.query_map(params![sources, cursor], |r| {
             Ok((
                 r.get::<_, u64>(0)?,
                 r.get::<_, u64>(1)?,
