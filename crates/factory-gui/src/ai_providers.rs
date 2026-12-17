@@ -77,7 +77,7 @@ fn timestamp(ms: u64) -> String {
 }
 
 fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> String {
-    let mut lines=vec![row.name.clone(),row.provider_id.clone()];
+    let mut lines=vec![row.name.clone(),provider(row).unwrap_or(&row.provider_id).to_owned()];
     if let Some(plan)=&row.plan {lines.push(format!("{}: {plan}",crate::tr!("Abo")));}
     if !online {lines.push(crate::tr!("Keine Verbindung zur Factory.").into());}
     for window in &row.windows {
@@ -107,6 +107,10 @@ fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> String {
     lines.join("\n")
 }
 
+fn provider(row: &ProviderUsage) -> Option<&'static str> {
+    crate::model_settings::provider_label(&row.access_id,&row.provider_id)
+}
+
 fn reset_countdown(value: &ProviderUsage, online: bool, now: u64) -> Option<String> {
     let reset=online.then(||value.resets_unix_ms(now)).flatten()?;
     let minutes=reset.saturating_sub(now)/60_000;
@@ -126,8 +130,15 @@ fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: 
     let reset=reset_countdown(value,online,now).map(|label|
         ui.painter().layout_no_wrap(label,egui::FontId::proportional(12.0),reset_color));
     let reset_width=reset.as_ref().map_or(0.0,|text|text.size().x+10.0);
-    let name=ui.painter().layout_job(design::elided_text_job(value.name.clone(),
-        egui::FontId::proportional(13.0),ui.visuals().text_color(),(rect.width()-right.size().x-reset_width-12.0).max(0.0),1));
+    let mut job=design::elided_text_job(value.name.clone(),
+        egui::FontId::proportional(13.0),ui.visuals().text_color(),(rect.width()-right.size().x-reset_width-12.0).max(0.0),1);
+    if let Some(provider)=provider(value).filter(|provider| {
+        let (provider,name)=(provider.to_lowercase(),value.name.to_lowercase());
+        !provider.contains(&name) && !name.contains(&provider)
+    }) {
+        job.append(&format!("  {provider}"),0.0,egui::TextFormat::simple(egui::FontId::proportional(11.0),MUTED));
+    }
+    let name=ui.painter().layout_job(job);
     ui.painter().galley(rect.left_top()+egui::vec2(0.0,4.0),name,ui.visuals().text_color());
     if let Some(reset)=reset {
         ui.painter().galley(egui::pos2(rect.right()-right.size().x-reset_width,rect.top()+4.0),reset,reset_color);
@@ -205,6 +216,29 @@ mod tests {
             assert_eq!(reset.galley.job.sections[0].format.color,MUTED.gamma_multiply(0.7));
             assert_eq!(percent.galley.job.sections[0].format.color,MUTED);
         }
+    }
+    #[test]
+    fn row_names_the_provider_behind_the_access() {
+        let text=|value:&ProviderUsage|{
+            let ctx=egui::Context::default();
+            let output=ctx.run(egui::RawInput::default(),|ctx| {
+                egui::CentralPanel::default().show(ctx,|ui| {ui.set_width(300.0);row(ui,value,true,100,None);});
+            });
+            output.shapes.iter().find_map(|shape|match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text.starts_with(&value.name)=>Some(text.galley.job.clone()),
+                _=>None,
+            }).unwrap()
+        };
+        let claude=ProviderUsage {access_id:factory_protocol::models::CLAUDE_AGENT_ACCESS.into(),
+            provider_id:factory_protocol::models::CLAUDE_AGENT_ACCESS.into(),name:"Test".into(),..Default::default()};
+        let job=text(&claude);
+        assert_eq!(job.text,"Test  Claude Agent (OpenCode)");
+        assert_eq!(job.sections[1].format.color,MUTED);
+        assert!(tooltip(&claude,true,100).starts_with("Test\nClaude Agent (OpenCode)\n"));
+        let chatgpt=ProviderUsage {access_id:"factory-openai-x".into(),name:"OpenAI (ChatGPT)".into(),..Default::default()};
+        assert_eq!(text(&chatgpt).text,"OpenAI (ChatGPT)");
+        let custom=ProviderUsage {access_id:"custom".into(),provider_id:"custom".into(),name:"Mine".into(),..Default::default()};
+        assert_eq!(text(&custom).text,"Mine");
     }
     #[test]
     fn countdown_uses_binding_window_and_compact_units() {

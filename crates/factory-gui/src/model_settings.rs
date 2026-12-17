@@ -410,6 +410,10 @@ pub(crate) fn provider_name<'a>(catalog: &'a [ModelAccess], access_id: &str) -> 
         .map(|a| a.name.as_str())
 }
 
+pub(crate) fn provider_label(access_id: &str, provider_id: &str) -> Option<&'static str> {
+    Provider::of(access_id, provider_id).map(Provider::label)
+}
+
 pub fn label(catalog: &[ModelAccess], model: &ModelSelection) -> String {
     let name = provider_name(catalog, &model.access_id).unwrap_or(&model.access_id);
     format!("{} / {name}", model.model_id)
@@ -543,6 +547,19 @@ impl Provider {
             Self::ClaudeAgent => "Claude Agent (OpenCode)",
             Self::Key(provider) => provider.label(),
         }
+    }
+
+    fn of(access_id: &str, provider_id: &str) -> Option<Self> {
+        Some(match access_id {
+            CLAUDE_AGENT_ACCESS => Self::ClaudeAgent,
+            OPENCODE_FREE_ACCESS => Self::OpenCodeFree,
+            id if is_copilot_access(id) => Self::Copilot,
+            id => match KeyModelProvider::from_access_id(id) {
+                Some(provider) => Self::Key(provider),
+                None if provider_id == "openai" || id.starts_with("factory-openai-") => Self::ChatGpt,
+                None => return None,
+            },
+        })
     }
 
     fn new_access(self) -> (String, String) {
