@@ -25,6 +25,7 @@ final class ProjectSync {
         UNAVAILABLE("Warte auf Sync · Kopie nicht verfügbar");
         final String label;
         Status(String label){this.label=label;}
+        String runnerLabel(){return this==OFFLINE?"Synchronisation wartet auf Runner-Verbindung":label;}
         int color(){
             return switch(this){
                 case CURRENT -> GREEN;

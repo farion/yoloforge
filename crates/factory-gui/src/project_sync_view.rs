@@ -478,6 +478,11 @@ fn distance_label(state: &wire::State, commit: Option<&str>, comparison: Option<
 enum Status { NeedsInput, Retrying, LocalChanges, LocalBehind, Syncing, Current, Offline, Queued, Unknown }
 
 impl Status {
+    fn runner_label(self) -> &'static str {
+        if self == Self::Offline { crate::tr!("Synchronisation wartet auf Runner-Verbindung") }
+        else { self.label() }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::NeedsInput => crate::tr!("Nutzeraktion für Sync erforderlich"),
@@ -832,10 +837,13 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
             let address = ip.as_deref().unwrap_or(crate::tr!("IP nicht gemeldet"));
             let distance = distance_label(state, row.applied.as_deref(), comparison.as_ref());
             let response = ui.push_id(row.id, |ui| design::sync_status_tile(ui, design::SyncTile {
-                title: &row.name, subtitle: Some(address), status: row.status.label(), icon: row.status.icon(),
+                title: &row.name, subtitle: Some(address), status: row.status.runner_label(), icon: row.status.icon(),
                 color: row.status.color(), working: row.status == Status::Syncing, clickable: true,
                 commit: row.applied.as_deref(), distance: Some(&distance),
             }, |ui| {
+                if row.status == Status::Offline {
+                    ui.label(RichText::new(row.status.runner_label()).size(design::LIST_CARD_DETAIL_SIZE).color(MUTED));
+                }
                 if let Some(error) = &row.error { ui.label(RichText::new(error).size(design::LIST_CARD_DETAIL_SIZE)); }
                 if row.pending && row.status != Status::Syncing {
                     ui.label(RichText::new(if !row.connected {
@@ -864,7 +872,7 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                 }
             })).inner;
             if response.clicked() {
-                crate::dialogs::RunnerEditor::open(app, row.id, row.name, format!("{} · {address}", row.status.label()));
+                crate::dialogs::RunnerEditor::open(app, row.id, row.name, format!("{} · {address}", row.status.runner_label()));
             }
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-sync-runner-row", row.id)), response.rect));
@@ -1484,6 +1492,7 @@ mod tests {
 
     #[test]
     fn sync_menu_stays_green_in_intents_and_sync_with_offline_runner_history() {
+        assert_eq!(Status::Offline.runner_label(),crate::tr!("Synchronisation wartet auf Runner-Verbindung"));
         let mut app = fixture();
         let project = app.settings.project.unwrap();
         let offline = RunnerId::new();
@@ -1503,6 +1512,9 @@ mod tests {
             app.set_page(page);
             app.task_filter = filter;
             let output = frame(&mut app, egui::vec2(1440.0, 1000.0), vec![]);
+            if page == Page::Synchronization {
+                assert!(shows(&output,crate::tr!("Synchronisation wartet auf Runner-Verbindung")));
+            }
             let menu = app.backend.context().data(|d| d.get_temp::<egui::Rect>(
                 egui::Id::new(("test-project-navigation", Page::Synchronization)))).unwrap();
             assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)

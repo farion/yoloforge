@@ -6,6 +6,10 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectSyncTest {
+    @Test public void offlineRunnerNamesConnectionWait() {
+        assertEquals("Synchronisation wartet auf Runner-Verbindung",ProjectSync.Status.OFFLINE.runnerLabel());
+    }
+
     @Test public void failedValidationNamesItsAutomaticRepairInsteadOfOnlyQueueCounts() throws Exception {
         JSONObject check=new JSONObject().put("integration",380).put("state","failed").put("exit_code",1)
             .put("repair_role","engineer").put("repair_state","accepted");

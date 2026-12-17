@@ -27,6 +27,17 @@ in den letzten 30 Sekunden bleiben in den Details sichtbar. Sie verhindern
 nicht den grünen Haken für die aktiven Teilnehmer. Sobald sie wieder melden,
 zählt ihr aktueller Status wieder zum Projektstatus.
 
+Der Heartbeat-Verbindungsstatus begrenzt die Sync-Aufgaben des Runners.
+Bei Verbindungsverlust werden laufende Übertragungen abgebrochen und ihre
+Aufgaben-Slots freigegeben; abgeschlossene lokale Git-Transaktionen und das
+Ausführungsjournal bleiben erhalten. Eine bereits laufende lokale
+Git-Transaktion darf sicher abschließen und wird nicht mitten im Schreiben beendet.
+Offline starten keine Sync-Wiederholungen.
+Nach erfolgreichem Heartbeat wird ohne alte Wartefrist der aktuelle
+Factory-Stand neu abgefragt. Desktop und Android zeigen am Offline-Runner
+„Synchronisation wartet auf Runner-Verbindung“. Andere Online-Runner und
+die zentrale Integration bleiben davon unabhängig.
+
 „Factory-Stand übernehmen“ und „Alle Syncprobleme beheben“ erteilen ausdrücklich
 den Auftrag, den Factory-Stand durchzusetzen. Der Server behält andere Commit-Tips
 und speichert Reparaturaufträge dauerhaft je Runner. Lokale Änderungen und der
