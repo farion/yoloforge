@@ -40492,6 +40492,9 @@
           },
           "script_error": {
             "type": "boolean"
+          },
+          "interrupted": {
+            "type": "boolean"
           }
         },
         "required": [

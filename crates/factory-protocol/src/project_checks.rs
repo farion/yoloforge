@@ -77,6 +77,28 @@ pub struct Update {
     pub log: String,
     pub exit_code: Option<i32>,
     pub script_error: bool,
+    /// Runner/transport interruption, not an exit status from the project script.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted: bool,
+}
+
+impl Update {
+    pub fn state(&self) -> Result<&'static str, &'static str> {
+        if self.interrupted {
+            if self.exit_code.is_some() || self.script_error {
+                return Err("An interrupted validation cannot report a script result");
+            }
+            return Ok("interrupted");
+        }
+        match self.exit_code {
+            None if self.script_error => Err("A script error requires an exit status"),
+            None => Ok("running"),
+            Some(0) if self.script_error => Err("A successful validation cannot report a script error"),
+            Some(0) => Ok("succeeded"),
+            Some(_) if self.script_error => Ok("script_error"),
+            Some(_) => Ok("failed"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -93,6 +115,22 @@ pub fn release_request(text: &str) -> Option<crate::releases::Values> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn validation_interruptions_never_fabricate_a_script_exit_status() {
+        let interrupted=Update {interrupted:true,..Default::default()};
+        assert_eq!(interrupted.state(),Ok("interrupted"));
+        for code in [0,1,2,-1] {
+            assert!(Update {exit_code:Some(code),..interrupted.clone()}.state().is_err());
+        }
+        assert!(Update {script_error:true,..interrupted.clone()}.state().is_err());
+        assert_eq!(Update::default().state(),Ok("running"));
+        assert_eq!(Update {exit_code:Some(0),..Default::default()}.state(),Ok("succeeded"));
+        assert_eq!(Update {exit_code:Some(1),..Default::default()}.state(),Ok("failed"));
+        assert_eq!(Update {exit_code:Some(2),script_error:true,..Default::default()}.state(),Ok("script_error"));
+        let old=serde_json::json!({"offset":0,"log":"","exit_code":null,"script_error":false});
+        assert!(!serde_json::from_value::<Update>(old).unwrap().interrupted);
+        assert!(serde_json::to_value(Update::default()).unwrap().get("interrupted").is_none());
+    }
     #[test]
     fn engineer_owns_only_release_handoffs_without_an_integration() {
         use HandoffReason::*;

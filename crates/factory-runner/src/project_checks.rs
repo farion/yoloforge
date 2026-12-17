@@ -76,11 +76,24 @@ async fn report(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,id:Requ
     for _ in 0..3 {
         match client.update_project_check(runner,reg,id,update).await {
             Ok(true)=>return Ok(()),
-            Ok(false)=>anyhow::bail!("Validation ownership expired; stop this execution"),
+            Ok(false)=>return Err(ValidationInterrupted("Factory rejected the validation lease; execution stopped".into()).into()),
             Err(_)=>tokio::time::sleep(Duration::from_secs(1)).await,
         }
     }
-    anyhow::bail!("Factory unavailable; validation stopped without publishing success")
+    Err(ValidationInterrupted("Factory did not acknowledge validation updates after three attempts; execution stopped".into()).into())
+}
+
+#[derive(Debug)]
+struct ValidationInterrupted(String);
+impl std::fmt::Display for ValidationInterrupted {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {f.write_str(&self.0)}
+}
+impl std::error::Error for ValidationInterrupted {}
+
+fn execution_error(offset:u64,error:&anyhow::Error)->wire::Update {
+    let interrupted=error.downcast_ref::<ValidationInterrupted>().is_some();
+    wire::Update {offset,log:format!("\nValidation execution error: {error:#}\n"),
+        interrupted,exit_code:(!interrupted).then_some(2),script_error:!interrupted}
 }
 
 pub(crate) async fn execute(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:wire::Job,cache_root:&Path) {
@@ -100,14 +113,14 @@ pub(crate) async fn execute(client:&FactoryClient,runner:RunnerId,reg:Registrati
     let result=tokio::select! {
         result=tokio::time::timeout(Duration::from_secs(75*60),run(client,runner,reg,&job,&offset,cache_root))=>
             result.unwrap_or_else(|_|Err(anyhow::anyhow!("Validation exceeded 75 minutes; Project Engineer repair required"))),
-        _=&mut heartbeat=>Err(anyhow::anyhow!("Runner validation lease could not be renewed; execution stopped")),
+        heartbeat_result=&mut heartbeat=>Err(match heartbeat_result {
+            Ok(Err(error))=>error,
+            other=>ValidationInterrupted(format!("Validation heartbeat stopped: {other:?}; execution stopped")).into(),
+        }),
     };
     heartbeat.abort();
     if let Err(error)=result {
-        let _=report(client,runner,reg,job.id,&wire::Update {
-            offset:offset.load(Ordering::SeqCst),log:format!("\nValidation execution error: {error:#}\n"),
-            exit_code:Some(2),script_error:true,
-        }).await;
+        let _=report(client,runner,reg,job.id,&execution_error(offset.load(Ordering::SeqCst),&error)).await;
     }
 }
 
@@ -225,6 +238,20 @@ fn prepare(root:&Path,bundle:&Path,oid:&str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lease_and_reporting_failures_request_an_automatic_retry_not_code_repair() {
+        let error=anyhow::Error::new(ValidationInterrupted("Factory unavailable".into()))
+            .context("Cannot publish validation output");
+        let update=execution_error(42,&error);
+        assert_eq!(update.offset,42);
+        assert_eq!(update.state(),Ok("interrupted"));
+        assert_eq!(update.exit_code,None);
+        assert!(!update.script_error);
+        assert!(update.log.contains("Factory unavailable"));
+        let setup=execution_error(0,&anyhow::anyhow!("Missing ordinary tracked .factory/validate.sh"));
+        assert_eq!(setup.state(),Ok("script_error"));
+        assert_eq!(setup.exit_code,Some(2));
+    }
     #[test]
     fn validation_workspace_is_an_exact_isolated_commit_and_preserves_checkout_edits() {
         let directory=tempfile::tempdir().unwrap();

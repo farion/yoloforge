@@ -110,7 +110,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private ScrollView[] overviewScrolls;
     private OverviewMotion overviewMotion;
     private final java.util.concurrent.ExecutorService previewWorker=Executors.newFixedThreadPool(2);
-    private final Map<String,List<OpenCodeTranscript.PreviewLine>> overviewText=new HashMap<>();
+    private final OverviewPreviewCache<List<OpenCodeTranscript.PreviewLine>> overviewText=new OverviewPreviewCache<>();
     private final Set<String> overviewReading=new HashSet<>();
     private final Map<String,List<OverviewTarget>> overviewTargets=new HashMap<>();
     private Runnable detailBack;
@@ -1779,7 +1779,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             IntentFlow previousFlow=new IntentFlow(previousSnapshot);
             JSONObject previousRun=openRun==null?null:previousFlow.find("commands",openRun);
             boolean following=previousRun!=null&&openRun.equals(IntentFlow.field(previousFlow.latestRun(IntentFlow.root(previousRun)),"id"));
-            intentStateIncompatible=false;overviewText.clear();setSnapshot(fresh);internetRoute=viaInternet;setOnline(true);
+            if(previousSnapshot==null||!Objects.equals(previousSnapshot.opt("boot_id"),fresh.opt("boot_id")))overviewText.clear();
+            Set<String> previewCommands=new HashSet<>();
+            for(JSONObject command:records(fresh.optJSONArray("commands")))previewCommands.add(command.optString("id"));
+            overviewText.invalidate(previewCommands);
+            intentStateIncompatible=false;setSnapshot(fresh);internetRoute=viaInternet;setOnline(true);
             updateSnapshotEvents(fresh,previousSnapshot);
             componentLog.observeRunners(fresh);
             showReleaseFailures(endpoint,fresh);
@@ -3370,7 +3374,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void loadOverviewText(IntentFlow flow,JSONObject run,OverviewTarget target){
         String id=run.optString("id");
         List<OpenCodeTranscript.PreviewLine> cached=overviewText.get(id);
-        if(cached!=null){target.show(cached);return;}
+        if(cached!=null)target.show(cached);
+        if(overviewText.isFresh(id))return;
         if(!online)return;
         overviewTargets.computeIfAbsent(id,key->new ArrayList<>()).add(target);
         if(!overviewReading.add(id))return;

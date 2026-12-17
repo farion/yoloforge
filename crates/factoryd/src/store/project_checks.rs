@@ -112,11 +112,63 @@ fn append_output(log:&mut Vec<u8>,input:&wire::Update) -> Result<bool> {
     Ok(true)
 }
 
+// Compatibility for Runner versions that encoded transport loss as script exit 2.
+// Match only our exact generated diagnostic, never arbitrary validator output.
+fn legacy_lease_interruption(state:&str,exit:Option<i32>,log:&[u8])->bool {
+    state=="script_error" && exit==Some(2) && [
+        "Runner validation lease could not be renewed; execution stopped",
+        "Validation ownership expired; stop this execution",
+        "Factory unavailable; validation stopped without publishing success",
+    ].iter().any(|message|log.ends_with(format!("\nValidation execution error: {message}\n").as_bytes()))
+}
+
+pub(super) fn recover_lease_interruptions(db:&Transaction<'_>)->Result<()> {
+    let rows=db.prepare("SELECT v.id,i.sequence,i.project_id,v.commit_oid,v.state,v.exit_code,v.log_utf8,
+            i.merger_command
+        FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
+        JOIN LATERAL (SELECT * FROM project_validation_runs v WHERE v.integration=i.sequence
+            AND v.commit_oid=i.resolution_oid ORDER BY v.sequence DESC LIMIT 1) v ON true
+        WHERE NOT p.paused AND i.status IN ('proposed','conflict') AND v.state='script_error'
+            AND v.exit_code=2 ORDER BY i.sequence LIMIT 16 FOR UPDATE OF i SKIP LOCKED")?
+        .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,r.get::<_,String>(2)?,
+            r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,Option<i32>>(5)?,
+            r.get::<_,Vec<u8>>(6)?,r.get::<_,Option<String>>(7)?)))?.collect::<pg::Result<Vec<_>>>()?;
+    for (run,integration,project,commit,state,exit,log,repair) in rows {
+        if !legacy_lease_interruption(&state,exit,&log) {continue;}
+        if let Some(repair)=repair {
+            // Never interrupt a native repair turn or replay an attempted prompt.
+            let safe:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM commands c
+                JOIN factory_merger_executions e ON e.command_id=c.id
+                WHERE c.id=$1 AND c.runner_id=$2 AND c.state='pending'
+                    AND NOT e.prompt_attempted AND NOT e.prompt_admitted)",
+                params![repair,super::factory_merger::actor().to_string()],|r|r.get(0))?;
+            if !safe {continue;}
+            db.query_row("SELECT id FROM commands WHERE id=$1 FOR UPDATE",[&repair],|r|r.get::<_,String>(0))?;
+            let mut command=super::command_storage::load(db,repair.parse().map_err(|_|StoreError::Internal)?)?;
+            if command.state!=CommandState::Pending {continue;}
+            let progress=AgentProgress {session_id:command.session_id(),message_id:agent_message_id(command.id),
+                phase:AgentPhase::Failed,summary:"Reparatur vor dem Start beendet: Die Runner-Verbindung brach ab, nicht das Projektskript. Die Factory wiederholt die Prüfung automatisch.".into()};
+            command.state=CommandState::Failed;
+            command.agent_progress=Some(progress.clone());
+            command.result=Some(CommandOutput::Agent {agent:progress});
+            super::work::save_command(db,&command,"failed")?;
+            let mut owner=super::work::stream(db,command.stream_id)?;
+            super::work::save_stream(db,&mut owner,StreamState::Blocked)?;
+        }
+        db.execute("UPDATE project_validation_runs SET state='interrupted',exit_code=NULL WHERE id=$1",[run])?;
+        db.execute("UPDATE project_integrations SET status='proposed',merger_prepare=NULL,
+            merger_command=NULL,retry_after_ms=0 WHERE sequence=$1",[integration])?;
+        queue(db,integration,&commit)?;
+        super::sync_targets::changed(db,project.parse().map_err(|_|StoreError::Internal)?)?;
+    }
+    Ok(())
+}
+
 pub(super) fn queue(db: &Transaction<'_>, integration: u64, commit: &str) -> Result<()> {
     if succeeded(db,integration,commit)? {return Ok(());}
     db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms,queued_ms)
-        SELECT $1,$2,$3,'queued',$4,$4 WHERE NOT EXISTS(SELECT 1 FROM project_validation_runs
-            WHERE integration=$2 AND commit_oid=$3 AND state<>'interrupted')
+        SELECT $1,$2,$3,'queued',$4,$4 WHERE COALESCE((SELECT state='interrupted' FROM project_validation_runs
+            WHERE integration=$2 AND commit_oid=$3 ORDER BY sequence DESC LIMIT 1),true)
         ON CONFLICT(integration,commit_oid) WHERE state IN ('queued','running','succeeded') DO NOTHING",
         params![RequestId::new().to_string(),integration,commit,crate::unix_ms()])?;
     Ok(())
@@ -399,8 +451,11 @@ impl Store {
         let db=connection.transaction()?;
         // Restart/disconnect retries get a new run identity. A delayed result
         // from the old attempt can never authorize the new attempt.
-        db.execute("UPDATE project_validation_runs SET state='interrupted',registration=NULL,finished_ms=$1
-            WHERE state='running' AND lease_until<$1",[crate::unix_ms()])?;
+        let expired=db.prepare("UPDATE project_validation_runs SET state='interrupted',finished_ms=$1
+            WHERE state='running' AND lease_until<$1 RETURNING integration,commit_oid")?
+            .query_map([crate::unix_ms()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
+            .collect::<pg::Result<Vec<_>>>()?;
+        for (integration,commit) in expired {queue(&db,integration,&commit)?;}
         let row=db.query_row(CLAIM_CHECK,
             [runner.to_string()],|r|Ok(wire::Job {
                 id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
@@ -417,20 +472,21 @@ impl Store {
 
     pub(crate) fn update_project_check(&self, runner: RunnerId, registration: RegistrationId,
         id: RequestId, input: wire::Update) -> Result<bool> {
-        if input.log.len()>64*1024 || input.script_error && input.exit_code.is_none() {
+        let state=input.state().map_err(StoreError::Invalid)?;
+        if input.log.len()>64*1024 {
             return Err(StoreError::Invalid("Invalid validation output"));
         }
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
         // A terminal acknowledgement can be lost. Recognize an identical
         // replay without changing the result or executing the script again.
-        if let Some(code)=input.exit_code {
+        if state!="running" {
             let duplicate:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_validation_runs
-                WHERE id=$1 AND runner_id=$2 AND registration=$3 AND state IN ('succeeded','failed','script_error')
-                AND exit_code=$4 AND octet_length(log_utf8)=$5
+                WHERE id=$1 AND runner_id=$2 AND registration=$3 AND state=$8
+                AND exit_code IS NOT DISTINCT FROM $4::integer AND octet_length(log_utf8)=$5
                 AND substring(log_utf8 FROM $6::integer)=$7::bytea)",
-                params![id.to_string(),runner.to_string(),registration.to_string(),code,
-                    input.offset.saturating_add(input.log.len() as u64),input.offset.saturating_add(1),input.log.as_bytes()],
+                params![id.to_string(),runner.to_string(),registration.to_string(),input.exit_code,
+                    input.offset.saturating_add(input.log.len() as u64),input.offset.saturating_add(1),input.log.as_bytes(),state],
                 |r|r.get(0))?;
             if duplicate {return Ok(true);}
         }
@@ -440,20 +496,17 @@ impl Store {
             AND v.lease_until>=$4 AND i.status='proposed' AND i.resolution_oid=v.commit_oid FOR UPDATE OF v",
             params![id.to_string(),runner.to_string(),registration.to_string(),crate::unix_ms()],
             |r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Vec<u8>>(3)?))).optional()?;
-        let Some((_integration,project,_commit,mut log))=row else {return Ok(false);};
+        let Some((integration,project,commit,mut log))=row else {return Ok(false);};
         if !append_output(&mut log,&input)? {
             db.execute("UPDATE project_validation_runs SET lease_until=$1 WHERE id=$2",
                 params![crate::unix_ms()+LEASE,id.to_string()])?;
             db.commit()?;
             return Ok(true);
         }
-        let state=match input.exit_code {
-            None=>"running",Some(0)=>"succeeded",
-            Some(_)=>if input.script_error {"script_error"} else {"failed"},
-        };
         db.execute("UPDATE project_validation_runs SET state=$1,log_utf8=$2,exit_code=$3,
             finished_ms=$4,lease_until=$5 WHERE id=$6",
-            params![state,log,input.exit_code,input.exit_code.map(|_|crate::unix_ms()),crate::unix_ms()+LEASE,id.to_string()])?;
+            params![state,log,input.exit_code,(state!="running").then(crate::unix_ms),crate::unix_ms()+LEASE,id.to_string()])?;
+        if state=="interrupted" {queue(&db,integration,&commit)?;}
         let project:ProjectId=project.parse().map_err(|_|StoreError::Internal)?;
         super::sync_targets::changed(&db,project)?;
         db.commit()?;
@@ -544,6 +597,16 @@ const SETUP_AUTOMATION:&str="Set up or repair .factory/release.sh and .factory/v
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stateless_legacy_transport_errors_are_retried_without_relabeling_real_script_failures() {
+        let log=b"\nValidation execution error: Runner validation lease could not be renewed; execution stopped\n";
+        assert!(legacy_lease_interruption("script_error",Some(2),log));
+        assert!(!legacy_lease_interruption("failed",Some(2),log));
+        assert!(!legacy_lease_interruption("script_error",Some(1),log));
+        assert!(!legacy_lease_interruption("script_error",Some(2),b"compiler failed\n"));
+        let mut extended=log.to_vec();extended.extend_from_slice(b"project script failed\n");
+        assert!(!legacy_lease_interruption("script_error",Some(2),&extended));
+    }
     #[test]
     fn stateless_candidate_validation_reuse_requires_exact_commit_same_project_and_latest_result() {
         assert!(CANDIDATE_SUCCEEDED.contains("checked.project_id=candidate.project_id"));
