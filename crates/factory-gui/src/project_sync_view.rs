@@ -269,6 +269,28 @@ fn check_working(check:&wire::IntegrationCheck)->bool {
         && check.repair_state.as_deref()==Some("accepted")
 }
 
+pub(crate) fn integrator_status(app: &App, project: ProjectId) -> Option<(&'static str, Color32)> {
+    let activity = &state(app, project)?.integration;
+    Some(integrator_activity_status(activity,
+        current_view(app, project).is_some_and(|view| view.requires_input)))
+}
+
+fn integrator_activity_status(activity: &wire::IntegrationActivity, requires_input: bool) -> (&'static str, Color32) {
+    if requires_input { return (crate::tr!("Eingabe erforderlich"), AMBER); }
+    let repairing = activity.check.as_ref().is_some_and(|check|
+        matches!(check.state.as_str(), "failed" | "script_error") && check_working(check));
+    if repairing || activity.working && activity.blocked {
+        return (crate::tr!("Sync-Reparatur läuft"), BLUE);
+    }
+    if activity.working || activity.check.as_ref().is_some_and(check_working) {
+        return (crate::tr!("Synchronisieren"), BLUE);
+    }
+    if activity.blocked || activity.waiting > 0 {
+        return (crate::tr!("Warte auf Sync"), crate::app::PURPLE);
+    }
+    (crate::tr!("Bereit"), GREEN)
+}
+
 fn integration_color(online:bool,requires_input:bool,check:Option<&wire::IntegrationCheck>,
     working:bool,waiting:bool,has_head:bool)->egui::Color32 {
     if !online {return MUTED;}
@@ -878,6 +900,51 @@ mod tests {
     use super::*;
     use crate::app::RED;
     use std::sync::Arc;
+
+    #[test]
+    fn integrator_header_distinguishes_automatic_repair_from_user_input() {
+        let mut activity = wire::IntegrationActivity { working: true, blocked: true, ..Default::default() };
+        assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Sync-Reparatur läuft"), BLUE));
+        activity.check = Some(wire::IntegrationCheck {
+            integration: 1096, state: "script_error".into(), exit_code: Some(127),
+            repair_command: Some(CommandId::new()), repair_role: Some("merger".into()),
+            repair_state: Some("accepted".into()),
+        });
+        // Repair metadata also identifies ongoing work without the aggregate flags.
+        activity.working = false;
+        activity.blocked = false;
+        assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Sync-Reparatur läuft"), BLUE));
+        assert_eq!(integrator_activity_status(&activity, true), (crate::tr!("Eingabe erforderlich"), AMBER));
+        activity.check.as_mut().unwrap().state = "running".into();
+        assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Synchronisieren"), BLUE));
+        activity.check = None;
+        activity.blocked = true;
+        assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Warte auf Sync"), crate::app::PURPLE));
+        activity.blocked = false;
+        activity.waiting = 1;
+        assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Warte auf Sync"), crate::app::PURPLE));
+        activity.waiting = 0;
+        assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Bereit"), GREEN));
+    }
+
+    #[test]
+    fn integrator_header_uses_authoritative_input_requirement() {
+        let mut app = fixture();
+        let project = app.settings.project.unwrap();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(wire::STATUS_CAPABILITY.into());
+        let mut state = snapshot.project_sync.remove(&project).unwrap();
+        state.integration.working = true;
+        state.integration.blocked = true;
+        let mut view = wire::StatusView { boot_id: snapshot.boot_id, state: Some(state),
+            runners: vec![], requires_input: false, comparison: None };
+        app.sync_status.scope = scope(&app);
+        receive_status(&mut app, project, 0, Some(view.clone()));
+        assert_eq!(integrator_status(&app, project), Some((crate::tr!("Sync-Reparatur läuft"), BLUE)));
+        view.requires_input = true;
+        receive_status(&mut app, project, 0, Some(view));
+        assert_eq!(integrator_status(&app, project), Some((crate::tr!("Eingabe erforderlich"), AMBER)));
+    }
 
     #[test]
     fn sync_read_failures_are_inline_preserve_data_and_clear_after_retry() {
