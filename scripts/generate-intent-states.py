@@ -21,7 +21,8 @@ def progress(row, settings):
     matches = [count for count in (0, 2, 3, 4, 5)
                if row[1] in settings[f"progress_{count}"].split(",")]
     assert len(matches) <= 1, row[0]
-    return (matches[0] if matches else 1, row[1] in settings["progress_active"].split(","))
+    fallback = (3 if row[2] == "InProgress" else 2) if row[3] == "Validation" else 1
+    return (matches[0] if matches else fallback, row[1] in settings["progress_active"].split(","))
 
 
 def milestone_input(row, settings):
@@ -63,7 +64,8 @@ def outputs():
     by_variant = {row[1]: row[0] for row in rows}
     def attention(row):
         return (row[2] in settings["attention_lifecycles"].split(",")
-                or row[1] in settings["attention_states"].split(",")
+                 or row[1] in settings["attention_states"].split(",")
+                 or row[1] in settings["pill_error"].split(",")
                 or bool(set(row[6].split(",")) & set(settings["attention_actions"].split(","))))
     def tone(row):
         matches = [value for value in ("neutral", "warning", "error")
