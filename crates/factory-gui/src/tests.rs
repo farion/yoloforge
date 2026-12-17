@@ -12482,6 +12482,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-question-text-editor"))).is_none());
     assert!(app.clipboard_image_target().is_none());
     assert!(app.settings.question_drafts.is_empty(), "Reading must not create an empty draft");
+    assert!(app.native_attachment_target().is_none(), "Predefined answers cannot receive pasted images");
     let _ = frame(&mut app, click_events(rect(submit_id).center()));
     let output = frame(&mut app, vec![]);
     let mut text = vec![];
@@ -12497,8 +12498,6 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     let _ = frame(&mut app, click_events(option.left_center() + egui::vec2(6.0, 0.0)));
     assert_eq!(app.settings.question_drafts[0].values["color"], "blue");
     let image = PromptImage::from_bytes("answer.png".into(), b"\x89PNG\r\n\x1a\n").unwrap();
-    app.backend.emit_for_test(crate::backend::Event::QuestionImage(app.server.clone(), question.id, Ok(image.clone())));
-    app.receive();
     let _ = frame(&mut app, click_events(tab(1).center()));
     assert!(app.settings.pending.is_empty(), "Tab changes must not send a partial reply");
     let option = rect(egui::Id::new(("test-question-option", "Small option")));
@@ -12506,6 +12505,15 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     let own = rect(egui::Id::new(("test-question-option", crate::tr!("Eigene Antwort"))));
     let _ = frame(&mut app, click_events(own.left_center() + egui::vec2(6.0, 0.0)));
     let _ = frame(&mut app, vec![]);
+    let target = app.native_attachment_target().expect("Custom answers accept clipboard images");
+    assert_eq!(target, crate::backend::AttachmentTarget::Question(question.id));
+    app.backend.emit_for_test(target.event(app.server.clone(),
+        Ok(crate::backend::InputAttachment::Image(image.clone()))));
+    app.receive();
+    assert_eq!(app.settings.question_drafts[0].images, vec![image.clone()]);
+    app.online = false;
+    assert!(app.native_attachment_target().is_none());
+    app.online = true;
     let _ = frame(&mut app, click_events(rect(editor_id).center()));
     let _ = frame(&mut app, vec![egui::Event::Text("Medium".into())]);
     let _ = frame(&mut app, click_events(tab(2).center()));
@@ -12515,6 +12523,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     let _ = frame(&mut app, click_events(tab(0).center()));
     let _ = frame(&mut app, click_events(rect(submit_id).center()));
     let output = frame(&mut app, vec![]);
+    assert!(app.native_attachment_target().is_none(), "The summary must not accept clipboard images");
     let mut text = vec![];
     for shape in output.shapes { shape_text(&shape.shape, &mut text); }
     assert!(text.iter().any(|line| line.contains("Add a note: Third answer")), "{text:?}");
@@ -12527,6 +12536,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     assert_eq!(pending.path, format!("/v1/questions/{}/answer", question.id));
     assert_eq!(pending.body["answer"], json!({"color":"blue","size":["small","Medium"],"note":"Third answer"}));
     assert_eq!(pending.body["images"], json!([image.clone()]));
+    assert!(app.native_attachment_target().is_none(), "Never append images to a submitted answer");
     assert!(app.session_prompts[&root].draft.images.is_empty());
     let _ = frame(&mut app, click_events(rect(submit_id).center()));
     assert_eq!(app.settings.pending.len(), 1, "Do not submit twice while awaiting confirmation");

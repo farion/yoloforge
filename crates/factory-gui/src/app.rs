@@ -619,6 +619,7 @@ pub struct App {
     pub(crate) releases: crate::releases::State,
     pub session_prompts: BTreeMap<CommandId, Box<crate::dialogs::TaskDialog>>,
     pub(crate) session_attachment_target: Option<(CommandId, RequestId)>,
+    pub(crate) question_attachment_target: Option<(CommandId, QuestionId)>,
     pub(crate) queued_session_prompts: BTreeMap<(CommandId, u64), (Option<TicketId>, Option<CommandId>, crate::conversation::SubmittedPrompt)>,
     reported_session_failures: BTreeSet<CommandId>,
     pub confirmed_session_prompts: BTreeMap<RequestId, Ticket>,
@@ -826,6 +827,7 @@ impl App {
             local_copy_generation:0,
             session_prompts: BTreeMap::new(),
             session_attachment_target: None,
+            question_attachment_target: None,
             queued_session_prompts: BTreeMap::new(),
             reported_session_failures: BTreeSet::new(),
             confirmed_session_prompts: BTreeMap::new(),
@@ -4080,7 +4082,8 @@ impl App {
                 Event::QuestionImage(server, question, result) if server == self.server => {
                     let pending = self.settings.pending.iter().any(|r| r.server == server
                         && r.path == format!("/v1/questions/{question}/answer"));
-                    if !pending {
+                    if !pending && self.snapshot.as_ref().is_some_and(|s| s.questions.iter()
+                        .any(|q| q.id == question && crate::model::needs_answer(q))) {
                         match result {
                             Ok(image) => if let Some(draft) = self.settings.question_drafts.iter_mut()
                                 .find(|draft| draft.server == server && draft.question == question) {
@@ -4574,6 +4577,21 @@ impl App {
     }
 }
 impl App {
+    pub(crate) fn native_attachment_target(&self) -> Option<crate::backend::AttachmentTarget> {
+        if let Some(target) = self.clipboard_image_target() {
+            return Some(crate::backend::AttachmentTarget::Prompt(target));
+        }
+        if !self.online || self.dialog.is_some() || self.image_preview.is_some() { return None; }
+        let (root, question) = self.question_attachment_target?;
+        let tab = self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index))?;
+        if root != tab.direct_id.unwrap_or(tab.root)
+            || self.settings.pending.iter().any(|r| r.server == self.server
+                && r.path == format!("/v1/questions/{question}/answer"))
+            || !self.snapshot.as_ref()?.questions.iter().any(|q| q.id == question && crate::model::needs_answer(q))
+        { return None; }
+        Some(crate::backend::AttachmentTarget::Question(question))
+    }
+
     pub fn on_exit(&mut self) {
         if let Some((language, ack)) = self.language_save.take() {
             if matches!(ack.recv_timeout(Duration::from_secs(5)), Ok(Ok(()))) {
@@ -4720,7 +4738,7 @@ impl App {
         }
         crate::design::file_drop_overlay(
             ctx,
-            self.clipboard_image_target().is_some(),
+            self.native_attachment_target().is_some(),
         );
         if self.settings_dirty && Instant::now() >= self.next_save {
             self.backend.persist(self.settings.clone());

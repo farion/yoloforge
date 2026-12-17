@@ -178,6 +178,24 @@ impl From<factory_protocol::client::RequestFailure> for Failure {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AttachmentTarget {
+    Prompt(RequestId),
+    Question(QuestionId),
+}
+
+impl AttachmentTarget {
+    pub(crate) fn event(self, server: String, result: Result<InputAttachment, String>) -> Event {
+        match self {
+            Self::Prompt(target) => Event::Attachment(target, result),
+            Self::Question(question) => Event::QuestionImage(server, question, result.and_then(|attachment| match attachment {
+                InputAttachment::Image(image) => Ok(image),
+                InputAttachment::File(_) => Err("PNG, JPEG, GIF oder WebP erforderlich".into()),
+            })),
+        }
+    }
+}
+
 pub enum InputAttachment {
     Image(PromptImage),
     File(PromptFile),
@@ -1170,17 +1188,20 @@ impl Backend {
         });
     }
     pub fn load_attachments(&self, target: RequestId, paths: Vec<PathBuf>) {
+        self.load_native_attachments(String::new(), AttachmentTarget::Prompt(target), paths);
+    }
+    pub(crate) fn load_native_attachments(&self, server: String, target: AttachmentTarget, paths: Vec<PathBuf>) {
         let s = self.sender();
         self.runtime.spawn_blocking(move || {
             for path in paths {
-                s.send(Event::Attachment(target, load_attachment(&path)));
+                s.send(target.event(server.clone(), load_attachment(&path)));
             }
         });
     }
-    pub fn attach_clipboard_image(&self, target: RequestId, name: &'static str, bytes: Vec<u8>) {
+    pub(crate) fn attach_clipboard_image(&self, server: String, target: AttachmentTarget, name: &'static str, bytes: Vec<u8>) {
         let s = self.sender();
         self.runtime.spawn_blocking(move || {
-            s.send(Event::Attachment(target, clipboard_attachment(name, &bytes)));
+            s.send(target.event(server, clipboard_attachment(name, &bytes)));
         });
     }
     pub(crate) fn save_log(&self, rows: Vec<crate::log_view::Row>, anonymized: bool,

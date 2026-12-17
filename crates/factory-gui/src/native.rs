@@ -109,9 +109,9 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                 running = false;
             }
             if let Some(text_only) = paste_shortcut(&event, window.id()) {
-                let target = (!text_only).then(|| app.clipboard_image_target()).flatten();
+                let target = (!text_only).then(|| app.native_attachment_target()).flatten();
                 if let Some((target, paths)) = target.and_then(|target| clipboard_files().map(|paths| (target, paths))) {
-                    app.backend.load_attachments(target, paths);
+                    app.backend.load_native_attachments(app.server.clone(), target, paths);
                 } else if let Some((target, image)) = input.paste(
                     target,
                     clipboard_image,
@@ -354,11 +354,11 @@ fn clipboard_image() -> Result<Option<ClipboardImage>, String> {
 
 fn deliver_clipboard_image(
     app: &mut App,
-    target: factory_core::RequestId,
+    target: crate::backend::AttachmentTarget,
     image: Result<ClipboardImage, String>,
 ) {
     match image {
-        Ok(image) => app.backend.attach_clipboard_image(target, image.name, image.bytes),
+        Ok(image) => app.backend.attach_clipboard_image(app.server.clone(), target, image.name, image.bytes),
         Err(error) => app.notice_error(error),
     }
 }
@@ -413,12 +413,12 @@ pub(crate) fn enter_key_events(
 }
 
 impl NativeInput {
-    fn paste(
+    fn paste<T>(
         &mut self,
-        target: Option<factory_core::RequestId>,
+        target: Option<T>,
         image: impl FnOnce() -> Result<Option<ClipboardImage>, String>,
         text: impl FnOnce() -> Option<String>,
-    ) -> Option<(factory_core::RequestId, Result<ClipboardImage, String>)> {
+    ) -> Option<(T, Result<ClipboardImage, String>)> {
         if let Some(target) = target {
             match image() {
                 Ok(Some(image)) => return Some((target, Ok(image))),
@@ -688,6 +688,18 @@ mod tests {
             task.request = Some(1);
         }
         assert!(app.clipboard_image_target().is_none());
+    }
+
+    #[test]
+    fn native_paste_routes_question_images_without_inserting_text() {
+        let mut input = NativeInput::default();
+        let target = crate::backend::AttachmentTarget::Question(factory_core::QuestionId::new());
+        let payload = ClipboardImage { name: "answer.png", bytes: vec![1, 2, 3] };
+        let (recipient, image) = input.paste(Some(target), || Ok(Some(payload)),
+            || panic!("An image answer must not also insert clipboard text")).unwrap();
+        assert_eq!(recipient, target);
+        assert_eq!(image.unwrap().bytes, [1, 2, 3]);
+        assert!(input.raw.events.is_empty());
     }
 
     #[test]

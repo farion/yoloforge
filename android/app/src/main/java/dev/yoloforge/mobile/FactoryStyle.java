@@ -298,7 +298,7 @@ final class FactoryStyle {
     }
 
     static EditText openCodePrompt(Context context,String hint,String value,int minLines,int maxLines) {
-        EditText field=new EditText(context);
+        EditText field=new ImagePasteEditText(context);
         field.setContentDescription(hint);
         field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         field.setTypeface(Typeface.MONOSPACE);

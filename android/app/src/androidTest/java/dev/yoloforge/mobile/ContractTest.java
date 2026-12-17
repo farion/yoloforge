@@ -474,8 +474,8 @@ public final class ContractTest {
         assertEquals("Erste Zeile\n\n  Zweite Zeile",MainActivity.intentPrompt(intent));
         intent.put("prompt",JSONObject.NULL);
         assertEquals("Alter Prompt",MainActivity.intentPrompt(intent));
-        assertEquals("Model / Provider",MainActivity.intentModel(
-            new JSONObject().put("model_id","Model").put("provider_id","Provider"),"provider_id"));
+        assertEquals("Model / Provider",ModelLabels.label(
+            new JSONObject().put("model_id","Model").put("provider_id","Provider"),"provider_id",null));
     }
     @Test public void releaseFailureNoticesSkipHistoryAndDuplicatesButSurviveRestart()throws Exception{
         var notices=new ReleaseFailureNotices();

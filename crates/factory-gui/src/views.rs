@@ -319,6 +319,7 @@ impl App {
     }
     pub fn draw_shell(&mut self, ctx: &egui::Context) {
         self.session_attachment_target = None;
+        self.question_attachment_target = None;
         crate::project_sync_view::poll_status(self, ctx);
         crate::ai_providers::poll(self, ctx);
         crate::tab_activity::poll(self, ctx);
@@ -785,9 +786,9 @@ impl App {
                         crate::tr!("Diese Aufgabe wurde bereits gesendet. Bitte einen neuen Entwurf öffnen."),
                     );
                 }
-            } else if let Some(target) = self.clipboard_image_target() {
-                self.backend.load_attachments(target, paths);
-                let project = self.session_prompts.values().find(|task| task.id == target).map(|task| task.draft.project);
+            } else if let Some(target) = self.native_attachment_target() {
+                self.backend.load_native_attachments(self.server.clone(), target, paths);
+                let project = self.active_tab.checked_sub(1).and_then(|i| self.tabs.get(i)).map(|tab| tab.project);
                 self.project_notice(crate::app::ToastKind::Info, project, crate::tr!("Anhänge werden geladen …"));
             } else {
                 self.notice(crate::tr!("Zum Anhängen bitte einen bearbeitbaren Aufgaben- oder Session-Prompt öffnen."));

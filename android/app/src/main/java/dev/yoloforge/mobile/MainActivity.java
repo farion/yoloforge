@@ -6027,7 +6027,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             SessionEditor target=editor;
             boolean locked=replyLocked();
             renderQuestionImages(target.answerAttachments,current.images,locked,this::saveReplyDraft);
+            target.pasteAnswerImage=null;
             if(questionImagesSupported(current.question.row())){
+                OpenCodeQuestion.Choice choice=current.active();
+                if(!locked&&questionBlocked()==null&&choice!=null&&choice.editable()){
+                    target.pasteAnswerImage=uri->{
+                        if(liveConversation!=this||reply!=current||editor!=target||replyLocked()||questionBlocked()!=null)return;
+                        try{appendImage(uri,current.images);saveReplyDraft();updateReplyAction();}
+                        catch(Exception failure){toast(failure.getMessage());}
+                    };
+                }
                 target.attach.setVisibility(View.VISIBLE);
                 target.attach.setContentDescription("Bilder hinzufügen");
                 actionAvailability(target.attach,locked?"Antwort wartet auf OpenCode.":questionBlocked(),"Bilder hinzufügen");
@@ -6483,6 +6492,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             this.persist=()->saveSessionDraft(key,normalText(),images,files);
         }
         boolean canAttach(){return path!=null&&answerAction==null&&input.isEnabled()&&container.getVisibility()==View.VISIBLE;}
+        java.util.function.Consumer<android.net.Uri> pasteAnswerImage;
         String normalText(){return suspendedPrompt!=null?suspendedPrompt:input.getText().toString();}
         void answerMode(String text,boolean editable,Runnable action,java.util.function.Consumer<String> change){
             if(answerAction==null){
@@ -6503,7 +6513,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         void leaveAnswerMode(){
             if(answerAction==null)return;
-            answerAction=null;editAnswer=null;input.setEnabled(true);input.setMinLines(1);input.setHint(normalHint);input.setText(suspendedPrompt);suspendedPrompt=null;
+            answerAction=null;editAnswer=null;pasteAnswerImage=null;input.setEnabled(true);input.setMinLines(1);input.setHint(normalHint);input.setText(suspendedPrompt);suspendedPrompt=null;
             if(suspendedStart>=0&&suspendedEnd>=0)input.setSelection(Math.min(suspendedStart,input.length()),Math.min(suspendedEnd,input.length()));
             update.run();
         }
@@ -6555,6 +6565,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             Button send=FactoryStyle.button(this,"Senden",true);
             footer.addView(send,new LinearLayout.LayoutParams(-2,-2));
             SessionEditor state=new SessionEditor(editor,footer,answerAttachments,input,send,attach,count,key,draftPath,path,attachments,files,update);
+            ((ImagePasteEditText)input).pasteImage=uri->{
+                if(state.answerAction!=null){
+                    if(state.pasteAnswerImage!=null)state.pasteAnswerImage.accept(uri);
+                }else if(state.canAttach()){
+                    try{appendAttachment(uri,state.images,state.files);state.update.run();state.persist.run();}
+                    catch(Exception failure){toast(failure.getMessage());}
+                }
+            };
             saveAttachments[0]=state.persist;
             state.selection=selection;
             state.action("Prompt senden",blocked==null?sessionWriteBlocker():blocked,false);

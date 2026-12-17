@@ -2936,6 +2936,7 @@ pub(crate) fn session_question_prompt(ui: &mut egui::Ui, app: &mut App, root: Co
     } else { None });
     let label = if !multi { crate::tr!("Antwort abgeben") }
         else if review { crate::tr!("Antworten absenden") } else { crate::tr!("Prüfen & absenden") };
+    let offer_images = footer.question_images;
     let (enter, submit) = session_prompt_bar_with_action(ui, root, footer, label, blocked, |ui| {
         entry.show_images(ui, app, pending);
         let schema = fields.get(tab);
@@ -2960,6 +2961,10 @@ pub(crate) fn session_question_prompt(ui: &mut egui::Ui, app: &mut App, root: Co
             None => (String::new(), Some(crate::tr!("Prüfe deine Antworten in der Übersicht."))),
         };
         // Keep answer cursor, undo history and IME state separate from the normal prompt.
+        if offer_images && pending.or(edit_blocked).is_none() && app.online {
+            entry.save_draft(app);
+            app.question_attachment_target = Some((root, question.id));
+        }
         let (input, enter) = ui.push_id(("question-answer", question.id, key), |ui| {
             design::answer_prompt(ui, &mut text, 3, pending.or(edit_blocked))
         }).inner;
