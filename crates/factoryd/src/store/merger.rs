@@ -168,9 +168,11 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                 }
                 continue;
             }
-            if ticket.status != TicketState::IntegrationQueued {
-                ticket.status = TicketState::IntegrationQueued;
-                ticket.routing_note = INTEGRATION_WAITING_NOTE.into();
+            let state=super::intent_state::integration_state(row);
+            let reason=row.delivery_reason.clone().unwrap_or_else(||state.explanation(true).into());
+            if ticket.status != state || ticket.routing_note != reason {
+                ticket.status = state;
+                ticket.routing_note = reason;
                 super::scheduler::save_ticket(tx, &mut ticket)?;
             }
             if row.status == IntegrationStatus::Proposed {

@@ -263,24 +263,7 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
     let Some(source)=row.command else {return Ok(());};
     let row=project_integrations::intent_entry(tx,source)?.ok_or(StoreError::Internal)?;
     let state=integration_state(&row);
-@@
-}
-
-pub(super) fn integration_state(row:&factory_protocol::project_sync::Integration)->TicketState {
-    use factory_protocol::project_sync::IntegrationStatus;
-    if row.factory_integrated() {TicketState::TargetMainConfirmed}
-    else if row.status==IntegrationStatus::Integrated {TicketState::TargetMainPending}
-    else {
-        match row.blocker.as_deref() {
-                Some("git_failed")=>TicketState::ValidationGitFailure,
-                Some("model_missing"|"claude_agent_unconfigured")=>TicketState::IntegrationModelProblem,
-                Some("agent_failed"|"execution_idle")=>TicketState::IntegrationFailure,
-                Some("opencode_unavailable")=>TicketState::IntegrationReconnecting,
-                Some(_)=>TicketState::IntegrationRetry,
-                None=>TicketState::IntegrationQueued,
-        }
-    }
-}
+    let ids=tx.prepare("SELECT t.id FROM tickets t JOIN commands c ON c.id=t.execution_command
         LEFT JOIN command_agents a ON a.command_id=c.id
         LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent
         WHERE t.project_id=$1 AND COALESCE(a.merge_source,parent.merge_source,
@@ -306,6 +289,22 @@ pub(super) fn integration_state(row:&factory_protocol::project_sync::Integration
         if row.blocker.is_some() {desktop::require_intent_attention(tx,&ticket,&ticket.routing_note)?;}
     }
     Ok(())
+}
+
+pub(super) fn integration_state(row:&factory_protocol::project_sync::Integration)->TicketState {
+    use factory_protocol::project_sync::IntegrationStatus;
+    if row.factory_integrated() {TicketState::TargetMainConfirmed}
+    else if row.status==IntegrationStatus::Integrated {TicketState::TargetMainPending}
+    else {
+        match row.blocker.as_deref() {
+            Some("git_failed")=>TicketState::ValidationGitFailure,
+            Some("model_missing"|"claude_agent_unconfigured")=>TicketState::IntegrationModelProblem,
+            Some("agent_failed"|"execution_idle")=>TicketState::IntegrationFailure,
+            Some("opencode_unavailable")=>TicketState::IntegrationReconnecting,
+            Some(_)=>TicketState::IntegrationRetry,
+            None=>TicketState::IntegrationQueued,
+        }
+    }
 }
 
 /// Generated, pure SQL contract for lifecycle predicates. It stores no data,
