@@ -93,7 +93,12 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query
         super::project_integrations::merger_progress(db,project,paused,blocker.as_deref())?
     } else {None};
     let mut view=wire::MergerView {root,preparing:preparing && blocker.is_none(),blocker,prompts,
-        integration_progress,git_before:query.git_before,..Default::default()};
+        integration_progress,git_before:query.git_before,git_integration:query.git_integration,..Default::default()};
+    if query.git_integration.is_some() {
+        view.integration_progress=None;
+        super::git_journal::page(db,project,query.git_before,query.timeline,&mut view)?;
+        return Ok(view);
+    }
     if query.timeline {
         view.validations=super::project_checks::runs(db,project)?;
         view.handoffs=super::project_checks::handoffs(db,project,false)?;
@@ -101,17 +106,24 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query
     super::git_journal::page(db,project,query.git_before,query.timeline,&mut view)?;
     if query.timeline {
         let tasks=db.prepare("SELECT i.sequence,i.source,
-                (SELECT COALESCE(t.intent_title,t.title) FROM tickets t
+                ticket.title,i.status,i.result_oid,p.base_branch,ticket.key,
+                COALESCE(r.name,d.name)
+            FROM project_integrations i JOIN projects p ON p.id=i.project_id
+            LEFT JOIN LATERAL (
+                SELECT COALESCE(t.intent_title,t.title) AS title,t.key FROM tickets t
                  JOIN commands c ON c.id=t.execution_command
                  LEFT JOIN command_agents a ON a.command_id=c.id
                  LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent
                  WHERE t.project_id=i.project_id
                    AND COALESCE(a.merge_source,parent.merge_source,a.approved_publication_source,c.id)=i.command_id
-                 ORDER BY t.created_ms LIMIT 1),i.status,i.result_oid,p.base_branch
-            FROM project_integrations i JOIN projects p ON p.id=i.project_id WHERE i.project_id=$1
+                  ORDER BY t.created_ms LIMIT 1) ticket ON true
+            LEFT JOIN runner_identities r ON i.source='personal/'||r.id
+            LEFT JOIN project_local_targets d ON d.project_id=i.project_id AND i.source='desktop/'||d.desktop_id
+            WHERE i.project_id=$1
             ORDER BY i.sequence")?
             .query_map([project.to_string()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,
-                r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,Option<String>>(5)?)))?
+                r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,Option<String>>(5)?,
+                r.get::<_,Option<String>>(6)?,r.get::<_,Option<String>>(7)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
         // Same durable job relation as the Intent history; never timestamps or
         // the shared session root. Fetch ownership in bulk, including old repairs.
@@ -127,14 +139,14 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query
         for (integration,command) in jobs {
             ownership.entry(integration).or_default().push(command.parse().map_err(|_|StoreError::Internal)?);
         }
-        for (integration,source,title,status,commit,branch) in tasks {
+        for (integration,source,title,status,commit,branch,intent_key,source_name) in tasks {
             let progress=if status=="integrated" {
                 Some(wire::MergerIntegrationProgress {integration,status:wire::IntegrationStatus::Integrated,
                     commit,validation_state:None,branch,target_confirmed:false,working:false,blocker:None,delivery_reason:None})
             } else {super::project_integrations::integration_progress(db,project,paused,None,Some(integration))?};
             if let Some(progress)=progress {
                 let commands=ownership.remove(&integration).unwrap_or_default();
-                view.tasks.push(wire::MergerTask {integration,source,title,commands,progress});
+                view.tasks.push(wire::MergerTask {integration,source,title,intent_key,source_name,commands,progress});
             }
         }
     }

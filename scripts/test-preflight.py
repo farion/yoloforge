@@ -14,6 +14,44 @@ spec.loader.exec_module(preflight)
 
 
 class PreflightTests(unittest.TestCase):
+    def test_shell_entrypoints_stay_lf_with_windows_checkout_settings(self):
+        import subprocess
+        root = Path(__file__).resolve().parents[1]
+        env = preflight.check_environment()
+        with tempfile.TemporaryDirectory() as raw:
+            checkout = Path(raw)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "core.autocrlf=true", "-c", "core.safecrlf=false",
+                     *args], cwd=checkout, env=env, stderr=subprocess.STDOUT)
+
+            git("init", "--quiet")
+            scripts = (".factory/validate.sh", ".factory/release.sh", "scripts/fixture.sh")
+            for name in (".gitattributes", *scripts):
+                path = checkout / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((root / name).read_bytes() if name != "scripts/fixture.sh"
+                                 else b"#!/usr/bin/env bash\nset -euo pipefail\n")
+            (checkout / "control.txt").write_bytes(b"checkout conversion\n")
+            git("add", ".")
+            for name in (*scripts, "control.txt"):
+                (checkout / name).unlink()
+            git("checkout-index", "--all", "--force")
+            self.assertIn(b"\r\n", (checkout / "control.txt").read_bytes())
+            for name in scripts:
+                with self.subTest(script=name):
+                    self.assertNotIn(b"\r", (checkout / name).read_bytes())
+                    result = subprocess.run(["bash", "-n", name], cwd=checkout,
+                                            env=env, capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+            for key in ("FACTORY_RELEASE_ID", "FACTORY_RELEASE_RUNNER_ID"):
+                env.pop(key, None)
+            result = subprocess.run(["bash", ".factory/release.sh"], cwd=checkout,
+                                    env=env, capture_output=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(b"Dieses Skript", result.stderr)
+
     def test_windows_output_preserves_unicode_diagnostics(self):
         data = io.BytesIO()
         stream = io.TextIOWrapper(data, encoding="cp1252", newline="\n")

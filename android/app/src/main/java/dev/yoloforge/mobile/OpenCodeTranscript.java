@@ -879,7 +879,13 @@ final class OpenCodeTranscript {
         ((TextView)block.getChildAt(0)).setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         return block;
     }
+    LinearLayout taskGroup(CharSequence caption,String key,int state,java.util.function.Consumer<LinearLayout> fill){
+        return collapsible(caption,true,key,null,fill,state);
+    }
     private LinearLayout collapsible(CharSequence caption,boolean factory,String key,List<Activity> group,java.util.function.Consumer<LinearLayout> fill){
+        return collapsible(caption,factory,key,group,fill,null);
+    }
+    private LinearLayout collapsible(CharSequence caption,boolean factory,String key,List<Activity> group,java.util.function.Consumer<LinearLayout> fill,Integer result){
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
         boolean initiallyOpen=group==null?expanded.contains(key):group.stream().anyMatch(a->expanded.contains("activity/"+a.key()));
         Button toggle=button(context,"",false);
@@ -901,7 +907,7 @@ final class OpenCodeTranscript {
             return activity.value().optString("tool",activity.value().optString("name","Anweisung"));
         }).map(value->value.substring(0,Math.min(100,value.length()))).collect(java.util.stream.Collectors.joining(" · ")));
         boolean active=group!=null&&group.stream().anyMatch(Activity::running);
-        activityButton(toggle,caption,initiallyOpen,factory||group!=null,active);
+        activityButton(toggle,caption,initiallyOpen,factory||group!=null,active,result);
         toggle.setGravity(android.view.Gravity.CENTER_VERTICAL|android.view.Gravity.START);
         block.addView(toggle,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout details=new LinearLayout(context);details.setOrientation(LinearLayout.VERTICAL);
@@ -911,7 +917,7 @@ final class OpenCodeTranscript {
             boolean open=details.getVisibility()==View.VISIBLE;
             if(!open&&details.getChildCount()==0)fill.accept(details);
             details.setVisibility(open?View.GONE:View.VISIBLE);
-            activityButton(toggle,caption,!open,factory||group!=null,active);
+            activityButton(toggle,caption,!open,factory||group!=null,active,result);
             List<String> keys=group==null?List.of(key):group.stream().map(a->"activity/"+a.key()).collect(java.util.stream.Collectors.toList());
             if(open)expanded.removeAll(keys);else expanded.addAll(keys);
             if(!open&&group!=null)revealActivityEnd(details);
@@ -932,10 +938,17 @@ final class OpenCodeTranscript {
         });
     }
     private void activityButton(Button toggle,CharSequence caption,boolean open,boolean plusMinus,boolean active){
+        activityButton(toggle,caption,open,plusMinus,active,null);
+    }
+    private void activityButton(Button toggle,CharSequence caption,boolean open,boolean plusMinus,boolean active,Integer result){
         toggle.setText(caption);toggle.setContentDescription(caption+(open?" · einklappen":" · ausklappen"));
         var caret=context.getDrawable(plusMinus?(open?R.drawable.ic_minus:R.drawable.ic_plus):R.drawable.ic_caret_down);
         if(caret!=null){caret=caret.mutate();caret.setTint(MUTED);caret.setBounds(0,0,dp(16),dp(16));}
-        toggle.setCompoundDrawablePadding(dp(8));OpenCodeRowActivity.set(toggle,active,caret);
+        if(result!=null&&result!=0){
+            caret=context.getDrawable(result>0?R.drawable.ic_check_circle:R.drawable.ic_x).mutate();
+            caret.setTint(result>0?GREEN:RED);caret.setBounds(0,0,dp(16),dp(16));
+        }
+        toggle.setCompoundDrawablePadding(dp(8));OpenCodeRowActivity.set(toggle,result!=null?result==0:active,caret);
     }
     void renderActivity(LinearLayout target,Activity activity,int background){
         if(activity.output()==null){tool(target,activity,background);return;}

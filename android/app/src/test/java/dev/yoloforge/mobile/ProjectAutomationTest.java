@@ -6,16 +6,40 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectAutomationTest {
+    @Test public void intentTitlesUseServerKeysAndNamedSyncEndpoints() throws Exception {
+        var a=new ProjectAutomation.Task("integration/7");
+        a.metadata=task(7,"command","integrated").put("intent_key","YOLO-123").put("title","foobar");
+        assertEquals("YOLO-123 „foobar“ integrieren",a.title());
+        a.metadata.remove("title");
+        a.metadata.put("source","personal/id").put("source_name","Laptop");
+        assertEquals("Runner Laptop → Factory abgleichen",a.title());
+        a.metadata.put("source","desktop/id").put("source_name","Desktop (Linux)");
+        assertEquals("Lokale Kopie Desktop (Linux) → Factory abgleichen",a.title());
+    }
+
+    @Test public void lazyGitPagesStayWithTheirIntentAndDeduplicate() throws Exception {
+        var list=new ProjectAutomation.TaskList();
+        JSONObject metadata=task(7,"a","integrated");
+        list.update(new JSONObject().put("tasks",new JSONArray().put(metadata)),java.util.List.of(),java.util.List.of());
+        JSONObject git=new JSONObject().put("sequence",11).put("integration",7).put("exit_code",0)
+            .put("arguments",new JSONArray().put("merge-tree")).put("directory","/factory");
+        JSONObject page=new JSONObject().put("git_integration",7).put("git_operations",new JSONArray().put(git));
+        list.update(page,ProjectAutomation.timeline(page),java.util.List.of());
+        var rows=list.update(page,ProjectAutomation.timeline(page),java.util.List.of());
+        assertEquals(1,rows.size());assertEquals(1,rows.get(0).steps.size());
+        assertTrue(rows.get(0).complete());
+        assertEquals("Änderungen im Factory-Arbeitsbereich zusammenführen",ProjectAutomation.gitTaskTitle(git));
+    }
     @Test public void syncRowsNameTheirSourceAndTheirActualResultCommit() throws Exception {
         var a=new ProjectAutomation.Task("integration/7");
         a.metadata=new JSONObject().put("integration",7).put("source","desktop/alice")
             .put("progress",new JSONObject().put("status","integrated").put("commit","abcdef1234567890"));
         var b=new ProjectAutomation.Task("integration/8");
         b.metadata=new JSONObject(a.metadata.toString()).put("source","personal/bob");
-        assertTrue(a.title().contains("desktop/alice"));
-        assertTrue(b.title().contains("personal/bob"));
+        assertEquals("Lokale Kopie alice → Factory abgleichen",a.title());
+        assertEquals("Runner bob → Factory abgleichen",b.title());
         assertNotEquals(a.title(),b.title());
-        assertEquals("Im Factory-Stand übernommen · abcdef123456",a.current());
+        assertEquals("abcdef123456",a.current());
     }
     private JSONObject task(long id,String command,String state) throws Exception {
         return new JSONObject().put("integration",id).put("title","Login "+id).put("commands",new JSONArray().put(command))

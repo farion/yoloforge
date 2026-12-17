@@ -46,10 +46,25 @@ pub(crate) fn open_validation(app:&mut App,project:ProjectId,integration:u64) {
 
 pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerView,Failure>) {
     let Some(index)=app.tabs.iter().position(|t|t.merger && t.project==project) else {return;};
-    app.tabs[index].merger_reading=false;
-    app.tabs[index].merger_poll=Instant::now();
     match result {
         Ok(view)=>{
+            if let Some(integration)=view.git_integration {
+                let ctx=app.backend.context();
+                ctx.data_mut(|d|{
+                    d.insert_temp(egui::Id::new(("task-git-loading",project,integration)),false);
+                    d.insert_temp(egui::Id::new(("task-git-loaded",project,integration)),true);
+                    d.insert_temp(egui::Id::new(("task-git-next",project,integration)),view.git_next_before);
+                });
+                for git in view.git_operations {
+                    if !app.tabs[index].merger_git.iter().any(|g|g.sequence==git.sequence) {app.tabs[index].merger_git.push(std::sync::Arc::new(git));}
+                }
+                for event in view.integration_events {
+                    if !app.tabs[index].merger_events.iter().any(|e|e.sequence==event.sequence) {app.tabs[index].merger_events.push(std::sync::Arc::new(event));}
+                }
+                return;
+            }
+            app.tabs[index].merger_reading=false;
+            app.tabs[index].merger_poll=Instant::now();
             app.tabs[index].merger_read_error=None;
             let focus=app.backend.context().data(|d|d.get_temp::<(ProjectId,u64)>(egui::Id::new("validation-log-project")));
             if let Some((_,integration))=focus.filter(|(owner,_)|*owner==project && view.git_before.is_none()) {
@@ -119,13 +134,24 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
                 }
                 app.tabs[index].merger_integration=view.integration_progress;
                 for task in view.tasks {
-                    if let Some(old)=app.tabs[index].merger_tasks.iter_mut().find(|t|t.integration==task.integration) {*old=task;}
+                    let old=app.tabs[index].merger_tasks.iter_mut().find(|t|t.integration==task.integration);
+                    let changed=old.as_ref().is_none_or(|old|old.progress.status!=task.progress.status
+                        || old.progress.commit!=task.progress.commit || old.progress.working!=task.progress.working);
+                    if changed {
+                        app.backend.context().data_mut(|d|{
+                            d.insert_temp(egui::Id::new(("task-git-loaded",project,task.integration)),false);
+                            d.insert_temp(egui::Id::new(("task-git-error",project,task.integration)),None::<String>);
+                        });
+                    }
+                    if let Some(old)=old {*old=task;}
                     else {app.tabs[index].merger_tasks.push(task);}
                 }
                 app.tabs[index].merger_git_next=view.git_next_before;
             }
         },
         Err(error)=>{
+            app.tabs[index].merger_reading=false;
+            app.tabs[index].merger_poll=Instant::now();
             if app.tabs[index].merger_read_error.as_deref()!=Some(&error.message) {
                 app.action_errors.push((crate::overview::now_ms(),error.message.clone()));
                 if app.action_errors.len()>50 {app.action_errors.remove(0);}
@@ -134,6 +160,15 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
             app.tabs[index].merger_read_error=Some(error.message);
         },
     }
+}
+
+pub(crate) fn receive_task(app:&mut App, project:ProjectId, integration:u64, result:Result<MergerView,Failure>) {
+    let ctx=app.backend.context();
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::new(("task-git-loading",project,integration)),false);
+        d.insert_temp(egui::Id::new(("task-git-error",project,integration)),result.as_ref().err().map(|e|e.message.clone()));
+    });
+    if result.is_ok() {receive(app,project,result);}
 }
 
 pub(crate) fn tick(app: &mut App) {
@@ -262,6 +297,33 @@ fn retain_task_order(order:&mut Vec<String>, incoming:impl Iterator<Item=String>
     for key in incoming {if !order.contains(&key) {order.push(key);}}
 }
 
+fn task_title(task:&factory_protocol::project_sync::MergerTask)->String {
+    if let Some(title)=&task.title {
+        return crate::tr!("{} „{}“ integrieren",task.intent_key.as_deref().unwrap_or("Intent"),title);
+    }
+    let name=task.source_name.as_deref().unwrap_or_else(||task.source.split_once('/').map(|(_,id)|id).unwrap_or(&task.source));
+    if task.source.starts_with("desktop/") {crate::tr!("Lokale Kopie {} → Factory abgleichen",name)}
+    else if task.source.starts_with("personal/") {crate::tr!("Runner {} → Factory abgleichen",name)}
+    else if task.source.starts_with("engineer/") {crate::tr!("Skriptänderungen integrieren").into()}
+    else {crate::tr!("Änderungen integrieren #{}",task.integration)}
+}
+
+fn git_task_title(git:&MergerGitOperation)->String {
+    let operation=git.arguments.get(if git.arguments.first().is_some_and(|s|s=="-c") {6} else {0}).map(String::as_str).unwrap_or("");
+    match operation {
+        "symbolic-ref"=>crate::tr!("Factory-Arbeitsbranch lesen"),
+        "rev-parse"=>crate::tr!("Factory-Commit ermitteln"),
+        "status"=>crate::tr!("Factory-Arbeitsbereich prüfen"),
+        "fetch"=>crate::tr!("Commits in den Factory-Arbeitsbereich laden"),
+        "merge-tree"=>crate::tr!("Änderungen im Factory-Arbeitsbereich zusammenführen"),
+        "update-ref"=>crate::tr!("Factory-Referenz aktualisieren"),
+        "checkout"|"switch"=>crate::tr!("Factory-Arbeitsbranch wechseln"),
+        "log"=>crate::tr!("Factory-Commitverlauf lesen"),
+        "diff"=>crate::tr!("Änderungen im Factory-Arbeitsbereich vergleichen"),
+        _=>return crate::tr!("Factory · git {} · {}",operation,git.directory),
+    }.into()
+}
+
 fn repairing_validation(progress:&MergerIntegrationProgress, rows:&[crate::conversation::TranscriptRow])->bool {
     progress.status==IntegrationStatus::Conflict && rows.iter().filter_map(|row|match row {
         crate::conversation::TranscriptRow::Factory(TimelineStep::Validation(run))=>Some(run),
@@ -307,16 +369,10 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
     for key in order {
         let Some(children)=groups.remove(&key) else {continue;};
         let task=tasks.iter().find(|t|key==format!("integration/{}",t.integration));
-        let title=task.map(|t|match t.title.as_deref() {
-            Some(title)=>crate::tr!("Intent „{}“ integrieren",title),
-            None if t.source.starts_with("engineer/")=>format!("{} · {}",crate::tr!("Skriptänderungen integrieren"),t.source),
-            None if t.source.starts_with("desktop/") || t.source.starts_with("personal/")=>format!("{} · {}",crate::tr!("Lokale Änderungen synchronisieren"),t.source),
-            None=>crate::tr!("Änderungen integrieren #{}",t.integration),
-        }).unwrap_or_else(|| {
+        let title=task.map(task_title).unwrap_or_else(|| {
             if key=="workspace" {return crate::tr!("Integrator-Arbeitsbereich vorbereiten").into();}
-            if key.starts_with("git-batch/") {return crate::tr!("Repository abgleichen").into();}
             if let Some(TranscriptRow::Factory(TimelineStep::Git(git)))=children.first() {
-                return crate::tr!("Git {} durchführen",git.arguments.get(if git.arguments.first().is_some_and(|s|s=="-c") {6} else {0}).map(String::as_str).unwrap_or(""));
+                return git_task_title(git);
             }
             crate::tr!("Integrator-Auftrag ausführen").into()
         });
@@ -347,20 +403,22 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
         let status=task.map(|task|task.progress.blocker.as_deref().map(blocker_label).unwrap_or_else(||if repairing {
             if task.progress.working {crate::tr!("Validierungsfehler beheben")} else {crate::tr!("Wartet auf den Integrator")}
         } else {progress_status(&task.progress)})).unwrap_or(&fallback_status);
-        let failed=task.is_some_and(|t|t.progress.blocker.is_some()) || children.iter().any(|r|
+        let failed=task.is_some_and(|t|t.progress.blocker.is_some()) || command.is_some_and(|c|c.state==factory_core::CommandState::Failed) || children.iter().any(|r|
             matches!(r,TranscriptRow::Factory(step) if step.completion().1)
             || matches!(r,TranscriptRow::Factory(TimelineStep::Git(g)) if g.batch_failed));
-        let color=if complete && task.is_some() {crate::app::GREEN} else if failed {crate::app::RED}
-            else if complete {crate::app::GREEN} else {crate::app::MUTED};
+        let color=if complete && task.is_some() {crate::app::GREEN} else if failed && complete || task.is_some_and(|t|t.progress.blocker.is_some()) {crate::app::RED}
+            else if complete {crate::app::GREEN} else {crate::app::BLUE};
         let status=if complete {
             task.and_then(|t|t.progress.commit.as_deref()).map(|commit|
-                format!("{status} · {}", &commit[..commit.len().min(12)]))
-                .unwrap_or_else(||status.to_owned())
+                commit[..commit.len().min(12)].to_owned())
+                .unwrap_or_default()
         } else {status.to_owned()};
+        let status=if complete && task.is_none() {String::new()} else {status};
         let expanded_id=egui::Id::new(("integrator-task",project,&key));
         let mut expanded=ui.data(|d|d.get_temp::<bool>(expanded_id)).unwrap_or_else(||
             children.iter().any(|r|matches!(r,TranscriptRow::Question(q) if crate::model::needs_answer(q))));
-        let response=conversation::task_header(ui,&title,&status,color,expanded);
+        let response=conversation::task_status_header(ui,&title,&status,color,expanded,
+            Some(if complete {Some(color!=crate::app::RED)} else if task.is_some_and(|t|t.progress.blocker.is_some()) {Some(false)} else {None}));
         #[cfg(test)]
         ui.data_mut(|d|d.insert_temp(egui::Id::new(("test-integrator-task",project,&key)),response.rect));
         if response.clicked() {
@@ -368,7 +426,26 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
             ui.data_mut(|d|d.insert_temp(expanded_id,expanded));
             toggled=true;
         }
-        if expanded {ui.indent((&key,"steps"),|ui| {
+        if expanded {ui.scope(|ui| {
+          ui.visuals_mut().indent_has_left_vline=false;
+          ui.indent((&key,"steps"),|ui| {
+            if let Some(task)=task {
+                let id=task.integration;
+                let loaded=ui.data(|d|d.get_temp::<bool>(egui::Id::new(("task-git-loaded",project,id)))).unwrap_or(false);
+                let loading=ui.data(|d|d.get_temp::<bool>(egui::Id::new(("task-git-loading",project,id)))).unwrap_or(false);
+                let error=ui.data(|d|d.get_temp::<Option<String>>(egui::Id::new(("task-git-error",project,id)))).flatten();
+                let next=ui.data(|d|d.get_temp::<Option<u64>>(egui::Id::new(("task-git-next",project,id)))).flatten();
+                let older=next.is_some() && ui.link(crate::tr!("Ältere Git-Aufrufe laden")).clicked();
+                let retry=error.as_ref().is_some_and(|error|{
+                    ui.colored_label(crate::app::RED,error);
+                    ui.link(crate::tr!("Erneut versuchen")).clicked()
+                });
+                if loading {ui.label(crate::tr!("Git-Aufrufe werden geladen …"));}
+                else if (!loaded || older) && error.is_none() || retry {
+                    ui.data_mut(|d|d.insert_temp(egui::Id::new(("task-git-loading",project,id)),true));
+                    app.backend.project_merger_page(project,vec![],if older {next} else {None},Some(id));
+                }
+            }
             if key=="workspace" {
                 if app.tabs[index].merger_blocker.is_some() {blocker(ui,app,index);}
                 else {ui.label(crate::tr!("Integrator wird vorbereitet."));}
@@ -409,6 +486,7 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
                     ui.colored_label(crate::app::MUTED,label);
                 }
             }
+          });
         });}
     }
     toggled
@@ -908,8 +986,61 @@ fn target_title(branch: Option<&str>) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn concise_task_titles_use_server_intent_numbers_and_named_sync_endpoints() {
+        let mut job=task(7,CommandId::new());
+        job.intent_key=Some("YOLO-123".into());job.title=Some("foobar".into());
+        assert_eq!(task_title(&job),"YOLO-123 „foobar“ integrieren");
+        job.title=None;job.source="personal/id".into();job.source_name=Some("Laptop".into());
+        assert_eq!(task_title(&job),"Runner Laptop → Factory abgleichen");
+        job.source="desktop/id".into();job.source_name=Some("Desktop (Linux)".into());
+        assert_eq!(task_title(&job),"Lokale Kopie Desktop (Linux) → Factory abgleichen");
+    }
+
+    #[test]
+    fn task_git_pages_merge_without_changing_the_global_cursor_or_other_tasks() {
+        let mut app=crate::tests::fixture();
+        let project=app.settings.project.unwrap();open(&mut app,project);
+        app.tabs[0].merger_git_next=Some(100);
+        app.tabs[0].merger_reading=true;
+        let git=MergerGitOperation {sequence:11,batch:None,batch_failed:false,integration:Some(7),
+            started_ms:10,finished_ms:11,directory:"/factory".into(),arguments:vec!["merge-tree".into()],
+            exit_code:Some(0),spawn_failed:false};
+        for _ in 0..2 {
+            receive_task(&mut app,project,7,Ok(MergerView {git_integration:Some(7),git_next_before:Some(11),
+                git_operations:vec![git.clone()],..Default::default()}));
+        }
+        assert_eq!(app.tabs[0].merger_git.len(),1);
+        assert_eq!(app.tabs[0].merger_git_next,Some(100));
+        assert!(app.tabs[0].merger_reading);
+        assert_eq!(row_owner(&crate::conversation::TranscriptRow::Factory(TimelineStep::Git(app.tabs[0].merger_git[0].clone())),&[]),"integration/7");
+    }
+
+    #[test]
+    fn expanded_git_rows_are_indented_without_a_factory_prompt_marker() {
+        let mut app=crate::tests::fixture();
+        let project=app.settings.project.unwrap();open(&mut app,project);
+        app.tabs[0].merger_tasks=vec![task(7,CommandId::new())];
+        let git=MergerGitOperation {sequence:11,batch:None,batch_failed:false,integration:Some(7),
+            started_ms:10,finished_ms:11,directory:"/factory".into(),arguments:vec!["merge-tree".into()],
+            exit_code:Some(0),spawn_failed:false};
+        app.tabs[0].merger_git.push(std::sync::Arc::new(git));
+        let ctx=app.backend.context().clone();
+        ctx.data_mut(|d|d.insert_temp(egui::Id::new(("integrator-task",project,"integration/7")),true));
+        let output=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                let rows=timeline_steps(&app.tabs[0]).into_iter().map(crate::conversation::TranscriptRow::Factory).collect::<Vec<_>>();
+                show_tasks(ui,&mut app,0,&rows);
+            });
+        });
+        let parent=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("test-integrator-task",project,"integration/7")))).unwrap();
+        let child=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-factory-step-header"))).unwrap();
+        assert!(child.left()>parent.left()+10.0);
+        assert!(!output.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Rect(rect)
+            if rect.fill==crate::app::PURPLE && rect.rect.width()<=6.0)));
+    }
     fn task(id:u64,command:CommandId)->factory_protocol::project_sync::MergerTask {
-        factory_protocol::project_sync::MergerTask {integration:id,source:"intent/test".into(),title:Some(format!("Task {id}")),
+        factory_protocol::project_sync::MergerTask {integration:id,source:"intent/test".into(),title:Some(format!("Task {id}")),intent_key:None,source_name:None,
             commands:vec![command],progress:MergerIntegrationProgress {integration:id,status:IntegrationStatus::Conflict,
                 commit:None,validation_state:None,branch:None,target_confirmed:false,working:true,blocker:None,delivery_reason:None}}
     }

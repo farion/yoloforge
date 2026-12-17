@@ -142,6 +142,7 @@ pub enum Event {
     LocalTargets(ProjectId, u64, Result<project_sync::TargetPage, Failure>),
     LocalCopyFolder(ProjectId, Option<String>),
     Merger(ProjectId, Result<project_sync::MergerView, Failure>),
+    MergerTask(ProjectId, u64, Result<project_sync::MergerView, Failure>),
 }
 
 pub struct Envelope {
@@ -808,14 +809,20 @@ impl Backend {
         });
     }
     pub(crate) fn project_merger(&self, project: ProjectId, requests: Vec<RequestId>, git_before: Option<u64>) {
+        self.project_merger_page(project,requests,git_before,None);
+    }
+    pub(crate) fn project_merger_page(&self, project: ProjectId, requests: Vec<RequestId>, git_before: Option<u64>, git_integration: Option<u64>) {
         let Some(client)=self.client.clone() else {return;};
         let sender=self.sender();
         self.runtime.spawn(async move {
             let result=perform_request(&client,"POST",&format!("/v1/projects/{project}/merger/open"),
-                &serde_json::json!(project_sync::MergerQuery {requests,git_before,timeline:true}))
+                &serde_json::json!(project_sync::MergerQuery {requests,git_before,timeline:true,git_integration}))
                 .await.and_then(|value|serde_json::from_value(value)
                     .map_err(|e|Failure {message:e.to_string(),uncertain:false}));
-            sender.send(Event::Merger(project,result));
+            sender.send(match git_integration {
+                Some(id)=>Event::MergerTask(project,id,result),
+                None=>Event::Merger(project,result),
+            });
         });
     }
 
