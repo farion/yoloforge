@@ -408,7 +408,7 @@ public final class IntentFlowTest {
         assertEquals(FactoryStyle.AMBER,IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT.color);
         assertEquals(R.drawable.ic_gear_six,IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT.icon);
         assertEquals(FactoryStyle.BLUE,IntentFlow.DirectsAttention.IDLE.color);
-        assertEquals(R.drawable.ic_gear_six,IntentFlow.DirectsAttention.IDLE.icon);
+        assertEquals(0,IntentFlow.DirectsAttention.IDLE.icon);
         assertEquals(IntentFlow.DirectsAttention.IDLE,flow.directsAttention("other",true,navigation));
         assertEquals(IntentFlow.DirectsAttention.IDLE,flow.directsAttention("demo",false,navigation));
         assertEquals(IntentFlow.DirectsAttention.IDLE,flow.directsAttention("demo",true,null));

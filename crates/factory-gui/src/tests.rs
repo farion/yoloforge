@@ -4332,13 +4332,13 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
             let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
             // Deliberately unrelated list pages, including an empty search.
             if page!=Page::Overview {s.tickets.clear();s.commands.clear();s.questions.clear();}
-            let draw = |app: &mut App| ctx.run(egui::RawInput {
+            let draw = |app: &mut App, time| ctx.run(egui::RawInput {
                     screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
-                    time: Some(0.7),
+                    time: Some(time),
                     ..Default::default()
                 },|ctx|app.draw_shell(ctx));
-            for _ in 0..2 { let _ = draw(&mut app); }
-            let output = draw(&mut app);
+            for _ in 0..2 { let _ = draw(&mut app, 0.7); }
+            let output = draw(&mut app, 0.7);
             let badges=|page|ctx.data(|d|d.get_temp::<Vec<(usize,egui::Color32)>>(
                 egui::Id::new(("test-project-navigation-badges",page)))).unwrap();
             assert_eq!(badges(Page::Tasks),vec![(4,MUTED)]);
@@ -4348,11 +4348,25 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
             ));
             let glyph = if attention == DirectsAttention::NeedsInput { egui_phosphor::regular::QUESTION } else { egui_phosphor::regular::GEAR_SIX };
             let color = if needs_input { AMBER } else { BLUE };
-            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
+            let indicator_angle = |output: &egui::FullOutput| output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text)
+                    if text.galley.job.text == glyph && row.contains_rect(text.visual_bounding_rect())
+                        && text.visual_bounding_rect().right() < plus.left() => Some(text.angle),
+                _ => None,
+            });
+            assert_eq!(indicator_angle(&output).is_some(), attention != DirectsAttention::Idle);
+            if attention != DirectsAttention::Idle {
+                assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
                 if text.galley.job.text == glyph && (text.angle != 0.0) == working
                     && text.galley.job.sections.iter().all(|section| section.format.color == color)
                     && row.contains_rect(text.visual_bounding_rect())
                     && text.visual_bounding_rect().right() < plus.left())));
+            }
+            if working {
+                let later = draw(&mut app, 0.9);
+                assert_ne!(indicator_angle(&output), indicator_angle(&later),
+                    "Working chat navigation gears must rotate between frames");
+            }
             assert_eq!(badges(Page::ProjectActivity),vec![(5,BLUE)]);
             assert_eq!(ctx.data(|d| d.get_temp::<Option<crate::overview::FactoryAttention>>(
                 egui::Id::new("test-overview-navigation-attention"))).flatten(),
