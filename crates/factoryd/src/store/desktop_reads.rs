@@ -739,26 +739,31 @@ pub(super) fn direct_turns(db: &Connection, project: ProjectId, online: &[String
             AND NOT (q.state='pending' AND q.orchestration_note=$4)
             AND NOT EXISTS (SELECT 1 FROM question_native n WHERE n.question_id=q.id
                 AND n.permission_action=convert_to($5,'UTF8'))) AS needs_input,
-        d.id,d.root_command_id,d.reference
+        d.id,d.root_command_id,d.reference,d.current_command_id
         FROM directs d JOIN active_projects p ON p.id=d.project_id
         LEFT JOIN commands c ON c.id=d.current_command_id
         LEFT JOIN command_progress progress ON progress.command_id=c.id
         WHERE d.project_id=$1 AND NOT d.deleted AND NOT d.release_agent AND d.state<>'archived'")?;
     let turns = stmt.query_map(params![project.to_string(), online.to_vec(), FACTORY_EXECUTOR_ID,
         QUESTION_AUTOMATION_PENDING, FACTORY_HANDOFF_ACTION], |row| {
-        let attention = DirectTurn {
+        let turn = DirectTurn {
             state: row.get(0)?, phase: row.get(1)?, no_turn: row.get(2)?, preparing: row.get(3)?,
             blocked: row.get(4)?, online: row.get(5)?, needs_input: row.get(6)?,
-        }.attention();
+        };
         let direct = DirectAssignment {
             id: row.get::<_, String>(7)?.parse().map_err(|_| pg::Error::Conversion)?,
             root: row.get::<_, Option<String>>(8)?.map(|root| root.parse()).transpose().map_err(|_| pg::Error::Conversion)?,
             reference: row.get(9)?,
             title: None,
         };
-        Ok((direct, attention))
+        Ok((direct, turn, row.get::<_, Option<String>>(10)?))
     })?.collect::<pg::Result<Vec<_>>>()?;
-    Ok(turns)
+    let ids = turns.iter().filter_map(|(_,_,id)| id.clone()).collect::<Vec<_>>();
+    let decisions = super::directs::completed_decisions(db, &ids)?;
+    Ok(turns.into_iter().map(|(direct, mut turn, id)| {
+        turn.needs_input |= id.is_some_and(|id| decisions.contains(&id));
+        (direct, turn.attention())
+    }).collect())
 }
 
 #[derive(Default)]
@@ -781,7 +786,7 @@ impl DirectTurn {
         if self.blocked || state == Some("failed") || matches!(phase, Some("failed" | "interrupted")) {
             return Idle;
         }
-        if self.needs_input && phase != Some("finalizing")
+        if self.needs_input
             || state == Some("accepted") && phase == Some("waiting_input") {
             return NeedsInput;
         }
@@ -829,6 +834,8 @@ fn stateless_chat_attention_transitions_and_open_approvals() {
     assert_eq!(turn.attention(), Idle);
     turn.needs_input = true;
     assert_eq!(turn.attention(), NeedsInput); // An open structured approval wins.
+    turn.phase = Some("finalizing".into());
+    assert_eq!(turn.attention(), NeedsInput); // Archiving cannot dismiss a decision.
     turn.needs_input = false;
     assert_eq!(turn.attention(), Idle);
 }

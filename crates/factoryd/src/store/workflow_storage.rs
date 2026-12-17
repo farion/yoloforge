@@ -69,7 +69,7 @@ fn direct_row(row: &pg::Row) -> pg::Result<Direct> {
         }
         None => None,
     };
-    Ok(Direct {
+    Ok(Direct { decision_pending: false,
         reference: row.get("reference")?,
         id: id(row, "id")?,
         project_id: id(row, "project_id")?,
@@ -87,6 +87,13 @@ fn direct_row(row: &pg::Row) -> pg::Result<Direct> {
 pub(super) fn query_directs(db: &Connection, sql: &str, values: impl pg::Params) -> Result<Vec<Direct>> {
     let mut stmt = db.prepare(sql)?;
     let mut directs = stmt.query_map(values, direct_row)?.collect::<pg::Result<Vec<_>>>()?;
+    let commands = directs.iter().filter(|d| d.state != DirectState::Archived)
+        .filter_map(|d| d.current_command_id.map(|id| id.to_string())).collect::<Vec<_>>();
+    let decisions = super::directs::completed_decisions(db, &commands)?;
+    for direct in &mut directs {
+        direct.decision_pending = direct.state != DirectState::Archived
+            && direct.current_command_id.is_some_and(|id| decisions.contains(&id.to_string()));
+    }
     let ids = directs.iter().map(|d| d.id.to_string()).collect::<Vec<_>>();
     if ids.is_empty() { return Ok(directs); }
     let mut idx = BTreeMap::new();

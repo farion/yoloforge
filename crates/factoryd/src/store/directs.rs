@@ -1,6 +1,7 @@
 use super::*;
 use factory_protocol::{directs::*, models::ModelSelection};
 use factory_protocol::releases as release_protocol;
+use std::collections::BTreeSet;
 
 
 // Project a title from the root turn, not from the latest prompt. The same
@@ -337,6 +338,7 @@ pub(super) fn finish_conversion(tx: &Transaction<'_>, mut direct: Direct, ticket
     tx.execute("INSERT INTO direct_result_intents(direct_id,ticket_id,snapshot_command_id) VALUES($1,$2,$3)",
         params![direct.id.to_string(),ticket.id.to_string(),snapshot.map(|c|c.to_string())])?;
     direct.state = DirectState::Archived;
+    direct.decision_pending = false;
     save(tx, &direct)?;
     event(tx, "direct.state", direct.id.to_string(), &direct)?;
     Ok(())
@@ -390,7 +392,7 @@ fn role(direct: &Direct) -> &'static str {
 }
 
 fn insert(tx: &Transaction<'_>, project_id: ProjectId, release_agent: bool) -> Result<Direct> {
-    let mut direct = Direct { id: CommandId::new(), reference: None, project_id, release_agent, state: DirectState::Open,
+    let mut direct = Direct { decision_pending: false, id: CommandId::new(), reference: None, project_id, release_agent, state: DirectState::Open,
         created_unix_ms: crate::unix_ms(), stream_id: None, selection: None, root_command_id: None,
         current_command_id: None, preparation_failed: false };
     super::workflow_storage::save_direct(tx, &direct)?;
@@ -417,6 +419,48 @@ fn insert(tx: &Transaction<'_>, project_id: ProjectId, release_agent: bool) -> R
 
 pub(super) fn list(db: &Connection, project: Option<ProjectId>) -> Result<Vec<Direct>> {
     super::workflow_storage::list_directs(db, project)
+}
+
+/// Project attention from existing command/archived-message facts, not a second
+/// mutable flag. Restrict reads to the selected current, completed turns.
+pub(super) fn completed_decisions(db: &Connection, ids: &[String]) -> Result<BTreeSet<String>> {
+    let mut pending = BTreeSet::new();
+    if ids.is_empty() { return Ok(pending); }
+    let mut stmt = db.prepare("SELECT c.id,progress.summary_utf8 FROM commands c
+        JOIN command_progress progress ON progress.command_id=c.id
+        WHERE c.id=ANY($1::text[]) AND (c.state='succeeded'
+            OR c.state='accepted' AND progress.phase IN ('finalizing','succeeded'))")?;
+    let turns = stmt.query_map([ids.to_vec()], |r| Ok((
+        r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?.collect::<pg::Result<Vec<_>>>()?;
+    for (id, summary) in turns {
+        let summary = String::from_utf8(summary).map_err(|_| StoreError::Internal)?;
+        if suggestion(&summary).is_some() { pending.insert(id); continue; }
+        let mut stmt = db.prepare("WITH latest AS (
+            SELECT DISTINCT ON (message_id) message_id,sequence FROM archive_messages
+            WHERE command_id=$1 AND child_session_id IS NULL
+            ORDER BY message_id,sequence DESC), headers AS (
+            SELECT l.sequence,l.message_id,n.type_utf8,
+                COALESCE(n.time_created_signed::numeric,n.time_created_unsigned,n.time_created_real::numeric,0) AS created
+            FROM latest l JOIN archive_native n ON n.sequence=l.sequence), boundary AS (
+            SELECT created,message_id FROM headers WHERE type_utf8=convert_to('user','UTF8')
+                AND left(message_id,19)<>'msg_factory_signal_'
+            ORDER BY created DESC,message_id DESC LIMIT 1)
+            SELECT h.sequence FROM headers h WHERE h.type_utf8=convert_to('assistant','UTF8')
+                AND NOT EXISTS(SELECT 1 FROM boundary b
+                    WHERE (h.created,h.message_id)<=(b.created,b.message_id))
+            ORDER BY h.created,h.message_id")?;
+        let seqs = stmt.query_map([id.clone()], |r| r.get::<_, u64>(0))?
+            .collect::<pg::Result<Vec<_>>>()?;
+        let mut messages = super::structured_storage::archive_messages_by_sequences(db, &seqs)?
+            .into_values().collect::<Vec<_>>();
+        messages.sort_by(|a,b| {
+            a.pointer("/time/created").and_then(|v| v.as_f64()).unwrap_or(0.)
+                .total_cmp(&b.pointer("/time/created").and_then(|v| v.as_f64()).unwrap_or(0.))
+                .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
+        });
+        if pending_turn_decision(&messages, &summary) { pending.insert(id); }
+    }
+    Ok(pending)
 }
 
 fn project(tx: &Transaction<'_>, id: ProjectId) -> Result<Project> {
@@ -446,6 +490,7 @@ pub(super) fn reset_deleted_engineer(tx: &Transaction<'_>, project: ProjectId) -
 fn reset_engineer_session(direct: &mut Direct) {
     direct.root_command_id = None;
     direct.current_command_id = None;
+    direct.decision_pending = false;
     direct.stream_id = None;
     direct.selection = None;
     direct.preparation_failed = false;
@@ -454,7 +499,7 @@ fn reset_engineer_session(direct: &mut Direct) {
 
 #[test]
 fn stateless_engineer_cleanup_resets_session_without_replacing_the_direct() {
-    let mut direct = Direct { id: CommandId::new(), reference: None, project_id: ProjectId::new(),
+    let mut direct = Direct { decision_pending: false, id: CommandId::new(), reference: None, project_id: ProjectId::new(),
         release_agent: true, state: DirectState::Archived, created_unix_ms: 10,
         stream_id: Some(StreamId::new()),
         selection: Some(DirectSelection { runner_id: RunnerId::new(), model: None, optional_mcps: None }),
@@ -527,6 +572,7 @@ pub(super) fn prepare_turn(tx: &Transaction<'_>, direct: &mut Direct, stream: St
         request_id, expected_revision: owner.revision, kind: CommandKind::PrepareWorkspace, prompt: None,
     }, None, role(direct))?;
     direct.current_command_id = Some(prepare.id);
+    direct.decision_pending = false;
     direct.preparation_failed = false;
     if direct.release_agent && prepare.runner_id == super::factory_merger::actor() {
         super::factory_engineer::track(tx,direct,prepare.id)?;
@@ -590,6 +636,7 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     }
     direct.root_command_id.get_or_insert(command.id);
     direct.current_command_id = Some(command.id);
+    direct.decision_pending = false;
     direct.preparation_failed = false;
     Ok(())
 }

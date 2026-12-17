@@ -1057,7 +1057,7 @@ mod tests {
                 snapshot.server_capabilities.push(CAPABILITY.into());
                 snapshot.directs.clear();
                 let command=&snapshot.commands[0];
-                let direct=Direct {id:factory_core::CommandId::new(),project_id:project,
+                let direct=Direct { decision_pending: false,id:factory_core::CommandId::new(),project_id:project,
                     release_agent:true,reference:None,state:DirectState::Open,created_unix_ms:1,
                     stream_id:Some(command.stream_id),selection:None,root_command_id:Some(command.id),
                     current_command_id:Some(command.id),preparation_failed:false};
@@ -1117,7 +1117,7 @@ mod tests {
         command.state = CommandState::Accepted;
         let id = command.id;
         command.agent_progress = Some(factory_protocol::directs::startup_progress(command, "session", ""));
-        let direct = Direct { id: factory_core::CommandId::new(), project_id: project,
+        let direct = Direct { decision_pending: false, id: factory_core::CommandId::new(), project_id: project,
             release_agent: true, reference: None, state: DirectState::Open, created_unix_ms: 1,
             stream_id: Some(command.stream_id), selection: None, root_command_id: Some(id),
             current_command_id: Some(id), preparation_failed: false };
@@ -1228,7 +1228,7 @@ mod tests {
         let project = app.settings.project.unwrap();
         let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.server_capabilities.push(CAPABILITY.into());
-        let direct = Direct { id: factory_core::CommandId::new(), project_id: project, reference: None,
+        let direct = Direct { decision_pending: false, id: factory_core::CommandId::new(), project_id: project, reference: None,
             state: DirectState::Open, created_unix_ms: 0, release_agent: false, stream_id: None,
             root_command_id: None, current_command_id: None, selection: None, preparation_failed: false };
         snapshot.directs.push(direct.clone());

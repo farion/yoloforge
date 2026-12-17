@@ -83,6 +83,7 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
     if !online { return activity(crate::tr!("Keine Verbindung zur Factory."), MUTED, false); }
     if direct.state == DirectState::Archived { return activity(crate::tr!("Archiviert"), MUTED, false); }
     if sending { return active(crate::tr!("Prüfe Startvoraussetzungen")); }
+    if direct.decision_pending { return input(); }
     let idle = || activity(crate::tr!("Leerlauf"), MUTED, false);
     let Some(id) = direct.current_command_id else { return idle(); };
     let Some(command) = s.commands.iter().find(|c| c.id == id) else {
@@ -183,25 +184,8 @@ pub(crate) fn accepts_actions(direct: &Direct) -> bool {
 }
 
 pub(crate) fn suggestion(text: &str) -> Option<(Action, &str)> {
-    let text = text.trim_end();
-    let (body, line) = text.rsplit_once('\n')?;
-    let action = match line {
-        "[Folge-Intent erstellen](yoloforge://direct/follow-up)" => Action::FollowUp,
-        "[Release anlegen](yoloforge://direct/release)" => Action::Release,
-        _ => return None,
-    };
-    let (brief, blank) = body.rsplit_once('\n')?;
-    if !blank.trim().is_empty() || brief.trim().is_empty() { return None; }
-    // A quoted example or an unfinished code fence is not a UI action.
-    let destination = match action {
-        Action::FollowUp => "yoloforge://direct/follow-up",
-        Action::Release => "yoloforge://direct/release",
-    };
-    use pulldown_cmark::{Event, Parser, Tag};
-    Parser::new(text).into_offset_iter().any(|(event, range)| {
-        range.start == body.len() + 1 && matches!(event,
-            Event::Start(Tag::Link { dest_url, .. }) if dest_url.as_ref() == destination)
-    }).then_some((action, brief.trim_end()))
+    factory_protocol::directs::suggestion(text).map(|(action, brief)| (
+        match action { SuggestedAction::FollowUp => Action::FollowUp, SuggestedAction::Release => Action::Release }, brief))
 }
 
 pub(crate) fn action_link(ui: &mut egui::Ui, app: &mut App, direct: &Direct, action: Action, brief: &str) {
@@ -652,7 +636,7 @@ mod tests {
         snapshot.server_capabilities.push(factory_protocol::releases::FACTORY_ENGINEER_CAPABILITY.into());
         for runner in &mut snapshot.runners {runner.connection=ConnectionState::Unreachable;}
         snapshot.projects[0].runner_bindings.clear();
-        let direct=Direct {
+        let direct=Direct { decision_pending: false,
             reference:None,release_agent:true,id:CommandId::new(),project_id:snapshot.projects[0].id,
             state:DirectState::Open,created_unix_ms:1,stream_id:None,selection:None,
             root_command_id:None,current_command_id:None,preparation_failed:false,
@@ -684,7 +668,7 @@ mod tests {
         snapshot.projects[0].runner_bindings = [(source, ProjectLocation {
             repository_path: "/laptop/project".into(), service_registration: String::new(),
         })].into();
-        let direct = Direct {
+        let direct = Direct { decision_pending: false,
             reference: None, release_agent: false,
             id: CommandId::new(), project_id, state: DirectState::Open,
             created_unix_ms: 1, stream_id: None, selection: None,
@@ -722,7 +706,7 @@ mod tests {
         command.state = CommandState::Accepted;
         command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         let command_id = command.id;
-        let direct = Direct {
+        let direct = Direct { decision_pending: false,
             reference: None, release_agent: false,
             id: CommandId::new(), project_id: snapshot.projects[0].id, state: DirectState::Open,
             created_unix_ms: 1, stream_id: Some(command.stream_id),
@@ -752,6 +736,26 @@ mod tests {
         assert!(archive_blocker(&app, snapshot, &direct).is_none());
         confirm_delete(&mut app, &direct);
         assert!(matches!(app.dialog, Some(Dialog::Form(ref form)) if form.method == "DELETE"));
+    }
+
+    #[test]
+    fn completed_answer_preserves_server_decision_until_handled() {
+        let mut app = crate::tests::fixture();
+        let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        s.commands[0].state = CommandState::Succeeded;
+        s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        let command = &s.commands[0];
+        let mut direct = Direct {
+            decision_pending: true, reference: None, release_agent: false,
+            id: CommandId::new(), project_id: s.projects[0].id, state: DirectState::Open,
+            created_unix_ms: 1, stream_id: Some(command.stream_id), selection: None,
+            root_command_id: Some(command.id), current_command_id: Some(command.id), preparation_failed: false,
+        };
+        assert_eq!(status(s, &direct, true, false, true).label.as_deref(), Some(crate::tr!("Eingabe nötig")));
+        assert!(!status(s, &direct, true, false, true).working);
+        direct.decision_pending = false;
+        assert_eq!(status(s, &direct, true, false, true).label.as_deref(), Some(crate::tr!("Leerlauf")));
     }
 
     #[test]
@@ -791,7 +795,7 @@ mod tests {
         let command = &mut s.commands[0];
         command.agent_spec.as_mut().unwrap().role = ROLE.into();
         command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
-        let manual = Direct {
+        let manual = Direct { decision_pending: false,
             reference: None,
             release_agent: false,
             id: CommandId::new(), project_id: project, state: DirectState::Open,
@@ -833,7 +837,7 @@ mod tests {
         let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
         let worker = snapshot.commands[0].session_root();
         snapshot.server_capabilities.push(CAPABILITY.into());
-        let manual = Direct {
+        let manual = Direct { decision_pending: false,
             reference: None,
             release_agent: false,
             id: CommandId::new(), project_id: project, state: DirectState::Open,
@@ -1024,7 +1028,7 @@ mod tests {
         let command = &mut snapshot.commands[0];
         command.agent_spec.as_mut().unwrap().role = ROLE.into();
         command.state = CommandState::Accepted;
-        let direct = Direct {
+        let direct = Direct { decision_pending: false,
             reference: None,
             release_agent: false,
             id: CommandId::new(), project_id: snapshot.projects[0].id, state: DirectState::Open,

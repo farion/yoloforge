@@ -1135,6 +1135,7 @@ version = "0.2.91"
 dependencies = [
  "anyhow",
  "factory-core",
+ "pulldown-cmark",
  "reqwest",
  "serde",
  "serde_json",

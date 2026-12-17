@@ -292,7 +292,7 @@ mod tests {
         s.questions.clear();
         let command = &mut s.commands[0];
         command.state = CommandState::Pending;
-        let direct = Direct { id: CommandId::new(), project_id: s.projects[0].id,
+        let direct = Direct { decision_pending: false, id: CommandId::new(), project_id: s.projects[0].id,
             state: DirectState::Open, stream_id: Some(command.stream_id), created_unix_ms: 1,
             root_command_id: Some(command.id), current_command_id: Some(command.id), reference: None,
             selection: None, preparation_failed: false, release_agent: false };
@@ -338,7 +338,7 @@ mod tests {
         command.agent_spec.as_mut().unwrap().role = factory_protocol::directs::ROLE.into();
         command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         let root = command.id;
-        let direct = Direct { id: CommandId::new(), project_id: s.projects[0].id,
+        let direct = Direct { decision_pending: false, id: CommandId::new(), project_id: s.projects[0].id,
             state: DirectState::Open, stream_id: Some(command.stream_id), created_unix_ms: 1,
             root_command_id: Some(root), current_command_id: Some(root), reference: None,
             selection: None, preparation_failed: false, release_agent: false };

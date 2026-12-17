@@ -242,6 +242,9 @@ pub enum DirectState {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Direct {
+    /// Read-time projection of the current turn; never stored on the Direct.
+    #[serde(default)]
+    pub decision_pending: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
     #[serde(default)]
@@ -255,6 +258,89 @@ pub struct Direct {
     pub root_command_id: Option<CommandId>,
     pub current_command_id: Option<CommandId>,
     pub preparation_failed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SuggestedAction { FollowUp, Release }
+
+/// The same actionable Markdown contract as the conversation renderer.
+pub fn suggestion(text: &str) -> Option<(SuggestedAction, &str)> {
+    let text = text.trim_end();
+    let (body, line) = text.rsplit_once('\n')?;
+    let (action, destination) = match line {
+        "[Folge-Intent erstellen](yoloforge://direct/follow-up)" => (SuggestedAction::FollowUp, "yoloforge://direct/follow-up"),
+        "[Release anlegen](yoloforge://direct/release)" => (SuggestedAction::Release, "yoloforge://direct/release"),
+        _ => return None,
+    };
+    let (brief, blank) = body.rsplit_once('\n')?;
+    if !blank.trim().is_empty() || brief.trim().is_empty() { return None; }
+    use pulldown_cmark::{Event, Parser, Tag};
+    Parser::new(text).into_offset_iter().any(|(event, range)| {
+        range.start == body.len() + 1 && matches!(event,
+            Event::Start(Tag::Link { dest_url, .. }) if dest_url.as_ref() == destination)
+    }).then_some((action, brief.trim_end()))
+}
+
+/// Execution completion and user attention are independent. An idle signal or
+/// another assistant message cannot dismiss a decision; a new user turn can.
+pub fn pending_turn_decision(messages: &[serde_json::Value], completed_answer: &str) -> bool {
+    let mut pending = false;
+    for message in messages {
+        if message["type"] == "user" && !message["id"].as_str().is_some_and(|id| id.starts_with("msg_factory_signal_")) {
+            pending = false;
+        } else if message["type"] == "assistant" {
+            let Some(parts) = message["content"].as_array() else { continue; };
+            let text = parts.iter().filter(|p| p["type"] == "text")
+                .filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n");
+            pending |= message["finish"] == "stop" && suggestion(&text).is_some();
+            pending |= parts.iter().any(|p| p["type"] == "tool"
+                && p["name"] == "factory_turn_signal" && p["state"]["status"] == "completed"
+                && p["state"]["input"]["status"] == "needs_input");
+        }
+    }
+    pending || suggestion(completed_answer).is_some()
+}
+
+#[cfg(test)]
+mod decision_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn answer(text: &str) -> serde_json::Value {
+        json!({"type":"assistant","finish":"stop","content":[{"type":"text","text":text}]})
+    }
+
+    fn signal(status: &str) -> serde_json::Value {
+        json!({"type":"assistant","content":[{"type":"tool","name":"factory_turn_signal",
+            "state":{"status":"completed","input":{"status":status,"reason":"Turn finished"}}}]})
+    }
+
+    #[test]
+    fn offered_follow_up_wins_over_idle_and_completed_answers_until_user_decides() {
+        let offer = "Statusermittlung korrigieren.\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)";
+        let mut messages = vec![json!({"type":"user"}), signal("idle"), answer(offer)];
+        assert!(pending_turn_decision(&messages, offer));
+        messages.extend([signal("idle"), answer("Antwort abgeschlossen.")]);
+        assert!(pending_turn_decision(&messages, "Antwort abgeschlossen."));
+        messages.extend([json!({"type":"user","id":"msg_factory_signal_repair"}), signal("idle")]);
+        assert!(pending_turn_decision(&messages, ""));
+        messages.extend([json!({"type":"user","content":[{"type":"text","text":"Nein, danke."}]}),
+            signal("idle"), answer("In Ordnung.")]);
+        assert!(!pending_turn_decision(&messages, "In Ordnung."));
+        assert!(pending_turn_decision(&[], offer), "Completion covers the archive sync interval");
+    }
+
+    #[test]
+    fn explicit_decisions_survive_completion_but_plain_answers_need_no_input() {
+        assert!(pending_turn_decision(&[signal("needs_input"), answer("Fertig.")], "Fertig."));
+        assert!(!pending_turn_decision(&[signal("needs_input"), json!({"type":"user"}),
+            signal("idle"), answer("Erledigt.")], "Erledigt."));
+        for text in ["Fertig.", "Ein Folge-Intent ist nicht nötig.",
+            "```md\nBeispiel\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)\n```",
+            "> Beispiel\n>\n> [Folge-Intent erstellen](yoloforge://direct/follow-up)"] {
+            assert!(!pending_turn_decision(&[signal("idle"), answer(text)], text), "{text}");
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
