@@ -22,6 +22,7 @@ final class Api {
     private final String token;
     private volatile long pingMillis = -1;
     private final java.util.function.Consumer<String> diagnostic;
+    private final ModelCatalog modelCatalog=new ModelCatalog();
     private record ProjectArtwork(long revision,JSONObject logo) {}
     private final java.util.Map<String,ProjectArtwork> projectArtwork=new java.util.concurrent.ConcurrentHashMap<>();
     Api(String base, String token) throws Exception { this(base,token,null); }
@@ -87,6 +88,7 @@ final class Api {
         JSONArray questions=snapshot.optJSONArray("questions");
         if(questions!=null)for(int i=0;i<questions.length();i++)questions.getJSONObject(i).put("_metadata",true);
         IntentFlow.validate(snapshot);
+        modelCatalog.attach(snapshot,()->optionalObject("/v1/model-settings"),diagnostic);
         return snapshot;
     }
 

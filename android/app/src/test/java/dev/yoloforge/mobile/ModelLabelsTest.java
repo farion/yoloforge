@@ -24,7 +24,11 @@ public final class ModelLabelsTest {
         assertEquals("gpt-6.1-sol",ModelLabels.label(selection("access_id",""),"access_id",null));
         assertEquals("gpt-6.1-sol / openai",ModelLabels.label(selection("provider_id","openai"),"provider_id",new JSONArray()));
         JSONArray accesses=new JSONArray().put(new JSONObject().put("id","factory-openai-123").put("name"," "));
-        assertEquals("gpt-6.1-sol / factory-openai-123",ModelLabels.label(selection("access_id","factory-openai-123"),"access_id",accesses));
+        assertEquals("gpt-6.1-sol",ModelLabels.label(selection("access_id","factory-openai-123"),"access_id",accesses));
+        assertEquals("gpt-6.1-sol",ModelLabels.label(selection("provider_id","factory-openai-123"),"provider_id",null));
+        assertEquals("gpt-6.1-sol",ModelLabels.label(selection("provider_id","factory-openai-123"),"provider_id",new JSONArray()));
+        assertEquals("OpenAI Sub",ModelLabels.label(new JSONObject().put("provider_id","factory-openai-123"),
+            "provider_id",new JSONArray().put(new JSONObject().put("id","factory-openai-123").put("name","OpenAI Sub"))));
     }
     @Test public void identicalNamesDoNotConflateDifferentAccesses()throws Exception{
         JSONObject first=selection("access_id","first"),second=selection("access_id","second");

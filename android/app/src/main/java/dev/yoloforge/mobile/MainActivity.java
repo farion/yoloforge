@@ -1848,13 +1848,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private JSONObject loadSnapshot(Api client,JSONObject query,boolean fullIntent)throws Exception{
         if(!query.has("view"))query.put("view","metadata");
         JSONObject fresh=client.view(query);
-        try{
-            JSONObject settings=client.optionalObject("/v1/model-settings");
-            if(settings!=null)fresh.put("_model_accesses",settings.optJSONArray("accesses"));
-        }catch(InterruptedException cancelled){throw cancelled;}
-        catch(Exception failure){
-            android.util.Log.w("YoloForge","Model provider names could not be refreshed",failure);
-        }
         String intent=query.optString("intent","");
         if(!intent.isEmpty()){
             JSONObject ticket=new IntentFlow(fresh).find("tickets",intent);
