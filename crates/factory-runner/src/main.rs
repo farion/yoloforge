@@ -651,7 +651,20 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                         }
                         return Ok(true);
                     }
-                    Err(error) => return Err(error),
+                    Err(error) => {
+                        let action=record.agent.as_ref().and_then(|a|a.recovery)
+                            .filter(|action|action.failure_state(false).is_some())
+                            .unwrap_or_else(||agent::failure_action(&error));
+                        client.observe_agent_report(args.id,registration,record.command.id,&ObserveAgentReport {
+                            ownership_epoch:record.command.ownership_epoch,
+                            progress:AgentProgress {
+                                session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),
+                                phase:AgentPhase::Unknown,summary:format!("{error:#}"),
+                            },
+                            recovery:Some(action),
+                        }).await?;
+                        return Err(error);
+                    }
                 };
                 // Recheck controls before sending after session creation, or
                 // before processing answers and publication after observation.

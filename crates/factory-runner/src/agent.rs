@@ -453,6 +453,27 @@ fn validate_projected_prompt(message: &serde_json::Value, text: &str, spec: &Age
 
 pub(crate) use factory_protocol::directs::SESSION_CREATED_WITHOUT_PROMPT;
 
+pub(crate) fn failure_action(error:&anyhow::Error)->factory_protocol::AgentRecoveryAction {
+    use factory_protocol::AgentRecoveryAction::*;
+    for cause in error.chain() {
+        if let Some(io)=cause.downcast_ref::<std::io::Error>() {
+            return match io.kind() {
+                std::io::ErrorKind::StorageFull|std::io::ErrorKind::QuotaExceeded=>StorageFull,
+                std::io::ErrorKind::PermissionDenied=>PermissionDenied,
+                std::io::ErrorKind::TimedOut|std::io::ErrorKind::ConnectionReset
+                    |std::io::ErrorKind::ConnectionRefused|std::io::ErrorKind::BrokenPipe=>ReconnectOpenCode,
+                // A missing managed file is an internal data failure, not a
+                // request for the user to upload it again.
+                _=>InternalError,
+            };
+        }
+        if cause.downcast_ref::<reqwest::Error>().is_some_and(|e|e.is_connect()||e.is_timeout()) {
+            return ReconnectOpenCode;
+        }
+    }
+    InternalError
+}
+
 #[cfg(test)]
 async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: Option<(&FactoryClient, RegistrationId)>) -> Result<AgentProgress> {
     // Keep the large native-reconciliation future off nested test stack frames.
@@ -528,16 +549,10 @@ pub async fn step_with_startup(journal: &Journal, record: &mut Record, args: &Ar
                 if command.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE) {
                     return Ok(progress(&command, AgentPhase::Failed, &format!("Merger konnte nicht starten: {error}")));
                 }
-                return Ok(progress(
-                    &command,
-                    AgentPhase::Failed,
-                    if error.chain().filter_map(|cause| cause.downcast_ref::<std::io::Error>())
-                        .any(|cause| matches!(cause.kind(), std::io::ErrorKind::QuotaExceeded | std::io::ErrorKind::StorageFull))
-                    { WORKSPACE_SCRATCH_WRITE_FAILURE }
-                    else if command.agent_spec.as_ref().is_some_and(|spec| spec.role == factory_protocol::releases::AGENT_ROLE)
-                    { factory_protocol::releases::AGENT_CHECKOUT_UNAVAILABLE }
-                    else { WORKSPACE_IDENTITY_FAILURE },
-                ))
+                if command.agent_spec.as_ref().is_some_and(|spec|spec.role==factory_protocol::releases::AGENT_ROLE) {
+                    return Ok(progress(&command,AgentPhase::Failed,factory_protocol::releases::AGENT_CHECKOUT_UNAVAILABLE));
+                }
+                return Err(error).context("Der verwaltete Arbeitsbereich konnte nicht geöffnet werden");
             }
         };
         if personal_merger(&command).is_some() {
