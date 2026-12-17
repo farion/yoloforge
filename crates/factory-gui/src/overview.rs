@@ -1213,7 +1213,7 @@ fn draw_card(
         ui.set_width(width);
         design::IntentCardPill::status(ui, reference, &status, status_pill_color, None, width).show(ui);
         ui.add(egui::Label::new(egui::RichText::new(
-            intent_status_description(s,c.ticket)).color(status_pill_color)).wrap());
+            crate::model::intent_status_description(s,c.ticket)).color(status_pill_color)).wrap());
         if let Some(activity) = c.merge_activity() {
             ui.label(activity);
         }

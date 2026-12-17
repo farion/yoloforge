@@ -6,7 +6,7 @@ use super::*;
 pub(super) fn observe(tx: &Transaction<'_>, command: CommandId) -> Result<()> {
     let rows=tx.prepare("SELECT t.id FROM tickets t WHERE t.execution_command=$1
         AND t.status IN ('discussion_preparing','discussion_running','discussion_needs_reply',
-            'discussion_needs_decision','discussion_waiting_runner','implementation_preparing',
+             'discussion_needs_decision','discussion_waiting_runner','discussion_needs_approval','implementation_needs_approval','implementation_preparing',
             'implementation_starting','implementation_needs_reply','implementation_waiting_runner','manual_held','in_progress','handoff_pending',
             'execution_reconnecting','execution_restoring_session','execution_delivering_prompt','execution_delivering_followup',
             'execution_model_missing','execution_model_mismatch','execution_waiting_session','execution_waiting_prompt_receipt','execution_waiting_runtime',
@@ -82,7 +82,7 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     let Some(command)=ticket.execution_command else {return Ok(());};
     let eligible=ticket.status.is_discussion() || ticket.status.is_execution_recovery() || matches!(ticket.status,
         TicketState::InProgress|TicketState::ImplementationPreparing|TicketState::ImplementationStarting
-        |TicketState::ImplementationNeedsReply|TicketState::ImplementationWaitingRunner|TicketState::ManualHeld|TicketState::HandoffPending);
+        |TicketState::ImplementationNeedsReply|TicketState::ImplementationNeedsApproval|TicketState::ImplementationWaitingRunner|TicketState::ManualHeld|TicketState::HandoffPending);
     if !eligible {return Ok(());}
     let command=command_storage::load(tx,command)?;
     let discussion=command.agent_spec.as_ref().is_some_and(|s|s.discussion)
@@ -102,7 +102,12 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     let followup_queued = manually_held && command.state == CommandState::Succeeded
         && manual_sessions::has_deferred(tx, command.session_root())?;
     ticket.status=if questions.needs_reply {
-        if discussion {TicketState::DiscussionNeedsReply} else {TicketState::ImplementationNeedsReply}
+        match (discussion,questions.needs_approval) {
+            (true,true)=>TicketState::DiscussionNeedsApproval,
+            (false,true)=>TicketState::ImplementationNeedsApproval,
+            (true,false)=>TicketState::DiscussionNeedsReply,
+            (false,false)=>TicketState::ImplementationNeedsReply,
+        }
     } else if command.state==CommandState::Accepted && recovery.is_some() {
         let action=recovery.unwrap();
         if action.failure_state(false).is_some() {
@@ -182,23 +187,27 @@ fn recovery_state(action:AgentRecoveryAction)->TicketState {
 struct ReplyStatus {
     needs_reply: bool,
     submitted: bool,
+    needs_approval: bool,
 }
 
 fn reply_status(tx: &Transaction<'_>, command: CommandId) -> Result<ReplyStatus> {
     Ok(tx.query_row("SELECT
         COALESCE(bool_or(q.state IN ('pending','rejected')), false),
         COALESCE(bool_or(q.state IN ('answer_queued','answered')
-            OR (q.state='unknown' AND q.answer_request IS NOT NULL)), false)
+             OR (q.state='unknown' AND q.answer_request IS NOT NULL)), false),
+        COALESCE(bool_or(q.kind='permission' AND q.state IN ('pending','rejected')), false)
         FROM questions q WHERE q.command_id=$1
         AND NOT EXISTS(SELECT 1 FROM question_native n WHERE n.question_id=q.id
             AND n.permission_action=convert_to($2,'UTF8'))",
         params![command.to_string(),FACTORY_HANDOFF_ACTION],|r|Ok(ReplyStatus {
-            needs_reply:r.get(0)?, submitted:r.get(1)?,
+            needs_reply:r.get(0)?, submitted:r.get(1)?,needs_approval:r.get(2)?,
         }))?)
 }
 
 fn review_state(command: Option<&RunnerCommand>, questions: ReplyStatus) -> TicketState {
     let Some(command)=command else {return TicketState::ValidationQueued;};
+    if questions.needs_reply && questions.needs_approval
+        && command.state==CommandState::Accepted {return TicketState::ValidationNeedsApproval;}
     let phase=command.agent_progress.as_ref().map(|p|p.phase);
     match (command.state,phase) {
         (CommandState::Failed,_)=>TicketState::ValidationRecovering,
@@ -455,8 +464,8 @@ mod tests {
             assert_ne!(state.tone(),"error");
         }
         command.agent_progress.as_mut().unwrap().phase=AgentPhase::WaitingInput;
-        assert_eq!(review_state(Some(&command),ReplyStatus {needs_reply:false,submitted:true}),TicketState::Validating);
-        assert_eq!(review_state(Some(&command),ReplyStatus {needs_reply:true,submitted:true}),TicketState::ValidationNeedsReply);
+        assert_eq!(review_state(Some(&command),ReplyStatus {needs_reply:false,submitted:true,needs_approval:false}),TicketState::Validating);
+        assert_eq!(review_state(Some(&command),ReplyStatus {needs_reply:true,submitted:true,needs_approval:false}),TicketState::ValidationNeedsReply);
         command.state=CommandState::Failed;
         assert_eq!(review_state(Some(&command),no_questions),TicketState::ValidationRecovering);
         command.state=CommandState::Succeeded;
