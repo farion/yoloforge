@@ -464,6 +464,21 @@ pub async fn step_with_startup(journal: &Journal, record: &mut Record, args: &Ar
     }
     let client = checked.as_ref().expect("OpenCode checked for this start pass");
     if record.agent.is_none() {
+        // The Factory's preparation receipt can outlive this runner's local
+        // workspace journal. Restore only fresh, tool-denied controller turns;
+        // never recreate a worker's checkout or a continuation session.
+        if command.agent_spec.as_ref().is_some_and(restartable_controller)
+            && !crate::workspace::has_plan(journal, &command)?
+        {
+            match crate::setup::prepare(journal, record, args, startup).await {
+                CommandOutput::Workspace { .. } => {}
+                CommandOutput::WorkspaceError { workspace_error } => {
+                    return Ok(progress(&command, AgentPhase::Failed,
+                        format!("Controller-Arbeitsbereich konnte nicht wiederhergestellt werden: {workspace_error}")));
+                }
+                _ => anyhow::bail!("Unexpected controller workspace preparation result"),
+            }
+        }
         if let Some(base) = reviewed_integration_base(&command) {
             let (client, registration) = factory.context("Factory connection required for integration")?;
             let repo = tokio::task::block_in_place(|| crate::publication::reviewed_repository(journal, record))?;
