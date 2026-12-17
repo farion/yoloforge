@@ -34,6 +34,15 @@ mod scoped_read_tests {
     use super::*;
 
     #[test]
+    fn stateless_local_copy_removal_is_operator_management_not_runner_access() {
+        let path=format!("/v1/projects/{}/local-targets/{}",ProjectId::new(),RequestId::new());
+        for role in [DeviceRole::Admin,DeviceRole::Operator,DeviceRole::Runner] {
+            let principal=Principal {role,runner_id:Some(RunnerId::new()),device_id:None};
+            assert_eq!(principal.allows(&path),role!=DeviceRole::Runner);
+        }
+    }
+
+    #[test]
     fn stateless_provider_usage_is_a_client_read_not_a_runner_or_credential_export() {
         for role in [DeviceRole::Admin,DeviceRole::Operator,DeviceRole::Runner] {
             let principal=Principal {role,runner_id:Some(RunnerId::new()),device_id:None};
