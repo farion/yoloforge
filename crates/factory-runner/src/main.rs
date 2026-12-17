@@ -30,6 +30,7 @@ mod local_mcp;
 mod repo_skills;
 mod factory_skills;
 mod heartbeat;
+mod connected_sync;
 mod claude_usage;
 mod file_preview;
 mod health;
@@ -1383,6 +1384,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                 let command_result = {
                     let (stop, cancelled) = tokio::sync::oneshot::channel::<()>();
                     let registration_id = current.registration_id;
+                    let connection = registration.as_ref().expect("active lease").connection();
                     let maintenance = {
                         let (client, args, health) = (client.clone(), args.clone(), health.clone());
                         let journal = journal.maintenance_lane()?;
@@ -1391,7 +1393,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                                 tokio::select! {
                                     biased;
                                     _ = cancelled => Ok(()),
-                                    result = maintain(&client, &journal, &args, &health, registration_id) => result,
+                                    result = maintain(&client, &journal, &args, &health, registration_id, connection) => result,
                                 }
                             })
                         })
@@ -1486,6 +1488,7 @@ fn spawn_maintenance<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static
 
 async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health: &health::Health,
     registration: RegistrationId,
+    connection: tokio::sync::watch::Receiver<Option<Registration>>,
 ) -> Result<()> {
     let mut next_delivery = 0;
     let mut next_cleanup = 0;
@@ -1494,12 +1497,27 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
     let mut next_presence = std::time::Instant::now();
     let mut mcp_probe: Option<tokio::task::JoinHandle<()>> = None;
     let mut next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
-    let mut project_sync_job: Option<tokio::task::JoinHandle<()>> = None;
-    let mut checkout_verification_job: Option<tokio::task::JoinHandle<()>> = None;
-    let mut next_checkout_verification = std::time::Instant::now();
-    let mut external_sync_job: Option<tokio::task::JoinHandle<()>> = None;
-    let mut next_project_sync = std::time::Instant::now();
-    let mut next_external_sync = std::time::Instant::now();
+    let _project_sync = connected_sync::spawn(connection.clone(), Duration::from_secs(2), {
+        let (client, args, journal) = (client.clone(), args.clone(), journal.path().to_owned());
+        move || {
+            let (client, args, journal) = (client.clone(), args.clone(), journal.clone());
+            async move { let _ = project_sync::step(&client, &args, registration, &journal).await; }
+        }
+    });
+    let _checkout_verification = connected_sync::spawn(connection.clone(), Duration::from_secs(2), {
+        let (client, args) = (client.clone(), args.clone());
+        move || {
+            let (client, args) = (client.clone(), args.clone());
+            async move { project_sync::check_personal_path(&client, &args, registration).await; }
+        }
+    });
+    let _external_sync = connected_sync::spawn(connection, Duration::from_secs(5), {
+        let (client, args) = (client.clone(), args.clone());
+        move || {
+            let (client, args) = (client.clone(), args.clone());
+            async move { let _ = project_sync::step_external(&client, &args, registration).await; }
+        }
+    });
                       loop {
                         if let Err(error) = health.deferred("Session archive import",
                             archive::backfill(client, journal, args, registration).await) {
@@ -1508,31 +1526,6 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
                         let result = command_maintenance(client, journal, args, registration,
                             &mut next_cleanup, &mut next_delivery, health).await;
                         health.deferred("Runner maintenance", result)?;
-                if std::time::Instant::now() >= next_project_sync && project_sync_job.as_ref().is_none_or(|job| job.is_finished()) {
-                    let (client, args, reg) = (client.clone(), args.clone(), registration);
-                    let journal_path = journal.path().to_owned();
-                    project_sync_job = Some(tokio::spawn(async move {
-                        // Factory integration is authoritative. Personal copies
-                        // use their own synchronization and explicit submission;
-                        // they never receive Intent-completion delivery jobs.
-                        let _ = project_sync::step(&client, &args, reg, &journal_path).await;
-                    }));
-                    next_project_sync = std::time::Instant::now() + Duration::from_secs(2);
-                }
-                if std::time::Instant::now() >= next_checkout_verification && checkout_verification_job.as_ref().is_none_or(|job| job.is_finished()) {
-                    let (client, args, reg) = (client.clone(), args.clone(), registration);
-                    checkout_verification_job = Some(tokio::spawn(async move {
-                        project_sync::check_personal_path(&client, &args, reg).await;
-                    }));
-                    next_checkout_verification = std::time::Instant::now() + Duration::from_secs(2);
-                }
-                if std::time::Instant::now() >= next_external_sync && external_sync_job.as_ref().is_none_or(|job| job.is_finished()) {
-                    let (client, args, reg) = (client.clone(), args.clone(), registration);
-                    external_sync_job = Some(tokio::spawn(async move {
-                        let _ = project_sync::step_external(&client, &args, reg).await;
-                    }));
-                    next_external_sync = std::time::Instant::now() + Duration::from_secs(5);
-                }
                  if std::time::Instant::now() >= next_presence {
                      if args.managed_opencode.is_some() && mcp_probe.as_ref().is_none_or(|task| task.is_finished()) {
                          let client = client.clone();

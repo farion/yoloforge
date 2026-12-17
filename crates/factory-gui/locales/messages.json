@@ -545,6 +545,7 @@
   "Git-Abstand nicht verfügbar": ["Git-Abstand nicht verfügbar", "Git distance unavailable"],
   "Erste lokale Kopien": ["Erste lokale Kopien", "First local copies"],
   "Offline · Warte auf Verbindung": ["Offline · Warte auf Verbindung", "Offline · Waiting for connection"],
+  "Synchronisation wartet auf Runner-Verbindung": ["Synchronisation wartet auf Runner-Verbindung", "Synchronization waiting for Runner connection"],
   "Offline · Sync nicht bestätigt": ["Offline · Sync nicht bestätigt", "Offline · sync not confirmed"],
   "Reparatur eingereiht": ["Reparatur eingereiht", "Repair queued"],
   "Abgleich ausstehend": ["Abgleich ausstehend", "Sync pending"],

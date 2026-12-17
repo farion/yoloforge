@@ -2146,7 +2146,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(runner==null){runner=new JSONObject();try{runner.put("name",row.name()).put("connection","unreachable");}
                         catch(org.json.JSONException impossible){throw new IllegalStateException(impossible);}}
                     openInfrastructureNode(Infrastructure.runner(runner,online,System.currentTimeMillis()),this::projectSync);
-                });
+                },row.status().runnerLabel());
             if(row.pending()&&!row.connected())card.addView(label(this,"Reparatur gespeichert. Sie startet nach Wiederverbindung des Runners.",LIST_CARD_DETAIL_SIZE,MUTED));
             String error=IntentFlow.field(IntentFlow.child(sync.state,"blocked"),row.id());
             if(!error.isEmpty())card.addView(label(this,error,LIST_CARD_DETAIL_SIZE,MUTED));
@@ -2196,6 +2196,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
     private LinearLayout syncCard(String title,String subtitle,ProjectSync.Status status,String commit,String distance,Runnable open){
+        return syncCard(title,subtitle,status,commit,distance,open,null);
+    }
+
+    private LinearLayout syncCard(String title,String subtitle,ProjectSync.Status status,String commit,String distance,Runnable open,String runnerStatus){
         LinearLayout card=column();
         boolean syncing=status==ProjectSync.Status.RUNNING;
         card.setBackground(syncCardBackground(this,status.color(),syncing));
@@ -2204,8 +2208,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout header=new LinearLayout(this);
         card.addView(header,new LinearLayout.LayoutParams(-1,-2));
         ImageView glyph=icon(status.icon(),status.color());
-        glyph.setContentDescription(status.label);
-        glyph.setTooltipText(status.label);
+        glyph.setContentDescription(runnerStatus==null?status.label:runnerStatus);
+        glyph.setTooltipText(runnerStatus==null?status.label:runnerStatus);
         LinearLayout.LayoutParams iconSize=new LinearLayout.LayoutParams(dp(18),dp(18));iconSize.setMarginEnd(dp(6));
         header.addView(glyph,iconSize);
         if(syncing){
@@ -2225,6 +2229,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         TextView name=label(this,title,LIST_CARD_TITLE_SIZE,TEXT);name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);name.setTooltipText(title);
         identity.addView(name);
+        if(runnerStatus!=null)identity.addView(label(this,runnerStatus,LIST_CARD_DETAIL_SIZE,status.color()));
         if(!subtitle.isEmpty()){
             TextView detail=label(this,subtitle,LIST_CARD_DETAIL_SIZE,MUTED);
             detail.setMaxLines(2);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);detail.setTooltipText(subtitle);

@@ -24,6 +24,10 @@ pub(crate) struct Lease {
 }
 
 impl Lease {
+    pub(crate) fn connection(&self) -> watch::Receiver<Option<Registration>> {
+        self.ready.clone()
+    }
+
     pub(crate) fn start(
         client: FactoryClient,
         runner: RunnerId,
@@ -346,6 +350,36 @@ mod tests {
         retry.send(Ok(registration.clone())).unwrap();
         let current = timeout(TEST_TIMEOUT, lease.ready()).await.unwrap().unwrap();
         assert_eq!(current.registration_id, registration.registration_id);
+    }
+
+    #[tokio::test]
+    async fn heartbeat_loss_cancels_sync_and_recovery_starts_a_fresh_attempt() {
+        let mut server = Server::start().await;
+        let registration = registration();
+        let lease = server.lease(&registration);
+        let (started, mut attempts) = mpsc::unbounded_channel();
+        let (released, mut releases) = mpsc::unbounded_channel();
+        struct Attempt(mpsc::UnboundedSender<()>);
+        impl Drop for Attempt {
+            fn drop(&mut self) { let _ = self.0.send(()); }
+        }
+        let _sync = crate::connected_sync::spawn(lease.connection(), Duration::from_secs(60), move || {
+            let (started, released) = (started.clone(), released.clone());
+            async move {
+                let _attempt = Attempt(released);
+                started.send(()).unwrap();
+                std::future::pending::<()>().await;
+            }
+        });
+        timeout(TEST_TIMEOUT, attempts.recv()).await.unwrap().unwrap();
+        server.next(&registration).await.send(Err(StatusCode::SERVICE_UNAVAILABLE)).unwrap();
+        timeout(TEST_TIMEOUT, releases.recv()).await.unwrap().unwrap();
+        let retry = server.next(&registration).await;
+        assert!(timeout(TEST_INTERVAL, attempts.recv()).await.is_err());
+        retry.send(Ok(registration.clone())).unwrap();
+        timeout(TEST_TIMEOUT, attempts.recv()).await.unwrap().unwrap();
+        drop(lease);
+        timeout(TEST_TIMEOUT, releases.recv()).await.unwrap().unwrap();
     }
 
     #[tokio::test]
