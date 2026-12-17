@@ -31,6 +31,21 @@ public final class IntentFlowTest {
         assertEquals("",flow.cardRunnerId(ticket,null));
     }
 
+    @Test public void intentDeletionIsAvailableInEveryStateIncludingActiveSessions() throws Exception {
+        IntentFlow flow=new IntentFlow(new JSONObject()
+            .put("server_capabilities",new JSONArray().put("delete-intent-v2")));
+        for(IntentState state:IntentState.values()){
+            JSONObject ticket=new JSONObject().put("id","intent").put("status",state.code)
+                .put("execution_command","running-command");
+            assertNull(state.code,flow.deleteBlocker(ticket,true,null));
+            assertEquals("Keine Verbindung zur Factory.",flow.deleteBlocker(ticket,false,null));
+            assertEquals("Auftrag wird abgeglichen.",flow.deleteBlocker(ticket,true,"Auftrag wird abgeglichen."));
+        }
+        assertNotNull(flow.deleteBlocker(null,true,null));
+        assertNotNull(new IntentFlow(new JSONObject()).deleteBlocker(
+            new JSONObject().put("status","in_progress"),true,null));
+    }
+
     @Test public void phaseRefreshRestoresImplementerWithoutDroppingOlderRuns() throws Exception {
         JSONObject ticket=new JSONObject("""
             {"id":"intent","project_id":"project","status":"waiting_acceptance","execution_command":"merge"}

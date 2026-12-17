@@ -33,6 +33,12 @@ final class IntentFlow {
         catch(IllegalArgumentException unknown){throw new IncompatibleServer();}
     }
     static boolean permits(JSONObject ticket,String action){return ticket!=null&&state(ticket).permits(action);}
+    String deleteBlocker(JSONObject ticket,boolean online,String pending){
+        if(ticket==null)return "Kein Intent ausgewählt.";
+        if(!online)return "Keine Verbindung zur Factory.";
+        if(!supports("delete-intent-v2"))return "Die Factory-Version unterstützt diese Aktion noch nicht.";
+        return pending;
+    }
 
     static boolean composerProjectKnowledge(JSONObject saved){
         // A fresh composer opts in; legacy drafts without the field used to be off.

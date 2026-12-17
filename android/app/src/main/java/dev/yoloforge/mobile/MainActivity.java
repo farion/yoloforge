@@ -2471,8 +2471,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 actions.put("Aus der Queue nehmen",()->beginDraftEdit(ticket,false));
             }
             if(IntentFlow.retryable(ticket,command))actions.put("Erneut ausführen",()->retryIntent(ticket,command));
-            if(flow.supports("delete-intent-v2"))actions.put("Intent löschen",()->compactConfirmation("Intent löschen",
-                "Der Intent wird entfernt. OpenCode-Verlauf und Dateien bleiben erhalten.","Löschen",()->intentAction("DELETE","/v1/tasks/"+ticket.optString("id")+"/intent",null)));
             if(flow.supports("cancel-intent-v1")&&IntentFlow.permits(ticket,"cancel"))
                 actions.put("Intent abbrechen",()->showIntentStateConfirmation(ticket,false));
         }
@@ -2508,6 +2506,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         actionAvailability(delete,online?null:"Keine Verbindung zur Factory.","Intent löschen");
     }
     private void intentActionMenu(OverflowMenu menu,IntentFlow flow,JSONObject ticket,boolean includeAccept){
+        menu.action("Intent löschen",R.drawable.ic_trash,intentDeleteBlocker(flow,ticket),
+            ()->compactConfirmation("Intent löschen",
+                "Der Intent wird entfernt. OpenCode-Verlauf und Dateien bleiben erhalten.","Löschen",()->{
+                    String blocked=intentDeleteBlocker(new IntentFlow(snapshot),ticket);
+                    if(blocked!=null){toast(blocked);return;}
+                    intentAction("DELETE","/v1/tasks/"+ticket.optString("id")+"/intent",null);
+                }));
         if(offlineRestartAvailable(ticket))menu.action("Auf anderem Runner neu starten …",()->confirmOfflineRestart(ticket));
         for(IntentAction action:IntentAction.values()){
             if(action==IntentAction.Accept){
@@ -2519,6 +2524,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             menu.action(action.label+" …",0,intentActionBlocker(flow,ticket,action),
                 ()->compactConfirmation(action.label,action.help,action.label,()->sendIntentAction(ticket,action)));
         }
+    }
+    private String intentDeleteBlocker(IntentFlow flow,JSONObject ticket){
+        if(intentStateIncompatible)return new IntentFlow.IncompatibleServer().getMessage();
+        return flow.deleteBlocker(ticket,online,pendingIntentWriteBlocker());
     }
     private String intentActionBlocker(IntentFlow flow,JSONObject ticket,IntentAction action){
         String blocked=intentStateIncompatible?new IntentFlow.IncompatibleServer().getMessage():!online?"Keine Verbindung zur Factory.":!flow.supports("intent-actions-v1")?
@@ -5080,10 +5089,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 menu.action("Intent-Verlauf und Aktionen",()->{
                     intentDetails(live.ticket);
                 });
-            if(finishedIntent(live.ticket)&&online&&new IntentFlow(snapshot).supports("delete-intent-v2"))
-                menu.action("Intent löschen",()->compactConfirmation("Intent löschen",
-                    "Der Intent wird entfernt. OpenCode-Verlauf und Dateien bleiben erhalten.","Löschen",
-                    ()->intentAction("DELETE","/v1/tasks/"+live.ticket.optString("id")+"/intent",null)));
             if(live.directId==null&&live.run!=null)
                 menu.action("Archiv und Anhänge",()->{
                     JSONObject run=live.run,ticket=live.ticket;
