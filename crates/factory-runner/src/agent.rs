@@ -2408,6 +2408,36 @@ mod tests {
                     "Attention metadata must not replace the completed answer");
             }
             assert_eq!(posts.load(Ordering::SeqCst), 3);
+            // A legacy/deferred send waits for the current command's final
+            // archive. Its completed needs_input turn must not wait for that
+            // same send forever. No new OpenCode prompt is posted here.
+            let deferred = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let pending = deferred.clone();
+            let app = Router::new()
+                .route("/v1/runners/{runner}/commands/{command}/prompt-queue",
+                    axum::routing::post(|| async { Json(None::<QueuedSessionPrompt>) }))
+                .route("/v1/runners/{runner}/commands/{command}/waiting-turn",
+                    axum::routing::post(move |Json(poll): Json<SessionPromptQueuePoll>| {
+                        assert!(poll.seal);
+                        assert_eq!(poll.ownership_epoch, 1);
+                        let settle = pending.load(Ordering::SeqCst);
+                        async move { Json(settle) }
+                    }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let factory = FactoryClient::new(&format!("http://{}", listener.local_addr().unwrap()), &"t".repeat(32)).unwrap();
+            let factory_server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let registration = RegistrationId::new();
+            mode.store(30, Ordering::SeqCst);
+            assert_eq!(step(&journal, &mut record, &args, Some((&factory, registration))).await.unwrap().phase,
+                AgentPhase::Succeeded, "No user message: archive the completed turn while retaining attention metadata");
+            deferred.store(true, Ordering::SeqCst);
+            journal.save(&record).unwrap();
+            record = journal.receive(record.command.clone()).unwrap();
+            let settled = step(&journal, &mut record, &args, Some((&factory, registration))).await.unwrap();
+            assert_eq!(settled.phase, AgentPhase::Succeeded, "Finalize the old turn to unblock the accepted message");
+            assert_eq!(settled.summary, "Finished and tested");
+            assert_eq!(posts.load(Ordering::SeqCst), 3, "Do not replay or invent an OpenCode prompt");
+            factory_server.abort();
             mode.store(31, Ordering::SeqCst);
             let idle = step(&journal, &mut record, &args, None).await.unwrap();
             assert_eq!(idle.phase, AgentPhase::Succeeded);

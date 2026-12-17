@@ -91,6 +91,20 @@ Runner-Durchlauf automatisch erneut versucht. Factory-Admission und Queue-Seal
 sind transaktional serialisiert: Ein kurz vor Abschluss angenommener Prompt
 verhindert das Seal, ein späterer Prompt nutzt den vorhandenen Fortsetzungspfad.
 
+Ein beendeter Gesprächs-Turn mit `needs_input` darf eine bereits angenommene
+Fortsetzung nicht blockieren. Aktuelle Runner archivieren einen inaktiven,
+beendeten Turn unabhängig vom Attention-Signal; `needs_input` bleibt dabei
+als Hinweis auf die ausstehende Nutzeraktion erhalten. Native Fragen und
+Berechtigungsabfragen behalten ihren tatsächlichen Waiter.
+Für ältere Runner bietet die Factory
+`POST /v1/runners/{runner}/commands/{command}/waiting-turn` mit Ownership-Epoche
+und Queue-Cursor. Nur bei wartender manueller Fortsetzung, ohne offene native
+Frage und ohne neue Queue-Einträge wird die Queue atomar versiegelt. Danach
+speichert der Runner den finalen Verlauf und beendet den alten Auftrag; die
+Factory startet die Fortsetzung in derselben Session. Das Attention-Signal
+„Eingabe nötig“ bleibt bis zur Nutzeraktion bestehen, ohne den abgeschlossenen
+Auftrag offen zu halten. Desktop und Android nutzen denselben Ablauf.
+
 ## Projekt-Metadaten bearbeiten
 
 `PATCH /v1/projects/{id}` akzeptiert `{request_id, expected_revision, name?,

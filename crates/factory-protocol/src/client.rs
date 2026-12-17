@@ -1517,6 +1517,18 @@ impl FactoryClient {
         }
     }
 
+    pub async fn settle_waiting_turn(
+        &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
+        body: &SessionPromptQueuePoll,
+    ) -> Result<bool, ClientError> {
+        match Self::decode(self.http.post(format!(
+            "{}/v1/runners/{runner}/commands/{id}/waiting-turn", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await {
+            Err(ClientError::Http { status: StatusCode::NOT_FOUND, .. }) => Ok(false),
+            other => other,
+        }
+    }
+
     pub async fn runner_control(
         &self,
         runner: RunnerId,
