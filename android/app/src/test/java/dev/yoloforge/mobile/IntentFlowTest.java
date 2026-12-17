@@ -390,6 +390,16 @@ public final class IntentFlowTest {
         direct.put("root_command_id","run");
         assertEquals(new IntentFlow.DirectActivity("Warte auf Runner",true),flow.directActivity(direct,run,true,false,false));
         assertFalse(IntentFlow.directPromptReceived(run));
+        assertEquals(new IntentFlow.DirectActivity("Warte auf Runner-Rückmeldung",true),
+            flow.directActivity(direct,null,true,false,false));
+        run.put("state","accepted").remove("agent_progress");
+        assertEquals(new IntentFlow.DirectActivity("Warte auf Runner-Rückmeldung",true),
+            flow.directActivity(direct,run,true,false,false));
+        for(String summary:List.of("OpenCode lädt den Skill-Katalog","direct-start:new_step:Details")){
+            run.put("agent_progress",new JSONObject().put("phase","starting").put("summary",summary));
+            assertEquals(new IntentFlow.DirectActivity(summary,true),flow.directActivity(direct,run,true,false,false));
+        }
+        run.put("state","pending").put("agent_progress",new JSONObject().put("phase","starting"));
         run.getJSONObject("agent_progress").put("summary","direct-start:runner_wait:Git-Zugriff wartet: command-1");
         assertEquals(new IntentFlow.DirectActivity("Git-Zugriff wartet: command-1",false),
             flow.directActivity(direct,run,true,false,false));
