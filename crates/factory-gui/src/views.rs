@@ -2383,17 +2383,6 @@ impl App {
         if self.tabs[index].phase_log != Some("intent") {
             crate::project_agents::session_cleanup_status(self, ui, index);
         }
-        if self.tabs[index].merger && self.tabs[index].awaiting_session {
-            if self.tabs[index].merger_blocker.is_some() {
-                crate::project_merger_view::blocker(ui,self,index);
-            } else if self.tabs[index].merger_preparing {
-                conversation::factory_order_block(ui, |ui| {
-                    ui.horizontal(|ui| {ui.spinner();ui.label(crate::tr!("Integrator wird vorbereitet."));});
-                });
-            }
-        } else if self.tabs[index].merger {
-            crate::project_merger_view::blocker(ui,self,index);
-        }
         let intent=self.tabs[index].intent;
         let show_details = self.session_shows_intent_details(index);
         if let Some(ticket) = intent.filter(|_| self.tabs[index].showing_intent_integrator(self.snapshot.as_deref())) {
@@ -3428,12 +3417,14 @@ impl App {
                       });
                         if let Some(question) = composer_question.filter(|_| answering) {
                            ui.push_id(root, |ui| crate::dialogs::session_question_prompt(ui, self, root, question, &mut footer));
-                       } else if let Some(agent) = factory_agent {
-                           egui::Frame::new().fill(design::HOVER_FILL)
+                        } else if let Some(agent) = factory_agent {
+                          if !merger_tab {
+                            egui::Frame::new().fill(design::HOVER_FILL)
                                .inner_margin(egui::Margin::symmetric(13, 11)).show(ui, |ui| {
                                    ui.set_width(ui.available_width());
                                    ui.colored_label(MUTED, crate::tr!("Der {} ist ein Factory-Agent und kann nicht direkt gesteuert werden.", agent));
-                               });
+                                });
+                          }
                       } else if awaiting_session && !show_composer {
                          let blocked = design::offline(self.online)
                              .unwrap_or(crate::tr!("Senden ist erst nach dem Start der OpenCode-Session möglich."));
@@ -3445,7 +3436,7 @@ impl App {
                         self.session_prompts.insert(root, composer);
                         return submitted;
                     }
-                    footer.ensure_visible(ui);
+                     if !merger_tab {footer.ensure_visible(ui);}
                     direct_prompt
                 });
         let new_prompt = _panel.inner;
@@ -3530,10 +3521,12 @@ impl App {
             &tab.question_details, sources.as_ref());
         rows.retain(|row| !matches!(row, conversation::TranscriptRow::Question(q) if question_blocks_prompt(q)));
         if merger_tab {
+            rows.extend(active_questions.iter().map(|q|conversation::TranscriptRow::Question((*q).clone())));
             let mut steps=crate::project_merger_view::timeline_steps(tab);
-            steps.extend(native_scripts);
+            if tab.merger_tasks.is_empty() {
+                if let Some(progress)=&tab.merger_integration {steps.push(crate::project_merger_view::TimelineStep::Progress(progress.clone()));}
+            }
             rows=conversation::interleave_factory_steps(rows,steps);
-            crate::project_merger_view::show_progress(ui,tab);
         } else if engineer_tab {
             let mut steps=crate::releases::engineer_steps(self,project);
             steps.extend(native_scripts);
@@ -3649,6 +3642,9 @@ impl App {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
             }
+            if merger_tab {
+                toggled_activity|=crate::project_merger_view::show_tasks(ui,self,index,&rows);
+            } else {
             list.list.ui_custom_layout(ui, display_rows.len(), |ui, index| {
                 let top = ui.next_widget_position().y;
                 #[cfg(test)]
@@ -3667,6 +3663,7 @@ impl App {
                 }
                 1
             });
+            }
             let has_tail = outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
             let outcome = outcome.filter(|_| !working && !prompt_blocked);
             // A completed turn belongs before any subsequently submitted input.
@@ -3684,7 +3681,7 @@ impl App {
                 ui.add_space(height);
                 prompt.show(ui, self, color);
             }
-            for question in &active_questions {
+            for question in active_questions.iter().filter(|_|!merger_tab) {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
                 ui.push_id(("active-question", question.id), |ui| {
@@ -3732,7 +3729,7 @@ impl App {
             }
             viewport.top()
         });
-        footer.paint(working);
+        if !merger_tab {footer.paint(working);}
         // Status lives inside the empty viewport without reserving layout space.
         // Background polls must not move the transcript or change its height.
         // After a failure the toast reports the retry. Don't flash the initial

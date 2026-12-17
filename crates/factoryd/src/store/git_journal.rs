@@ -62,6 +62,7 @@ impl Capture {
     pub fn save(mut self, db: &Transaction<'_>, project: ProjectId, integration: Option<u64>) -> Result<()> {
         let operations=CAPTURES.with(|captures|captures.borrow_mut().pop().unwrap_or_default());
         self.finished=true;
+        let mut batch=None;
         for operation in operations {
             // Exact JSON escaping is measured only in the application. Persist
             // the typed byte bound, never a serialized command document.
@@ -71,6 +72,10 @@ impl Capture {
                 VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING sequence",
                 params![project.to_string(),integration,operation.started,operation.finished,
                     operation.directory,operation.exit,operation.spawn_failed,response_bytes],|r|r.get(0))?;
+            if integration.is_none() {
+                let root=*batch.get_or_insert(id);
+                db.execute("UPDATE project_merger_git_operations SET batch_sequence=$1 WHERE sequence=$2",params![root,id])?;
+            }
             db.execute("INSERT INTO project_merger_git_arguments(operation_sequence,position,value)
                 SELECT $1,(ordinality-1)::integer,value FROM unnest($2::text[]) WITH ORDINALITY AS a(value,ordinality)",
                 params![id,operation.args])?;
@@ -91,14 +96,16 @@ impl Store {
         if sequence>i64::MAX as u64 {return Err(StoreError::NotFound);}
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         let mut log=db.query_row("SELECT g.integration_sequence,g.started_ms,g.finished_ms,g.directory,g.exit_code,g.spawn_failed,
-                o.stdout,o.stderr,COALESCE(o.truncated,false)
+                o.stdout,o.stderr,COALESCE(o.truncated,false),g.batch_sequence,
+                EXISTS(SELECT 1 FROM project_merger_git_operations b WHERE b.project_id=g.project_id
+                    AND b.batch_sequence=g.batch_sequence AND (b.spawn_failed OR b.exit_code IS DISTINCT FROM 0))
             FROM project_merger_git_operations g JOIN active_projects p ON p.id=g.project_id
             LEFT JOIN project_merger_git_output o ON o.operation_sequence=g.sequence
             WHERE g.project_id=$1 AND g.sequence=$2 AND g.integration_step IS NULL",
             params![project.to_string(),sequence],|r| {
                 let stdout=r.get::<_,Option<Vec<u8>>>(6)?.map(|s|String::from_utf8_lossy(&s).into_owned());
                 let stderr=r.get::<_,Option<Vec<u8>>>(7)?.map(|s|String::from_utf8_lossy(&s).into_owned());
-                Ok(MergerGitLog {operation:MergerGitOperation {sequence,integration:r.get(0)?,started_ms:r.get(1)?,
+                Ok(MergerGitLog {operation:MergerGitOperation {sequence,batch:r.get(9)?,batch_failed:r.get(10)?,integration:r.get(0)?,started_ms:r.get(1)?,
                     finished_ms:r.get(2)?,directory:r.get(3)?,exit_code:r.get(4)?,spawn_failed:r.get(5)?,arguments:Vec::new()},
                     stdout,stderr,truncated:r.get(8)?})
             }).optional()?.ok_or(StoreError::NotFound)?;
@@ -138,17 +145,19 @@ pub(super) fn page(db: &Connection, project: ProjectId, before: Option<u64>, tim
     // Budget before loading arguments. The extra candidate is only a lookahead.
     let candidates=db.prepare(&format!("WITH candidates AS (
         SELECT sequence,integration_sequence,started_ms,finished_ms,directory,exit_code,spawn_failed,response_bytes,
-               integration_step,commit_oid,target_branch,blocker
+               integration_step,commit_oid,target_branch,blocker,batch_sequence
         FROM project_merger_git_operations WHERE project_id=$1 AND sequence<$2{filter}
         ORDER BY sequence DESC LIMIT 9), bounded AS (
         SELECT sequence,integration_sequence,started_ms,finished_ms,directory,exit_code,spawn_failed,
-            integration_step,commit_oid,target_branch,blocker,
+            integration_step,commit_oid,target_branch,blocker,batch_sequence,
             sum(response_bytes) OVER (ORDER BY sequence DESC) AS bytes FROM candidates)
         SELECT sequence,integration_sequence,started_ms,finished_ms,directory,exit_code,spawn_failed,
-               integration_step,commit_oid,target_branch,blocker
+               integration_step,commit_oid,target_branch,blocker,batch_sequence,
+               EXISTS(SELECT 1 FROM project_merger_git_operations b WHERE b.project_id=$1
+                   AND b.batch_sequence=bounded.batch_sequence AND (b.spawn_failed OR b.exit_code IS DISTINCT FROM 0))
         FROM bounded WHERE bytes<=160000 ORDER BY sequence DESC LIMIT 8"))?
         .query_map(params![project.to_string(),before.unwrap_or(i64::MAX as u64)],|r| {
-            let git=MergerGitOperation {sequence:r.get(0)?,integration:r.get(1)?,started_ms:r.get(2)?,finished_ms:r.get(3)?,
+            let git=MergerGitOperation {sequence:r.get(0)?,batch:r.get(11)?,batch_failed:r.get(12)?,integration:r.get(1)?,started_ms:r.get(2)?,finished_ms:r.get(3)?,
                 directory:r.get(4)?,exit_code:r.get(5)?,spawn_failed:r.get(6)?,arguments:Vec::new()};
             use MergerIntegrationStep::*;
             let step=match r.get::<_,Option<String>>(7)?.as_deref() {
@@ -187,6 +196,15 @@ pub(super) fn page(db: &Connection, project: ProjectId, before: Option<u64>, tim
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_capture_identity_is_a_project_scoped_foreign_key_not_a_copied_status() {
+        let sql=include_str!("../../postgres/134_integrator_git_batches.sql");
+        assert!(sql.contains("FOREIGN KEY(project_id,batch_sequence)"));
+        assert!(sql.contains("REFERENCES project_merger_git_operations(project_id,sequence)"));
+        assert!(sql.contains("integration_sequence IS NULL AND batch_sequence<=sequence"));
+        assert!(!sql.contains("ADD COLUMN status"));
+    }
 
     #[test]
     fn stateless_captures_only_actual_git_processes_inside_the_scope() {
@@ -231,7 +249,7 @@ mod tests {
         for sequence in 1..=8 {
             if budget+cost>160_000 {break;}
             budget+=cost;
-            operations.push(MergerGitOperation {sequence,integration:Some(5),started_ms:u64::MAX,
+            operations.push(MergerGitOperation {sequence,batch:None,batch_failed:false,integration:Some(5),started_ms:u64::MAX,
                 finished_ms:u64::MAX,directory:directory.clone(),arguments:args.clone(),
                 exit_code:Some(129),spawn_failed:false});
         }
@@ -254,7 +272,7 @@ mod tests {
         assert!(serde_json::to_vec(&event).unwrap().len()<cost);
         let arguments=vec!["merge-tree".into(),"\n".repeat((159_000-cost)/2)];
         assert!(response_bytes("/repo",&arguments).unwrap()+cost<=160_000);
-        let view=MergerView {integration_events:vec![event],git_operations:vec![MergerGitOperation {
+        let view=MergerView {integration_events:vec![event],git_operations:vec![MergerGitOperation {batch:None,batch_failed:false,
             sequence:1,integration:Some(1),started_ms:1,finished_ms:2,directory:"/repo".into(),
             arguments,exit_code:Some(1),spawn_failed:false,
         }],integration_progress:Some(MergerIntegrationProgress {integration:1,status:IntegrationStatus::Integrated,

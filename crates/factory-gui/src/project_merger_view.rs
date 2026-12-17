@@ -97,17 +97,31 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
                     tab.merger_validations=std::mem::take(&mut old.merger_validations);
                     tab.merger_git_next=old.merger_git_next;
                     tab.merger_integration=old.merger_integration.take();
+                    tab.merger_tasks=std::mem::take(&mut old.merger_tasks);
                     app.tabs[index]=tab;
                 }
                 app.tabs[index].awaiting_session=false;
                 app.backend.session_context(root,None);
             }
             if app.tabs[index].merger_git_before==view.git_before {
-                app.tabs[index].merger_git=view.git_operations.into_iter().map(std::sync::Arc::new).collect();
-                app.tabs[index].merger_events=view.integration_events.into_iter().map(std::sync::Arc::new).collect();
-                app.tabs[index].merger_handoffs=view.handoffs;
-                app.tabs[index].merger_validations=view.validations.into_iter().map(std::sync::Arc::new).collect();
+                for git in view.git_operations {
+                    if !app.tabs[index].merger_git.iter().any(|g|g.sequence==git.sequence) {app.tabs[index].merger_git.push(std::sync::Arc::new(git));}
+                }
+                for event in view.integration_events {
+                    if !app.tabs[index].merger_events.iter().any(|e|e.sequence==event.sequence) {app.tabs[index].merger_events.push(std::sync::Arc::new(event));}
+                }
+                for handoff in view.handoffs {
+                    if !app.tabs[index].merger_handoffs.iter().any(|h|h.sequence==handoff.sequence) {app.tabs[index].merger_handoffs.push(handoff);}
+                }
+                for run in view.validations {
+                    if let Some(old)=app.tabs[index].merger_validations.iter_mut().find(|r|r.id==run.id) {*old=std::sync::Arc::new(run);}
+                    else {app.tabs[index].merger_validations.push(std::sync::Arc::new(run));}
+                }
                 app.tabs[index].merger_integration=view.integration_progress;
+                for task in view.tasks {
+                    if let Some(old)=app.tabs[index].merger_tasks.iter_mut().find(|t|t.integration==task.integration) {*old=task;}
+                    else {app.tabs[index].merger_tasks.push(task);}
+                }
                 app.tabs[index].merger_git_next=view.git_next_before;
             }
         },
@@ -221,12 +235,184 @@ pub(crate) fn timeline_steps(tab: &crate::app::SessionTab) -> Vec<TimelineStep> 
         .chain(tab.merger_handoffs.iter().cloned().map(TimelineStep::Handoff)).collect()
 }
 
-pub(crate) fn show_progress(ui:&mut egui::Ui, tab:&crate::app::SessionTab) {
-    let progress=tab.merger_integration.as_ref().filter(|progress| {
-        progress.status!=IntegrationStatus::Integrated || !tab.merger_events.iter().any(|event|event.integration==progress.integration
-            && matches!(event.step,MergerIntegrationStep::FactoryMerged))
-    });
-    if let Some(progress)=progress { TimelineStep::Progress(progress.clone()).show(ui); }
+fn row_owner(row:&crate::conversation::TranscriptRow, tasks:&[factory_protocol::project_sync::MergerTask]) -> String {
+    use crate::conversation::TranscriptRow::*;
+    let integration=match row {
+        Factory(TimelineStep::Git(g))=>g.integration,
+        Factory(TimelineStep::Integration(e))=>Some(e.integration),
+        Factory(TimelineStep::Validation(v)|TimelineStep::ValidationHandoff(v))=>Some(v.integration),
+        Factory(TimelineStep::Handoff(h))=>h.integration,
+        Factory(TimelineStep::Progress(p))=>Some(p.integration),
+        Message(command,_)=>tasks.iter().find(|t|t.commands.contains(command)).map(|t|t.integration),
+        Question(q)=>tasks.iter().find(|t|t.commands.contains(&q.command_id)).map(|t|t.integration),
+        _=>None,
+    };
+    if let Some(id)=integration {return format!("integration/{id}");}
+    if let Factory(TimelineStep::Git(git))=row {
+        if let Some(batch)=git.batch {return format!("git-batch/{batch}");}
+    }
+    match row {
+        Message(command,_)=>format!("command/{command}"),
+        Question(q)=>format!("command/{}",q.command_id),
+        Factory(step)=>format!("step/{:?}",step.key()),
+    }
+}
+
+fn retain_task_order(order:&mut Vec<String>, incoming:impl Iterator<Item=String>) {
+    for key in incoming {if !order.contains(&key) {order.push(key);}}
+}
+
+fn repairing_validation(progress:&MergerIntegrationProgress, rows:&[crate::conversation::TranscriptRow])->bool {
+    progress.status==IntegrationStatus::Conflict && rows.iter().filter_map(|row|match row {
+        crate::conversation::TranscriptRow::Factory(TimelineStep::Validation(run))=>Some(run),
+        _=>None,
+    }).max_by_key(|run|run.queued_ms.unwrap_or(run.started_ms))
+        .is_some_and(|run|matches!(run.state.as_str(),"failed"|"script_error"))
+}
+
+/// One expandable parent per durable job. Status updates never become new parents.
+pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[crate::conversation::TranscriptRow]) -> bool {
+    use crate::conversation::{self,TranscriptRow};
+    let tab=&app.tabs[index];
+    let tasks=tab.merger_tasks.clone();
+    let project=tab.project;
+    let mut groups=std::collections::BTreeMap::<String,Vec<TranscriptRow>>::new();
+    let mut incoming=Vec::new();
+    for task in &tasks {
+        let key=format!("integration/{}",task.integration);
+        incoming.push(key.clone());
+        groups.entry(key).or_default();
+    }
+    for row in rows {
+        let key=row_owner(row,&tasks);
+        incoming.push(key.clone());
+        groups.entry(key).or_default().push(row.clone());
+    }
+    let preparing=tab.merger_preparing || tab.merger_blocker.is_some();
+    if preparing {incoming.push("workspace".into());groups.entry("workspace".into()).or_default();}
+    let order_id=egui::Id::new(("integrator-task-order",project));
+    let mut order=ui.data(|d|d.get_temp::<Vec<String>>(order_id)).unwrap_or_default();
+    for task in &tasks {
+        for command in &task.commands {
+            for key in &mut order {
+                if *key==format!("command/{command}") {*key=format!("integration/{}",task.integration);}
+            }
+        }
+    }
+    let mut seen=std::collections::BTreeSet::new();
+    order.retain(|key|seen.insert(key.clone()));
+    retain_task_order(&mut order,incoming.into_iter());
+    ui.data_mut(|d|d.insert_temp(order_id,order.clone()));
+    let mut toggled=false;
+    for key in order {
+        let Some(children)=groups.remove(&key) else {continue;};
+        let task=tasks.iter().find(|t|key==format!("integration/{}",t.integration));
+        let title=task.map(|t|match t.title.as_deref() {
+            Some(title)=>crate::tr!("Intent „{}“ integrieren",title),
+            None if t.source.starts_with("engineer/")=>crate::tr!("Skriptänderungen integrieren").into(),
+            None if t.source.starts_with("desktop/") || t.source.starts_with("personal/")=>crate::tr!("Lokale Änderungen synchronisieren").into(),
+            None=>crate::tr!("Änderungen integrieren #{}",t.integration),
+        }).unwrap_or_else(|| {
+            if key=="workspace" {return crate::tr!("Integrator-Arbeitsbereich vorbereiten").into();}
+            if key.starts_with("git-batch/") {return crate::tr!("Repository abgleichen").into();}
+            if let Some(TranscriptRow::Factory(TimelineStep::Git(git)))=children.first() {
+                return crate::tr!("Git {} durchführen",git.arguments.get(if git.arguments.first().is_some_and(|s|s=="-c") {6} else {0}).map(String::as_str).unwrap_or(""));
+            }
+            crate::tr!("Integrator-Auftrag ausführen").into()
+        });
+        let command=children.iter().find_map(|r|if let TranscriptRow::Message(id,_)=r {
+            app.snapshot.as_ref()?.commands.iter().find(|c|c.id==*id)
+        } else {None});
+        let complete=task.map(|t|t.progress.status==IntegrationStatus::Integrated)
+            .unwrap_or_else(||command.map(|c|matches!(c.state,factory_core::CommandState::Succeeded|factory_core::CommandState::Failed))
+                .unwrap_or(!children.is_empty() && children.iter().all(|r|
+                    matches!(r,TranscriptRow::Factory(step) if step.completion().0))));
+        let fallback_status=command.map(|c|intent_step_command_label(c.state,false).to_owned()).unwrap_or_else(|| {
+            if let Some(TranscriptRow::Factory(TimelineStep::Git(git)))=children.first() {
+                if git.batch.is_some() {
+                    return if git.batch_failed {crate::tr!("Git-Aufrufe beendet · nicht alle mit Exit 0").into()}
+                        else {crate::tr!("Git-Aufrufe mit Exit 0 abgeschlossen").into()};
+                }
+                return match (git.spawn_failed,git.exit_code) {
+                    (true,_)=>crate::tr!("Git konnte nicht gestartet werden.").into(),
+                    (_,Some(0))=>crate::tr!("Erfolgreich").into(),
+                    (_,Some(code))=>format!("Exit {code}"),
+                    _=>crate::tr!("Durch Signal beendet").into(),
+                };
+            }
+            if preparing {app.tabs[index].merger_blocker.as_deref().map(blocker_label).unwrap_or(crate::tr!("Integrator wird vorbereitet.")).into()}
+            else {crate::tr!("Schritte abgeschlossen").into()}
+        });
+        let repairing=task.is_some_and(|t|repairing_validation(&t.progress,&children));
+        let status=task.map(|task|task.progress.blocker.as_deref().map(blocker_label).unwrap_or_else(||if repairing {
+            if task.progress.working {crate::tr!("Validierungsfehler beheben")} else {crate::tr!("Wartet auf den Integrator")}
+        } else {progress_status(&task.progress)})).unwrap_or(&fallback_status);
+        let failed=task.is_some_and(|t|t.progress.blocker.is_some()) || children.iter().any(|r|
+            matches!(r,TranscriptRow::Factory(step) if step.completion().1)
+            || matches!(r,TranscriptRow::Factory(TimelineStep::Git(g)) if g.batch_failed));
+        let color=if complete && task.is_some() {crate::app::GREEN} else if failed {crate::app::RED}
+            else if complete {crate::app::GREEN} else {crate::app::MUTED};
+        let expanded_id=egui::Id::new(("integrator-task",project,&key));
+        let mut expanded=ui.data(|d|d.get_temp::<bool>(expanded_id)).unwrap_or_else(||
+            children.iter().any(|r|matches!(r,TranscriptRow::Question(q) if crate::model::needs_answer(q))));
+        let response=design::navigation_row_with_status_icon(ui,
+            if expanded {egui_phosphor::regular::CARET_DOWN} else {egui_phosphor::regular::CARET_RIGHT},
+            &title,false,if complete {egui_phosphor::regular::CHECK_SQUARE} else {egui_phosphor::regular::SQUARE},color,status)
+            .on_hover_text(&title);
+        #[cfg(test)]
+        ui.data_mut(|d|d.insert_temp(egui::Id::new(("test-integrator-task",project,&key)),response.rect));
+        if response.clicked() {
+            expanded=!expanded;
+            ui.data_mut(|d|d.insert_temp(expanded_id,expanded));
+            toggled=true;
+        }
+        ui.colored_label(color,if complete {crate::tr!("Ergebnis: {}",status)} else {crate::tr!("Aktuell: {}",status)});
+        if expanded {ui.indent((&key,"steps"),|ui| {
+            if key=="workspace" {
+                if app.tabs[index].merger_blocker.is_some() {blocker(ui,app,index);}
+                else {ui.label(crate::tr!("Integrator wird vorbereitet."));}
+            }
+            let mut shown=std::collections::BTreeSet::new();
+            for row in &children {
+                if let TranscriptRow::Factory(step)=row {
+                    let (done,failed)=step.completion();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(if failed {crate::app::RED} else {crate::app::MUTED},
+                            if done {egui_phosphor::regular::CHECK_SQUARE} else {egui_phosphor::regular::SQUARE});
+                        if failed {ui.visuals_mut().hyperlink_color=crate::app::RED;}
+                        toggled|=conversation::show_display_row(ui,app,&conversation::DisplayRow::Original(row),false,false);
+                    });
+                } else if let TranscriptRow::Message(command,_) = row {
+                    if !shown.insert(*command) {continue;}
+                    let state=app.snapshot.as_ref().and_then(|s|s.commands.iter().find(|c|c.id==*command)).map(|c|c.state);
+                    let label=state.map(|s|intent_step_command_label(s,false)).unwrap_or(crate::tr!("Integrator-Auftrag ausführen"));
+                    let done=state.is_some_and(|s|matches!(s,factory_core::CommandState::Succeeded|factory_core::CommandState::Failed));
+                    let native=children.iter().filter(|r|matches!(r,TranscriptRow::Message(id,_) if id==command)).cloned().collect::<Vec<_>>();
+                    let response=egui::CollapsingHeader::new(format!("{} {label}",if done {
+                        egui_phosphor::regular::CHECK_SQUARE} else {egui_phosphor::regular::SQUARE}))
+                        .id_salt(("task-agent",command)).show(ui,|ui| {
+                        for child in conversation::display_rows(&native,false) {
+                            toggled|=conversation::show_display_row(ui,app,&child,false,false);
+                        }
+                    });
+                    toggled|=response.header_response.clicked();
+                } else {
+                    toggled|=conversation::show_display_row(ui,app,&conversation::DisplayRow::Original(row),false,false);
+                }
+            }
+            if let Some(task)=task.filter(|t|t.progress.status!=IntegrationStatus::Integrated) {
+                let retry=repairing_validation(&task.progress,&children);
+                let mut pending=Vec::new();
+                if retry {pending.push(crate::tr!("Validierung wiederholen"));}
+                else if task.progress.status==IntegrationStatus::Queued {pending.push(crate::tr!("Validierung ausführen"));}
+                pending.push(crate::tr!("In Factory-Stand übernehmen"));
+                for label in pending {
+                    ui.colored_label(crate::app::MUTED,format!("{} {label}",egui_phosphor::regular::SQUARE));
+                }
+            }
+        });}
+    }
+    toggled
 }
 
 pub(crate) fn intent_step_command_label(state:factory_core::CommandState, submission:bool) -> &'static str {
@@ -385,6 +571,15 @@ pub(crate) enum TimelineStep {
 }
 
 impl TimelineStep {
+    fn completion(&self)->(bool,bool) {
+        match self {
+            Self::Validation(v)=>(v.finished_ms.is_some(),matches!(v.state.as_str(),"failed"|"script_error")),
+            Self::Git(g)=>(true,g.spawn_failed || g.exit_code!=Some(0)),
+            Self::Progress(p)=>(p.status==IntegrationStatus::Integrated,p.blocker.is_some()),
+            Self::Integration(e)=>(true,matches!(e.step,MergerIntegrationStep::Conflict|MergerIntegrationStep::TargetBlocked)),
+            _=>(true,false),
+        }
+    }
     pub(crate) fn order(&self) -> (u64, u8, u64) {
         match self {
             Self::Validation(run)=>(run.queued_ms.unwrap_or(run.started_ms),2,run.integration),
@@ -714,6 +909,91 @@ fn target_title(branch: Option<&str>) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn task(id:u64,command:CommandId)->factory_protocol::project_sync::MergerTask {
+        factory_protocol::project_sync::MergerTask {integration:id,source:"intent/test".into(),title:Some(format!("Task {id}")),
+            commands:vec![command],progress:MergerIntegrationProgress {integration:id,status:IntegrationStatus::Conflict,
+                commit:None,validation_state:None,branch:None,target_confirmed:false,working:true,blocker:None,delivery_reason:None}}
+    }
+
+    #[test]
+    fn hierarchical_tasks_keep_parallel_repairs_and_failed_steps_with_their_owner() {
+        use crate::conversation::TranscriptRow;
+        let a=CommandId::new();let b=CommandId::new();
+        let tasks=vec![task(7,a),task(8,b)];
+        let message=std::sync::Arc::new(factory_core::ArchivedMessage {sequence:1,sample_revision:1,captured_unix_ms:20,
+            message:serde_json::json!({"id":"answer","role":"assistant","text":"Repair output"})});
+        assert_eq!(row_owner(&TranscriptRow::Message(a,message.clone()),&tasks),"integration/7");
+        assert_eq!(row_owner(&TranscriptRow::Message(b,message),&tasks),"integration/8");
+        let run=factory_protocol::project_checks::Run {id:RequestId::new(),integration:7,
+            project:ProjectId::new(),commit:"a".repeat(40),state:"failed".into(),runner:None,
+            started_ms:15,queued_ms:Some(10),finished_ms:Some(20),exit_code:Some(1),
+            log:"validation FAILED".into(),engineer:None,next_action:"repair_product".into()};
+        let failed=TimelineStep::Validation(std::sync::Arc::new(run.clone()));
+        assert_eq!(failed.completion(),(true,true),"checked means finished, not successful");
+        assert_eq!(row_owner(&TranscriptRow::Factory(failed.clone()),&tasks),"integration/7");
+        let mut repaired=tasks.clone();repaired[0].progress.status=IntegrationStatus::Integrated;
+        assert_eq!(row_owner(&TranscriptRow::Factory(failed.clone()),&repaired),"integration/7");
+        assert_eq!(failed.completion(),(true,true),"repair must not rewrite a historical failure");
+        let mut retry=run;retry.id=RequestId::new();retry.state="running".into();retry.finished_ms=None;
+        assert_eq!(TimelineStep::Validation(std::sync::Arc::new(retry)).completion(),(false,false));
+    }
+
+    #[test]
+    fn hierarchical_task_order_appends_without_sorting_on_completion_or_page_updates() {
+        let mut order=Vec::new();
+        retain_task_order(&mut order,["integration/7","integration/8"].map(str::to_owned).into_iter());
+        retain_task_order(&mut order,["integration/8","integration/7","integration/9"].map(str::to_owned).into_iter());
+        retain_task_order(&mut order,["integration/1","integration/8"].map(str::to_owned).into_iter());
+        assert_eq!(order,["integration/7","integration/8","integration/9","integration/1"]);
+    }
+
+    #[test]
+    fn hierarchical_git_capture_is_one_task_even_across_pages() {
+        use crate::conversation::TranscriptRow;
+        let git=MergerGitOperation {sequence:11,batch:Some(10),batch_failed:true,integration:None,
+            started_ms:10,finished_ms:11,directory:"/factory".into(),arguments:vec!["fetch".into()],
+            exit_code:Some(0),spawn_failed:false};
+        let step=TimelineStep::Git(std::sync::Arc::new(git.clone()));
+        assert_eq!(row_owner(&TranscriptRow::Factory(step.clone()),&[]),"git-batch/10");
+        assert_eq!(step.completion(),(true,false),"a successful step stays successful when another subprocess failed");
+        let mut earlier=git.clone();earlier.sequence=10;earlier.exit_code=Some(1);
+        assert_eq!(row_owner(&TranscriptRow::Factory(TimelineStep::Git(std::sync::Arc::new(earlier))),&[]),"git-batch/10");
+        let mut parallel=git;parallel.batch=Some(12);
+        assert_eq!(row_owner(&TranscriptRow::Factory(TimelineStep::Git(std::sync::Arc::new(parallel))),&[]),"git-batch/12");
+    }
+
+    #[test]
+    fn hierarchical_task_rows_have_equal_width_and_keep_result_at_the_same_position() {
+        let mut app=crate::tests::fixture();
+        let project=app.settings.project.unwrap();open(&mut app,project);
+        let root=app.snapshot.as_ref().unwrap().commands[0].id;
+        let mut a=task(7,root);a.title=Some("A very long task title ".repeat(20));
+        let b=task(8,CommandId::new());
+        receive(&mut app,project,Ok(MergerView {root:Some(root),tasks:vec![a.clone(),b.clone()],..Default::default()}));
+        let ctx=app.backend.context().clone();
+        let render=|app:&mut App| {
+            let _=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(640.0,480.0))),
+                ..Default::default()},|ctx| {egui::CentralPanel::default().show(ctx,|ui| {show_tasks(ui,app,0,&[]);});});
+            [7,8].map(|id|ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("test-integrator-task",project,format!("integration/{id}"))))).unwrap())
+        };
+        let before=render(&mut app);
+        assert_eq!(before[0].width(),before[1].width());
+        assert!(before[0].bottom()<before[1].top());
+        a.progress.status=IntegrationStatus::Integrated;a.title=Some("Completed".into());
+        receive(&mut app,project,Ok(MergerView {root:Some(root),tasks:vec![b,a],..Default::default()}));
+        let after=render(&mut app);
+        assert_eq!(before,after,"completion does not reorder or resize the parent rows");
+        assert!(!ctx.data(|d|d.get_temp::<bool>(egui::Id::new(("integrator-task",project,"integration/7")))).unwrap_or_default());
+        let pos=after[0].center();
+        for pressed in [true,false] {
+            let _=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(640.0,480.0))),
+                events:vec![egui::Event::PointerMoved(pos),egui::Event::PointerButton {
+                    pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE}],..Default::default()},|ctx|{
+                    egui::CentralPanel::default().show(ctx,|ui| {show_tasks(ui,&mut app,0,&[]);});
+                });
+        }
+        assert!(ctx.data(|d|d.get_temp::<bool>(egui::Id::new(("integrator-task",project,"integration/7")))).unwrap_or_default());
+    }
     #[test]
     fn validation_steps_have_their_own_identity_and_show_real_script_output() {
         let run=factory_protocol::project_checks::Run {id:RequestId::new(),integration:7,
@@ -794,7 +1074,7 @@ mod tests {
         open(&mut app,project);
         app.tabs[0].merger_git_before=Some(40);
         let entry=factory_protocol::project_sync::MergerGitOperation {
-            sequence:39,integration:Some(5),started_ms:100,finished_ms:101,directory:"/factory/repo".into(),
+            sequence:39,batch:None,batch_failed:false,integration:Some(5),started_ms:100,finished_ms:101,directory:"/factory/repo".into(),
             arguments:vec!["merge-base".into(),"--is-ancestor".into(),"a".repeat(40),"b".repeat(40)],
             exit_code:Some(1),spawn_failed:false,
         };
@@ -1007,7 +1287,7 @@ mod tests {
     }
 
     #[test]
-    fn integrator_notice_replaces_composer_in_small_and_large_windows() {
+    fn integrator_blocker_belongs_to_a_task_without_a_detached_notice_or_composer() {
         for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,900.0)] {
             let mut app=crate::tests::fixture();
             let project=app.settings.project.unwrap();
@@ -1023,7 +1303,9 @@ mod tests {
             assert!(ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit",root)))).is_none());
             let mut text=Vec::new();
             for shape in &output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
-            assert!(text.iter().any(|text| text.contains("Factory-Agent") || text.contains("Factory agent")));
+            assert!(!text.iter().any(|text| text.contains("Factory-Agent") || text.contains("Factory agent")));
+            assert!(text.iter().any(|text|text.contains(crate::tr!("Integrator-Arbeitsbereich vorbereiten"))),"{text:?}");
+            assert!(text.iter().any(|text|text.contains(blocker_label("model_missing"))),"{text:?}");
         }
     }
     #[test]
