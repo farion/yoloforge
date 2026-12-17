@@ -623,8 +623,28 @@ pub(crate) fn companion_binary(name: &str) -> Result<PathBuf> {
         let directory = cached.as_ref().expect("initialized runtime path");
         return Ok(directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)));
     }
-    // Unpackaged Cargo development builds may use binaries from their target directory.
+    // Never execute Cargo outputs on Windows: the running image would prevent
+    // Cargo from replacing it on the next build. Reuse immutable runtime copies
+    // so an already running service can keep its version while a new one builds.
     let directory = gui.parent().context(crate::tr!("Programmverzeichnis fehlt"))?;
+    let source = directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    #[cfg(windows)]
+    return development_companion(&source, name, &data_dir()?.join("runtime-development"));
+    #[cfg(not(windows))]
+    Ok(source)
+}
+
+#[cfg(any(windows, test))]
+fn development_companion(source: &Path, name: &str, cache: &Path) -> Result<PathBuf> {
+    let payload = match fs::read(source) {
+        Ok(payload) => payload,
+        // Optional OpenCode can still use the override or managed download;
+        // callers retain their existing error for missing required binaries.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(source.to_path_buf()),
+        Err(error) => return Err(error.into()),
+    };
+    factory_platform::private_dir(cache)?;
+    let directory = unpack_runtime(&[(name, &payload)], &cache.join(name))?;
     Ok(directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
 }
 
@@ -816,6 +836,47 @@ mod tests {
             ["--claude-agent-config-dir", login.to_str().unwrap()]);
     }
     use super::*;
+    #[test]
+    fn development_runtime_does_not_lock_or_overwrite_build_outputs() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join(format!("factory-runner{}", std::env::consts::EXE_SUFFIX));
+        let cache = root.path().join("runtime");
+        fs::write(&source, b"first build").unwrap();
+        let first = development_companion(&source, "factory-runner", &cache).unwrap();
+        assert_ne!(first, source);
+        assert_eq!(fs::read(&first).unwrap(), b"first build");
+        factory_platform::ensure_private(&first).unwrap();
+        assert_eq!(development_companion(&source, "factory-runner", &cache).unwrap(), first);
+
+        // Deny writes/deletes of the runtime copy, like a Windows image loader.
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(1); // FILE_SHARE_READ
+        }
+        let running = options.open(&first).unwrap();
+        assert_eq!(development_companion(&source, "factory-runner", &cache).unwrap(), first);
+        fs::remove_file(&source).unwrap();
+        fs::write(&source, b"second build").unwrap();
+        let second = development_companion(&source, "factory-runner", &cache).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(fs::read(&second).unwrap(), b"second build");
+        assert_eq!(fs::read(&first).unwrap(), b"first build");
+        drop(running);
+    }
+
+    #[test]
+    fn development_runtime_preserves_missing_optional_binary_fallback() {
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("missing-opencode");
+        let cache = root.path().join("runtime");
+        assert_eq!(development_companion(&missing, "opencode", &cache).unwrap(), missing);
+        assert!(!cache.exists());
+        assert!(development_companion(root.path(), "factory-runner", &cache).is_err());
+    }
+
     #[test]
     fn embedded_runtime_extracts_privately_and_repairs_damaged_cache() {
         let root = tempfile::tempdir().unwrap();

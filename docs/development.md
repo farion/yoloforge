@@ -1,5 +1,22 @@
 # Factory-Entwicklungsstand starten
 
+## Windows: Builds trotz laufender lokaler Dienste
+
+Die Desktop-GUI startet `factory-runner`, `factoryd` und ein vorhandenes
+`opencode` aus privaten, nach Dateiinhalt getrennten Laufzeitkopien statt direkt
+aus dem Cargo-Ausgabeverzeichnis. Dadurch kann `cargo build` die ursprünglichen
+EXE-Dateien ersetzen, während die von der GUI gestarteten Dienste weiterlaufen.
+Ein Dienst übernimmt einen neuen Build bei seinem nächsten Start; eine laufende
+Instanz wird dafür nicht automatisch beendet. Paketierte Versionen verwenden
+weiterhin ihre eingebettete Laufzeit.
+
+Falls eine ältere GUI oder ein manuell aus `target/debug` gestarteter Runner die
+Meldung `failed to remove file ... factory-runner.exe` / `Zugriff verweigert
+(os error 5)` verursacht: die betreffende Instanz regulär beenden und erneut
+bauen. Die GUI selbst muss vor dem Neubau ihrer eigenen EXE ebenfalls geschlossen
+werden. Administratorrechte oder das Löschen des gesamten `target`-Verzeichnisses
+sind dafür nicht erforderlich.
+
 ## Schnellstart: lokal die Oberfläche ausprobieren
 
 Im Repository drei Terminals öffnen:

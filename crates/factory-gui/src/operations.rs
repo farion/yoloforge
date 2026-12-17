@@ -91,10 +91,7 @@ async fn runner_helper(body: &Value) -> Result<Value> {
             std::path::Path::new(get("journal")).is_absolute(),
             crate::tr!("Absoluten Runner-Journalpfad angeben")
         );
-        let executable = std::env::current_exe()?
-            .parent()
-            .context(crate::tr!("Programmverzeichnis fehlt"))?
-            .join("factory-runner");
+        let executable = crate::persistence::companion_binary("factory-runner")?;
         let mut command = std::process::Command::new(executable);
         command.args([
             "--id",
