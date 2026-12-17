@@ -16,7 +16,7 @@ DispatchPreparing	Die Factory bereitet den Arbeitsbereich für die Analyse vor.	
 Dispatching	Der Orchestrator bestimmt die nächsten Schritte für diesen Intent.	The Orchestrator is determining the next steps for this Intent.
 DispatchWaiting,WaitingCapacity	Die verfügbaren Ausführungsplätze sind belegt.	The available execution slots are occupied.
 DispatchRetry,RecoveryQueued	Eine automatische Wiederholung ist eingereiht.	An automatic retry is queued.
-DispatchBlocked,HandoffBlocked,ValidationBlocked,LegacyFactoryConfirmed,StateUnresolved,InternalFailure	Ein interner Ablauf- oder Datenfehler verhindert den nächsten Verarbeitungsschritt.	An internal workflow or data error is preventing the next processing step.
+DispatchBlocked,HandoffBlocked,ValidationBlocked,LegacyFactoryConfirmed,StateUnresolved,InternalFailure,IntegrationFailure	Ein interner Ablauf- oder Datenfehler verhindert den nächsten Verarbeitungsschritt.	An internal workflow or data error is preventing the next processing step.
 WaitingRunner	Die Ausführung wartet auf die Verbindung mit dem zugeordneten Runner.	Execution is waiting for the assigned Runner to connect.
 WaitingSource,WaitingSynchronization	Der benötigte Projektstand wird mit dem Runner synchronisiert.	The required project state is being synchronized with the Runner.
 WaitingSession	Die Session verarbeitet noch den vorherigen Auftrag.	The session is still processing the previous request.
@@ -24,10 +24,10 @@ WaitingRelease	Das laufende Release muss vor dem Start dieses Intents abgeschlos
 DiscussionPreparing,ImplementationPreparing	Der Runner bereitet den Arbeitsbereich und die Anhänge vor.	The Runner is preparing the workspace and attachments.
 DiscussionRunning	Der Agent bearbeitet die Diskussion.	The agent is working on the discussion.
 DiscussionNeedsDecision	Die Diskussion ist abgeschlossen und benötigt deine Entscheidung über Umsetzung oder Abschluss.	The discussion is complete and needs your decision to implement or close it.
-DiscussionWaitingRunner,ImplementationWaitingRunner,ExecutionReconnecting	Die Verbindung zur bestehenden Ausführung wird automatisch wiederhergestellt.	The connection to the existing execution is being restored automatically.
+DiscussionWaitingRunner,ImplementationWaitingRunner,ExecutionReconnecting,IntegrationReconnecting	Die Verbindung zur bestehenden Ausführung wird automatisch wiederhergestellt.	The connection to the existing execution is being restored automatically.
 DiscussionClosed	Die Diskussion wurde abgeschlossen.	The discussion was closed.
 ImplementationStarting,ExecutionDeliveringPrompt,ExecutionDeliveringFollowup	Die OpenCode-Session wird vorbereitet und der Auftrag zugestellt.	The OpenCode session is being prepared and the request delivered.
-ExecutionModelMissing,ModelProblem,ValidationModelProblem	Das für diesen Verarbeitungsschritt konfigurierte Modell fehlt oder kann nicht verwendet werden.	The model configured for this processing step is missing or cannot be used.
+ExecutionModelMissing,ModelProblem,ValidationModelProblem,IntegrationModelProblem	Das für diesen Verarbeitungsschritt konfigurierte Modell fehlt oder kann nicht verwendet werden.	The model configured for this processing step is missing or cannot be used.
 ExecutionModelMismatch	Das gespeicherte Ausführungsmodell widerspricht dem unveränderlichen Auftrag.	The saved execution model differs from the immutable request.
 ExecutionWaitingSession	Die zuvor verwaltete OpenCode-Session ist nicht mehr verfügbar.	The previously managed OpenCode session is no longer available.
 ExecutionWaitingPromptReceipt	OpenCode hat die übermittelte Nachricht noch nicht angenommen.	OpenCode has not yet admitted the delivered message.
@@ -40,7 +40,7 @@ IntegrationQueued	Das geprüfte Ergebnis wartet auf seine Übernahme in den Fact
 IntegrationRetry,IntegrationCheckoutResume,TargetMainPending	Das geprüfte Ergebnis wird in den Factory-Stand integriert.	The reviewed result is being integrated into the Factory state.
 TargetMainConfirmed,WaitingAcceptance	Die technische Verarbeitung ist abgeschlossen und der Intent wartet auf deine Abnahme.	Technical processing is complete and the Intent is waiting for your acceptance.
 MergerExhausted	Die Integration ist wiederholt fehlgeschlagen und benötigt deine Entscheidung zum weiteren Vorgehen.	Integration has failed repeatedly and needs your decision on how to proceed.
-TokenLimit	Das konfigurierte Tokenlimit verhindert den Start dieses Verarbeitungsschritts.	The configured token limit prevents this processing step from starting.
+TokenLimit,ValidationTokenLimit	Das konfigurierte Tokenlimit verhindert den Start dieses Verarbeitungsschritts.	The configured token limit prevents this processing step from starting.
 McpProblem,ExecutionMcpProblem	Ein erforderliches MCP ist fehlerhaft konfiguriert oder nicht verfügbar.	A required MCP is misconfigured or unavailable.
 RunnerUnavailable	Der fest zugeordnete Runner kann nicht mehr verwendet werden.	The explicitly assigned Runner can no longer be used.
 RunnerIncompatible	Der zugeordnete Runner unterstützt eine benötigte Ausführungsfunktion nicht.	The assigned Runner does not support a required execution capability.
