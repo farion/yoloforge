@@ -996,7 +996,6 @@ mod tests {
                 let project=app.settings.project.unwrap();
                 let old=RequestId::new();
                 let current=RequestId::new();
-                app.online=online;
                 let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
                 snapshot.server_capabilities.push(wire::TARGETS_CAPABILITY.into());
                 if supported {snapshot.server_capabilities.push(wire::REMOVE_TARGET_CAPABILITY.into());}
@@ -1019,7 +1018,15 @@ mod tests {
                 assert_eq!(local_target_removal(&form.method,&form.path),Some((project,old)));
                 assert!(app.settings.pending.is_empty(),"Opening details must not delete");
                 let modal=egui::Id::new(("factory-form",form.id));
-                frame(&mut app,size,vec![]);
+                app.online=online;
+                let detail_frame=|app:&mut App,events| {
+                    app.receive();
+                    ctx.run(egui::RawInput {
+                        screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                        events,..Default::default()
+                    },|ctx| {app.draw_shell(ctx);app.draw_dialog(ctx);})
+                };
+                detail_frame(&mut app,vec![]);
                 let (body,_) = ctx.data(|d| d.get_temp::<(egui::Rect,bool)>(
                     modal.with("test-confirmation-body"))).unwrap();
                 let confirm=ctx.data(|d| d.get_temp::<egui::Rect>(
@@ -1027,7 +1034,7 @@ mod tests {
                 assert!(body.bottom()<=confirm.top());
                 assert!(confirm.top()-body.bottom()<64.0,"Footer must follow content");
                 assert!(confirm.bottom()<size.y-24.0,"Actions must fit the viewport");
-                frame(&mut app,size,crate::tests::click_events(confirm.center()));
+                detail_frame(&mut app,crate::tests::click_events(confirm.center()));
                 if !supported || !online {
                     assert!(app.settings.pending.is_empty());
                     continue;
@@ -1036,7 +1043,7 @@ mod tests {
                 let request=app.settings.pending[0].clone();
                 assert_eq!(local_target_removal(&request.method,&request.path),Some((project,old)));
                 app.backend.emit_for_test(crate::backend::Event::Request(request.id,Ok(serde_json::Value::Null)));
-                frame(&mut app,size,vec![]);
+                detail_frame(&mut app,vec![]);
                 let remaining=&app.sync_details.targets.as_ref().unwrap().entries;
                 assert_eq!(remaining.iter().map(|t|t.desktop).collect::<Vec<_>>(),vec![current]);
                 assert!(app.dialog.is_none());
