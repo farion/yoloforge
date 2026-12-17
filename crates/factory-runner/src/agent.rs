@@ -2719,6 +2719,7 @@ mod tests {
             location: crate::Location::Local,
             opencode_registration: Some(registration),
             managed_opencode: None,
+            replace_managed_opencode: false,
             journal: Some(path),
             repositories: None,
             workspace_root: Some(PathBuf::from("/prepared")),

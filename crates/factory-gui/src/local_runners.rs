@@ -61,6 +61,7 @@ pub struct Report {
 
 pub enum Outcome {
     Finished(Option<String>),
+    ClaudeConsentSaved(String),
     Waiting(String),
     RetryRestore { server: String },
     Failed { diagnostic: String, message: Option<String> },
@@ -151,6 +152,27 @@ fn save_claude_consent(root: &Path, login: &Path) -> Result<()> {
     atomic_json(&settings, &claude_agent_consent(&settings, login)?)
 }
 
+// Compare the saved opt-in with the running process configuration, not with
+// catalog availability: a missing Claude login must not cause restart loops.
+fn claude_restart_pending(root: &Path, id: RunnerId) -> Result<bool> {
+    let settings = root.join("managed-opencode.json");
+    if !settings.is_file() { return Ok(false); }
+    let settings: serde_json::Value = serde_json::from_slice(&fs::read(settings)?)?;
+    let Some(login) = settings["claude_agent_config_dir"].as_str() else { return Ok(false); };
+    let config = root.join(format!("opencode-{id}/config/opencode/opencode.jsonc"));
+    if !config.is_file() { return Ok(false); } // First startup already loads consent.
+    let active: serde_json::Value = serde_json::from_slice(&fs::read(config)?)?;
+    let allowed = active["policies"].as_array().and_then(|rules| rules.iter().rev()
+        .find(|rule| rule["action"] == "provider.use" && rule["resource"] == "claude-agent"))
+        .is_some_and(|rule| rule["effect"] == "allow");
+    Ok(!allowed || active["providers"]["claude-agent"]["settings"]["configDir"] != login)
+}
+
+fn consent_restart_waits(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref::<factory_protocol::client::ClientError>(),
+        Some(factory_protocol::client::ClientError::Http { code: Some(ErrorCode::InvalidRequest | ErrorCode::WorkConflict), .. }))
+}
+
 #[test]
 fn claude_agent_consent_keeps_the_runner_settings() {
     let root = tempfile::tempdir().unwrap();
@@ -166,6 +188,51 @@ fn claude_agent_consent_keeps_the_runner_settings() {
     assert!(claude_agent_consent(&settings, Path::new("relative")).is_err());
     fs::write(&settings, "[]").unwrap();
     assert!(claude_agent_consent(&settings, &login).is_err());
+}
+
+#[test]
+fn claude_consent_restarts_only_until_process_configuration_matches() {
+    let root = tempfile::tempdir().unwrap();
+    let id = RunnerId::new();
+    assert!(!claude_restart_pending(root.path(), id).unwrap());
+    let settings = root.path().join("managed-opencode.json");
+    atomic_json(&settings, &serde_json::json!({"port":4711})).unwrap();
+    assert!(!claude_restart_pending(root.path(), id).unwrap());
+    let login = root.path().join(".claude");
+    save_claude_consent(root.path(), &login).unwrap();
+    assert!(!claude_restart_pending(root.path(), id).unwrap(), "first start loads consent");
+    let config = root.path().join(format!("opencode-{id}/config/opencode/opencode.jsonc"));
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    atomic_json(&config, &serde_json::json!({})).unwrap();
+    assert!(claude_restart_pending(root.path(), id).unwrap(), "old saved consent is discovered");
+    let mut active = serde_json::json!({
+        "providers":{"claude-agent":{"settings":{"configDir":login}}},
+        "policies":[{"action":"provider.use","resource":"claude-agent","effect":"allow"}]
+    });
+    atomic_json(&config, &active).unwrap();
+    assert!(!claude_restart_pending(root.path(), id).unwrap(), "no catalog/login-dependent restart loop");
+    active["policies"].as_array_mut().unwrap().push(serde_json::json!({
+        "action":"provider.use","resource":"claude-agent","effect":"deny"
+    }));
+    atomic_json(&config, &active).unwrap();
+    assert!(claude_restart_pending(root.path(), id).unwrap(), "effective policy is the last one");
+    fs::write(&config, "invalid config").unwrap();
+    assert!(claude_restart_pending(root.path(), id).is_err());
+}
+
+#[test]
+fn claude_consent_waits_for_busy_fence_but_reports_auth_and_protocol_errors() {
+    use factory_protocol::client::ClientError;
+    for code in [ErrorCode::InvalidRequest, ErrorCode::WorkConflict] {
+        let error = ClientError::Http { status: 409.try_into().unwrap(),
+            code: Some(code), current_revision: None }.into();
+        assert!(consent_restart_waits(&error));
+    }
+    for error in [ClientError::InvalidResponse, ClientError::Http {
+        status: 403.try_into().unwrap(), code: Some(ErrorCode::Unauthorized), current_revision: None,
+    }] {
+        assert!(!consent_restart_waits(&error.into()));
+    }
 }
 
 fn lock(dir: &Path) -> Result<fs::File> {
@@ -376,6 +443,9 @@ fn start_instance(runner: &LocalRunner, instance: Option<InstanceId>) -> Result<
     crate::persistence::configure_bundled_opencode(&mut command)?;
     if let Some(instance) = instance {
         command.args(["--instance-id", &instance.to_string()]);
+    }
+    if runner.restarting.is_some() {
+        command.arg("--replace-managed-opencode");
     }
     command
         .args([
@@ -806,6 +876,7 @@ async fn remove(
 
 pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Report {
     let restoring = matches!(&action, Action::Restore);
+    let granting_claude = matches!(&action, Action::GrantClaude { .. });
     let starts_runner = restoring || matches!(&action, Action::Add | Action::Restart { .. });
     let result = async {
         if let Action::RemoveRemote(id) = action {
@@ -856,7 +927,7 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                     .context(crate::tr!("Dieser Runner wird nicht von der GUI verwaltet"))?;
                 ensure!(!runner.removing, crate::tr!("Dieser Runner wird gerade entfernt"));
                 save_claude_consent(&runner.root()?, &login)?;
-                Some(crate::tr!("Runner-Freigabe gespeichert. Künftig gestartete OpenCode-Prozesse nutzen sie; laufende Sessions bleiben unverändert.").into())
+                Some(crate::tr!("Freigabe gespeichert. Der Runner wird im Leerlauf automatisch neu gestartet und lädt die Claude-Modelle; laufende Sessions bleiben unverändert.").into())
             }
             Action::Restart { id, recovery_start } => {
                 let index = runners.iter().position(|r| r.id == id && r.visible(server))
@@ -887,16 +958,35 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                         } else {
                             create(client, &mut runners[index]).await?;
                             atomic_json(&catalog, &runners)?;
+                            if claude_restart_pending(&runners[index].root()?, runners[index].id)? {
+                                // The server atomically fences new work and rejects the
+                                // hold while sessions/commands still need this process.
+                                let mut restarting = runners[index].clone();
+                                let request = RequestId::new();
+                                restarting.restarting = Some(request);
+                                if let Err(error) = client.hold_runner_restart(restarting.id, request).await {
+                                    let error = anyhow::Error::from(error);
+                                    if consent_restart_waits(&error) { return Err(RestoreDeferred.into()); }
+                                    return Err(error);
+                                }
+                                runners[index] = restarting;
+                                atomic_json(&catalog, &runners)?;
+                                restart(client, &runners[index], false).await?;
+                                runners[index].restarting = None;
+                                atomic_json(&catalog, &runners)?;
+                                return Ok(());
+                            }
                             start_and_confirm(client, &runners[index]).await
                         }
                     }
                     .await;
                     if let Err(error) = restored {
                         if error.is::<ConfirmationPending>() {
-                            // A running process keeps trying on its own. Don't start it again.
-                        } else if factory_temporarily_unavailable(&error)
-                            && !runners[index].removing && runners[index].restarting.is_none()
-                        {
+                            // A persisted restart also needs confirmation and fence release.
+                            retry |= runners[index].restarting.is_some();
+                        } else if error.is::<RestoreDeferred>() || (factory_temporarily_unavailable(&error)
+                            && !runners[index].removing
+                        ) {
                             retry = true;
                         } else {
                             // Preserve the concrete cause for classification if only one runner failed.
@@ -919,7 +1009,12 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
     .await;
     Report {
         runners: load().ok(),
-        outcome: action_outcome(result, server, restoring, starts_runner),
+        outcome: if granting_claude {
+            match result {
+                Ok(Some(message)) => Outcome::ClaudeConsentSaved(message),
+                result => action_outcome(result, server, restoring, starts_runner),
+            }
+        } else { action_outcome(result, server, restoring, starts_runner) },
     }
 }
 

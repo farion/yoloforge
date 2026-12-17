@@ -97,6 +97,9 @@ struct Args {
     /// Factory-owned OpenCode v2.4.1 runtime; JSON with binary, port, and optional config.
     #[arg(long, conflicts_with = "opencode_registration")]
     managed_opencode: Option<PathBuf>,
+    /// Replace a verified orphan instead of adopting it (desktop holds the restart fence).
+    #[arg(long, requires = "managed_opencode")]
+    replace_managed_opencode: bool,
     #[arg(long)]
     journal: Option<PathBuf>,
     /// Private loopback control descriptor for a desktop-managed runner.
@@ -1315,7 +1318,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
     }
     let mut managed_child = if let Some(settings) = &args.managed_opencode {
         Some(managed_opencode::start(settings, args.opencode_registration.as_deref()
-            .expect("managed registration configured"), &args.server, args.allows_local_models()).await?)
+            .expect("managed registration configured"), &args.server, args.allows_local_models(), args.replace_managed_opencode).await?)
     } else {
         None
     };
@@ -1826,5 +1829,16 @@ mod startup_identity_tests {
             "factory-runner", "--id", &runner.to_string(), "--name", "Local",
         ]).unwrap();
         assert!(args.instance_id.is_none(), "Existing runner launch commands stay compatible");
+        assert!(!args.replace_managed_opencode, "normal recovery must preserve adopted sessions");
+    }
+
+    #[test]
+    fn desktop_restart_can_replace_an_orphan_only_with_a_managed_runtime() {
+        let runner = RunnerId::new().to_string();
+        let args = ["factory-runner", "--id", &runner, "--name", "Local",
+            "--replace-managed-opencode"];
+        assert!(Args::try_parse_from(args).is_err());
+        let args = Args::try_parse_from(args.into_iter().chain(["--managed-opencode", "/managed.json"])).unwrap();
+        assert!(args.replace_managed_opencode);
     }
 }

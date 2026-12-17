@@ -72,7 +72,7 @@ fn adopted_process_identity_uses_start_time_not_pid_or_name() {
 }
 
 #[cfg(target_os = "linux")]
-async fn adopt_running(registration: &Path, binary: &Path, server: &Path, port: u16) -> Result<Option<ManagedChild>> {
+async fn adopt_running(registration: &Path, binary: &Path, server: &Path, port: u16, replace: bool) -> Result<Option<ManagedChild>> {
     if check_loopback_port(port).is_ok() || !registration.is_file() {
         return Ok(None);
     }
@@ -115,10 +115,10 @@ async fn adopt_running(registration: &Path, binary: &Path, server: &Path, port: 
         let client = factory_opencode::OpenCodeClient::from_registration(registration)?;
         ensure!(matches!(client.status().await, OpenCodeStatus::Ready { version } if version == VERSION),
             "Zurückgebliebenes Factory-OpenCode antwortet nicht mit der erwarteten Version");
-        if !current {
+        if !current || replace {
             // Only a verified orphan belonging to this registration is replaced.
             // Never adopt an older process that still discovers ambient config.
-            eprintln!("Verwaistes Factory-OpenCode wird auf isolierte Konfigurationssuche umgestellt.");
+            eprintln!("Verwaistes Factory-OpenCode wird mit aktueller Runner-Konfiguration neu gestartet.");
             use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
             // Pin the process before signalling it; never risk a reused PID.
             // SAFETY: pid is positive; pidfd_open takes no pointers.
@@ -288,6 +288,7 @@ pub(crate) async fn start(
     registration: &Path,
     factory_url: &str,
     local: bool,
+    _replace_existing: bool,
 ) -> Result<ManagedChild> {
     let settings = read_settings(settings)?;
     let port = settings.port;
@@ -354,7 +355,7 @@ pub(crate) async fn start(
     probe_version(command(), Duration::from_secs(20)).await?;
     let server = factory_opencode::isolated_runtime::prepare(&root, &binary).await?;
     #[cfg(target_os = "linux")]
-    if let Some(child) = adopt_running(registration, &binary, &server, port).await? {
+    if let Some(child) = adopt_running(registration, &binary, &server, port, _replace_existing).await? {
         // Adoption is not a new process start: leave its configuration and integration intact.
         return Ok(child);
     }
@@ -1300,7 +1301,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let mut child = start(&settings, &registration, &factory_url, true).await.unwrap();
+        let mut child = start(&settings, &registration, &factory_url, true, false).await.unwrap();
         let descriptor: Value = serde_json::from_slice(&fs::read(&registration).unwrap()).unwrap();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         for resource in ["config", "credential"] {

@@ -629,7 +629,7 @@ pub(crate) fn claude_runner_result(app: &mut App, outcome: &crate::local_runners
     let pane = &mut app.models.pane;
     let Some(saving) = pane.claude_save.as_mut().filter(|saving| saving.awaiting_runner) else { return };
     match outcome {
-        crate::local_runners::Outcome::Finished(_) => {
+        crate::local_runners::Outcome::Finished(_) | crate::local_runners::Outcome::ClaudeConsentSaved(_) => {
             saving.runners.pop_front();
             saving.awaiting_runner = false;
             pane.claude_refresh = None;

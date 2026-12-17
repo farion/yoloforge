@@ -581,6 +581,7 @@ mod tests {
             location: crate::Location::Local,
             opencode_registration: Some(reg),
             managed_opencode: None,
+            replace_managed_opencode: false,
             journal: None,
             repositories: None,
             workspace_root: None,

@@ -3304,6 +3304,13 @@ fn runner_start_waits_without_error_and_automatic_restore_retries_for_the_same_f
     assert_eq!(app.notices.len(), 1);
     assert_eq!(app.notices[0].2, ToastKind::Info);
     assert!(app.action_errors.is_empty());
+    app.backend.emit_for_test(Event::LocalRunners(Report {
+        runners: None, outcome: Outcome::ClaudeConsentSaved("Freigabe gespeichert.".into()),
+    }));
+    app.receive();
+    assert!(app.restore_local_runners_at.is_some(), "saving consent automatically schedules activation");
+    assert!(app.take_due_local_runner_restore(std::time::Instant::now()));
+    assert!(app.action_errors.is_empty());
 }
 
 #[test]

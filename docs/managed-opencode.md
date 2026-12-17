@@ -326,10 +326,13 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    werden aber auf ihrem eigenen Rechner eingerichtet. **Speichern** trägt nur
    `claude_agent_config_dir` (Ordner aus `CLAUDE_CONFIG_DIR` oder `~/.claude`)
    in die `managed-opencode.json` dieses Runners ein; er meldet niemanden an und
-   speichert kein Token. Kein Runner wird neu gestartet und keine Session beendet.
-   Künftig gestartete OpenCode-Prozesse lesen die aktuelle Freigabe; bestehende
-   Prozesse behalten ihre bisherige Einstellung, auch bei Katalogaktualisierungen
-   und erneuter Übernahme eines laufenden Prozesses. Die GUI unterscheidet
+    speichert kein Token. Die GUI startet den Runner mit seinem verwalteten
+    OpenCode automatisch neu, sobald die Factory den Neustart im Leerlauf
+    freigibt. Laufende Sessions und Aufträge werden nicht unterbrochen; die GUI
+    versucht es währenddessen alle fünf Sekunden erneut. Auch früher gespeicherte
+    Freigaben werden beim Verbinden automatisch aktiviert. Die Factory selbst
+    muss dafür nicht neu gestartet werden. Ein Modellaufruf ist dafür nicht nötig.
+    Katalogaktualisierungen allein verändern die Prozessfreigabe nicht. Die GUI unterscheidet
    gespeicherte Freigaben von einer bereits aktiven Claude-Integration.
    Dieser Eintrag ist die ausdrückliche Zustimmung, dass der Runner die
    Claude-Code-Anmeldung dieses Benutzers verwenden darf.

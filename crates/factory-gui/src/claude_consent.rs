@@ -31,7 +31,7 @@ impl Row {
             } else if self.active {
                 crate::tr!("Claude-Integration aktiv")
             } else {
-                crate::tr!("Freigabe gespeichert; gilt für künftig gestartete OpenCode-Prozesse")
+                crate::tr!("Freigabe gespeichert; automatischer Runner-Neustart im Leerlauf, danach werden Claude-Modelle geladen")
             }
         } else if !self.local {
             crate::tr!("Kein Zugriff, muss vor Ort manuell freigegeben werden.")
@@ -40,7 +40,7 @@ impl Row {
         } else if self.target == Target::Factory {
             crate::tr!("Wirkt nach einem Neustart von YoloForge")
         } else {
-            crate::tr!("Gilt für künftig gestartete OpenCode-Prozesse; laufende Sessions bleiben unverändert")
+            crate::tr!("Wird im Leerlauf automatisch aktiviert; laufende Sessions bleiben unverändert")
         }
     }
 }
@@ -161,10 +161,10 @@ mod tests {
         let row = items.iter().find(|row| row.target == Target::Runner(id)).unwrap();
         assert!(row.selectable());
         assert!(Selection::default().selected(&items).contains(&Target::Runner(id)));
-        assert_eq!(row.status(), crate::tr!("Gilt für künftig gestartete OpenCode-Prozesse; laufende Sessions bleiben unverändert"));
+        assert_eq!(row.status(), crate::tr!("Wird im Leerlauf automatisch aktiviert; laufende Sessions bleiben unverändert"));
         let mut saved = Row { target: row.target, name: row.name.clone(),
             granted: true, active: false, local: true, blocked: None };
-        assert_eq!(saved.status(), crate::tr!("Freigabe gespeichert; gilt für künftig gestartete OpenCode-Prozesse"));
+        assert_eq!(saved.status(), crate::tr!("Freigabe gespeichert; automatischer Runner-Neustart im Leerlauf, danach werden Claude-Modelle geladen"));
         saved.active = true;
         assert_eq!(saved.status(), crate::tr!("Claude-Integration aktiv"));
         app.local_runners[0].removing = true;

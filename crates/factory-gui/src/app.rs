@@ -4469,6 +4469,10 @@ impl App {
                     self.restoring_local_runners = false;
                     if let Some(runners) = runners { self.local_runners = runners; }
                     match outcome {
+                        Outcome::ClaudeConsentSaved(message) => {
+                            self.restore_local_runners_at = Some(Instant::now());
+                            self.notice(message);
+                        }
                         Outcome::Finished(Some(message)) | Outcome::Waiting(message) => self.notice(message),
                         Outcome::Finished(None) => {},
                         Outcome::RetryRestore { server } => {
