@@ -2,6 +2,16 @@
     <string name="engineer_clear_title">Clear Engineer history</string>
     <string name="engineer_clear_action">Clear</string>
     <string name="engineer_clear_confirmation">The entire Engineer conversation context, including earlier sessions, will be permanently deleted. Clearing is blocked by running work, queued messages or pending publications. Intent, validation and release logs are preserved.</string>
+    <string name="prompt_delivery_action">Delivery action</string>
+    <string name="prompt_delivery_pending">Processing delivery action.</string>
+    <string name="prompt_delivery_queue">Send after completion</string>
+    <string name="prompt_delivery_steer">Send at next step</string>
+    <string name="prompt_delivery_interrupt">Interrupt and send</string>
+    <string name="prompt_delivery_cancel">Withdraw prompt</string>
+    <string name="prompt_mode_queue">After completion</string>
+    <string name="prompt_mode_steer">At next step</string>
+    <string name="prompt_mode_interrupting">Interruption requested</string>
+    <string name="prompt_delivery_unsupported">This session does not support this delivery action yet.</string>
     <string name="chat_intent_enqueue">Enqueue Intent</string>
     <string name="chat_intent_save_draft">Save draft</string>
     <string name="chat_intent_saved">Intent saved and enqueued. Open</string>

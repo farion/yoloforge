@@ -343,7 +343,8 @@ fn session_prompt_target(request: &PendingWrite) -> Option<(CommandId, bool)> {
         (request.path.strip_prefix("/v1/directs/")?, true)
     };
     let (id, action) = path.split_once('/')?;
-    if action != "prompt" && (direct || !matches!(action, "queued-prompt" | "manual-prompt")) {
+    if !(if direct {matches!(action,"prompt"|"idle/prompt")}
+        else {matches!(action,"prompt"|"queued-prompt"|"manual-prompt"|"idle/manual-prompt")}) {
         return None;
     }
     Some((id.parse().ok()?, direct))
@@ -1383,7 +1384,8 @@ impl App {
                         && command.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn))));
             if prompt.native_message_id.as_ref().is_some_and(|id| archived_messages.contains(id.as_str()))
                 || (prompt.native_message_id.is_none() && command.is_some_and(|id| archived_messages.contains(agent_message_id(id).as_str())))
-                || durable_history {
+                || durable_history || prompt.steering.is_some_and(|(command,prompt)|self.snapshot.as_ref().is_some_and(|s|
+                    s.prompt_deliveries.iter().any(|d|d.command_id==command && d.prompt_request_id==prompt && d.actual=="cancelled"))) {
                 archived.push(key);
                 continue;
             }
@@ -1404,6 +1406,18 @@ impl App {
             prompts.insert(key.1, (prompt.clone(), color));
         }
         for key in archived { self.queued_session_prompts.remove(&key); }
+        if let Some(snapshot)=&self.snapshot {
+            for state in &snapshot.prompt_deliveries {
+                let id=queued_prompt_message_id(state.prompt_request_id);
+                if state.actual=="cancelled" || archived_messages.contains(id.as_str())
+                    || !snapshot.commands.iter().any(|c|c.id==state.command_id && c.session_root()==tab.root)
+                    || prompts.values().any(|(p,_)|p.native_message_id.as_deref()==Some(&id)) {continue;}
+                let mut prompt=crate::conversation::SubmittedPrompt::new(&state.prompt,state.attachments.iter().map(String::as_str));
+                prompt.native_message_id=Some(id);
+                prompt.steering=Some((state.command_id,state.prompt_request_id));
+                prompts.insert(u64::MAX-state.sequence,(prompt,crate::conversation::PENDING_PROMPT_MARKER));
+            }
+        }
         if let Some(deferred) = self.snapshot.as_ref().and_then(|s| s.deferred_manual_turns.iter()
             .find(|c| c.session_root() == tab.root)).filter(|c| !self.queued_session_prompts
                 .range((tab.root, 0)..=(tab.root, u64::MAX)).any(|(_, (_, execution, _))| *execution == Some(c.id)))
@@ -2916,6 +2930,12 @@ impl App {
                     self.settings.question_drafts.retain(|draft| draft.server != self.server
                         || !s.questions.iter().any(|q| q.id == draft.question && q.state == QuestionState::Answered));
                     self.settings_dirty |= self.settings.question_drafts.len() != before;
+                    for state in &s.prompt_deliveries {
+                        if let Some(error)=state.error.as_ref().filter(|error|!self.snapshot.as_ref().is_some_and(|old|
+                            old.prompt_deliveries.iter().any(|previous|previous.operation_id==state.operation_id && previous.error.as_ref()==Some(error)))) {
+                            self.notice_error(error.clone());
+                        }
+                    }
                     self.snapshot = Some(std::sync::Arc::new(s));
                     if direct_preparation_failed {
                         self.notice_error(crate::tr!("Chat konnte nicht gestartet werden. Details stehen im Log."));

@@ -1,5 +1,20 @@
 use super::*;
 
+pub(super) async fn poll_prompt_delivery(
+    State(app): State<App>, Path((runner, id)): Path<(RunnerId, CommandId)>,
+    headers: HeaderMap, body: Result<Json<PromptDeliveryPoll>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid prompt delivery poll");
+    };
+    let _guard = match runner_access(&app, runner, &headers).await {
+        Ok(guard) => guard,
+        Err(error) => return *error,
+    };
+    let store = app.store.clone();
+    db_call(RequestId::new(), move || store.poll_prompt_delivery(runner, id, body)).await
+}
+
 pub(super) async fn settle_waiting_turn(
     State(app): State<App>, Path((runner, id)): Path<(RunnerId, CommandId)>,
     headers: HeaderMap, body: Result<Json<SessionPromptQueuePoll>, JsonRejection>,

@@ -1047,10 +1047,27 @@ impl OpenCodeClient {
         Ok(())
     }
     pub async fn steer_inbox_prompt(&self, session: &str, id: &str) -> Result<bool> {
+        self.set_inbox_prompt_delivery(session, id, "steer").await
+    }
+
+    /// Change custody of the existing inbox item, never submit another message.
+    /// A missing item may already have been consumed; callers must reconcile history.
+    pub async fn set_inbox_prompt_delivery(&self, session: &str, id: &str, delivery: &str) -> Result<bool> {
         safe_id(session)?;
         safe_id(id)?;
+        ensure!(matches!(delivery, "queue" | "steer"), "Invalid inbox delivery");
         Ok(self.request(Method::PATCH, &format!("/api/session/{session}/inbox/{id}"),
-            Some(serde_json::json!({"delivery":"steer"}))).await?.is_some())
+            Some(serde_json::json!({"delivery":delivery}))).await?.is_some())
+    }
+
+    /// Native interruption preserves changes and resumes only steering/control input.
+    /// External work is not guaranteed to stop when this request completes.
+    pub async fn interrupt_and_resume(&self, session: &str) -> Result<bool> {
+        safe_id(session)?;
+        let value=self.request(Method::POST, &format!("/api/session/{session}/interrupt?resume=true"), None).await?
+            .context("Native interruption endpoint is unavailable")?;
+        value["interrupted"].as_bool().or_else(||value["data"]["interrupted"].as_bool())
+            .context("Invalid native interruption response")
     }
 
     pub async fn cancel_inbox_prompt(&self, session: &str, id: &str) -> Result<()> {

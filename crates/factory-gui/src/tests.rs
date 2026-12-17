@@ -2411,6 +2411,110 @@ fn queued_session_prompt_continuation_is_replaced_by_the_next_turns_archived_mes
 }
 
 #[test]
+fn prompt_delivery_composer_sends_attachments_once_and_keeps_normal_send_queued() {
+    let mut app=fixture();
+    let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let project=snapshot.projects[0].id;
+    let command=&mut snapshot.commands[0];
+    command.workspace_spec=Some(WorkspaceSpec {project_id:project,branch:"factory/test".into(),base_branch:"main".into(),
+        target_git:None,checkpoint:None,setup:Some(ProjectSetup {repository_source:"factory:managed".into(),
+        repository_path:String::new(),runner_id:command.runner_id,service_registration:String::new(),harness:None})});
+    let root=command.session_root();
+    command.agent_spec.as_mut().unwrap().factory_handoff=true;
+    command.agent_progress.as_mut().unwrap().phase=AgentPhase::Running;
+    snapshot.questions.clear();
+    snapshot.server_capabilities.extend([SESSION_CHAT_CAPABILITY.into(),SESSION_PROMPT_QUEUE_CAPABILITY.into(),SESSION_PROMPT_DELIVERY_CAPABILITY.into()]);
+    snapshot.runners[0].capabilities.extend([SESSION_PROMPT_QUEUE_CAPABILITY.into(),SESSION_PROMPT_DELIVERY_CAPABILITY.into()]);
+    app.open_session(project,root);
+    let ctx=app.backend.context().clone();
+    let draw=|app:&mut App,events|ctx.run(egui::RawInput {
+        screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1360.,900.))),events,..Default::default()
+    },|ctx|app.draw_shell(ctx));
+    for (index,expected) in ["steer","interrupt","queue","steer","queue","interrupt","queue","queue","queue"].into_iter().enumerate() {
+        let _=draw(&mut app,vec![]);
+        let composer=app.session_prompts.get_mut(&root).unwrap();
+        composer.draft.prompt=format!("Follow-up {index}");
+        composer.draft.files=vec![PromptFile::from_bytes("notes.txt".into(),b"attached text").unwrap()];
+        let mut png=std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(2,2).write_to(&mut png,image::ImageFormat::Png).unwrap();
+        composer.draft.images=vec![PromptImage::from_bytes("screenshot.png".into(),png.get_ref()).unwrap()];
+        let _=draw(&mut app,vec![]);
+        let editor:egui::Rect=ctx.data(|d|d.get_temp(egui::Id::new("test-task-prompt"))).unwrap();
+        let panel:egui::Rect=ctx.data(|d|d.get_temp(egui::Id::new(("test-session-prompt-panel",root)))).unwrap();
+        let _=draw(&mut app,click_events(editor.intersect(panel).center()));
+        if matches!(index,3|5|7) {
+            let menu:egui::Rect=ctx.data(|d|d.get_temp(egui::Id::new("test-session-delivery-menu"))).unwrap();
+            let _=draw(&mut app,click_events(menu.center()));
+            let _=draw(&mut app,vec![]);
+            let mode=match expected {"steer"=>PromptDelivery::Steer,"interrupt"=>PromptDelivery::Interrupt,_=>PromptDelivery::Queue};
+            let choice:egui::Rect=ctx.data(|d|d.get_temp(egui::Id::new(("test-session-delivery-choice",mode as u8)))).unwrap();
+            let _=draw(&mut app,click_events(choice.center()));
+        }else if matches!(index,0|1) {
+            let _=draw(&mut app,enter_events(if index==0 {egui::Modifiers::CTRL}else{egui::Modifiers::CTRL|egui::Modifiers::ALT}));
+        }else{
+            let send:egui::Rect=ctx.data(|d|d.get_temp(egui::Id::new(("test-session-prompt-submit",root)))).unwrap();
+            let _=draw(&mut app,click_events(send.center()));
+        }
+        assert_eq!(app.settings.pending.len(),1,"One action must create exactly one submission");
+        let request=app.settings.pending[0].clone();
+        assert_eq!(request.body["delivery"],expected);
+        assert_eq!(request.body["files"][0]["name"],"notes.txt");
+        assert_eq!(request.body["images"][0]["name"],"screenshot.png");
+        assert_eq!(request.body["prompt"],format!("Follow-up {index}"));
+        let request_id=serde_json::from_value(request.body["request_id"].clone()).unwrap();
+        app.backend.emit_for_test(crate::backend::Event::Request(request.id,Ok(json!(QueuedPromptReceipt {
+            request_id,root,command_id:root,continuation:false,
+        }))));
+        app.receive();
+        let _=draw(&mut app,vec![]);
+        assert!(app.settings.pending.is_empty());
+    }
+    let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.commands[0].state=CommandState::Succeeded;
+    snapshot.commands[0].agent_progress.as_mut().unwrap().phase=AgentPhase::Succeeded;
+    snapshot.manual_sessions.push(root);
+    let _=draw(&mut app,vec![]);
+    app.session_prompts.get_mut(&root).unwrap().draft.prompt="Idle follow-up".into();
+    let _=draw(&mut app,vec![]);
+    let editor:egui::Rect=ctx.data(|d|d.get_temp(egui::Id::new("test-task-prompt"))).unwrap();
+    let panel:egui::Rect=ctx.data(|d|d.get_temp(egui::Id::new(("test-session-prompt-panel",root)))).unwrap();
+    let _=draw(&mut app,click_events(editor.intersect(panel).center()));
+    let _=draw(&mut app,enter_events(egui::Modifiers::CTRL|egui::Modifiers::ALT));
+    assert_eq!(app.settings.pending.len(),1);
+    assert_eq!(app.settings.pending[0].path,format!("/v1/commands/{root}/idle/manual-prompt"),
+        "An idle action must not silently queue behind a concurrently started execution");
+}
+
+#[test]
+fn prompt_delivery_restarts_restore_waiting_input_and_withdrawal_never_removes_history() {
+    let mut app=fixture();
+    let root=app.snapshot.as_ref().unwrap().commands[0].session_root();
+    let request_id=RequestId::new();
+    let id=queued_prompt_message_id(request_id);
+    let state=PromptDeliveryState {
+        sequence:7,prompt:"durable follow-up".into(),attachments:vec!["notes.txt".into()],
+        command_id:root,prompt_request_id:request_id,operation_id:RequestId::new(),requested:PromptDelivery::Steer,
+        actual:"steer".into(),pending:false,error:None,interrupt_dispatched:false,
+    };
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).prompt_deliveries=vec![state];
+    app.open_session(app.settings.project.unwrap(),root);
+    assert!(app.queued_session_prompts.is_empty(),"No client-local request cache is needed after restart");
+    let restored=app.submitted_session_prompts(0);
+    assert_eq!(restored.len(),1);
+    let prompt=&restored.values().next().unwrap().0;
+    assert_eq!(prompt.native_message_id.as_deref(),Some(id.as_str()));
+    assert_eq!(prompt.steering,Some((root,request_id)));
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).prompt_deliveries[0].actual="cancelled".into();
+    assert!(app.submitted_session_prompts(0).is_empty());
+    app.tabs[0].archives.insert(root,vec![Arc::new(ArchivedMessage {
+        sequence:1,sample_revision:1,captured_unix_ms:1,message:json!({"id":id,"type":"user","text":"durable follow-up"}),
+    })]);
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).prompt_deliveries[0].actual="delivered".into();
+    assert!(app.submitted_session_prompts(0).is_empty());
+    assert_eq!(app.tabs[0].archives[&root].len(),1,"Consumed messages remain visible in native history");
+}
+
+#[test]
 fn queued_session_prompt_is_rendered_in_the_transcript_before_archive_arrives() {
     let mut app = fixture();
     Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();

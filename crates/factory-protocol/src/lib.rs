@@ -523,6 +523,8 @@ pub struct Snapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manual_sessions: Vec<CommandId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompt_deliveries: Vec<PromptDeliveryState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deferred_manual_turns: Vec<RunnerCommand>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub draft_resets: Vec<DraftReset>,
@@ -774,6 +776,64 @@ pub fn session_interruptible(command: &RunnerCommand) -> bool {
         && command.agent_spec.as_ref().is_some_and(|s| factory_agent_name(&s.role).is_none())
         && command.agent_progress.as_ref().is_some_and(|p| matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput))
 }
+pub const SESSION_PROMPT_DELIVERY_CAPABILITY: &str = "session-prompt-delivery-v1";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptDelivery {
+    #[default]
+    Queue,
+    Steer,
+    Interrupt,
+    Cancel,
+}
+
+impl PromptDelivery {
+    pub fn native(self) -> &'static str {
+        if matches!(self, Self::Queue) { "queue" } else { "steer" }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PromptDeliveryState {
+    pub sequence: u64,
+    pub prompt: String,
+    pub attachments: Vec<String>,
+    pub command_id: CommandId,
+    pub prompt_request_id: RequestId,
+    pub operation_id: RequestId,
+    pub requested: PromptDelivery,
+    /// Native observation or transient dispatch: preparing, queue, steer,
+    /// interrupting, delivered or cancelled. Interruption is never a queue mode.
+    pub actual: String,
+    pub pending: bool,
+    pub interrupt_dispatched: bool,
+    pub error: Option<String>,
+}
+
+impl PromptDeliveryState {
+    pub fn can_change(&self) -> bool {
+        (!self.pending && matches!(self.actual.as_str(),"queue"|"steer"))
+            || (self.actual=="preparing" && self.operation_id==self.prompt_request_id)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangePromptDelivery {
+    pub request_id: RequestId,
+    pub command_id: CommandId,
+    pub prompt_request_id: RequestId,
+    pub delivery: PromptDelivery,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PromptDeliveryPoll {
+    pub ownership_epoch: u64,
+    pub after: u64,
+    #[serde(default)]
+    pub observations: Vec<PromptDeliveryState>,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -786,6 +846,8 @@ pub struct QueueSessionPrompt {
     pub files: Vec<PromptFile>,
     #[serde(default)]
     pub allow_continuation: bool,
+    #[serde(default)]
+    pub delivery: PromptDelivery,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -119,13 +119,18 @@ impl Store {
     }
 
     pub(crate) fn prompt_direct_with_runner_support(&self, id: CommandId, body: PromptDirect, runner_supports_directs: bool) -> Result<Direct> {
-        let result = self.mutate(body.request_id, &format!("direct.prompt/{id}"), &body, |tx| {
+        self.prompt_direct_when_idle(id,body,runner_supports_directs,false)
+    }
+
+    pub(crate) fn prompt_direct_when_idle(&self, id: CommandId, body: PromptDirect, runner_supports_directs: bool, require_idle: bool) -> Result<Direct> {
+        let result = self.mutate(body.request_id, &format!("direct.{}{id}",if require_idle {"idle_prompt/"}else{"prompt/"}), &body, |tx| {
             let mut direct = load(tx, id)?;
             if direct.release_agent {
                 let canonical:String=tx.query_row("SELECT direct_id FROM release_agents WHERE project_id=$1",
                     [direct.project_id.to_string()],|r|r.get(0))?;
                 direct=load(tx,canonical.parse().map_err(|_|StoreError::Internal)?)?;
             }
+            if require_idle && busy(tx,&direct)? {return Err(StoreError::WorkConflict);}
             if direct.state == DirectState::Archived && !direct.release_agent {
                 return Err(StoreError::WorkConflict);
             }

@@ -7,7 +7,8 @@ use anyhow::{ensure, Context, Result};
 use factory_core::*;
 use factory_opencode::OpenCodeClient;
 use factory_protocol::client::FactoryClient;
-use factory_protocol::{queued_prompt_message_id, ObserveAgent, QueuedSessionPrompt, SessionPromptQueuePoll, SessionPromptSteeringPoll};
+use factory_protocol::{queued_prompt_message_id, ObserveAgent, QueuedSessionPrompt, SessionPromptQueuePoll, SessionPromptSteeringPoll,
+    PromptDelivery, PromptDeliveryState, PromptDeliveryPoll};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -218,9 +219,71 @@ async fn resume_followups(client: &OpenCodeClient, session: &str, waiting: usize
 async fn process_steering(
     factory: &FactoryClient, registration: RegistrationId, record: &Record,
     client: &OpenCodeClient, session: &str,
-) {
-    let Some((after, _)) = record.agent.as_ref().and_then(|e| e.queued_prompt) else { return };
+) -> bool {
+    let Some((after, _)) = record.agent.as_ref().and_then(|e| e.queued_prompt) else { return true };
     let command = &record.command;
+    let delivery: Result<bool> = async {
+        let poll = PromptDeliveryPoll { ownership_epoch: command.ownership_epoch, after, observations: Vec::new() };
+        let states = factory.poll_prompt_delivery(command.runner_id,registration,command.id,&poll).await?;
+        let mut observations=Vec::new();
+        for mut state in states.iter().filter(|s|s.sequence<=after && !matches!(s.actual.as_str(),"delivered"|"cancelled")).cloned() {
+            let result: Result<()> = async {
+                if state.interrupt_dispatched && state.pending || state.actual=="interrupting" {
+                    // This durable dispatch marker precedes the native POST.
+                    // Never repeat a hard interruption after a process/receipt
+                    // loss: the resumed work might already be a different step.
+                    state.pending=false;
+                    state.error=Some("Interruption dispatch stopped before its final state read; steering input is retained. Choose interrupt again if needed.".into());
+                    reconcile_prompt_delivery(client,session,&mut state).await?;
+                } else if should_dispatch_prompt_interrupt(&state) {
+                    state.error=None;
+                    state.requested=PromptDelivery::Steer;
+                    let result=reconcile_prompt_delivery(client,session,&mut state).await;
+                    state.requested=PromptDelivery::Interrupt;
+                    result?;
+                    if state.actual=="steer" && client.active(session).await? {
+                        state.actual="interrupting".into();
+                        state.pending=true;
+                        state.interrupt_dispatched=true;
+                        let confirmed=factory.poll_prompt_delivery(command.runner_id,registration,command.id,
+                            &PromptDeliveryPoll { observations:vec![state.clone()],..poll.clone() }).await?;
+                        ensure!(confirmed.iter().any(|s|s.operation_id==state.operation_id && s.actual=="interrupting"),
+                            "Interruption dispatch ownership changed");
+                        let inbox=client.session_items(session,"inbox").await?;
+                        let id=queued_prompt_message_id(state.prompt_request_id);
+                        let interruption=if inbox.as_array().unwrap().iter().any(|m|m["id"]==id) {
+                            client.interrupt_and_resume(session).await
+                        }else {Ok(false)};
+                        state.pending=false;
+                        state.actual="steer".into();
+                        state.error=interruption.err().map(|error|format!("Native interruption failed: {error:#}. Steering input is retained."));
+                        reconcile_prompt_delivery(client,session,&mut state).await?;
+                    }
+                } else {
+                    if state.pending { state.error=None; }
+                    reconcile_prompt_delivery(client,session,&mut state).await?;
+                }
+                Ok(())
+            }.await;
+            match result {
+                Ok(())=>{},
+                Err(error)=>{
+                    state.error=Some(format!("{error:#}"));
+                    state.pending=state.actual!="interrupting";
+                },
+            }
+            observations.push(state);
+        }
+        let latest=if !observations.is_empty() {
+            factory.poll_prompt_delivery(command.runner_id,registration,command.id,
+                &PromptDeliveryPoll { observations,..poll }).await?
+        }else{states};
+        Ok(prompt_delivery_allows_wake(&latest,after))
+    }.await;
+    let can_wake=match delivery {
+        Ok(can_wake)=>can_wake,
+        Err(error)=>{eprintln!("Prompt delivery reconciliation for {}: {error:#}",command.id);false},
+    };
     let poll = |settled| async move {
         factory.poll_session_prompt_steering(command.runner_id, registration, command.id,
             &SessionPromptSteeringPoll { ownership_epoch: command.ownership_epoch, after, settled }).await
@@ -235,6 +298,63 @@ async fn process_steering(
         // A failed promotion must not stop normal queue delivery or the current turn.
         eprintln!("Prompt steering for {} will be retried while running: {error:#}", command.id);
     }
+    can_wake
+}
+
+fn should_dispatch_prompt_interrupt(state: &PromptDeliveryState) -> bool {
+    state.pending && state.requested==PromptDelivery::Interrupt && !state.interrupt_dispatched
+        && state.actual!="interrupting"
+}
+
+fn prompt_delivery_allows_wake(states: &[PromptDeliveryState], after: u64) -> bool {
+    !states.iter().any(|s|s.sequence<=after && s.requested==PromptDelivery::Cancel
+        && !matches!(s.actual.as_str(),"delivered"|"cancelled"))
+}
+
+async fn reconcile_prompt_delivery(
+    client: &OpenCodeClient, session: &str, state: &mut PromptDeliveryState,
+) -> Result<()> {
+    let id=queued_prompt_message_id(state.prompt_request_id);
+    let inbox=client.session_items(session,"inbox").await?;
+    let item=inbox.as_array().unwrap().iter().find(|item|item["id"]==id);
+    let mut applied=!state.pending;
+    if let Some(item)=item {
+        ensure!(item["type"]=="user","Native inbox item is not a user prompt");
+        let actual=item["delivery"].as_str().context("Native inbox delivery missing")?;
+        ensure!(matches!(actual,"queue"|"steer"),"Unexpected native inbox delivery");
+        state.actual=actual.into();
+        if state.pending {
+            if state.requested==PromptDelivery::Cancel {
+                client.cancel_inbox_prompt(session,&id).await?;
+            } else {
+                if actual!=state.requested.native() {
+                    applied=client.set_inbox_prompt_delivery(session,&id,state.requested.native()).await?;
+                } else {applied=true;}
+            }
+        }
+    }
+    // Both PATCH and DELETE can race native consumption. History wins and is
+    // never deleted. No absence path is allowed to re-submit this prompt.
+    let inbox=client.session_items(session,"inbox").await?;
+    if let Some(item)=inbox.as_array().unwrap().iter().find(|item|item["id"]==id) {
+        state.actual=item["delivery"].as_str().context("Native delivery missing")?.into();
+        state.pending &= state.requested==PromptDelivery::Cancel || state.actual!=state.requested.native();
+    } else if client.message(session,&id).await?.is_some_and(|m|m["type"]=="user") {
+        state.actual="delivered".into();
+        state.pending=false;
+        if state.requested==PromptDelivery::Cancel {
+            state.error=Some("Prompt already delivered; withdrawal was not applied".into());
+        } else if !applied && state.operation_id!=state.prompt_request_id {
+            state.error=Some("Prompt is already delivered; its delivery mode can no longer be changed".into());
+        }
+    } else if state.requested==PromptDelivery::Cancel {
+        state.actual="cancelled".into();
+        state.pending=false;
+        state.error=None;
+    } else {
+        anyhow::bail!("Native inbox item and message are missing; retrying the state read without resubmission");
+    }
+    Ok(())
 }
 
 const INACTIVE_RESULT_GRACE_MS: u64 = 10_000;
@@ -1220,7 +1340,25 @@ async fn advance(
     let waiting = refresh_session_questions(client, record).await?;
     if admitted {
         if let Some((factory, registration)) = factory {
+            if !process_steering(factory,registration,record,client,&session_id).await {
+                return Ok(progress(&command,AgentPhase::Running,
+                    "Queue-Aktionen werden mit Factory und OpenCode abgeglichen; automatisches Starten wartet auf die Serverantwort"));
+            }
             if let Some(next) = poll_followup(factory, registration, record, false).await? {
+                let after=record.agent.as_ref().and_then(|e|e.queued_prompt).map_or(0,|(sequence,_)|sequence);
+                let deliveries=factory.poll_prompt_delivery(command.runner_id,registration,command.id,
+                    &PromptDeliveryPoll {ownership_epoch:command.ownership_epoch,after,observations:vec![]}).await?;
+                if deliveries.iter().any(|s|s.sequence==next.sequence && s.requested==PromptDelivery::Cancel) {
+                    // A withdrawal accepted before native admission must not
+                    // submit the input merely to delete it afterwards. Persist
+                    // the cursor first; reconciliation still checks for a native
+                    // item left behind by a previously lost admission receipt.
+                    record.agent.as_mut().unwrap().queued_prompt=Some((next.sequence,next.input.request_id));
+                    record_idle_observation(journal,record,false)?;
+                    tokio::task::block_in_place(||journal.save(record))?;
+                    process_steering(factory,registration,record,client,&session_id).await;
+                    return Ok(progress(&command,AgentPhase::Running,"Withdrawing the waiting prompt without resubmission"));
+                }
                 let current = tokio::task::block_in_place(|| crate::publication::execution_workspace(journal, record, args, false))?;
                 ensure!(current == execution.workspace, "Workspace identity changed before queued prompt");
                 if !next.input.files.is_empty() {
@@ -1258,7 +1396,6 @@ async fn advance(
                 process_steering(factory, registration, record, client, &session_id).await;
                 return Ok(progress(&command, AgentPhase::Running, "Follow-up admitted to the OpenCode queue"));
             }
-            process_steering(factory, registration, record, client, &session_id).await;
         }
     }
     if execution.queued_prompt.is_some() {
@@ -2069,6 +2206,145 @@ mod tests {
         assert_eq!(inbox[1]["delivery"], "steer");
         assert_eq!(interrupts.load(Ordering::SeqCst), 0, "Neither Send nor explicit steering may interrupt");
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn prompt_delivery_reconciles_identity_withdrawal_races_and_native_resume() {
+        use axum::{extract::{Path,State,Query}, http::StatusCode, response::IntoResponse, routing::{get,patch,post}};
+        #[derive(Default)]
+        struct Native {
+            inbox:Vec<serde_json::Value>, messages:Vec<serde_json::Value>,
+            lose_patch:bool, consume_patch:bool, consume_delete:bool, interrupts:usize,
+        }
+        type Shared=Arc<std::sync::Mutex<Native>>;
+        let native:Shared=Arc::default();
+        let mut state=PromptDeliveryState {
+            sequence:1,prompt:"same input".into(),attachments:vec!["notes.txt".into()],
+            command_id:CommandId::new(),prompt_request_id:RequestId::new(),operation_id:RequestId::new(),
+            requested:PromptDelivery::Steer,actual:"queue".into(),pending:true,error:None,interrupt_dispatched:false,
+        };
+        let id=queued_prompt_message_id(state.prompt_request_id);
+        let other=queued_prompt_message_id(RequestId::new());
+        native.lock().unwrap().inbox=vec![
+            json!({"id":id,"type":"user","delivery":"queue","payload":{"text":"same input"}}),
+            json!({"id":other,"type":"user","delivery":"queue"}),
+        ];
+        let app=Router::new()
+            .route("/api/session/ses_test/inbox",get(|State(s):State<Shared>|async move{
+                Json(json!({"data":s.lock().unwrap().inbox}))
+            }))
+            .route("/api/session/ses_test/message/{id}",get(|State(s):State<Shared>,Path(id):Path<String>|async move{
+                let state=s.lock().unwrap();
+                if let Some(message)=state.messages.iter().find(|m|m["id"]==id) {
+                    Json(json!({"data":message})).into_response()
+                }else{StatusCode::NOT_FOUND.into_response()}
+            }))
+            .route("/api/session/ses_test/inbox/{id}",patch(|State(s):State<Shared>,Path(id):Path<String>,Json(body):Json<serde_json::Value>|async move{
+                let mut state=s.lock().unwrap();
+                let Some(index)=state.inbox.iter().position(|m|m["id"]==id)else{return StatusCode::NOT_FOUND.into_response()};
+                if state.consume_patch {
+                    state.consume_patch=false;
+                    let item=state.inbox.remove(index);state.messages.push(item);
+                    return StatusCode::NOT_FOUND.into_response();
+                }
+                state.inbox[index]["delivery"]=body["delivery"].clone();
+                if std::mem::take(&mut state.lose_patch) {StatusCode::SERVICE_UNAVAILABLE.into_response()}
+                else {Json(json!({"data":state.inbox[index]})).into_response()}
+            }).delete(|State(s):State<Shared>,Path(id):Path<String>|async move{
+                let mut state=s.lock().unwrap();
+                if let Some(index)=state.inbox.iter().position(|m|m["id"]==id){
+                    let item=state.inbox.remove(index);
+                    if std::mem::take(&mut state.consume_delete){state.messages.push(item);}
+                }
+                Json(json!({"data":true}))
+            }))
+            .route("/api/session/ses_test/interrupt",post(|State(s):State<Shared>,Query(query):Query<std::collections::BTreeMap<String,String>>|async move{
+                assert_eq!(query.get("resume").map(String::as_str),Some("true"));
+                let mut state=s.lock().unwrap();state.interrupts+=1;
+                let mut i=0;
+                while i<state.inbox.len(){
+                    if state.inbox[i]["delivery"]=="steer" {let item=state.inbox.remove(i);state.messages.push(item);}
+                    else {i+=1;}
+                }
+                Json(json!({"data":{"interrupted":true}}))
+            })).with_state(native.clone());
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dir=tempfile::tempdir().unwrap();
+        let registration=dir.path().join("registration.json");
+        std::fs::write(&registration,json!({"url":format!("http://{}",listener.local_addr().unwrap()),"password":"test"}).to_string()).unwrap();
+        let server=tokio::spawn(async move{axum::serve(listener,app).await.unwrap()});
+        let client=OpenCodeClient::from_registration(&registration).unwrap();
+        native.lock().unwrap().lose_patch=true;
+        assert!(reconcile_prompt_delivery(&client,"ses_test",&mut state).await.is_err());
+        reconcile_prompt_delivery(&client,"ses_test",&mut state).await.unwrap();
+        assert_eq!(state.actual,"steer");assert!(!state.pending);
+        assert_eq!(native.lock().unwrap().interrupts,0,"Steering never interrupts model/tools");
+        assert_eq!(native.lock().unwrap().inbox[0]["id"],id);
+        state.requested=PromptDelivery::Queue;state.pending=true;
+        reconcile_prompt_delivery(&client,"ses_test",&mut state).await.unwrap();
+        assert_eq!(state.actual,"queue");
+        state.requested=PromptDelivery::Steer;state.pending=true;
+        native.lock().unwrap().consume_patch=true;
+        reconcile_prompt_delivery(&client,"ses_test",&mut state).await.unwrap();
+        assert_eq!(state.actual,"delivered");assert!(state.error.is_some());
+        assert_eq!(native.lock().unwrap().messages.len(),1);
+        // A withdrawal racing consumption keeps the existing chat message.
+        {
+            let mut n=native.lock().unwrap();let item=n.messages.pop().unwrap();n.inbox.insert(0,item);n.consume_delete=true;
+        }
+        state.requested=PromptDelivery::Cancel;state.pending=true;
+        reconcile_prompt_delivery(&client,"ses_test",&mut state).await.unwrap();
+        assert_eq!(state.actual,"delivered");assert!(state.error.as_ref().unwrap().contains("withdrawal"));
+        assert_eq!(native.lock().unwrap().messages.len(),1);
+        {
+            let mut n=native.lock().unwrap();let item=n.messages.pop().unwrap();n.inbox.insert(0,item);
+        }
+        state.pending=true;state.error=None;
+        reconcile_prompt_delivery(&client,"ses_test",&mut state).await.unwrap();
+        assert_eq!(state.actual,"cancelled");assert!(!state.pending);
+        assert!(native.lock().unwrap().messages.is_empty());
+        // A lost DELETE receipt is reconciled as withdrawn, never re-submitted.
+        reconcile_prompt_delivery(&client,"ses_test",&mut state).await.unwrap();
+        assert_eq!(state.actual,"cancelled");
+        state.actual="preparing".into();state.pending=true;
+        reconcile_prompt_delivery(&client,"ses_test",&mut state).await.unwrap();
+        assert_eq!(state.actual,"cancelled","Withdrawal before native admission never submits the prompt");
+        native.lock().unwrap().inbox.insert(0,json!({"id":id,"type":"user","delivery":"queue"}));
+        state.requested=PromptDelivery::Steer;state.pending=true;
+        reconcile_prompt_delivery(&client,"ses_test",&mut state).await.unwrap();
+        client.interrupt_and_resume("ses_test").await.unwrap();
+        assert_eq!(native.lock().unwrap().interrupts,1);
+        assert_eq!(native.lock().unwrap().inbox[0]["id"],other,"Normal queue input stays waiting on resume");
+        state.interrupt_dispatched=true;
+        let restarted:PromptDeliveryState=serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        assert!(restarted.interrupt_dispatched);
+        assert_eq!(restarted.operation_id,state.operation_id);
+        assert_eq!(queued_prompt_message_id(restarted.prompt_request_id),id);
+        assert_eq!(native.lock().unwrap().messages.len(),1);
+        server.abort();
+    }
+
+    #[test]
+    fn prompt_delivery_withdrawal_blocks_wake_and_interrupt_dispatch_survives_restart() {
+        let mut state=PromptDeliveryState {
+            sequence:2,prompt:"same input".into(),attachments:vec![],command_id:CommandId::new(),
+            prompt_request_id:RequestId::new(),operation_id:RequestId::new(),requested:PromptDelivery::Cancel,
+            actual:"queue".into(),pending:true,error:Some("DELETE returned HTTP 503; retrying".into()),
+            interrupt_dispatched:false,
+        };
+        assert!(!prompt_delivery_allows_wake(&[state.clone()],2),"Do not automatically execute input while withdrawal retries");
+        assert!(prompt_delivery_allows_wake(&[state.clone()],1),"A not-yet-admitted withdrawal must reach the admission skip path");
+        for actual in ["delivered","cancelled"] {
+            state.actual=actual.into();
+            assert!(prompt_delivery_allows_wake(&[state.clone()],2));
+        }
+        state.actual="steer".into();state.requested=PromptDelivery::Interrupt;
+        assert!(should_dispatch_prompt_interrupt(&state));
+        state.interrupt_dispatched=true;
+        let restored:PromptDeliveryState=serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        assert!(!should_dispatch_prompt_interrupt(&restored),"Never interrupt already resumed work again after restart");
+        state.interrupt_dispatched=false;state.pending=false;
+        assert!(!should_dispatch_prompt_interrupt(&state),"A completed one-shot action never becomes a persistent queue mode");
     }
 
     #[test]

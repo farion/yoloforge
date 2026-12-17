@@ -1436,8 +1436,10 @@ impl TaskDialog {
         let native_path = native_root.map(|id| format!("/v1/commands/{id}/queued-prompt"));
         let direct_queue = direct.is_some() && app.snapshot.as_deref().is_some_and(|s|
             s.directs.iter().find(|d| d.id == root).is_some_and(|d| crate::directs::durable_prompt_queue(s, d)));
-        let native_queue = !direct_queue && reopen.is_none() && native_root.is_some_and(|id| app.native_prompt_queue(id));
+        let native_queue = (!direct_queue || app.snapshot.as_deref().is_some_and(|s|server_supports(s,SESSION_PROMPT_DELIVERY_CAPABILITY)))
+            && reopen.is_none() && native_root.is_some_and(|id| app.native_prompt_queue(id));
         let normal_path = if direct.is_some() { format!("/v1/directs/{root}/prompt") } else { format!("/v1/commands/{root}/manual-prompt") };
+        let idle_path=if direct.is_some() {format!("/v1/directs/{root}/idle/prompt")}else{format!("/v1/commands/{root}/idle/manual-prompt")};
         let reopen_path = reopen.map(|(ticket, implementation)| {
             let action = if implementation { "implementation-prompt" } else { "discussion-prompt" };
             format!("/v1/tasks/{ticket}/{action}")
@@ -1445,7 +1447,7 @@ impl TaskDialog {
         let path = reopen_path.as_ref().unwrap_or_else(|| if native_queue { native_path.as_ref().unwrap_or(&normal_path) } else { &normal_path });
         if self.request.is_none() {
             self.request = app.settings.pending.iter().find(|r|
-                r.server == self.draft.server && (r.path == normal_path || native_path.as_ref() == Some(&r.path)
+                r.server == self.draft.server && (r.path == normal_path || r.path==idle_path || native_path.as_ref() == Some(&r.path)
                      || r.path.ends_with("/discussion-prompt") || r.path.ends_with("/implementation-prompt"))
                     && r.body["request_id"] == json!(self.id)).map(|r| r.id);
         }
@@ -1475,13 +1477,23 @@ impl TaskDialog {
             app.session_attachment_target = Some((root, self.id));
         }
         footer.offer_attachments = true;
+        footer.offer_delivery = reopen.is_none() && app.snapshot.as_deref().is_some_and(|s|
+            server_supports(s, SESSION_PROMPT_DELIVERY_CAPABILITY));
         let (submit_from_prompt, submit) = session_prompt_bar(ui, root, footer, blocked,
             |ui| ui.add_enabled_ui(blocked.is_none(), |ui| self.show_body(ui, app)).inner);
+        let shortcut=ui.ctx().data_mut(|d|
+            d.remove_temp::<PromptDelivery>(egui::Id::new(("session-delivery-shortcut",root))));
+        let selected=footer.delivery.take();
+        let delivery=if submit.clicked() {None}else{selected.or(shortcut)};
+        if delivery.is_some() && !footer.offer_delivery {
+            app.project_notice(ToastKind::Error,Some(self.draft.project),crate::tr!("Diese Session unterstützt die Zustellaktion noch nicht."));
+            return None;
+        }
         if footer.pick_attachments {
             app.backend.pick_attachments(self.id);
         }
         let mut submitted = None;
-        if submit.clicked() || (submit.enabled() && submit_from_prompt && app.dialog.is_none()) {
+        if submit.clicked() || (submit.enabled() && (submit_from_prompt || delivery.is_some()) && app.dialog.is_none()) {
             let validation = if !self.has_prompt_content() {
                 Err(crate::tr!("Bitte Text oder Anhänge angeben."))
             } else {
@@ -1504,7 +1516,11 @@ impl TaskDialog {
                      server_supports(s, SESSION_PROMPT_CONTINUATION_CAPABILITY)) {
                      body["allow_continuation"] = json!(true);
                  }
-                 self.request = Some(app.write(crate::tr!("Session prompten"), "POST", path.clone(), body));
+                 if native_queue && footer.offer_delivery {
+                     body["delivery"] = json!(delivery.unwrap_or_default());
+                 }
+                 let path=if !native_queue && delivery.is_some_and(|mode|mode!=PromptDelivery::Queue) {idle_path.clone()}else{path.clone()};
+                 self.request = Some(app.write(crate::tr!("Session prompten"), "POST", path, body));
                 submitted = self.request;
                 if let Some(tab) = app.tabs.iter_mut().find(|tab| tab.root == native_root.unwrap_or(root)) {
                      if let Some((intent, _)) = reopen { tab.intent = Some(intent); }
@@ -2061,6 +2077,15 @@ impl TaskDialog {
             history.sort_by_key(|(time, _)| *time);
             let history: Vec<_> = history.into_iter().map(|(_, text)| text).filter(|text| !text.trim().is_empty()).collect();
             let (prompt, submit) = design::task_prompt_with_history(ui, &mut self.draft.prompt, 3, &history);
+            if self.session_prompt && prompt.has_focus() && prompt.enabled()
+                && !ui.data(|d|d.get_temp::<bool>(prompt.id.with("prompt-ime-composing")).unwrap_or_default())
+                && !ui.input(|i|i.events.iter().any(|e|matches!(e,egui::Event::Ime(_)))) {
+                if let Some(root)=self.draft.requested_session {
+                    if let Some(delivery)=session_delivery_shortcut(ui) {
+                        ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("session-delivery-shortcut",root)),delivery));
+                    }
+                }
+            }
             if !self.focused && prompt.enabled() && ui.is_visible() && !ui.is_sizing_pass()
                 && (!self.session_prompt || app.dialog.is_none())
                 && ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
@@ -2680,6 +2705,8 @@ impl QuestionAnswer {
 
 #[derive(Default)]
 pub(crate) struct SessionPromptFooter {
+    offer_delivery: bool,
+    delivery: Option<PromptDelivery>,
     pub(crate) details: String,
     pub(crate) status: Option<(std::borrow::Cow<'static, str>, egui::Color32)>,
     pub(crate) discussion: Option<(CommandId, Option<&'static str>)>,
@@ -2697,8 +2724,30 @@ impl SessionPromptFooter {
     fn row(&mut self, ui: &mut egui::Ui, submit: Option<(&str, Option<&str>)>) -> Option<egui::Response> {
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), Self::ROW_HEIGHT),
             egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let response = submit.map(|(label, blocked)| design::accent_button(ui, egui::Button::new(label),
+            let gap=ui.spacing().item_spacing.x;
+            if self.offer_delivery {
+                ui.spacing_mut().item_spacing.x=0.0;
+                let menu=design::accent_button(ui,egui::Button::new(egui_phosphor::regular::CARET_DOWN)
+                    .corner_radius(egui::CornerRadius {nw:0,sw:0,ne:4,se:4}),
+                    submit.and_then(|(_,blocked)|blocked),BLUE.gamma_multiply(0.7));
+                menu.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,menu.enabled(),crate::tr!("Zustellaktion")));
+                #[cfg(test)]
+                ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-session-delivery-menu"),menu.rect));
+                egui::Popup::menu(&menu).show(|ui|{
+                        for (mode,label) in prompt_delivery_choices() {
+                            let response=ui.button(label);
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-session-delivery-choice",mode as u8)),response.rect));
+                            if response.clicked() {self.delivery=Some(mode);ui.close();}
+                        }
+                });
+                menu.on_hover_text(crate::tr!("Zustellaktion"));
+            }
+            let response = submit.map(|(label, blocked)| design::accent_button(ui,
+                if self.offer_delivery {egui::Button::new(label).corner_radius(egui::CornerRadius {nw:4,sw:4,ne:0,se:0})}
+                else {egui::Button::new(label)},
                 blocked, BLUE.gamma_multiply(0.7)));
+            ui.spacing_mut().item_spacing.x=gap;
             if submit.is_some() {
                 if let Some((_root, blocked)) = self.discussion {
                     for (label, action) in [
@@ -2749,6 +2798,28 @@ impl SessionPromptFooter {
     pub(crate) fn paint(self, active: bool) {
         if let Some(indicator) = self.indicator { indicator.paint(active); }
     }
+}
+
+pub(crate) fn prompt_delivery_choices() -> [(PromptDelivery,&'static str);3] {
+    [(PromptDelivery::Queue,crate::tr!("Nach Abschluss senden")),
+     (PromptDelivery::Steer,crate::tr!("Beim nächsten Schritt senden")),
+     (PromptDelivery::Interrupt,crate::tr!("Unterbrechen und senden"))]
+}
+
+fn session_delivery_shortcut(ui: &mut egui::Ui) -> Option<PromptDelivery> {
+    ui.input_mut(|input|{
+        let mut delivery=None;
+        input.events.retain(|event|{
+            if let egui::Event::Key {key:egui::Key::Enter,pressed:true,repeat,modifiers,..}=event {
+                if modifiers.ctrl && !modifiers.shift && !modifiers.mac_cmd {
+                    if !repeat {delivery=Some(if modifiers.alt {PromptDelivery::Interrupt}else{PromptDelivery::Steer});}
+                    return false;
+                }
+            }
+            true
+        });
+        delivery
+    })
 }
 
 pub(crate) fn waiting_session_prompt(ui: &mut egui::Ui, root: CommandId, footer: &mut SessionPromptFooter, blocked: &'static str) {
@@ -5141,6 +5212,28 @@ fn current_revision(app: &App, path: &str, body: &Value) -> Option<(u64, Value)>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prompt_delivery_shortcuts_are_one_shot_and_shift_remains_a_newline() {
+        for (modifiers,repeat,expected) in [
+            (egui::Modifiers::CTRL,false,Some(factory_protocol::PromptDelivery::Steer)),
+            (egui::Modifiers::CTRL|egui::Modifiers::ALT,false,Some(factory_protocol::PromptDelivery::Interrupt)),
+            (egui::Modifiers::CTRL,true,None),
+            (egui::Modifiers::SHIFT,false,None),
+            (egui::Modifiers::NONE,false,None),
+        ] {
+            let context=egui::Context::default();
+            let _=context.run(egui::RawInput::default(),|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    ui.input_mut(|input|input.events=vec![egui::Event::Key {
+                        key:egui::Key::Enter,physical_key:None,pressed:true,repeat,modifiers,
+                    }]);
+                    assert_eq!(super::session_delivery_shortcut(ui),expected);
+                    assert_eq!(super::session_delivery_shortcut(ui),None,"Consumed shortcuts cannot submit twice");
+                });
+            });
+        }
+        assert_eq!(factory_protocol::PromptDelivery::default(),factory_protocol::PromptDelivery::Queue);
+    }
     use super::*;
 
     #[test]

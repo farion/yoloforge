@@ -91,7 +91,15 @@ impl Store {
     pub(crate) fn admit_session_prompt(
         &self, root: CommandId, body: PromptSession, supported: &[RunnerId], allow_continuation: bool,
     ) -> Result<QueuedPromptReceipt> {
-        let result = self.mutate(body.request_id, &format!("session.queue_prompt/{root}"), &body, |tx| {
+        self.admit_session_prompt_with_delivery(root, body, supported, allow_continuation, PromptDelivery::Queue, &[])
+    }
+
+    pub(crate) fn admit_session_prompt_with_delivery(
+        &self, root: CommandId, body: PromptSession, supported: &[RunnerId], allow_continuation: bool,
+        delivery: PromptDelivery, delivery_runners: &[RunnerId],
+    ) -> Result<QueuedPromptReceipt> {
+        if delivery == PromptDelivery::Cancel { return Err(StoreError::Invalid("Cannot submit a withdrawn prompt")); }
+        let change = |tx: &Transaction<'_>| {
             if (body.prompt.trim().is_empty() && body.images.is_empty() && body.files.is_empty())
                 || body.prompt.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
             {
@@ -125,6 +133,9 @@ impl Store {
                 (command, owner, Some(ticket))
             };
             let spec = command.agent_spec.as_ref().ok_or(StoreError::WorkConflict)?;
+            if delivery != PromptDelivery::Queue && !delivery_runners.contains(&command.runner_id) {
+                return Err(StoreError::Invalid("Runner does not support prompt delivery actions"));
+            }
             if factory_agent_name(&spec.role).is_some() {
                 return Err(StoreError::Invalid("Factory agents do not accept direct prompts"));
             }
@@ -143,7 +154,7 @@ impl Store {
             let native = native_inbox_open(command.state, command.agent_progress.as_ref().map(|p| p.phase),
                 supported.contains(&owner.runner_id), sealed(tx, command.id)?);
             if !native {
-                if !allow_continuation || !ticket.as_ref().is_some_and(|t| !t.status.is_discussion()) {
+                if delivery != PromptDelivery::Queue || !allow_continuation || !ticket.as_ref().is_some_and(|t| !t.status.is_discussion()) {
                     return Err(StoreError::WorkConflict);
                 }
                 // Use the same transaction and request receipt as native admission.
@@ -161,14 +172,102 @@ impl Store {
             // action remains available after the current turn has settled.
             super::agent_handoff::supersede(tx, root)?;
             super::workflow_storage::insert_queued_prompt(tx, command.id, &body, None)?;
+            if delivery_runners.contains(&command.runner_id) {
+                tx.execute("INSERT INTO session_prompt_deliveries(sequence,operation_id,requested)
+                    SELECT sequence,$3,$4 FROM session_prompt_queue WHERE command_id=$1 AND request_id=$2",
+                    params![command.id.to_string(),body.request_id.to_string(),body.request_id.to_string(),delivery_key(delivery)])?;
+            }
+            append_event(tx,"command.updated",&command.id.to_string(),&command)?;
             Ok(QueuedPromptReceipt { request_id: body.request_id, command_id: command.id, root, continuation: false })
-        });
+        };
+        // Preserve the original wire fingerprint for Queue receipts created by
+        // older versions; non-default modes are part of their immutable request.
+        let operation=format!("session.queue_prompt/{root}");
+        let result=if delivery==PromptDelivery::Queue {
+            self.mutate(body.request_id,&operation,&body,change)
+        }else{
+            self.mutate(body.request_id,&operation,&(&body,delivery),change)
+        };
         if result.as_ref().is_ok_and(|receipt| receipt.continuation) { self.wake_scheduler(); }
         result
     }
 
+    pub fn change_prompt_delivery(
+        &self, root: CommandId, body: ChangePromptDelivery, supported: &[RunnerId],
+    ) -> Result<bool> {
+        self.mutate(body.request_id, &format!("session.prompt_delivery/{root}"), &body, |tx| {
+            let command = super::command_storage::load(tx, body.command_id)?;
+            check_poll(tx, command.runner_id, command.id, command.ownership_epoch, 0)?;
+            if command.session_root() != root || !supported.contains(&command.runner_id)
+                || command.agent_spec.as_ref().is_some_and(|s| factory_agent_name(&s.role).is_some())
+                || super::sessions::closed(tx, root)? || sealed(tx, command.id)?
+                || super::tasks::deletion_stop_requested(tx, command.id)?
+                || tx.query_row("SELECT paused FROM active_projects WHERE id=$1",
+                    [super::work::stream(tx, command.stream_id)?.project_id.to_string()], |r|r.get::<_,bool>(0))? {
+                return Err(StoreError::WorkConflict);
+            }
+            // Serialize actions on this prompt. Never rewrite a command already
+            // in flight, nor accept an action against consumed/cancelled input.
+            if !delivery_states(tx,Some(&[command.id.to_string()]))?.iter().any(|state|
+                state.prompt_request_id==body.prompt_request_id && state.can_change()) {
+                return Err(StoreError::WorkConflict);
+            }
+            if tx.execute("UPDATE session_prompt_deliveries d SET operation_id=$3,requested=$4,pending=true,error=NULL,interrupt_dispatched=false
+                FROM session_prompt_queue q WHERE q.sequence=d.sequence AND q.command_id=$1 AND q.request_id=$2
+                AND q.deferred_direct_id IS NULL AND ((NOT d.pending AND d.actual IN ('queue','steer'))
+                    OR (d.actual='preparing' AND d.operation_id=q.request_id))",
+                params![command.id.to_string(),body.prompt_request_id.to_string(),
+                    body.request_id.to_string(),delivery_key(body.delivery)])? != 1 {
+                return Err(StoreError::WorkConflict);
+            }
+            append_event(tx,"command.updated",&command.id.to_string(),&command)?;
+            Ok(true)
+        })
+    }
+
+    pub fn poll_prompt_delivery(
+        &self, runner: RunnerId, id: CommandId, poll: PromptDeliveryPoll,
+    ) -> Result<Vec<PromptDeliveryState>> {
+        let mut db=self.0.get().map_err(|_|StoreError::Internal)?;
+        let tx=db.transaction()?;
+        check_poll(&tx,runner,id,poll.ownership_epoch,poll.after)?;
+        // A delivery-capable owner takes custody of migrated v3 steering work.
+        // Old Runners keep polling the legacy column until they are replaced.
+        tx.execute("UPDATE session_prompt_queue q SET steering='settled'
+            WHERE q.command_id=$1 AND q.steering='requested'
+            AND EXISTS(SELECT 1 FROM session_prompt_deliveries d WHERE d.sequence=q.sequence)",[id.to_string()])?;
+        let mut changed=false;
+        let mut current=delivery_states(&tx,Some(&[id.to_string()]))?;
+        for state in poll.observations {
+            if state.command_id != id || !matches!(state.actual.as_str(),"preparing"|"queue"|"steer"|"interrupting"|"delivered"|"cancelled") {
+                return Err(StoreError::Invalid("Invalid native prompt observation"));
+            }
+            let Some(existing)=current.iter_mut().find(|old|old.prompt_request_id==state.prompt_request_id)else{continue};
+            if !observation_can_advance(existing,&state,poll.after) {continue;}
+            changed |= tx.execute("UPDATE session_prompt_deliveries d SET actual=$4,pending=$5,error=$6,interrupt_dispatched=d.interrupt_dispatched OR $8
+                FROM session_prompt_queue q WHERE q.sequence=d.sequence AND q.command_id=$1
+                AND q.request_id=$2 AND d.operation_id=$3 AND q.sequence<=$7
+                AND (d.actual NOT IN ('delivered','cancelled') OR d.actual=$4)
+                AND (d.actual IS DISTINCT FROM $4 OR d.pending IS DISTINCT FROM $5 OR d.error IS DISTINCT FROM $6
+                    OR (NOT d.interrupt_dispatched AND $8))",
+                params![id.to_string(),state.prompt_request_id.to_string(),state.operation_id.to_string(),
+                    state.actual,state.pending,state.error,poll.after,state.interrupt_dispatched])? != 0;
+            *existing=state;
+        }
+        if changed {append_event(&tx,"command.updated",&id.to_string(),&super::command_storage::load(&tx,id)?)?;}
+        let states=delivery_states(&tx,Some(&[id.to_string()]))?;
+        tx.commit()?;
+        Ok(states)
+    }
+
     pub fn steer_session_prompt(
         &self, root: CommandId, body: SteerSessionPrompt, supported: &[RunnerId],
+    ) -> Result<SteerSessionPrompt> {
+        self.steer_session_prompt_with_delivery(root,body,supported,&[])
+    }
+
+    pub(crate) fn steer_session_prompt_with_delivery(
+        &self, root: CommandId, body: SteerSessionPrompt, supported: &[RunnerId], delivery_supported: &[RunnerId],
     ) -> Result<SteerSessionPrompt> {
         self.mutate(body.request_id, &format!("session.steer_prompt/{root}"), &body, |tx| {
             let command=super::command_storage::load(tx,body.command_id)
@@ -193,7 +292,16 @@ impl Store {
             {
                 return Err(StoreError::WorkConflict);
             }
-            if tx.execute("UPDATE session_prompt_queue
+            if delivery_supported.contains(&command.runner_id) {
+                if tx.execute("UPDATE session_prompt_deliveries d SET operation_id=$3,requested='steer',pending=true,error=NULL,interrupt_dispatched=false
+                    FROM session_prompt_queue q WHERE q.sequence=d.sequence AND q.command_id=$1 AND q.request_id=$2
+                    AND ((NOT d.pending AND d.actual IN ('queue','steer'))
+                        OR (d.actual='preparing' AND d.operation_id=q.request_id))",
+                    params![command.id.to_string(),body.prompt_request_id.to_string(),body.request_id.to_string()])? != 1 {
+                    return Err(StoreError::WorkConflict);
+                }
+                append_event(tx,"command.updated",&command.id.to_string(),&command)?;
+            } else if tx.execute("UPDATE session_prompt_queue
                 SET steering='requested'
                 WHERE command_id=$1 AND request_id=$2 AND steering IS NULL AND deferred_direct_id IS NULL",
                 params![command.id.to_string(), body.prompt_request_id.to_string()])? != 1 {
@@ -241,6 +349,74 @@ impl Store {
 fn native_inbox_open(state: CommandState, phase: Option<AgentPhase>, supported: bool, sealed: bool) -> bool {
     state == CommandState::Accepted && matches!(phase, Some(AgentPhase::Running | AgentPhase::WaitingInput))
         && supported && !sealed
+}
+
+fn delivery_key(delivery: PromptDelivery) -> &'static str {
+    match delivery {
+        PromptDelivery::Queue=>"queue", PromptDelivery::Steer=>"steer",
+        PromptDelivery::Interrupt=>"interrupt", PromptDelivery::Cancel=>"cancel",
+    }
+}
+
+fn observation_can_advance(current: &PromptDeliveryState, next: &PromptDeliveryState, after: u64) -> bool {
+    current.command_id==next.command_id && current.prompt_request_id==next.prompt_request_id
+        && current.operation_id==next.operation_id && current.requested==next.requested
+        && current.sequence==next.sequence && next.sequence<=after
+        && (!matches!(current.actual.as_str(),"delivered"|"cancelled") || current.actual==next.actual)
+        && (!matches!(next.actual.as_str(),"delivered"|"cancelled") || !next.pending)
+}
+
+#[test]
+fn stateless_prompt_delivery_actions_and_observations_preserve_custody() {
+    let mut state=PromptDeliveryState {
+        sequence:7,prompt:"same input".into(),attachments:vec![],command_id:CommandId::new(),
+        prompt_request_id:RequestId::new(),operation_id:RequestId::new(),requested:PromptDelivery::Queue,
+        actual:"queue".into(),pending:false,error:None,interrupt_dispatched:false,
+    };
+    assert!(state.can_change());
+    state.actual="preparing".into();state.pending=true;state.operation_id=state.prompt_request_id;
+    assert!(state.can_change(),"An admitted prompt can be withdrawn before native inbox admission");
+    state.operation_id=RequestId::new();assert!(!state.can_change(),"Do not overwrite an in-flight action");
+    state.actual="queue".into();state.pending=false;
+    state.pending=true;assert!(!state.can_change());state.pending=false;
+    for terminal in ["delivered","cancelled"] {
+        state.actual=terminal.into();assert!(!state.can_change());
+        let mut next=state.clone();next.actual="queue".into();
+        assert!(!observation_can_advance(&state,&next,7),"Delayed observations cannot resurrect terminal input");
+    }
+    state.actual="steer".into();assert!(state.can_change());
+    let mut next=state.clone();next.actual="delivered".into();
+    assert!(observation_can_advance(&state,&next,7));
+    assert!(!observation_can_advance(&state,&next,6),"Cannot act before native admission");
+    next.pending=true;assert!(!observation_can_advance(&state,&next,7));next.pending=false;
+    next.operation_id=RequestId::new();
+    assert!(!observation_can_advance(&state,&next,7),"A stale action acknowledgement cannot settle a newer action");
+    assert_eq!(queued_prompt_message_id(state.prompt_request_id),queued_prompt_message_id(state.clone().prompt_request_id));
+}
+
+pub(super) fn delivery_states(db: &Connection, commands: Option<&[String]>) -> Result<Vec<PromptDeliveryState>> {
+    let mut statement=db.prepare("SELECT q.sequence,q.command_id,q.request_id,d.operation_id,
+        d.requested,d.actual,d.pending,d.error,q.prompt_utf8,d.interrupt_dispatched FROM session_prompt_deliveries d
+        JOIN session_prompt_queue q ON q.sequence=d.sequence
+        WHERE ($1::text[] IS NULL OR q.command_id=ANY($1::text[])) ORDER BY q.sequence")?;
+    let rows=statement.query_map([commands.map(|ids|ids.to_vec())],|r|Ok((
+        r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,
+        r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,bool>(6)?,r.get::<_,Option<String>>(7)?,r.get::<_,Vec<u8>>(8)?,r.get::<_,bool>(9)?)))?;
+    rows.map(|row|{
+        let(sequence,command,prompt,operation,requested,actual,pending,error,text,interrupt_dispatched)=row?;
+        let mut names=db.prepare("SELECT name FROM session_prompt_queue_attachments WHERE sequence=$1 ORDER BY kind,position")?;
+        let attachments=names.query_map([sequence],|r|r.get::<_,String>(0))?.collect::<pg::Result<Vec<_>>>()?;
+        Ok(PromptDeliveryState {sequence,
+            prompt:String::from_utf8(text).map_err(|_|StoreError::Internal)?,attachments,
+            command_id:command.parse().map_err(|_|StoreError::Internal)?,
+            prompt_request_id:prompt.parse().map_err(|_|StoreError::Internal)?,
+            operation_id:operation.parse().map_err(|_|StoreError::Internal)?,
+            requested:match requested.as_str() {
+                "queue"=>PromptDelivery::Queue,"steer"=>PromptDelivery::Steer,
+                "interrupt"=>PromptDelivery::Interrupt,"cancel"=>PromptDelivery::Cancel,
+                _=>return Err(StoreError::Internal),
+            },actual,pending,error,interrupt_dispatched})
+    }).collect()
 }
 
 fn waiting_turn_can_settle(deferred: bool, native_pending: bool, question_open: bool) -> bool {
@@ -303,8 +479,11 @@ pub(super) fn require_drained(tx: &Connection, id: CommandId) -> Result<()> {
 }
 
 pub(super) fn directions(tx: &Connection, id: &str) -> Result<Vec<String>> {
-    let mut query = tx.prepare("SELECT prompt_utf8
-        FROM session_prompt_queue WHERE command_id=$1 AND deferred_direct_id IS NULL ORDER BY sequence DESC NULLS LAST LIMIT 6")?;
+    let mut query = tx.prepare("SELECT q.prompt_utf8
+        FROM session_prompt_queue q WHERE q.command_id=$1 AND q.deferred_direct_id IS NULL
+        AND NOT EXISTS(SELECT 1 FROM session_prompt_deliveries d WHERE d.sequence=q.sequence
+            AND d.requested='cancel' AND d.actual<>'delivered')
+        ORDER BY q.sequence DESC NULLS LAST LIMIT 6")?;
     let mut prompts = query
         .query_map([id], |row| {
             let text = String::from_utf8(row.get::<_, Vec<u8>>(0)?).map_err(|_| pg::Error::Conversion)?;

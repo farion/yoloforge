@@ -397,6 +397,9 @@ pub fn router_with_shutdown(
             .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
         .route("/v1/commands/{id}/steer-prompt", post(review_routes::steer_session_prompt))
         .route("/v1/commands/{id}/interrupt", post(review_routes::interrupt_session))
+        .route("/v1/commands/{id}/prompt-delivery", post(review_routes::change_prompt_delivery))
+        .route("/v1/commands/{id}/idle/manual-prompt", post(review_routes::idle_manual_session_prompt))
+        .route("/v1/directs/{id}/idle/prompt", post(direct_routes::idle_prompt))
         .route("/v1/commands/{id}/manual-prompt", post(review_routes::manual_prompt)
             .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
         .route("/v1/directs/{id}/archive", post(direct_routes::archive))
@@ -596,6 +599,7 @@ pub fn router_with_shutdown(
         .route("/v1/runners/{runner}/commands/{id}/waiting-turn", post(work_routes::settle_waiting_turn))
         .route("/v1/runners/{runner}/commands/{id}/prompt-steering", post(work_routes::poll_session_prompt_steering))
         .route("/v1/runners/{runner}/commands/{id}/interrupt", post(work_routes::poll_session_interrupt))
+        .route("/v1/runners/{runner}/commands/{id}/prompt-delivery", post(work_routes::poll_prompt_delivery))
         .route("/v1/runners/{runner}/commands/{command}/project-knowledge-grant", post(project_knowledge_tool::issue))
         .route("/project-knowledge-runtime/{runner}/{command}", post(project_knowledge_tool::lookup)
             .layer(axum::extract::DefaultBodyLimit::max(4096)))
@@ -1356,6 +1360,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
         release_failures: durable.release_failures,
         intent_routing_commands: durable.intent_routing_commands,
         manual_sessions: durable.manual_sessions,
+        prompt_deliveries: durable.prompt_deliveries,
         deferred_manual_turns: durable.deferred_manual_turns,
         draft_resets: durable.draft_resets,
         intent_problems: durable.intent_problems,
@@ -1387,6 +1392,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
         controls: durable.controls,
     };
     snapshot.server_capabilities.push(factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY.into());
+    snapshot.server_capabilities.push(SESSION_PROMPT_DELIVERY_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::project_sync::MERGER_TIMELINE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_core::INTENT_STATE_CAPABILITY.into());
