@@ -107,11 +107,39 @@ async fn reconcile(api: &OpenCodeClient, receipt: &Receipt) -> QuestionState {
             QuestionState::Answered
         } else { QuestionState::Unknown };
     }
-    if confirmed_form_answer(api, q).await {
+    if confirmed_answer(api, q).await {
         return QuestionState::Answered;
     }
-    // A disappeared permission or still-pending form does not prove delivery.
+    // Disappearance alone never grants a permission. The handoff control tool
+    // can, however, have completed after its reply's HTTP confirmation was lost.
     QuestionState::Unknown
+}
+
+async fn confirmed_answer(api: &OpenCodeClient, q: &Question) -> bool {
+    if q.external.kind == QuestionKind::Form {
+        return confirmed_form_answer(api, q).await;
+    }
+    let payload = &q.external.payload;
+    if q.external.kind != QuestionKind::Permission
+        || payload["action"] != FACTORY_HANDOFF_ACTION
+        || payload["sessionID"] != q.session_id
+        || payload["id"] != q.external.external_id
+        || payload["metadata"]["factory_handoff"] != serde_json::json!({})
+        || payload["source"]["type"] != "tool"
+        || q.answer != Some(serde_json::json!({"decision":"once"}))
+    { return false; }
+    let Some(message_id) = payload["source"]["messageID"].as_str().filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    let Some(tool_id) = payload["source"]["id"].as_str().filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    if payload["resources"] != serde_json::json!([tool_id]) { return false; }
+    let Ok(Some(message)) = api.message(&q.session_id, message_id).await else { return false; };
+    message["id"] == message_id && message["type"] == "assistant"
+        && message["content"].as_array().is_some_and(|parts| parts.iter().any(|part|
+            part["type"] == "tool" && part["id"] == tool_id && part["name"] == FACTORY_HANDOFF_ACTION
+                && part["state"]["status"] == "completed" && part["state"]["input"] == serde_json::json!({})))
 }
 
 async fn confirmed_form_answer(api: &OpenCodeClient, q: &Question) -> bool {
@@ -213,7 +241,7 @@ pub async fn process(
             // records the reply. Accept matching read-back evidence, never resend it.
             for question in questions.iter().map(|q| &q.question).filter(|q| q.state == QuestionState::Unknown) {
                 let Some(id) = question.answer_request else { continue; };
-                if record.replies.contains_key(&id) || !confirmed_form_answer(&api, question).await {
+                if record.replies.contains_key(&id) || !confirmed_answer(&api, question).await {
                     continue;
                 }
                 record.replies.insert(id, Receipt {
