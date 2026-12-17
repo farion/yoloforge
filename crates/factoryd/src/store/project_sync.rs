@@ -20,6 +20,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stateless_download_restores_the_exact_candidate_pin_and_preserves_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        checked(repo, &["init", "--bare", "--object-format=sha1"]).unwrap();
+        let tree = checked(repo, &["mktree"]).unwrap();
+        let base = checked(repo, &["commit-tree", &tree, "-m", "base"]).unwrap();
+        let oid = checked(repo, &["commit-tree", &tree, "-p", &base, "-m", "candidate"]).unwrap();
+        let reference = format!("refs/factory/commits/{oid}");
+        assert!(!git(repo, &["show-ref", "--verify", &reference]).unwrap().0);
+        for from in [None, Some(base.as_str())] {
+            let (bundle_dir, _, len) = download_bundle(repo, &oid, from).unwrap();
+            assert!(len > 0);
+            assert_eq!(checked(repo, &["rev-parse", &reference]).unwrap(), oid);
+            let bundle = bundle_dir.path().join("base.bundle");
+            let heads = checked(repo, &["bundle", "list-heads", bundle.to_str().unwrap()]).unwrap();
+            assert_eq!(heads, format!("{oid} {reference}"));
+            checked(repo, &["bundle", "verify", bundle.to_str().unwrap()]).unwrap();
+            // A stale pin must not silently export a different candidate either.
+            checked(repo, &["update-ref", &reference, &base]).unwrap();
+        }
+        assert!(download_bundle(repo, &"0".repeat(40), None).is_err());
+        assert!(download_bundle(repo, "--all", None).is_err());
+        let blob = checked(repo, &["hash-object", "-w", "--stdin"]).unwrap();
+        assert!(download_bundle(repo, &blob, None).is_err());
+    }
+
+    #[test]
     fn stateless_commit_distance_counts_the_two_sides_of_real_git_history() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
@@ -787,6 +814,28 @@ pub(super) fn keep(repo: &Path, oid: &str) -> Result<()> {
     Ok(())
 }
 
+fn download_bundle(repo: &Path, oid: &str, from: Option<&str>) -> Result<(tempfile::TempDir, fs::File, u64)> {
+    // The caller has already authorized this exact OID. Rebuild its retention
+    // ref from the commit object: missing/stale refs must not turn a valid
+    // candidate download into HTTP 400 or silently export a different commit.
+    keep(repo, oid)?;
+    let dir = tempfile::tempdir().map_err(|_| StoreError::Internal)?;
+    let bundle = dir.path().join("base.bundle");
+    let reference = format!("refs/factory/commits/{oid}");
+    let mut args = vec!["bundle", "create", bundle.to_str().ok_or(StoreError::Internal)?, &reference];
+    let exclude;
+    if let Some(from) = from.filter(|from| *from != oid && valid_git_oid(from)) {
+        if ancestor(repo, from, oid)? {
+            exclude = format!("^{from}");
+            args.push(&exclude);
+        }
+    }
+    checked(repo, &args)?;
+    let file = fs::File::open(bundle).map_err(|_| StoreError::Internal)?;
+    let len = file.metadata().map_err(|_| StoreError::Internal)?.len();
+    Ok((dir, file, len))
+}
+
 pub(super) fn ancestor(repo: &Path, left: &str, right: &str) -> Result<bool> {
     Ok(left == right || git(repo, &["merge-base", "--is-ancestor", left, right])?.0)
 }
@@ -1216,21 +1265,7 @@ impl Store {
         }
         let repo = self.sync_repo(id, oid)?;
         drop(db);
-        let dir = tempfile::tempdir().map_err(|_| StoreError::Internal)?;
-        let bundle = dir.path().join("base.bundle");
-        let reference = format!("refs/factory/commits/{oid}");
-        let mut args = vec!["bundle", "create", bundle.to_str().ok_or(StoreError::Internal)?, &reference];
-        let exclude;
-        if let Some(from) = from.filter(|from| *from != oid && valid_git_oid(from)) {
-            if ancestor(&repo, from, oid)? {
-                exclude = format!("^{from}");
-                args.push(&exclude);
-            }
-        }
-        checked(&repo, &args)?;
-        let file = fs::File::open(bundle).map_err(|_| StoreError::Internal)?;
-        let len = file.metadata().map_err(|_| StoreError::Internal)?.len();
-        Ok((dir, file, len))
+        download_bundle(&repo, oid, from)
     }
 
     #[cfg(test)]

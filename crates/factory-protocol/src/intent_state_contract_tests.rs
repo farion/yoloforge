@@ -56,6 +56,26 @@ fn missing_or_unknown_canonical_state_never_falls_back_to_free_text() {
 }
 
 #[test]
+fn snapshot_retry_and_recovered_review_share_the_same_client_state_contract() {
+    for (state, column) in [
+        (TicketState::SnapshotRetry, IntentOverviewColumn::Validation),
+        (TicketState::ValidationQueued, IntentOverviewColumn::Validation),
+        (TicketState::Validating, IntentOverviewColumn::Validation),
+    ] {
+        let mut metadata = row(state);
+        metadata.routing_note = format!("{SNAPSHOT_RETRY_NOTE} Git write-tree timed out; next automatic attempt follows.");
+        let restored: IntentRow = serde_json::from_slice(&serde_json::to_vec(&metadata).unwrap()).unwrap();
+        assert_eq!(restored.status, state);
+        assert_eq!(restored.list_ticket().status.overview(), column);
+        assert_eq!(restored.routing_note, metadata.routing_note);
+        assert!(!state.permits("implement"));
+        if state == TicketState::SnapshotRetry {
+            assert!(!state.permits("approve"));
+        }
+    }
+}
+
+#[test]
 fn discussion_decision_permissions_are_identical_for_all_callers() {
     use crate::{DiscussionAction,IntentAction};
     for &state in TicketState::ALL {

@@ -1335,7 +1335,7 @@ impl Store {
                 }
                 let merger = value.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE);
                 let approved_publication = value.agent_spec.as_ref().is_some_and(|spec| spec.role == APPROVED_PUBLICATION_ROLE);
-                 let snapshot_retry = ok && implementer_needs_review_snapshot(&value)
+                  let snapshot_retry = review_snapshot_retry_pending(&value)
                     && !super::validation::legacy_dirty_checkout(&value)
                     && tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE agent_id=$1)",
                         [value.id.to_string()], |r| r.get::<_, bool>(0))?;

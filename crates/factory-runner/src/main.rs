@@ -846,7 +846,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                                 progress.summary.truncate(end);
                             },
                              Err(e) if interrupted_review => eprintln!("Interrupted implementation {}: review snapshot unavailable: {e:#}", record.command.id),
-                             Err(e) if review_first => progress.summary = format!("{PUBLICATION_BLOCKED_PREFIX}\nReview-Snapshot konnte nicht gesichert werden; keine Übernahme gestartet: {e:#}\n\nAgentenergebnis:\n{}", progress.summary),
+                              Err(e) if review_first => progress.summary = format!("{PUBLICATION_BLOCKED_PREFIX}\n{SNAPSHOT_RETRY_NOTE} Implementierung und Arbeitsbereich bleiben erhalten; keine Übernahme gestartet: {e:#}\n\nAgentenergebnis:\n{}", progress.summary),
                              Err(e)=>progress.summary = format!("{PUBLICATION_BLOCKED_PREFIX}\nErgebnis im Arbeitsbereich erhalten. Automatische Übernahme blockiert: {e}\n\nAgentenergebnis:\n{}", progress.summary),
                         }
                         let mut end = progress.summary.len().min(32768);
@@ -1548,7 +1548,7 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
                 }
                 let check_publication = std::time::Instant::now() >= next_publication_check;
                 if check_publication {
-                    next_publication_check = std::time::Instant::now() + Duration::from_secs(30);
+                     next_publication_check = std::time::Instant::now() + Duration::from_millis(SNAPSHOT_RETRY_INTERVAL_MS);
                     let pending = tokio::time::timeout(Duration::from_secs(8),
                         client.pending_review_snapshot_recoveries(args.id, registration)).await;
                     let candidates = match pending {
@@ -1579,7 +1579,7 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
                             tokio::task::block_in_place(|| publication::acknowledge_recovery(&journal, candidate))?;
                             Ok(true)
                         };
-                        match tokio::time::timeout(Duration::from_secs(12), recovery).await {
+                         match tokio::time::timeout(Duration::from_secs(SNAPSHOT_RECOVERY_BUDGET_SECS), recovery).await {
                             Ok(Ok(true)) => eprintln!("Review snapshot recovery confirmed for {candidate}"),
                             Ok(Ok(false)) => {}
                             outcome => {
