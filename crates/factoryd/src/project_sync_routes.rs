@@ -72,6 +72,13 @@ pub(super) async fn remove_local_target(State(app): State<App>, Path(project): P
     db_call(RequestId::new(),move ||app.store.remove_local_target(project,id)).await
 }
 
+pub(super) async fn remove_registered_local_target(State(app): State<App>,
+    Path((project,desktop)): Path<(ProjectId,RequestId)>) -> Response {
+    // The authenticated project operator selects the registration, not a local
+    // filesystem path. The existing DELETE without an ID still removes oneself.
+    db_call(RequestId::new(),move ||app.store.remove_local_target(project,desktop)).await
+}
+
 pub(super) async fn local_sync_state(State(app): State<App>, Path(project): Path<ProjectId>) -> Response {
     db_call(RequestId::new(),move ||app.store.local_sync_state(project)).await
 }
