@@ -1118,6 +1118,33 @@ pub struct ObserveAgent {
 pub enum AgentRecoveryAction {
     ReconnectOpenCode, RestoreSession, DeliverPrompt, DeliverFollowup,
     ModelMissing, ModelMismatch, WaitForSession, WaitForPromptReceipt, WaitForRuntime,
+    StorageFull, PermissionDenied, InternalError, McpProblem, GitFailure,
+    ExternalFileMissing, ModelUnavailable, ServiceUnavailable,
+}
+
+impl AgentRecoveryAction {
+    /// An actual blocker, not a transient operation. Clients never parse prose.
+    pub fn failure_state(self, review: bool) -> Option<TicketState> {
+        use AgentRecoveryAction::*;
+        Some(match (self, review) {
+            (StorageFull, false) => TicketState::StorageFull,
+            (StorageFull, true) => TicketState::ValidationStorageFull,
+            (PermissionDenied, false) => TicketState::PermissionDenied,
+            (PermissionDenied, true) => TicketState::ValidationPermissionDenied,
+            (ModelMissing | ModelUnavailable, false) => TicketState::ExecutionModelMissing,
+            (ModelMissing | ModelUnavailable, true) => TicketState::ValidationModelProblem,
+            (McpProblem, false) => TicketState::ExecutionMcpProblem,
+            (McpProblem, true) => TicketState::ValidationBlocked,
+            (GitFailure, false) => TicketState::GitFailure,
+            (GitFailure, true) => TicketState::ValidationGitFailure,
+            (ExternalFileMissing, _) => TicketState::FileMissing,
+            (ServiceUnavailable, false) => TicketState::ServiceUnavailable,
+            (ServiceUnavailable, true) => TicketState::ValidationServiceUnavailable,
+            (InternalError | ModelMismatch | WaitForSession, false) => TicketState::InternalFailure,
+            (InternalError | ModelMismatch | WaitForSession, true) => TicketState::ValidationBlocked,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
