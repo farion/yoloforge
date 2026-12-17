@@ -20,6 +20,70 @@ fn command(runner_id: RunnerId) -> RunnerCommand {
     }
 }
 
+#[test]
+fn writer_reserves_database_before_reading_and_releases_on_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let journal = Journal::open(&path, SERVER, RunnerId::new()).unwrap();
+    let mut competitor = Connection::open(&path).unwrap();
+    competitor.busy_timeout(Duration::ZERO).unwrap();
+    let error = journal.write::<()>(|tx| {
+        // Even before the first SELECT, another connection cannot acquire the
+        // writer slot. A deferred transaction would let it invalidate our
+        // snapshot and fail later during read-to-write promotion.
+        let error = competitor.transaction_with_behavior(TransactionBehavior::Immediate).unwrap_err();
+        assert_eq!(error.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseBusy));
+        let owner: String = tx.query_row("SELECT server FROM identity", [], |row| row.get(0))?;
+        assert_eq!(owner, SERVER);
+        anyhow::bail!("injected write failure")
+    }).unwrap_err();
+    assert!(error.to_string().contains("injected write failure"));
+    assert!(journal.db.is_autocommit());
+    assert!(journal.writes.try_lock().is_ok());
+    competitor.transaction_with_behavior(TransactionBehavior::Immediate).unwrap().commit().unwrap();
+    journal.write(|_| Ok(())).unwrap();
+}
+
+#[test]
+fn parallel_lanes_serialize_writes_without_blocking_readers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let runner = RunnerId::new();
+    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    let original = journal.receive(command(runner)).unwrap();
+    let reader = journal.maintenance_lane().unwrap();
+    let lanes: Vec<_> = (0..4).map(|_| journal.maintenance_lane().unwrap()).collect();
+    for lane in &lanes {
+        assert!(Arc::ptr_eq(&journal.writes, &lane.writes));
+    }
+    // Readers still see the committed snapshot while a writer is active.
+    journal.write(|tx| {
+        assert!(journal.writes.try_lock().is_err());
+        tx.execute("UPDATE commands SET reported=1 WHERE id=?1", [original.command.id.to_string()])?;
+        assert!(!reader.record(original.command.id)?.unwrap().reported);
+        Ok(())
+    }).unwrap();
+    assert!(reader.record(original.command.id).unwrap().unwrap().reported);
+
+    let barrier = Arc::new(std::sync::Barrier::new(lanes.len()));
+    let jobs: Vec<_> = lanes.into_iter().map(|lane| {
+        let barrier = barrier.clone();
+        std::thread::spawn(move || {
+            barrier.wait();
+            for _ in 0..8 {
+                let mut record = lane.receive(command(runner)).unwrap();
+                record.result = Some(OpenCodeStatus::NotConfigured.into());
+                record.reported = true;
+                lane.save(&record).unwrap();
+                assert!(lane.record(record.command.id).unwrap().unwrap().reported);
+            }
+        })
+    }).collect();
+    for job in jobs { job.join().unwrap(); }
+    let count: u32 = journal.db.query_row("SELECT COUNT(*) FROM commands WHERE reported=1", [], |row| row.get(0)).unwrap();
+    assert_eq!(count, 33);
+}
+
 fn fail_detail_insert(db: &Connection) {
     // Fail after the command identity and earlier domains have succeeded.
     // The archive cursor is written for every record, so this injects at the
