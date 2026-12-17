@@ -2,6 +2,23 @@ use crate::desktop_reads::IntentRow;
 use factory_core::*;
 
 #[test]
+fn typed_blockers_and_transient_recovery_never_share_colors() {
+    use crate::AgentRecoveryAction::*;
+    for action in [StorageFull,PermissionDenied,InternalError,McpProblem,GitFailure,
+        ExternalFileMissing,ModelMissing,ModelUnavailable,ModelMismatch,WaitForSession,ServiceUnavailable] {
+        for review in [true,false] {
+            let state=action.failure_state(review).unwrap();
+            assert_eq!(state.pill_status(),"error","{action:?}");
+        }
+        let wire=serde_json::to_vec(&action).unwrap();
+        assert_eq!(serde_json::from_slice::<crate::AgentRecoveryAction>(&wire).unwrap(),action);
+    }
+    for action in [ReconnectOpenCode,RestoreSession,DeliverPrompt,DeliverFollowup,WaitForPromptReceipt,WaitForRuntime] {
+        assert!(action.failure_state(false).is_none());
+    }
+}
+
+#[test]
 fn intent_runner_selection_distinguishes_legacy_auto_and_fixed() {
     use crate::{IntentRunnerSelection, SubmitTask};
     let mut body = serde_json::json!({"task":{

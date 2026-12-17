@@ -78,7 +78,9 @@ fn main() {
         let tones=["neutral","warning","error"].into_iter().filter(|tone|
             setting(&format!("tone_{tone}")).split(',').any(|v|v==row[1])).collect::<Vec<_>>();
         assert!(tones.len()<=1,"Conflicting intent presentation tone");
-        code.push_str(&format!("Self::{}=>{:?},",row[1],tones.first().copied().unwrap_or("info")));
+        let fallback=if setting("pill_error").split(',').any(|v|v==row[1]) {"error"}
+            else if setting("pill_user").split(',').any(|v|v==row[1]) {"warning"} else {"info"};
+        code.push_str(&format!("Self::{}=>{:?},",row[1],tones.first().copied().unwrap_or(fallback)));
     }
     code.push_str("}}\npub const fn pill_status(self)->&'static str {match self {");
     for row in &rows {
