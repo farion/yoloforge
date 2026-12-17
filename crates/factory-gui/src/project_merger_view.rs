@@ -309,8 +309,8 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
         let task=tasks.iter().find(|t|key==format!("integration/{}",t.integration));
         let title=task.map(|t|match t.title.as_deref() {
             Some(title)=>crate::tr!("Intent „{}“ integrieren",title),
-            None if t.source.starts_with("engineer/")=>crate::tr!("Skriptänderungen integrieren").into(),
-            None if t.source.starts_with("desktop/") || t.source.starts_with("personal/")=>crate::tr!("Lokale Änderungen synchronisieren").into(),
+            None if t.source.starts_with("engineer/")=>format!("{} · {}",crate::tr!("Skriptänderungen integrieren"),t.source),
+            None if t.source.starts_with("desktop/") || t.source.starts_with("personal/")=>format!("{} · {}",crate::tr!("Lokale Änderungen synchronisieren"),t.source),
             None=>crate::tr!("Änderungen integrieren #{}",t.integration),
         }).unwrap_or_else(|| {
             if key=="workspace" {return crate::tr!("Integrator-Arbeitsbereich vorbereiten").into();}
@@ -352,13 +352,15 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
             || matches!(r,TranscriptRow::Factory(TimelineStep::Git(g)) if g.batch_failed));
         let color=if complete && task.is_some() {crate::app::GREEN} else if failed {crate::app::RED}
             else if complete {crate::app::GREEN} else {crate::app::MUTED};
+        let status=if complete {
+            task.and_then(|t|t.progress.commit.as_deref()).map(|commit|
+                format!("{status} · {}", &commit[..commit.len().min(12)]))
+                .unwrap_or_else(||status.to_owned())
+        } else {status.to_owned()};
         let expanded_id=egui::Id::new(("integrator-task",project,&key));
         let mut expanded=ui.data(|d|d.get_temp::<bool>(expanded_id)).unwrap_or_else(||
             children.iter().any(|r|matches!(r,TranscriptRow::Question(q) if crate::model::needs_answer(q))));
-        let response=design::navigation_row_with_status_icon(ui,
-            if expanded {egui_phosphor::regular::CARET_DOWN} else {egui_phosphor::regular::CARET_RIGHT},
-            &title,false,if complete {egui_phosphor::regular::CHECK_SQUARE} else {egui_phosphor::regular::SQUARE},color,status)
-            .on_hover_text(&title);
+        let response=conversation::task_header(ui,&title,&status,color,expanded);
         #[cfg(test)]
         ui.data_mut(|d|d.insert_temp(egui::Id::new(("test-integrator-task",project,&key)),response.rect));
         if response.clicked() {
@@ -366,7 +368,6 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
             ui.data_mut(|d|d.insert_temp(expanded_id,expanded));
             toggled=true;
         }
-        ui.colored_label(color,if complete {crate::tr!("Ergebnis: {}",status)} else {crate::tr!("Aktuell: {}",status)});
         if expanded {ui.indent((&key,"steps"),|ui| {
             if key=="workspace" {
                 if app.tabs[index].merger_blocker.is_some() {blocker(ui,app,index);}
@@ -375,10 +376,8 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
             let mut shown=std::collections::BTreeSet::new();
             for row in &children {
                 if let TranscriptRow::Factory(step)=row {
-                    let (done,failed)=step.completion();
-                    ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(if failed {crate::app::RED} else {crate::app::MUTED},
-                            if done {egui_phosphor::regular::CHECK_SQUARE} else {egui_phosphor::regular::SQUARE});
+                    let (_,failed)=step.completion();
+                    ui.scope(|ui| {
                         if failed {ui.visuals_mut().hyperlink_color=crate::app::RED;}
                         toggled|=conversation::show_display_row(ui,app,&conversation::DisplayRow::Original(row),false,false);
                     });
@@ -386,16 +385,16 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
                     if !shown.insert(*command) {continue;}
                     let state=app.snapshot.as_ref().and_then(|s|s.commands.iter().find(|c|c.id==*command)).map(|c|c.state);
                     let label=state.map(|s|intent_step_command_label(s,false)).unwrap_or(crate::tr!("Integrator-Auftrag ausführen"));
-                    let done=state.is_some_and(|s|matches!(s,factory_core::CommandState::Succeeded|factory_core::CommandState::Failed));
                     let native=children.iter().filter(|r|matches!(r,TranscriptRow::Message(id,_) if id==command)).cloned().collect::<Vec<_>>();
-                    let response=egui::CollapsingHeader::new(format!("{} {label}",if done {
-                        egui_phosphor::regular::CHECK_SQUARE} else {egui_phosphor::regular::SQUARE}))
-                        .id_salt(("task-agent",command)).show(ui,|ui| {
+                    let id=egui::Id::new(("task-agent",command));
+                    let mut open=ui.data(|d|d.get_temp::<bool>(id)).unwrap_or_default();
+                    let response=conversation::task_header(ui,label,"OpenCode",crate::app::MUTED,open);
+                    if response.clicked() {open=!open;ui.data_mut(|d|d.insert_temp(id,open));toggled=true;}
+                    if open {
                         for child in conversation::display_rows(&native,false) {
                             toggled|=conversation::show_display_row(ui,app,&child,false,false);
                         }
-                    });
-                    toggled|=response.header_response.clicked();
+                    }
                 } else {
                     toggled|=conversation::show_display_row(ui,app,&conversation::DisplayRow::Original(row),false,false);
                 }
@@ -407,7 +406,7 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
                 else if task.progress.status==IntegrationStatus::Queued {pending.push(crate::tr!("Validierung ausführen"));}
                 pending.push(crate::tr!("In Factory-Stand übernehmen"));
                 for label in pending {
-                    ui.colored_label(crate::app::MUTED,format!("{} {label}",egui_phosphor::regular::SQUARE));
+                    ui.colored_label(crate::app::MUTED,label);
                 }
             }
         });}
@@ -963,6 +962,23 @@ mod tests {
     }
 
     #[test]
+    fn task_header_uses_transcript_disclosure_and_keeps_result_visible_with_long_titles() {
+        let ctx=egui::Context::default();
+        let output=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                ui.set_width(480.0);
+                crate::conversation::task_header(ui,&"Long title ".repeat(100),"Commit abcdef123456",crate::app::GREEN,false);
+            });
+        });
+        let texts=output.shapes.iter().filter_map(|shape|match &shape.shape {
+            egui::Shape::Text(text)=>Some(text.galley.job.text.as_str()),_=>None,
+        }).collect::<Vec<_>>();
+        assert!(texts.iter().any(|text|text.starts_with("+ Long title")));
+        assert!(texts.iter().any(|text|text.contains("Commit abcdef123456")));
+        assert!(!texts.iter().any(|text|text.contains("Ergebnis:")||text.contains(egui_phosphor::regular::CHECK_SQUARE)));
+    }
+
+    #[test]
     fn hierarchical_task_rows_have_equal_width_and_keep_result_at_the_same_position() {
         let mut app=crate::tests::fixture();
         let project=app.settings.project.unwrap();open(&mut app,project);
@@ -978,6 +994,7 @@ mod tests {
         };
         let before=render(&mut app);
         assert_eq!(before[0].width(),before[1].width());
+        assert!(before[0].height()<32.0,"one transcript line, not a navigation row plus a separate result");
         assert!(before[0].bottom()<before[1].top());
         a.progress.status=IntegrationStatus::Integrated;a.title=Some("Completed".into());
         receive(&mut app,project,Ok(MergerView {root:Some(root),tasks:vec![b,a],..Default::default()}));
