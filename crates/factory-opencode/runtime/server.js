@@ -23,10 +23,11 @@ import { Context, Effect, Layer } from "effect";
 import { HttpMiddleware, HttpRouter } from "effect/http";
 import { discoveryRoot, scopedDiscovery, serverOptions } from "./scope.js";
 import { nativePlugin } from "./native-runtime.js";
+import { initializePluginRuntime } from "./plugin-runtime.js";
 
 // Do not make an agent's later `opencode` invocations behave as Bun commands.
 delete process.env.BUN_BE_BUN;
-ensurePluginRuntime();
+initializePluginRuntime(ensurePluginRuntime);
 // Plugins live outside this runtime's node_modules tree. Keep access to the
 // pinned core modules in the host, without installing duplicate core/effect
 // packages into credential/config directories.
