@@ -1,0 +1,53 @@
+# Variants (comma-separated)	German tooltip fallback	English tooltip fallback
+Backlog,DiscussionQueued,ImplementationQueued	Der Intent wartet auf seine Verarbeitung durch die Factory.	The Intent is queued for processing by the Factory.
+Ready	Der Intent ist vorbereitet und startet, sobald Ausführungskapazität frei ist.	The Intent is prepared and starts when execution capacity is available.
+InProgress	Der Agent setzt den Auftrag um.	The agent is implementing the request.
+Review,ValidationQueued,ValidationManualQueued	Der Intent wartet auf einen freien Reviewer.	The Intent is waiting for an available Reviewer.
+Validating	Der Reviewer prüft das Ergebnis gegen den Auftrag.	The Reviewer is checking the result against the request.
+ValidationStarting	Die Factory bereitet die Reviewer-Session vor und übermittelt den Prüfauftrag.	The Factory is preparing the Reviewer session and delivering the review request.
+ValidationRecovering,ExecutionRestoringSession,IntegrationCheckoutBlocked	Die Factory stellt die bestehende Ausführung automatisch wieder her.	The Factory is automatically recovering the existing execution.
+ValidationNeedsReply,DiscussionNeedsReply,ImplementationNeedsReply,RecoveryNeedsReply	Der Agent wartet auf deine Antwort auf die offene Frage.	The agent is waiting for your answer to the open question.
+ValidationFinalizing	Die Review-Entscheidung wird gespeichert und verarbeitet.	The review decision is being saved and processed.
+ReworkQueued	Der Reviewer hat eine konkrete Korrektur zur erneuten Umsetzung eingereiht.	The Reviewer has queued a specific correction for implementation.
+Done,Accepted	Der Intent ist abgeschlossen.	The Intent is complete.
+Cancelled	Die Verarbeitung dieses Intents wurde abgebrochen.	Processing of this Intent was cancelled.
+Draft	Der Intent ist gespeichert, aber noch nicht zur Verarbeitung eingereiht.	The Intent is saved but has not been submitted for processing.
+DispatchPreparing	Die Factory bereitet den Arbeitsbereich für die Analyse vor.	The Factory is preparing the workspace for analysis.
+Dispatching	Der Orchestrator bestimmt die nächsten Schritte für diesen Intent.	The Orchestrator is determining the next steps for this Intent.
+DispatchWaiting,WaitingCapacity	Die verfügbaren Ausführungsplätze sind belegt.	The available execution slots are occupied.
+DispatchRetry,RecoveryQueued	Eine automatische Wiederholung ist eingereiht.	An automatic retry is queued.
+DispatchBlocked,HandoffBlocked,ValidationBlocked,LegacyFactoryConfirmed,StateUnresolved,InternalFailure	Ein interner Ablauf- oder Datenfehler verhindert den nächsten Verarbeitungsschritt.	An internal workflow or data error is preventing the next processing step.
+WaitingRunner	Die Ausführung wartet auf die Verbindung mit dem zugeordneten Runner.	Execution is waiting for the assigned Runner to connect.
+WaitingSource,WaitingSynchronization	Der benötigte Projektstand wird mit dem Runner synchronisiert.	The required project state is being synchronized with the Runner.
+WaitingSession	Die Session verarbeitet noch den vorherigen Auftrag.	The session is still processing the previous request.
+WaitingRelease	Das laufende Release muss vor dem Start dieses Intents abgeschlossen sein.	The running release must finish before this Intent can start.
+DiscussionPreparing,ImplementationPreparing	Der Runner bereitet den Arbeitsbereich und die Anhänge vor.	The Runner is preparing the workspace and attachments.
+DiscussionRunning	Der Agent bearbeitet die Diskussion.	The agent is working on the discussion.
+DiscussionNeedsDecision	Die Diskussion ist abgeschlossen und benötigt deine Entscheidung über Umsetzung oder Abschluss.	The discussion is complete and needs your decision to implement or close it.
+DiscussionWaitingRunner,ImplementationWaitingRunner,ExecutionReconnecting	Die Verbindung zur bestehenden Ausführung wird automatisch wiederhergestellt.	The connection to the existing execution is being restored automatically.
+DiscussionClosed	Die Diskussion wurde abgeschlossen.	The discussion was closed.
+ImplementationStarting,ExecutionDeliveringPrompt,ExecutionDeliveringFollowup	Die OpenCode-Session wird vorbereitet und der Auftrag zugestellt.	The OpenCode session is being prepared and the request delivered.
+ExecutionModelMissing,ModelProblem,ValidationModelProblem	Das für diesen Verarbeitungsschritt konfigurierte Modell fehlt oder kann nicht verwendet werden.	The model configured for this processing step is missing or cannot be used.
+ExecutionModelMismatch	Das gespeicherte Ausführungsmodell widerspricht dem unveränderlichen Auftrag.	The saved execution model differs from the immutable request.
+ExecutionWaitingSession	Die zuvor verwaltete OpenCode-Session ist nicht mehr verfügbar.	The previously managed OpenCode session is no longer available.
+ExecutionWaitingPromptReceipt	OpenCode hat die übermittelte Nachricht noch nicht angenommen.	OpenCode has not yet admitted the delivered message.
+ExecutionWaitingRuntime	Die OpenCode-Laufzeitumgebung wird bereitgestellt.	The OpenCode runtime is being provisioned.
+ManualHeld	Die manuell übernommene Session wartet auf deinen nächsten Prompt oder die Übergabe an die Factory.	The manually controlled session is waiting for your next prompt or handoff to the Factory.
+HandoffPending	Die Factory übernimmt den gespeicherten Arbeitsstand für den Review.	The Factory is taking over the saved work for review.
+SnapshotRetry	Verlauf und Arbeitsstand werden für die weitere Verarbeitung gespeichert.	The transcript and work are being saved for further processing.
+ValidationExhausted	Nach drei Nacharbeiten meldet der Reviewer weiterhin einen konkreten Defekt und benötigt deine Entscheidung.	After three rework attempts the Reviewer still reports a specific defect and needs your decision.
+IntegrationQueued	Das geprüfte Ergebnis wartet auf seine Übernahme in den Factory-Stand.	The reviewed result is waiting for integration into the Factory state.
+IntegrationRetry,IntegrationCheckoutResume,TargetMainPending	Das geprüfte Ergebnis wird in den Factory-Stand integriert.	The reviewed result is being integrated into the Factory state.
+TargetMainConfirmed,WaitingAcceptance	Die technische Verarbeitung ist abgeschlossen und der Intent wartet auf deine Abnahme.	Technical processing is complete and the Intent is waiting for your acceptance.
+MergerExhausted	Die Integration ist wiederholt fehlgeschlagen und benötigt deine Entscheidung zum weiteren Vorgehen.	Integration has failed repeatedly and needs your decision on how to proceed.
+TokenLimit	Das konfigurierte Tokenlimit verhindert den Start dieses Verarbeitungsschritts.	The configured token limit prevents this processing step from starting.
+McpProblem,ExecutionMcpProblem	Ein erforderliches MCP ist fehlerhaft konfiguriert oder nicht verfügbar.	A required MCP is misconfigured or unavailable.
+RunnerUnavailable	Der fest zugeordnete Runner kann nicht mehr verwendet werden.	The explicitly assigned Runner can no longer be used.
+RunnerIncompatible	Der zugeordnete Runner unterstützt eine benötigte Ausführungsfunktion nicht.	The assigned Runner does not support a required execution capability.
+SourceUnavailable	Die externe Projektquelle kann nicht geladen werden.	The external project source cannot be loaded.
+StorageFull,ValidationStorageFull	Der Speicher reicht für den nächsten Verarbeitungsschritt nicht aus.	There is insufficient storage for the next processing step.
+PermissionDenied,ValidationPermissionDenied	Fehlende Zugriffsrechte verhindern den nächsten Verarbeitungsschritt.	Missing access permissions prevent the next processing step.
+FileMissing	Eine ausdrücklich angegebene externe Datei ist nicht mehr verfügbar.	An explicitly referenced external file is no longer available.
+GitFailure,ValidationGitFailure	Eine Git-Operation verhindert die weitere Verarbeitung.	A Git operation is preventing further processing.
+ServiceUnavailable,ValidationServiceUnavailable	Ein erforderlicher Dienst kann nicht automatisch wieder bereitgestellt werden.	A required service cannot be automatically restored.
+WaitingWorktree	Ein anderer laufender Vorgang verwendet denselben Arbeitsbereich.	Another running operation is using the same workspace.

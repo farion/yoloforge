@@ -35,7 +35,16 @@ def outputs():
     settings = dict(line[2:].split("=", 1) for line in text.splitlines()
                     if line.startswith("# ") and "=" in line)
     rows = [line.split("\t") for line in text.splitlines()
-            if line and not line.startswith("#")]
+             if line and not line.startswith("#")]
+    details = {}
+    for line in (ROOT / "shared/intent-state-details.tsv").read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        variants, de, en = line.split("\t")
+        for variant in variants.split(","):
+            assert variant not in details, variant
+            details[variant] = (de, en)
+    assert set(details) == {row[1] for row in rows}
     assert all(len(row) == 7 for row in rows)
     assert len({row[0] for row in rows}) == len(rows)
     assert len({row[1] for row in rows}) == len(rows)
@@ -74,23 +83,26 @@ def outputs():
         java.append("    " + variant + "(" + ",".join(map(quote,
             [code, by_variant[parent], column, de, en, actions])) + ","
             + str(attention(row)).lower() + "," + quote(tone(row)) + "," + quote(pill_status(row))
-             + f",{completed},{str(working).lower()},{milestone_input(row, settings)}),")
+             + f",{completed},{str(working).lower()},{milestone_input(row, settings)},"
+             + ",".join(map(quote, details[variant])) + "),")
     java[-1] = java[-1][:-1] + ";"
     java += [
         "    static final String CAPABILITY=" + quote(settings["capability"]) + ";",
-        "    final String code,lifecycle,column,de,en,actions,tone,pillStatus;",
+        "    final String code,lifecycle,column,de,en,actions,tone,pillStatus,detailDe,detailEn;",
         "    final boolean attention,milestoneWorking;",
         "    final int completedMilestones,milestoneInput;",
-        "    IntentState(String code,String lifecycle,String column,String de,String en,String actions,boolean attention,String tone,String pillStatus,int completedMilestones,boolean milestoneWorking,int milestoneInput) {",
+        "    IntentState(String code,String lifecycle,String column,String de,String en,String actions,boolean attention,String tone,String pillStatus,int completedMilestones,boolean milestoneWorking,int milestoneInput,String detailDe,String detailEn) {",
         "        this.code=code;this.lifecycle=lifecycle;this.column=column;",
         "        this.de=de;this.en=en;this.actions=actions;",
         "        this.attention=attention;",
         "        this.tone=tone;",
         "        this.pillStatus=pillStatus;",
+        "        this.detailDe=detailDe;this.detailEn=detailEn;",
         "        this.completedMilestones=completedMilestones;this.milestoneWorking=milestoneWorking;",
         "        this.milestoneInput=milestoneInput;",
         "    }",
         "    String label(boolean german) {return german?de:en;}",
+        "    String explanation(boolean german) {return german?detailDe:detailEn;}",
         "    boolean requiresAttention() {return attention;}",
         "    String tone() {return tone;}",
         "    String pillStatus() {return pillStatus;}",
