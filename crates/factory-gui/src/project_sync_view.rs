@@ -264,18 +264,34 @@ fn check_message(check:&wire::IntegrationCheck) -> String {
     format!("#{} · {}{} · {}",check.integration,check_status(check),result,action)
 }
 
+fn check_working(check:&wire::IntegrationCheck)->bool {
+    check.state=="running" || matches!(check.state.as_str(),"failed"|"script_error")
+        && check.repair_state.as_deref()==Some("accepted")
+}
+
+fn integration_color(online:bool,requires_input:bool,check:Option<&wire::IntegrationCheck>,
+    working:bool,waiting:bool,has_head:bool)->egui::Color32 {
+    if !online {return MUTED;}
+    if requires_input {return AMBER;}
+    if let Some(check)=check {
+        if check_working(check) {return BLUE;}
+        if matches!(check.state.as_str(),"failed"|"script_error"|"queued"|"interrupted") {
+            return crate::app::PURPLE;
+        }
+    }
+    if working {BLUE} else if waiting {crate::app::PURPLE} else if has_head {GREEN} else {MUTED}
+}
+
 fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: ProjectId, state: &wire::State) {
     let supports_integration = server_supports(snapshot, wire::INTEGRATION_CAPABILITY);
     let active=app.sync_details.page.as_ref().and_then(|page|page.entries.iter()
         .find(|row|!row.factory_integrated())).cloned();
     let waiting=state.integration.waiting>0 || state.integration.blocked
         || !state.conflict.is_empty() || active.is_some();
-    let working = app.online && (state.integration.working || active.as_ref().is_some_and(|r| r.working));
-    let color=if !app.online {MUTED}
-        else if state.integration.check.as_ref().is_some_and(|check|matches!(check.state.as_str(),"failed"|"script_error")) {AMBER}
-        else if working {BLUE}
-        else if waiting {crate::app::PURPLE}
-        else if state.head.is_some() {GREEN} else {MUTED};
+    let working = app.online && (state.integration.working || active.as_ref().is_some_and(|r| r.working)
+        || state.integration.check.as_ref().is_some_and(check_working));
+    let color=integration_color(app.online,current_view(app,project).is_some_and(|view|view.requires_input),
+        state.integration.check.as_ref(),working,waiting,state.head.is_some());
     let status=if !app.online {Status::Offline.label()} else if let Some(check)=&state.integration.check {
         check_status(check)
     } else {active.as_ref().map_or_else(|| {
@@ -1129,6 +1145,15 @@ mod tests {
         let project=app.settings.project.unwrap();
         let check=wire::IntegrationCheck {integration:380,state:"failed".into(),exit_code:Some(1),
             repair_command:Some(CommandId::new()),repair_role:Some("engineer".into()),repair_state:Some("accepted".into())};
+        assert!(check_working(&check));
+        assert_eq!(integration_color(true,false,Some(&check),false,true,true),BLUE);
+        for repair in ["pending","failed","succeeded",""] {
+            let mut waiting=check.clone();waiting.repair_state=Some(repair.into());
+            assert!(!check_working(&waiting));
+            assert_eq!(integration_color(true,false,Some(&waiting),true,true,true),crate::app::PURPLE);
+        }
+        assert_eq!(integration_color(true,true,Some(&check),true,true,true),AMBER);
+        assert_eq!(integration_color(false,true,Some(&check),true,true,true),MUTED);
         let activity=&mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration;
         activity.waiting=7;activity.working=true;activity.blocked=true;activity.check=Some(check.clone());
         for size in [egui::vec2(820.0,720.0),egui::vec2(1440.0,1000.0)] {
