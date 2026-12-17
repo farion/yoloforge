@@ -6,6 +6,48 @@ fn assert_exact(actual: &V, expected: &V) {
 }
 
 #[test]
+fn stateless_queued_prompt_receipt_continuation_cells_match_migration() {
+    let migration = include_str!("../../../postgres/136_queued_prompt_receipt_cells.sql");
+    let schema = find("QueuedPromptReceipt").unwrap();
+    let table = &TABLES[schema.start];
+    let column = table.columns.iter().find(|c| c.path == ["continuation"]).unwrap();
+    // Check the physical column names used by save(), not just serde round trips.
+    for (name, ty) in cells(column) {
+        assert!(migration.contains(&format!("ADD COLUMN IF NOT EXISTS {name} {ty}")),
+            "Queued prompt receipt storage needs {name} {ty}");
+    }
+    assert!(migration.contains("continuation_value = continuation"));
+    assert!(migration.contains("DROP COLUMN continuation"));
+    let startup = include_str!("../../store.rs");
+    assert!(startup.contains("if version == 135"));
+    assert!(startup.contains("136_queued_prompt_receipt_cells.sql"));
+    assert!(include_str!("../event_replay.rs").contains("136_queued_prompt_receipt_cells.sql"));
+
+    for continuation in [None, Some(false), Some(true)] {
+        let receipt = QueuedPromptReceipt { request_id: RequestId::new(), root: CommandId::new(),
+            command_id: CommandId::new(), continuation: continuation.unwrap_or_default() };
+        let mut original = serde_json::to_value(&receipt).unwrap();
+        if continuation.is_none() { original.as_object_mut().unwrap().remove("continuation"); }
+        let schema = request_schema("session.queue_prompt", &original,
+            Some(std::any::type_name::<QueuedPromptReceipt>())).unwrap();
+        let mut groups = prepare(schema, &original).unwrap();
+        for row in &mut groups[0] {
+            let source = std::mem::replace(&mut row.value, V::Null);
+            for column in table.columns {
+                if let Some(value) = decode(column, &encode(column, at(&source, column.path)).unwrap()).unwrap() {
+                    put(&mut row.value, column.path, value);
+                }
+            }
+        }
+        let mut replayed = reassemble(schema, groups).unwrap().remove(&0).unwrap();
+        denormalize(schema, &mut replayed).unwrap();
+        assert_exact(&replayed, &original);
+        assert_eq!(serde_json::from_value::<QueuedPromptReceipt>(replayed).unwrap().continuation,
+            continuation.unwrap_or_default());
+    }
+}
+
+#[test]
 fn stateless_direct_follow_up_receipt_replays_exactly() {
     use factory_protocol::directs::DirectFollowUpRun;
     let response = DirectFollowUpRun { command_id: CommandId::new() };
