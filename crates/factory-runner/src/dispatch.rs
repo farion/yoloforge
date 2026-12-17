@@ -2,6 +2,8 @@
 //! and blocking thread; stream/session claims remain shared with maintenance.
 use super::*;
 use std::{collections::HashMap, sync::Arc};
+#[path = "dispatch_policy.rs"]
+mod policy;
 
 type Output = HashMap<CommandId, factory_opencode::LiveOutput>;
 type Pass = (Result<bool>, Output);
@@ -18,10 +20,8 @@ struct Scope {
 }
 
 impl Scope {
-    fn read_only_agent(&self) -> bool {
+    fn isolated_agent(&self) -> bool {
         self.command.kind == CommandKind::RunAgent && !self.command.requires_target_git()
-            && self.command.agent_spec.as_ref().is_some_and(|s| s.read_only && matches!(s.role.as_str(),
-                "orchestrator" | "orchestrator-question" | "orchestrator-memory" | "supervisor" | "memorizer"))
     }
 
     fn chat(&self) -> bool {
@@ -32,31 +32,20 @@ impl Scope {
     }
 
     fn blocker(&self, other: &Self) -> Option<&'static str> {
-        if !independent_sessions(&self.command, &other.command) {
-            return Some("Dieselbe Session wird gerade verarbeitet");
+        policy::blocker(independent_sessions(&self.command, &other.command),
+            workspace::key(&self.command) == workspace::key(&other.command), self.access(), other.access())
+    }
+
+    fn access(&self) -> policy::Access<'_> {
+        policy::Access {
+            parallel: self.chat() || self.isolated_agent(),
+            preparation: self.command.kind == CommandKind::PrepareWorkspace,
+            agent: self.isolated_agent(),
+            target_git: self.command.requires_target_git(),
+            plan: self.plan.as_ref().map(|plan| policy::Plan {
+                ready: plan.ready, path: &plan.path, common_dir: &plan.common_dir,
+            }),
         }
-        if workspace::key(&self.command) == workspace::key(&other.command) {
-            return Some("Derselbe Worktree wird gerade verarbeitet");
-        }
-        if self.chat() || other.chat() || self.read_only_agent() || other.read_only_agent() {
-            if let (Some(left), Some(right)) = (&self.plan, &other.plan) {
-                if left.ready && right.ready && !paths_overlap(&left.path, &right.path)
-                    && (!(self.command.requires_target_git() || other.command.requires_target_git())
-                        || !paths_overlap(&left.common_dir, &right.common_dir)) {
-                    return None;
-                }
-            }
-            // Preparing a new, distinct chat worktree does not mutate an agent's
-            // prepared worktree. Concurrent preparations/target Git stay ordered.
-            for (prepare, agent) in [(self, other), (other, self)] {
-                if prepare.chat() && prepare.command.kind == CommandKind::PrepareWorkspace
-                    && agent.command.kind == CommandKind::RunAgent && !agent.command.requires_target_git()
-                    && agent.plan.as_ref().is_some_and(|p| p.ready) {
-                    return None;
-                }
-            }
-        }
-        Some("Git-/Worktree-Zugriff wartet auf einen laufenden Befehl")
     }
 }
 
@@ -248,6 +237,30 @@ mod tests {
             agent.read_only = true;
         }
         assert!(first.blocker(&second).is_none());
+    }
+
+    #[test]
+    fn project_automation_and_its_preparation_never_queue_behind_isolated_intents() {
+        let project = ProjectId::new();
+        let mut intent = scope(project, "worktrees/intent");
+        intent.command.agent_spec.as_mut().unwrap().role.clear();
+        for role in ["orchestrator", "orchestrator-question", "supervisor", "memorizer",
+            "release-agent", "merger"] {
+            let mut automation = scope(project, "worktrees/automation");
+            automation.command.agent_spec.as_mut().unwrap().role = role.into();
+            assert!(automation.blocker(&intent).is_none(), "{role}");
+            assert!(intent.blocker(&automation).is_none(), "{role}");
+            automation.command.kind = CommandKind::PrepareWorkspace;
+            automation.command.agent_spec = None;
+            automation.plan = None;
+            assert!(automation.blocker(&intent).is_none(), "prepare {role}");
+            assert!(intent.blocker(&automation).is_none(), "prepare {role}");
+            automation.plan = Some(intent.plan.as_ref().unwrap().clone());
+            assert!(automation.blocker(&intent).is_some(), "overlapping prepare {role}");
+            automation.plan = None;
+            automation.command.stream_id = intent.command.stream_id;
+            assert!(automation.blocker(&intent).is_some(), "same stream {role}");
+        }
     }
 
     #[test]
