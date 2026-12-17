@@ -487,13 +487,14 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
         if record.recovery_required {
             if record.command.kind == CommandKind::RunAgent {
                 client
-                    .observe_agent(
+                    .observe_agent_report(
                         args.id,
                         registration,
                         record.command.id,
-                        &ObserveAgent {
+                        &ObserveAgentReport {
                             ownership_epoch: record.command.ownership_epoch,
                             progress: recovery::observe(&record, args).await,
+                            recovery: Some(AgentRecoveryAction::InternalError),
                         },
                     )
                     .await?;
