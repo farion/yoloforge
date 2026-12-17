@@ -10135,6 +10135,18 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
             let _ = ctx.run(input(vec![]), |ctx| app.draw_dialog(ctx));
         }
         let Some(Dialog::TaskQueue(task)) = &app.dialog else { panic!("Queue action must not open the editor"); };
+        assert!(task.request.is_none(), "Wait for current MCP grants before submitting");
+        let (mcp_read, _) = task.mcp_check.expect("Queue action must check MCP grants");
+        let _ = ctx.run(input(vec![]), |ctx| app.draw_dialog(ctx));
+        assert!(matches!(&app.dialog, Some(Dialog::TaskQueue(task))
+            if task.request.is_none() && task.mcp_check.is_some()),
+            "Keep the loading overlay open while MCP grants are loading");
+        app.backend.emit_for_test(Event::Read(mcp_read, Ok(json!({
+            "revision": 0, "required": [], "optional": [],
+        }))));
+        app.receive();
+        let _ = ctx.run(input(vec![]), |ctx| app.draw_dialog(ctx));
+        let Some(Dialog::TaskQueue(task)) = &app.dialog else { panic!("MCP response must continue queueing"); };
         let submit = task.request.expect("Queue action must submit automatically");
         let write = app.settings.pending.iter().find(|write| write.id == submit).unwrap();
         let (submission, _, _) = crate::model_settings::submitted(&write.path, &write.body).unwrap();
