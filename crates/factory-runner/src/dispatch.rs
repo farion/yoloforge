@@ -32,16 +32,17 @@ impl Scope {
                 && factory_protocol::directs::startup_step(self.command.agent_progress.as_ref()).is_some())
     }
 
-    fn blocker(&self, other: &Self) -> Option<&'static str> {
+    fn blocker(&self, other: &Self) -> Option<policy::Blocker> {
         // Recovery without an execution journal only observes/reports; it
         // never opens a worktree or sends a prompt. Its missing Git binding
         // must not reserve the whole runner while unrelated reviews wait.
         if independent_sessions(&self.command, &other.command)
+            && self.command.stream_id != other.command.stream_id
             && (self.observation_only || other.observation_only) {
             return None;
         }
         policy::blocker(independent_sessions(&self.command, &other.command),
-            workspace::key(&self.command) == workspace::key(&other.command), self.access(), other.access())
+            self.command.stream_id == other.command.stream_id, self.access(), other.access())
     }
 
     fn access(&self) -> policy::Access<'_> {
@@ -78,9 +79,9 @@ impl Lanes {
         order
     }
 
-    fn blocker(&self, scope: &Scope) -> Option<(&'static str, CommandId)> {
+    fn blocker(&self, scope: &Scope) -> Option<policy::Blocker> {
         self.active.values().find_map(|lane|
-            scope.blocker(&lane.scope).map(|reason| (reason, lane.scope.command.id)))
+            scope.blocker(&lane.scope))
     }
 
     pub fn retain(&mut self, pending: &[RunnerCommand]) {
@@ -116,12 +117,12 @@ impl Lanes {
         let scope = Scope { command: command.clone(),
             plan: journal.workspace_plan(&workspace::key(command))?,
             observation_only: journal.record(command.id)?.is_some_and(|r| r.recovery_required) };
-        if let Some((reason, id)) = self.blocker(&scope) {
-            let detail = format!("{reason}: {id}");
+        if let Some(reason) = self.blocker(&scope) {
+            let detail = reason.detail();
             if scope.chat() && command.state == CommandState::Pending {
-                let progress = factory_protocol::directs::startup_progress(command, "runner_wait", &detail);
+                let progress = factory_protocol::directs::startup_progress(command, "runner_wait", detail);
                 if command.agent_progress.as_ref() != Some(&progress) {
-                    startup::Updates::new(client, registration, command).show("runner_wait", &detail);
+                    startup::Updates::new(client, registration, command).show("runner_wait", detail);
                 }
             }
             return Ok(());
@@ -199,7 +200,7 @@ mod tests {
         // Release even when the assertion fails: never strand a blocking worker.
         release.send(()).unwrap();
         started.unwrap().unwrap();
-        for (_, lane) in lanes.active.drain() { lane.task.await.unwrap(); }
+        for (_, lane) in lanes.active.drain() { lane.task.await.unwrap().0.unwrap(); }
     }
 
     #[test]
@@ -231,13 +232,18 @@ mod tests {
         let mut other = scope(project, "worktrees/other");
         assert!(chat.blocker(&other).is_none()); // shared common Git directory is OK for isolated agents
         other.command.stream_id = chat.command.stream_id;
-        assert!(chat.blocker(&other).unwrap().contains("Session"));
+        assert_eq!(chat.blocker(&other), Some(policy::Blocker::Worktree));
         other.command.stream_id = StreamId::new();
+        other.command.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+            root_command_id: chat.command.id, previous_command_id: chat.command.id,
+        });
+        assert_eq!(chat.blocker(&other), Some(policy::Blocker::Session));
+        other.command.agent_spec.as_mut().unwrap().continuation = None;
         other.plan.as_mut().unwrap().path = "worktrees/chat/nested".into();
         assert!(chat.blocker(&other).is_some());
         other.plan.as_mut().unwrap().path = "worktrees/other".into();
         other.command.kind = CommandKind::TargetGit;
-        assert!(chat.blocker(&other).unwrap().contains("Git"));
+        assert_eq!(chat.blocker(&other), Some(policy::Blocker::Git));
         other.plan.as_mut().unwrap().common_dir = "another/.git".into();
         assert!(chat.blocker(&other).is_none());
         other.plan = None;
@@ -256,6 +262,33 @@ mod tests {
         assert!(first.blocker(&second).is_some());
         second.command.kind = CommandKind::RunAgent;
         assert!(first.blocker(&second).is_some());
+    }
+
+    #[tokio::test]
+    async fn workspace_wait_clears_after_preparation_and_next_poll_can_start_chat() {
+        let project = ProjectId::new();
+        let chat = scope(project, "worktrees/chat");
+        let mut preparation = scope(project, "worktrees/chat");
+        preparation.command.stream_id = chat.command.stream_id;
+        preparation.command.kind = CommandKind::PrepareWorkspace;
+        preparation.plan = None;
+        let mut lanes = Lanes::default();
+        let (release, blocked) = std::sync::mpsc::channel();
+        lanes.start(preparation, move |_| {
+            blocked.recv().unwrap();
+            (Ok(true), Output::new())
+        });
+        assert_eq!(lanes.blocker(&chat), Some(policy::Blocker::Preparation));
+        release.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while lanes.active.values().any(|lane| !lane.task.is_finished()) {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        lanes.collect(&health::Health::default()).await.unwrap();
+        assert!(lanes.blocker(&chat).is_none());
+        lanes.start(chat, |_| (Ok(true), Output::new()));
+        for (_, lane) in lanes.active.drain() { lane.task.await.unwrap().0.unwrap(); }
     }
 
     #[test]

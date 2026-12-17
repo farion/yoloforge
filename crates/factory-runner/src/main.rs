@@ -356,7 +356,7 @@ async fn command_maintenance(client: &FactoryClient, journal: &Journal, args: &A
 }
 
 fn independent_sessions(left: &RunnerCommand, right: &RunnerCommand) -> bool {
-    left.stream_id != right.stream_id && left.session_root() != right.session_root()
+    left.session_root() != right.session_root()
 }
 
 #[cfg(test)]
@@ -451,7 +451,7 @@ mod dispatch_tests {
         let mut second = direct();
         assert!(independent_sessions(&first, &second));
         second.stream_id = first.stream_id;
-        assert!(!independent_sessions(&first, &second));
+        assert!(independent_sessions(&first, &second));
         second.stream_id = StreamId::new();
         second.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
             root_command_id: first.id, previous_command_id: first.id,

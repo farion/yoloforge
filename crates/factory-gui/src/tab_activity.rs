@@ -313,14 +313,21 @@ mod tests {
             assert_eq!(status.3.as_deref(), Some(label));
             assert_eq!((status.2, status.1), (working, color));
         }
-        let command = &mut std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
-        command.agent_progress = Some(factory_protocol::directs::startup_progress(command,
-            "runner_wait", "Git-Zugriff wartet: command-1"));
-        receive(&mut app, request, vec![(key, TabStatus { intent_status: None,
-            awaiting_title: false, session: TabSessionStatus::Queued })]);
-        let status = icon(&app, 0);
-        assert_eq!(status.3.as_deref(), Some("Git-Zugriff wartet: command-1"));
-        assert_eq!((status.2, status.1), (false, PURPLE));
+        for detail in [
+            "Wartet auf den laufenden Auftrag in dieser Session",
+            "Wartet auf die Workspace-Vorbereitung",
+            "Wartet auf die Freigabe des Worktrees",
+            "Wartet auf die Freigabe des Git-/Worktree-Zugriffs",
+        ] {
+            let command = &mut std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+            command.agent_progress = Some(factory_protocol::directs::startup_progress(command,
+                "runner_wait", detail));
+            receive(&mut app, request, vec![(key, TabStatus { intent_status: None,
+                awaiting_title: false, session: TabSessionStatus::Queued })]);
+            let status = icon(&app, 0);
+            assert_eq!(status.3.as_deref(), Some(detail));
+            assert_eq!((status.2, status.1), (false, PURPLE));
+        }
     }
 
     #[test]
@@ -377,9 +384,9 @@ mod tests {
             let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
             let previous = command.agent_progress.clone();
             command.agent_progress = Some(factory_protocol::directs::startup_progress(command,
-                "runner_wait", "Git-Zugriff wartet: command-1"));
+                "runner_wait", "Wartet auf die Freigabe des Git-/Worktree-Zugriffs"));
             let status = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false);
-            assert_eq!(status.label.as_deref(), Some("Git-Zugriff wartet: command-1"));
+            assert_eq!(status.label.as_deref(), Some("Wartet auf die Freigabe des Git-/Worktree-Zugriffs"));
             assert!(!status.working);
             Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress = previous;
         }
