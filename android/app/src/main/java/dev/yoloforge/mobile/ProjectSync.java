@@ -31,7 +31,7 @@ final class ProjectSync {
                 case RUNNING -> BLUE;
                 case RETRYING, QUEUED, UNKNOWN, LOCAL_BEHIND, UNAVAILABLE -> PURPLE;
                 case LOCAL_CHANGES -> PURPLE;
-                case NEEDS_INPUT -> RED;
+                case NEEDS_INPUT -> AMBER;
                 case OFFLINE -> MUTED;
             };
         }
@@ -107,6 +107,7 @@ final class ProjectSync {
         if(!online)return Status.OFFLINE;
         JSONObject integration=child(state,"integration"),copies=child(state,"local_targets");
         if(requiresInput||conflict||flag(copies,"blocked"))return Status.NEEDS_INPUT;
+        if(checkWorking(child(integration,"check")))return Status.RUNNING;
         if(flag(integration,"blocked")||rows.stream().anyMatch(row->row.status==Status.RETRYING))return Status.RETRYING;
         if(repairInProgress()||flag(integration,"working")||flag(copies,"working")
             ||rows.stream().anyMatch(row->row.status==Status.RUNNING))return Status.RUNNING;

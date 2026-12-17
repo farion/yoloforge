@@ -129,8 +129,9 @@ pub(super) fn recover_lease_interruptions(db:&Transaction<'_>)->Result<()> {
         JOIN LATERAL (SELECT * FROM project_validation_runs v WHERE v.integration=i.sequence
             AND v.commit_oid=i.resolution_oid ORDER BY v.sequence DESC LIMIT 1) v ON true
         WHERE NOT p.paused AND i.status IN ('proposed','conflict') AND v.state='script_error'
-            AND v.exit_code=2 ORDER BY i.sequence LIMIT 16 FOR UPDATE OF i SKIP LOCKED")?
-        .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,r.get::<_,String>(2)?,
+            AND v.exit_code=2 AND position($1::bytea IN v.log_utf8)>0
+        ORDER BY i.sequence LIMIT 16 FOR UPDATE OF i SKIP LOCKED")?
+        .query_map([b"\nValidation execution error: ".as_slice()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,r.get::<_,String>(2)?,
             r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,Option<i32>>(5)?,
             r.get::<_,Vec<u8>>(6)?,r.get::<_,Option<String>>(7)?)))?.collect::<pg::Result<Vec<_>>>()?;
     for (run,integration,project,commit,state,exit,log,repair) in rows {

@@ -16,6 +16,7 @@ public class ProjectSyncTest {
         assertTrue(sync.validationDetail().contains("#380 · Projektprüfung fehlgeschlagen · Exit 1"));
         assertTrue(sync.validationDetail().contains("Project Engineer untersucht den Fehler"));
         assertEquals(ProjectSync.Status.RUNNING,sync.factoryStatus(true));
+        assertEquals(ProjectSync.Status.RUNNING,sync.summary);
         assertEquals(FactoryStyle.BLUE,sync.validationColor());
         assertEquals(ProjectSync.Status.OFFLINE,sync.factoryStatus(false));
         for(String repair:new String[]{"pending","failed","succeeded",""}){
