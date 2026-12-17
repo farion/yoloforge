@@ -60,40 +60,99 @@ class PreflightTests(unittest.TestCase):
         self.assertIn((False, [*fast[-1], "--verify-java"]), preflight.checks(preflight.SCOPES))
 
     def test_integration_requires_both_branches_to_pass(self):
-        for source, rust in [(0, 0), (1, 0), (0, 1), (1, 2)]:
-            with self.subTest(source=source, rust=rust), \
+        for source, contracts in [(0, 0), (1, 0), (0, 1), (1, 2)]:
+            with self.subTest(source=source, contracts=contracts), \
                  patch.object(preflight, "integration_source", return_value=source) as source_check, \
-                 patch.object(preflight, "integration_rust", return_value=rust) as rust_check, \
+                 patch.object(preflight, "integration_contracts", return_value=contracts) as contract_check, \
                  patch("sys.stdout", new_callable=io.StringIO) as log:
-                self.assertEqual(preflight.run_integration(Path("."), {}), max(source, rust))
+                self.assertEqual(preflight.run_integration(Path("."), {}), max(source, contracts))
                 source_check.assert_called_once()
-                rust_check.assert_called_once()
-                self.assertEqual("PASSED" in log.getvalue(), source == rust == 0)
+                contract_check.assert_called_once()
+                self.assertEqual("PASSED" in log.getvalue(), source == contracts == 0)
 
-    def test_integration_compiler_runs_offline_and_denies_warnings(self):
-        result = preflight.subprocess.CompletedProcess
-        for code, diagnostic, expected in [
-            (0, "", 0), (101, "error: unused variable", 1), (101, "error[E0308]: mismatched types", 1),
-            (101, "error: no matching package named `serde` found", 2),
-        ]:
-            with self.subTest(diagnostic=diagnostic), \
-                 patch.object(preflight.subprocess, "run", side_effect=[
-                     result([], 0), result([], 0), result([], code, stderr=diagnostic),
-                 ]) as run, patch("sys.stdout", new_callable=io.StringIO), \
-                 patch("sys.stderr", new_callable=io.StringIO) as stderr:
-                self.assertEqual(preflight.integration_rust(Path("."), {}), expected)
-                self.assertEqual(stderr.getvalue(), diagnostic)
-                self.assertEqual(run.call_args.args[0][:-2], [
-                    "cargo", "check", "--offline", "--locked", "-p", "factory-core", "--all-targets",
-                ])
-                self.assertEqual(run.call_args.args[0][-2], "--target-dir")
+    def test_core_compiler_gate_is_preserved_in_native_release_partition(self):
+        from unittest.mock import Mock
+        command = [*preflight.CORE_RUST_CHECK, "--target", "fixture"]
+        self.assertIn((False, command), preflight.checks(["native"], "fixture"))
+        for code in (0, 101):
+            process = Mock(stdout=io.StringIO("compiler diagnostic\n"))
+            process.wait.return_value = code
+            with self.subTest(code=code), \
+                 patch.object(preflight, "checks", return_value=[(False, command)]), \
+                 patch.object(preflight.subprocess, "Popen", return_value=process) as run, \
+                 patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(preflight.run_checks(Path("."), ["native"], "fixture", {}), bool(code))
                 self.assertEqual(run.call_args.kwargs["env"]["CARGO_ENCODED_RUSTFLAGS"], "-Dwarnings")
 
+    def test_integration_contracts_do_not_compile_and_reject_bad_inputs(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "Cargo.toml").write_text('[workspace.package]\nversion = "1.2.3"\n')
+            lock = root / "Cargo.lock"
+            lock.write_text('[[package]]\nname = "fixture"\nversion = "1.2.3"\n')
+            (root / "crate.toml").write_text('[package]\nname = "fixture"\nversion.workspace = true\n')
+            script = root / "fixture.py"
+            script.write_text("pass\n")
+            files = b"Cargo.toml\0Cargo.lock\0crate.toml\0fixture.py\0"
+            with patch.object(preflight.subprocess, "check_output", return_value=files), \
+                 patch.object(preflight.subprocess, "run") as run, \
+                 patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(preflight.integration_step(preflight.integration_contracts, root, {}), 0)
+                lock.write_text('[[package]]\nname = "fixture"\nversion = "1.2.2"\n')
+                self.assertEqual(preflight.integration_step(preflight.integration_contracts, root, {}), 1)
+                script.write_text("def broken(\n")
+                self.assertEqual(preflight.integration_step(preflight.integration_contracts, root, {}), 1)
+                run.assert_not_called()
+
     def test_integration_missing_executable_is_a_tooling_error(self):
-        with patch.object(preflight.subprocess, "run", side_effect=FileNotFoundError("cargo")), \
+        with patch.object(preflight.subprocess, "check_output", side_effect=FileNotFoundError("git")), \
              patch("sys.stdout", new_callable=io.StringIO) as log:
-            self.assertEqual(preflight.integration_step(preflight.integration_rust, Path("."), {}), 2)
-            self.assertIn("ERROR: cargo", log.getvalue())
+            self.assertEqual(preflight.integration_step(preflight.integration_contracts, Path("."), {}), 2)
+            self.assertIn("ERROR: git", log.getvalue())
+
+    @unittest.skipIf(preflight.os.name == "nt", "POSIX watchdog fixture")
+    def test_integration_watchdog_propagates_failures(self):
+        import os
+        import subprocess
+        script = Path(__file__).resolve().parents[1] / ".factory/validate.sh"
+        with tempfile.TemporaryDirectory() as raw:
+            watchdog = Path(raw) / "gtimeout"
+            for code, expected in [(0, 0), (1, 1), (2, 2), (124, 124),
+                                   (137, 124), (125, 2), (126, 2), (127, 2)]:
+                with self.subTest(code=code):
+                    watchdog.write_text(f"#!/bin/bash\nexit {code}\n")
+                    watchdog.chmod(0o755)
+                    result = subprocess.run(
+                        ["bash", str(script)], capture_output=True,
+                        env=dict(os.environ, PATH=raw + os.pathsep + os.environ["PATH"]))
+                    self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_release_proof_requires_full_gate_success(self):
+        spec = importlib.util.spec_from_file_location(
+            "release_check", Path(__file__).with_name("release-check.py"))
+        release = importlib.util.module_from_spec(spec)
+        with patch.dict("sys.modules", {"preflight": preflight}):
+            spec.loader.exec_module(release)
+        with tempfile.TemporaryDirectory() as raw:
+            proof = Path(raw) / "yoloforge-release-check.json"
+            for status in (0, 1, 2):
+                proof.write_text('{"complete": true}')
+                with self.subTest(status=status), \
+                     patch.object(release, "git", side_effect=["a" * 40, raw]), \
+                     patch.object(preflight, "check_commit", return_value=status) as check, \
+                     patch("sys.argv", ["release-check.py", "--commit", "a" * 40]), \
+                     patch("sys.stdout", new_callable=io.StringIO):
+                    if status:
+                        with self.assertRaises(SystemExit) as error:
+                            release.main()
+                        self.assertEqual(error.exception.code, status)
+                        self.assertFalse(proof.exists())
+                    else:
+                        release.main()
+                        self.assertEqual(preflight.json.loads(proof.read_text()),
+                                         {"commit": "a" * 40, "policy": release.POLICY, "complete": True})
+                    self.assertEqual(check.call_args.args[1], preflight.SCOPES)
+                    self.assertTrue(check.call_args.kwargs["release_build"])
 
     def test_database_credentials_are_removed(self):
         with patch.dict(preflight.os.environ, {

@@ -2,6 +2,7 @@
 """Shared local/CI checks; never starts PostgreSQL or a Factory service."""
 import argparse
 import ast
+import json
 from concurrent.futures import ThreadPoolExecutor
 import os
 import re
@@ -17,7 +18,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 SCOPES = ("source", "native", "android")
 QUICK_TIMEOUT = 9
-INTEGRATION_RUST = ["cargo", "check", "--offline", "--locked", "-p", "factory-core", "--all-targets"]
+CORE_RUST_CHECK = ["cargo", "check", "--locked", "-p", "factory-core", "--all-targets"]
 NATIVE_RELEASE_BUILD = ["cargo", "build", "--locked", "--release",
                         "-p", "factoryd", "-p", "factory-runner", "-p", "factory-gui"]
 # Legacy integration fixtures exercise a live Factory backed by PostgreSQL.
@@ -54,6 +55,7 @@ def checks(scopes, target=None):
             [python, "scripts/test-package-release.py"],
             [python, "scripts/test-cargo-paths.py"],
             [python, "scripts/test-install-rtk.py"],
+            [*CORE_RUST_CHECK, *target_args],
             [*cargo, "check", "--locked", "--workspace", "--all-targets", *target_args],
             [*cargo, "test", "--locked", "--no-fail-fast", *target_args,
              "-p", "factory-core", "-p", "factory-protocol", "-p", "factory-platform",
@@ -107,46 +109,58 @@ def integration_source(source, env):
     return 0
 
 
-def integration_rust(source, env):
-    env = dict(env, CARGO_ENCODED_RUSTFLAGS="-Dwarnings", CARGO_INCREMENTAL="0", LC_ALL="C")
-    env.setdefault("RUSTUP_TOOLCHAIN", "stable")
-    for tool in ("cargo", "rustc"):
-        if subprocess.run([tool, "--version"], cwd=source, env=env).returncode:
-            print(f"INTEGRATION VERIFY ERROR: {tool} could not start.", flush=True)
-            return 2
-    # Factory removes the whole job directory even if the watchdog kills us.
-    scratch = source.parent if env.get("FACTORY_VALIDATION_ID") else None
-    with tempfile.TemporaryDirectory(prefix="yoloforge-integration-rust-", dir=scratch) as target:
-        print(f"\nINTEGRATION VERIFY: {shlex.join(INTEGRATION_RUST)} (-D warnings)", flush=True)
-        result = subprocess.run([*INTEGRATION_RUST, "--target-dir", target], cwd=source, env=env,
-                                stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
-        print(result.stderr, end="", file=sys.stderr, flush=True)
-    if not result.returncode:
-        return 0
-    if result.returncode < 0 or re.search(
-        r"(?m)^error: (?:no matching package named |failed to download |"
-        r"could not execute process |linker .+ not found|internal compiler error)", result.stderr
-    ):
-        print("INTEGRATION VERIFY ERROR: offline Cargo dependencies or compiler tooling are unavailable or failed.",
-              flush=True)
-        return 2
-    print(f"INTEGRATION VERIFY FAILED: Cargo exited with {result.returncode}.", flush=True)
-    return 1
+def integration_contracts(source, env):
+    """Cache-independent checks: never compile or allocate Cargo artifacts.
+
+    The native release partition retains the core all-targets warning gate as
+    well as the full workspace build/tests. Cold compilation cannot fit the
+    integration deadline or the runner's temporary-storage budget reliably.
+    """
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=source, env=env)
+    manifests = {}
+    for name in tracked.decode().split("\0"):
+        path = source / name
+        if not name or not path.is_file():
+            continue
+        if path.suffix == ".py":
+            ast.parse(path.read_bytes(), filename=name)
+        elif path.suffix == ".toml" or name == "Cargo.lock":
+            manifests[name] = tomllib.loads(path.read_text(encoding="utf-8"))
+        elif path.suffix == ".json" and path.parent == source / ".factory":
+            json.loads(path.read_text(encoding="utf-8"))
+    workspace_version = manifests["Cargo.toml"]["workspace"]["package"]["version"]
+    locked = {package["name"]: package["version"]
+              for package in manifests["Cargo.lock"]["package"] if "source" not in package}
+    for name, manifest in manifests.items():
+        package = manifest.get("package", {})
+        if name == "Cargo.lock" or not isinstance(package, dict) or "name" not in package:
+            continue
+        version = package.get("version")
+        if isinstance(version, dict) and version.get("workspace"):
+            version = workspace_version
+        if locked.get(package["name"]) != version:
+            raise ValueError(f"{name}: package version {version} differs from Cargo.lock")
+    print("INTEGRATION VERIFY: Python/TOML syntax, Factory JSON and workspace lock versions passed.",
+          flush=True)
+    return 0
 
 
 def integration_step(check, source, env):
     try:
         return check(source, env)
-    except OSError as error:
+    except (OSError, subprocess.CalledProcessError) as error:
         print(f"INTEGRATION VERIFY ERROR: {error}", flush=True)
         return 2
+    except (SyntaxError, ValueError, KeyError) as error:
+        print(f"INTEGRATION VERIFY FAILED: {error}", flush=True)
+        return 1
 
 
 def run_integration(source, env):
     # Both branches share the .factory/validate.sh process-group watchdog.
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(integration_step, check, source, env)
-                   for check in (integration_source, integration_rust)]
+                   for check in (integration_source, integration_contracts)]
         status = max(future.result() for future in futures)
     if status == 0:
         print("\nINTEGRATION VERIFY PASSED.", flush=True)
@@ -159,8 +173,11 @@ def run_checks(source, scopes, target, env):
         label = shlex.join(command)
         print(f"\nPREFLIGHT: {label}", flush=True)
         try:
+            command_env = env
+            if command[:len(CORE_RUST_CHECK)] == CORE_RUST_CHECK:
+                command_env = dict(env, CARGO_ENCODED_RUSTFLAGS="-Dwarnings", CARGO_INCREMENTAL="0")
             process = subprocess.Popen(command, cwd=source / "android" if android else source,
-                                       env=env, stdout=subprocess.PIPE,
+                                       env=command_env, stdout=subprocess.PIPE,
                                        stderr=subprocess.STDOUT, text=True,
                                        encoding="utf-8", errors="replace")
             lines = []
