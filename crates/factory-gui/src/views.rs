@@ -2561,14 +2561,7 @@ impl App {
             Some((s, ticket))
         });
         let status = if tab.merger {
-            crate::project_sync_view::state(self, tab.project).map(|state| {
-                let activity=&state.integration;
-                let (label,color)=if activity.working && activity.blocked {
-                    (crate::tr!("Synchronisieren · Eingriff nötig"),AMBER)
-                } else if activity.working {(crate::tr!("Synchronisieren"),BLUE)}
-                else if activity.blocked {(crate::tr!("Blockiert"),RED)}
-                else if activity.waiting>0 {(crate::tr!("Warte auf Sync"),MUTED)}
-                else {(crate::tr!("Bereit"),GREEN)};
+            crate::project_sync_view::integrator_status(self, tab.project).map(|(label,color)| {
                 (std::borrow::Cow::Borrowed(label),color)
             })
         } else {
