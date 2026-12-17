@@ -603,21 +603,10 @@ impl Dialog {
             return false;
         }
         if let Self::Task(task) = self {
-            if let Some((id, action)) = task.mcp_check {
-                if let Some(result) = app.responses.remove(&id) {
-                    task.mcp_check = None;
-                    match result.ok().and_then(|v| serde_json::from_value::<factory_protocol::mcp::ProjectLocalMcps>(v).ok()) {
-                        Some(grants) => {
-                            crate::mcp_settings::receive_project(app, task.draft.project, grants);
-                            task.submit_checked(app, action, true);
-                        }
-                        None => app.notice_error(crate::tr!("MCP-Einstellungen konnten nicht geladen werden.")),
-                    }
-                } else {
-                    design::window_loading_overlay(ctx, egui::Id::new(("task-mcp-check", task.id)),
-                        crate::tr!("MCPs werden geladen …"));
-                    return false;
-                }
+            if task.poll_mcp_submission(app) {
+                design::window_loading_overlay(ctx, egui::Id::new(("task-mcp-check", task.id)),
+                    crate::tr!("MCPs werden geladen …"));
+                return false;
             }
             if let Some(confirmation) = &mut task.delete_confirmation {
                 if confirmation.show(ctx, app) {
@@ -2218,6 +2207,20 @@ impl TaskDialog {
         self.submit_checked(app, action, false);
     }
 
+    fn poll_mcp_submission(&mut self, app: &mut App) -> bool {
+        let Some((id, action)) = self.mcp_check else { return false; };
+        let Some(result) = app.responses.remove(&id) else { return true; };
+        self.mcp_check = None;
+        match result.ok().and_then(|v| serde_json::from_value::<factory_protocol::mcp::ProjectLocalMcps>(v).ok()) {
+            Some(grants) => {
+                crate::mcp_settings::receive_project(app, self.draft.project, grants);
+                self.submit_checked(app, action, true);
+            }
+            None => app.notice_error(crate::tr!("MCP-Einstellungen konnten nicht geladen werden.")),
+        }
+        false
+    }
+
     fn poll_mcp_prompt(&mut self, app: &mut App) -> Option<u64> {
         let (read, _, _) = self.mcp_prompt_check.as_ref()?;
         let result = app.responses.remove(read)?;
@@ -2326,6 +2329,13 @@ impl TaskDialog {
 
     fn queue_from_list(&mut self, app: &mut App) -> bool {
         use crate::persistence::DraftQueueResolution;
+        if self.mcp_check.is_some() {
+            let waiting = self.poll_mcp_submission(app);
+            if let Some(error) = self.error.take() {
+                app.project_notice(crate::app::ToastKind::Error, Some(self.draft.project), error);
+            }
+            return !waiting && self.request.is_none();
+        }
         let project = Some(self.draft.project);
         let newer = app.online && app.server == self.draft.server && app.snapshot.as_ref().is_some_and(|s|
             s.tickets.iter().any(|t| Some(t.id) == self.draft.ticket && t.status == TicketState::Draft && t.revision.0 > self.draft.revision.0));
@@ -2411,7 +2421,7 @@ impl TaskDialog {
         if let Some(error) = self.error.take() {
             app.project_notice(crate::app::ToastKind::Error, project, error);
         }
-        self.request.is_none()
+        self.request.is_none() && self.mcp_check.is_none()
     }
 
     fn show_footer(&mut self, ui: &mut egui::Ui, app: &mut App, submit_from_prompt: bool, show_execution_options: bool) -> bool {
