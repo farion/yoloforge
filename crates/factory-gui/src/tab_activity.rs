@@ -386,6 +386,27 @@ mod tests {
         let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
         command.state = CommandState::Accepted;
         let running = command.agent_progress.take();
+        check(&mut app, crate::tr!("Warte auf Runner-Rückmeldung"), true);
+        {
+            let mut missing = app.snapshot.as_ref().unwrap().as_ref().clone();
+            missing.commands.clear();
+            assert_eq!(crate::directs::status(&missing, &direct, true, false, false).label.as_deref(),
+                Some(crate::tr!("Warte auf Runner-Rückmeldung")));
+        }
+        for (summary, label) in [
+            ("direct-start:worktree:", crate::tr!("Lege Worktree an")),
+            ("OpenCode lädt den Skill-Katalog", "OpenCode lädt den Skill-Katalog"),
+            ("direct-start:new_step:Details", "direct-start:new_step:Details"),
+            ("", crate::tr!("Warte auf Runner-Rückmeldung")),
+        ] {
+            let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+            let mut progress = running.clone().unwrap();
+            progress.phase = AgentPhase::Starting;
+            progress.summary = summary.into();
+            command.agent_progress = Some(progress);
+            check(&mut app, label, true);
+        }
+        let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
         command.agent_progress = Some(factory_protocol::directs::startup_progress(command, "mcp_wait", "GitHub"));
         check(&mut app, &crate::tr!("Warte auf MCP: {}", "GitHub"), true);
         let request = ready_read(&mut app);
