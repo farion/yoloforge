@@ -325,18 +325,15 @@ impl View {
                         (Kind::Value, crate::tr!("Werte")),
                         (Kind::Secret, "Secrets"),
                     ] {
-                        ui.horizontal(|ui| {
-                            design::section_heading(ui, title);
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let add = design::icon_button(ui, egui_phosphor::regular::PLUS, crate::tr!("Hinzufügen"), None);
-                                #[cfg(test)]
-                                if kind == Kind::Value {
-                                    ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-values-add"), add.rect));
-                                }
-                                if add.clicked() {
-                                    self.dialog = Some(Dialog::Edit(Form::new(kind)));
-                                }
-                            });
+                        values_section_header(ui, title, |ui| {
+                            let add = design::icon_button(ui, egui_phosphor::regular::PLUS, crate::tr!("Hinzufügen"), None);
+                            #[cfg(test)]
+                            if kind == Kind::Value {
+                                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-values-add"), add.rect));
+                            }
+                            if add.clicked() {
+                                self.dialog = Some(Dialog::Edit(Form::new(kind)));
+                            }
                         });
                         values_row(ui, [crate::tr!("Key"), crate::tr!("Wert"), crate::tr!("Beschreibung")], true, false, false, |_| {});
                         for (index, entry) in catalog.entries.iter()
@@ -486,6 +483,22 @@ impl View {
 }
 
 /// Shared full-width geometry for Factory and project values, including the header.
+const VALUES_TABLE_PADDING: f32 = 8.0;
+
+fn values_section_header(
+    ui: &mut egui::Ui,
+    title: &str,
+    action: impl FnOnce(&mut egui::Ui),
+) {
+    ui.horizontal(|ui| {
+        design::section_heading(ui, title);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(VALUES_TABLE_PADDING);
+            action(ui);
+        });
+    });
+}
+
 fn values_row(
     ui: &mut egui::Ui,
     cells: [&str; 3],
@@ -504,7 +517,7 @@ fn values_row(
             ui.visuals().faint_bg_color
         });
     }
-    let padding = 8.0;
+    let padding = VALUES_TABLE_PADDING;
     let action_width = 2.0 * design::ICON_BUTTON_SIZE + ui.spacing().item_spacing.x;
     let text_width = (rect.width() - action_width - 5.0 * padding).max(0.0);
     let widths = [text_width * 0.30, text_width * 0.27, text_width * 0.43];
@@ -516,7 +529,7 @@ fn values_row(
             let mut rich = egui::RichText::new(display);
             if heading { rich = rich.strong(); }
             else if index == 0 { rich = rich.monospace(); }
-            let response = ui.add_sized(cell.size(), egui::Label::new(rich).truncate().halign(egui::Align::LEFT));
+            let response = ui.add(egui::Label::new(rich).truncate().halign(egui::Align::LEFT));
             let tooltip = if index == 0 && shadows_factory {
                 format!("{text}\n{}", crate::tr!("Überschreibt Factory-Eintrag"))
             } else { text.to_owned() };
@@ -575,6 +588,56 @@ fn grant_group<'a, T: Ord>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn values_text_is_left_aligned_and_centered_with_aligned_add_button() {
+        let app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        for width in [360.0, 900.0] {
+            let mut rows = vec![];
+            let mut add = egui::Rect::NOTHING;
+            let mut delete = egui::Rect::NOTHING;
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    values_section_header(ui, "Werte", |ui| {
+                        add = design::icon_button(ui, egui_phosphor::regular::PLUS, crate::tr!("Hinzufügen"), None).rect;
+                    });
+                    for heading in [true, false] {
+                        values_row(ui, if heading { ["Key", "Wert", "Info"] } else { ["HOST", "22", "SSH"] },
+                            heading, false, false, |ui| {
+                                if !heading {
+                                    design::icon_button(ui, egui_phosphor::regular::PENCIL_SIMPLE, crate::tr!("Bearbeiten"), None);
+                                    delete = design::icon_button(ui, egui_phosphor::regular::TRASH, crate::tr!("Löschen"), None).rect;
+                                }
+                            });
+                        rows.push(ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(
+                            if heading { "test-values-header" } else { "test-values-row" }
+                        ))).unwrap());
+                    }
+                });
+            });
+            assert!((add.right() - delete.right()).abs() < 0.1);
+            let text_width = rows[0].width()
+                - 2.0 * design::ICON_BUTTON_SIZE
+                - ctx.style().spacing.item_spacing.x
+                - 5.0 * VALUES_TABLE_PADDING;
+            let offsets = [0.0, text_width * 0.30 + VALUES_TABLE_PADDING,
+                text_width * 0.57 + 2.0 * VALUES_TABLE_PADDING];
+            for (row, labels) in rows.iter().zip([["Key", "Wert", "Info"], ["HOST", "22", "SSH"]]) {
+                for (index, label) in labels.into_iter().enumerate() {
+                    let text = output.shapes.iter().find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == label => Some(text),
+                        _ => None,
+                    }).unwrap_or_else(|| panic!("missing label: {label}"));
+                    assert!((text.pos.x - row.left() - VALUES_TABLE_PADDING - offsets[index]).abs() < 0.1, "{label}");
+                    assert!((text.pos.y + text.galley.rect.center().y - row.center().y).abs() < 0.1, "{label}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn values_table_uses_full_width_and_single_centered_action_row() {
