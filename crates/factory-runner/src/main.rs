@@ -330,6 +330,12 @@ async fn command_maintenance(client: &FactoryClient, journal: &Journal, args: &A
             let mut record = tokio::task::block_in_place(|| journal.receive(c))?;
             if !record.recovery_required {
                 termination::process(client, journal, &mut record, args, registration).await?;
+                if record.agent.is_some() && agent_can_handoff(&record.command) {
+                    // A completed turn can still have an undelivered automatic
+                    // handoff answer. Reconcile its durable reply, never ask the
+                    // user to repeat the handoff tool.
+                    questions::process(client,journal,&mut record,args,registration).await?;
+                }
             }
         }
     }

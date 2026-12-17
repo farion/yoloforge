@@ -9,7 +9,8 @@ pub(super) fn observe(tx: &Transaction<'_>, command: CommandId) -> Result<()> {
             'discussion_needs_decision','discussion_waiting_runner','implementation_preparing',
             'implementation_starting','implementation_needs_reply','implementation_waiting_runner','manual_held','in_progress','handoff_pending',
             'execution_reconnecting','execution_restoring_session','execution_delivering_prompt','execution_delivering_followup',
-            'execution_model_missing','execution_model_mismatch','execution_waiting_session','execution_waiting_prompt_receipt','execution_waiting_runtime')
+            'execution_model_missing','execution_model_mismatch','execution_waiting_session','execution_waiting_prompt_receipt','execution_waiting_runtime',
+            'execution_mcp_problem','storage_full','permission_denied','file_missing','git_failure','service_unavailable','internal_failure')
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
         .query_map([command.to_string()],|r|r.get::<_,String>(0))?
         .collect::<pg::Result<Vec<_>>>()?;

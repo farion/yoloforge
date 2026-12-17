@@ -93,10 +93,10 @@ pub(super) fn advance(tx: &Transaction<'_>) -> Result<()> {
         if command.state != CommandState::Succeeded || !snapshot {
             tx.execute("UPDATE manual_sessions SET review_source=NULL WHERE root_id=$1", [root.to_string()])?;
             ticket.status = TicketState::HandoffBlocked;
-            ticket.routing_note = if command.state == CommandState::Failed {
-                "Übergabe blockiert: Turn fehlgeschlagen. Fehler prüfen, „Jetzt implementieren“ wählen und danach erneut an Factory übergeben."
-            } else {
-                "Übergabe blockiert: Review-Snapshot fehlt. Session fortsetzen, Fehler beheben und erneut an Factory übergeben."
+             ticket.routing_note = if command.state == CommandState::Failed {
+                "Der Implementer-Turn ist fehlgeschlagen; die Factory prüft die Wiederaufnahme des erhaltenen Arbeitsstands."
+             } else {
+                "Der abgeschlossene Implementer-Turn hat keinen verwalteten Review-Snapshot erzeugt."
             }.into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
             super::desktop::require_intent_attention(tx, &ticket, &ticket.routing_note)?;
@@ -108,9 +108,8 @@ pub(super) fn advance(tx: &Transaction<'_>) -> Result<()> {
                 FROM active_projects WHERE id=$1", [owner.project_id.to_string()], |r| r.get::<_, bool>(0))?
         { continue; }
         if !handoff_answered(tx, command.id)? {
-            tx.execute("UPDATE manual_sessions SET review_source=NULL WHERE root_id=$1", [root.to_string()])?;
-            ticket.status = TicketState::HandoffBlocked;
-            ticket.routing_note = "Übergabe nicht bestätigt: Tool-Antwort wurde nicht zugestellt. Session fortsetzen und factory_handoff erneut ausführen.".into();
+            ticket.status = TicketState::HandoffPending;
+            ticket.routing_note = "Der Runner gleicht die gespeicherte Antwort auf die Übergabe-Anfrage automatisch mit OpenCode ab.".into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
             super::desktop::require_intent_attention(tx, &ticket, &ticket.routing_note)?;
             continue;

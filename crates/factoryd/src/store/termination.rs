@@ -72,10 +72,16 @@ impl Store {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
         super::command_storage::select(&tx,"SELECT c.id FROM commands c
-            JOIN runtime_terminations t ON t.command_id=c.id JOIN streams s ON s.id=c.stream_id
-            WHERE c.runner_id=$1 AND c.state IN ('succeeded','failed') AND t.state!='stopped'
+            LEFT JOIN runtime_terminations t ON t.command_id=c.id JOIN streams s ON s.id=c.stream_id
+            WHERE c.runner_id=$1 AND c.state IN ('succeeded','failed')
+            AND (t.state!='stopped' OR EXISTS(SELECT 1 FROM questions q
+                JOIN question_native n ON n.question_id=q.id
+                WHERE q.command_id=c.id AND q.answer_request IS NOT NULL
+                  AND q.state IN ('answer_queued','unknown')
+                  AND n.permission_action=convert_to($2,'UTF8')))
             AND s.runner_id=c.runner_id AND s.ownership_epoch=c.ownership_epoch
-            ORDER BY t.rowid NULLS FIRST,c.id LIMIT 100",[runner.to_string()])
+            ORDER BY t.rowid NULLS FIRST,c.id LIMIT 100",
+            params![runner.to_string(),FACTORY_HANDOFF_ACTION])
     }
     pub fn report_runtime_binding(
         &self,
