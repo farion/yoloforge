@@ -623,9 +623,6 @@ struct ClaudeSave {
     login: Option<std::path::PathBuf>,
     runners: std::collections::VecDeque<RunnerId>,
     awaiting_runner: bool,
-    started: Instant,
-    factory_changed: bool,
-    wait_for_catalog: bool,
 }
 
 pub(crate) fn claude_runner_result(app: &mut App, outcome: &crate::local_runners::Outcome) {
@@ -635,7 +632,6 @@ pub(crate) fn claude_runner_result(app: &mut App, outcome: &crate::local_runners
         crate::local_runners::Outcome::Finished(_) => {
             saving.runners.pop_front();
             saving.awaiting_runner = false;
-            saving.started = Instant::now();
             pane.claude_refresh = None;
         }
         // The normal report handler displays the precise process/server error.
@@ -836,7 +832,7 @@ impl FactoryPane {
             crate::claude_consent::Target::Factory => None,
         }).collect();
         self.claude_save = Some(ClaudeSave { server: app.server.clone(), name: self.name.trim().into(),
-            wait_for_catalog: !runners.is_empty(), login, runners, awaiting_runner: false, started: Instant::now(), factory_changed });
+            login, runners, awaiting_runner: false });
         self.advance_claude_save(app);
         Ok(())
     }
@@ -870,15 +866,10 @@ impl FactoryPane {
             self.claude_runner = Some(runner);
             self.key_request = Some(ephemeral(app, "POST", "/v1/model-settings/claude-agent".into(),
                 json!({"name":saving.name,"runner_id":runner})));
-        } else if saving.factory_changed || saving.wait_for_catalog {
-            // Saved consent does not require an already active catalogue.
-            // No empty or invented model catalogue is registered.
-            self.naming = false;
-        } else if saving.started.elapsed() >= Duration::from_secs(90) {
-            app.notice_error(crate::tr!("Die freigegebenen Runner melden keine Claude-Modelle. Auf dem Runner-Rechner claude auth login ausführen und factory-runner.log prüfen."));
         } else {
-            app.backend.context().request_repaint_after(Duration::from_secs(1));
-            self.claude_save = Some(saving);
+            // Persist the provider independently of its first real catalogue.
+            self.key_request = Some(ephemeral(app, "POST", "/v1/model-settings/claude-agent".into(),
+                json!({"name":saving.name,"runner_id":null})));
         }
     }
 
@@ -1070,7 +1061,8 @@ impl FactoryPane {
                 let endpoint = self.endpoint.trim();
                 let login = crate::claude_consent::login_dir();
                 let rows = crate::claude_consent::rows(app, self.claude_options.value.as_ref(), login.as_deref());
-                let claude_can_save = self.claude_source().is_some() || !self.claude_consent.selected(&rows).is_empty();
+                let claude_can_save = self.claude_source().is_some() || rows.iter().any(|row| row.granted)
+                    || !self.claude_consent.selected(&rows).is_empty();
                 let blocked = design::offline(app.online).or(design::saving(pending)).or(name_blocked(name, body.inner))
                     .or((claude && !app.access.as_ref().is_some_and(|access| access.role == DeviceRole::Admin))
                         .then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
@@ -1273,7 +1265,7 @@ impl FactoryPane {
                         let label = match self.claude_options.value.as_ref() {
                             Some(o) => match o.runners.iter().find(|r| Some(r.id) == o.selected) {
                                 Some(r) => format!("{} · {}", r.name, claude_runner_state(r)),
-                                None => crate::tr!("Runner zuordnen").to_owned(),
+                                None => crate::tr!("Wartet auf Claude-Modelle eines Runners.").to_owned(),
                             },
                             None => self.claude_options.error.clone().unwrap_or_else(|| crate::tr!("Lokale Runner werden geladen …").to_owned()),
                         };
@@ -1766,6 +1758,65 @@ pub(crate) fn confirm_project_save(app: &mut App, project: ProjectId, value: Val
 #[cfg(test)]
 mod tests {
     #[test]
+    fn claude_saved_consent_without_catalog_can_be_saved_again() {
+        let mut app = crate::tests::fixture();
+        app.access = Some(factory_protocol::AccessView { role: DeviceRole::Admin, device_id: None, runner_id: None });
+        app.server = crate::persistence::LOCAL_FACTORY_URL.into();
+        app.settings.local_factory_claude_login = Some(std::path::PathBuf::from("C:/claude"));
+        let mut pane = FactoryPane { provider: Provider::ClaudeAgent,
+            name: "Claude Arbeit".into(), naming: true, ..Default::default() };
+        pane.claude_options.value = Some(ClaudeRunnerOptions {
+            selected: None, factory_granted: false, runners: vec![],
+        });
+        let ctx = app.backend.context().clone();
+        for _ in 0..3 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| pane.show_key_dialog(ctx, &mut app));
+        }
+        let (_, enabled) = ctx.data(|data| data.get_temp::<(egui::Rect, bool)>(
+            egui::Id::new("test-provider-form-save"))).unwrap();
+        assert!(enabled, "Persisted consent must not block retrying provider registration");
+        assert!(pane.claude_source().is_none());
+    }
+
+    #[test]
+    fn claude_registration_completion_clears_form_and_displays_pending_provider() {
+        let mut app = crate::tests::fixture();
+        seed(&mut app, true);
+        app.access = Some(factory_protocol::AccessView { role: DeviceRole::Admin, device_id: None, runner_id: None });
+        app.models.pane.provider = Provider::ClaudeAgent;
+        app.models.pane.name = "Claude Arbeit".into();
+        app.models.pane.naming = true;
+        app.models.pane.key_request = Some(123);
+        app.responses.insert(123, Ok(json!({"connected":true,"automatic_default":null})));
+        let ctx = app.backend.context().clone();
+        show_add_dialog(&ctx, &mut app);
+        assert!(app.models.pane.name.is_empty());
+        assert!(!app.models.pane.naming);
+        assert!(app.models.pane.key_request.is_none());
+        let mut settings = app.models.factory.value.clone().unwrap();
+        settings.accesses.push(ModelAccess { id: CLAUDE_AGENT_ACCESS.into(), name: "Claude Arbeit".into(),
+            models: vec![], transports: Default::default() });
+        let request = app.models.factory.request.unwrap();
+        app.responses.insert(request, Ok(serde_json::to_value(&settings).unwrap()));
+        let mut factory = std::mem::take(&mut app.models.factory);
+        factory.settle(&mut app);
+        app.models.factory = factory;
+        let mut pane = std::mem::take(&mut app.models.pane);
+        pane.claude_options.value = Some(ClaudeRunnerOptions {
+            selected: None, factory_granted: false, runners: vec![],
+        });
+        let mut text = vec![];
+        for shape in ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui|
+                pane.show_providers(ui, &mut app, &settings, true, None));
+        }).shapes {
+            crate::tests::shape_text(&shape.shape, &mut text);
+        }
+        assert!(text.iter().any(|text| text.contains("Claude Arbeit")), "{text:?}");
+        assert!(text.iter().any(|text| text.contains(crate::tr!("Wartet auf Claude-Modelle eines Runners."))), "{text:?}");
+    }
+
+    #[test]
     fn claude_grants_advance_one_at_a_time_and_stop_after_a_concrete_error() {
         let mut app = crate::tests::fixture();
         let first = RunnerId::new();
@@ -1773,7 +1824,6 @@ mod tests {
         app.models.pane.claude_save = Some(ClaudeSave {
             server: app.server.clone(), name: "Claude".into(), login: None,
             runners: [first, second].into(), awaiting_runner: true,
-            started: Instant::now(), factory_changed: false, wait_for_catalog: true,
         });
         claude_runner_result(&mut app, &crate::local_runners::Outcome::Finished(None));
         let saving = app.models.pane.claude_save.as_mut().unwrap();

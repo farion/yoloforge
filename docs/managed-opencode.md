@@ -360,7 +360,9 @@ YoloForge installiert, authentifiziert und startet Claude Code nicht selbst.
    > zu verwenden.
 3. Im Desktop als Factory-Admin **Factory-Einstellungen → Modell-Anbieter →
    Claude Agent (OpenCode) → Hinzufügen** wählen. Namen eingeben und die gewünschten
-   Freigaben auswählen. Die Factory übernimmt automatisch die von einem bereiten Runner gemeldeten
+   Freigaben auswählen. Der Zugang wird auch ohne verfügbaren Modellkatalog unter
+   **Vorhandene Zugänge** gespeichert und wartet dort auf Claude-Modelle eines Runners.
+   Die Factory übernimmt die vom ersten bereiten Runner gemeldeten
    Claude-Agent-Modelle automatisch und aktualisiert die Liste, solange der Runner
    verbunden ist. Dabei wird kein Modell aufgerufen; Zugangsdaten bleiben lokal.
    Für weitere Freigaben einen bestehenden Zugang unter **Vorhandene Zugänge**

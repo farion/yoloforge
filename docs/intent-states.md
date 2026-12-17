@@ -9,10 +9,12 @@ Desktop-GUI und Android, durch Vertrags- und Ablaufprüfungen abgesichert.
 Schema 91 trennt Factory-Integration von lokalen Kopien und Runner-Abgleichen.
 Schema 92 unterscheidet wartende, startende, laufende und wiederhergestellte Reviews.
 
-Schema 94 überträgt den konkreten Runner-Wiederanlaufschritt als typisierte Aktion;
+Schema 135 trennt konkrete Fehler, automatische Wiederholung und erforderliche Nutzeraktivität;
+Desktop und Android teilen die Statusnamen, Farben und Tooltip-Beschreibungen.
+Der konkrete Runner-Wiederanlaufschritt wird als typisierte Aktion übertragen;
 Diagnosetexte bestimmen keinen Intent-Status.
 
-Seit Schema 97 bleiben technisch abgeschlossene Intents in `Warten auf Abnahme`,
+Seit Schema 97 bleiben technisch abgeschlossene Intents in `Wartet auf Abnahme`,
 bis ein Benutzer den Intent abnimmt. `accepted` erscheint als `Abgeschlossen` im Archiv.
 Die Abnahme verändert weder das Git-Ergebnis noch die bisherige Session.
 `draft` und `cancelled` werden nie im Overview angezeigt.
@@ -26,7 +28,7 @@ Es werden ausschließlich die unten aufgeführten Statuskennungen akzeptiert.
 Lokale Änderungen werden ausschließlich
 nach ausdrücklichem Einreichen zur Factory übertragen.
 
-Erforderliches koordiniertes Update: Factory/API (Schema 97),
+Erforderliches koordiniertes Update: Factory/API (Schema 135, typed-intent-state-v4),
 Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich
 abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 

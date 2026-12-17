@@ -3,7 +3,7 @@ use crate::{
     app::{App, AMBER, BLUE, GREEN, MUTED, PURPLE, RED},
     design,
     model::{
-        command_project, current_intent_run, intent_analyzing, intent_run_role, needs_answer,
+        command_project, current_intent_run, intent_analyzing, intent_run_role, intent_status_description, needs_answer,
         session_status, task_command, task_display_status, task_intent_source, task_intent_text, Page,
     },
 };

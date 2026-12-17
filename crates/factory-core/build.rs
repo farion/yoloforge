@@ -70,6 +70,7 @@ fn main() {
     for row in &rows {
         let attention=setting("attention_lifecycles").split(',').any(|v|v==row[2])
             || setting("attention_states").split(',').any(|v|v==row[1])
+            || setting("pill_error").split(',').any(|v|v==row[1])
             || row[6].split(',').any(|action|setting("attention_actions").split(',').any(|v|v==action));
         code.push_str(&format!("Self::{}=>{attention},",row[1]));
     }
@@ -78,7 +79,9 @@ fn main() {
         let tones=["neutral","warning","error"].into_iter().filter(|tone|
             setting(&format!("tone_{tone}")).split(',').any(|v|v==row[1])).collect::<Vec<_>>();
         assert!(tones.len()<=1,"Conflicting intent presentation tone");
-        code.push_str(&format!("Self::{}=>{:?},",row[1],tones.first().copied().unwrap_or("info")));
+        let fallback=if setting("pill_error").split(',').any(|v|v==row[1]) {"error"}
+            else if setting("pill_user").split(',').any(|v|v==row[1]) {"warning"} else {"info"};
+        code.push_str(&format!("Self::{}=>{:?},",row[1],tones.first().copied().unwrap_or(fallback)));
     }
     code.push_str("}}\npub const fn pill_status(self)->&'static str {match self {");
     for row in &rows {
@@ -93,7 +96,8 @@ fn main() {
         let progress=[0,2,3,4,5].into_iter().filter(|count|
             setting(&format!("progress_{count}")).split(',').any(|v|v==row[1])).collect::<Vec<_>>();
         assert!(progress.len()<=1,"Conflicting Intent milestones for {}",row[0]);
-        code.push_str(&format!("Self::{}=>{},",row[1],progress.first().copied().unwrap_or(1)));
+        let fallback=if row[3]=="Validation" {if row[2]=="InProgress" {3} else {2}} else {1};
+        code.push_str(&format!("Self::{}=>{},",row[1],progress.first().copied().unwrap_or(fallback)));
     }
     code.push_str("}}\npub const fn milestone_working(self)->bool {matches!(self,");
     let active=setting("progress_active").split(',').map(|variant|format!("Self::{variant}"))

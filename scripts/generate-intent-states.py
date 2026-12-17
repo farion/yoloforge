@@ -21,7 +21,8 @@ def progress(row, settings):
     matches = [count for count in (0, 2, 3, 4, 5)
                if row[1] in settings[f"progress_{count}"].split(",")]
     assert len(matches) <= 1, row[0]
-    return (matches[0] if matches else 1, row[1] in settings["progress_active"].split(","))
+    fallback = (3 if row[2] == "InProgress" else 2) if row[3] == "Validation" else 1
+    return (matches[0] if matches else fallback, row[1] in settings["progress_active"].split(","))
 
 
 def milestone_input(row, settings):
@@ -63,13 +64,16 @@ def outputs():
     by_variant = {row[1]: row[0] for row in rows}
     def attention(row):
         return (row[2] in settings["attention_lifecycles"].split(",")
-                or row[1] in settings["attention_states"].split(",")
+                 or row[1] in settings["attention_states"].split(",")
+                 or row[1] in settings["pill_error"].split(",")
                 or bool(set(row[6].split(",")) & set(settings["attention_actions"].split(","))))
     def tone(row):
         matches = [value for value in ("neutral", "warning", "error")
                    if row[1] in settings["tone_" + value].split(",")]
         assert len(matches) <= 1
-        return matches[0] if matches else "info"
+        return matches[0] if matches else (
+            "error" if row[1] in settings["pill_error"].split(",") else
+            "warning" if row[1] in settings["pill_user"].split(",") else "info")
     def pill_status(row):
         matches = [value for value in ("ready", "working", "technical", "user", "error", "inactive")
                    if row[1] in settings["pill_" + value].split(",")]
@@ -130,9 +134,11 @@ def outputs():
            "Desktop-GUI und Android, durch Vertrags- und Ablaufprüfungen abgesichert.",
              "Schema 91 trennt Factory-Integration von lokalen Kopien und Runner-Abgleichen.",
              "Schema 92 unterscheidet wartende, startende, laufende und wiederhergestellte Reviews.", "",
-             "Schema 94 überträgt den konkreten Runner-Wiederanlaufschritt als typisierte Aktion;",
+              "Schema 135 trennt konkrete Fehler, automatische Wiederholung und erforderliche Nutzeraktivität;",
+              "Desktop und Android teilen die Statusnamen, Farben und Tooltip-Beschreibungen.",
+              "Der konkrete Runner-Wiederanlaufschritt wird als typisierte Aktion übertragen;",
              "Diagnosetexte bestimmen keinen Intent-Status.", "",
-            "Seit Schema 97 bleiben technisch abgeschlossene Intents in `Warten auf Abnahme`,",
+             "Seit Schema 97 bleiben technisch abgeschlossene Intents in `Wartet auf Abnahme`,",
             "bis ein Benutzer den Intent abnimmt. `accepted` erscheint als `Abgeschlossen` im Archiv.",
             "Die Abnahme verändert weder das Git-Ergebnis noch die bisherige Session.",
            "`draft` und `cancelled` werden nie im Overview angezeigt.", "",
@@ -144,7 +150,7 @@ def outputs():
              "Es werden ausschließlich die unten aufgeführten Statuskennungen akzeptiert.",
              "Lokale Änderungen werden ausschließlich",
             "nach ausdrücklichem Einreichen zur Factory übertragen.", "",
-              "Erforderliches koordiniertes Update: Factory/API (Schema 97),",
+               "Erforderliches koordiniertes Update: Factory/API (Schema 135, typed-intent-state-v4),",
            "Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich",
            "abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.", "",
             "Pill-Status (einschließlich Rahmen und Statusicons): ready = grün, working = blau,",
@@ -212,13 +218,16 @@ final class CheckIntentStates {
                         if line.startswith("# ") and "=" in line)
         def attention(row):
             return (row[2] in settings["attention_lifecycles"].split(",")
-                    or row[1] in settings["attention_states"].split(",")
-                    or bool(set(row[6].split(",")) & set(settings["attention_actions"].split(","))))
+                     or row[1] in settings["attention_states"].split(",")
+                     or row[1] in settings["pill_error"].split(",")
+                     or bool(set(row[6].split(",")) & set(settings["attention_actions"].split(","))))
         def tone(row):
             matches = [value for value in ("neutral", "warning", "error")
                        if row[1] in settings["tone_" + value].split(",")]
             assert len(matches) <= 1
-            return matches[0] if matches else "info"
+            return matches[0] if matches else (
+                "error" if row[1] in settings["pill_error"].split(",") else
+                "warning" if row[1] in settings["pill_user"].split(",") else "info")
         expected = "\n".join("\t".join([*row[:2], codes[row[2]], *row[3:],
                              str(attention(row)).lower(), tone(row),
                              next(value for value in ("ready", "working", "technical", "user", "error", "inactive")
