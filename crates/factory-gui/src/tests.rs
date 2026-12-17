@@ -1216,7 +1216,7 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     };
     let input = crate::model::intent_status_label(TicketState::DiscussionNeedsReply);
     let running = TicketState::DiscussionRunning.label_de();
-    assert_eq!(crate::views::status_color(input), crate::views::status_color(crate::tr!("Braucht Antwort")));
+    assert_eq!(crate::views::pill_status_color(input), crate::app::AMBER);
     assert_eq!(visible_routing_note(&s.tickets[0]), None);
 
     let question = s.questions.pop().unwrap();
