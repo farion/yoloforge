@@ -312,6 +312,28 @@ pub(crate) fn intent_status_label(status: TicketState) -> &'static str {
     if crate::i18n::is_german() { status.label_de() } else { status.label_en() }
 }
 
+/// Presentation only: explanations never select a state, color or action.
+pub(crate) fn intent_status_description(s: &Snapshot, t: &Ticket) -> String {
+    let detail = if t.status.permits("accept") || t.status.completed() {
+        None
+    } else {
+        intent_blocker_detail(s,t).or_else(||visible_routing_note(t)).or_else(|| {
+            let command = if t.status.lifecycle()==TicketState::Validating {
+                s.commands.iter().rev().find(|c|c.agent_spec.as_ref()
+                    .is_some_and(|a|a.review_of==Some(t.id)))
+            } else {
+                s.commands.iter().find(|c|Some(c.id)==t.execution_command)
+            }?;
+            command.agent_progress.as_ref().filter(|p|
+                matches!(p.phase,AgentPhase::Starting|AgentPhase::Unknown|AgentPhase::Failed|AgentPhase::Finalizing))
+                .map(|p|p.summary.as_str()).filter(|text| !text.starts_with("direct-start:"))
+        })
+    };
+    detail.filter(|s|!s.trim().is_empty())
+        .unwrap_or_else(||t.status.explanation(crate::i18n::is_german()))
+        .split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Submitted prompts need a generated title; drafts and explicit blockers keep their own status.
 pub(crate) fn intent_analyzing(t: &Ticket) -> bool {
     t.prompt.is_some() && t.intent_title.is_none() && intent_analyzing_state(t.status)

@@ -3258,7 +3258,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         String milestones=addIntentMilestones(card,footerText,IntentFlow.state(ticket),flow.milestoneWorking(ticket));
         String promptPreview=detailPreview(intentPrompt(ticket));
-        card.setTooltipText(overview?promptPreview:promptPreview+"\n"+milestones);
+        FactoryStyle.statusTooltip(card,flow.statusDescription(ticket),statusColor);
+        FactoryStyle.statusTooltip(body,flow.statusDescription(ticket),statusColor);
         finishIntentCard(list,card,body,overview,()->{
             if(!overview){openIntentCard(ticket);return;}
             overviewSession=true;session(run,ticket,this::overview);

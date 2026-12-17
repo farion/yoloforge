@@ -1212,6 +1212,8 @@ fn draw_card(
         let width = (ui.ctx().content_rect().width() - 24.0).clamp(64.0, 440.0);
         ui.set_width(width);
         design::IntentCardPill::status(ui, reference, &status, status_pill_color, None, width).show(ui);
+        ui.add(egui::Label::new(egui::RichText::new(
+            intent_status_description(s,c.ticket)).color(status_pill_color)).wrap());
         if let Some(activity) = c.merge_activity() {
             ui.label(activity);
         }
@@ -3544,7 +3546,8 @@ mod tests {
             let tooltip_text = |label: &str| text.iter().find(|(t, _)| {
                 t.galley.job.text.starts_with(label) && !tile.contains(t.pos)
             }).unwrap_or_else(|| panic!("Missing tooltip text: {label}")).0;
-            for omitted in [&milestones, routing_note] {
+            assert!(text.iter().any(|(t,_)|t.galley.job.text.contains(routing_note)));
+            for omitted in [&milestones] {
                 assert!(text.iter().all(|(t, _)| !t.galley.job.text.contains(omitted)),
                     "Unexpected tooltip text: {omitted}");
             }
