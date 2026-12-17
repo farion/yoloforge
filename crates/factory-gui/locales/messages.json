@@ -1,4 +1,5 @@
 {
+  "Integrator": ["Integrator", "Integrator"],
   "Prompt abbrechen": ["Prompt abbrechen", "Interrupt prompt"],
   "Nach Abschluss senden": ["Nach Abschluss senden", "Send after completion"],
   "Beim nächsten Schritt senden": ["Beim nächsten Schritt senden", "Send at next step"],

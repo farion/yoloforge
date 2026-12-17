@@ -2081,6 +2081,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!separateSyncStatus()&&!scopedView("metadata","","",false,"active",this::projectSync))return;
         if(syncPage!=page||!Objects.equals(syncPageProject,projectId)){
             sectionScreen("Synchronisierung",true,find("projects",projectId));
+            Button integrator=FactoryStyle.button(this,"Integrator",false);
+            integrator.setTag("sync-header-integrator");
+            integrator.setOnClickListener(view->{
+                JSONObject check=IntentFlow.child(IntentFlow.child(projectSyncStatus(projectId).state,"integration"),"check");
+                if(check!=null)projectMerger(projectId,check.optLong("integration",-1));
+                else projectMerger(projectId);
+            });
+            screenHeader.addView(integrator,new LinearLayout.LayoutParams(-2,-2));
             syncPage=page;syncPageProject=projectId;
         }
         loading(false);
@@ -2093,6 +2101,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         // read independently; loading project detail would navigate to a
         // "Projekt laden" screen again after every metadata snapshot event.
         updateHeaderProject(find("projects",projectId));
+        View integrator=screenHeader.findViewWithTag("sync-header-integrator");
+        if(integrator!=null)actionAvailability(integrator,!online?"Keine Verbindung zur Factory.":null,"Integrator");
         // Keep the Activity content, header and ScrollView attached during live
         // updates. Replacing the whole screen resets scrolling and invalidates
         // pending reads through generation++, even for a routine status change.
@@ -2112,11 +2122,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout factoryCard=syncCard("Projektstand","",sync.factoryStatus(online),sync.head,"Referenzstand",null);
         if(!sync.validationDetail().isEmpty())
             factoryCard.addView(label(this,sync.validationDetail(),LIST_CARD_DETAIL_SIZE,sync.validationColor()));
-        JSONObject check=IntentFlow.child(IntentFlow.child(sync.state,"integration"),"check");
-        if(check!=null){
-            syncActionLink(factoryCard,getString(R.string.go_to_integrator),null,
-                ()->projectMerger(project,check.optLong("integration",-1)));
-        }
         if(new IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)){
             syncHeading("Lokale Kopien");
             if(sync.copiesReadFailed)syncMessage("Lokale Kopien konnten nicht geladen werden. Der Abruf wird wiederholt.");
