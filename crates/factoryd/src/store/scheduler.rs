@@ -1855,8 +1855,8 @@ impl Store {
                 }
                 let local_mcps = super::mcp::for_ticket(&tx, t.id, t.project_id)?;
                  if !super::mcp::allowed_for_ticket(&tx, &t, &local_mcps)? {
-                    t.status=TicketState::DispatchBlocked;
-                    super::routing::note(&tx, &mut t, "MCP-Freigabe oder Konfiguration geändert; Aufgabe mit aktueller Auswahl neu einreihen")?;
+                     t.status=TicketState::McpProblem;
+                     super::routing::note(&tx, &mut t, &super::mcp::waiting_note(&local_mcps))?;
                     continue;
                 }
                 let conversion_seed = super::directs::conversion_seed(&tx, t.id)?;
@@ -1865,9 +1865,9 @@ impl Store {
                      portable_source(&tx, p.project_id, since)?
                  } else { None };
                  let (runner, seed) = if let Some(runner) = t.requested_runner {
-                     if local_only && !super::models::claude_ticket_ready(&tx, &t, runner)? {
-                         t.status=TicketState::WaitingRunner;
-                         super::routing::note(&tx,&mut t,"Wartet auf den für Claude Agent ausgewählten Runner und die benötigten Modelle. Bei fester Intent-Zuordnung muss derselbe Runner gewählt sein.")?;
+                      if local_only && live.contains_key(&runner) && !super::models::claude_ticket_ready(&tx, &t, runner)? {
+                          t.status=TicketState::ModelProblem;
+                          super::routing::note(&tx,&mut t,"Das ausgewählte Claude-Modell ist auf dem fest zugeordneten Runner nicht verfügbar.")?;
                          continue;
                      }
                      let ready: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM live_automatic_runners r
@@ -1876,9 +1876,13 @@ impl Store {
                              SELECT 1 FROM runner_restart_holds h WHERE h.runner_id=r.runner_id AND h.expires_ms>$3))",
                          params![runner.to_string(),since,super::super::unix_ms()],|r|r.get(0))?;
                      if !ready || !super::mcp::runner_ready(&tx, runner, &local_mcps)? {
-                          t.status=TicketState::WaitingRunner;
-                          let note = if !ready || local_mcps.is_empty() { String::new() }
-                              else { format!("Gewählter Runner: {}", super::mcp::waiting_note(&local_mcps)) };
+                           let removed:bool=tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM runner_identities WHERE id=$1 AND NOT removed)",
+                               [runner.to_string()],|r|r.get(0))?;
+                           t.status=if removed {TicketState::RunnerUnavailable}
+                               else if !ready {TicketState::WaitingRunner} else {TicketState::McpProblem};
+                           let note = if removed {"Der fest zugeordnete Runner wurde entfernt; einen anderen Runner oder Auto Runner wählen.".into()}
+                               else if !ready {format!("Die Ausführung wartet auf die Verbindung mit Runner {runner}.")}
+                               else { format!("Gewählter Runner: {}", super::mcp::waiting_note(&local_mcps)) };
                           super::routing::note(&tx,&mut t,&note)?;
                          continue;
                      }
@@ -1894,30 +1898,30 @@ impl Store {
                          conversion_seed
                      } else if let Some((project,source,_)) = portable {
                          let Some(seed) = super::checkpoints::offline_project_seed(&tx,&project,&source)? else {
-                             t.status=TicketState::WaitingSource;
-                             super::routing::note(&tx,&mut t,"Aktueller Projekt-Checkpoint fehlt. Quell-Runner verbinden und den aktuellen Projektstand sichern.")?;
+                              t.status=TicketState::DispatchBlocked;
+                              super::routing::note(&tx,&mut t,"Der benötigte Projekt-Checkpoint fehlt; die Factory prüft die gespeicherte Projektquelle erneut.")?;
                              continue;
                          };
                          Some(seed)
                      } else {
                          if (project.setup.is_some() && !project.runner_bindings.contains_key(&runner))
                              || !has_runner_repository_source(&tx,&project,runner)? {
-                             t.status=TicketState::WaitingSource;
-                             super::routing::note(&tx,&mut t,"Projektquelle für den gewählten Runner fehlt. Runner in den Projekteinstellungen anbinden oder eine andere Zuordnung wählen.")?;
+                              t.status=TicketState::DispatchBlocked;
+                              super::routing::note(&tx,&mut t,"Die gespeicherte Projektquelle ist dem gewählten Runner nicht zugeordnet; die Factory prüft die Zuordnung erneut.")?;
                              continue;
                          }
                          None
                      };
                      if seed.is_some() && !checkpoint_runner_ready(&tx,runner,since)? {
-                         t.status=TicketState::WaitingRunner;
+                          t.status=TicketState::RunnerIncompatible;
                          super::routing::note(&tx,&mut t,"Der gewählte Runner kann den Projekt-Checkpoint noch nicht laden. Runner aktualisieren oder eine andere Zuordnung wählen.")?;
                          continue;
                      }
                      (runner, seed)
                  } else if let Some((project, source, offline)) = portable {
                     let Some(seed) = super::checkpoints::offline_project_seed(&tx, &project, &source)? else {
-                        t.status=TicketState::WaitingSource;
-                        super::routing::note(&tx, &mut t, "Aktueller Projekt-Checkpoint fehlt. Quell-Runner verbinden und die registrierte Projektquelle in Synchronisation prüfen oder einen aktuellen Checkpoint sichern.")?;
+                         t.status=TicketState::DispatchBlocked;
+                         super::routing::note(&tx, &mut t, "Der benötigte Projekt-Checkpoint fehlt; die Factory prüft die gespeicherte Projektquelle erneut.")?;
                         continue;
                     };
                      let runner = automatic_target(&tx, offline.then_some(source.runner_id), &t, &live, &counts)?;
@@ -1962,7 +1966,11 @@ impl Store {
                          eligible.push(runner);
                      }
                      let Some(runner) = strongest_runner(eligible, &live, &counts) else {
-                         t.status=if missing_source { TicketState::WaitingSource } else { TicketState::WaitingRunner };
+                         t.status=if missing_source { TicketState::DispatchBlocked }
+                             else if live.is_empty() {TicketState::WaitingRunner}
+                             else if local_only {TicketState::ModelProblem}
+                             else if !local_mcps.is_empty() {TicketState::McpProblem}
+                             else {TicketState::WaitingRunner};
                           let note = if missing_source { "Projektquelle für die verfügbaren Runner fehlt. Repository in den Projekteinstellungen anbinden.".into() }
                              else if !local_mcps.is_empty() { super::mcp::waiting_note(&local_mcps) }
                               else if local_only { "Wartet auf einen Runner mit dem ausgewählten Claude-Modell.".into() }
@@ -2011,7 +2019,7 @@ impl Store {
                     {
                         tx.execute_batch("ROLLBACK TO routing_evaluation")?;
                         t = before_routing.clone();
-                        t.status=TicketState::DispatchBlocked;
+                         t.status=TicketState::TokenLimit;
                         super::routing::note(&tx,&mut t,"Orchestrierungs-Tokenbudget blockiert: Projektverbrauch (u) und Tokenlimits (b) pruefen.")?;
                         super::routing::Route::Pending
                     }
