@@ -41815,6 +41815,20 @@
             "type": "integer",
             "minimum": 0
           },
+          "batch": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "batch_failed": {
+            "type": "boolean"
+          },
           "integration": {
             "anyOf": [
               {
@@ -42092,9 +42106,53 @@
         },
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
       },
+      "protocol.project_sync.MergerTask": {
+        "type": "object",
+        "properties": {
+          "integration": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commands": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          "progress": {
+            "$ref": "#/components/schemas/protocol.project_sync.MergerIntegrationProgress"
+          }
+        },
+        "required": [
+          "integration",
+          "source",
+          "commands",
+          "progress"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
       "protocol.project_sync.MergerView": {
         "type": "object",
         "properties": {
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.project_sync.MergerTask"
+            }
+          },
           "handoffs": {
             "type": "array",
             "items": {

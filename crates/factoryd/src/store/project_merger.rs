@@ -99,6 +99,45 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query
         view.handoffs=super::project_checks::handoffs(db,project,false)?;
     }
     super::git_journal::page(db,project,query.git_before,query.timeline,&mut view)?;
+    if query.timeline {
+        let tasks=db.prepare("SELECT i.sequence,i.source,
+                (SELECT COALESCE(t.intent_title,t.title) FROM tickets t
+                 JOIN commands c ON c.id=t.execution_command
+                 LEFT JOIN command_agents a ON a.command_id=c.id
+                 LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent
+                 WHERE t.project_id=i.project_id
+                   AND COALESCE(a.merge_source,parent.merge_source,a.approved_publication_source,c.id)=i.command_id
+                 ORDER BY t.created_ms LIMIT 1),i.status,i.result_oid,p.base_branch
+            FROM project_integrations i JOIN projects p ON p.id=i.project_id WHERE i.project_id=$1
+            ORDER BY i.sequence")?
+            .query_map([project.to_string()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,
+                r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,Option<String>>(5)?)))?
+            .collect::<pg::Result<Vec<_>>>()?;
+        // Same durable job relation as the Intent history; never timestamps or
+        // the shared session root. Fetch ownership in bulk, including old repairs.
+        let jobs=db.prepare("SELECT i.sequence,c.id FROM project_integrations i
+            JOIN factory_merger_executions e ON e.project_id=i.project_id
+            JOIN commands c ON c.id=e.command_id JOIN command_agents a ON a.command_id=c.id
+            WHERE i.project_id=$1 AND a.role='merger'
+                AND substring(a.prompt_utf8 from 1 for octet_length(convert_to($2::text||i.sequence::text||' ','UTF8')))
+                    =convert_to($2::text||i.sequence::text||' ','UTF8') ORDER BY c.rowid")?
+            .query_map(params![project.to_string(),PERSONAL_MERGER_PREFIX],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
+            .collect::<pg::Result<Vec<_>>>()?;
+        let mut ownership=std::collections::BTreeMap::<u64,Vec<CommandId>>::new();
+        for (integration,command) in jobs {
+            ownership.entry(integration).or_default().push(command.parse().map_err(|_|StoreError::Internal)?);
+        }
+        for (integration,source,title,status,commit,branch) in tasks {
+            let progress=if status=="integrated" {
+                Some(wire::MergerIntegrationProgress {integration,status:wire::IntegrationStatus::Integrated,
+                    commit,validation_state:None,branch,target_confirmed:false,working:false,blocker:None,delivery_reason:None})
+            } else {super::project_integrations::integration_progress(db,project,paused,None,Some(integration))?};
+            if let Some(progress)=progress {
+                let commands=ownership.remove(&integration).unwrap_or_default();
+                view.tasks.push(wire::MergerTask {integration,source,title,commands,progress});
+            }
+        }
+    }
     Ok(view)
 }
 

@@ -253,6 +253,9 @@ pub struct CheckoutState {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct MergerView {
+    /// Read model only: ownership comes from integrations and their agent jobs.
+    #[serde(default)]
+    pub tasks: Vec<MergerTask>,
     #[serde(default)]
     pub handoffs: Vec<crate::project_checks::Handoff>,
     #[serde(default)]
@@ -272,6 +275,15 @@ pub struct MergerView {
     pub integration_events: Vec<MergerIntegrationEvent>,
     #[serde(default)]
     pub integration_progress: Option<MergerIntegrationProgress>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MergerTask {
+    pub integration: u64,
+    pub source: String,
+    pub title: Option<String>,
+    pub commands: Vec<CommandId>,
+    pub progress: MergerIntegrationProgress,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -318,6 +330,11 @@ pub struct MergerIntegrationProgress {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MergerGitOperation {
     pub sequence: u64,
+    #[serde(default)]
+    pub batch: Option<u64>,
+    /// Aggregate of the complete capture, including subprocesses on older pages.
+    #[serde(default)]
+    pub batch_failed: bool,
     pub integration: Option<u64>,
     pub started_ms: u64,
     pub finished_ms: u64,

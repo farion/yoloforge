@@ -6,6 +6,67 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectAutomationTest {
+    private JSONObject task(long id,String command,String state) throws Exception {
+        return new JSONObject().put("integration",id).put("title","Login "+id).put("commands",new JSONArray().put(command))
+            .put("progress",new JSONObject().put("integration",id).put("status",state).put("working",true));
+    }
+    @Test public void hierarchicalTasksKeepParallelRepairsAndCompletedFailuresUnderOneParent() throws Exception {
+        var list=new ProjectAutomation.TaskList();
+        JSONObject a=task(7,"repair-a","conflict"),b=task(8,"repair-b","proposed");
+        JSONObject run=new JSONObject().put("id","failed").put("integration",7).put("state","failed")
+            .put("started_ms",10).put("finished_ms",20).put("log","FULL failure output");
+        JSONObject view=new JSONObject().put("tasks",new JSONArray().put(a).put(b)).put("validations",new JSONArray().put(run));
+        var first=list.update(view,ProjectAutomation.timeline(view),java.util.List.of(
+            new ConversationHistory.Message("repair-a",new JSONObject().put("id","a").put("text","full answer A"),1,1,25),
+            new ConversationHistory.Message("repair-b",new JSONObject().put("id","b").put("text","full answer B"),2,2,25)));
+        assertEquals(java.util.List.of("integration/7","integration/8"),first.stream().map(t->t.key).toList());
+        assertEquals(1,first.get(0).messages.size());assertEquals(1,first.get(1).messages.size());
+        assertEquals("Validierungsfehler beheben",first.get(0).current());
+        var failed=first.get(0).steps.get("validations/failed");
+        assertTrue(ProjectAutomation.stepDone(failed));assertTrue(ProjectAutomation.stepFailed(failed));
+        a.getJSONObject("progress").put("status","integrated");
+        var finished=list.update(view,ProjectAutomation.timeline(view),java.util.List.of());
+        assertTrue(finished.get(0).complete());assertEquals(2,finished.size());
+        assertEquals("FULL failure output",finished.get(0).steps.get("validations/failed").value.getString("log"));
+        assertTrue(ProjectAutomation.stepFailed(finished.get(0).steps.get("validations/failed")));
+    }
+    @Test public void hierarchicalTaskOrderSurvivesCompletionRetriesAndOlderPages() throws Exception {
+        var list=new ProjectAutomation.TaskList();
+        JSONObject a=task(7,"a","conflict"),b=task(8,"b","proposed"),c=task(9,"c","queued");
+        list.update(new JSONObject().put("tasks",new JSONArray().put(a).put(b)),java.util.List.of(),java.util.List.of());
+        a.getJSONObject("progress").put("status","integrated");
+        var rows=list.update(new JSONObject().put("tasks",new JSONArray().put(b).put(a).put(c)),java.util.List.of(),java.util.List.of());
+        assertEquals(java.util.List.of("integration/7","integration/8","integration/9"),rows.stream().map(t->t.key).toList());
+        rows=list.update(new JSONObject().put("tasks",new JSONArray().put(task(1,"older","integrated"))),java.util.List.of(),java.util.List.of());
+        assertEquals(java.util.List.of("integration/7","integration/8","integration/9","integration/1"),rows.stream().map(t->t.key).toList());
+        assertTrue(rows.get(0).complete());
+    }
+    @Test public void lateTaskOwnershipMovesFullNativeContentWithoutDuplicatingOrReordering() throws Exception {
+        var list=new ProjectAutomation.TaskList();
+        var message=new ConversationHistory.Message("a",new JSONObject().put("id","prompt").put("text","complete prompt"),1,1,10);
+        list.update(new JSONObject(),java.util.List.of(),java.util.List.of(message));
+        var rows=list.update(new JSONObject().put("tasks",new JSONArray().put(task(7,"a","conflict")).put(task(8,"b","queued"))),
+            java.util.List.of(),java.util.List.of(message));
+        assertEquals(java.util.List.of("integration/7","integration/8"),rows.stream().map(t->t.key).toList());
+        assertEquals(1,rows.get(0).messages.size());
+        assertSame(message,rows.get(0).messages.values().iterator().next());
+    }
+    @Test public void oneGitCaptureStaysOneTaskAcrossPagesAndDoesNotRewriteSuccessfulSteps() throws Exception {
+        var list=new ProjectAutomation.TaskList();
+        JSONObject last=new JSONObject().put("sequence",11).put("batch",10).put("batch_failed",true)
+            .put("started_ms",30).put("exit_code",0).put("arguments",new JSONArray().put("fetch"));
+        JSONObject earlier=new JSONObject().put("sequence",10).put("batch",10).put("batch_failed",true)
+            .put("started_ms",20).put("exit_code",1);
+        JSONObject parallel=new JSONObject().put("sequence",12).put("batch",12).put("exit_code",0).put("started_ms",40);
+        var view=new JSONObject().put("git_operations",new JSONArray().put(last).put(parallel));
+        list.update(view,ProjectAutomation.timeline(view),java.util.List.of());
+        var older=new JSONObject().put("git_operations",new JSONArray().put(earlier));
+        var rows=list.update(older,ProjectAutomation.timeline(older),java.util.List.of());
+        assertEquals(java.util.List.of("git-batch/10","git-batch/12"),rows.stream().map(t->t.key).toList());
+        assertEquals(2,rows.get(0).steps.size());
+        assertFalse(ProjectAutomation.stepFailed(rows.get(0).steps.get("git_operations/11")));
+        assertTrue(ProjectAutomation.stepFailed(rows.get(0).steps.get("git_operations/10")));
+    }
     @Test public void engineerTimelineKeepsOnlyItsOwnReleaseAndLeavesIntegrationRecordsVisible() throws Exception {
         JSONArray handoffs=new JSONArray();
         for(String reason:java.util.List.of("engineer_release","release_failed","script_changes",

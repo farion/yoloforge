@@ -6,6 +6,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /** Presentation of server-owned automation facts; never infers success from prose. */
 final class ProjectAutomation {
@@ -38,6 +40,93 @@ final class ProjectAutomation {
         final String key;
         TimelineEntry(String kind,JSONObject value,long time){this(kind,value,time,"");}
         TimelineEntry(String kind,JSONObject value,long time,String key){this.kind=kind;this.value=value;this.time=time;this.key=key;}
+    }
+    static final class Task {
+        final String key;
+        JSONObject metadata;
+        final Map<String,TimelineEntry> steps=new LinkedHashMap<>();
+        final Map<String,ConversationHistory.Message> messages=new LinkedHashMap<>();
+        Task(String key){this.key=key;}
+        boolean complete(){return metadata!=null&&"integrated".equals(IntentFlow.child(metadata,"progress").optString("status"));}
+        String title(){
+            if(metadata==null){
+                if(key.startsWith("git-batch/"))return "Repository abgleichen";
+                if(key.startsWith("step/git_operations/")&&!steps.isEmpty()){
+                    JSONArray args=steps.values().iterator().next().value.optJSONArray("arguments");
+                    return "Git "+(args==null?"":args.optString("-c".equals(args.optString(0))?6:0))+" durchführen";
+                }
+                return "Integrator-Auftrag ausführen";
+            }
+            String title=IntentFlow.field(metadata,"title");
+            return !title.isEmpty()?"Intent „"+title+"“ integrieren":
+                metadata.optString("source").startsWith("engineer/")?"Skriptänderungen integrieren":
+                metadata.optString("source").startsWith("desktop/")||metadata.optString("source").startsWith("personal/")?"Lokale Änderungen synchronisieren":
+                    "Änderungen integrieren #"+metadata.optLong("integration");
+        }
+        String current(){
+            if(metadata==null)return "";
+            JSONObject progress=IntentFlow.child(metadata,"progress");
+            String code=IntentFlow.field(progress,"blocker");
+            if(!code.isEmpty())return blocker(code);
+            if(repairing())return progress.optBoolean("working")?"Validierungsfehler beheben":"Wartet auf den Integrator";
+            return integrationStatus(progress);
+        }
+        boolean repairing(){return metadata!=null&&"conflict".equals(IntentFlow.child(metadata,"progress").optString("status"))
+            &&steps.values().stream().filter(e->"validations".equals(e.kind))
+                .max(Comparator.comparingLong(e->e.time)).map(ProjectAutomation::stepFailed).orElse(false);}
+    }
+    /** Insertion-ordered presentation cache. Updates replace facts, never parent rows. */
+    static final class TaskList {
+        final Map<String,Task> tasks=new LinkedHashMap<>();
+        final Map<String,String> commands=new LinkedHashMap<>();
+        List<Task> update(JSONObject view,List<TimelineEntry> entries,List<ConversationHistory.Message> messages){
+            List<JSONObject> metadataRows=IntentFlow.records(view.optJSONArray("tasks"));
+            for(JSONObject metadata:metadataRows){
+                String key="integration/"+metadata.optLong("integration");
+                JSONArray ids=metadata.optJSONArray("commands");
+                if(ids!=null)for(int i=0;i<ids.length();i++)commands.put(ids.optString(i),key);
+            }
+            Map<String,Task> owned=new LinkedHashMap<>();
+            for(Task previous:tasks.values()){
+                String key=previous.key.startsWith("command/")?commands.getOrDefault(previous.key.substring(8),previous.key):previous.key;
+                Task task=owned.computeIfAbsent(key,Task::new);
+                if(previous.metadata!=null)task.metadata=previous.metadata;
+                task.steps.putAll(previous.steps);task.messages.putAll(previous.messages);
+            }
+            tasks.clear();tasks.putAll(owned);
+            for(JSONObject metadata:metadataRows)
+                tasks.computeIfAbsent("integration/"+metadata.optLong("integration"),Task::new).metadata=metadata;
+            // Older servers still provide their current integration, but no job ownership.
+            JSONObject progress=integrationProgress(view);
+            if(progress!=null&&metadataRows.stream().noneMatch(m->m.optLong("integration")==progress.optLong("integration"))){
+                try{JSONObject metadata=new JSONObject().put("integration",progress.optLong("integration")).put("progress",progress);
+                    tasks.computeIfAbsent("integration/"+progress.optLong("integration"),Task::new).metadata=metadata;
+                }catch(org.json.JSONException impossible){throw new IllegalStateException(impossible);}
+            }
+            for(TimelineEntry entry:entries){
+                String step=entry.kind+"/"+entry.value.optString("id",entry.value.optString("sequence",entry.key));
+                String key=!entry.value.isNull("integration")?"integration/"+entry.value.optLong("integration"):
+                    "git_operations".equals(entry.kind)&&!entry.value.isNull("batch")?"git-batch/"+entry.value.optLong("batch"):"step/"+step;
+                tasks.computeIfAbsent(key,Task::new).steps.put(step,entry);
+            }
+            for(var message:messages){
+                String key=commands.getOrDefault(message.source(),"command/"+message.source());
+                String id=message.source()+"/"+message.value().optString("id",Long.toString(message.sequence()));
+                tasks.computeIfAbsent(key,Task::new).messages.put(id,message);
+            }
+            return new ArrayList<>(tasks.values());
+        }
+    }
+    static boolean stepDone(TimelineEntry entry){
+        return !"validations".equals(entry.kind)||!entry.value.isNull("finished_ms");
+    }
+    static boolean stepFailed(TimelineEntry entry){
+        return switch(entry.kind){
+            case "validations" -> List.of("failed","script_error").contains(entry.value.optString("state"));
+            case "git_operations" -> entry.value.optBoolean("spawn_failed")||entry.value.optInt("exit_code",-1)!=0;
+            case "integration_events" -> List.of("conflict","target_blocked").contains(entry.value.optString("step"));
+            default -> false;
+        };
     }
     static List<TimelineEntry> engineerTimeline(JSONObject view) {
         List<TimelineEntry> entries=timeline(view);
