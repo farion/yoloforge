@@ -830,6 +830,28 @@ public final class AppFlowTest {
         });
     }
 
+    @Test public void imageClipboardPasteUsesTheAttachmentHandlerInsteadOfAnswerText() {
+        instrument.runOnMainSync(()->{
+            var context=instrument.getTargetContext();
+            var input=new ImagePasteEditText(context);
+            var received=new java.util.ArrayList<android.net.Uri>();
+            input.pasteImage=received::add;
+            input.setText("Eigene Antwort");
+            var uri=android.net.Uri.parse("content://test/answer.png");
+            var clipboard=context.getSystemService(android.content.ClipboardManager.class);
+            clipboard.setPrimaryClip(new android.content.ClipData("answer",new String[]{"image/png"},
+                new android.content.ClipData.Item(uri)));
+            assertTrue(input.onTextContextMenuItem(android.R.id.paste));
+            assertEquals(java.util.List.of(uri),received);
+            assertEquals("Eigene Antwort",input.getText().toString());
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("text"," plus Text"));
+            input.setSelection(input.length());
+            assertTrue(input.onTextContextMenuItem(android.R.id.paste));
+            assertEquals("Eigene Antwort plus Text",input.getText().toString());
+            assertEquals(1,received.size());
+        });
+    }
+
     @Test public void openCodeQuestionReusesThePromptForFreeTextAndRestoresTheChatDraft() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false)),question=questionToolFixture();

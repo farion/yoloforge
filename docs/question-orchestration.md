@@ -44,6 +44,12 @@ sobald keine Fragetool-Anfrage mehr auf Eingabe oder Zustellung wartet.
   in der deaktivierten Promptbox. Nur bei **Eigene Antwort** oder einer reinen
   Freitextfrage ist sie editierbar. Ein Wechsel zu einer Vorgabe und zurück
   verwirft den eigenen Text nicht. In der Übersicht ist die Box nicht editierbar.
+- **Bilder:** Wenn die Factory Bildantworten unterstützt, können in editierbare
+  eigene Antworten und Freitextantworten Bilder aus der Zwischenablage eingefügt
+  werden; auf dem Desktop auch per Drag-and-drop. Sie gehören zum Antwortentwurf,
+  nicht zum pausierten Chat-Entwurf, und werden mit der Antwort gesendet.
+  Vorgaben, Übersicht und bereits abgeschickte Antworten nehmen keine Bilder
+  aus der Zwischenablage an. Die explizite Bildauswahl bleibt verfügbar.
 - **Zustellung:** Doppelklick oder erneutes Senden während der Zustellung erzeugt
   keinen zweiten Auftrag. Bei Ablehnung bleibt der Antwortentwurf korrigierbar.
   Frage und abgeschickte Antwort bleiben im Verlauf sichtbar. Mehrere getrennte
