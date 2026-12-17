@@ -65,7 +65,7 @@ pub(crate) fn navigation_indicator(s: &Snapshot, project: ProjectId, online: boo
         DirectsAttention::NeedsInput => Some(design::RowIndicator::Status(egui_phosphor::regular::QUESTION, AMBER, crate::tr!("Eingabe nötig"))),
         DirectsAttention::Working => Some(design::RowIndicator::Activity(BLUE, crate::tr!("Arbeitende Sessions"))),
         DirectsAttention::WorkingNeedsInput => Some(design::RowIndicator::Activity(AMBER, crate::tr!("Eingabe nötig"))),
-        DirectsAttention::Idle => Some(design::RowIndicator::Status(egui_phosphor::regular::GEAR_SIX, BLUE, crate::tr!("Leerlauf"))),
+        DirectsAttention::Idle => None,
     }
 }
 
@@ -883,7 +883,7 @@ mod tests {
         s.commands.pop();
         s.commands[0].state = CommandState::Succeeded;
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
-        assert!(matches!(indicator(s), Some(design::RowIndicator::Status(_, BLUE, _))));
+        assert!(indicator(s).is_none());
         assert!(navigation_indicator(s, project, false, None).is_none());
     }
 

@@ -783,7 +783,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void renderDirectsMenu(JSONObject navigation){
         if(directsMenuIndicator==null)return;
         var attention=new IntentFlow(snapshot).directsAttention(projectId,online,navigation);
-        boolean visible=online&&projectId!=null;
+        boolean visible=online&&projectId!=null&&attention.icon!=0;
         String state=attention.name()+visible;
         if(state.equals(directsMenuIndicator.getTag()))return;
         directsMenuIndicator.setTag(state);
