@@ -140,7 +140,7 @@ pub(super) fn hold_deleted_intent(tx: &Transaction<'_>, owner: &mut Workstream, 
     save(tx, &StreamControl {
         retry: None, action: ControlAction::Pause, proof: None, stream_id: owner.id,
         request_id: RequestId::new(), command_id: Some(command), state: PauseState::Requested,
-        summary: "Intent deleted; stop requested".into(), previous_status: owner.status,
+        summary: "Session closed; stop requested".into(), previous_status: owner.status,
     })?;
     super::work::save_stream(tx, owner, StreamState::Pausing)
 }

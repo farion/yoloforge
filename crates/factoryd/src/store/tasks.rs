@@ -65,7 +65,10 @@ fn tombstone_intent(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
 }
 
 pub(super) fn deletion_stop_requested(tx: &Connection, command: CommandId) -> Result<bool> {
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND kind='task.delete_stop_requested')",
+    Ok(tx.query_row("SELECT
+        EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND kind='task.delete_stop_requested')
+        OR EXISTS(SELECT 1 FROM commands c JOIN directs d ON d.stream_id=c.stream_id
+            WHERE c.id=$1 AND (d.deleted OR d.state='archived'))",
         [command.to_string()], |row| row.get(0))?)
 }
 
@@ -81,24 +84,66 @@ pub(super) fn stop_deleted_intent(tx: &Transaction<'_>, ticket: &Ticket) -> Resu
                      AND (t.execution_command=c.id OR t.execution_command IS NULL))",
         params![ticket.id.to_string(), ticket.execution_command.map(|id| id.to_string())],
     )?;
-    for mut command in commands {
-        let mut owner = super::work::stream(tx, command.stream_id)?;
+    for command in commands {
+        let owner = super::work::stream(tx, command.stream_id)?;
         if owner.runner_id != command.runner_id || owner.ownership_epoch != command.ownership_epoch {
-            continue; // Do not stop an execution whose identity no longer matches.
+            continue;
         }
         event(tx, "task.delete_stop_requested", command.id.to_string(), ticket)?;
-        super::questions::close(tx, command.id)?;
-        if command.state == CommandState::Pending {
+        stop_closed_command(tx, command)?;
+    }
+    Ok(())
+}
+
+/// Stop work for a closed owner without releasing an executing command early.
+pub(super) fn stop_closed_command(tx: &Transaction<'_>, mut command: RunnerCommand) -> Result<()> {
+    let mut owner = super::work::stream(tx, command.stream_id)?;
+    if owner.runner_id != command.runner_id || owner.ownership_epoch != command.ownership_epoch {
+        return Ok(()); // Do not stop an execution whose identity no longer matches.
+    }
+    super::questions::close(tx, command.id)?;
+    match closed_command_action(command.state, command.kind) {
+        ClosedCommandAction::CancelPending => {
             command.state = CommandState::Failed;
             super::work::save_command(tx, &command, "failed")?;
             super::work::save_stream(tx, &mut owner, StreamState::Blocked)?;
-        } else if command.kind == CommandKind::RunAgent {
+        }
+        ClosedCommandAction::StopAgent => {
             if !Store::terminate_deleted_runtime(tx, &command)? {
                 super::controls::hold_deleted_intent(tx, &mut owner, command.id)?;
             }
         }
+        ClosedCommandAction::Wait => {}
     }
     Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ClosedCommandAction { CancelPending, StopAgent, Wait }
+
+fn closed_command_action(state: CommandState, kind: CommandKind) -> ClosedCommandAction {
+    match (state, kind) {
+        (CommandState::Pending, _) => ClosedCommandAction::CancelPending,
+        (CommandState::Accepted, CommandKind::RunAgent) => ClosedCommandAction::StopAgent,
+        _ => ClosedCommandAction::Wait,
+    }
+}
+
+#[test]
+fn stateless_closed_chat_cancels_pending_work_and_stops_waiting_or_running_agents() {
+    use ClosedCommandAction::*;
+    use CommandKind::*;
+    use CommandState::*;
+    for kind in [PrepareWorkspace, RunAgent] {
+        assert_eq!(closed_command_action(Pending, kind), CancelPending);
+        for state in [Succeeded, Failed] {
+            assert_eq!(closed_command_action(state, kind), Wait);
+        }
+    }
+    // Accepted includes agents waiting for a form/permission reply.
+    assert_eq!(closed_command_action(Accepted, RunAgent), StopAgent);
+    // Workspace preparation may finish, but closing clears the pending prompt.
+    assert_eq!(closed_command_action(Accepted, PrepareWorkspace), Wait);
 }
 
 pub(super) fn require_no_publication_recovery(tx: &Connection, project: ProjectId) -> Result<()> {
