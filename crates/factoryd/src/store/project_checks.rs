@@ -112,6 +112,58 @@ fn append_output(log:&mut Vec<u8>,input:&wire::Update) -> Result<bool> {
     Ok(true)
 }
 
+// Compatibility for Runner versions that encoded transport loss as script exit 2.
+// Match only our exact generated diagnostic, never arbitrary validator output.
+fn legacy_lease_interruption(state:&str,exit:Option<i32>,log:&[u8])->bool {
+    state=="script_error" && exit==Some(2) && [
+        "Runner validation lease could not be renewed; execution stopped",
+        "Validation ownership expired; stop this execution",
+        "Factory unavailable; validation stopped without publishing success",
+    ].iter().any(|message|log.ends_with(format!("\nValidation execution error: {message}\n").as_bytes()))
+}
+
+pub(super) fn recover_lease_interruptions(db:&Transaction<'_>)->Result<()> {
+    let rows=db.prepare("SELECT v.id,i.sequence,i.project_id,v.commit_oid,v.state,v.exit_code,v.log_utf8,
+            i.merger_command
+        FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
+        JOIN LATERAL (SELECT * FROM project_validation_runs v WHERE v.integration=i.sequence
+            AND v.commit_oid=i.resolution_oid ORDER BY v.sequence DESC LIMIT 1) v ON true
+        WHERE NOT p.paused AND i.status IN ('proposed','conflict') AND v.state='script_error'
+            AND v.exit_code=2 ORDER BY i.sequence LIMIT 16 FOR UPDATE OF i SKIP LOCKED")?
+        .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,r.get::<_,String>(2)?,
+            r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,Option<i32>>(5)?,
+            r.get::<_,Vec<u8>>(6)?,r.get::<_,Option<String>>(7)?)))?.collect::<pg::Result<Vec<_>>>()?;
+    for (run,integration,project,commit,state,exit,log,repair) in rows {
+        if !legacy_lease_interruption(&state,exit,&log) {continue;}
+        if let Some(repair)=repair {
+            // Never interrupt a native repair turn or replay an attempted prompt.
+            let safe:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM commands c
+                JOIN factory_merger_executions e ON e.command_id=c.id
+                WHERE c.id=$1 AND c.runner_id=$2 AND c.state='pending'
+                    AND NOT e.prompt_attempted AND NOT e.prompt_admitted)",
+                params![repair,super::factory_merger::actor().to_string()],|r|r.get(0))?;
+            if !safe {continue;}
+            db.query_row("SELECT id FROM commands WHERE id=$1 FOR UPDATE",[&repair],|r|r.get::<_,String>(0))?;
+            let mut command=super::command_storage::load(db,repair.parse().map_err(|_|StoreError::Internal)?)?;
+            if command.state!=CommandState::Pending {continue;}
+            let progress=AgentProgress {session_id:command.session_id(),message_id:agent_message_id(command.id),
+                phase:AgentPhase::Failed,summary:"Reparatur vor dem Start beendet: Die Runner-Verbindung brach ab, nicht das Projektskript. Die Factory wiederholt die Prüfung automatisch.".into()};
+            command.state=CommandState::Failed;
+            command.agent_progress=Some(progress.clone());
+            command.result=Some(CommandOutput::Agent {agent:progress});
+            super::work::save_command(db,&command,"failed")?;
+            let mut owner=super::work::stream(db,command.stream_id)?;
+            super::work::save_stream(db,&mut owner,StreamState::Blocked)?;
+        }
+        db.execute("UPDATE project_validation_runs SET state='interrupted',exit_code=NULL WHERE id=$1",[run])?;
+        db.execute("UPDATE project_integrations SET status='proposed',merger_prepare=NULL,
+            merger_command=NULL,retry_after_ms=0 WHERE sequence=$1",[integration])?;
+        queue(db,integration,&commit)?;
+        super::sync_targets::changed(db,project.parse().map_err(|_|StoreError::Internal)?)?;
+    }
+    Ok(())
+}
+
 pub(super) fn queue(db: &Transaction<'_>, integration: u64, commit: &str) -> Result<()> {
     if succeeded(db,integration,commit)? {return Ok(());}
     db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms,queued_ms)
