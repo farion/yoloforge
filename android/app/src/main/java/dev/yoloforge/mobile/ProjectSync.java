@@ -17,6 +17,19 @@ final class ProjectSync {
     static final String CAPABILITY="project-sync-repair-v1";
     static final String STATUS_CAPABILITY="project-sync-status-v1";
     static final String TARGETS_CAPABILITY="project-sync-targets-v1";
+    static final String REMOVE_TARGET_CAPABILITY="project-sync-remove-target-v1";
+
+    static String targetRemovalPath(String project,String desktop){
+        return "/v1/projects/"+UUID.fromString(project)+"/local-targets/"+UUID.fromString(desktop);
+    }
+
+    static boolean targetRemoval(String method,String path){
+        if(!"DELETE".equals(method))return false;
+        String[] parts=path.split("/",-1);
+        if(parts.length!=6||!"v1".equals(parts[1])||!"projects".equals(parts[2])||!"local-targets".equals(parts[4]))return false;
+        try{return path.equals(targetRemovalPath(parts[3],parts[5]));}
+        catch(IllegalArgumentException invalid){return false;}
+    }
     enum Status {
         NEEDS_INPUT("Nutzeraktion für Sync erforderlich"),
         RETRYING("Sync wird automatisch wiederholt"), RUNNING("Sync läuft"), CURRENT("Synchron"),

@@ -2125,7 +2125,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     String os=IntentFlow.field(copy,"operating_system"), commit=IntentFlow.field(copy,"commit");
                     ProjectSync.Status status=sync.copyStatus(copy,online);
                     LinearLayout card=syncCard(copy.optString("name","Client")+" ("+(os.isEmpty()?"OS nicht gemeldet":os)+")",
-                        IntentFlow.field(copy,"path"),status,commit,sync.distance(commit,IntentFlow.child(sync.copies,"comparison")),null);
+                        IntentFlow.field(copy,"path"),status,commit,sync.distance(commit,IntentFlow.child(sync.copies,"comparison")),
+                        ()->localCopyDetails(project,copy));
                     if(status==ProjectSync.Status.LOCAL_CHANGES)
                         card.addView(label(this,"Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein.",LIST_CARD_DETAIL_SIZE,MUTED));
                 }
@@ -2172,6 +2173,22 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         syncStatus.showTargetsAfter(cursor);
         refreshProjectSync();
         renderProjectSync();
+    }
+
+    private void localCopyDetails(String project,JSONObject copy){
+        String desktop=IntentFlow.field(copy,"desktop"),os=IntentFlow.field(copy,"operating_system");
+        boolean supported=new IntentFlow(snapshot).supports(ProjectSync.REMOVE_TARGET_CAPABILITY);
+        String message=copy.optString("name","Client")+" ("+(os.isEmpty()?"OS nicht gemeldet":os)+")\n"+
+            IntentFlow.field(copy,"path")+"\n\nEntfernt nur die Registrierung dieser lokalen Kopie aus diesem Projekt. Dateien bleiben erhalten. Eine aktive GUI kann die Kopie erneut registrieren.";
+        if(!supported)message+="\n\nFactory für das Entfernen lokaler Kopien aktualisieren.";
+        if(!online)message+="\n\nKeine Verbindung zur Factory.";
+        AlertDialog dialog=compactConfirmation("Lokale Kopie",message,"Entfernen",()->{
+            if(!online||!new IntentFlow(snapshot).supports(ProjectSync.REMOVE_TARGET_CAPABILITY))return;
+            try{write("DELETE",ProjectSync.targetRemovalPath(project,desktop),newRequest());}
+            catch(Exception failure){android.util.Log.w("YoloForge","Local copy registration removal failed",failure);
+                toast("Registrierung konnte nicht entfernt werden.");}
+        });
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(online&&supported);
     }
 
     private void addSyncItem(View item){
@@ -4356,7 +4373,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             scroll.post(()->scroll.scrollTo(0,position));
         }
     }
-    private void compactConfirmation(String title,String message,String action,Runnable confirm){
+    private AlertDialog compactConfirmation(String title,String message,String action,Runnable confirm){
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(24),dp(8),dp(24),dp(8));
         content.addView(label(this,message,15,TEXT));ScrollView scroll=new ScrollView(this);scroll.addView(content);
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(12),dp(12),dp(24),0);
@@ -4365,6 +4382,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         iconButton(header,R.drawable.ic_arrow_left,"Zurück",dialog::dismiss);
         header.addView(label(this,title,20,TEXT),new LinearLayout.LayoutParams(0,-2,1));dialog.show();
         if(dialog.getWindow()!=null)dialog.getWindow().setLayout(Math.min(dp(488),getResources().getDisplayMetrics().widthPixels-dp(32)),-2);
+        return dialog;
     }
     private void releaseWrite(String method,String path,JSONObject body){
         try{write(method,path,body==null?newRequest():body);}catch(Exception e){toast("Release-Aktion konnte nicht ausgeführt werden.");}
@@ -7275,6 +7293,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 :path.endsWith("/pause")?body.optBoolean("paused")?"Das Projekt wird gerade pausiert.":"Das Projekt wird gerade fortgesetzt."
                 :releaseMutationPath(path)?"Der Release-Auftrag wird gerade übermittelt."
                  :ProjectAutomation.mergerPrompt(path)||ProjectAutomation.mergerRetry(path)?"Der Integrator-Auftrag wird gerade übermittelt."
+                :ProjectSync.targetRemoval(method,path)?"Die Registrierung der lokalen Kopie wird gerade entfernt."
                 :"DELETE".equals(method)?"Das Projekt wird gerade gelöscht.":"Die Projekteinstellungen werden gerade gespeichert.";
             retry(reason);
         }else retry(sessionPromptPath(path)||liveConversation!=null&&path.startsWith("/v1/questions/")
@@ -7320,7 +7339,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         boolean directArchive="POST".equals(method)&&path.matches("/v1/directs/[^/]+/archive");
         boolean mergerPrompt=ProjectAutomation.mergerPrompt(path),mergerRetry=ProjectAutomation.mergerRetry(path);
         boolean agentCleanup=path.startsWith("/v1/projects/")&&path.contains("/agents/")&&path.endsWith("/cleanup");
-        boolean projectMutation=create||path.startsWith("/v1/projects/")&&!releaseMutation&&!mergerPrompt&&!mergerRetry&&!agentCleanup;
+        boolean projectMutation=create||path.startsWith("/v1/projects/")&&!releaseMutation&&!mergerPrompt&&!mergerRetry&&!agentCleanup&&!ProjectSync.targetRemoval(method,path);
         JSONObject result;
         try{result=new Outbox(vault).send(client,reconcile);}
         catch(Exception failure){
@@ -7530,6 +7549,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 markSnapshotDirty();
                 if(generation==started&&Objects.equals(openDirect,result.optString("id"))){openDirect=null;showSection();}
                 toast("Chat gelöscht.");
+            });return;
+        }
+        if(ProjectSync.targetRemoval(method,path)){
+            ui(()->{
+                try{if(!client.base.equals(api().base))return;}catch(Exception ignored){return;}
+                if(generation==started&&reason!=null)loading(false);
+                String project=path.split("/")[3];
+                if(project.equals(projectId)){
+                    syncStatus.showTargetsAfter("");
+                    refreshProjectSync();
+                    if(section==Section.SYNCHRONIZATION)renderProjectSync();
+                }
+                toast("Registrierung entfernt. Dateien bleiben erhalten.");
             });return;
         }
         if(path.endsWith("/session-options")&&result!=null){ui(()->{
