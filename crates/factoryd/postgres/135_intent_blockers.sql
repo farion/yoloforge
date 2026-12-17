@@ -6,10 +6,6 @@ ALTER TABLE command_recovery_actions ADD CONSTRAINT command_recovery_actions_act
     'storage_full','permission_denied','internal_error','mcp_problem','git_failure',
     'external_file_missing','model_unavailable','service_unavailable'));
 
--- Keep the concrete processing error with its integration, never a second
--- independently editable copy on the originating intent.
-ALTER TABLE project_integrations ADD COLUMN processing_error TEXT;
-
 -- Retire migration-only user tasks without replaying native execution.
 UPDATE tickets t SET status=CASE
     WHEN EXISTS(SELECT 1 FROM project_integrations i

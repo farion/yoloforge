@@ -265,7 +265,16 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
     let state=if row.factory_integrated() {TicketState::TargetMainConfirmed}
         else if row.status==IntegrationStatus::Integrated {
             TicketState::TargetMainPending
-        } else if row.blocker.is_some() {TicketState::IntegrationRetry} else {TicketState::IntegrationQueued};
+        } else {
+            match row.blocker.as_deref() {
+                Some("git_failed")=>TicketState::ValidationGitFailure,
+                Some("model_missing"|"claude_agent_unconfigured")=>TicketState::ValidationModelProblem,
+                Some("agent_failed"|"execution_idle")=>TicketState::ValidationBlocked,
+                Some("opencode_unavailable")=>TicketState::ExecutionReconnecting,
+                Some(_)=>TicketState::IntegrationRetry,
+                None=>TicketState::IntegrationQueued,
+            }
+        };
     let ids=tx.prepare("SELECT t.id FROM tickets t JOIN commands c ON c.id=t.execution_command
         LEFT JOIN command_agents a ON a.command_id=c.id
         LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent
@@ -273,7 +282,8 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
             a.approved_publication_source,c.id)=$2
         AND t.status IN ('integration_queued','integration_retry','integration_checkout_blocked',
            'integration_checkout_resume','target_main_pending',
-          'target_main_confirmed','legacy_factory_confirmed')
+           'target_main_confirmed','legacy_factory_confirmed','validation_git_failure',
+           'validation_model_problem','validation_blocked')
         AND NOT t.draft
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
         .query_map(params![project.to_string(),source.to_string()],|r|r.get::<_,String>(0))?
@@ -282,7 +292,7 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
         let mut ticket=relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
         let note=row.delivery_reason.clone().unwrap_or_else(||
             if state==TicketState::TargetMainConfirmed {INTEGRATION_CONFIRMED_NOTE.into()}
-            else {"Gespeicherter Stand wird in die Factory integriert. Bei einem technischen Fehler Factory-Log und Merger-Konfiguration prüfen.".into()});
+             else {state.explanation(true).into()});
         if ticket.status!=state || ticket.routing_note!=note {
             ticket.status=state;
             ticket.routing_note=note;
