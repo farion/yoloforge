@@ -522,13 +522,18 @@ fn activity_summary(items: &[Activity<'_>]) -> String {
 
 /// Compact transcript disclosure, with no navigation chrome or status controls.
 pub(crate) fn task_header(ui: &mut egui::Ui, title: &str, status: &str, color: Color32, open: bool) -> egui::Response {
+    task_status_header(ui,title,status,color,open,None)
+}
+
+pub(crate) fn task_status_header(ui: &mut egui::Ui, title: &str, status: &str, color: Color32, open: bool, result: Option<Option<bool>>) -> egui::Response {
     let font = FontId::monospace(CLI_FONT_SIZE);
     let height = line_height(ui) + 8.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
     let heading = format!("{} {title}", if open { "-" } else { "+" });
     let suffix = if status.is_empty() {String::new()} else {format!(" · {status}")};
     let text = format!("{heading}{suffix}");
-    let width = (rect.width() - 2.0 * f32::from(LOG_INSET)).max(1.0);
+    let prefix=if result.is_some() {24.0} else {0.0};
+    let width = (rect.width() - 2.0 * f32::from(LOG_INSET) - prefix).max(1.0);
     let layout = |text:String, color, max_width| {
         let mut job = egui::text::LayoutJob::simple_singleline(text, font.clone(), color);
         job.wrap.max_width = max_width;
@@ -539,7 +544,16 @@ pub(crate) fn task_header(ui: &mut egui::Ui, title: &str, status: &str, color: C
     let suffix = layout(suffix,color,width * 0.6);
     let title_color = if response.hovered() || response.has_focus() {Color32::WHITE} else {MUTED};
     let heading = layout(heading,title_color,(width - suffix.size().x).max(1.0));
-    let start = rect.left_top() + egui::vec2(f32::from(LOG_INSET), (height - heading.size().y) / 2.0);
+    let mut start = rect.left_top() + egui::vec2(f32::from(LOG_INSET), (height - heading.size().y) / 2.0);
+    if let Some(result)=result {
+        match result {
+            None=>paint_activity_spinner(ui,ui.painter(),start,18.0,heading.size().y),
+            Some(ok)=>{ui.painter().text(start,egui::Align2::LEFT_TOP,
+                if ok {egui_phosphor::regular::CHECK} else {egui_phosphor::regular::X},
+                FontId::proportional(CLI_FONT_SIZE),color);}
+        }
+        start.x+=prefix;
+    }
     let suffix_start = start + egui::vec2(heading.size().x,0.0);
     ui.painter().galley(start, heading, title_color);
     ui.painter().galley(suffix_start, suffix, color);
@@ -2715,7 +2729,7 @@ pub(crate) fn factory_step(ui: &mut egui::Ui, key: impl std::hash::Hash, title: 
 pub(crate) fn factory_step_log(ui: &mut egui::Ui, key: impl std::hash::Hash, title: &str, details: &str,
     fetch_full: Option<impl FnOnce(&egui::Ui)>) -> bool {
     let remote = fetch_full.is_some();
-    let block=factory_order_block(ui,|ui| {
+    let block=egui::Frame::new().fill(TOOL_BACKGROUND).inner_margin(egui::Margin::symmetric(12,4)).show(ui,|ui| {
             let id=egui::Id::new(("factory-step",&key));
             let mut open=ui.data(|d|d.get_temp::<bool>(id)).unwrap_or_default();
             let response=task_header(ui,title,"",Color32::from_rgb(218,190,250),open);

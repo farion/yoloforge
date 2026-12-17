@@ -268,6 +268,9 @@ pub struct MergerView {
     pub prompts: Vec<MergerPromptAssignment>,
     #[serde(default)]
     pub git_operations: Vec<MergerGitOperation>,
+    /// A separately paginated job journal, loaded when its parent is expanded.
+    #[serde(default)]
+    pub git_integration: Option<u64>,
     #[serde(default)]
     pub git_next_before: Option<u64>,
     #[serde(default)]
@@ -283,6 +286,10 @@ pub struct MergerTask {
     pub integration: u64,
     pub source: String,
     pub title: Option<String>,
+    #[serde(default)]
+    pub intent_key: Option<String>,
+    #[serde(default)]
+    pub source_name: Option<String>,
     pub commands: Vec<CommandId>,
     pub progress: MergerIntegrationProgress,
 }
@@ -295,6 +302,8 @@ pub struct MergerQuery {
     pub git_before: Option<u64>,
     #[serde(default)]
     pub timeline: bool,
+    #[serde(default)]
+    pub git_integration: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

@@ -373,13 +373,13 @@ impl Store {
             let head=base(&db,project)?;
             // Snapshot a bounded, contiguous queue prefix. Later arrivals join
             // the next batch; a conflict/proposal is never overtaken.
-            let tips=db.prepare("SELECT COALESCE(resolution_oid,oid) FROM project_integrations i
+            let tips=db.prepare("SELECT sequence,COALESCE(resolution_oid,oid) FROM project_integrations i
                 WHERE project_id=$1 AND sequence>=$2 AND status='queued'
                 AND NOT EXISTS(SELECT 1 FROM project_integrations stop
                     WHERE stop.project_id=i.project_id AND stop.sequence>=$2
                     AND stop.sequence<i.sequence AND stop.status NOT IN ('queued','integrated'))
                 ORDER BY sequence LIMIT 64")?
-                .query_map(params![project.to_string(),sequence],|r|r.get::<_,String>(0))?
+                .query_map(params![project.to_string(),sequence],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
                 .collect::<pg::Result<Vec<_>>>()?;
             db.execute("UPDATE project_integrations SET processing_token=$1,processing_until_ms=$2,processing_failed=false
                 WHERE sequence=$3",params![token,now.saturating_add(600_000),sequence])?;
@@ -391,8 +391,11 @@ impl Store {
         let capture=super::git_journal::Capture::start();
         let candidate=(|| {
             let repo = self.sync_repo(project, &head)?;
-            let merged = merge_queue(&head,tips,|base,tip|
-                git::merge_tips(&repo,base,&[tip.to_owned()]))?;
+            let mut owners=tips.iter();
+            let merged = merge_queue(&head,tips.iter().map(|(_,tip)|tip.clone()).collect::<Vec<_>>(),|base,tip| {
+                let (owner,_)=owners.next().expect("one owner per queued tip");
+                super::git_journal::for_integration(*owner,||git::merge_tips(&repo,base,&[tip.to_owned()]))
+            })?;
             if let Some(commit) = &merged {
                 git::keep(&repo, commit)?;
                 // This diagnostic is journaled even if Git cannot produce it;

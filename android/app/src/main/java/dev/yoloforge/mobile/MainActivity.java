@@ -3513,6 +3513,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         final Button retryMerger;
         final Set<String> expanded=new HashSet<>();
         final ProjectAutomation.TaskList tasks=new ProjectAutomation.TaskList();
+        final Map<Long,Long> taskGitNext=new HashMap<>();
+        final Set<Long> taskGitLoading=new HashSet<>();
+        final Map<Long,String> taskGitErrors=new HashMap<>();
+        JSONObject lastView;
         final ConversationHistory.Reader history=new ConversationHistory.Reader(true);
         final Map<String,JSONObject> specs=new HashMap<>();
         ConversationHistory.Page nativePage=new ConversationHistory.Page(List.of(),false,false);
@@ -3526,6 +3530,31 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         void schedule(long delay){if(foreground&&!reading&&mergerTimeline==this){connectionHandler.removeCallbacks(this);connectionHandler.postDelayed(this,delay);}}
         void page(long cursor){before=cursor;schedule(0);}
+        void taskGit(long integration,long cursor){
+            if(!taskGitLoading.add(integration))return;
+            taskGitErrors.remove(integration);
+            background(()->{
+                try{
+                    JSONObject body=new JSONObject().put("timeline",true).put("git_integration",integration);
+                    if(cursor>0)body.put("git_before",cursor);
+                    JSONObject view=api().request("POST","/v1/projects/"+project+"/merger/open",body);
+                    ui(()->{
+                        taskGitLoading.remove(integration);
+                        if(mergerTimeline!=this)return;
+                        taskGitNext.put(integration,view.optLong("git_next_before"));
+                        tasks.update(view,ProjectAutomation.timeline(view),List.of());
+                        renderedPage=null;
+                        if(lastView!=null)render(lastView);
+                    });
+                }catch(Exception failure){
+                    ui(()->{
+                        taskGitLoading.remove(integration);
+                        taskGitErrors.put(integration,"Git-Aufrufe konnten nicht geladen werden: "+failure.getClass().getSimpleName());
+                        if(mergerTimeline==this&&lastView!=null){renderedPage=null;render(lastView);}
+                    });
+                }
+            });
+        }
         @Override public void run(){
             if(mergerTimeline!=this||!foreground||reading)return;
             if(!online){retryMerger.setEnabled(false);notice("Keine Verbindung zur Factory. Der Abruf wird nach der Wiederverbindung fortgesetzt.");schedule(3000);return;}
@@ -3580,6 +3609,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             render(view);schedule(3000);
         }
         void render(JSONObject view){
+            lastView=view;
             root=IntentFlow.field(view,"root");
             JSONObject focus=focusIntegration<0?null:ProjectAutomation.validationToOpen(view,focusIntegration);
             if(focus!=null){focusIntegration=-1;openValidation(focus);}
@@ -3587,6 +3617,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String pageKey=before+":"+view;
             String blocker=IntentFlow.field(view,"blocker");
             List<ProjectAutomation.TimelineEntry> entries=ProjectAutomation.timeline(view);
+            for(JSONObject metadata:records(view.optJSONArray("tasks"))){
+                long id=metadata.optLong("integration");
+                ProjectAutomation.Task previous=tasks.tasks.get("integration/"+id);
+                if(previous==null||previous.metadata==null)continue;
+                JSONObject old=IntentFlow.child(previous.metadata,"progress"),next=IntentFlow.child(metadata,"progress");
+                if(!old.optString("status").equals(next.optString("status"))
+                    ||!old.optString("commit").equals(next.optString("commit"))
+                    ||old.optBoolean("working")!=next.optBoolean("working")){
+                    taskGitNext.remove(id);taskGitErrors.remove(id);
+                }
+            }
             if(nativeScriptOutput!=null)nativeScriptOutput.refresh(entries);
             if(toolOutput!=null)toolOutput.refresh(nativePage.messages());
             JSONObject progress=ProjectAutomation.integrationProgress(view);
@@ -3621,12 +3662,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             for(ProjectAutomation.Task task:tasks.update(view,entries,nativePage.messages())){
                 boolean complete=task.complete();
+                boolean commandFailed=false;
                 String current=task.current();
                 if(task.metadata==null){
                     List<ConversationHistory.Message> messages=new ArrayList<>(task.messages.values());
                     JSONObject command=messages.isEmpty()?null:find("commands",messages.get(0).source());
                     if(command!=null){
                         String state=command.optString("state");
+                        commandFailed="failed".equals(state);
                         complete=List.of("succeeded","failed").contains(state);
                         current=switch(state){case "pending"->"Integrator-Agent eingereiht";case "accepted"->"Integrator-Agent läuft";
                             case "succeeded"->"Integrator-Agent hat seinen Lauf abgeschlossen";case "failed"->"Integrator-Agent fehlgeschlagen";default->state;};
@@ -3641,13 +3684,27 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 OpenCodeTranscript taskRenderer=new OpenCodeTranscript(timeline,null,expanded,
                     MainActivity.this::previewArchiveImage,false,null,null);
                 String title=task.title();
-                android.text.SpannableString caption=new android.text.SpannableString(title+" · "+current);
-                boolean failed=task.metadata!=null&&!IntentFlow.field(IntentFlow.child(task.metadata,"progress"),"blocker").isEmpty()
-                    ||(!complete&&task.steps.values().stream().anyMatch(ProjectAutomation::stepFailed));
-                caption.setSpan(new android.text.style.ForegroundColorSpan(complete?GREEN:failed?RED:MUTED),
+                if(complete&&task.metadata==null)current="";
+                android.text.SpannableString caption=new android.text.SpannableString(title+(current.isEmpty()?"":" · "+current));
+                boolean failed=commandFailed||task.metadata!=null&&!IntentFlow.field(IntentFlow.child(task.metadata,"progress"),"blocker").isEmpty()
+                    ||(task.metadata==null&&task.steps.values().stream().anyMatch(entry->
+                        ProjectAutomation.stepFailed(entry)||entry.value.optBoolean("batch_failed")));
+                if(!current.isEmpty())caption.setSpan(new android.text.style.ForegroundColorSpan(failed?RED:complete?GREEN:BLUE),
                     title.length()+3,caption.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                LinearLayout item=taskRenderer.taskGroup(caption,"task/"+task.key,body->{
+                LinearLayout item=taskRenderer.taskGroup(caption,"task/"+task.key,failed?-1:complete?1:0,body->{
                 body.setPadding(dp(20),0,0,0);
+                if(task.metadata!=null){
+                    long integration=task.metadata.optLong("integration");
+                    String gitError=taskGitErrors.get(integration);
+                    if(gitError!=null){
+                        body.addView(label(MainActivity.this,gitError,14,RED));
+                        button(body,"Erneut versuchen",()->taskGit(integration,taskGitNext.getOrDefault(integration,0L)));
+                    }else if(!taskGitNext.containsKey(integration)){
+                        body.addView(label(MainActivity.this,"Git-Aufrufe werden geladen …",14,MUTED));
+                        taskGit(integration,0);
+                    }else if(taskGitNext.get(integration)>0)
+                        button(body,"Ältere Git-Aufrufe laden",()->taskGit(integration,taskGitNext.get(integration)));
+                }
                 List<ProjectAutomation.TimelineEntry> steps=new ArrayList<>(task.steps.values());
                 steps.sort(java.util.Comparator.comparingLong(entry->entry.time));
                 AutomationRows factoryRows=new AutomationRows(steps,body,expanded,project);
@@ -4006,7 +4063,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                                  boolean statusBadge,Runnable fetchFull){
         LinearLayout block=new LinearLayout(this);block.setOrientation(LinearLayout.VERTICAL);
         block.setTag(key);
-        markFactoryOrder(block);block.setPadding(dp(12),dp(6),dp(12),dp(6));
+        if(key.startsWith("git/"))block.setBackgroundColor(PANEL);else markFactoryOrder(block);
+        block.setPadding(dp(12),dp(6),dp(12),dp(6));
         int separator=statusBadge?title.lastIndexOf(" · "):-1;
         String heading=separator>0?title.substring(0,separator):title;
         LinearLayout headingRow=new LinearLayout(this);headingRow.setGravity(Gravity.CENTER_VERTICAL);
