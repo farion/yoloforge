@@ -1,4 +1,14 @@
 <resources>
+    <string name="prompt_delivery_action">Delivery action</string>
+    <string name="prompt_delivery_pending">Processing delivery action.</string>
+    <string name="prompt_delivery_queue">Send after completion</string>
+    <string name="prompt_delivery_steer">Send at next step</string>
+    <string name="prompt_delivery_interrupt">Interrupt and send</string>
+    <string name="prompt_delivery_cancel">Withdraw prompt</string>
+    <string name="prompt_mode_queue">After completion</string>
+    <string name="prompt_mode_steer">At next step</string>
+    <string name="prompt_mode_interrupting">Interruption requested</string>
+    <string name="prompt_delivery_unsupported">This session does not support this delivery action yet.</string>
     <string name="chat_intent_enqueue">Enqueue Intent</string>
     <string name="chat_intent_save_draft">Save draft</string>
     <string name="chat_intent_saved">Intent saved and enqueued. Open</string>

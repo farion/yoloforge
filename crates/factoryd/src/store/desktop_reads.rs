@@ -451,6 +451,7 @@ impl Store {
                     .collect::<pg::Result<Vec<_>>>()?;
             }
             snapshot.runtime_terminations=super::termination_storage::metadata(&tx,command_ids.clone())?;
+            snapshot.prompt_deliveries=super::session_prompt_queue::delivery_states(&tx,Some(&command_ids))?;
             snapshot.controls=super::controls::query(&tx,"WHERE stream_id=ANY($1::text[])",
                 [snapshot.streams.iter().map(|stream|stream.id.to_string()).collect::<Vec<_>>()])?;
             let mut statement=tx.prepare("SELECT root_id FROM manual_sessions WHERE held=1 AND root_id=ANY($1::text[])")?;

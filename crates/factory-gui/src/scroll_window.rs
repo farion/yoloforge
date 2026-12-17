@@ -107,6 +107,7 @@ pub(crate) fn merge_metadata<'a>(
     rows!(dst.directs, |page| &page.snapshot.directs, id);
     rows!(dst.controls, |page| &page.snapshot.controls, stream_id);
     rows!(dst.session_closures, |page| &page.snapshot.session_closures, root_command_id);
+    rows!(dst.prompt_deliveries, |page| &page.snapshot.prompt_deliveries, prompt_request_id);
     rows!(dst.compactions, |page| &page.snapshot.compactions, command_id);
     rows!(dst.runtime_terminations, |page| &page.snapshot.runtime_terminations, command_id);
     let mut seen: HashSet<_> = dst.manual_sessions.iter().copied().collect();

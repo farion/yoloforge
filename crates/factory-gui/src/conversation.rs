@@ -146,6 +146,51 @@ impl SubmittedPrompt {
             for name in &self.attachments {
                 ui.colored_label(MUTED, crate::tr!("Anhang: {}", name));
             }
+            if let Some(state)=self.steering.and_then(|(command,prompt)|app.snapshot.as_ref()?.prompt_deliveries.iter()
+                .find(|s|s.command_id==command && s.prompt_request_id==prompt)).cloned() {
+                if matches!(state.actual.as_str(),"preparing"|"queue"|"steer"|"interrupting") {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                        let label=match state.actual.as_str() {
+                            "interrupting"=>crate::tr!("Unterbrechung angefordert"),
+                            "steer"=>crate::tr!("Beim nächsten Schritt"),
+                            _=>crate::tr!("Nach Abschluss"),
+                        };
+                        ui.label(RichText::new(label).small().color(MUTED));
+                        // Always keyboard reachable; pointer hover also highlights
+                        // the same native actions instead of text links.
+                        for (mode,icon,label) in [
+                            (factory_protocol::PromptDelivery::Cancel,egui_phosphor::regular::TRASH,crate::tr!("Prompt zurückziehen")),
+                            (factory_protocol::PromptDelivery::Interrupt,egui_phosphor::regular::STOP,crate::tr!("Unterbrechen und senden")),
+                            (factory_protocol::PromptDelivery::Steer,egui_phosphor::regular::ARROW_BEND_UP_RIGHT,crate::tr!("Beim nächsten Schritt senden")),
+                            (factory_protocol::PromptDelivery::Queue,egui_phosphor::regular::CLOCK,crate::tr!("Nach Abschluss senden")),
+                        ] {
+                            if (mode==factory_protocol::PromptDelivery::Queue && matches!(state.actual.as_str(),"queue"|"preparing"))
+                                || (mode==factory_protocol::PromptDelivery::Steer && matches!(state.actual.as_str(),"steer"|"interrupting")) {continue;}
+                            let id=ui.make_persistent_id((state.prompt_request_id,mode as u8,"prompt-action"));
+                            let (_,rect)=ui.allocate_space(egui::vec2(24.0,20.0));
+                            let response=ui.interact(rect,id,if !state.can_change() {egui::Sense::hover()}else{egui::Sense::click()});
+                            response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,state.can_change(),label));
+                            let focused=ui.memory(|m|m.focused()).is_some_and(|id|
+                                (0..4).any(|mode|id==ui.make_persistent_id((state.prompt_request_id,mode as u8,"prompt-action"))));
+                            if ui.rect_contains_pointer(ui.min_rect().expand(22.0)) || focused || response.has_focus() {
+                                if response.hovered()||response.has_focus() {ui.painter().rect_filled(rect,3.0,design::HOVER_FILL);}
+                                ui.painter().text(rect.center(),egui::Align2::CENTER_CENTER,icon,FontId::proportional(15.0),MUTED);
+                            }
+                            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label).clicked() && state.can_change() {
+                                let root=app.snapshot.as_ref().and_then(|s|s.commands.iter().find(|c|c.id==state.command_id))
+                                    .map(|c|c.session_root());
+                                if let Some(root)=root {
+                                    app.write(label,"POST",format!("/v1/commands/{root}/prompt-delivery"),
+                                        serde_json::json!(factory_protocol::ChangePromptDelivery {
+                                            request_id:RequestId::new(),command_id:state.command_id,
+                                            prompt_request_id:state.prompt_request_id,delivery:mode}));
+                                }
+                            }
+                        }
+                    });
+                }
+                if let Some(error)=state.error {ui.colored_label(RED,error);}
+            }
             ui.add_space(height);
         });
         paint_marked_background(ui, background, frame.response.rect, USER_BACKGROUND, marker, USER_MARKER_WIDTH);

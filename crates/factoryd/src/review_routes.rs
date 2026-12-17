@@ -56,9 +56,36 @@ pub(super) async fn queue_session_prompt(
     let runners: Vec<_> = app.registry.read().await.entries.iter()
         .filter(|(_, runner)| runner.input.capabilities.iter().any(|c| c == SESSION_PROMPT_QUEUE_CAPABILITY))
         .map(|(id, _)| *id).collect();
-    let QueueSessionPrompt { request_id, prompt, images, files, allow_continuation } = body;
+    let QueueSessionPrompt { request_id, prompt, images, files, allow_continuation, delivery } = body;
     let body = PromptSession { request_id, prompt, images, files };
-    db_call(request_id, move || app.store.admit_session_prompt(root, body, &runners, allow_continuation)).await
+    let delivery_runners: Vec<_> = app.registry.read().await.entries.iter()
+        .filter(|(_, runner)| runner.input.capabilities.iter().any(|c| c == SESSION_PROMPT_DELIVERY_CAPABILITY))
+        .map(|(id, _)| *id).collect();
+    db_call(request_id, move || app.store.admit_session_prompt_with_delivery(root, body, &runners,
+        allow_continuation, delivery, &delivery_runners)).await
+}
+
+pub(super) async fn idle_manual_session_prompt(
+    State(app): State<App>, Path(root): Path<CommandId>,
+    body: Result<Json<PromptSession>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body))=body else {
+        return error(StatusCode::BAD_REQUEST,ErrorCode::InvalidRequest,"Invalid idle session prompt");
+    };
+    db_call(body.request_id,move ||app.store.prompt_manual_session_receipt_when_idle(root,body,true)).await
+}
+
+pub(super) async fn change_prompt_delivery(
+    State(app): State<App>, Path(root): Path<CommandId>,
+    body: Result<Json<ChangePromptDelivery>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid prompt delivery action");
+    };
+    let runners: Vec<_> = app.registry.read().await.entries.iter()
+        .filter(|(_, runner)| runner.input.capabilities.iter().any(|c| c == SESSION_PROMPT_DELIVERY_CAPABILITY))
+        .map(|(id, _)| *id).collect();
+    db_call(body.request_id, move || app.store.change_prompt_delivery(root, body, &runners)).await
 }
 
 pub(super) async fn steer_session_prompt(
@@ -71,7 +98,10 @@ pub(super) async fn steer_session_prompt(
     let runners: Vec<_> = app.registry.read().await.entries.iter()
         .filter(|(_, runner)| runner.input.capabilities.iter().any(|c| c == SESSION_PROMPT_STEERING_CAPABILITY))
         .map(|(id, _)| *id).collect();
-    db_call(body.request_id, move || app.store.steer_session_prompt(root, body, &runners)).await
+    let delivery_runners: Vec<_> = app.registry.read().await.entries.iter()
+        .filter(|(_, runner)| runner.input.capabilities.iter().any(|c| c == SESSION_PROMPT_DELIVERY_CAPABILITY))
+        .map(|(id, _)| *id).collect();
+    db_call(body.request_id, move || app.store.steer_session_prompt_with_delivery(root, body, &runners, &delivery_runners)).await
 }
 pub(super) async fn prompt_session(
     State(app): State<App>, Path(root): Path<CommandId>,

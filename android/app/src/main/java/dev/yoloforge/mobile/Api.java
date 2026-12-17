@@ -135,7 +135,7 @@ final class Api {
         PageRows rows=new PageRows(head,"rows","id");
         PageRows[] context={new PageRows(snapshot,"commands","id"),new PageRows(snapshot,"streams","id"),
             new PageRows(snapshot,"questions","id"),new PageRows(snapshot,"controls","stream_id"),
-            new PageRows(snapshot,"session_closures","root_command_id"),new PageRows(snapshot,"compactions","command_id"),
+            new PageRows(snapshot,"session_closures","root_command_id"),new PageRows(snapshot,"prompt_deliveries","prompt_request_id"),new PageRows(snapshot,"compactions","command_id"),
             new PageRows(snapshot,"runtime_terminations","command_id"),new PageRows(snapshot,"manual_sessions",null)};
         JSONObject request=new JSONObject(query.toString());
         JSONObject next=head.getJSONObject("next");

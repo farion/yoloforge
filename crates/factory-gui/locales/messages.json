@@ -1,4 +1,13 @@
 {
+  "Nach Abschluss senden": ["Nach Abschluss senden", "Send after completion"],
+  "Beim nächsten Schritt senden": ["Beim nächsten Schritt senden", "Send at next step"],
+  "Unterbrechen und senden": ["Unterbrechen und senden", "Interrupt and send"],
+  "Prompt zurückziehen": ["Prompt zurückziehen", "Withdraw prompt"],
+  "Nach Abschluss": ["Nach Abschluss", "After completion"],
+  "Beim nächsten Schritt": ["Beim nächsten Schritt", "At next step"],
+  "Zustellaktion": ["Zustellaktion", "Delivery action"],
+  "Diese Session unterstützt die Zustellaktion noch nicht.": ["Diese Session unterstützt die Zustellaktion noch nicht.", "This session does not support this delivery action yet."],
+  "Unterbrechung angefordert": ["Unterbrechung angefordert", "Interruption requested"],
   "Entwurf gespeichert. Öffnen": ["Entwurf gespeichert. Öffnen", "Draft saved. Open"],
   "Intent gespeichert und eingereiht. Öffnen": ["Intent gespeichert und eingereiht. Öffnen", "Intent saved and enqueued. Open"],
   "Claude-Integration aktiv": ["Claude-Integration aktiv", "Claude integration active"],

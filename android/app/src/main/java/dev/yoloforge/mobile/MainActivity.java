@@ -2000,6 +2000,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         syncStatus.select(projectId,IntentFlow.field(snapshot,"boot_id"));
     }
     private void setSnapshot(JSONObject fresh){
+        for(JSONObject state:records(fresh.optJSONArray("prompt_deliveries"))){
+            JSONObject previous=promptDelivery(state.optString("prompt_request_id"));
+            if(!state.isNull("error")&&!state.optString("error").isEmpty()&&(previous==null
+                ||!state.optString("operation_id").equals(previous.optString("operation_id"))
+                ||!state.optString("error").equals(previous.optString("error"))))toast(state.optString("error"));
+        }
         snapshot=fresh;
         syncStatus.select(projectId,IntentFlow.field(snapshot,"boot_id"));
     }
@@ -6065,7 +6071,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }else if(!preparationFailed&&info!=null)info.setVisibility(View.GONE);
             String path="/v1/directs/"+directId+"/prompt",root=IntentFlow.root(run);
             boolean directQueue=flow.directPromptQueue(direct);
-            boolean queued=!directQueue&&flow.nativePromptQueue(run);
+            boolean queued=(!directQueue||flow.supports("session-prompt-delivery-v1"))&&flow.nativePromptQueue(run);
             boolean pinned=!direct.isNull("selection");
             if(directTrash!=null)actionAvailability(directTrash,directActionBlocker(flow,"direct-delete-v1"),"Chat löschen");
             if(directArchive!=null){
@@ -6141,12 +6147,31 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             Set<String> archived=new HashSet<>();
             for(var row:lastMessages){String id=row.value().optString("id");if(!id.isEmpty())archived.add(id);}
             sentSessionPrompts.keySet().removeAll(archived);
+            sentSessionPrompts.entrySet().removeIf(entry->{
+                JSONObject state=promptDelivery(entry.getValue().body().optString("request_id"));
+                return state!=null&&"cancelled".equals(state.optString("actual"));
+            });
             IntentFlow flow=new IntentFlow(snapshot);
             if(phaseStrip!=null)updatePhaseTabs(flow,ticket!=null?ticket:run==null?null:flow.sessionIntent(IntentFlow.root(run)));
             JSONObject pending=null;
             try{pending=vault.get("pending");}catch(Exception e){android.util.Log.w("YoloForge","Could not read pending prompt",e);}
             Set<String> sources=new HashSet<>(ConversationHistory.sources(flow,run,ticket,integrator));
             JSONObject deferred=flow.deferredManualTurn(IntentFlow.root(run));
+            for(JSONObject state:records(array("prompt_deliveries"))){
+                if(!sources.contains(state.optString("command_id"))||"cancelled".equals(state.optString("actual")))continue;
+                String id="msg_factory_queue_"+state.optString("prompt_request_id").replace("-","");
+                if(archived.contains(id)||sentSessionPrompts.containsKey(id))continue;
+                try{
+                    JSONArray names=new JSONArray();
+                    JSONArray attachments=state.optJSONArray("attachments");
+                    if(attachments!=null)for(int i=0;i<attachments.length();i++)names.put(new JSONObject().put("name",attachments.optString(i)));
+                    JSONObject body=new JSONObject().put("request_id",state.optString("prompt_request_id"))
+                        .put("prompt",state.optString("prompt")).put("files",names);
+                    JSONObject transmitting=pending==null?null:pending.optJSONObject("body");
+                    if(transmitting!=null&&state.optString("prompt_request_id").equals(transmitting.optString("request_id")))body=transmitting;
+                    sentSessionPrompts.put(id,new SentSessionPrompt(state.optString("command_id"),null,body));
+                }catch(Exception failure){android.util.Log.w("YoloForge","Could not render queued prompt",failure);}
+            }
             boolean awaitingRun=false;
             for(var entry:sentSessionPrompts.entrySet()){
                 SentSessionPrompt sent=entry.getValue();
@@ -6191,7 +6216,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             boolean sending=pending!=null&&editor!=null&&editor.key.equals(sessionDraftKey(pending.optString("base"),pending.optString("draft_path")));
             if(sending){
                 JSONObject body=pending.optJSONObject("body");
-                if(body!=null&&!archived.contains("msg_factory_queue_"+body.optString("request_id").replace("-","")))provisional.add(body);
+                if(body!=null&&!archived.contains("msg_factory_queue_"+body.optString("request_id").replace("-",""))
+                    &&provisional.stream().noneMatch(existing->!body.optString("request_id").isEmpty()
+                        &&body.optString("request_id").equals(existing.optString("request_id"))))provisional.add(body);
             }
             boolean composerVisible=updateActivityFooter();
             if(direct!=null){
@@ -6223,7 +6250,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 thinking.display(online&&OpenCodeWorkingDots.isWorking(flow,run,follow,pending,submittedAnswers.keySet(),
                     sending||awaitingRun||reopeningPrompt!=null||follow&&"pending".equals(IntentFlow.field(deferred,"state"))),composerVisible);
             }
-            String key=provisional+"\n"+provisional.stream().map(promptMarkers::get).collect(java.util.stream.Collectors.toList()),
+            String key=provisional+"\n"+provisional.stream().map(promptMarkers::get).collect(java.util.stream.Collectors.toList())+"\n"+array("prompt_deliveries"),
                 questionState=toolQuestions+"\n"+submittedAnswers+"\n"+manualDirectActions(direct);
             boolean newDirect=IntentFlow.directOpen(direct)&&direct.isNull("selection");
             boolean showEmpty=!hasOlder&&!finishedIntent(ticket)&&(newDirect||confirmedEmpty&&IntentFlow.agent(run)&&!IntentFlow.live(run)
@@ -6464,6 +6491,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String suspendedPrompt;
         int suspendedStart,suspendedEnd;
         Runnable answerAction;
+        java.util.function.Consumer<String> sendDelivery;
+        ImageButton deliveryMenu;
         java.util.function.Consumer<String> editAnswer;
         SessionEditor(LinearLayout container,LinearLayout footer,LinearLayout answerAttachments,EditText input,Button send,ImageButton attach,LinearLayout attachmentsLabel,String key,String draftPath,String path,List<JSONObject> images,List<JSONObject> files,Runnable update){
             this.container=container;this.footer=footer;this.input=input;this.send=send;this.attach=attach;this.attachmentsLabel=attachmentsLabel;
@@ -6513,6 +6542,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(blocked!=null)input.clearFocus();
             }
             actionAvailability(send,blocked,label);
+            if(deliveryMenu!=null){
+                deliveryMenu.setVisibility(!answering&&PromptDelivery.target(path,"steer")!=null
+                    &&new IntentFlow(snapshot).supports("session-prompt-delivery-v1")?View.VISIBLE:View.GONE);
+                actionAvailability(deliveryMenu,blocked,getString(R.string.prompt_delivery_action));
+            }
         }
         void delivered(String draftKey,JSONObject sent){
             if(!key.equals(draftKey))return;
@@ -6548,6 +6582,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             Button send=FactoryStyle.button(this,"Senden",true);
             footer.addView(send,new LinearLayout.LayoutParams(-2,-2));
             SessionEditor state=new SessionEditor(editor,footer,answerAttachments,input,send,attach,count,key,draftPath,path,attachments,files,update);
+            state.deliveryMenu=iconButton(footer,R.drawable.ic_caret_down,getString(R.string.prompt_delivery_action),()->{
+                android.widget.PopupMenu menu=new android.widget.PopupMenu(this,state.deliveryMenu);
+                int[] labels={R.string.prompt_delivery_queue,R.string.prompt_delivery_steer,R.string.prompt_delivery_interrupt};
+                String[] modes={"queue","steer","interrupt"};
+                for(int i=0;i<labels.length;i++){final String mode=modes[i];menu.getMenu().add(labels[i]).setOnMenuItemClickListener(item->{state.sendDelivery.accept(mode);return true;});}
+                menu.show();
+            });
             saveAttachments[0]=state.persist;
             state.selection=selection;
             state.action("Prompt senden",blocked==null?sessionWriteBlocker():blocked,false);
@@ -6559,27 +6600,42 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 @Override public void afterTextChanged(android.text.Editable s){}
             });
             input.setOnKeyListener((v,keyCode,event)->{
-                if(keyCode!=android.view.KeyEvent.KEYCODE_ENTER||!event.hasNoModifiers())return false;
-                if(event.getAction()==android.view.KeyEvent.ACTION_UP&&send.isEnabled())send.performClick();
+                if(keyCode!=android.view.KeyEvent.KEYCODE_ENTER||event.isShiftPressed())return false;
+                boolean deliveryShortcut=event.isCtrlPressed()&&!event.isMetaPressed()&&state.answerAction==null;
+                if(!event.hasNoModifiers()&&!deliveryShortcut)return false;
+                String mode=PromptDelivery.shortcut(event.isCtrlPressed(),event.isAltPressed(),event.isShiftPressed(),event.isMetaPressed(),
+                    event.getAction()==android.view.KeyEvent.ACTION_DOWN,event.getRepeatCount());
+                if(mode!=null&&send.isEnabled()){
+                    if(deliveryShortcut)state.sendDelivery.accept(mode);
+                    else send.performClick();
+                }
                 return true;
             });
-            send.setOnClickListener(v->{
+            state.sendDelivery=delivery->{
                 if(!send.isEnabled())return;
                 if(state.answerAction!=null){state.answerAction.run();return;}
                 if(state.path==null)return;
+                if(!"queue".equals(delivery)&&!new IntentFlow(snapshot).supports("session-prompt-delivery-v1")){
+                    toast(getString(R.string.prompt_delivery_unsupported));return;
+                }
                 String value=input.getText().toString();
                 if(value.trim().isEmpty()&&attachments.isEmpty()&&files.isEmpty()){toast("Text oder Anhang erforderlich");return;}
                 try{
                     if(vault.get("pending")!=null){deliveryNotice();return;}
                     state.persist.run();
                     JSONObject body=newRequest().put("prompt",value).put("images",new JSONArray(attachments)).put("files",new JSONArray(files));
+                    if(state.path.endsWith(QUEUED_PROMPT)&&new IntentFlow(snapshot).supports("session-prompt-delivery-v1"))
+                        body.put("delivery",delivery);
                      if(state.path.startsWith("/v1/directs/"))body.put("selection",state.selection==null?JSONObject.NULL:state.selection.get());
                      if(state.path.endsWith(QUEUED_PROMPT)&&!draftPath.startsWith("/v1/directs/")
                          &&new IntentFlow(snapshot).supports("session-prompt-continuation-v1"))body.put("allow_continuation",true);
-                    write("POST",state.path,body,draftPath);
+                    String target=PromptDelivery.target(state.path,delivery);
+                    if(target==null){toast(getString(R.string.prompt_delivery_unsupported));return;}
+                    write("POST",target,body,draftPath);
                     if(liveConversation!=null){liveConversation.renderMessages();liveConversation.scrollToEnd();}
                 }catch(Exception failure){toast("Prompt konnte nicht gesendet werden.");}
-            });
+            };
+            send.setOnClickListener(v->state.sendDelivery.accept("queue"));
             return state;
         }catch(Exception e){android.util.Log.w("YoloForge","Could not open session composer",e);toast("Prompt-Entwurf konnte nicht geöffnet werden.");return null;}
     }
@@ -6591,6 +6647,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         };
     }
     private void showSentPrompt(LinearLayout transcript,JSONObject body,int marker,Runnable onBlue){
+        JSONObject delivery=promptDelivery(body.optString("request_id"));
+        if(delivery!=null&&"cancelled".equals(delivery.optString("actual")))return;
         OpenCodeTranscript renderer=new OpenCodeTranscript(transcript);
         renderer.onBluePromptRendered(onBlue);
         List<JSONObject> images=new ArrayList<>();
@@ -6600,11 +6658,45 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             else names.add(image.optString("name"));
         }
         for(JSONObject file:records(body.optJSONArray("files")))names.add(file.optString("name"));
-        renderer.submittedPrompt(body.optString("prompt"),marker,images.isEmpty()&&names.isEmpty()?null:content->{
+        renderer.submittedPrompt(body.optString("prompt"),marker,content->{
             promptImageThumbnails(content,images,false);
             for(String name:names)content.addView(label(this,name,13,MUTED));
+            if(delivery!=null)promptDeliveryActions(content,delivery);
         });
         renderer.finish();
+    }
+    private JSONObject promptDelivery(String request){
+        if(request.isEmpty())return null;
+        for(JSONObject state:records(array("prompt_deliveries")))if(request.equals(state.optString("prompt_request_id")))return state;
+        return null;
+    }
+    private void promptDeliveryActions(LinearLayout content,JSONObject state){
+        String actual=state.optString("actual");
+        if(!PromptDelivery.actions(actual).isEmpty()){
+            LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+            content.addView(row,new LinearLayout.LayoutParams(-1,-2));
+            TextView mode=label(this,getString("queue".equals(actual)||"preparing".equals(actual)?R.string.prompt_mode_queue:
+                "interrupting".equals(actual)?R.string.prompt_mode_interrupting:R.string.prompt_mode_steer),11,MUTED);
+            row.addView(mode);
+            String[] modes={"queue","steer","interrupt","cancel"};
+            int[] labels={R.string.prompt_delivery_queue,R.string.prompt_delivery_steer,R.string.prompt_delivery_interrupt,R.string.prompt_delivery_cancel};
+            int[] icons={R.drawable.ic_clock,R.drawable.ic_caret_right,R.drawable.ic_pause,R.drawable.ic_trash};
+            for(int i=0;i<modes.length;i++){
+                String action=modes[i];
+                if(!PromptDelivery.actions(actual).contains(action))continue;
+                ImageButton button=iconButton(row,icons[i],getString(labels[i]),()->{
+                    JSONObject command=find("commands",state.optString("command_id"));
+                    if(command==null)return;
+                    try{write("POST","/v1/commands/"+IntentFlow.root(command)+"/prompt-delivery",
+                        newRequest().put("command_id",state.optString("command_id"))
+                            .put("prompt_request_id",state.optString("prompt_request_id")).put("delivery",action));}
+                    catch(Exception failure){toast(failure.getMessage());}
+                });
+                actionAvailability(button,!PromptDelivery.canChange(actual,state.optBoolean("pending"),
+                    state.optString("operation_id"),state.optString("prompt_request_id"))?getString(R.string.prompt_delivery_pending):sessionWriteBlocker(),getString(labels[i]));
+            }
+        }
+        if(!state.isNull("error")&&!state.optString("error").isEmpty())content.addView(label(this,state.optString("error"),13,RED));
     }
     private String sessionWriteBlocker(){
         if(deliveryInFlight)return "Der vorherige Auftrag wird gerade übermittelt.";

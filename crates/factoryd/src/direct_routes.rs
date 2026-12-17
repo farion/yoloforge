@@ -48,6 +48,15 @@ pub(super) async fn prompt(State(app): State<App>, Path(id): Path<CommandId>, bo
     db_call(body.request_id, move || app.store.prompt_direct_with_runner_support(id, body, supported)).await
 }
 
+pub(super) async fn idle_prompt(State(app): State<App>, Path(id): Path<CommandId>, body: Result<Json<PromptDirect>, JsonRejection>) -> Response {
+    let Ok(Json(body))=body else {return invalid();};
+    let registry=app.registry.read().await;
+    let supported=body.selection.as_ref().is_none_or(|selection|registry.entries.get(&selection.runner_id)
+        .is_some_and(|runner|runner.input.capabilities.iter().any(|cap|cap==CAPABILITY)));
+    drop(registry);
+    db_call(body.request_id,move ||app.store.prompt_direct_when_idle(id,body,supported,true)).await
+}
+
 pub(super) async fn archive(State(app): State<App>, Path(id): Path<CommandId>, body: Result<Json<SetDirectArchived>, JsonRejection>) -> Response {
     let Ok(Json(body)) = body else { return invalid(); };
     db_call(body.request_id, move || app.store.set_direct_archived(id, body)).await

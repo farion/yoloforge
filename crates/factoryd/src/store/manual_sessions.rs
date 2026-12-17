@@ -455,11 +455,18 @@ impl Store {
     }
 
     pub(crate) fn prompt_manual_session_receipt(&self, root: CommandId, body: PromptSession) -> Result<ManualPromptReceipt> {
+        self.prompt_manual_session_receipt_when_idle(root,body,false)
+    }
+
+    pub(crate) fn prompt_manual_session_receipt_when_idle(&self, root: CommandId, body: PromptSession, require_idle: bool) -> Result<ManualPromptReceipt> {
         let result = self.mutate::<ManualPromptReceipt>(
             body.request_id,
-            &format!("session.manual_prompt/{root}"),
+            &format!("session.{}{root}",if require_idle {"idle_manual_prompt/"}else{"manual_prompt/"}),
             &body,
-            |tx| Self::prompt_manual_session_in(tx, root, &body, true).map(|(receipt, _)| receipt),
+            |tx| {
+                if require_idle && !idle(tx,&context_for_prompt(tx,root,true)?.0)? {return Err(StoreError::WorkConflict);}
+                Self::prompt_manual_session_in(tx, root, &body, true).map(|(receipt, _)| receipt)
+            },
         );
         if result.is_ok() { self.wake_scheduler(); }
         result

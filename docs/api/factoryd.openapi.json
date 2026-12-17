@@ -15448,6 +15448,309 @@
         }
       }
     },
+    "/v1/commands/{id}/prompt-delivery": {
+      "post": {
+        "operationId": "post_v1_commands_id_prompt_delivery",
+        "tags": [
+          "review_routes"
+        ],
+        "summary": "Change prompt delivery",
+        "description": "Implemented by `review_routes::change_prompt_delivery` in `crates/factoryd/src/review_routes.rs`.",
+        "x-rust-handler": "review_routes::change_prompt_delivery",
+        "x-rust-source": "crates/factoryd/src/review_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.ChangePromptDelivery"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/commands/{id}/idle/manual-prompt": {
+      "post": {
+        "operationId": "post_v1_commands_id_idle_manual_prompt",
+        "tags": [
+          "review_routes"
+        ],
+        "summary": "Idle manual session prompt",
+        "description": "Implemented by `review_routes::idle_manual_session_prompt` in `crates/factoryd/src/review_routes.rs`.",
+        "x-rust-handler": "review_routes::idle_manual_session_prompt",
+        "x-rust-source": "crates/factoryd/src/review_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ManualPromptReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.PromptSession"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/directs/{id}/idle/prompt": {
+      "post": {
+        "operationId": "post_v1_directs_id_idle_prompt",
+        "tags": [
+          "direct_routes"
+        ],
+        "summary": "Idle prompt",
+        "description": "Implemented by `direct_routes::idle_prompt` in `crates/factoryd/src/direct_routes.rs`.",
+        "x-rust-handler": "direct_routes::idle_prompt",
+        "x-rust-source": "crates/factoryd/src/direct_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.directs.Direct"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.directs.PromptDirect"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/commands/{id}/manual-prompt": {
       "post": {
         "operationId": "post_v1_commands_id_manual_prompt",
@@ -27116,6 +27419,128 @@
         }
       }
     },
+    "/v1/runners/{runner}/commands/{id}/prompt-delivery": {
+      "post": {
+        "operationId": "post_v1_runners_runner_commands_id_prompt_delivery",
+        "tags": [
+          "work_routes"
+        ],
+        "summary": "Poll prompt delivery",
+        "description": "Implemented by `work_routes::poll_prompt_delivery` in `crates/factoryd/src/work_routes.rs`.",
+        "x-rust-handler": "work_routes::poll_prompt_delivery",
+        "x-rust-source": "crates/factoryd/src/work_routes.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/protocol.PromptDeliveryState"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.PromptDeliveryPoll"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/runners/{runner}/commands/{command}/project-knowledge-grant": {
       "post": {
         "operationId": "post_v1_runners_runner_commands_command_project_knowledge_grant",
@@ -34280,6 +34705,31 @@
         "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
+      "protocol.ChangePromptDelivery": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "command_id": {
+            "$ref": "#/components/schemas/core.CommandId"
+          },
+          "prompt_request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/protocol.PromptDelivery"
+          }
+        },
+        "required": [
+          "request_id",
+          "command_id",
+          "prompt_request_id",
+          "delivery"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
       "protocol.CloseSession": {
         "type": "object",
         "properties": {
@@ -35401,6 +35851,102 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
+      "protocol.PromptDelivery": {
+        "type": "string",
+        "enum": [
+          "queue",
+          "steer",
+          "interrupt",
+          "cancel"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
+      "protocol.PromptDeliveryPoll": {
+        "type": "object",
+        "properties": {
+          "ownership_epoch": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "after": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "observations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.PromptDeliveryState"
+            }
+          }
+        },
+        "required": [
+          "ownership_epoch",
+          "after"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
+      "protocol.PromptDeliveryState": {
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "command_id": {
+            "$ref": "#/components/schemas/core.CommandId"
+          },
+          "prompt_request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "operation_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "requested": {
+            "$ref": "#/components/schemas/protocol.PromptDelivery"
+          },
+          "actual": {
+            "type": "string"
+          },
+          "pending": {
+            "type": "boolean"
+          },
+          "interrupt_dispatched": {
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "sequence",
+          "prompt",
+          "attachments",
+          "command_id",
+          "prompt_request_id",
+          "operation_id",
+          "requested",
+          "actual",
+          "pending",
+          "interrupt_dispatched"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
       "protocol.PromptSession": {
         "type": "object",
         "properties": {
@@ -35510,6 +36056,9 @@
           },
           "allow_continuation": {
             "type": "boolean"
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/protocol.PromptDelivery"
           }
         },
         "required": [
@@ -36823,6 +37372,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          "prompt_deliveries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.PromptDeliveryState"
             }
           },
           "deferred_manual_turns": {

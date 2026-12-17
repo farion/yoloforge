@@ -1,4 +1,14 @@
 <resources>
+    <string name="prompt_delivery_action">Zustellaktion</string>
+    <string name="prompt_delivery_pending">Die Zustellaktion wird verarbeitet.</string>
+    <string name="prompt_delivery_queue">Nach Abschluss senden</string>
+    <string name="prompt_delivery_steer">Beim nächsten Schritt senden</string>
+    <string name="prompt_delivery_interrupt">Unterbrechen und senden</string>
+    <string name="prompt_delivery_cancel">Prompt zurückziehen</string>
+    <string name="prompt_mode_queue">Nach Abschluss</string>
+    <string name="prompt_mode_steer">Beim nächsten Schritt</string>
+    <string name="prompt_mode_interrupting">Unterbrechung angefordert</string>
+    <string name="prompt_delivery_unsupported">Diese Session unterstützt die Zustellaktion noch nicht.</string>
     <string name="chat_intent_enqueue">Intent einreihen</string>
     <string name="chat_intent_save_draft">Entwurf speichern</string>
     <string name="chat_intent_saved">Intent gespeichert und eingereiht. Öffnen</string>

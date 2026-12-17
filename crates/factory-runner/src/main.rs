@@ -1012,6 +1012,7 @@ fn runner_registration_capabilities(managed: bool, contained: bool) -> Vec<Strin
         factory_protocol::QUESTION_ANSWER_IMAGES_CAPABILITY,
         factory_protocol::directs::SESSION_OPTIONS_CAPABILITY,
         factory_protocol::SESSION_PROMPT_STEERING_CAPABILITY,
+        factory_protocol::SESSION_PROMPT_DELIVERY_CAPABILITY,
     ].map(str::to_owned));
     if !contained {
         capabilities.extend([
@@ -1298,6 +1299,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
                 input.capabilities.retain(|c| c != factory_protocol::SESSION_PROMPT_QUEUE_CAPABILITY
                     && c != factory_protocol::SESSION_PROMPT_STEERING_CAPABILITY);
+                input.capabilities.retain(|c| c != factory_protocol::SESSION_PROMPT_DELIVERY_CAPABILITY);
                 result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
             }
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {

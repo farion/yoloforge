@@ -1517,6 +1517,18 @@ impl FactoryClient {
         }
     }
 
+    pub async fn poll_prompt_delivery(
+        &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
+        body: &PromptDeliveryPoll,
+    ) -> Result<Vec<PromptDeliveryState>, ClientError> {
+        match Self::decode(self.http.post(format!(
+            "{}/v1/runners/{runner}/commands/{id}/prompt-delivery", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await {
+            Err(ClientError::Http {status:StatusCode::NOT_FOUND,..})=>Ok(Vec::new()),
+            other=>other,
+        }
+    }
+
     pub async fn settle_waiting_turn(
         &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
         body: &SessionPromptQueuePoll,

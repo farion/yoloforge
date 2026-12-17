@@ -28,7 +28,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 131;
+pub const SCHEMA_VERSION: u32 = 132;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -55,6 +55,7 @@ pub struct DurableSnapshot {
     pub release_failures: Vec<factory_protocol::releases::FailureNotice>,
     pub intent_routing_commands: std::collections::BTreeMap<TicketId, CommandId>,
     pub manual_sessions: Vec<CommandId>,
+    pub prompt_deliveries: Vec<PromptDeliveryState>,
     pub deferred_manual_turns: Vec<RunnerCommand>,
     pub draft_resets: Vec<DraftReset>,
     pub intent_problems: Vec<IntentProblem>,
@@ -525,6 +526,11 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/131_direct_follow_up_history.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=131")?;
             version=131;
+        }
+        if version == 131 {
+            tx.execute_batch(include_str!("../postgres/132_prompt_delivery.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=132")?;
+            version=132;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
@@ -1078,6 +1084,7 @@ impl Store {
             }).collect::<Result<_>>()?
         };
         let manual_sessions = manual_sessions::list(&tx)?;
+        let prompt_deliveries = session_prompt_queue::delivery_states(&tx, None)?;
         let deferred_manual_turns = manual_sessions::deferred_turns(&tx)?;
         let release_failures = releases::failure_notices(&tx)?;
         let project_sync = project_sync::states(&tx)?;
@@ -1089,6 +1096,7 @@ impl Store {
             release_failures,
             intent_routing_commands,
             manual_sessions,
+            prompt_deliveries,
             deferred_manual_turns,
             draft_resets,
             intent_problems,
