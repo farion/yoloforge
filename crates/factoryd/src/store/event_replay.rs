@@ -952,6 +952,7 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/078_event_replay.sql"))?;
     tx.execute_batch(include_str!("../../postgres/128_queued_prompt_continuation.sql"))?;
     tx.execute_batch(include_str!("../../postgres/136_queued_prompt_receipt_cells.sql"))?;
+    tx.execute_batch(include_str!("../../postgres/137_direct_decision_history.sql"))?;
     tx.execute_batch(include_str!("../../postgres/095_intent_runner_history.sql"))?;
     tx.execute_batch(include_str!("../../postgres/086_intent_state_time.sql"))?;
     tx.execute_batch(include_str!("../../postgres/112_intent_grill_me_history.sql"))?;
