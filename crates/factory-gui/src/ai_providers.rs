@@ -132,11 +132,14 @@ fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: 
     let reset_width=reset.as_ref().map_or(0.0,|text|text.size().x+10.0);
     let mut job=design::elided_text_job(value.name.clone(),
         egui::FontId::proportional(13.0),ui.visuals().text_color(),(rect.width()-right.size().x-reset_width-12.0).max(0.0),1);
-    if let Some(provider)=provider(value).filter(|provider| {
-        let (provider,name)=(provider.to_lowercase(),value.name.to_lowercase());
-        !provider.contains(&name) && !name.contains(&provider)
-    }) {
-        job.append(&format!("  {provider}"),0.0,egui::TextFormat::simple(egui::FontId::proportional(11.0),MUTED));
+    if let Some(provider)=provider(value)
+        .filter(|provider| {
+            let (provider,name)=(provider.to_lowercase(),value.name.to_lowercase());
+            // "OpenAI" already names "OpenAI (ChatGPT)"; "Claude" does not name "Anthropic (Claude)".
+            !name.contains(&provider) && provider.split(" (").next()!=Some(name.trim())
+        }) {
+        job.append(&format!("  {provider}"),0.0,egui::TextFormat {valign:egui::Align::Center,
+            ..egui::TextFormat::simple(egui::FontId::proportional(11.0),MUTED)});
     }
     let name=ui.painter().layout_job(job);
     ui.painter().galley(rect.left_top()+egui::vec2(0.0,4.0),name,ui.visuals().text_color());
@@ -219,26 +222,53 @@ mod tests {
     }
     #[test]
     fn row_names_the_provider_behind_the_access() {
-        let text=|value:&ProviderUsage|{
+        use factory_protocol::models::{CLAUDE_AGENT_ACCESS, COPILOT_ACCESS_PREFIX, KeyModelProvider};
+        let draw=|value:&ProviderUsage,width:f32|{
             let ctx=egui::Context::default();
             let output=ctx.run(egui::RawInput::default(),|ctx| {
-                egui::CentralPanel::default().show(ctx,|ui| {ui.set_width(300.0);row(ui,value,true,100,None);});
+                egui::CentralPanel::default().show(ctx,|ui| {
+                    ui.allocate_ui(egui::vec2(width,60.0),|ui|row(ui,value,true,100,None));
+                });
             });
-            output.shapes.iter().find_map(|shape|match &shape.shape {
-                egui::Shape::Text(text) if text.galley.job.text.starts_with(&value.name)=>Some(text.galley.job.clone()),
+            output.shapes.into_iter().filter_map(|shape|match shape.shape {
+                egui::Shape::Text(text)=>Some(text),
                 _=>None,
-            }).unwrap()
+            }).collect::<Vec<_>>()
         };
-        let claude=ProviderUsage {access_id:factory_protocol::models::CLAUDE_AGENT_ACCESS.into(),
-            provider_id:factory_protocol::models::CLAUDE_AGENT_ACCESS.into(),name:"Test".into(),..Default::default()};
+        let text=|value:&ProviderUsage|draw(value,300.0).into_iter()
+            .find(|text|text.galley.job.text.starts_with(&value.name)).unwrap().galley.job.clone();
+        let usage=|access_id:&str,provider_id:&str,name:&str|ProviderUsage {access_id:access_id.into(),
+            provider_id:provider_id.into(),name:name.into(),..Default::default()};
+        let claude=usage(CLAUDE_AGENT_ACCESS,CLAUDE_AGENT_ACCESS,"Test");
         let job=text(&claude);
         assert_eq!(job.text,"Test  Claude Agent (OpenCode)");
         assert_eq!(job.sections[1].format.color,MUTED);
         assert!(tooltip(&claude,true,100).starts_with("Test\nClaude Agent (OpenCode)\n"));
-        let chatgpt=ProviderUsage {access_id:"factory-openai-x".into(),name:"OpenAI (ChatGPT)".into(),..Default::default()};
-        assert_eq!(text(&chatgpt).text,"OpenAI (ChatGPT)");
-        let custom=ProviderUsage {access_id:"custom".into(),provider_id:"custom".into(),name:"Mine".into(),..Default::default()};
-        assert_eq!(text(&custom).text,"Mine");
+        let legacy=usage("factory-test","openai","Work");
+        assert_eq!(text(&legacy).text,"Work  OpenAI (ChatGPT)");
+        assert!(tooltip(&legacy,true,100).starts_with("Work\nOpenAI (ChatGPT)\n"));
+        // Quota-less fallback rows carry the access id as provider_id.
+        let fallback=format!("factory-openai-{}",factory_core::RequestId::new());
+        assert_eq!(text(&usage(&fallback,&fallback,"Work")).text,"Work  OpenAI (ChatGPT)");
+        let copilot=format!("{COPILOT_ACCESS_PREFIX}{}",factory_core::RequestId::new());
+        assert_eq!(text(&usage(&copilot,"github-copilot","Work")).text,"Work  GitHub Copilot");
+        let gemini=KeyModelProvider::Gemini.new_access_id();
+        assert_eq!(text(&usage(&gemini,"google","Work")).text,"Work  Google Gemini");
+        for (access,name) in [(CLAUDE_AGENT_ACCESS,"Claude"),(&gemini,"AI")] {
+            assert!(text(&usage(access,"",name)).text.len()>name.len(),"{name} must keep its provider label");
+        }
+        assert_eq!(text(&usage("factory-test","openai","OpenAI (ChatGPT)")).text,"OpenAI (ChatGPT)");
+        assert_eq!(text(&usage(CLAUDE_AGENT_ACCESS,"","claude agent")).text,"claude agent");
+        assert_eq!(text(&usage("custom","custom","Mine")).text,"Mine");
+        let mut narrow=usage(CLAUDE_AGENT_ACCESS,CLAUDE_AGENT_ACCESS,"Test");
+        narrow.windows=vec![factory_protocol::provider_usage::UsageWindow {scope:None,duration_seconds:18000,
+            remaining_percent:83.0,resets_unix_ms:Some(100+111*60_000)}];
+        let shapes=draw(&narrow,140.0);
+        let name=shapes.iter().find(|text|text.galley.job.text.starts_with("Test")).unwrap();
+        let reset=shapes.iter().find(|text|text.galley.job.text=="1h 51m").unwrap();
+        assert_eq!(name.galley.rows.len(),1);
+        assert_eq!(name.galley.rows[0].glyphs.last().map(|glyph|glyph.chr),Some('…'));
+        assert!(name.pos.x+name.galley.size().x<reset.pos.x);
     }
     #[test]
     fn countdown_uses_binding_window_and_compact_units() {
