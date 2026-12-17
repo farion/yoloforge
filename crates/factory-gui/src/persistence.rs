@@ -836,6 +836,56 @@ mod tests {
             ["--claude-agent-config-dir", login.to_str().unwrap()]);
     }
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "subprocess fixture for the Windows executable-lock regression"]
+    fn development_runtime_process_fixture() {
+        let ready = std::env::var_os("YOLOFORGE_RUNTIME_TEST_READY").expect("fixture ready path");
+        fs::write(ready, b"ready").unwrap();
+        // This is only the test harness, not a GUI or Factory service.
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn development_runtime_running_process_leaves_build_output_replaceable() {
+        struct Child(std::process::Child);
+        impl Drop for Child {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("factory-runner.exe");
+        fs::copy(std::env::current_exe().unwrap(), &source).unwrap();
+        let cache = root.path().join("runtime");
+        let runtime = development_companion(&source, "factory-runner", &cache).unwrap();
+        let ready = root.path().join("ready");
+        let mut child = Child(factory_platform::background_command(&runtime)
+            .args(["--ignored", "--exact", "persistence::tests::development_runtime_process_fixture"])
+            .env("YOLOFORGE_RUNTIME_TEST_READY", &ready)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn().unwrap());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !ready.exists() {
+            assert!(child.0.try_wait().unwrap().is_none(), "fixture exited before readiness");
+            assert!(std::time::Instant::now() < deadline, "fixture did not become ready");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // Confirm this is a real Windows image lock, not just an open file.
+        assert_eq!(fs::remove_file(&runtime).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(development_companion(&source, "factory-runner", &cache).unwrap(), runtime);
+        // Cargo removes its previous executable before publishing the next build.
+        fs::remove_file(&source).unwrap();
+        fs::write(&source, b"next build").unwrap();
+        let next = development_companion(&source, "factory-runner", &cache).unwrap();
+        assert_ne!(runtime, next);
+        assert_eq!(fs::read(next).unwrap(), b"next build");
+        assert!(child.0.try_wait().unwrap().is_none());
+    }
+
     #[test]
     fn development_runtime_does_not_lock_or_overwrite_build_outputs() {
         let root = tempfile::tempdir().unwrap();

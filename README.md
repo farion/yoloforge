@@ -27,6 +27,31 @@ cargo build --locked -p factory-gui -p factory-runner
 cargo run --locked -p factory-gui --bin yoloforge-gui
 ```
 
+### Windows: Neubau bei laufenden lokalen Runnern
+
+Die GUI startet Hilfsprogramme unter Windows aus privaten, inhaltsadressierten
+Laufzeitkopien statt direkt aus dem Cargo-Buildordner. Bereits laufende Runner
+können so weiterarbeiten, während `cargo build` neue Hilfsprogramme erzeugt.
+Die GUI-Programmdatei selbst bleibt während ihrer Ausführung gesperrt; für einen
+Neubau der GUI diese zuvor regulär schließen.
+
+Beim ersten Wechsel von einer älteren GUI gilt: Ein bereits aus
+`target\debug\factory-runner.exe` gestarteter Runner sperrt diese Datei weiterhin.
+Der neue Code kann einen alten Prozess nicht nachträglich auf eine Kopie umstellen.
+Bei `failed to remove file ... factory-runner.exe` / `Zugriff verweigert (os error 5)`:
+
+1. Laufende Arbeit beenden lassen und die bisherige GUI regulär schließen.
+   Ein unabhängig gestarteter Runner muss ebenfalls regulär beendet werden.
+2. In PowerShell prüfen, ob noch ein Runner direkt aus dem Buildordner läuft:
+   `Get-CimInstance Win32_Process -Filter "Name = 'factory-runner.exe'" | Select-Object ProcessId, ExecutablePath`.
+   Keine fremden Runner pauschal beenden; entscheidend ist der im Fehler genannte Pfad.
+3. `cargo build --locked --workspace` erneut ausführen und anschließend die neu
+   gebaute GUI starten. Erst deren neu gestartete Runner verwenden die Laufzeitkopien.
+
+Ein direkt gestartetes `target\debug\factory-runner.exe` (auch über `cargo run`)
+verwendet diesen GUI-Startweg nicht und muss vor seinem Neubau beendet werden.
+`cargo clean` oder das Löschen von Workspaces ist hierfür nicht nötig.
+
 ### Speicherbedarf von Rust-Builds
 
 Entwicklungs-, Test- und Release-Builds werden ohne Debugsymbole gebaut
