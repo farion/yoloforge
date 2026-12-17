@@ -11,7 +11,8 @@ on:
         required: true
 
 permissions:
-  contents: read
+  # GitHub hides draft releases from read-only workflow tokens.
+  contents: write
 
 jobs:
   sign:
