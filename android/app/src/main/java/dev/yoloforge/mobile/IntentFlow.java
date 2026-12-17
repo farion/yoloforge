@@ -710,7 +710,7 @@ final class IntentFlow {
     }
     record DirectActivity(String label,boolean working,boolean failed) {
         DirectActivity(String label,boolean working){this(label,working,false);}
-        int color(){return failed?RED:working?BLUE:switch(label){
+        int color(){return failed?RED:working?BLUE:label.startsWith("Wartet auf ")?PURPLE:switch(label){
             case "Eingabe nötig" -> AMBER;
             case "Keine Verbindung zur Factory.","Leerlauf" -> MUTED;
             default -> pillColor(label);

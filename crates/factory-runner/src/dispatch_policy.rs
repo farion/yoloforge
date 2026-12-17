@@ -21,9 +21,35 @@ fn overlap(left: &Path, right: &Path) -> bool {
     left.starts_with(right) || right.starts_with(left)
 }
 
-pub(super) fn blocker(independent: bool, same_worktree: bool, left: Access<'_>, right: Access<'_>) -> Option<&'static str> {
-    if !independent { return Some("Dieselbe Session wird gerade verarbeitet"); }
-    if same_worktree { return Some("Derselbe Worktree wird gerade verarbeitet"); }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Blocker {
+    Session,
+    Preparation,
+    Worktree,
+    Git,
+}
+
+impl Blocker {
+    pub fn detail(self) -> &'static str {
+        match self {
+            Self::Session => "Wartet auf den laufenden Auftrag in dieser Session",
+            Self::Preparation => "Wartet auf die Workspace-Vorbereitung",
+            Self::Worktree => "Wartet auf die Freigabe des Worktrees",
+            Self::Git => "Wartet auf die Freigabe des Git-/Worktree-Zugriffs",
+        }
+    }
+}
+
+pub(super) fn blocker(independent: bool, same_worktree: bool, left: Access<'_>, right: Access<'_>) -> Option<Blocker> {
+    if !independent && !left.preparation && !right.preparation {
+        return Some(Blocker::Session);
+    }
+    let workspace_lock = if left.preparation || right.preparation {
+        Blocker::Preparation
+    } else {
+        Blocker::Worktree
+    };
+    if same_worktree || !independent { return Some(workspace_lock); }
     if left.parallel || right.parallel {
         if let (Some(a), Some(b)) = (left.plan, right.plan) {
             if a.ready && b.ready && !overlap(a.path, b.path)
@@ -41,7 +67,13 @@ pub(super) fn blocker(independent: bool, same_worktree: bool, left: Access<'_>, 
             }
         }
     }
-    Some("Git-/Worktree-Zugriff wartet auf einen laufenden Befehl")
+    Some(if left.target_git || right.target_git {
+        Blocker::Git
+    } else if left.preparation || right.preparation {
+        Blocker::Preparation
+    } else {
+        Blocker::Worktree
+    })
 }
 
 #[cfg(test)]
@@ -83,5 +115,25 @@ mod tests {
         assert!(blocker(true, false, target, agent("intent")).is_some());
         assert!(blocker(true, false, agent("intent"), Access { plan: None, ..target }).is_some());
         assert!(blocker(true, false, agent("intent"), Access { plan: None, ..agent("other") }).is_some());
+    }
+
+    #[test]
+    fn wait_reasons_distinguish_sessions_preparation_and_locks() {
+        let a = agent("a");
+        let b = agent("b");
+        let prepare = Access { preparation: true, agent: false, plan: None, ..b };
+        assert_eq!(blocker(false, false, a, b), Some(Blocker::Session));
+        assert_eq!(blocker(true, true, a, b), Some(Blocker::Worktree));
+        assert_eq!(blocker(true, true, a, prepare), Some(Blocker::Preparation));
+        assert_eq!(blocker(false, true, a, prepare), Some(Blocker::Preparation));
+        assert_eq!(blocker(true, false, prepare, prepare), Some(Blocker::Preparation));
+        assert_eq!(blocker(true, false, a, agent("a/nested")), Some(Blocker::Worktree));
+        let target = Access { target_git: true, ..b };
+        assert_eq!(blocker(true, false, prepare, target), Some(Blocker::Git));
+        assert_eq!(blocker(true, false, a, target), Some(Blocker::Git));
+        for reason in [Blocker::Session, Blocker::Preparation, Blocker::Worktree, Blocker::Git] {
+            assert!(!reason.detail().contains(':'));
+            assert!(reason.detail().starts_with("Wartet auf "));
+        }
     }
 }
