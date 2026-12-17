@@ -125,7 +125,9 @@ final class ProjectSync {
         if(!online)return Status.OFFLINE;
         JSONObject integration=child(state,"integration");
         JSONObject check=child(integration,"check");
-        if(check!=null&&List.of("failed","script_error").contains(field(check,"state")))return Status.RETRYING;
+        if(requiresInput)return Status.NEEDS_INPUT;
+        if(checkWorking(check))return Status.RUNNING;
+        if(check!=null&&List.of("failed","script_error","queued","interrupted").contains(field(check,"state")))return Status.QUEUED;
         if(flag(integration,"working"))return Status.RUNNING;
         if(conflict||requiresInput)return Status.NEEDS_INPUT;
         if(flag(integration,"blocked")||integration!=null&&integration.optLong("waiting")>0)return Status.QUEUED;
@@ -170,12 +172,18 @@ final class ProjectSync {
 
     int validationColor(){
         JSONObject check=child(child(state,"integration"),"check");
+        if(requiresInput)return AMBER;
+        if(checkWorking(check))return BLUE;
         return switch(field(check,"state")){
-            case "running" -> BLUE;
-            case "failed","script_error" -> AMBER;
             case "succeeded" -> GREEN;
             default -> PURPLE;
         };
+    }
+
+    private static boolean checkWorking(JSONObject check){
+        return "running".equals(field(check,"state"))||
+            List.of("failed","script_error").contains(field(check,"state"))&&
+                "accepted".equals(field(check,"repair_state"));
     }
 
     String distance(String commit,JSONObject comparison){

@@ -15,8 +15,18 @@ public class ProjectSyncTest {
         ProjectSync sync=ProjectSync.fromStatus(response,"p",true);
         assertTrue(sync.validationDetail().contains("#380 · Projektprüfung fehlgeschlagen · Exit 1"));
         assertTrue(sync.validationDetail().contains("Project Engineer untersucht den Fehler"));
-        assertEquals(ProjectSync.Status.RETRYING,sync.factoryStatus(true));
-        assertEquals(FactoryStyle.AMBER,sync.validationColor());
+        assertEquals(ProjectSync.Status.RUNNING,sync.factoryStatus(true));
+        assertEquals(FactoryStyle.BLUE,sync.validationColor());
+        assertEquals(ProjectSync.Status.OFFLINE,sync.factoryStatus(false));
+        for(String repair:new String[]{"pending","failed","succeeded",""}){
+            check.put("repair_state",repair);
+            ProjectSync waiting=ProjectSync.fromStatus(response,"p",true);
+            assertEquals(ProjectSync.Status.QUEUED,waiting.factoryStatus(true));
+            assertEquals(FactoryStyle.PURPLE,waiting.validationColor());
+        }
+        response.put("requires_input",true);
+        assertEquals(FactoryStyle.AMBER,ProjectSync.fromStatus(response,"p",true).validationColor());
+        response.put("requires_input",false);
         check.put("repair_state","succeeded");
         assertTrue(ProjectSync.fromStatus(response,"p",true).validationDetail().contains("erneute Projektprüfung ausstehend"));
         check.put("state","running").put("exit_code",JSONObject.NULL).remove("repair_state");
