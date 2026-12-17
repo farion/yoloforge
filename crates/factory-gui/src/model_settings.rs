@@ -271,13 +271,37 @@ pub(crate) fn show_setup_wizard(ui: &mut egui::Ui, app: &mut App, height: f32) {
         .or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")));
     let mut chosen = app.models.factory.value.as_ref().and_then(|settings| settings.default_model.clone());
     if let Some(draft) = &pane.draft { chosen = draft.default_model.clone(); }
+    if access_connected && admin && ready.iter().any(|access| access.id == CLAUDE_AGENT_ACCESS) {
+        pane.refresh_claude_runners(app);
+        if pane.claude_options.error.is_some() {
+            // A retry must obtain fresh consent, not re-enable a stale cached grant.
+            pane.claude_options.value = None;
+        }
+    }
+    // factoryd rejects Claude Agent as default model until it runs with the Factory consent.
+    let claude_unavailable = pane.claude_options.value.as_ref().is_some_and(|options| !options.factory_granted)
+        && ready.iter().any(|access| access.id == CLAUDE_AGENT_ACCESS);
+    let ready: Vec<_> = ready.into_iter().filter(|access| !(claude_unavailable && access.id == CLAUDE_AGENT_ACCESS)).collect();
+    if claude_unavailable && chosen.as_ref().is_some_and(|model| model.access_id == CLAUDE_AGENT_ACCESS) { chosen = None; }
     egui::ScrollArea::vertical().id_salt("model-setup-wizard-body")
         .max_height((height - design::SETTINGS_FOOTER_HEIGHT - 12.0).max(0.0))
         .min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
             if access_connected {
                 ui.label(egui::RichText::new(crate::tr!("Schritt 2: Default Model auswählen")).strong());
                 ui.label(crate::tr!("Der Provider ist verbunden. Wähle das Standardmodell für deine Factory."));
-                if ready.is_empty() {
+                if ready.iter().any(|access| access.id == CLAUDE_AGENT_ACCESS) || claude_unavailable {
+                    if let Some(error) = &pane.claude_options.error {
+                        ui.colored_label(RED, crate::tr!("Claude-Freigabe der Factory konnte nicht geprüft werden: {}. Die Abfrage wird automatisch erneut versucht.", error));
+                    }
+                }
+                if claude_unavailable {
+                    let restart = app.server == crate::persistence::LOCAL_FACTORY_URL && app.settings.local_factory_claude_login.is_some();
+                    ui.colored_label(MUTED, if restart {
+                        crate::tr!("Claude Agent ist als Default Model erst nach einem Neustart von YoloForge wählbar, weil die Factory-Freigabe erst dann wirkt. Starte YoloForge neu oder verbinde einen anderen Provider.")
+                    } else {
+                        crate::tr!("Claude Agent ist für diese Factory nicht freigegeben und kann deshalb nicht Default Model sein. Dafür muss factoryd mit --claude-agent-config-dir laufen; verbinde sonst einen anderen Provider.")
+                    });
+                } else if ready.is_empty() {
                     ui.label(crate::tr!("Der Provider liefert noch keine nutzbaren Modelle. Du kannst einen anderen Provider verbinden."));
                 }
                 design::action_scope(ui, blocked, |ui| {
@@ -310,10 +334,14 @@ pub(crate) fn show_setup_wizard(ui: &mut egui::Ui, app: &mut App, height: f32) {
         });
     ui.separator();
     design::dialog_footer(ui, |ui| {
+        let claude_blocked = chosen.as_ref().is_some_and(|model| model.access_id == CLAUDE_AGENT_ACCESS)
+            && (pane.claude_options.value.is_none() || pane.claude_options.error.is_some());
         let next = design::accent_button(ui, egui::Button::new(if access_connected {
             crate::tr!("Weiter")
         } else { crate::tr!("Weiter zur Anmeldung") }), blocked
-            .or((access_connected && chosen.is_none()).then_some(crate::tr!("Wähle zuerst ein Modell."))),
+            .or((access_connected && chosen.is_none()).then_some(crate::tr!("Wähle zuerst ein Modell.")))
+            .or((access_connected && claude_blocked).then(|| pane.claude_options.error.as_deref()
+                .unwrap_or_else(|| crate::tr!("Claude-Freigabe der Factory wird geprüft …")))),
             crate::app::BLUE.gamma_multiply(0.7));
         #[cfg(test)]
         ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-model-setup-next"), (next.rect, next.enabled())));
@@ -1171,7 +1199,7 @@ impl FactoryPane {
                             return;
                         }
                     }
-                    app.notice_error(crate::tr!("Die Default-Modelle konnten nicht gespeichert werden."));
+                    app.notice_error(crate::tr!("Die Default-Modelle konnten nicht gespeichert werden: {}", error.message));
                 }
             }
         }
@@ -1794,6 +1822,102 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn setup_wizard_hides_claude_default_until_factory_consent_is_active() {
+        let mut app = crate::tests::fixture();
+        app.access = Some(factory_protocol::AccessView { role: DeviceRole::Admin, device_id: None, runner_id: None });
+        seed(&mut app, false);
+        let claude = ModelAccess { id: CLAUDE_AGENT_ACCESS.into(), name: "Claude".into(), models: vec!["opus".into()], transports: Default::default() };
+        app.models.factory.value.as_mut().unwrap().accesses.push(claude.clone());
+        app.models.pane.status.entry(claude.id).or_default().value = Some(Status { state: "ready".into() });
+        app.models.setup_access_connected = true;
+        app.server = crate::persistence::LOCAL_FACTORY_URL.into();
+        app.settings.local_factory_claude_login = Some("/claude".into());
+        let draw = |app: &mut App, granted: Option<bool>| {
+            app.models.pane.claude_options.value = granted.map(|factory_granted| ClaudeRunnerOptions { selected: None, runners: vec![], factory_granted });
+            app.models.pane.draft = None;
+            if let Some(settings) = &mut app.models.factory.value {
+                settings.default_model = Some(ModelSelection { access_id: CLAUDE_AGENT_ACCESS.into(), model_id: "opus".into() });
+            }
+            let mut text = vec![];
+            for shape in app.backend.context().clone().run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show_setup_wizard(ui, app, 600.0));
+            }).shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+            let next = app.backend.context().data_mut(|data| data.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-model-setup-next"))).unwrap().1;
+            (text, app.models.pane.draft.as_ref().and_then(|draft| draft.default_model.clone()), next)
+        };
+        let (text, chosen, _) = draw(&mut app, Some(false));
+        assert!(text.iter().any(|s| s.contains("erst nach einem Neustart von YoloForge")), "{text:?}");
+        assert!(chosen.is_none());
+        let (text, chosen, next) = draw(&mut app, Some(true));
+        assert!(!text.iter().any(|s| s.contains("Neustart")));
+        assert_eq!(chosen.unwrap().access_id, CLAUDE_AGENT_ACCESS);
+        assert!(next);
+        let (_, chosen, next) = draw(&mut app, None);
+        assert_eq!(chosen.unwrap().access_id, CLAUDE_AGENT_ACCESS);
+        assert!(!next, "Claude stays unconfirmed until the Factory consent is known");
+        app.settings.local_factory_claude_login = None;
+        let (text, _, _) = draw(&mut app, Some(false));
+        assert!(text.iter().any(|s| s.contains("--claude-agent-config-dir")), "{text:?}");
+    }
+
+    #[test]
+    fn setup_wizard_blocks_claude_after_consent_query_failure_and_recovers() {
+        let mut app = crate::tests::fixture();
+        app.access = Some(factory_protocol::AccessView { role: DeviceRole::Admin, device_id: None, runner_id: None });
+        seed(&mut app, false);
+        let other = app.models.factory.value.as_ref().unwrap().accesses[0].id.clone();
+        app.models.factory.value.as_mut().unwrap().accesses.push(ModelAccess {
+            id: CLAUDE_AGENT_ACCESS.into(), name: "Claude".into(), models: vec!["opus".into()], transports: Default::default(),
+        });
+        app.models.pane.status.entry(CLAUDE_AGENT_ACCESS.into()).or_default().value = Some(Status { state: "ready".into() });
+        app.models.setup_access_connected = true;
+        let draw = |app: &mut App, access: &str| {
+            app.models.pane.draft = None;
+            app.models.factory.value.as_mut().unwrap().default_model = Some(ModelSelection {
+                access_id: access.into(), model_id: if access == CLAUDE_AGENT_ACCESS { "opus" } else { "demo" }.into(),
+            });
+            let mut text = vec![];
+            for shape in app.backend.context().clone().run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show_setup_wizard(ui, app, 600.0));
+            }).shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+            let next = app.backend.context().data_mut(|data| data.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-model-setup-next"))).unwrap().1;
+            (text, next)
+        };
+        // A failed refresh must also block a previously granted, cached consent.
+        for granted in [None, Some(true)] {
+            app.models.pane.claude_options.value = granted.map(|factory_granted| ClaudeRunnerOptions {
+                selected: None, runners: vec![], factory_granted,
+            });
+            app.models.pane.claude_options.request = Some(71);
+            app.models.pane.claude_refresh = Some(Instant::now() + Duration::from_secs(5));
+            app.responses.insert(71, Err(crate::backend::Failure { message: "Factory HTTP 503".into(), uncertain: false }));
+            let (text, next) = draw(&mut app, CLAUDE_AGENT_ACCESS);
+            assert!(!next, "A failed consent query must not permit saving Claude");
+            assert!(text.iter().any(|s| s.contains("Factory HTTP 503") && s.contains("automatisch erneut")), "{text:?}");
+            assert!(draw(&mut app, &other).1, "Other providers remain usable");
+        }
+        // The existing refresh retries automatically, clearing the error while loading.
+        app.models.pane.claude_refresh = None;
+        assert!(!draw(&mut app, CLAUDE_AGENT_ACCESS).1);
+        assert!(app.models.pane.claude_options.error.is_none());
+        let request = app.models.pane.claude_options.request.unwrap();
+        app.responses.insert(request, Ok(json!({ "selected": null, "runners": [], "factory_granted": true })));
+        assert!(draw(&mut app, CLAUDE_AGENT_ACCESS).1, "A successful retry enables Claude again");
+    }
+
+    #[test]
+    fn rejected_default_models_show_the_factory_reason() {
+        let mut app = crate::tests::fixture();
+        let mut pane = FactoryPane { save: Some(7), ..Default::default() };
+        app.responses.insert(7, Err(crate::backend::Failure {
+            message: "Claude Agent als Merger oder Standardmodell: factoryd lokal mit --claude-agent-config-dir starten (Factory HTTP 400)".into(),
+            uncertain: false }));
+        let mut factory = Load::default();
+        pane.settle_defaults(&mut app, &mut factory, &mut None);
+        assert!(app.notices.iter().any(|notice| notice.0.contains("--claude-agent-config-dir")));
+    }
 
     #[test]
     fn defaults_conflict_only_reapplies_user_changed_fields() {
