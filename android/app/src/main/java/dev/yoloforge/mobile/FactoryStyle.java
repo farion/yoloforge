@@ -89,6 +89,37 @@ final class FactoryStyle {
         if(android.os.Build.VERSION.SDK_INT>=30)view.setStateDescription(reason);
     }
 
+    /** Native tooltips cannot color their text; use an accessible status popup. */
+    static void statusTooltip(View view,String detail,int color){
+        view.setTooltipText(null);
+        if(android.os.Build.VERSION.SDK_INT>=30)view.setStateDescription(detail);
+        final android.widget.PopupWindow[] current={null};
+        Runnable dismiss=()->{if(current[0]!=null){current[0].dismiss();current[0]=null;}};
+        Runnable show=()->{
+            dismiss.run();
+            android.widget.TextView label=new android.widget.TextView(view.getContext());
+            label.setText(detail);label.setTextColor(color);label.setTextSize(14);
+            label.setPadding(dp(view.getContext(),12),dp(view.getContext(),8),dp(view.getContext(),12),dp(view.getContext(),8));
+            label.setMaxWidth(Math.min(dp(view.getContext(),360),view.getResources().getDisplayMetrics().widthPixels-dp(view.getContext(),32)));
+            label.setBackground(fill(view.getContext(),INPUT,4));
+            android.widget.PopupWindow popup=new android.widget.PopupWindow(label,-2,-2,false);
+            popup.setTouchable(false);popup.setElevation(dp(view.getContext(),4));
+            popup.showAsDropDown(view,0,dp(view.getContext(),4),Gravity.CENTER_HORIZONTAL);
+            current[0]=popup;
+            label.postDelayed(dismiss,5000);
+        };
+        view.setOnLongClickListener(v->{show.run();return true;});
+        view.setOnHoverListener((v,event)->{
+            if(event.getAction()==MotionEvent.ACTION_HOVER_ENTER)show.run();
+            else if(event.getAction()==MotionEvent.ACTION_HOVER_EXIT)dismiss.run();
+            return false;
+        });
+        view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            public void onViewAttachedToWindow(View v){}
+            public void onViewDetachedFromWindow(View v){dismiss.run();}
+        });
+    }
+
     /** Disabled Android views handle hover, but Android suppresses their native touch tooltips. */
     static GestureDetector disabledTooltips(Context context, java.util.function.Supplier<View> root) {
         return new GestureDetector(context,new GestureDetector.SimpleOnGestureListener(){

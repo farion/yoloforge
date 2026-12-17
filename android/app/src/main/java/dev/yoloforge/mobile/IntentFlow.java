@@ -139,6 +139,25 @@ final class IntentFlow {
         String note=visibleRoutingNote(ticket);
         return note.isBlank()?"":note;
     }
+    String statusDescription(JSONObject ticket){
+        IntentState status=state(ticket);
+        if(status.permits("accept")||"Done".equals(status.lifecycle))return status.explanation(true);
+        String detail=intentBlockerDetail(ticket);
+        if(detail.isBlank())detail=visibleRoutingNote(ticket);
+        if(detail.isBlank()){
+            JSONObject command=find("commands",field(ticket,"execution_command"));
+            if("Validating".equals(status.lifecycle)){
+                for(JSONObject candidate:list("commands"))
+                    if(field(ticket,"id").equals(field(spec(candidate),"review_of")))command=candidate;
+            }
+            JSONObject progress=child(command,"agent_progress");
+            if(List.of("starting","unknown","failed","finalizing").contains(field(progress,"phase"))){
+                String summary=field(progress,"summary");
+                if(!summary.startsWith("direct-start:"))detail=summary;
+            }
+        }
+        return (detail.isBlank()?status.explanation(true):detail).trim().replaceAll("\\s+"," ");
+    }
     static JSONObject child(JSONObject object,String key){return object==null?null:object.optJSONObject(key);}
     static JSONObject spec(JSONObject command){return child(command,"agent_spec");}
     static String role(JSONObject command){return field(spec(command),"role");}
