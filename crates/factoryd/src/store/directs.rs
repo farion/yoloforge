@@ -86,12 +86,10 @@ impl Store {
         self.mutate(body.request_id, &format!("direct.delete/{id}"), &body, |tx| {
             let direct = load(tx, id)?;
             if direct.release_agent { return Err(StoreError::Invalid("Der Projekt-Engineer kann hier nicht gelöscht werden.")); }
-            if busy(tx, &direct)? {
-                return Err(StoreError::Invalid("Warte, bis der laufende OpenCode-Turn beendet ist."));
-            }
             tx.execute("UPDATE directs SET deleted=true WHERE id=$1", [id.to_string()])?;
             super::workflow_storage::remove_direct_prompts(tx, id, None)?;
             super::workflow_storage::clear_direct_pending_turn(tx, id)?;
+            stop_closed_chat(tx, &direct)?;
             event(tx, "direct.deleted", id.to_string(), &direct)?;
             Ok(direct)
         })
@@ -182,11 +180,15 @@ impl Store {
     pub fn set_direct_archived(&self, id: CommandId, body: SetDirectArchived) -> Result<Direct> {
         self.mutate(body.request_id, &format!("direct.archive/{id}"), &body, |tx| {
             let mut direct = load(tx, id)?;
-            let running = body.archived && direct.state != DirectState::Archived && !direct.release_agent && busy(tx, &direct)?;
-            let next = requested_archive_state(direct.state, body.archived, direct.release_agent, running)?;
+            let next = requested_archive_state(direct.state, body.archived, direct.release_agent)?;
             if next == direct.state { return Ok(direct); }
             direct.state = next;
             save(tx, &direct)?;
+            if next == DirectState::Archived {
+                super::workflow_storage::remove_direct_prompts(tx, id, None)?;
+                super::workflow_storage::clear_direct_pending_turn(tx, id)?;
+                stop_closed_chat(tx, &direct)?;
+            }
             event(tx, "direct.state", id.to_string(), &direct)?;
             Ok(direct)
         })
@@ -285,14 +287,12 @@ fn follow_up_status(state: CommandState, proposal: Option<DirectIntent>) -> Dire
     }
 }
 
-fn requested_archive_state(state: DirectState, archived: bool, release_agent: bool, busy: bool) -> Result<DirectState> {
+fn requested_archive_state(state: DirectState, archived: bool, release_agent: bool) -> Result<DirectState> {
     if release_agent { return Err(StoreError::Invalid("Project Engineer cannot be archived here")); }
-    match (state, archived, busy) {
-        (DirectState::Archived, true, _) => Ok(DirectState::Archived),
-        (_, true, true) => Err(StoreError::Invalid("Warte, bis der laufende OpenCode-Turn beendet ist.")),
-        (_, true, false) => Ok(DirectState::Archived),
-        (DirectState::Archiving, false, _) => Ok(DirectState::Open),
-        (DirectState::Archived, false, _) => Err(StoreError::Invalid("Archived chats are read-only")),
+    match (state, archived) {
+        (_, true) => Ok(DirectState::Archived),
+        (DirectState::Archiving, false) => Ok(DirectState::Open),
+        (DirectState::Archived, false) => Err(StoreError::Invalid("Archived chats are read-only")),
         _ => Ok(state),
     }
 }
@@ -356,7 +356,10 @@ pub(super) fn validate_conversion(tx: &Transaction<'_>, direct_id: CommandId, pr
             return Err(StoreError::WorkConflict);
         }
     }
-    requested_archive_state(direct.state, true, direct.release_agent, busy(tx, &direct)?)?;
+    if busy(tx, &direct)? {
+        return Err(StoreError::Invalid("Warte, bis der laufende OpenCode-Turn beendet ist."));
+    }
+    requested_archive_state(direct.state, true, direct.release_agent)?;
     Ok((direct, source.filter(|_| with_changes)))
 }
 
@@ -495,6 +498,17 @@ fn stateless_engineer_cleanup_resets_session_without_replacing_the_direct() {
     assert!(direct.root_command_id.is_none() && direct.current_command_id.is_none());
     assert!(direct.stream_id.is_none() && direct.selection.is_none());
     assert!(!direct.preparation_failed);
+}
+
+fn stop_closed_chat(tx: &Transaction<'_>, direct: &Direct) -> Result<()> {
+    let Some(stream) = direct.stream_id else { return Ok(()); };
+    let commands = super::command_storage::select(tx,
+        "SELECT id FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted')",
+        [stream.to_string()])?;
+    for command in commands {
+        super::tasks::stop_closed_command(tx, command)?;
+    }
+    Ok(())
 }
 
 fn busy(tx: &Transaction<'_>, direct: &Direct) -> Result<bool> {
@@ -834,17 +848,15 @@ fn stateless_chat_runner_selection_does_not_require_a_checkout_binding() {
 }
 
 #[test]
-fn stateless_direct_archiving_requires_an_idle_manual_session_and_is_idempotent() {
+fn stateless_direct_archiving_closes_manual_sessions_and_is_idempotent() {
     use DirectState::*;
-    for state in [Open, Archiving] {
-        assert_eq!(requested_archive_state(state, true, false, false).unwrap(), Archived);
-        assert!(requested_archive_state(state, true, false, true).is_err());
+    for state in [Open, Archiving, Archived] {
+        assert_eq!(requested_archive_state(state, true, false).unwrap(), Archived);
     }
-    assert_eq!(requested_archive_state(Archived, true, false, false).unwrap(), Archived);
-    assert!(requested_archive_state(Open, true, true, false).is_err());
-    assert_eq!(requested_archive_state(Archiving, false, false, false).unwrap(), Open);
-    assert_eq!(requested_archive_state(Open, false, false, false).unwrap(), Open);
-    assert!(requested_archive_state(Archived, false, false, false).is_err());
+    assert!(requested_archive_state(Open, true, true).is_err());
+    assert_eq!(requested_archive_state(Archiving, false, false).unwrap(), Open);
+    assert_eq!(requested_archive_state(Open, false, false).unwrap(), Open);
+    assert!(requested_archive_state(Archived, false, false).is_err());
 }
 
 #[test]
