@@ -1,4 +1,5 @@
 {
+  "Runner wechseln": ["Runner wechseln", "Change Runner"],
   "Repository abgleichen": ["Repository abgleichen", "Reconcile repository"],
   "Git-Aufrufe beendet · nicht alle mit Exit 0": ["Git-Aufrufe beendet · nicht alle mit Exit 0", "Git calls finished · not all exited with 0"],
   "Git-Aufrufe mit Exit 0 abgeschlossen": ["Git-Aufrufe mit Exit 0 abgeschlossen", "Git calls finished with exit 0"],

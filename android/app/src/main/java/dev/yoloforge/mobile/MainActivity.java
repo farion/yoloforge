@@ -2404,7 +2404,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         bindIntentTitle(screenHeading,ticket,true);
         openTicket=ticket.optString("id");
         intentDetailActions(header,flow,ticket,command,run);
-        page.addView(statusPill(this,flow.status(ticket),IntentFlow.intentColor(ticket)),new LinearLayout.LayoutParams(-2,-2));
+        View intentStatus=statusPill(this,flow.status(ticket),IntentFlow.intentColor(ticket));
+        FactoryStyle.statusTooltip(intentStatus,flow.statusDescription(ticket),IntentFlow.intentColor(ticket));
+        page.addView(intentStatus,new LinearLayout.LayoutParams(-2,-2));
+        if(IntentFlow.state(ticket).allowsRunnerReassignment(!IntentFlow.field(ticket,"execution_command").isEmpty(),
+                !IntentFlow.field(ticket,"requested_session").isEmpty())&&flow.editable(ticket)){
+            button("Runner wechseln",()->beginDraftEdit(ticket,true));
+        }
         sectionLabel(page,"Prompt");
         String original=intentPrompt(ticket);
         View promptView;
