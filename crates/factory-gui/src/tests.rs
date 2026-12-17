@@ -1214,7 +1214,7 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
         assert_eq!(crate::overview::intent_status_label(s, &s.tickets[0]), label);
         assert_eq!(task_bucket(s, &s.tickets[0]), TaskBucket::Current);
     };
-    let input = crate::tr!("Diskussion: Antwort benötigt");
+    let input = crate::model::intent_status_label(TicketState::DiscussionNeedsReply);
     let running = TicketState::DiscussionRunning.label_de();
     assert_eq!(crate::views::status_color(input), crate::views::status_color(crate::tr!("Braucht Antwort")));
     assert_eq!(visible_routing_note(&s.tickets[0]), None);
@@ -1260,14 +1260,14 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     s.commands[0].state = CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
     s.tickets[0].status = TicketState::DiscussionNeedsDecision;
-    assert_status(s, crate::tr!("Diskussion: Entscheidung benötigt"));
+    assert_status(s, crate::model::intent_status_label(TicketState::DiscussionNeedsDecision));
     assert!(!command_waits_for_answer(s, &s.commands[0]));
 
     // Answering an earlier Form does not approve the current proposal.
     let mut previous_question = s.questions.pop().unwrap();
     previous_question.state = QuestionState::Answered;
     s.questions.push(previous_question.clone());
-    assert_status(s, crate::tr!("Diskussion: Entscheidung benötigt"));
+    assert_status(s, crate::model::intent_status_label(TicketState::DiscussionNeedsDecision));
     s.questions.clear();
 
     previous_question.state = QuestionState::Pending;
@@ -1825,7 +1825,7 @@ fn completed_discussion_needs_a_decision_and_keeps_explicit_menu_actions() {
         let text = texts(&completed_turn);
         assert!(!text.iter().any(|label| label == crate::tr!("Umsetzung starten")));
         assert!(!text.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
-        assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Entscheidung benötigt")));
+        assert!(text.iter().any(|label| label == crate::model::intent_status_label(TicketState::DiscussionNeedsDecision)));
         let panel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
         let title = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title"))).unwrap();
         let pill = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title-pill"))).unwrap();
@@ -1916,7 +1916,7 @@ fn discussion_options_without_a_native_form_accept_a_reply_not_implementation() 
         let output = draw(&mut app, vec![]);
         let mut text = vec![];
         for shape in output.shapes { shape_text(&shape.shape, &mut text); }
-        assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
+        assert!(text.iter().any(|label| label == crate::model::intent_status_label(TicketState::DiscussionNeedsReply)));
         assert!(!text.iter().any(|label| label == crate::tr!("Umsetzung starten")
             || label == crate::tr!("Diskussion: Umsetzung einreihen")
             || label == crate::tr!("Umsetzen") || label == crate::tr!("Abschließen")));
@@ -4376,7 +4376,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
         shape_text(&shape.shape, &mut labels);
     }
     assert!(!labels.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
-    assert!(labels.iter().any(|label| label == crate::tr!("Diskussion: Entscheidung benötigt")));
+    assert!(labels.iter().any(|label| label == crate::model::intent_status_label(TicketState::DiscussionNeedsDecision)));
     assert_eq!(status_icons(output), [(QUESTION.to_owned(), AMBER)]);
     let row = overview_row();
     assert_hover_tooltip(&ctx, egui::pos2(row.right() - 26.0, row.center().y),
@@ -5488,7 +5488,7 @@ fn implementation_label_requires_running_evidence_and_manual_idle_is_discussion(
     s.commands[0].agent_progress.as_mut().unwrap().phase=AgentPhase::Succeeded;
     s.manual_sessions.push(s.commands[0].session_root());
     s.tickets[0].status = TicketState::DiscussionNeedsDecision;
-    assert_eq!(task_display_status(&s,&s.tickets[0]),"Diskussion: Entscheidung benötigt");
+    assert_eq!(task_display_status(&s,&s.tickets[0]),TicketState::DiscussionNeedsDecision.label_de());
 }
 
 #[test]
