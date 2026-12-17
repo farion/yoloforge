@@ -560,6 +560,12 @@ mod tests {
         stale = job.clone();
         stale.definition.script = "b".repeat(40);
         assert!(snapshot_job(&stale, &workspace).is_err());
+        stale = job.clone();
+        stale.definition.manifest_blob = Some("c".repeat(40));
+        assert!(snapshot_job(&stale, &workspace).is_err(), "manifest blob is part of the execution pin");
+        stale = job.clone();
+        stale.definition.manifest.runner_selection = !stale.definition.manifest.runner_selection;
+        assert!(snapshot_job(&stale, &workspace).is_err(), "manifest content must match the pinned commit too");
         let mut personal_source = job.clone();
         personal_source.checkout.path = personal.to_str().unwrap().into();
         assert!(snapshot_job(&personal_source, &workspace).is_err());

@@ -139,7 +139,9 @@ Only the Release Agent (`release-agent`) can use a granted secret with
 `factory_publish_github_release`. This tool does not read secrets or accept a
 repository URL.
 
-**New release** pins the committed script and manifest versions. With `runner_selection: true`, choose an available runner with those versions; otherwise Factory selects one. Confirmation starts the run immediately or rejects it—there is no queue. Other project work and releases cannot start while a release is active. The run records its script version, starting commit and whether local changes were present, and the chosen values.
+**New release** pins the committed script and manifest versions. With `runner_selection: true`, choose an available runner with those versions; otherwise Factory selects one. Admission verifies the Runner observation against the confirmed project commit, script and manifest. It retries synchronization, listener transitions and restart reservations for up to 15 seconds; configuration changes require review of the refreshed form, retaining compatible inputs on Desktop and Android. Errors distinguish missing/invalid configuration, changed script or manifest, synchronization delays and restart reservations.
+
+Runner observations remain available across individual release polls for up to 30 seconds, bound to the current registration and connection. An admitted job bridges a closed poll and is delivered once on the next poll. The initial execution lease allows 30 seconds for this transition; acknowledged execution uses the normal 7-second heartbeat lease. Release admission continues after an HTTP caller disconnects, and retries with the same request ID return the same receipt. There is no general release backlog: another release still blocks admission until it finishes. The run records its script version, starting commit and whether local changes were present, and the chosen values.
 
 An explicit release request in Engineer chat uses the same deterministic
 execution. The Engineer collects necessary manifest inputs and submits a typed

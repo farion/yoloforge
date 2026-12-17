@@ -11,7 +11,7 @@
   "Checkout beim Start: {}": ["Checkout beim Start: {}", "Checkout at start: {}"],
   "Das Release-Script wird sofort ausgeführt. Möchtest du fortfahren?": ["Das Release-Script wird sofort ausgeführt. Möchtest du fortfahren?", "The release script will run immediately. Continue?"],
   "Der Checkout enthielt lokale Änderungen.": ["Der Checkout enthielt lokale Änderungen.", "The checkout contained local changes."],
-  "Diese Script-Version ist gerade nicht verfügbar. Schließe den Dialog und prüfe die aktuelle Version.": ["Diese Script-Version ist gerade nicht verfügbar. Schließe den Dialog und prüfe die aktuelle Version.", "This script version is unavailable. Close the dialog and check the latest version."],
+  "Runner-Synchronisierung läuft. Die Release-Konfiguration wird automatisch aktualisiert; Eingaben bleiben erhalten.": ["Runner-Synchronisierung läuft. Die Release-Konfiguration wird automatisch aktualisiert; Eingaben bleiben erhalten.", "Runner synchronization is in progress. The release configuration refreshes automatically; form inputs are retained."],
   "Die Release-Konfiguration liegt noch nicht vor.": ["Die Release-Konfiguration liegt noch nicht vor.", "The release configuration has not been received yet."],
   "Ein Auftrag läuft bereits oder das Projekt ist pausiert.": ["Ein Auftrag läuft bereits oder das Projekt ist pausiert.", "Another job is running or the project is paused."],
   "In Ausführung": ["In Ausführung", "Running"],

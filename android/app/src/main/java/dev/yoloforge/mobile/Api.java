@@ -283,7 +283,9 @@ final class Api {
                     }catch(Exception ignored){/* Keep the original HTTP failure. */}
                 }
                 boolean projectUsage="GET".equals(method)&&path.matches("/v1/projects/[^/?]+/usage");
-                if(projectUsage||((status==400||status==409)&&"POST".equals(method)&&path.matches("/v1/commands/[^/]+/(queued|manual)-prompt"))){
+                if(projectUsage||((status==400||status==409)&&"POST".equals(method)
+                    &&(path.matches("/v1/commands/[^/]+/(queued|manual)-prompt")
+                        ||path.matches("/v1/projects/[^/]+/releases")))){
                     String detail="";
                     try(InputStream error=connection.getErrorStream()){
                         if(error!=null)detail=new JSONObject(new String(read(error,4096),StandardCharsets.UTF_8)).optString("message");

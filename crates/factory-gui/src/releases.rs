@@ -83,6 +83,27 @@ struct Draft {
 }
 
 impl Draft {
+    fn refresh(&mut self, definition: Definition) {
+        if self.definition == definition { return; }
+        let mut next = Self::new(definition);
+        for field in &next.definition.manifest.attributes {
+            let previous = self.definition.manifest.attributes.iter()
+                .find(|old| old.key == field.key && old.kind == field.kind);
+            if previous.is_none() { continue; }
+            if let Some(value) = self.input.get(&field.key) {
+                if field.kind != AttributeKind::Choice
+                    || value.as_str().is_some_and(|v| field.options.iter().any(|o| o == v)) {
+                    next.input.insert(field.key.clone(), value.clone());
+                }
+            }
+            if let Some(value) = self.numbers.get(&field.key) {
+                next.numbers.insert(field.key.clone(), value.clone());
+            }
+        }
+        if next.definition.manifest.runner_selection { next.runner = self.runner; }
+        *self = next;
+    }
+
     fn new(definition: Definition) -> Self {
         let mut draft = Self {
             definition,
@@ -130,6 +151,37 @@ impl Draft {
     }
 }
 
+#[test]
+fn release_form_refresh_retains_typed_inputs_and_runner_across_versions() {
+    let field = |key: &str, kind| Attribute {
+        key: key.into(), label: key.into(), kind, required: false,
+        default: None, options: vec![],
+    };
+    let definition = Definition { script: "a".repeat(40), manifest_blob: None,
+        manifest: Manifest { runner_selection: true,
+            attributes: vec![field("TEXT", AttributeKind::Text), field("NUMBER", AttributeKind::Number)],
+            ..Default::default() } };
+    let mut draft = Draft::new(definition.clone());
+    draft.input.insert("TEXT".into(), json!("keep"));
+    draft.numbers.insert("NUMBER".into(), "1e".into());
+    draft.runner = Some(RunnerId::new());
+    let runner = draft.runner;
+    let mut next = definition;
+    next.script = "b".repeat(40);
+    next.manifest_blob = Some("c".repeat(40));
+    next.manifest.attributes.push(field("NEW", AttributeKind::Text));
+    draft.refresh(next.clone());
+    assert_eq!(draft.definition, next);
+    assert_eq!(draft.input["TEXT"], json!("keep"));
+    assert_eq!(draft.numbers["NUMBER"], "1e", "even unfinished numeric edits survive");
+    assert_eq!(draft.runner, runner);
+    next.manifest.attributes[0].kind = AttributeKind::Checkbox;
+    next.manifest.attributes.retain(|a| a.key != "NUMBER");
+    draft.refresh(next);
+    assert_eq!(draft.input["TEXT"], json!(false), "incompatible types get their new defaults");
+    assert!(!draft.numbers.contains_key("NUMBER"));
+}
+
 fn allowed(app: &App) -> bool {
     blocked(app).is_none()
 }
@@ -148,9 +200,7 @@ pub(crate) fn open_new_from_direct(app: &mut App, direct: &factory_protocol::dir
 
 fn open_new(app: &mut App, project: ProjectId, definition: Definition) {
     let draft = app.releases.drafts.entry(project).or_insert_with(|| Draft::new(definition.clone()));
-    if draft.definition != definition {
-        *draft = Draft::new(definition);
-    }
+    draft.refresh(definition);
     app.releases.modal = Some(project);
     app.releases.next = None;
 }
@@ -377,10 +427,8 @@ pub(crate) fn write_response(app: &mut App, id: u64, result: &mut Result<Value, 
         if !error.uncertain {
             let message = if is_cancel {
                 crate::tr!("Release-Abbruch abgelehnt. Lade den Release-Stand neu.")
-            } else if error.message.contains("No available runner has this release version") {
-                crate::tr!("Kein erreichbarer Runner meldet diese Script-Version. Lade die Release-Konfiguration neu.")
             } else {
-                crate::tr!("Release-Start abgelehnt. Prüfe, ob das Projekt pausiert ist oder bereits Arbeit läuft.")
+                &error.message
             };
             app.project_notice(ToastKind::Error, Some(project), message);
         }
@@ -677,6 +725,12 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
         return;
     };
     let overview = app.releases.overviews.get(&project);
+    if !pending && refresh_error.is_none() {
+        if let Some(definition) = overview.into_iter().flat_map(|o| &o.runners)
+            .find_map(configuration) {
+            draft.refresh(definition.clone());
+        }
+    }
     let ready = overview
         .into_iter()
         .flat_map(|o| o.runners.iter())
@@ -693,11 +747,11 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
             if let Some(message) = refresh_error {
                 ui.colored_label(RED, message);
             } else if online && ready.is_empty() {
-                ui.label(crate::tr!("Diese Script-Version ist gerade nicht verfügbar. Schließe den Dialog und prüfe die aktuelle Version."));
+                ui.label(crate::tr!("Runner-Synchronisierung läuft. Die Release-Konfiguration wird automatisch aktualisiert; Eingaben bleiben erhalten."));
             }
             design::action_scope(ui, design::pending(pending), |ui| fields(ui, draft, &ready));
             unavailable.or(design::pending(pending)).or(refresh_error)
-                .or(ready.is_empty().then_some(crate::tr!("Diese Script-Version ist gerade nicht verfügbar. Schließe den Dialog und prüfe die aktuelle Version.")))
+                .or(ready.is_empty().then_some(crate::tr!("Runner-Synchronisierung läuft. Die Release-Konfiguration wird automatisch aktualisiert; Eingaben bleiben erhalten.")))
                 .or(overview.and_then(busy_reason))
                 .or((draft.definition.manifest.runner_selection && !ready.iter().any(|r| Some(r.id) == draft.runner))
                     .then_some(crate::tr!("Wähle einen verfügbaren Runner aus.")))

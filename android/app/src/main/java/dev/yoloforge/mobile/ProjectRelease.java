@@ -37,6 +37,21 @@ final class ProjectRelease {
         }
         return result;
     }
+    static JSONObject refreshedForm(JSONObject previous,JSONObject next,JSONObject values)throws JSONException{
+        JSONObject refreshed=new JSONObject(next.toString());
+        JSONArray fields=IntentFlow.child(refreshed,"manifest").optJSONArray("attributes");
+        JSONArray oldFields=IntentFlow.child(previous,"manifest").optJSONArray("attributes");
+        if(fields!=null&&oldFields!=null)for(int i=0;i<fields.length();i++){
+            JSONObject field=fields.getJSONObject(i);String key=field.optString("key");
+            for(int j=0;j<oldFields.length();j++){
+                JSONObject old=oldFields.getJSONObject(j);
+                if(key.equals(old.optString("key"))&&field.optString("kind").equals(old.optString("kind"))&&values.has(key)){
+                    try{field.put("default",value(field,values.opt(key)));}catch(IllegalArgumentException ignored){}
+                }
+            }
+        }
+        return refreshed;
+    }
     static Object value(JSONObject field,Object raw){
         String kind=field.optString("kind");
         if(raw==null||raw==JSONObject.NULL||raw instanceof String s&&s.trim().isEmpty()&&!"choice".equals(kind)){
