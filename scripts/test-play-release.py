@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Offline Play publishing and Factory release failure-path fixtures."""
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("play_bundle", ROOT / "scripts/publish-play-bundle.py")
+publisher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(publisher)
+
+
+def response(data):
+    result = Mock(content=b"json")
+    result.json.return_value = data
+    return result
+
+
+class PublisherTests(unittest.TestCase):
+    def test_internal_completed_upload_and_commit_without_metadata(self):
+        with tempfile.TemporaryDirectory() as raw:
+            bundle = Path(raw) / "app.aab"
+            bundle.write_bytes(b"fixture")
+            session = Mock()
+            session.post.side_effect = [
+                response({"id": "edit"}), response({"versionCode": 123}),
+                response({}), response({}),
+            ]
+            publisher.publish(session, bundle)
+            self.assertEqual([call.args[0] for call in session.post.call_args_list], [
+                f"{publisher.BASE}/edits", f"{publisher.UPLOAD}/edits/edit/bundles",
+                f"{publisher.BASE}/edits/edit:validate", f"{publisher.BASE}/edits/edit:commit",
+            ])
+            session.put.assert_called_once_with(
+                f"{publisher.BASE}/edits/edit/tracks/internal",
+                json={"track": "internal", "releases": [
+                    {"versionCodes": ["123"], "status": "completed"}]}, timeout=60)
+            session.delete.assert_not_called()
+
+    def test_each_failed_stage_blocks_later_requests_and_cleans_up(self):
+        for stage in range(5):  # edit, upload, track, validation, commit
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as raw:
+                bundle = Path(raw) / "app.aab"
+                bundle.write_bytes(b"fixture")
+                session = Mock()
+                count = 0
+
+                def request(*args, **kwargs):
+                    nonlocal count
+                    current = count
+                    count += 1
+                    if current == stage:
+                        raise RuntimeError("original failure")
+                    return response({"id": "edit", "versionCode": 123})
+
+                session.post.side_effect = request
+                session.put.side_effect = request
+                session.delete.side_effect = RuntimeError("cleanup failure")
+                with self.assertRaisesRegex(RuntimeError, "original failure"):
+                    publisher.publish(session, bundle)
+                self.assertEqual(count, stage + 1)
+                self.assertEqual(session.delete.call_count, int(stage > 0))
+
+    def test_missing_bundle_and_invalid_upload_response_never_commit(self):
+        with tempfile.TemporaryDirectory() as raw:
+            bundle = Path(raw) / "app.aab"
+            session = Mock()
+            with self.assertRaises(FileNotFoundError):
+                publisher.publish(session, bundle)
+            session.post.assert_not_called()
+            bundle.write_bytes(b"fixture")
+            for value in ({}, {"versionCode": 0}, {"versionCode": "bad"}):
+                session = Mock()
+                session.post.side_effect = [response({"id": "edit"}), response(value)]
+                with self.assertRaises((KeyError, ValueError)):
+                    publisher.publish(session, bundle)
+                session.put.assert_not_called()
+                session.delete.assert_called_once()
+
+
+class ReleaseSetupTests(unittest.TestCase):
+    def run_fixture(self, play, failure="", resume=False):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "scripts").mkdir()
+            tools = root / "bin"
+            tools.mkdir()
+            log = root / "calls"
+            log.touch()
+
+            def executable(path, text):
+                path.write_text(text)
+                path.chmod(0o755)
+
+            executable(tools / "git", """#!/bin/bash
+case "$1" in
+symbolic-ref) echo refs/heads/main ;;
+status) ;;
+describe) echo v1.2.3 ;;
+rev-parse) echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
+*) exit 99 ;;
+esac
+""")
+            executable(tools / "cargo", "#!/bin/bash\nexit 99\n")
+            # Only inert setup and gate fixtures; no downloads, tags or uploads.
+            executable(tools / "python3", f"""#!{sys.executable}
+import os, pathlib, sys
+args = sys.argv[1:]
+log = pathlib.Path(os.environ["CALL_LOG"])
+with log.open("a") as out:
+    out.write(" ".join(args) + "\\n")
+if args[:2] == ["-m", "venv"]:
+    if os.environ["FAIL"] == "venv":
+        sys.exit(41)
+    target = pathlib.Path(args[2]) / "bin"
+    target.mkdir(parents=True)
+    (target / "python").symlink_to(pathlib.Path(__file__).resolve())
+elif args[:2] == ["-m", "pip"]:
+    if os.environ["FAIL"] == "pip":
+        sys.exit(42)
+elif args[0] == "-c" and "AuthorizedSession" in args[1]:
+    if os.environ["FAIL"] == "import":
+        sys.exit(43)
+elif args[0] == "scripts/release-check.py":
+    sys.exit(73)
+elif args[0] == "-":
+    os.execv({sys.executable!r}, [{sys.executable!r}, *args])
+elif args[0] == "-c":
+    print("1.2.3")
+else:
+    sys.exit(98)
+""")
+            executable(root / "scripts/deploy-local-main.sh",
+                       '#!/bin/bash\nprintf "prepare\\n" >> "$CALL_LOG"\n')
+            env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}",
+                       CALL_LOG=str(log), FAIL=failure,
+                       FACTORY_RELEASE_ID="fixture", FACTORY_RELEASE_RUNNER_ID="fixture",
+                       FACTORY_RELEASE_DEPLOY_RS9TM="false",
+                       FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL="false",
+                       FACTORY_RELEASE_DEPLOY_PLAY_INTERNAL=str(play).lower(),
+                       FACTORY_INPUT_ANDROID_PLAY_PUBLISHING=
+                       '{"type":"service_account","client_email":"fixture","private_key":"fixture"}',
+                       FACTORY_RELEASE_RESUME_TAG="v1.2.3" if resume else "")
+            # Select local instead of Play to exercise the non-Play path.
+            if not play:
+                env["FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL"] = "true"
+                executable(root / "scripts/release-runner-local.sh", "#!/bin/bash\nexit 0\n")
+            result = subprocess.run(["bash", str(ROOT / ".factory/release.sh")],
+                                    cwd=root, env=env, capture_output=True, timeout=10)
+            return result, log.read_text()
+
+    def test_new_and_resumed_release_use_isolated_tools_before_gate(self):
+        for resume in (False, True):
+            with self.subTest(resume=resume):
+                result, calls = self.run_fixture(True, resume=resume)
+                self.assertEqual(result.returncode, 73, result.stderr)
+                self.assertIn("google-auth==2.40.3 requests==2.32.5", calls)
+                self.assertIn("scripts/release-check.py --require", calls)
+                self.assertEqual("prepare\n" in calls, not resume)
+                self.assertNotIn("publish-play-bundle.py", calls)
+
+    def test_setup_failure_stops_before_prepare_or_gate_on_both_paths(self):
+        for resume in (False, True):
+            for failure, code in (("venv", 41), ("pip", 42), ("import", 43)):
+                with self.subTest(resume=resume, failure=failure):
+                    result, calls = self.run_fixture(True, failure, resume)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertNotIn("prepare\n", calls)
+                    self.assertNotIn("release-check.py", calls)
+
+    def test_non_play_release_never_sets_up_play_tools(self):
+        result, calls = self.run_fixture(False)
+        self.assertEqual(result.returncode, 73, result.stderr)
+        self.assertNotIn("venv", calls)
+        self.assertNotIn("pip", calls)
+
+
+if __name__ == "__main__":
+    unittest.main()

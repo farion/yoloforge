@@ -30,7 +30,6 @@ done
 
 tools=(cargo python3)
 if [[ $rs9tm == true ]]; then tools+=(docker ssh scp); fi
-if [[ $play == true ]]; then tools+=(fastlane); fi
 for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || die "Auf diesem Runner fehlt $tool. Installieren oder einen anderen Runner auswählen."
 done
@@ -47,6 +46,13 @@ if [[ $rs9tm == true ]]; then
     source scripts/release-rs9tm-ssh.sh
 fi
 if [[ $play == true ]]; then
+    # Runner-local tooling only: no global Ruby/fastlane installation required.
+    # Resolve and verify dependencies before preparing/tagging a release.
+    python3 -m venv "$scratch/play-tools"
+    play_python="$scratch/play-tools/bin/python"
+    "$play_python" -m pip install --disable-pip-version-check --no-input \
+        --only-binary=:all: google-auth==2.40.3 requests==2.32.5
+    "$play_python" -c 'from google.auth.transport.requests import AuthorizedSession; from google.oauth2 import service_account'
     play_key="$scratch/play.json"
     printf '%s\n' "$play_json" > "$play_key"
     python3 - "$play_key" <<'PY'
@@ -98,11 +104,8 @@ printf 'Lokaler Workspace-Build und signierter Android-Build für %s\n' "$tag"
 
 if [[ $play == true ]]; then
     printf 'Signiertes AAB für %s an Google Play Internal Testing übergeben\n' "$tag"
-    CI=1 FASTLANE_SKIP_UPDATE_CHECK=1 FASTLANE_OPT_OUT_USAGE=1 fastlane supply \
-        --json_key "$play_key" --package_name com.trigonmedia.yoloforge \
-        --aab "$scratch/source/dist/yoloforge-android-$tag.aab" --track internal --release_status completed \
-        --skip_upload_apk true --skip_upload_metadata true --skip_upload_changelogs true \
-        --skip_upload_images true --skip_upload_screenshots true
+    "$play_python" scripts/publish-play-bundle.py \
+        --key "$play_key" --aab "$scratch/source/dist/yoloforge-android-$tag.aab"
     printf 'Google-Play-Upload für Internal Testing abgeschlossen.\n'
 fi
 

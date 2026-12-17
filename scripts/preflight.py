@@ -48,6 +48,7 @@ def checks(scopes, target=None):
     if "source" in scopes:
         result.extend((False, command) for command in [
             [python, "scripts/test-preflight.py"],
+            [python, "scripts/test-play-release.py"],
             [python, "scripts/test-app-icons.py"],
             *source_checks(verify_java=True),
         ])

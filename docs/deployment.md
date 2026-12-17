@@ -208,8 +208,13 @@ sowie das [Android-SDK, JDK und den Release-Schlüssel](android.md#stabile-relea
   und direkt gestartete Runner mit beschreibbarem Binary-Verzeichnis und
   Linux-PID-FDs. Es wird kein anderer Runner ausgewählt oder neu gestartet.
 - **Deploy android app to google play** lädt ausschließlich das signierte AAB
-  für `com.trigonmedia.yoloforge` in den Track `internal`. Fastlane verwendet
-  die Service-Account-JSON aus `ANDROID_PLAY_PUBLISHING`. Dieses Secret ersetzt
+  für `com.trigonmedia.yoloforge` in den Track `internal` (Status `completed`).
+  Der Publisher verwendet die Service-Account-JSON aus `ANDROID_PLAY_PUBLISHING`.
+  Vor dem Versionscommit/Tag richtet das Skript eine temporäre Python-venv mit
+  festgelegten Versionen von `google-auth` und `requests` ein; der Runner benötigt
+  Python-venv/ensurepip und Zugriff auf den Python-Paketindex, aber kein Fastlane
+  oder Ruby. Die Umgebung wird auch bei Fehlern entfernt; ohne Play-Ziel wird
+  sie nicht angelegt. Store-Metadaten bleiben unverändert. Dieses Secret ersetzt
   nicht den bestehenden Android-Signaturschlüssel.
 
 Alle fünf Schlüssel müssen dem Workflow `release` für YoloForge freigegeben
