@@ -130,3 +130,6 @@ ist sein Icon gelb und animiert nicht.
 | `integration_failure` | Interner Fehler | Internal error | Validierung | error |
 | `integration_reconnecting` | Verbindung wird wiederhergestellt | Reconnecting | Validierung | technical |
 | `validation_token_limit` | Tokenlimit | Token limit | Validierung | error |
+| `implementation_needs_approval` | Freigabe benötigt | Approval needed | Implementer | user |
+| `discussion_needs_approval` | Freigabe benötigt | Approval needed | Implementer | user |
+| `validation_needs_approval` | Freigabe benötigt | Approval needed | Validierung | user |

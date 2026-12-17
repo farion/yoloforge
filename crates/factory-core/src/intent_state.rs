@@ -29,7 +29,7 @@ impl TicketState {
     }
     pub const fn is_discussion(self)->bool {
         matches!(self,Self::DiscussionQueued|Self::DiscussionPreparing|Self::DiscussionRunning
-            |Self::DiscussionNeedsReply|Self::DiscussionNeedsDecision|Self::DiscussionWaitingRunner)
+            |Self::DiscussionNeedsReply|Self::DiscussionNeedsDecision|Self::DiscussionWaitingRunner|Self::DiscussionNeedsApproval)
     }
     pub const fn is_execution_recovery(self)->bool {
         matches!(self,Self::ExecutionReconnecting|Self::ExecutionRestoringSession|Self::ExecutionDeliveringPrompt

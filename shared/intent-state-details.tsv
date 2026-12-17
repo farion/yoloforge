@@ -51,3 +51,4 @@ FileMissing	Eine ausdrücklich angegebene externe Datei ist nicht mehr verfügba
 GitFailure,ValidationGitFailure	Eine Git-Operation verhindert die weitere Verarbeitung.	A Git operation is preventing further processing.
 ServiceUnavailable,ValidationServiceUnavailable	Ein erforderlicher Dienst kann nicht automatisch wieder bereitgestellt werden.	A required service cannot be automatically restored.
 WaitingWorktree	Ein anderer laufender Vorgang verwendet denselben Arbeitsbereich.	Another running operation is using the same workspace.
+ImplementationNeedsApproval,DiscussionNeedsApproval,ValidationNeedsApproval	Ein Tool benötigt deine Freigabe für die angeforderte Aktion.	A tool needs your approval for the requested action.

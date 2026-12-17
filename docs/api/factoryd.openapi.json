@@ -33079,7 +33079,10 @@
           "integration_model_problem",
           "integration_failure",
           "integration_reconnecting",
-          "validation_token_limit"
+          "validation_token_limit",
+          "implementation_needs_approval",
+          "discussion_needs_approval",
+          "validation_needs_approval"
         ],
         "x-intent-state-contract": [
           {
@@ -34143,6 +34146,43 @@
               "en": "Token limit"
             },
             "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "implementation_needs_approval",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Freigabe benötigt",
+              "en": "Approval needed"
+            },
+            "actions": [
+              "answer",
+              "cancel"
+            ]
+          },
+          {
+            "code": "discussion_needs_approval",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Freigabe benötigt",
+              "en": "Approval needed"
+            },
+            "actions": [
+              "answer",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_needs_approval",
+            "overview": "Validation",
+            "labels": {
+              "de": "Freigabe benötigt",
+              "en": "Approval needed"
+            },
+            "actions": [
+              "answer",
               "manual",
               "cancel"
             ]
