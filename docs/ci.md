@@ -137,13 +137,15 @@ sie benötigen einen zusätzlichen festen Prüfschritt im Integrationsablauf.
 
 Die Factory-Integration nutzt `bash .factory/validate.sh` für den isolierten
 Kandidaten. Parallel zu OpenAPI-Generierung, API-Vertragstests und generierten
-Statusdateien prüft Cargo mit `check --offline --locked -p factory-core
---all-targets` Compilerfehler und behandelt Compilerwarnungen als Fehler.
-Die Rust-Abhängigkeiten müssen bereits im lokalen Cargo-Cache liegen; die
-Prüfung startet keine Downloads und benutzt ein frisches Build-Verzeichnis.
-Der Watchdog stoppt alle Prüfungen gemeinsam nach 9,5 Sekunden. Fehlende
-Werkzeuge/Abhängigkeiten beenden die Prüfung mit Status 2, ein Timeout mit 124.
-Die übrigen Rust-Pakete und Android sind nicht Teil dieses kurzen Compilerchecks.
+Statusdateien werden Python-/TOML-Syntax, Factory-JSON und Workspace-Versionen
+gegen Cargo.lock geprüft. Die Prüfung kompiliert nicht, benötigt keine
+Dependency-Caches und startet keine Downloads.
+Der Watchdog stoppt den gesamten Prozessbaum nach 28 Sekunden innerhalb des
+30-Sekunden-Gesamtbudgets. Werkzeug- und Ausführungsfehler beenden die Prüfung
+mit Status 2, ein Timeout mit 124.
+Der native Preflight behält `cargo check --locked -p factory-core --all-targets`
+mit Compilerwarnungen als Fehler sowie alle Workspace-Builds und Tests bei.
+Rust-/Android-Builds sind nicht Teil dieses kurzen Integrationschecks.
 Der getrennte lokale Release-Check prüft vor dem Tagging den vollständigen
 Preflight und optimierte native Builds. Plattform-Builds und Release-Paketprüfungen
 laufen zusätzlich auf GitHub.

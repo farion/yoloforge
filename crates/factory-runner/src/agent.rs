@@ -29,8 +29,10 @@ pub struct Execution {
     pub(crate) interrupt_attempted: bool,
     #[serde(default)]
     pub(crate) previous_assistant: Option<String>,
+    // Legacy journal value only; MCP readiness no longer gates prompt delivery.
     #[serde(default)]
     pub(crate) mcp_retry_after_ms: u64,
+    // Legacy journal value; runtime integrations are registered at submission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) remote_mcp_registration: Option<RegistrationId>,
     #[serde(default)]
@@ -1043,49 +1045,6 @@ async fn advance(
                 }
             }
         }
-        if !mcp_names.is_empty() {
-            if let Some(mcp) = crate::local_mcp::missing_executable(&spec.local_mcps) {
-                return Ok(progress(&command, AgentPhase::Failed, format!("{MCP_EXECUTABLE_BLOCKER}{}", mcp.id)));
-            }
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
-            let retry = now >= execution.mcp_retry_after_ms;
-            let mut statuses = crate::local_mcp::Statuses::new(client, &execution.workspace.path, &mcp_names);
-            let state = crate::local_mcp::prepare(&mut statuses, &spec.local_mcps, &mcp_names, retry, startup).await;
-            let state = if matches!(state, Ok(None)) && !remote_names.is_empty() {
-                let (factory, registration) = factory.context("Factory MCP registration missing")?;
-                let force = execution.remote_mcp_registration != Some(registration);
-                let result = crate::local_mcp::prepare_remote(&mut statuses, factory, registration, &command,
-                    &remote_names, retry, force, startup).await;
-                if matches!(result, Ok(None)) && force {
-                    record.agent.as_mut().unwrap().remote_mcp_registration = Some(registration);
-                    tokio::task::block_in_place(|| journal.save(record))?;
-                }
-                result
-            } else { state };
-            if let Err(error) = &state {
-                if let Some(denied) = error.downcast_ref::<crate::local_mcp::RemoteAccessDenied>() {
-                    return Ok(progress(&command, AgentPhase::Failed, format!("{MCP_REMOTE_ACCESS_BLOCKER}{}", denied.0)));
-                }
-            }
-            if !matches!(state, Ok(None)) {
-                if retry {
-                    record.agent.as_mut().unwrap().mcp_retry_after_ms = now + 10_000;
-                    tokio::task::block_in_place(|| journal.save(record))?;
-                }
-                let message = match state {
-                    Ok(Some(name)) => {
-                        startup.show("mcp_wait", &name);
-                        format!("Wartet auf MCP: {name}")
-                    }
-                    Err(error) if error.is::<factory_protocol::client::ClientError>() =>
-                        format!("Wartet auf Factory-MCP-Freigabe: {error}"),
-                    _ => format!("MCP-Verbindung wird erneut versucht: {}", spec.local_mcps.iter()
-                        .map(|mcp| mcp.name.as_str()).chain(spec.remote_mcps.iter().map(|mcp| mcp.name.as_str()))
-                        .collect::<Vec<_>>().join(", ")).chars().take(240).collect(),
-                };
-                return Ok(progress(&command, AgentPhase::Starting, message));
-            }
-        }
         if let Some(continuation) = &spec.continuation {
             let previous = journal
                 .record(continuation.previous_command_id)?
@@ -1238,6 +1197,17 @@ async fn advance(
                     "Anhänge konnten nicht auf dem Runner bereitgestellt werden. Freien Speicher und Zugriffsrechte prüfen und den Intent erneut starten."));
             }
         };
+        if !mcp_names.is_empty() {
+            // Register only once all other submission prerequisites are met.
+            // Do not inspect or wait for the MCP transports OpenCode starts.
+            startup.show("harness", "");
+            if let Err(error) = crate::local_mcp::configure(client, &execution.workspace.path, factory, &command).await {
+                if let Some(denied) = error.downcast_ref::<crate::local_mcp::RemoteAccessDenied>() {
+                    return Ok(progress(&command, AgentPhase::Failed, format!("{MCP_REMOTE_ACCESS_BLOCKER}{}", denied.0)));
+                }
+                return Err(error);
+            }
+        }
         record.agent.as_mut().unwrap().input_prompt = Some(prompt.clone());
         record.agent.as_mut().unwrap().prompt_attempted = true;
         record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::DeliverPrompt);
