@@ -416,7 +416,8 @@ pub(crate) use factory_protocol::directs::SESSION_CREATED_WITHOUT_PROMPT;
 
 #[cfg(test)]
 async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: Option<(&FactoryClient, RegistrationId)>) -> Result<AgentProgress> {
-    step_with_startup(journal, record, args, factory, &Default::default(), &mut None).await
+    // Keep the large native-reconciliation future off nested test stack frames.
+    Box::pin(step_with_startup(journal, record, args, factory, &Default::default(), &mut None)).await
 }
 
 pub async fn step_with_startup(journal: &Journal, record: &mut Record, args: &Args, factory: Option<(&FactoryClient, RegistrationId)>,
@@ -2673,9 +2674,9 @@ mod tests {
             let mut checked = None;
             let startup = crate::startup::Updates::default();
             mode.store(27, Ordering::SeqCst);
-            let created = step_with_startup(&journal, &mut record, &args, None, &startup, &mut checked).await.unwrap();
+            let created = Box::pin(step_with_startup(&journal, &mut record, &args, None, &startup, &mut checked)).await.unwrap();
             assert_eq!(created.summary, SESSION_CREATED_WITHOUT_PROMPT);
-            let mismatched = step_with_startup(&journal, &mut record, &args, None, &startup, &mut checked).await.unwrap();
+            let mismatched = Box::pin(step_with_startup(&journal, &mut record, &args, None, &startup, &mut checked)).await.unwrap();
             assert!(mismatched.summary.contains("Session identity changed"));
             assert_eq!(info_reads.load(Ordering::SeqCst), 1, "session creation and re-validation share one reachability probe");
             assert_eq!(posts.swap(0, Ordering::SeqCst), 1, "only session creation was sent");
