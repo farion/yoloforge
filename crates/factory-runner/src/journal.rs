@@ -1,6 +1,6 @@
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions},
@@ -58,6 +58,7 @@ pub struct Journal {
     path: std::path::PathBuf,
     lock: Arc<JournalLock>,
     work_claims: Arc<Mutex<std::collections::BTreeSet<WorkKey>>>,
+    writes: Arc<Mutex<()>>,
 }
 
 struct JournalLock(File);
@@ -78,6 +79,21 @@ impl Drop for WorkClaim<'_> {
 }
 
 impl Journal {
+    // Serialize only local writes, never whole jobs or external I/O. Deferred
+    // read-then-write transactions cannot wait for a competing WAL writer:
+    // SQLite returns BUSY/BUSY_SNAPSHOT on promotion even with busy_timeout.
+    fn write<T>(&self, save: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+        let _writer = self.write_guard()?;
+        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
+        let value = save(&tx)?;
+        tx.commit()?;
+        Ok(value)
+    }
+
+    pub(crate) fn write_guard(&self) -> Result<std::sync::MutexGuard<'_, ()>> {
+        self.writes.lock().map_err(|_| anyhow::anyhow!("Runner journal writer panicked"))
+    }
+
     // Inbox and maintenance share a journal. Only jobs touching the same
     // stream/session exclude each other; never wait behind unrelated I/O.
     pub(crate) fn claim(&self, stream: Option<StreamId>, root: CommandId) -> Option<WorkClaim<'_>> {
@@ -242,7 +258,7 @@ impl Journal {
         );
         tx.commit()?;
         drop(hosting_locks);
-        Ok(Self { db, path: path.canonicalize()?, lock: Arc::new(JournalLock(lock)), work_claims: Default::default() })
+        Ok(Self { db, path: path.canonicalize()?, lock: Arc::new(JournalLock(lock)), work_claims: Default::default(), writes: Default::default() })
     }
 
     /// A separate SQLite connection on the maintenance thread; share the
@@ -252,7 +268,7 @@ impl Journal {
         predicates::register(&db)?;
         db.busy_timeout(Duration::from_secs(3))?;
         db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
-        Ok(Self { db, path: self.path.clone(), lock: self.lock.clone(), work_claims: self.work_claims.clone() })
+        Ok(Self { db, path: self.path.clone(), lock: self.lock.clone(), work_claims: self.work_claims.clone(), writes: self.writes.clone() })
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -332,10 +348,7 @@ impl Journal {
     }
 
     pub fn save(&self, record: &Record) -> Result<()> {
-        let tx = self.db.unchecked_transaction()?;
-        storage::save_record_in(&tx, record, true)?;
-        tx.commit()?;
-        Ok(())
+        self.write(|tx| storage::save_record_in(tx, record, true))
     }
 
     pub(crate) fn failed_inbox_cancellation_requested(&self, id: CommandId) -> Result<bool> {
@@ -344,12 +357,14 @@ impl Journal {
     }
 
     pub(crate) fn request_failed_inbox_cancellation(&self, id: CommandId) -> Result<()> {
+        let _writer = self.write_guard()?;
         self.db.execute("INSERT INTO failed_inbox_cancellations(command_id) VALUES(?1) ON CONFLICT DO NOTHING",
             [id.to_string()])?;
         Ok(())
     }
 
     pub(crate) fn clear_failed_inbox_cancellation(&self, id: CommandId) -> Result<()> {
+        let _writer = self.write_guard()?;
         self.db.execute("DELETE FROM failed_inbox_cancellations WHERE command_id=?1", [id.to_string()])?;
         Ok(())
     }
@@ -359,11 +374,10 @@ impl Journal {
     }
 
     pub(crate) fn bind_repository(&self, record: &Record) -> Result<()> {
-        let tx = self.db.unchecked_transaction()?;
-        storage::save_record_in(&tx, record, true)?;
-        repositories::bind(&tx, record)?;
-        tx.commit()?;
-        Ok(())
+        self.write(|tx| {
+            storage::save_record_in(tx, record, true)?;
+            repositories::bind(tx, record)
+        })
     }
 
     pub fn input_source(&self, workspace: &Path, after: Option<CommandId>) -> Result<Option<Record>> {
@@ -491,10 +505,7 @@ impl Journal {
     }
 
     pub(crate) fn save_workspace_plan(&self, stream_key: &str, plan: &crate::workspace::Plan) -> Result<()> {
-        let tx=self.db.unchecked_transaction()?;
-        storage::save_workspace(&tx, stream_key, plan)?;
-        tx.commit()?;
-        Ok(())
+        self.write(|tx| storage::save_workspace(tx, stream_key, plan))
     }
 
     pub(crate) fn has_workspace_plan(&self, stream_key: &str) -> Result<bool> {
@@ -510,10 +521,12 @@ impl Journal {
     }
 
     pub(crate) fn save_publication(&self, id: CommandId, plan: &crate::publication::Plan) -> Result<()> {
+        let _writer = self.write_guard()?;
         storage::save_publication(&self.db, id, plan, false)
     }
 
     pub(crate) fn insert_publication_if_absent(&self, id: CommandId, plan: &crate::publication::Plan) -> Result<()> {
+        let _writer = self.write_guard()?;
         storage::save_publication(&self.db, id, plan, true)
     }
 
@@ -582,6 +595,7 @@ impl Journal {
     }
 
     pub(crate) fn acknowledge_publication_recovery(&self, id: CommandId) -> Result<()> {
+        let _writer = self.write_guard()?;
         self.db.execute(
             "UPDATE publications SET recovery_reported=1 WHERE command_id=?1",
             [id.to_string()],
@@ -631,10 +645,7 @@ impl Journal {
     }
 
     pub(crate) fn save_target_git_execution(&self, key: &str, state: &crate::target_git::Execution) -> Result<()> {
-        let tx=self.db.unchecked_transaction()?;
-        storage::save_target_git(&tx, key, state)?;
-        tx.commit()?;
-        Ok(())
+        self.write(|tx| storage::save_target_git(tx, key, state))
     }
 
     pub(crate) fn input_purge_receipt(&self, request_id: RequestId) -> Result<Option<crate::input_purges::Receipt>> {
@@ -642,10 +653,7 @@ impl Journal {
     }
 
     pub(crate) fn save_input_purge_receipt(&self, receipt: &crate::input_purges::Receipt) -> Result<()> {
-        let tx = self.db.unchecked_transaction()?;
-        storage::save_purge_receipt(&tx, receipt)?;
-        tx.commit()?;
-        Ok(())
+        self.write(|tx| storage::save_purge_receipt(tx, receipt))
     }
 }
 

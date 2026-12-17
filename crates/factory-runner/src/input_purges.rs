@@ -150,6 +150,7 @@ async fn discard(journal: &Journal, args: &Args, job: InputPurgeJob) -> Result<(
 }
 
 fn compact(journal: &Journal) -> Result<()> {
+    let _writer = journal.write_guard()?;
     journal.db.execute_batch("VACUUM;")?;
     let busy: u32 = journal.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
     ensure!(busy == 0, "Runner-Journal wird noch gelesen; Leser schließen und Löschung erneut bestätigen lassen");
