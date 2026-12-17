@@ -7559,7 +7559,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(project.equals(projectId)){
                     syncStatus.showTargetsAfter("");
                     refreshProjectSync();
-                    if(section==Section.SYNCHRONIZATION)renderProjectSync();
+                    if(section==Section.SYNC)renderProjectSync();
                 }
                 toast("Registrierung entfernt. Dateien bleiben erhalten.");
             });return;
