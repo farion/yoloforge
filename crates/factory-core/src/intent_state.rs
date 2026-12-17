@@ -8,10 +8,10 @@ include!(concat!(env!("OUT_DIR"),"/intent_states.rs"));
 
 // V3 only removes a state. Every state emitted by this server is readable by
 // V2 clients; accepting their capability does not admit removed state values.
-pub const PREVIOUS_INTENT_STATE_CAPABILITY: &str = "typed-intent-state-v2";
+pub const PREVIOUS_INTENT_STATE_CAPABILITY: &str = "typed-intent-state-v3";
 
 pub fn supports_intent_state_capability(capability: &str) -> bool {
-    capability == INTENT_STATE_CAPABILITY || capability == PREVIOUS_INTENT_STATE_CAPABILITY
+    capability == INTENT_STATE_CAPABILITY
 }
 
 impl TicketState {
@@ -30,7 +30,9 @@ impl TicketState {
     pub const fn is_execution_recovery(self)->bool {
         matches!(self,Self::ExecutionReconnecting|Self::ExecutionRestoringSession|Self::ExecutionDeliveringPrompt
             |Self::ExecutionDeliveringFollowup|Self::ExecutionModelMissing|Self::ExecutionModelMismatch|Self::ExecutionWaitingSession
-            |Self::ExecutionWaitingPromptReceipt|Self::ExecutionWaitingRuntime)
+             |Self::ExecutionWaitingPromptReceipt|Self::ExecutionWaitingRuntime)
+            || matches!(self,Self::ExecutionMcpProblem|Self::StorageFull|Self::PermissionDenied
+                |Self::FileMissing|Self::GitFailure|Self::ServiceUnavailable|Self::InternalFailure)
     }
     pub const fn completed(self)->bool {matches!(self.lifecycle(),Self::Done)}
     pub const fn blocks_implementation_prompt(self) -> bool {
@@ -45,7 +47,7 @@ mod tests {
     #[test]
     fn removing_a_state_does_not_lock_existing_clients_out_of_updates() {
         assert!(supports_intent_state_capability(INTENT_STATE_CAPABILITY));
-        assert!(supports_intent_state_capability(PREVIOUS_INTENT_STATE_CAPABILITY));
+        assert!(!supports_intent_state_capability(PREVIOUS_INTENT_STATE_CAPABILITY));
         assert!(!supports_intent_state_capability("typed-intent-state-v1"));
         assert!(!supports_intent_state_capability(""));
         assert_eq!(TicketState::parse("blocked"), None);

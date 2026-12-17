@@ -34876,7 +34876,15 @@
           "ModelMismatch",
           "WaitForSession",
           "WaitForPromptReceipt",
-          "WaitForRuntime"
+          "WaitForRuntime",
+          "StorageFull",
+          "PermissionDenied",
+          "InternalError",
+          "McpProblem",
+          "GitFailure",
+          "ExternalFileMissing",
+          "ModelUnavailable",
+          "ServiceUnavailable"
         ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
