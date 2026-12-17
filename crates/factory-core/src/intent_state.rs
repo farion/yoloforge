@@ -15,6 +15,10 @@ pub fn supports_intent_state_capability(capability: &str) -> bool {
 }
 
 impl TicketState {
+    pub const fn allows_runner_reassignment(self, has_execution:bool, has_session:bool)->bool {
+        !has_execution && !has_session && matches!(self,
+            Self::RunnerIncompatible|Self::RunnerUnavailable|Self::WaitingRunner|Self::ModelProblem|Self::McpProblem)
+    }
     pub fn permits(self,action:&str)->bool {self.actions().split(',').any(|allowed|allowed==action)}
     pub fn visible_overview_column(self) -> Option<IntentOverviewColumn> {
         match self.overview() {

@@ -286,10 +286,11 @@ pub(super) fn editable(db: &Connection, t: &Ticket) -> Result<bool> {
         "SELECT NOT EXISTS(SELECT 1 FROM active_projects WHERE id=$2)
         OR EXISTS(SELECT 1 FROM stream_tickets WHERE ticket_id=$1)
         OR EXISTS(SELECT 1 FROM scheduler_runs WHERE ticket_id=$1)
-        OR EXISTS(SELECT 1 FROM task_routing WHERE ticket_id=$1
-            AND input NOT LIKE 'title-only:%')
-        OR EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND kind='task.routing')",
-        params![t.id.to_string(), t.project_id.to_string()],
+         OR (NOT $3 AND EXISTS(SELECT 1 FROM task_routing WHERE ticket_id=$1
+             AND input NOT LIKE 'title-only:%')
+         OR NOT $3 AND EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND kind='task.routing'))",
+        params![t.id.to_string(), t.project_id.to_string(),
+            t.status.allows_runner_reassignment(t.execution_command.is_some(),t.requested_session.is_some())],
         |r| r.get::<_, bool>(0),
     )?)
 }
@@ -891,7 +892,7 @@ pub(super) fn submit_in_transaction(
                 if held.is_some() && held!=submission.edit_token.map(|id|id.to_string()) {return Err(StoreError::Invalid("Bearbeitung gehört zu einem anderen Entwurf"));}
                 t
              }else{if b.expected_revision!=Revision(0){return Err(StoreError::RevisionConflict(Revision(0)));}Ticket{state_changed_unix_ms:now,key:super::numbering::next_reference(tx,b.project_id)?,draft:false,files:vec![],execution_command:None,requested_session:None,requested_runner:None,session_prompt_request:None,routing_note:String::new(),intent_title:None,intent_title_requested_unix_ms:None,id:TicketId::new(),project_id:b.project_id,revision:Revision(0),title:String::new(),description:String::new(),acceptance_criteria:String::new(),priority:1,status:TicketState::Backlog,created_unix_ms:now,updated_unix_ms:now,depends_on:vec![],prompt:None,images:vec![]}};
-             if let Some(selection) = submission.runner_selection {
+              if let Some(selection) = submission.runner_selection {
                  if let Some(runner) = selection.runner_id {
                      let registered: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_identities WHERE id=$1 AND NOT removed)",
                          [runner.to_string()], |r| r.get(0))?;
@@ -899,7 +900,12 @@ pub(super) fn submit_in_transaction(
                          return Err(StoreError::Invalid("Gewählter Runner ist nicht mehr registriert. Einen anderen Runner oder Auto Runner wählen."));
                      }
                  }
-                 t.requested_runner = selection.runner_id;
+                  if t.requested_runner != selection.runner_id {
+                      // Re-evaluate only unassigned work; never migrate a native
+                      // session or reuse a decision made for the old Runner.
+                      tx.execute("DELETE FROM task_routing WHERE ticket_id=$1",[t.id.to_string()])?;
+                  }
+                  t.requested_runner = selection.runner_id;
              }
              let title_input = if b.id.is_some() { super::routing::title_input_event(tx, t.id)? } else { None };
               let saved_input = if !draft {

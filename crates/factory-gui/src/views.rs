@@ -2430,6 +2430,13 @@ impl App {
                     conversation::transcript_surface(ui, visible, None, |ui| {
                         let problems: Vec<_> = active_intent_problems(&snapshot, ticket.project_id)
                             .filter(|(_, owner)| owner.id == id).collect();
+                        if ticket.status.allows_runner_reassignment(ticket.execution_command.is_some(),ticket.requested_session.is_some())
+                            && snapshot.editable_tasks.contains_key(&id) {
+                            if design::button(ui,egui::Button::new(crate::tr!("Runner wechseln")),
+                                design::offline(self.online)).clicked() {
+                                self.edit_task(id);
+                            }
+                        }
                         if intent_has_blocker(&ticket) && !problems.iter().any(|(problem, _)| !problem.reason.trim().is_empty()) {
                             let detail = intent_blocker_detail(&snapshot, &ticket).or_else(||
                                 (ticket.status != TicketState::RecoveryQueued
