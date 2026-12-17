@@ -237,8 +237,9 @@ pub async fn process(
             }
         }
         if selected.is_none() {
-            // A form can disappear from the pending snapshot before this runner
-            // records the reply. Accept matching read-back evidence, never resend it.
+            // A native request can disappear before this runner records the
+            // reply. Read its saved form answer or completed handoff tool; never
+            // replay a permission grant.
             for question in questions.iter().map(|q| &q.question).filter(|q| q.state == QuestionState::Unknown) {
                 let Some(id) = question.answer_request else { continue; };
                 if record.replies.contains_key(&id) || !confirmed_answer(&api, question).await {
@@ -400,6 +401,7 @@ mod tests {
         lost_waiter: bool,
         inbox: Arc<Mutex<Option<serde_json::Value>>>,
         images: Vec<PromptImage>,
+        completed_message: Arc<Mutex<Option<serde_json::Value>>>,
     }
     async fn handler(State(fake): State<Fake>, request: Request) -> axum::response::Response {
         let path = request.uri().path().to_string();
@@ -463,6 +465,11 @@ mod tests {
             if fake.lost_waiter { return Json(json!({"data":[]})).into_response(); }
             return Json(json!({"data":[q.external.payload]})).into_response();
         }
+        if path.ends_with("/message/msg_handoff") {
+            if let Some(message) = fake.completed_message.lock().unwrap().clone() {
+                return Json(json!({"data":message})).into_response();
+            }
+        }
         if fake.lost_waiter || path.contains("/message/") { return axum::http::StatusCode::NOT_FOUND.into_response(); }
         let mut detail = q.external.payload;
         detail["state"] = json!({"status":"answered","answer":q.answer});
@@ -471,36 +478,46 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn lost_reply_confirmation_is_reconciled_after_restart_without_a_second_post() {
-        reply_recovery(false, QuestionKind::Form, false, false).await;
+        reply_recovery(false, QuestionKind::Form, false, false, false).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_matching_saved_form_answer_is_confirmed_without_a_local_receipt() {
-        reply_recovery(false, QuestionKind::Form, true, false).await;
+        reply_recovery(false, QuestionKind::Form, true, false, false).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_form_lost_with_opencode_waits_for_the_user_and_resumes_once_in_the_same_session() {
-        reply_recovery(true, QuestionKind::Form, false, true).await;
+        reply_recovery(true, QuestionKind::Form, false, true, false).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_vanished_permission_never_turns_into_a_queued_user_grant() {
-        reply_recovery(true, QuestionKind::Permission, false, false).await;
+        reply_recovery(true, QuestionKind::Permission, false, false, false).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn form_images_are_steered_once_before_sending_the_native_answer() {
-        reply_recovery(false, QuestionKind::Form, false, true).await;
+        reply_recovery(false, QuestionKind::Form, false, true, false).await;
     }
 
-    async fn reply_recovery(lost_waiter: bool, kind: QuestionKind, without_receipt: bool, with_images: bool) {
+    #[tokio::test(flavor = "multi_thread")]
+    async fn completed_handoff_recovers_lost_permission_reply_after_restart_without_replaying_it() {
+        reply_recovery(true, QuestionKind::Permission, false, false, true).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn completed_handoff_recovers_without_a_local_reply_receipt() {
+        reply_recovery(true, QuestionKind::Permission, true, false, true).await;
+    }
+
+    async fn reply_recovery(lost_waiter: bool, kind: QuestionKind, without_receipt: bool, with_images: bool, handoff: bool) {
         let dir = tempfile::tempdir().unwrap();
         let runner = RunnerId::new();
         let command_id = CommandId::new();
         let session = agent_session_id(command_id);
         let answer_request = RequestId::new();
-        let question = Question {
+        let mut question = Question {
             observed_unix_ms: None,
             orchestration_note: String::new(),
             id: QuestionId::new(),
@@ -516,11 +533,18 @@ mod tests {
             answer: Some(json!({"token":"known"})),
             answer_request: Some(answer_request),
         };
+        if handoff {
+            question.external.payload = json!({"id":"form_test","sessionID":session,
+                "action":FACTORY_HANDOFF_ACTION,"source":{"type":"tool","messageID":"msg_handoff","id":"call_handoff"},
+                "resources":["call_handoff"],"metadata":{"factory_handoff":{}}});
+            question.answer = Some(json!({"decision":"once"}));
+        }
         let fake = Fake {
             question: Arc::new(Mutex::new(question.clone())),
             posts: Arc::new(AtomicUsize::new(0)),
             lost_waiter,
             inbox: Arc::new(Mutex::new(None)),
+            completed_message: Arc::new(Mutex::new(None)),
             images: if with_images { vec![PromptImage::from_bytes("sample.png".into(), b"\x89PNG\r\n\x1a\n").unwrap()] }
                 else { Vec::new() },
         };
@@ -583,6 +607,53 @@ mod tests {
         let client =
             FactoryClient::new(&endpoint, "test-only-credential-0123456789abcdef").unwrap();
         let registration = RegistrationId::new();
+        if handoff {
+            let api = OpenCodeClient::from_registration(args.opencode_registration.as_ref().unwrap()).unwrap();
+            process(&client, &journal, &mut record, &args, registration).await.unwrap();
+            assert_eq!(fake.question.lock().unwrap().state, QuestionState::Unknown);
+            assert_eq!(fake.posts.load(Ordering::SeqCst), 0);
+            // No pending native permission, no active turn: only this exact
+            // completed source call can settle the persisted handoff receipt.
+            let message = json!({"id":"msg_handoff","type":"assistant","content":[{
+                "type":"tool","id":"call_handoff","name":FACTORY_HANDOFF_ACTION,
+                "state":{"status":"completed","input":{}}}]});
+            *fake.completed_message.lock().unwrap() = Some(message.clone());
+            assert!(confirmed_answer(&api, &question).await);
+            for pointer in ["/content/0/state/status","/content/0/name","/content/0/id","/id","/type"] {
+                let mut wrong = message.clone();
+                *wrong.pointer_mut(pointer).unwrap() = json!("different");
+                *fake.completed_message.lock().unwrap() = Some(wrong);
+                assert!(!confirmed_answer(&api, &question).await, "{pointer}");
+            }
+            *fake.completed_message.lock().unwrap() = Some(message);
+            for pointer in ["/action","/source/type","/source/id","/source/messageID","/sessionID","/id",
+                "/resources/0","/metadata/factory_handoff"] {
+                let mut wrong = question.clone();
+                *wrong.external.payload.pointer_mut(pointer).unwrap() = json!("different");
+                assert!(!confirmed_answer(&api, &wrong).await, "{pointer}");
+            }
+            let mut denied = question.clone();
+            denied.answer = Some(json!({"decision":"reject"}));
+            assert!(!confirmed_answer(&api, &denied).await);
+            if without_receipt {
+                record.replies.clear();
+                record.question_snapshot = Some(vec![]);
+            }
+            journal.save(&record).unwrap();
+            drop(journal);
+            let journal = Journal::open(&path, &endpoint, runner).unwrap();
+            let mut record = journal.receive(command).unwrap();
+            process(&client, &journal, &mut record, &args, registration).await.unwrap();
+            assert_eq!(fake.question.lock().unwrap().state, QuestionState::Answered);
+            assert_eq!(record.replies[&answer_request].state, Some(QuestionState::Answered));
+            let mut waiting = Vec::new();
+            retain_waiting_questions(&record, &api, &mut waiting).await.unwrap();
+            assert!(waiting.is_empty(), "Completed handoff must release the snapshot/Review path");
+            process(&client, &journal, &mut record, &args, registration).await.unwrap();
+            assert_eq!(fake.posts.load(Ordering::SeqCst), 0, "Never re-grant or replay the handoff");
+            server.abort();
+            return;
+        }
         if without_receipt {
             let mut stored = fake.question.lock().unwrap();
             stored.state = QuestionState::Unknown;
