@@ -33,7 +33,13 @@ final class IntentSessionContext {
     static JSONObject refreshIntegration(Api client,String intent,JSONObject cached)throws Exception{
         JSONObject latest=client.optionalObject(path(intent));
         if(latest==null||!intent.equals(IntentFlow.field(latest.optJSONObject("intent"),"id")))return cached;
+        return refreshPhases(cached,latest);
+    }
+
+    static JSONObject refreshPhases(JSONObject cached,JSONObject latest)throws Exception{
         JSONObject context=new JSONObject(cached.toString());
+        for(String key:new String[]{"commands","streams","questions"})
+            context.put(key,merge(cached.optJSONArray(key),latest.optJSONArray(key)));
         context.put("integration",latest.optJSONObject("integration"));
         mergeReviewOutcomes(context,latest,true);
         return context;
