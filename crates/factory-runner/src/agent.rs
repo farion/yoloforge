@@ -1442,9 +1442,11 @@ async fn advance(
                     }
                 }
                 match valid {
-                    Some(signal) if signal.status == factory_opencode::turn_signal::TurnAttention::NeedsInput => {
-                        return Ok(progress(&command, AgentPhase::WaitingInput, signal.reason));
-                    }
+                    // Attention metadata describes what the user should do
+                    // next, not whether OpenCode is still executing this
+                    // turn. Both valid signals end an inactive, completed
+                    // response. Native forms/permissions are handled above
+                    // and continue to keep their actual waiter alive.
                     Some(_) => {}
                     None => {
                         let reply_id = last["id"].as_str().context("Assistant message ID missing")?;
@@ -2141,7 +2143,7 @@ mod tests {
         } else if path == "/api/model/default" {
             json!({"location":{"directory":"/prepared"},"data":{"providerID":"openai","id":if mode==0 {"test"}else{"changed-default"}}})
         } else if path == "/api/session/active" {
-            if matches!(mode, 6 | 15 | 17 | 24) {
+            if matches!(mode, 6 | 15 | 17 | 24 | 34) {
                 json!({"data":{id.clone():{}}})
             } else {
                 json!({"data":{}})
@@ -2155,13 +2157,13 @@ mod tests {
                 "cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},
                 "permissions":if spec.read_only {json!([{"action":"*","resource":"*","effect":"deny"}])}else{json!(null)},
                 "model":{"providerID":spec.profile.provider_id,"id":if mode==28 {"other"} else {spec.profile.model_id.as_str()}},"outcome":if matches!(mode,4|6|7|8) {"interrupted"} else {"succeeded"}}});
-            if matches!(mode, 30 | 31 | 32 | 33) {
+            if matches!(mode, 30 | 31 | 32 | 33 | 34 | 35) {
                 session["data"]["metadata"]["factory_turn_signal"] = json!({
                     "status": if mode == 31 {"idle"} else if mode == 32 {"invalid"} else {"needs_input"},
                     "reason":"Offered Intent creation needs approval","message_id":"msg_signal_source"});
             }
             session
-        } else if path.ends_with("/form") && mode == 9 {
+        } else if path.ends_with("/form") && matches!(mode, 9 | 35) {
             json!({"data":[{"id":"frm_waiting","sessionID":id,"fields":[{"key":"q0","type":"string","title":"Your decision"}]}]})
         } else if path.ends_with("/form/frm_waiting") && mode == 10 {
             json!({"data":{"id":"frm_waiting","sessionID":id,"fields":[{"key":"q0","type":"string","title":"Your decision"}],
@@ -2399,9 +2401,11 @@ mod tests {
                 let repaired = step(&journal, &mut record, &args, None).await.unwrap();
                 assert_eq!(repaired.phase, AgentPhase::Running, "Missing, invalid and stale signals must trigger repair, never idle");
                 assert!(repaired.summary.contains("automatisch"));
-                let waiting = step(&journal, &mut record, &args, None).await.unwrap();
-                assert_eq!(waiting.phase, AgentPhase::WaitingInput);
-                assert_eq!(waiting.summary, "Offered Intent creation needs approval");
+                let completed = step(&journal, &mut record, &args, None).await.unwrap();
+                assert_eq!(completed.phase, AgentPhase::Succeeded,
+                    "A completed response asking for input must release the command, not block archiving");
+                assert_eq!(completed.summary, "Finished and tested",
+                    "Attention metadata must not replace the completed answer");
             }
             assert_eq!(posts.load(Ordering::SeqCst), 3);
             mode.store(31, Ordering::SeqCst);
@@ -2409,6 +2413,25 @@ mod tests {
             assert_eq!(idle.phase, AgentPhase::Succeeded);
             assert_eq!(idle.summary, "Finished and tested", "The signal must not alter the original answer");
             assert_eq!(posts.load(Ordering::SeqCst), 3);
+            // Existing runners may have persisted the old, nonterminal
+            // WaitingInput projection for this already completed response.
+            record.command.agent_progress = Some(progress(&record.command,
+                AgentPhase::WaitingInput, "Offered Intent creation needs approval"));
+            journal.save(&record).unwrap();
+            let mut restored = journal.receive(record.command.clone()).unwrap();
+            mode.store(30, Ordering::SeqCst);
+            let completed = step(&journal, &mut restored, &args, None).await.unwrap();
+            assert_eq!(completed.phase, AgentPhase::Succeeded,
+                "A previously stuck turn must settle after restart without another prompt");
+            assert_eq!(completed.summary, "Finished and tested");
+            mode.store(34, Ordering::SeqCst);
+            assert_eq!(step(&journal, &mut restored, &args, None).await.unwrap().phase,
+                AgentPhase::Running, "Attention metadata must never finish active execution");
+            mode.store(35, Ordering::SeqCst);
+            assert_eq!(step(&journal, &mut restored, &args, None).await.unwrap().phase,
+                AgentPhase::WaitingInput, "A native form still owns an unfinished turn");
+            assert_eq!(posts.load(Ordering::SeqCst), 3,
+                "Recovery must not replay prompts, repair valid metadata or invent form answers");
             server.abort();
             return;
         }
