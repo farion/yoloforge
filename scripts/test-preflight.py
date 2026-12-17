@@ -110,6 +110,17 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(preflight.integration_step(preflight.integration_contracts, Path("."), {}), 2)
             self.assertIn("ERROR: git", log.getvalue())
 
+    def test_integration_disk_exhaustion_fails_closed_without_retrying(self):
+        import errno
+        from unittest.mock import Mock
+        check = Mock(side_effect=OSError(errno.ENOSPC, "No space left on device"))
+        with patch("sys.stdout", new_callable=io.StringIO) as log:
+            self.assertEqual(preflight.integration_step(check, Path("."), {}), 2)
+        check.assert_called_once()
+        self.assertIn("No space left on device", log.getvalue())
+        self.assertIn("free disk space/inodes", log.getvalue())
+        self.assertNotIn("PASSED", log.getvalue())
+
     @unittest.skipIf(preflight.os.name == "nt", "POSIX watchdog fixture")
     def test_integration_watchdog_propagates_failures(self):
         import os
