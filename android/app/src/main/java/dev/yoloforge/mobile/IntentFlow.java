@@ -718,14 +718,19 @@ final class IntentFlow {
 
     DirectsAttention directsAttention(String project,boolean online,JSONObject navigation){
         if(!online||project==null)return DirectsAttention.IDLE;
-        if(supports("indexed-desktop-reads-v1")||navigation!=null){
+        boolean indexed=supports("indexed-desktop-reads-v1");
+        if(indexed||navigation!=null){
             if(!project.equals(field(navigation,"project_id")))return DirectsAttention.IDLE;
-            return switch(field(navigation,"directs_attention")){
-                case "working" -> DirectsAttention.WORKING;
-                case "needs_input" -> DirectsAttention.NEEDS_INPUT;
-                case "working_needs_input" -> DirectsAttention.WORKING_NEEDS_INPUT;
-                default -> DirectsAttention.IDLE;
-            };
+            // Older navigation responses only contain counts. Full snapshots
+            // still carry the chat status; indexed pages cannot summarize it.
+            if(indexed||!field(navigation,"directs_attention").isEmpty()){
+                return switch(field(navigation,"directs_attention")){
+                    case "working" -> DirectsAttention.WORKING;
+                    case "needs_input" -> DirectsAttention.NEEDS_INPUT;
+                    case "working_needs_input" -> DirectsAttention.WORKING_NEEDS_INPUT;
+                    default -> DirectsAttention.IDLE;
+                };
+            }
         }
         boolean working=false,needsInput=false;
         for(JSONObject direct:list("directs")){

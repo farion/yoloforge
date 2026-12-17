@@ -570,6 +570,31 @@ public final class AppFlowTest {
         });
     }
 
+    @Test public void chatsMenuShowsInputIndicatorWithoutWorkingChats() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false));
+            sample.put("directs",new org.json.JSONArray("""
+                [{"id":"question","project_id":"demo","state":"open","current_command_id":"waiting"}]
+                """));
+            sample.getJSONArray("commands").put(new JSONObject("""
+                {"id":"waiting","kind":"run_agent","state":"accepted","agent_progress":{"phase":"waiting_input"}}
+                """));
+            JSONObject navigation=new JSONObject().put("project_id","demo").put("working_agents",0).put("activity_working",0);
+            factory.reply(SNAPSHOT,200,new JSONObject().put("snapshot",sample).put("navigation",navigation).toString());
+            selectDemo();click("Navigation öffnen");
+            ViewGroup row=(ViewGroup)waitView("Chats",false);
+            instrument.runOnMainSync(()->{
+                android.widget.ImageView indicator=(android.widget.ImageView)row.getChildAt(3);
+                assertTrue(indicator.isShown());
+                assertEquals("NEEDS_INPUTtrue",indicator.getTag());
+                assertNotNull(indicator.getDrawable());
+                assertNotNull(indicator.getColorFilter());
+                assertNull(indicator.getAnimation());
+                assertEquals("Eingabe nötig",indicator.getTooltipText());
+            });
+        });
+    }
+
     @Test public void agentsMenuShowsBlueCountAndHidesItWhenWorkEnds() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject reply=new JSONObject().put("snapshot",new JSONObject(snapshot(false)));
