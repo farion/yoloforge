@@ -5135,7 +5135,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }).show();
     }
 
-    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event){
+    @Override public boolean onKeyDown(int keyCode,android.view.KeyEvent event){
         if(liveConversation!=null&&liveConversation.editor!=null&&liveConversation.editor.input.isShown()){
             if(event.getKeyCode()==android.view.KeyEvent.KEYCODE_ESCAPE&&event.hasNoModifiers()){
                 if(event.getAction()==android.view.KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)
@@ -5144,7 +5144,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             if(event.getAction()==android.view.KeyEvent.ACTION_DOWN)liveConversation.interruptEscape.reset();
         }
-        return super.dispatchKeyEvent(event);
+        return super.onKeyDown(keyCode,event);
+    }
+
+    @Override public boolean onKeyUp(int keyCode,android.view.KeyEvent event){
+        if(liveConversation!=null&&liveConversation.editor!=null&&liveConversation.editor.input.isShown()
+            &&keyCode==android.view.KeyEvent.KEYCODE_ESCAPE&&event.hasNoModifiers())return true;
+        return super.onKeyUp(keyCode,event);
     }
 
     private final class LiveConversation {

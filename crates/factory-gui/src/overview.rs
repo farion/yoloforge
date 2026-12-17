@@ -3660,6 +3660,7 @@ mod tests {
         snapshot.event_cursor = 10;
         let root = snapshot.commands[0].id;
         let mut rolled_back = snapshot.clone();
+        rolled_back.boot_id = BootId::new();
         rolled_back.event_cursor = 5;
 
         app.factory_flow.activity.insert(root, ActivityPreview {
