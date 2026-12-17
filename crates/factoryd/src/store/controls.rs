@@ -130,7 +130,9 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
 }
 fn save(tx: &Transaction<'_>, control: &StreamControl) -> Result<()> {
     write(tx,control)?;
-    event(tx, "stream.control", control.stream_id.to_string(), control)
+    event(tx, "stream.control", control.stream_id.to_string(), control)?;
+    if let Some(command)=control.command_id {super::intent_state::observe(tx,command)?;}
+    Ok(())
 }
 
 pub(super) fn hold_deleted_intent(tx: &Transaction<'_>, owner: &mut Workstream, command: CommandId) -> Result<()> {
@@ -195,6 +197,11 @@ pub(super) fn completed(tx: &Transaction<'_>, stream: StreamId, command: Command
     }
     Ok(())
 }
+fn interrupted_resume_matches(command:Option<CommandId>,active:Option<&RunnerCommand>)->bool {
+    active.is_none_or(|active|Some(active.id)==command
+        && active.kind==CommandKind::RunAgent && active.state==CommandState::Accepted)
+}
+
 impl Store {
     /// Explicit operator retry of the same uncertain freezer transition. Never
     /// adopts a new runtime or releases the command's reservation by itself.
@@ -240,7 +247,8 @@ impl Store {
                 ControlAction::Resume=>{
                     let previous=previous.ok_or(StoreError::WorkConflict)?;
                     if !matches!(previous.state,PauseState::HeldBeforeExecution|PauseState::Frozen|PauseState::SessionInterrupted) {return Err(StoreError::WorkConflict);}
-                    if previous.state==PauseState::SessionInterrupted && active.is_some() {return Err(StoreError::WorkConflict);}
+                    if previous.state==PauseState::SessionInterrupted
+                        && !interrupted_resume_matches(previous.command_id,active.as_ref()) {return Err(StoreError::WorkConflict);}
                     let frozen=previous.state==PauseState::Frozen;
                     if frozen && (previous.proof.as_ref().is_none_or(|p|!p.frozen) || active.as_ref().map(|c|c.id)!=previous.command_id) {return Err(StoreError::WorkConflict);}
                     StreamControl {retry:None,action:ControlAction::Resume,request_id:body.request_id,state:if frozen {PauseState::ResumeRequested}else{PauseState::Released},summary:if frozen {"Thaw requested; awaiting owning runner"}else{"Scheduling released explicitly"}.into(),..previous}
@@ -350,6 +358,10 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         line(&body.summary, 240)?;
+        // A successful observation of this same control operation resolves
+        // only its own error, never an unrelated model/workspace failure.
+        let control_error_cleared=body.state!=PauseState::InterruptUnverified && tx.execute("DELETE FROM command_recovery_actions
+            WHERE command_id=$1 AND action='control_failure'",[id.to_string()])?>0;
         if body.state == PauseState::HeldBeforeExecution
             && super::tasks::deletion_stop_requested(&tx, id)?
         {
@@ -393,6 +405,7 @@ impl Store {
                 super::work::save_stream(&tx, &mut owner, StreamState::Running)?;
             }
         }
+        if control_error_cleared {super::intent_state::observe(&tx,id)?;}
         tx.commit()?;
         Ok(control)
     }
@@ -412,6 +425,25 @@ mod relational_tests {
             state:PauseState::ResumeRequested,summary:"Awaiting thaw verification — keep reservation".into(),
             previous_status:StreamState::WaitingInput,
         }
+    }
+
+    #[test]
+    fn stateless_native_resume_preserves_the_original_accepted_command_reservation() {
+        let id=CommandId::new();
+        let mut active:RunnerCommand=serde_json::from_value(serde_json::json!({
+            "id":id,"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+            "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1
+        })).unwrap();
+        assert!(interrupted_resume_matches(Some(id),Some(&active)),
+            "A native session pause keeps the original command accepted until explicit resume");
+        assert!(interrupted_resume_matches(Some(id),None));
+        assert!(!interrupted_resume_matches(Some(CommandId::new()),Some(&active)));
+        assert!(!interrupted_resume_matches(None,Some(&active)));
+        active.kind=CommandKind::PrepareWorkspace;
+        assert!(!interrupted_resume_matches(Some(id),Some(&active)));
+        active.kind=CommandKind::RunAgent;
+        active.state=CommandState::Pending;
+        assert!(!interrupted_resume_matches(Some(id),Some(&active)));
     }
 
     #[test]

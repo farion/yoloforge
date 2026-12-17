@@ -53,7 +53,7 @@ def outputs():
         if key.startswith("progress_"):
             assert set(value.split(",")) <= {row[1] for row in rows}, key
     allowed = {"edit", "cancel", "prompt", "retry", "validate", "reopen", "enqueue",
-               "answer", "implement", "close", "reconcile", "handoff", "approve", "accept", "manual", "implementation_prompt"}
+               "answer", "implement", "close", "reconcile", "handoff", "approve", "accept", "manual", "implementation_prompt", "resume"}
     for row in rows:
         parent = next(candidate for candidate in rows if candidate[1] == row[2])
         assert parent[1] == parent[2]

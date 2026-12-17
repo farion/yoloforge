@@ -6,6 +6,17 @@ use factory_core::ReviewerDecision as Decision;
 const MAX_REWORKS: i64 = 3;
 const DEFECT_POLICY: &str = "Review policy: evidenced-defects-v1";
 
+fn enqueue_error_state(token_limit:bool)->TicketState {
+    if token_limit {TicketState::ValidationTokenLimit} else {TicketState::ValidationBlocked}
+}
+
+#[test]
+fn stateless_non_model_enqueue_errors_are_never_reported_as_model_problems() {
+    assert_eq!(enqueue_error_state(false),TicketState::ValidationBlocked);
+    assert_eq!(enqueue_error_state(true),TicketState::ValidationTokenLimit);
+    for token_limit in [false,true] {assert_eq!(enqueue_error_state(token_limit).pill_status(),"error");}
+}
+
 pub(super) fn legacy_dirty_checkout(command: &RunnerCommand) -> bool {
     command.kind == CommandKind::RunAgent
         && !command.requires_target_git()
@@ -198,8 +209,10 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
          LEFT JOIN command_results sr ON sr.command_id=source.id AND sr.kind='agent'
          JOIN commands c ON c.id=v.reviewer_id
          LEFT JOIN command_results cr ON cr.command_id=c.id
-         WHERE t.project_id=$1 AND v.retired=0
-           AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+          WHERE t.project_id=$1 AND v.retired=0
+            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+            AND NOT EXISTS(SELECT 1 FROM controls control WHERE control.stream_id=c.stream_id
+                AND control.state<>'released' AND (control.command_id IS NULL OR control.command_id=c.id))
            AND (factory_intent_lifecycle(t.status)='validating'
              OR (t.status='done' AND c.state='succeeded'
                AND cr.reviewer_action='approve_decision'
@@ -421,16 +434,38 @@ If implementation_explicitly_started is true, the user explicitly requested impl
 Evidence:
 {evidence}"#);
     let pins = super::models::ticket(tx, ticket.id)?;
+    // Classify model errors at their source. An unrelated enqueue validation
+    // failure must not tell the user to change an otherwise valid model.
+    let model=(|| {
+        let selection=match pins.as_ref().and_then(|models|models.reviewer.as_ref()) {
+            Some(model)=>Some(model.clone()),
+            None=>super::models::role_selection(tx,ticket.project_id,"reviewer")?,
+        };
+        if let Some(model)=&selection {
+            super::models::require_available(tx,model)?;
+            super::models::require_runner(tx,controller.runner_id,&model.access_id)?;
+        }
+        Ok(selection)
+    })();
+    let model=match model {
+        Ok(model)=>model,
+        Err(StoreError::Invalid(reason))=>{
+            ticket.status=TicketState::ValidationModelProblem;
+            ticket.routing_note=reason.into();
+            super::delivery::defer(tx,ticket.id,"review")?;
+            super::scheduler::save_ticket(tx,&mut ticket)?;
+            return Ok(());
+        }
+        Err(error)=>return Err(error),
+    };
     let queued = Store::enqueue_with_model(tx, controller.id, &EnqueueCommand {
         request_id: RequestId::new(), expected_revision: controller.revision,
         kind: CommandKind::RunAgent, prompt: Some(prompt),
-    }, None, "reviewer", pins.as_ref().and_then(|m| m.reviewer.as_ref()));
+    }, None, "reviewer", model.as_ref());
     let mut cmd=match queued {
         Ok(command)=>command,
         Err(StoreError::Invalid(reason))=>{
-            ticket.status=if super::token_budgets::budget_reason(reason) {
-                TicketState::ValidationTokenLimit
-            } else {TicketState::ValidationModelProblem};
+            ticket.status=enqueue_error_state(super::token_budgets::budget_reason(reason));
             ticket.routing_note=reason.into();
             super::delivery::defer(tx,ticket.id,"review")?;
             super::scheduler::save_ticket(tx,&mut ticket)?;

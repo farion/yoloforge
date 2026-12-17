@@ -2,6 +2,28 @@ use crate::{app::*, design, views};
 use factory_core::TicketState;
 
 #[test]
+fn concrete_status_tooltips_do_not_reuse_stale_errors_after_completion() {
+    let app=crate::tests::fixture();
+    let snapshot=app.snapshot.as_ref().unwrap();
+    let mut ticket=snapshot.tickets[0].clone();
+    for state in [TicketState::McpProblem,TicketState::ModelProblem,
+        TicketState::RunnerIncompatible,TicketState::StorageFull,TicketState::PermissionDenied,
+        TicketState::InternalFailure,TicketState::ValidationGitFailure] {
+        ticket.status=state;
+        ticket.execution_command=None;
+        ticket.routing_note="Der Zugriff auf /work wurde verweigert.".into();
+        assert_eq!(crate::model::intent_status_description(snapshot,&ticket),ticket.routing_note);
+        assert_eq!(views::intent_pill_color(state),RED);
+        ticket.routing_note.clear();
+        assert!(!crate::model::intent_status_description(snapshot,&ticket).is_empty());
+    }
+    ticket.status=TicketState::WaitingAcceptance;
+    ticket.routing_note="Alter Fehler".into();
+    assert_eq!(crate::model::intent_status_description(snapshot,&ticket),
+        TicketState::WaitingAcceptance.explanation(crate::i18n::is_german()));
+}
+
+#[test]
 fn integrator_uses_intent_state_instead_of_stale_progress() {
     use design::RunTabStatus;
     let mut app = crate::tests::fixture();

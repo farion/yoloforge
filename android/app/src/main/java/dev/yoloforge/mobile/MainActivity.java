@@ -2407,6 +2407,24 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         View intentStatus=statusPill(this,flow.status(ticket),IntentFlow.intentColor(ticket));
         FactoryStyle.statusTooltip(intentStatus,flow.statusDescription(ticket),IntentFlow.intentColor(ticket));
         page.addView(intentStatus,new LinearLayout.LayoutParams(-2,-2));
+        JSONObject resumeStream=flow.resumeStream(ticket);
+        if(resumeStream!=null)button("Fortsetzen",()->{
+            if(!online){toast("Keine Verbindung zur Factory.");return;}
+            String pending=pendingIntentWriteBlocker();
+            if(pending!=null){toast(pending);return;}
+            try{intentAction("POST","/v1/streams/"+resumeStream.getString("id")+"/control",
+                new JSONObject().put("expected_revision",resumeStream.getLong("revision")).put("action","resume"));}
+            catch(Exception failure){toast("Die Session konnte nicht fortgesetzt werden.");}
+        });
+        JSONObject pauseStream=flow.pauseStream(ticket);
+        if(pauseStream!=null)button("Pausieren",()->{
+            if(!online){toast("Keine Verbindung zur Factory.");return;}
+            String pending=pendingIntentWriteBlocker();
+            if(pending!=null){toast(pending);return;}
+            try{intentAction("POST","/v1/streams/"+pauseStream.getString("id")+"/control",
+                new JSONObject().put("expected_revision",pauseStream.getLong("revision")).put("action","pause"));}
+            catch(Exception failure){toast("Die Session konnte nicht pausiert werden.");}
+        });
         if(IntentFlow.state(ticket).allowsRunnerReassignment(!IntentFlow.field(ticket,"execution_command").isEmpty(),
                 !IntentFlow.field(ticket,"requested_session").isEmpty())&&flow.editable(ticket)){
             button("Runner wechseln",()->beginDraftEdit(ticket,true));

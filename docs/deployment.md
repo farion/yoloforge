@@ -89,7 +89,7 @@ Desktop noch Android aus einem Textpräfix oder einem Fragezeichen einen
 fachlichen Zustand rekonstruieren.
 
 Die Umstellung erfordert Server, Runner, Desktop-GUI und Android mit
-`typed-intent-state-v3`. Alte und neue Zustandsermittlung dürfen nicht
+`typed-intent-state-v4` (Schema 135). Alte und neue Zustandsermittlung dürfen nicht
 unbemerkt gemischt werden; fehlende Unterstützung erfordert ein explizites
 Update. Unbekannte Zustandskennungen werden nicht als „Eingereiht“ oder
 als anderer Ersatzstatus interpretiert. Ein Statuswechsel erlaubt weiterhin
@@ -97,7 +97,7 @@ keinen Eingriff ohne die üblichen Eigentums-, Revisions- und Git-Prüfungen.
 Auch Runner müssen die neuen Zustände in ihren explizit angeforderten
 Ausführungskontexten lesen können; nur den Server zu ersetzen genügt nicht.
 
-Der Status „Warten auf Abnahme“ läuft nicht ab. Die Factory speichert die
+Der Status „Wartet auf Abnahme“ läuft nicht ab. Die Factory speichert die
 ausdrückliche Abnahme als Zustandswechsel; historische `done`-Einträge bleiben
 im Archiv.
 

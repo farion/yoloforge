@@ -1213,7 +1213,7 @@ fn draw_card(
         ui.set_width(width);
         design::IntentCardPill::status(ui, reference, &status, status_pill_color, None, width).show(ui);
         ui.add(egui::Label::new(egui::RichText::new(
-            crate::model::intent_status_description(s,c.ticket)).color(status_pill_color)).wrap());
+            intent_status_description(s,c.ticket)).color(status_pill_color)).wrap());
         if let Some(activity) = c.merge_activity() {
             ui.label(activity);
         }
@@ -2349,7 +2349,7 @@ mod tests {
         s.tickets[0].status = TicketState::Dispatching;
         s.intent_routing_commands.insert(s.tickets[0].id, s.commands[0].id);
         let tile = card(&s, &s.tickets[0]);
-        assert_eq!(tile.status(&s), crate::tr!("Dispatching"));
+        assert_eq!(tile.status(&s), crate::tr!("Analysiere Intent"));
         assert!(tile.status_gear_angle(true, 300).is_some());
         s.commands[0].state = CommandState::Pending;
         s.tickets[0].status = TicketState::DispatchWaiting;

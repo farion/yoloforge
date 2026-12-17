@@ -4,7 +4,7 @@ ALTER TABLE command_recovery_actions ADD CONSTRAINT command_recovery_actions_act
     'reconnect_open_code','restore_session','deliver_prompt','deliver_followup',
     'model_missing','model_mismatch','wait_for_session','wait_for_prompt_receipt','wait_for_runtime',
     'storage_full','permission_denied','internal_error','mcp_problem','git_failure',
-    'external_file_missing','model_unavailable','service_unavailable'));
+    'external_file_missing','model_unavailable','service_unavailable','wait_for_worktree','wait_for_turn','control_failure'));
 
 -- Retire migration-only user tasks without replaying native execution.
 UPDATE tickets t SET status=CASE

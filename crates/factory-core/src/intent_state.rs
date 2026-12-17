@@ -36,7 +36,16 @@ impl TicketState {
             |Self::ExecutionDeliveringFollowup|Self::ExecutionModelMissing|Self::ExecutionModelMismatch|Self::ExecutionWaitingSession
              |Self::ExecutionWaitingPromptReceipt|Self::ExecutionWaitingRuntime)
             || matches!(self,Self::ExecutionMcpProblem|Self::StorageFull|Self::PermissionDenied
-                |Self::FileMissing|Self::GitFailure|Self::ServiceUnavailable|Self::InternalFailure)
+                 |Self::FileMissing|Self::GitFailure|Self::ServiceUnavailable|Self::InternalFailure
+                 |Self::WaitingWorktree|Self::ExecutionWaitingTurn
+                 |Self::ExecutionCompactionQueued|Self::ExecutionCompacting|Self::ExecutionCompactionReconciling
+                 |Self::ExecutionPausing|Self::ExecutionPaused|Self::ExecutionResuming|Self::ExecutionControlFailure)
+    }
+    pub const fn is_session_operation(self)->bool {
+        matches!(self,Self::ExecutionCompactionQueued|Self::ExecutionCompacting|Self::ExecutionCompactionReconciling
+            |Self::ExecutionPausing|Self::ExecutionPaused|Self::ExecutionResuming
+            |Self::ValidationCompactionQueued|Self::ValidationCompacting|Self::ValidationCompactionReconciling
+            |Self::ValidationPausing|Self::ValidationPaused|Self::ValidationResuming)
     }
     pub const fn completed(self)->bool {matches!(self.lifecycle(),Self::Done)}
     pub const fn blocks_implementation_prompt(self) -> bool {

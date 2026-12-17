@@ -120,8 +120,8 @@ public final class ApiIntentStateTest {
     @Test public void reviewQueueAndRecoveryAreNotRenderedAsRunningValidationOrRedErrors() throws Exception {
         IntentState[] states={IntentState.ValidationQueued,IntentState.ValidationStarting,
             IntentState.ValidationRecovering,IntentState.ValidationFinalizing};
-        String[] labels={"Wartet auf Reviewer","Reviewer wird gestartet",
-            "Reviewer wird wiederhergestellt","Review wird gespeichert"};
+        String[] labels={"Wartet auf Review","Reviewer wird gestartet",
+            "Automatische Reparatur läuft","Review wird gespeichert"};
         for(int i=0;i<states.length;i++){
             IntentState state=states[i];
             assertEquals(state,IntentState.parse(state.code));

@@ -10,6 +10,65 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void pauseAndResumeUseTheIntentsOwnStreamAndCurrentReviewSource() throws Exception {
+        JSONObject worker=new JSONObject().put("id","worker").put("stream_id","work").put("runner_id","runner")
+            .put("ownership_epoch",1).put("state","accepted").put("kind","run_agent").put("created_unix_ms",1);
+        JSONObject reviewer=new JSONObject().put("id","reviewer").put("stream_id","review").put("runner_id","runner")
+            .put("ownership_epoch",1).put("state","accepted").put("kind","run_agent").put("created_unix_ms",2)
+            .put("agent_spec",new JSONObject().put("review_of","intent").put("review_source","worker"));
+        JSONObject unrelated=new JSONObject(reviewer.toString()).put("id","unrelated").put("created_unix_ms",3)
+            .put("agent_spec",new JSONObject().put("review_of","intent").put("review_source","another-worker"));
+        JSONObject work=new JSONObject().put("id","work").put("runner_id","runner").put("ownership_epoch",1);
+        JSONObject review=new JSONObject().put("id","review").put("runner_id","runner").put("ownership_epoch",1);
+        IntentFlow flow=new IntentFlow(new JSONObject().put("commands",new JSONArray().put(worker).put(reviewer).put(unrelated))
+            .put("streams",new JSONArray().put(work).put(review)));
+        JSONObject ticket=new JSONObject().put("id","intent").put("execution_command","worker").put("status","execution_paused");
+        assertEquals("work",flow.resumeStream(ticket).getString("id"));
+        assertNull(flow.pauseStream(ticket));
+        ticket.put("status","in_progress");
+        assertEquals("work",flow.pauseStream(ticket).getString("id"));
+        assertNull(flow.resumeStream(ticket));
+        ticket.put("status","execution_resuming");
+        assertNull(flow.pauseStream(ticket));
+        assertNull(flow.resumeStream(ticket));
+        ticket.put("status","validation_paused");
+        assertEquals("review",flow.resumeStream(ticket).getString("id"));
+        review.put("ownership_epoch",2);
+        assertNull(flow.resumeStream(ticket));
+        review.put("ownership_epoch",1);
+        ticket.put("status","validating");
+        assertEquals("review",flow.pauseStream(ticket).getString("id"));
+        ticket.put("execution_command","missing");
+        assertNull(flow.pauseStream(ticket));
+    }
+
+    @Test public void actualFailuresAreRedAndTheirTooltipKeepsTheConcreteCause() throws Exception {
+        IntentFlow flow=new IntentFlow(new JSONObject());
+        for(IntentState state:List.of(IntentState.McpProblem,IntentState.ModelProblem,
+                IntentState.RunnerIncompatible,IntentState.StorageFull,IntentState.PermissionDenied,
+                IntentState.InternalFailure,IntentState.ValidationGitFailure)){
+            JSONObject ticket=new JSONObject().put("status",state.code)
+                .put("routing_note","Konkreter Fehler: Zugriff auf /work wurde verweigert.");
+            assertEquals(RED,IntentFlow.intentColor(ticket));
+            assertEquals("Konkreter Fehler: Zugriff auf /work wurde verweigert.",flow.statusDescription(ticket));
+            ticket.remove("routing_note");
+            assertFalse(flow.statusDescription(ticket).isBlank());
+            assertFalse(state.explanation(false).isBlank());
+        }
+        JSONObject completed=new JSONObject().put("status","waiting_acceptance")
+            .put("routing_note","Alter Fehler darf die Abnahme nicht erklären.");
+        assertEquals(IntentState.WaitingAcceptance.explanation(true),flow.statusDescription(completed));
+        assertEquals(AMBER,IntentFlow.intentColor(completed));
+    }
+
+    @Test public void runnerChangeIsAllowedOnlyBeforeExecutionAndSessionOwnership() {
+        for(IntentState state:List.of(IntentState.RunnerIncompatible,IntentState.RunnerUnavailable,
+                IntentState.WaitingRunner,IntentState.ModelProblem,IntentState.McpProblem)){
+            assertTrue(state.allowsRunnerReassignment(false,false));
+            assertFalse(state.allowsRunnerReassignment(true,false));
+            assertFalse(state.allowsRunnerReassignment(false,true));
+        }
+    }
     @Test public void fixedRunnerIsShownDuringOrchestrationWithoutHidingActualExecution() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject("""
             {"streams":[{"id":"stream","runner_id":"actual"}]}
@@ -825,7 +884,7 @@ public final class IntentFlowTest {
             JSONObject fresh=flow.find("tickets","intent");
             assertEquals(IntentFlow.RESULT,flow.stage(fresh));
             assertEquals(IntentFlow.CURRENT,flow.bucket(fresh));
-            assertEquals("Warten auf Abnahme",flow.status(fresh));
+            assertEquals("Wartet auf Abnahme",flow.status(fresh));
             assertNull(flow.actionBlocker(fresh,IntentAction.Accept));
         }
         ticket.put("status","accepted");
@@ -906,7 +965,7 @@ public final class IntentFlowTest {
         assertEquals(GREEN,IntentFlow.pillColor("Abgeschlossen"));
         assertEquals(BLUE,IntentFlow.pillColor("In Bearbeitung"));
         assertEquals(PURPLE,IntentFlow.pillColor("Wartet auf Runner"));
-        assertEquals(AMBER,IntentFlow.pillColor("Warten auf Abnahme"));
+        assertEquals(AMBER,IntentFlow.pillColor("Wartet auf Abnahme"));
         assertEquals(RED,IntentFlow.pillColor("Fehlgeschlagen"));
         assertEquals(MUTED,IntentFlow.pillColor("Runner offline"));
         assertEquals(MUTED,IntentFlow.pillColor("Abgebrochen"));
@@ -915,7 +974,7 @@ public final class IntentFlowTest {
         int[] icons={R.drawable.ic_check_circle,R.drawable.ic_gear_six,R.drawable.ic_clock,
             R.drawable.ic_question,R.drawable.ic_warning_circle,R.drawable.ic_minus};
         for(int i=0;i<colors.length;i++)assertEquals(icons[i],statusIcon(colors[i]));
-        assertEquals(R.drawable.ic_check_circle,labeledStatusIcon("Warten auf Abnahme",AMBER));
+        assertEquals(R.drawable.ic_check_circle,labeledStatusIcon("Wartet auf Abnahme",AMBER));
         assertEquals(R.drawable.ic_check_circle,labeledStatusIcon("Waiting for acceptance",AMBER));
         assertEquals(R.drawable.ic_question,labeledStatusIcon("Braucht Antwort",AMBER));
     }

@@ -554,6 +554,13 @@ pub async fn ready(record: &Record, args: &Args) -> Result<()> {
     }
     Ok(())
 }
+fn freezer_write_required(attempted:bool,observed:bool,requested:bool)->Result<bool> {
+    if observed==requested {return Ok(false);}
+    ensure!(!attempted,
+        "Der Container meldet Paused={observed}, angefordert wurde Paused={requested}; der Runner liest denselben bereits gesendeten Steuerungsschritt erneut");
+    Ok(true)
+}
+
 async fn transition(
     journal: &Journal,
     record: &mut Record,
@@ -588,11 +595,7 @@ async fn transition(
     let observed = v["State"]["Paused"]
         .as_bool()
         .context("Freezer state missing")?;
-    if observed != frozen {
-        ensure!(
-            !record.container_actions.contains_key(&control.request_id),
-            "Freezer outcome uncertain; read-only reconciliation required"
-        );
+    if freezer_write_required(record.container_actions.contains_key(&control.request_id),observed,frozen)? {
         record.container_actions.insert(
             control.request_id,
             Attempt {
@@ -600,7 +603,7 @@ async fn transition(
             },
         );
         tokio::task::block_in_place(|| journal.save(record))?;
-        let _ = docker(
+        let attempted = docker(
             &identity.config,
             &[
                 if frozen { "pause" } else { "unpause" },
@@ -611,8 +614,14 @@ async fn transition(
         v = current(record, args)
             .await?
             .context("Runtime disappeared")?;
+        if v["State"]["Paused"]!=frozen {
+            if let Err(error)=attempted {
+                return Err(error).context("Der angeforderte Docker-Steuerungsschritt ist fehlgeschlagen");
+            }
+        }
     }
-    ensure!(v["State"]["Paused"] == frozen, "Freezer state unconfirmed");
+    ensure!(v["State"]["Paused"] == frozen,
+        "Der Container meldet Paused={}, angefordert wurde Paused={frozen}",v["State"]["Paused"]);
     // Even an already-satisfied control must never issue a later write on state drift.
     if let std::collections::btree_map::Entry::Vacant(entry) =
         record.container_actions.entry(control.request_id)
@@ -657,22 +666,27 @@ pub async fn control(
     else {
         return Ok(false);
     };
+    let mut failure=None;
     let (state, summary, proof) = match transition(journal, record, args, &control).await {
         Ok(proof) if proof.frozen => (
             PauseState::Frozen,
-            "Dedicated container freezer confirmed; ownership retained",
+            "Dedicated container freezer confirmed; ownership retained".to_owned(),
             Some(proof),
         ),
         Ok(proof) => (
             PauseState::Released,
-            "Dedicated container thaw confirmed; same execution continues",
+            "Dedicated container thaw confirmed; same execution continues".to_owned(),
             Some(proof),
         ),
-        Err(_) => (
-            PauseState::InterruptUnverified,
-            "Container identity/freezer state unverified; no replacement writer or automatic retry",
-            None,
-        ),
+        Err(error) => {
+            let detail=format!("Container-Steuerung: {error:#}").split_whitespace().collect::<Vec<_>>().join(" ");
+            let mut short=detail.clone();
+            let mut end=short.len().min(240);
+            while !short.is_char_boundary(end) {end-=1;}
+            short.truncate(end);
+            failure=Some(detail);
+            (PauseState::InterruptUnverified,short,None)
+        },
     };
     let reported = factory
         .report_control(
@@ -684,7 +698,7 @@ pub async fn control(
                 control_request: control.request_id,
                 ownership_epoch: record.command.ownership_epoch,
                 state,
-                summary: summary.into(),
+                summary,
             },
         )
         .await;
@@ -724,5 +738,14 @@ pub async fn control(
         }
     }
     reported?;
+    if let Some(summary)=failure {
+        factory.observe_agent_report(record.command.runner_id,registration,record.command.id,
+            &factory_protocol::ObserveAgentReport {
+                ownership_epoch:record.command.ownership_epoch,
+                recovery:Some(factory_protocol::AgentRecoveryAction::ControlFailure),
+                progress:AgentProgress {session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),
+                    phase:AgentPhase::Unknown,summary},
+            }).await?;
+    }
     Ok(true)
 }

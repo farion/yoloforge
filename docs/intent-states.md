@@ -135,3 +135,23 @@ ist sein Icon gelb und animiert nicht.
 | `implementation_needs_approval` | Freigabe benötigt | Approval needed | Implementer | user |
 | `discussion_needs_approval` | Freigabe benötigt | Approval needed | Implementer | user |
 | `validation_needs_approval` | Freigabe benötigt | Approval needed | Validierung | user |
+| `validation_mcp_problem` | MCP Problem | MCP problem | Validierung | error |
+| `validation_waiting_worktree` | Wartet auf Worktree | Waiting for worktree | Validierung | technical |
+| `execution_waiting_turn` | Wartet auf Session | Waiting for session | Implementer | technical |
+| `validation_waiting_turn` | Wartet auf Session | Waiting for session | Validierung | technical |
+| `source_git_conflict` | Gitkonflikt | Git conflict | Orchestrator | error |
+| `execution_compaction_queued` | Wartet auf Compaction | Waiting for compaction | Implementer | technical |
+| `execution_compacting` | Context wird komprimiert | Compacting context | Implementer | working |
+| `execution_compaction_reconciling` | Compaction wird abgeglichen | Reconciling compaction | Implementer | technical |
+| `validation_compaction_queued` | Wartet auf Compaction | Waiting for compaction | Validierung | technical |
+| `validation_compacting` | Context wird komprimiert | Compacting context | Validierung | working |
+| `validation_compaction_reconciling` | Compaction wird abgeglichen | Reconciling compaction | Validierung | technical |
+| `execution_pausing` | Pausieren | Pausing | Implementer | working |
+| `execution_paused` | Pausiert | Paused | Implementer | user |
+| `execution_resuming` | Fortsetzen | Resuming | Implementer | working |
+| `validation_pausing` | Pausieren | Pausing | Validierung | working |
+| `validation_paused` | Pausiert | Paused | Validierung | user |
+| `validation_resuming` | Fortsetzen | Resuming | Validierung | working |
+| `execution_control_failure` | Session-Steuerungsfehler | Session control error | Implementer | error |
+| `validation_control_failure` | Session-Steuerungsfehler | Session control error | Validierung | error |
+| `validation_file_missing` | Externe Datei fehlt | External file missing | Validierung | error |

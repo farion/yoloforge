@@ -363,7 +363,7 @@ const INACTIVE_RESULT_GRACE_MS: u64 = 10_000;
 
 // Only isolated, tool-denied automatic evaluations may be repeated.
 // Never apply this to workers, discussions, or continuation sessions.
-fn restartable_controller(spec: &AgentSpec) -> bool {
+pub(crate) fn restartable_controller(spec: &AgentSpec) -> bool {
     matches!(spec.role.as_str(), "reviewer" | "orchestrator" | "orchestrator-question"
         | "supervisor" | "memorizer" | "orchestrator-memory") && spec.read_only && !spec.discussion
         && spec.continuation.is_none() && !spec.manual_turn
@@ -804,12 +804,9 @@ pub async fn pause(
             "Held before prompt submission; no Factory execution started".into(),
         ));
     }
-    let summary = "Interrupt intent recorded; execution/process quiescence unverified";
+    let summary = "Der Session-Stopp wurde angefordert; der Runner liest den Session- und Inbox-Zustand erneut.";
     let Some(path) = args.opencode_registration.as_ref() else {
-        return Ok((
-            PauseState::InterruptUnverified,
-            "OpenCode registration unavailable; stop unverified".into(),
-        ));
+        anyhow::bail!("Die lokale OpenCode-Registrierung fehlt und der Runner kann den angeforderten Session-Stopp derzeit nicht ausführen.");
     };
     let client = OpenCodeClient::from_registration(path)?;
     ensure!(
@@ -855,7 +852,7 @@ pub async fn pause(
     }) && client
         .message(&id, &agent_message_id(record.command.id))
         .await?
-        .is_some_and(|m| m["type"] == "user" && m["text"] == spec.prompt)
+        .is_some_and(|m|validate_projected_prompt(&m,execution.input_prompt.as_deref().unwrap_or(&spec.prompt),spec).is_ok())
         && !client.active(&id).await?
         && client
             .session_items(&id, "inbox")
@@ -865,7 +862,7 @@ pub async fn pause(
     {
         return Ok((
             PauseState::SessionInterrupted,
-            "Native session interrupted; background processes not verified stopped".into(),
+            "Die Session wurde unterbrochen; der Arbeitsbereich bleibt bis zur ausdrücklichen Fortsetzung gesperrt.".into(),
         ));
     }
     Ok((PauseState::InterruptUnverified, summary.into()))
@@ -938,12 +935,16 @@ async fn advance(
         .and_then(|a| a.model.as_ref())
         .is_some_and(|model| model != &configured)
     {
-        record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::ModelMismatch);
-        return Ok(progress(
-            &command,
-            AgentPhase::Unknown,
-            "Journal model differs from explicit project model; no session or prompt sent.",
-        ));
+        if record.agent.as_ref().is_some_and(|a|!a.prompt_attempted&&!a.session_attempted) {
+            // Before creating a native session the immutable command is the
+            // sole authority. No old turn or user work can be overwritten.
+            record.agent.as_mut().unwrap().model=Some(configured.clone());
+            tokio::task::block_in_place(||journal.save(record))?;
+        } else {
+            record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::ModelMismatch);
+            return Ok(progress(&command,AgentPhase::Unknown,
+                "Das gespeicherte Ausführungsmodell widerspricht dem unveränderlichen Auftrag; die bestehende Session bleibt erhalten."));
+        }
     }
     if record
         .agent
@@ -1274,8 +1275,7 @@ async fn advance(
             Ok(prompt) => prompt,
             Err(error) => {
                 eprintln!("Input preparation for {} failed: {error:#}", command.id);
-                return Ok(progress(&command, AgentPhase::Failed,
-                    "Anhänge konnten nicht auf dem Runner bereitgestellt werden. Freien Speicher und Zugriffsrechte prüfen und den Intent erneut starten."));
+                return Err(error).context("Die Anhänge konnten im verwalteten Arbeitsbereich nicht bereitgestellt werden");
             }
         };
         if !mcp_names.is_empty() {
@@ -1284,7 +1284,8 @@ async fn advance(
             startup.show("harness", "");
             if let Err(error) = crate::local_mcp::configure(client, &execution.workspace.path, factory, &command).await {
                 if let Some(denied) = error.downcast_ref::<crate::local_mcp::RemoteAccessDenied>() {
-                    return Ok(progress(&command, AgentPhase::Failed, format!("{MCP_REMOTE_ACCESS_BLOCKER}{}", denied.0)));
+                    record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::McpProblem);
+                    return Ok(progress(&command, AgentPhase::Unknown, format!("{MCP_REMOTE_ACCESS_BLOCKER}{}", denied.0)));
                 }
                 return Err(error);
             }
@@ -2500,7 +2501,7 @@ mod tests {
             let mut session = json!({"data":{"id":id,"title":"OpenCode: Implement archive capture","metadata":{"factory_command":fake.command.id},"location":{"directory":"/prepared"},
                 "cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},
                 "permissions":if spec.read_only {json!([{"action":"*","resource":"*","effect":"deny"}])}else{json!(null)},
-                "model":{"providerID":spec.profile.provider_id,"id":if mode==28 {"other"} else {spec.profile.model_id.as_str()}},"outcome":if matches!(mode,4|6|7|8) {"interrupted"} else {"succeeded"}}});
+                "model":{"providerID":spec.profile.provider_id,"id":if mode==28 {"other"} else {spec.profile.model_id.as_str()}},"outcome":if matches!(mode,4|6|7|8|36) {"interrupted"} else {"succeeded"}}});
             if matches!(mode, 30 | 31 | 32 | 33 | 34 | 35) {
                 session["data"]["metadata"]["factory_turn_signal"] = json!({
                     "status": if mode == 31 {"idle"} else if mode == 32 {"invalid"} else {"needs_input"},
@@ -2522,7 +2523,10 @@ mod tests {
             if matches!(mode, 1 | 8 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 24) {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
             }
-            json!({"data":{"type":"user","time":{"created":10},"text":if mode==3 {"different"} else {&spec.prompt}}})
+            let text=if mode==3 {"different".into()} else if mode==36 {
+                format!("{}\nFactory handoff instructions",spec.prompt)
+            } else {spec.prompt.clone()};
+            json!({"data":{"type":"user","time":{"created":10},"text":text}})
         } else if path.ends_with("/message/msg_signal_source") {
             json!({"data":{"id":"msg_signal_source","type":"assistant","time":{"created":if mode==33 {5} else {20}}}})
         } else if path.ends_with("/message") {
@@ -3046,6 +3050,12 @@ mod tests {
             "inactive interrupted session reconciles the lost response after restart"
         );
         assert_eq!(posts.load(Ordering::SeqCst), 1);
+        record.agent.as_mut().unwrap().input_prompt=Some(format!("{}\nFactory handoff instructions",
+            record.command.agent_spec.as_ref().unwrap().prompt));
+        mode.store(36,Ordering::SeqCst);
+        assert_eq!(pause(&journal,&mut record,&args).await.unwrap().0,PauseState::SessionInterrupted,
+            "Pause reconciliation must compare the exact journalled handoff/file-enriched prompt");
+        assert_eq!(posts.load(Ordering::SeqCst),1,"Reconciliation never sends another interrupt");
         record.agent.as_mut().unwrap().prompt_attempted = false;
         assert_eq!(
             pause(&journal, &mut record, &args).await.unwrap().0,

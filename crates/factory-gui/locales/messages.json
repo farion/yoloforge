@@ -1,5 +1,7 @@
 {
   "Runner wechseln": ["Runner wechseln", "Change Runner"],
+  "Fortsetzen": ["Fortsetzen", "Resume"],
+  "Pausieren": ["Pausieren", "Pause"],
   "Repository abgleichen": ["Repository abgleichen", "Reconcile repository"],
   "Git-Aufrufe beendet · nicht alle mit Exit 0": ["Git-Aufrufe beendet · nicht alle mit Exit 0", "Git calls finished · not all exited with 0"],
   "Git-Aufrufe mit Exit 0 abgeschlossen": ["Git-Aufrufe mit Exit 0 abgeschlossen", "Git calls finished with exit 0"],
@@ -3567,17 +3569,17 @@
     "Neuen technischen Auftrag an den zugeordneten Runner senden. Bestehende Aufträge werden nicht dupliziert.",
     "Send a new technical job to the assigned Runner. Existing jobs are not duplicated."
   ],
-  "Ungeklärte Container-Steuerung wiederholen …": [
-    "Ungeklärte Container-Steuerung wiederholen …",
-    "Retry unresolved container control …"
+  "Angeforderte Container-Steuerung erneut versuchen …": [
+    "Angeforderte Container-Steuerung erneut versuchen …",
+    "Retry requested container control …"
   ],
   "Container-Steuerung abgleichen": [
     "Container-Steuerung abgleichen",
     "Reconcile container control"
   ],
-  "Nur die bereits bestätigte Containeridentität verwenden. Kein blinder Neustart und kein Umgehen ungeklärter Ausführung.": [
-    "Nur die bereits bestätigte Containeridentität verwenden. Kein blinder Neustart und kein Umgehen ungeklärter Ausführung.",
-    "Use only the confirmed container identity. No blind restart or bypassing unresolved execution."
+  "Den angeforderten Schritt für denselben Container erneut versuchen und danach seinen Zustand lesen; keine andere Ausführung starten.": [
+    "Den angeforderten Schritt für denselben Container erneut versuchen und danach seinen Zustand lesen; keine andere Ausführung starten.",
+    "Retry the requested step for the same container and then read its state; do not start a different execution."
   ],
   "Arbeitsbereich-Metadaten": [
     "Workspace-Metadaten",

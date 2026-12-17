@@ -491,6 +491,11 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
         let effective = setup::effective(args, &record.command)?;
         let args = &effective;
         if record.recovery_required {
+            if recovery::restore_controller(journal,&mut record,args).await? {
+                // This lane was admitted as observation-only. Execute only
+                // after the next admission protects its actual workspace.
+                return Ok(true);
+            }
             if record.command.kind == CommandKind::RunAgent {
                 client
                     .observe_agent_report(
@@ -599,11 +604,21 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                     containment::control(client, journal, &mut record, args, registration).await?;
                     return Ok(true);
                 }
-                let (state, summary) = agent::pause(journal, &mut record, args).await?;
-                // A terminal OpenCode response does not prove its native child
-                // processes stopped. Keep the original command reserved and keep
-                // checking the same session; only the freezer can prove a pause.
-                let state = if state == PauseState::SessionInterrupted { PauseState::InterruptUnverified } else { state };
+                let (state, summary) = match agent::pause(journal, &mut record, args).await {
+                    Ok(result)=>result,
+                    Err(error)=>{
+                        client.observe_agent_report(args.id,registration,record.command.id,&ObserveAgentReport {
+                            ownership_epoch:record.command.ownership_epoch,
+                            recovery:Some(AgentRecoveryAction::ControlFailure),
+                            progress:AgentProgress {session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),
+                                phase:AgentPhase::Unknown,summary:format!("Der angeforderte Session-Stopp konnte nicht verarbeitet werden: {error:#}")},
+                        }).await?;
+                        return Err(error);
+                    }
+                };
+                // Native SessionInterrupted is not a freezer/process-tree
+                // guarantee. Keep this accepted command and its workspace
+                // reservation; only an explicit resume may release the hold.
                 compaction::process(client, journal, &mut record, args, registration, false)
                     .await?;
                 if agent::capture(&mut record, args).await.is_ok() {

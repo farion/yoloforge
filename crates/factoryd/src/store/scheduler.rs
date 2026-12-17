@@ -1,6 +1,19 @@
 use super::*;
 
-const SYNC_CONFLICT_NOTE: &str = "Kein gemeinsamer Projektstand: Git-Konflikt in der Projektsynchronisierung auflösen.";
+const SYNC_CONFLICT_NOTE: &str = "Ein Gitkonflikt in der Projektsynchronisierung verhindert einen gemeinsamen Ausgangsstand für neue Aufträge.";
+
+fn synchronization_blocker(sync:&factory_protocol::project_sync::State)->(TicketState,String) {
+    if sync.head.is_none() && !sync.conflict.is_empty() {
+        return (TicketState::SourceGitConflict,format!("{}; betroffene Git-Stände: {}.",
+            SYNC_CONFLICT_NOTE.trim_end_matches('.'),sync.conflict.join(", ")));
+    }
+    if !sync.blocked.is_empty() {
+        return (TicketState::SourceUnavailable,format!("Die Projektsynchronisierung meldet: {}",
+            sync.blocked.iter().map(|(runner,cause)|format!("{runner}: {cause}")).collect::<Vec<_>>().join("; ")));
+    }
+    (TicketState::WaitingSynchronization,
+        "Die Runner synchronisieren den Projektstand; die Factory startet den Intent automatisch, sobald eine aktuelle Projektkopie bereitsteht.".into())
+}
 use std::collections::{BTreeMap, BTreeSet};
 mod logic;
 
@@ -109,6 +122,29 @@ fn ready_page(tx: &Transaction<'_>, project: ProjectId, priority: &BTreeSet<Tick
 #[cfg(test)]
 mod relational_scheduler_query_tests {
     use super::*;
+
+    #[test]
+    fn stateless_synchronization_waits_never_hide_concrete_checkout_or_git_errors() {
+        let mut sync=factory_protocol::project_sync::State::default();
+        let (state,note)=synchronization_blocker(&sync);
+        assert_eq!(state,TicketState::WaitingSynchronization);
+        assert_eq!(state.pill_status(),"technical");
+        assert!(note.contains("automatisch"));
+        sync.blocked.insert("runner-a".into(),"Permission denied: /work/project".into());
+        let (state,note)=synchronization_blocker(&sync);
+        assert_eq!(state,TicketState::SourceUnavailable);
+        assert_eq!(state.pill_status(),"error");
+        assert!(note.contains("runner-a: Permission denied: /work/project"));
+        sync.conflict=vec!["a".repeat(40),"b".repeat(40)];
+        let (state,note)=synchronization_blocker(&sync);
+        assert_eq!(state,TicketState::SourceGitConflict);
+        assert_eq!(state.pill_status(),"error");
+        assert!(note.contains(&sync.conflict[0]));
+        sync.head=Some("c".repeat(40));
+        sync.blocked.clear();
+        assert_eq!(synchronization_blocker(&sync).0,TicketState::WaitingSynchronization,
+            "Historical conflicts do not block a newly confirmed common head");
+    }
 
     #[test]
     fn stateless_scheduler_candidate_query_is_bounded_and_metadata_only() {
@@ -1802,29 +1838,25 @@ impl Store {
             }
             if p.runner_ids.is_empty() {
                 if let Some(sync) = &sync {
-                    let note = if sync.head.is_none() && !sync.conflict.is_empty() {
-                        SYNC_CONFLICT_NOTE
-                    } else {
-                        ""
-                    };
+                    let (state,note)=synchronization_blocker(sync);
                     // Report a real Git conflict, including one that appears while
                     // intents already wait. Normal synchronization needs no log line.
-                    let project_wait_notes = ["", super::routing::OLD_SYNC_WAIT_NOTE, SYNC_CONFLICT_NOTE]
-                        .map(str::to_owned).to_vec();
                     let mut cursor:Option<String>=None;
                     loop {
                         let mut statement=tx.prepare("SELECT t.id FROM tickets t WHERE t.project_id=$1
                             AND NOT t.draft AND factory_intent_lifecycle(t.status) IN ('backlog','ready')
-                            AND (t.status<>$2 OR (t.routing_note=ANY($5::text[]) AND t.routing_note<>$6))
+                            AND t.status IN ('backlog','ready','waiting_source','waiting_synchronization',
+                                'waiting_runner','waiting_capacity','source_unavailable','source_git_conflict')
+                            AND (t.status<>$2 OR t.routing_note<>$5)
                             AND ($3::text IS NULL OR t.id>$3) ORDER BY t.id LIMIT $4")?;
-                        let ids=statement.query_map(params![p.project_id.to_string(),TicketState::WaitingSource.code(),cursor,WORK_PAGE_SIZE,project_wait_notes,note],
+                        let ids=statement.query_map(params![p.project_id.to_string(),state.code(),cursor,WORK_PAGE_SIZE,note],
                             |r|r.get::<_,String>(0))?.collect::<pg::Result<Vec<_>>>()?;
                         let Some(last)=ids.last() else {break;};
                         cursor=Some(last.clone());
                         let ids=ids.into_iter().map(|id|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
                         for mut ticket in super::relational::tickets_for_ids(&tx,&ids)? {
-                            ticket.status=TicketState::WaitingSource;
-                            super::routing::note(&tx,&mut ticket,note)?;
+                            ticket.status=state;
+                            super::routing::note(&tx,&mut ticket,&note)?;
                         }
                     }
                 }
@@ -1835,7 +1867,11 @@ impl Store {
             active += super::validation::dispatch(&tx, p.project_id, (p.max_parallel as usize).saturating_sub(active))?;
             let mut cursor=None;
             loop {
-              let ready=ready_page(&tx,p.project_id,&priority,cursor.as_ref(),(p.max_parallel as usize).saturating_sub(active))?;
+              // Keep queued Intents' capacity status current even while every
+              // slot is occupied. These are metadata-only, bounded pages.
+              let slots=(p.max_parallel as usize).saturating_sub(active);
+              let ready=ready_page(&tx,p.project_id,&priority,cursor.as_ref(),
+                  if slots==0 {WORK_PAGE_SIZE} else {slots})?;
               let Some(last)=ready.last() else {break;};
               cursor=Some(last.clone());
               let ids=ready.iter().map(|candidate|candidate.id).collect::<Vec<_>>();
@@ -1847,12 +1883,18 @@ impl Store {
                     t.status = TicketState::Ready;
                     super::routing::note(&tx, &mut t, "")?;
                 }
+                 if candidate.assigned {
+                     continue;
+                 }
                  if active >= p.max_parallel as usize {
-                    continue;
-                }
-                if candidate.assigned {
-                    continue;
-                }
+                     if matches!(t.status,TicketState::Backlog|TicketState::Ready|TicketState::WaitingCapacity) {
+                         t.status=TicketState::WaitingCapacity;
+                         super::routing::note(&tx,&mut t,&format!(
+                             "Alle {} parallelen Ausführungsplätze dieses Projekts sind belegt; die Factory startet den Intent automatisch, sobald ein Platz frei wird.",
+                             p.max_parallel))?;
+                     }
+                     continue;
+                 }
                 let local_mcps = super::mcp::for_ticket(&tx, t.id, t.project_id)?;
                  if !super::mcp::allowed_for_ticket(&tx, &t, &local_mcps)? {
                      t.status=TicketState::McpProblem;
@@ -1898,16 +1940,16 @@ impl Store {
                          conversion_seed
                      } else if let Some((project,source,_)) = portable {
                          let Some(seed) = super::checkpoints::offline_project_seed(&tx,&project,&source)? else {
-                              t.status=TicketState::DispatchBlocked;
-                              super::routing::note(&tx,&mut t,"Der benötigte Projekt-Checkpoint fehlt; die Factory prüft die gespeicherte Projektquelle erneut.")?;
+                               t.status=TicketState::SourceUnavailable;
+                               super::routing::note(&tx,&mut t,"Der benötigte Projekt-Checkpoint fehlt; die Factory prüft die gespeicherte Projektquelle erneut.")?;
                              continue;
                          };
                          Some(seed)
                      } else {
                          if (project.setup.is_some() && !project.runner_bindings.contains_key(&runner))
                              || !has_runner_repository_source(&tx,&project,runner)? {
-                              t.status=TicketState::DispatchBlocked;
-                              super::routing::note(&tx,&mut t,"Die gespeicherte Projektquelle ist dem gewählten Runner nicht zugeordnet; die Factory prüft die Zuordnung erneut.")?;
+                               t.status=TicketState::SourceUnavailable;
+                               super::routing::note(&tx,&mut t,"Die gespeicherte Projektquelle ist dem gewählten Runner nicht zugeordnet; die Factory prüft die Zuordnung erneut.")?;
                              continue;
                          }
                          None
@@ -1920,8 +1962,8 @@ impl Store {
                      (runner, seed)
                  } else if let Some((project, source, offline)) = portable {
                     let Some(seed) = super::checkpoints::offline_project_seed(&tx, &project, &source)? else {
-                         t.status=TicketState::DispatchBlocked;
-                         super::routing::note(&tx, &mut t, "Der benötigte Projekt-Checkpoint fehlt; die Factory prüft die gespeicherte Projektquelle erneut.")?;
+                          t.status=TicketState::SourceUnavailable;
+                          super::routing::note(&tx, &mut t, "Der benötigte Projekt-Checkpoint fehlt; die Factory prüft die gespeicherte Projektquelle erneut.")?;
                         continue;
                     };
                      let runner = automatic_target(&tx, offline.then_some(source.runner_id), &t, &live, &counts)?;
@@ -1966,7 +2008,7 @@ impl Store {
                          eligible.push(runner);
                      }
                      let Some(runner) = strongest_runner(eligible, &live, &counts) else {
-                         t.status=if missing_source { TicketState::DispatchBlocked }
+                          t.status=if missing_source { TicketState::SourceUnavailable }
                              else if live.is_empty() {TicketState::WaitingRunner}
                              else if local_only {TicketState::ModelProblem}
                              else if !local_mcps.is_empty() {TicketState::McpProblem}

@@ -4,17 +4,33 @@ use factory_core::*;
 #[test]
 fn typed_blockers_and_transient_recovery_never_share_colors() {
     use crate::AgentRecoveryAction::*;
+    assert_eq!(McpProblem.failure_state(true).unwrap().label_de(),
+        TicketState::McpProblem.label_de());
+    assert_eq!(McpProblem.failure_state(true).unwrap().overview(),
+        TicketState::Validating.overview());
     for action in [StorageFull,PermissionDenied,InternalError,McpProblem,GitFailure,
-        ExternalFileMissing,ModelMissing,ModelUnavailable,ModelMismatch,WaitForSession,ServiceUnavailable] {
+        ExternalFileMissing,ModelMissing,ModelUnavailable,ModelMismatch,WaitForSession,ServiceUnavailable,ControlFailure] {
         for review in [true,false] {
             let state=action.failure_state(review).unwrap();
             assert_eq!(state.pill_status(),"error","{action:?}");
+            assert_eq!(state.overview(),if review {TicketState::Validating.overview()}
+                else {TicketState::InProgress.overview()},"{action:?}");
         }
         let wire=serde_json::to_vec(&action).unwrap();
         assert_eq!(serde_json::from_slice::<crate::AgentRecoveryAction>(&wire).unwrap(),action);
     }
-    for action in [ReconnectOpenCode,RestoreSession,DeliverPrompt,DeliverFollowup,WaitForPromptReceipt,WaitForRuntime] {
+    for action in [ReconnectOpenCode,RestoreSession,DeliverPrompt,DeliverFollowup,WaitForPromptReceipt,WaitForRuntime,
+        WaitForWorktree,WaitForTurn] {
         assert!(action.failure_state(false).is_none());
+    }
+    for action in [WaitForWorktree,WaitForTurn] {
+        for review in [true,false] {
+            let state=action.wait_state(review).unwrap();
+            assert_eq!(state.pill_status(),"technical");
+            assert!(!state.requires_attention());
+            assert_eq!(state.overview(),if review {TicketState::Validating.overview()}
+                else {TicketState::InProgress.overview()});
+        }
     }
 }
 
@@ -41,6 +57,42 @@ fn row(state:TicketState)->IntentRow {
         has_prompt:false,preview:String::new(),status:state,draft:state==TicketState::Draft,
         execution_command:None,requested_session:None,requested_runner:None,routing_note:String::new(),priority:1,
         created_unix_ms:1,updated_unix_ms:2,state_changed_unix_ms:2,attachment_count:0}
+}
+
+#[test]
+fn pause_and_resume_always_target_the_intents_own_session_or_current_review_source() {
+    let mut ticket=row(TicketState::ExecutionPaused).list_ticket();
+    let source=CommandId::new();
+    ticket.execution_command=Some(source);
+    let mut commands:Vec<RunnerCommand>=vec![serde_json::from_value(serde_json::json!({
+        "id":source,"stream_id":StreamId::new(),"runner_id":RunnerId::new(),"ownership_epoch":1,
+        "kind":"run_agent","state":"accepted","created_unix_ms":1,
+        "agent_spec":{"prompt":"work","profile":ExecutionProfile::default()}
+    })).unwrap()];
+    assert_eq!(crate::intent_resume_command(&ticket,&commands).unwrap().id,source);
+    assert!(crate::intent_pause_command(&ticket,&commands).is_none());
+    ticket.status=TicketState::InProgress;
+    assert_eq!(crate::intent_pause_command(&ticket,&commands).unwrap().id,source);
+    assert!(crate::intent_resume_command(&ticket,&commands).is_none());
+    ticket.status=TicketState::ExecutionResuming;
+    assert!(crate::intent_pause_command(&ticket,&commands).is_none());
+    assert!(crate::intent_resume_command(&ticket,&commands).is_none());
+    let reviewer=CommandId::new();
+    for (id,review_source,created) in [(reviewer,source,2),(CommandId::new(),CommandId::new(),3)] {
+        commands.push(serde_json::from_value(serde_json::json!({
+            "id":id,"stream_id":StreamId::new(),"runner_id":RunnerId::new(),"ownership_epoch":1,
+            "kind":"run_agent","state":"accepted","created_unix_ms":created,
+            "agent_spec":{"role":"reviewer","read_only":true,"review_of":ticket.id,
+                "review_source":review_source,"prompt":"review","profile":ExecutionProfile::default()}
+        })).unwrap());
+    }
+    ticket.status=TicketState::ValidationPaused;
+    assert_eq!(crate::intent_resume_command(&ticket,&commands).unwrap().id,reviewer,
+        "A newer review for another source is not the paused Intent's execution");
+    ticket.status=TicketState::Validating;
+    assert_eq!(crate::intent_pause_command(&ticket,&commands).unwrap().id,reviewer);
+    ticket.execution_command=Some(CommandId::new());
+    assert!(crate::intent_pause_command(&ticket,&commands).is_none());
 }
 
 #[test]

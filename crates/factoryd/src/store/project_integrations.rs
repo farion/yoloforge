@@ -4,6 +4,7 @@ use wire::MergerIntegrationStep;
 use std::path::Path;
 
 const FIELDS: &str = "sequence,source,command_id,oid,status,base_oid,resolution_oid,result_oid";
+pub(super) const PROCESSING_RETRY_MS:u64=30_000;
 pub(super) const FACTORY_INTEGRATED_SQL: &str = "i.status='integrated' AND i.result_oid IS NOT NULL";
 pub(super) const REPAIR_CONFLICT_SET: &str =
     "status='conflict',merger_command=NULL,merger_prepare=NULL,retry_after_ms=0";
@@ -28,9 +29,10 @@ pub(super) fn entry(db: &Connection, project: ProjectId, sequence: u64) -> Resul
 
 pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<wire::Integration>> {
     let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
-    let mut item=db.query_row(&format!("SELECT {fields},EXISTS(SELECT 1 FROM commands c
+    let mut item=db.query_row(&format!("SELECT {fields},(i.processing_token IS NOT NULL AND i.processing_until_ms>$2
+            OR EXISTS(SELECT 1 FROM commands c
             WHERE c.id IN (i.merger_prepare,i.merger_command) AND c.state IN ('pending','accepted')
-              AND NOT EXISTS(SELECT 1 FROM factory_merger_executions e WHERE e.command_id=c.id AND e.blocker IS NOT NULL)),
+               AND NOT EXISTS(SELECT 1 FROM factory_merger_executions e WHERE e.command_id=c.id AND e.blocker IS NOT NULL))),
             ({PERSONAL_RETRYABLE}),i.processing_failed,
             CASE WHEN i.status<>'integrated'
                 THEN COALESCE(me.blocker,CASE WHEN mc.state='failed' THEN 'agent_failed' END) END
@@ -38,7 +40,7 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
         LEFT JOIN factory_merger_executions me ON me.command_id=COALESCE(i.merger_command,i.merger_prepare)
         LEFT JOIN commands mc ON mc.id=i.merger_command
         WHERE i.command_id=$1"),
-        [source.to_string()], |row| {
+        params![source.to_string(),crate::unix_ms()], |row| {
             let mut item=decode(row)?;
             item.working=row.get(8)?;
             item.merger_retry_available=row.get(9)?;
@@ -50,9 +52,14 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
             Ok(item)
         }).optional()?;
     if let Some(item)=item.as_mut().filter(|item|item.blocker.as_deref()==Some("git_failed")) {
-        let project:String=db.query_row("SELECT project_id FROM project_integrations WHERE sequence=$1",
-            [item.sequence],|r|r.get(0))?;
-        item.delivery_reason=super::git_journal::integration_failure(db,project.parse().map_err(|_|StoreError::Internal)?,item.sequence)?;
+        let (project,retry):(String,u64)=db.query_row("SELECT project_id,retry_after_ms FROM project_integrations WHERE sequence=$1",
+            [item.sequence],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        item.delivery_reason=super::git_journal::integration_failure(db,project.parse().map_err(|_|StoreError::Internal)?,
+            item.sequence,retry.saturating_sub(PROCESSING_RETRY_MS))?;
+        if item.delivery_reason.is_none() {
+            item.blocker=Some("internal_failure".into());
+            item.delivery_reason=Some("Die Factory konnte die Projektintegration nicht verarbeiten und wiederholt denselben Verarbeitungsschritt automatisch.".into());
+        }
     }
     Ok(item)
 }
@@ -376,6 +383,7 @@ impl Store {
                 .collect::<pg::Result<Vec<_>>>()?;
             db.execute("UPDATE project_integrations SET processing_token=$1,processing_until_ms=$2,processing_failed=false
                 WHERE sequence=$3",params![token,now.saturating_add(600_000),sequence])?;
+            super::intent_state::integration_transition(&db,project,sequence)?;
             super::sync_targets::changed(&db,project)?;
             db.commit()?;
             (row,head,tips)
@@ -458,7 +466,7 @@ impl Store {
                 db.execute(
                     "UPDATE project_integrations SET retry_after_ms=$1,processing_failed=true,
                         processing_token=NULL,processing_until_ms=0 WHERE sequence=$2 AND status='queued'",
-                     params![now.saturating_add(30_000), sequence])?;
+                      params![now.saturating_add(PROCESSING_RETRY_MS), sequence])?;
                 super::intent_state::integration_transition(&db,id,sequence)?;
                 super::sync_targets::changed(&db,id)?;
                 db.commit()?;

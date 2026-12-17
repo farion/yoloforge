@@ -122,6 +122,7 @@ pub(super) fn terminate(tx: &Transaction<'_>, id: CommandId) -> Result<()> {
         v.summary = "Runtime removed; native compaction outcome not established".into();
         update(tx,&v,Some(previous))?;
         event(tx, "session.compaction", id.to_string(), &v)?;
+        super::intent_state::observe(tx,id)?;
     }
     Ok(())
 }
@@ -180,6 +181,7 @@ impl Store {
         };
         insert(tx,&value)?;
         event(tx, "session.compaction", id.to_string(), &value)?;
+        super::intent_state::observe(tx,id)?;
         let status = stream.status;
         super::work::save_stream(tx, &mut stream, status)?;
         Ok(value)
@@ -246,6 +248,7 @@ impl Store {
         value.revision.0=value.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
         update(&tx,&value,Some(previous))?;
         event(&tx, "session.compaction", id.to_string(), &value)?;
+        super::intent_state::observe(&tx,id)?;
         tx.commit()?;
         Ok(value)
     }

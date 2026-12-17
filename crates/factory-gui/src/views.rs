@@ -2437,6 +2437,24 @@ impl App {
                                 self.edit_task(id);
                             }
                         }
+                        if let Some(command)=factory_protocol::intent_resume_command(&ticket,&snapshot.commands) {
+                            if let Some(stream)=snapshot.streams.iter().find(|stream|stream.id==command.stream_id
+                                && stream.runner_id==command.runner_id && stream.ownership_epoch==command.ownership_epoch) {
+                                if design::button(ui,egui::Button::new(crate::tr!("Fortsetzen")),design::offline(self.online)).clicked() {
+                                    self.write(crate::tr!("Fortsetzen"),"POST",format!("/v1/streams/{}/control",stream.id),
+                                        json!(SetControl {request_id:RequestId::new(),expected_revision:stream.revision,action:ControlAction::Resume}));
+                                }
+                            }
+                        }
+                        if let Some(command)=factory_protocol::intent_pause_command(&ticket,&snapshot.commands) {
+                            if let Some(stream)=snapshot.streams.iter().find(|stream|stream.id==command.stream_id
+                                && stream.runner_id==command.runner_id && stream.ownership_epoch==command.ownership_epoch) {
+                                if design::button(ui,egui::Button::new(crate::tr!("Pausieren")),design::offline(self.online)).clicked() {
+                                    self.write(crate::tr!("Pausieren"),"POST",format!("/v1/streams/{}/control",stream.id),
+                                        json!(SetControl {request_id:RequestId::new(),expected_revision:stream.revision,action:ControlAction::Pause}));
+                                }
+                            }
+                        }
                         if intent_has_blocker(&ticket) && !problems.iter().any(|(problem, _)| !problem.reason.trim().is_empty()) {
                             let detail = intent_blocker_detail(&snapshot, &ticket).or_else(||
                                 (ticket.status != TicketState::RecoveryQueued
@@ -4008,10 +4026,10 @@ impl App {
         if let Some(control) = s.controls.iter().find(|v| v.stream_id == w.id) {
             if let Some(proof) = &control.proof {
                 if ui
-                    .button(crate::tr!("Ungeklärte Container-Steuerung wiederholen …"))
+                    .button(crate::tr!("Angeforderte Container-Steuerung erneut versuchen …"))
                     .clicked()
                 {
-                    self.dialog = Some(Dialog::form(crate::tr!("Container-Steuerung abgleichen"), crate::tr!("Nur die bereits bestätigte Containeridentität verwenden. Kein blinder Neustart und kein Umgehen ungeklärter Ausführung."), "POST", format!("/v1/streams/{}/control/retry", w.id), json!(RetryControl { request_id: RequestId::new(), expected_revision: w.revision, previous_request: control.request_id, expected_proof: proof.clone(), reason: String::new() })));
+                    self.dialog = Some(Dialog::form(crate::tr!("Container-Steuerung abgleichen"), crate::tr!("Den angeforderten Schritt für denselben Container erneut versuchen und danach seinen Zustand lesen; keine andere Ausführung starten."), "POST", format!("/v1/streams/{}/control/retry", w.id), json!(RetryControl { request_id: RequestId::new(), expected_revision: w.revision, previous_request: control.request_id, expected_proof: proof.clone(), reason: String::new() })));
                     ui.close();
                 }
             }
@@ -4234,7 +4252,11 @@ fn analysis_gear_angle(ui: &egui::Ui, animate: bool) -> f32 {
 
 fn intent_status_badge(ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket, animate: bool) {
     let label = implementation_startup_label(snapshot, ticket).unwrap_or_else(|| task_display_status(snapshot, ticket).into());
-    design::status_badge(ui, label.into(), intent_pill_color(ticket.status), animate);
+    let color=intent_pill_color(ticket.status);
+    ui.scope(|ui|design::status_badge(ui,label,color,animate)).response.on_hover_ui(|ui| {
+        ui.add(egui::Label::new(egui::RichText::new(crate::model::intent_status_description(snapshot,ticket))
+            .color(color)).wrap());
+    });
 }
 
 pub(crate) fn intent_pill_color(state: TicketState) -> egui::Color32 {
@@ -4402,6 +4424,40 @@ pub(crate) fn log_event_message(event: &FactoryEvent) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intent_pause_and_resume_actions_fit_the_first_frame_in_both_languages() {
+        fn text_rect(shape:&egui::Shape,text:&str)->Option<egui::Rect> {
+            match shape {
+                egui::Shape::Text(shape) if shape.galley.text()==text=>
+                    Some(egui::Rect::from_min_size(shape.pos,shape.galley.size())),
+                egui::Shape::Vec(shapes)=>shapes.iter().find_map(|shape|text_rect(shape,text)),
+                _=>None,
+            }
+        }
+        for language in [crate::i18n::Language::German,crate::i18n::Language::English] {
+            for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,900.0)] {
+                for (state,resume) in [(TicketState::InProgress,false),(TicketState::ExecutionPaused,true)] {
+                    let mut app=crate::tests::fixture();
+                    crate::i18n::set_language(language);
+                    let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+                    snapshot.questions.clear();
+                    snapshot.tickets[0].status=state;
+                    let (project,id)=(snapshot.tickets[0].project_id,snapshot.tickets[0].id);
+                    app.navigate(Target::IntentProblem(project,id));
+                    let ctx=app.backend.context().clone();
+                    let frame=ctx.run(egui::RawInput {
+                        screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                        ..Default::default()
+                    },|ctx| {egui::CentralPanel::default().show(ctx,|ui|app.session_tab(ui));});
+                    let label=if resume {crate::tr!("Fortsetzen")} else {crate::tr!("Pausieren")};
+                    let rect=frame.shapes.iter().find_map(|shape|text_rect(&shape.shape,label))
+                        .unwrap_or_else(||panic!("Missing {label} at {size:?}"));
+                    assert!(egui::Rect::from_min_size(egui::Pos2::ZERO,size).contains_rect(rect),"{rect:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn intent_details_show_current_failure_or_factory_note() {

@@ -61,6 +61,8 @@ impl Scope {
 #[derive(Default)]
 pub(super) struct Lanes {
     active: HashMap<CommandId, Lane>,
+    wait_reports: HashMap<CommandId, tokio::task::JoinHandle<Result<()>>>,
+    reported_wait: HashMap<CommandId, AgentProgress>,
     output: Output,
     next: usize,
 }
@@ -86,9 +88,21 @@ impl Lanes {
 
     pub fn retain(&mut self, pending: &[RunnerCommand]) {
         self.output.retain(|id, _| pending.iter().any(|c| c.id == *id));
+        self.reported_wait.retain(|id,_|pending.iter().any(|c|c.id==*id));
     }
 
     pub async fn collect(&mut self, health: &health::Health) -> Result<()> {
+        let reported:Vec<_>=self.wait_reports.iter().filter(|(_,task)|task.is_finished())
+            .map(|(id,_)|*id).collect();
+        for id in reported {
+            let result=self.wait_reports.remove(&id).expect("finished wait report").await?;
+            if result.is_err() {self.reported_wait.remove(&id);}
+            health.command(&format!("Command wait {id}"),&result);
+            if result.as_ref().err().is_some_and(|error|
+                error.downcast_ref().is_some_and(heartbeat::registration_lost)) {
+                return result;
+            }
+        }
         let finished: Vec<_> = self.active.iter().filter(|(_, lane)| lane.task.is_finished())
             .map(|(id, _)| *id).collect();
         let mut lease_error = None;
@@ -113,7 +127,12 @@ impl Lanes {
         registration: RegistrationId, health: &health::Health,
         readiness: &Arc<startup::Readiness>, command: &RunnerCommand,
     ) -> Result<()> {
-        if self.active.contains_key(&command.id) { return Ok(()); }
+        // A pending wait report must finish before actual work can publish
+        // newer progress; otherwise a slow telemetry response could turn a
+        // running command back into a wait. Other lanes remain independent.
+        if self.active.contains_key(&command.id) || self.wait_reports.contains_key(&command.id) {
+            return Ok(());
+        }
         let scope = Scope { command: command.clone(),
             plan: journal.workspace_plan(&workspace::key(command))?,
             observation_only: journal.record(command.id)?.is_some_and(|r| r.recovery_required) };
@@ -125,8 +144,21 @@ impl Lanes {
                     startup::Updates::new(client, registration, command).show("runner_wait", detail);
                 }
             }
+            if command.kind==CommandKind::RunAgent && command.state==CommandState::Accepted {
+                let report=wait_report(command,reason);
+                if command.agent_progress.as_ref()!=Some(&report.progress)
+                    && self.reported_wait.get(&command.id)!=Some(&report.progress) {
+                    self.reported_wait.insert(command.id,report.progress.clone());
+                    let (client,runner,id)=(client.clone(),args.id,command.id);
+                    self.wait_reports.insert(id,tokio::spawn(async move {
+                        client.observe_agent_report(runner,registration,id,&report).await?;
+                        Ok(())
+                    }));
+                }
+            }
             return Ok(());
         }
+        self.reported_wait.remove(&command.id);
         let (client, args, health, readiness) = (client.clone(), args.clone(), health.clone(), readiness.clone());
         let journal = journal.maintenance_lane()?;
         let mut output = Output::new();
@@ -154,9 +186,39 @@ impl Lanes {
     }
 }
 
+fn wait_report(command:&RunnerCommand, reason:policy::Blocker)->factory_protocol::ObserveAgentReport {
+    factory_protocol::ObserveAgentReport {
+        ownership_epoch:command.ownership_epoch,
+        recovery:Some(if reason==policy::Blocker::Session {
+            factory_protocol::AgentRecoveryAction::WaitForTurn
+        } else {factory_protocol::AgentRecoveryAction::WaitForWorktree}),
+        progress:AgentProgress {session_id:command.session_id(),message_id:agent_message_id(command.id),
+            phase:AgentPhase::Unknown,summary:format!("{}; der Runner setzt den Auftrag nach der Freigabe automatisch fort.",reason.detail())},
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wait_reports_keep_native_identity_and_distinguish_turn_and_workspace_dependencies() {
+        let scope=scope(ProjectId::new(),"worktrees/intent");
+        for reason in [policy::Blocker::Session,policy::Blocker::Preparation,
+            policy::Blocker::Worktree,policy::Blocker::Git] {
+            let report=wait_report(&scope.command,reason);
+            assert_eq!(report.ownership_epoch,scope.command.ownership_epoch);
+            assert_eq!(report.progress.session_id,scope.command.session_id());
+            assert_eq!(report.progress.message_id,agent_message_id(scope.command.id));
+            assert_eq!(report.progress.phase,AgentPhase::Unknown);
+            assert!(report.progress.summary.contains(reason.detail()));
+            let action=report.recovery.unwrap();
+            assert!(action.failure_state(false).is_none());
+            assert_eq!(action.wait_state(false).unwrap().pill_status(),"technical");
+            assert_eq!(action.wait_state(true).unwrap().overview(),TicketState::Validating.overview());
+            assert_eq!(action==AgentRecoveryAction::WaitForTurn,reason==policy::Blocker::Session);
+        }
+    }
 
     fn scope(project: ProjectId, path: &str) -> Scope {
         let command: RunnerCommand = serde_json::from_value(serde_json::json!({

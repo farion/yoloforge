@@ -33082,7 +33082,27 @@
           "validation_token_limit",
           "implementation_needs_approval",
           "discussion_needs_approval",
-          "validation_needs_approval"
+          "validation_needs_approval",
+          "validation_mcp_problem",
+          "validation_waiting_worktree",
+          "execution_waiting_turn",
+          "validation_waiting_turn",
+          "source_git_conflict",
+          "execution_compaction_queued",
+          "execution_compacting",
+          "execution_compaction_reconciling",
+          "validation_compaction_queued",
+          "validation_compacting",
+          "validation_compaction_reconciling",
+          "execution_pausing",
+          "execution_paused",
+          "execution_resuming",
+          "validation_pausing",
+          "validation_paused",
+          "validation_resuming",
+          "execution_control_failure",
+          "validation_control_failure",
+          "validation_file_missing"
         ],
         "x-intent-state-contract": [
           {
@@ -34186,6 +34206,230 @@
               "manual",
               "cancel"
             ]
+          },
+          {
+            "code": "validation_mcp_problem",
+            "overview": "Validation",
+            "labels": {
+              "de": "MCP Problem",
+              "en": "MCP problem"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_waiting_worktree",
+            "overview": "Validation",
+            "labels": {
+              "de": "Wartet auf Worktree",
+              "en": "Waiting for worktree"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_waiting_turn",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Wartet auf Session",
+              "en": "Waiting for session"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_waiting_turn",
+            "overview": "Validation",
+            "labels": {
+              "de": "Wartet auf Session",
+              "en": "Waiting for session"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "source_git_conflict",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Gitkonflikt",
+              "en": "Git conflict"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_compaction_queued",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Wartet auf Compaction",
+              "en": "Waiting for compaction"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_compacting",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Context wird komprimiert",
+              "en": "Compacting context"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_compaction_reconciling",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Compaction wird abgeglichen",
+              "en": "Reconciling compaction"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_compaction_queued",
+            "overview": "Validation",
+            "labels": {
+              "de": "Wartet auf Compaction",
+              "en": "Waiting for compaction"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_compacting",
+            "overview": "Validation",
+            "labels": {
+              "de": "Context wird komprimiert",
+              "en": "Compacting context"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_compaction_reconciling",
+            "overview": "Validation",
+            "labels": {
+              "de": "Compaction wird abgeglichen",
+              "en": "Reconciling compaction"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_pausing",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Pausieren",
+              "en": "Pausing"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_paused",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Pausiert",
+              "en": "Paused"
+            },
+            "actions": [
+              "resume",
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_resuming",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Fortsetzen",
+              "en": "Resuming"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_pausing",
+            "overview": "Validation",
+            "labels": {
+              "de": "Pausieren",
+              "en": "Pausing"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_paused",
+            "overview": "Validation",
+            "labels": {
+              "de": "Pausiert",
+              "en": "Paused"
+            },
+            "actions": [
+              "resume",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_resuming",
+            "overview": "Validation",
+            "labels": {
+              "de": "Fortsetzen",
+              "en": "Resuming"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_control_failure",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Session-Steuerungsfehler",
+              "en": "Session control error"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_control_failure",
+            "overview": "Validation",
+            "labels": {
+              "de": "Session-Steuerungsfehler",
+              "en": "Session control error"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_file_missing",
+            "overview": "Validation",
+            "labels": {
+              "de": "Externe Datei fehlt",
+              "en": "External file missing"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
           }
         ]
       },
@@ -34981,7 +35225,10 @@
           "GitFailure",
           "ExternalFileMissing",
           "ModelUnavailable",
-          "ServiceUnavailable"
+          "ServiceUnavailable",
+          "WaitForWorktree",
+          "WaitForTurn",
+          "ControlFailure"
         ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },

@@ -5,20 +5,16 @@ use super::*;
 /// transaction. Question and command writes call this, never a polling repair.
 pub(super) fn observe(tx: &Transaction<'_>, command: CommandId) -> Result<()> {
     let rows=tx.prepare("SELECT t.id FROM tickets t WHERE t.execution_command=$1
-        AND t.status IN ('discussion_preparing','discussion_running','discussion_needs_reply',
-             'discussion_needs_decision','discussion_waiting_runner','discussion_needs_approval','implementation_needs_approval','implementation_preparing',
-            'implementation_starting','implementation_needs_reply','implementation_waiting_runner','manual_held','in_progress','handoff_pending',
-            'execution_reconnecting','execution_restoring_session','execution_delivering_prompt','execution_delivering_followup',
-            'execution_model_missing','execution_model_mismatch','execution_waiting_session','execution_waiting_prompt_receipt','execution_waiting_runtime',
-            'execution_mcp_problem','storage_full','permission_denied','file_missing','git_failure','service_unavailable','internal_failure')
+        AND factory_intent_lifecycle(t.status)='in_progress'
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
         .query_map([command.to_string()],|r|r.get::<_,String>(0))?
         .collect::<pg::Result<Vec<_>>>()?;
     for raw in rows {
         let mut ticket=relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
         let previous=ticket.status;
+        let previous_detail=ticket.routing_note.clone();
         refine(tx,&mut ticket)?;
-        if ticket.status!=previous { scheduler::save_ticket(tx,&mut ticket)?; }
+        if ticket.status!=previous || ticket.routing_note!=previous_detail { scheduler::save_ticket(tx,&mut ticket)?; }
     }
     let rows=tx.prepare("SELECT t.id FROM tickets t JOIN validations v ON v.ticket_id=t.id
         WHERE v.reviewer_id=$1 AND v.retired=0 AND v.source_id=t.execution_command
@@ -29,13 +25,15 @@ pub(super) fn observe(tx: &Transaction<'_>, command: CommandId) -> Result<()> {
     for raw in rows {
         let mut ticket=relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
         let previous=ticket.status;
+        let previous_detail=ticket.routing_note.clone();
         refine(tx,&mut ticket)?;
-        if ticket.status!=previous { scheduler::save_ticket(tx,&mut ticket)?; }
+        if ticket.status!=previous || ticket.routing_note!=previous_detail { scheduler::save_ticket(tx,&mut ticket)?; }
     }
     Ok(())
 }
 
 pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
+    let previous=ticket.status;
     // `draft` is a legacy transport projection, never an independent state.
     ticket.draft=ticket.status==TicketState::Draft;
     if ticket.status==TicketState::Draft {return Ok(());}
@@ -46,16 +44,29 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
             |r|r.get(0)).optional()?;
         let command=reviewer.map(|id|id.parse().map_err(|_|StoreError::Internal))
             .transpose()?.map(|id|command_storage::load(tx,id)).transpose()?;
+        if let Some(activity)=command.as_ref().map(|command|pause_activity(tx,command,true)).transpose()?.flatten() {
+            ticket.status=activity.0;
+            ticket.routing_note=activity.1;
+            return Ok(());
+        }
         if command.is_some() || !matches!(ticket.status,TicketState::ValidationManualQueued
-            |TicketState::ValidationModelProblem|TicketState::ValidationTokenLimit) {
+            |TicketState::ValidationModelProblem|TicketState::ValidationTokenLimit|TicketState::ValidationBlocked) {
             let questions=match &command {
                 Some(command)=>reply_status(tx,command.id)?,
                 None=>ReplyStatus::default(),
             };
-            let recovery = command.as_ref().map(|command| recovery_action(tx, command.id)).transpose()?.flatten();
-            ticket.status=recovery.and_then(|action|action.failure_state(true))
-                .unwrap_or_else(||review_state(command.as_ref(),questions));
-            if recovery.is_some_and(|action|action.failure_state(true).is_some()) {
+            let recovery = command.as_ref().filter(|command|command.state==CommandState::Accepted)
+                .map(|command| recovery_action(tx, command.id)).transpose()?.flatten();
+            let compaction=command.as_ref().map(|command|compaction_activity(tx,command,true)).transpose()?.flatten();
+            ticket.status=if questions.needs_reply {review_state(command.as_ref(),questions)}
+                else {recovery.and_then(|action|action.failure_state(true).or_else(||action.wait_state(true)))
+                    .or_else(||compaction.as_ref().map(|activity|activity.0))
+                    .unwrap_or_else(||review_state(command.as_ref(),questions))};
+            if resolved_blocker(previous,ticket.status) {ticket.routing_note.clear();}
+            if let Some(activity)=compaction.filter(|activity|ticket.status==activity.0) {
+                ticket.routing_note=activity.1;
+            }
+            if !questions.needs_reply && recovery.is_some_and(|action|action.failure_state(true).or_else(||action.wait_state(true)).is_some()) {
                 if let Some(detail)=command.as_ref().and_then(|c|c.agent_progress.as_ref()) {
                     ticket.routing_note=detail.summary.clone();
                 }
@@ -85,6 +96,11 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
         |TicketState::ImplementationNeedsReply|TicketState::ImplementationNeedsApproval|TicketState::ImplementationWaitingRunner|TicketState::ManualHeld|TicketState::HandoffPending);
     if !eligible {return Ok(());}
     let command=command_storage::load(tx,command)?;
+    if let Some(activity)=pause_activity(tx,&command,false)? {
+        ticket.status=activity.0;
+        ticket.routing_note=activity.1;
+        return Ok(());
+    }
     let discussion=command.agent_spec.as_ref().is_some_and(|s|s.discussion)
         || ticket.status.is_discussion();
     let questions=reply_status(tx,command.id)?;
@@ -101,6 +117,7 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
         params![command.stream_id.to_string(),ticket.id.to_string(),command.id.to_string()],|r|r.get(0))?;
     let followup_queued = manually_held && command.state == CommandState::Succeeded
         && manual_sessions::has_deferred(tx, command.session_root())?;
+    let compaction=compaction_activity(tx,&command,false)?;
     ticket.status=if questions.needs_reply {
         match (discussion,questions.needs_approval) {
             (true,true)=>TicketState::DiscussionNeedsApproval,
@@ -110,12 +127,14 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
         }
     } else if command.state==CommandState::Accepted && recovery.is_some() {
         let action=recovery.unwrap();
-        if action.failure_state(false).is_some() {
+        if action.failure_state(false).or_else(||action.wait_state(false)).is_some() {
             if let Some(detail)=command.agent_progress.as_ref() {
                 ticket.routing_note=detail.summary.clone();
             }
         }
         recovery_state(action)
+    } else if let Some(activity)=&compaction {
+        activity.0
     } else if awaiting_runner {
         if discussion {TicketState::DiscussionWaitingRunner} else {TicketState::ImplementationWaitingRunner}
     } else if handoff_pending {
@@ -144,7 +163,59 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     } else {
         implementation_state(command.kind, command.state, manually_held, followup_queued)
     };
+    if resolved_blocker(previous,ticket.status) {ticket.routing_note.clear();}
+    if let Some(activity)=compaction.filter(|activity|ticket.status==activity.0) {
+        ticket.routing_note=activity.1;
+    }
     Ok(())
+}
+
+fn resolved_blocker(previous:TicketState,current:TicketState)->bool {
+    if previous.is_session_operation() && !current.is_session_operation() && current.pill_status()!="error" {
+        return true;
+    }
+    previous!=current && (matches!(previous.pill_status(),"technical"|"error") || previous.is_session_operation())
+        && !current.is_session_operation()
+        && (current.pill_status()=="working" || current.permits("answer"))
+}
+
+fn pause_operation(state:PauseState,review:bool)->Option<TicketState> {
+    Some(match (state,review) {
+        (PauseState::Requested|PauseState::InterruptUnverified,false)=>TicketState::ExecutionPausing,
+        (PauseState::Requested|PauseState::InterruptUnverified,true)=>TicketState::ValidationPausing,
+        (PauseState::HeldBeforeExecution|PauseState::Frozen|PauseState::SessionInterrupted,false)=>TicketState::ExecutionPaused,
+        (PauseState::HeldBeforeExecution|PauseState::Frozen|PauseState::SessionInterrupted,true)=>TicketState::ValidationPaused,
+        (PauseState::ResumeRequested,false)=>TicketState::ExecutionResuming,
+        (PauseState::ResumeRequested,true)=>TicketState::ValidationResuming,
+        (PauseState::Released,_)=>return None,
+    })
+}
+
+fn compaction_operation(state:CompactionState,review:bool)->Option<TicketState> {
+    Some(match (state,review) {
+        (CompactionState::Requested,false)=>TicketState::ExecutionCompactionQueued,
+        (CompactionState::Requested,true)=>TicketState::ValidationCompactionQueued,
+        (CompactionState::Admitted|CompactionState::Running,false)=>TicketState::ExecutionCompacting,
+        (CompactionState::Admitted|CompactionState::Running,true)=>TicketState::ValidationCompacting,
+        (CompactionState::Unknown,false)=>TicketState::ExecutionCompactionReconciling,
+        (CompactionState::Unknown,true)=>TicketState::ValidationCompactionReconciling,
+        _=>return None,
+    })
+}
+
+fn pause_activity(tx:&Transaction<'_>,command:&RunnerCommand,review:bool)->Result<Option<(TicketState,String)>> {
+    if recovery_action(tx,command.id)?==Some(AgentRecoveryAction::ControlFailure) {return Ok(None);}
+    let control=super::controls::load(tx,command.stream_id)?.filter(|control|
+        (control.command_id.is_none() || control.command_id==Some(command.id))
+            && (matches!(command.state,CommandState::Pending|CommandState::Accepted)
+                || control.state==PauseState::SessionInterrupted));
+    Ok(control.and_then(|control|pause_operation(control.state,review).map(|state|(state,control.summary))))
+}
+
+fn compaction_activity(tx:&Transaction<'_>,command:&RunnerCommand,review:bool)->Result<Option<(TicketState,String)>> {
+    if command.state!=CommandState::Accepted {return Ok(None);}
+    Ok(super::compaction::latest(tx,command.id)?.and_then(|compaction|
+        compaction_operation(compaction.state,review).map(|state|(state,compaction.summary))))
 }
 
 pub(super) fn implementation_state(
@@ -169,6 +240,7 @@ fn recovery_action(tx:&Transaction<'_>, command:CommandId)->Result<Option<AgentR
 
 fn recovery_state(action:AgentRecoveryAction)->TicketState {
     if let Some(state)=action.failure_state(false) { return state; }
+    if let Some(state)=action.wait_state(false) { return state; }
     match action {
         AgentRecoveryAction::ReconnectOpenCode=>TicketState::ExecutionReconnecting,
         AgentRecoveryAction::RestoreSession=>TicketState::ExecutionRestoringSession,
@@ -309,9 +381,10 @@ pub(super) fn integration_state(row:&factory_protocol::project_sync::Integration
         match row.blocker.as_deref() {
             Some("git_failed")=>TicketState::ValidationGitFailure,
             Some("model_missing"|"claude_agent_unconfigured")=>TicketState::IntegrationModelProblem,
-            Some("agent_failed"|"execution_idle")=>TicketState::IntegrationFailure,
-            Some("opencode_unavailable")=>TicketState::IntegrationReconnecting,
-            Some(_)=>TicketState::IntegrationRetry,
+            Some("agent_failed"|"execution_idle"|"internal_failure"|"workspace_failed")=>TicketState::IntegrationFailure,
+            Some("opencode_unavailable"|"archive_failed"|"prompt_unconfirmed")=>TicketState::IntegrationReconnecting,
+            Some(_)=>TicketState::IntegrationFailure,
+            None if row.working=>TicketState::IntegrationRetry,
             None=>TicketState::IntegrationQueued,
         }
     }
@@ -379,6 +452,102 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stateless_pause_and_compaction_operations_preserve_phase_color_and_resume_permissions() {
+        for review in [false,true] {
+            let column=if review {TicketState::Validating.overview()} else {TicketState::InProgress.overview()};
+            for pause in [PauseState::Requested,PauseState::InterruptUnverified,PauseState::ResumeRequested] {
+                let state=pause_operation(pause,review).unwrap();
+                assert_eq!(state.overview(),column);
+                assert_eq!(state.pill_status(),"working");
+                assert!(!state.permits("resume"));
+            }
+            for pause in [PauseState::Frozen,PauseState::HeldBeforeExecution,PauseState::SessionInterrupted] {
+                let state=pause_operation(pause,review).unwrap();
+                assert_eq!(state.overview(),column);
+                assert_eq!(state.pill_status(),"user");
+                assert!(state.requires_attention());
+                assert!(state.permits("resume"));
+            }
+            assert!(pause_operation(PauseState::Released,review).is_none());
+            for (compaction,pill) in [(CompactionState::Requested,"technical"),
+                (CompactionState::Admitted,"working"),(CompactionState::Running,"working"),
+                (CompactionState::Unknown,"technical")] {
+                let state=compaction_operation(compaction,review).unwrap();
+                assert_eq!(state.overview(),column);
+                assert_eq!(state.pill_status(),pill);
+                assert!(!state.requires_attention());
+            }
+            for terminal in [CompactionState::Succeeded,CompactionState::Failed,CompactionState::Rejected,CompactionState::Aborted] {
+                assert!(compaction_operation(terminal,review).is_none());
+            }
+        }
+        assert!(resolved_blocker(TicketState::ExecutionPaused,TicketState::RecoveryQueued));
+        assert!(resolved_blocker(TicketState::ValidationCompacting,TicketState::ValidationQueued));
+        assert!(resolved_blocker(TicketState::ExecutionResuming,TicketState::InProgress));
+    }
+
+    #[test]
+    fn stateless_resumed_work_and_questions_drop_the_previous_wait_or_error_cause() {
+        for (previous,current) in [
+            (TicketState::WaitingWorktree,TicketState::InProgress),
+            (TicketState::ExecutionWaitingTurn,TicketState::InProgress),
+            (TicketState::ValidationWaitingWorktree,TicketState::Validating),
+            (TicketState::ValidationWaitingTurn,TicketState::ValidationNeedsApproval),
+            (TicketState::InternalFailure,TicketState::ExecutionRestoringSession),
+        ] {
+            assert!(resolved_blocker(previous,current),"{previous:?} -> {current:?}");
+        }
+        assert!(!resolved_blocker(TicketState::InternalFailure,TicketState::InternalFailure));
+        assert!(!resolved_blocker(TicketState::InProgress,TicketState::WaitingWorktree));
+        assert!(!resolved_blocker(TicketState::WaitingWorktree,TicketState::PermissionDenied));
+    }
+
+    #[test]
+    fn stateless_integration_failure_is_red_and_clears_after_factory_integration() {
+        use factory_protocol::project_sync::{Integration,IntegrationStatus};
+        let mut integration=Integration {sequence:1,source:"intent".into(),command:Some(CommandId::new()),
+            oid:"a".repeat(40),status:IntegrationStatus::Queued,base:None,resolution:None,result:None,
+            target_confirmed:false,delivery_reason:None,merger_retry_available:false,working:false,blocker:None};
+        assert_eq!(integration_state(&integration),TicketState::IntegrationQueued);
+        integration.working=true;
+        assert_eq!(integration_state(&integration),TicketState::IntegrationRetry);
+        integration.working=false;
+        for (blocker,state) in [
+            ("git_failed",TicketState::ValidationGitFailure),
+            ("model_missing",TicketState::IntegrationModelProblem),
+            ("agent_failed",TicketState::IntegrationFailure),
+            ("internal_failure",TicketState::IntegrationFailure),
+            ("workspace_failed",TicketState::IntegrationFailure),
+            ("unsupported_blocker",TicketState::IntegrationFailure),
+        ] {
+            integration.blocker=Some(blocker.into());
+            assert_eq!(integration_state(&integration),state);
+            assert_eq!(state.pill_status(),"error");
+        }
+        for blocker in ["opencode_unavailable","archive_failed","prompt_unconfirmed"] {
+            integration.blocker=Some(blocker.into());
+            assert_eq!(integration_state(&integration),TicketState::IntegrationReconnecting);
+            assert_eq!(integration_state(&integration).pill_status(),"technical");
+        }
+        integration.status=IntegrationStatus::Integrated;
+        integration.result=Some("b".repeat(40));
+        assert_eq!(integration_state(&integration),TicketState::TargetMainConfirmed,
+            "A stale error cannot downgrade a completed Factory integration");
+    }
+
+    #[test]
+    fn stateless_permission_requests_are_distinct_from_user_questions() {
+        let command:RunnerCommand=serde_json::from_value(serde_json::json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+            "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1
+        })).unwrap();
+        let status=review_state(Some(&command),ReplyStatus {
+            needs_reply:true,needs_approval:true,submitted:false,
+        });
+        assert_eq!(status,TicketState::ValidationNeedsApproval);
+        assert_eq!(status.pill_status(),"user");
+    }
     #[test]
     fn stateless_assigned_continuation_is_implementation_not_runner_queue() {
         for (command, expected) in [

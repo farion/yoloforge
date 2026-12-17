@@ -32,14 +32,15 @@ pub(super) fn output_preview(stdout: &str, stderr: &str) -> String {
     preview
 }
 
-pub(super) fn integration_failure(db:&Connection, project:ProjectId, integration:u64)->Result<Option<String>> {
+pub(super) fn integration_failure(db:&Connection, project:ProjectId, integration:u64,started_since:u64)->Result<Option<String>> {
     let failed:Option<(Option<i32>,bool,Option<Vec<u8>>)>=db.query_row(
         "SELECT g.exit_code,g.spawn_failed,o.stderr FROM project_merger_git_operations g
          LEFT JOIN project_merger_git_output o ON o.operation_sequence=g.sequence
-         WHERE g.project_id=$1 AND g.integration_sequence=$2
+          WHERE g.project_id=$1 AND g.integration_sequence=$2
+            AND g.started_ms>=$3
            AND g.integration_step IS NULL AND (g.spawn_failed OR g.exit_code IS DISTINCT FROM 0)
          ORDER BY g.sequence DESC LIMIT 1",
-        params![project.to_string(),integration],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+        params![project.to_string(),integration,started_since],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
     Ok(failed.map(|(exit,spawn,stderr)| {
         let detail=stderr.map(|bytes|String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
         let detail=detail.split_whitespace().collect::<Vec<_>>().join(" ");

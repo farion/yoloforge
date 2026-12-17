@@ -317,7 +317,7 @@ pub(crate) fn intent_status_description(s: &Snapshot, t: &Ticket) -> String {
     let detail = if t.status.permits("accept") || t.status.completed() {
         None
     } else {
-        intent_blocker_detail(s,t).or_else(||visible_routing_note(t)).or_else(|| {
+        visible_routing_note(t).or_else(||intent_blocker_detail(s,t)).or_else(|| {
             let command = if t.status.lifecycle()==TicketState::Validating {
                 s.commands.iter().rev().find(|c|c.agent_spec.as_ref()
                     .is_some_and(|a|a.review_of==Some(t.id)))

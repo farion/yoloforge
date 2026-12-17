@@ -30,8 +30,35 @@ async fn report_control(
 
 struct Cleanup(Config);
 
+#[test]
+fn freezer_state_reconciliation_never_repeats_a_recorded_external_write() {
+    for observed in [false,true] {
+        for requested in [false,true] {
+            for attempted in [false,true] {
+                let result=super::freezer_write_required(attempted,observed,requested);
+                if attempted && observed!=requested {
+                    let cause=result.unwrap_err().to_string();
+                    assert!(cause.contains(&format!("Paused={observed}")));
+                    assert!(cause.contains(&format!("Paused={requested}")));
+                } else {
+                    assert_eq!(result.unwrap(),observed!=requested);
+                }
+            }
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn replaced_control_during_report_is_reconciled_without_exiting_runner() {
+    control_report_case(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn control_failure_reports_its_concrete_cause_without_starting_another_runtime() {
+    control_report_case(false).await;
+}
+
+async fn control_report_case(replaced:bool) {
     let dir = tempfile::tempdir().unwrap();
     let runner = RunnerId::new();
     let command = RunnerCommand {
@@ -60,10 +87,19 @@ async fn replaced_control_during_report_is_reconciled_without_exiting_runner() {
         previous_status: StreamState::Running,
     };
     let state = Arc::new(Mutex::new(original.clone()));
-    let router=Router::new().route("/v1/runners/{runner}/commands/{id}/control",get(fetch_control).post(|State(state):State<Arc<Mutex<StreamControl>>>|async move {
+    let router=if replaced {Router::new().route("/v1/runners/{runner}/commands/{id}/control",get(fetch_control).post(|State(state):State<Arc<Mutex<StreamControl>>>|async move {
         state.lock().unwrap().request_id=RequestId::new();
         (axum::http::StatusCode::CONFLICT,Json(json!({"code":"work_conflict","message":"Superseded request","request_id":RequestId::new(),"current_revision":null})))
-    })).with_state(state.clone());
+    }))} else {Router::new().route("/v1/runners/{runner}/commands/{id}/control",get(fetch_control).post(report_control))};
+    let observed=Arc::new(Mutex::new(None));
+    let capture=observed.clone();
+    let response=command.clone();
+    let router=router.route("/v1/runners/{runner}/commands/{id}/observe",
+        axum::routing::post(move |Json(body):Json<factory_protocol::ObserveAgentReport>| {
+            let capture=capture.clone();
+            let response=response.clone();
+            async move {*capture.lock().unwrap()=Some(body);Json(response)}
+        })).with_state(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -91,7 +127,17 @@ async fn replaced_control_during_report_is_reconciled_without_exiting_runner() {
     )
     .await
     .unwrap());
-    assert_ne!(state.lock().unwrap().request_id, original.request_id);
+    if replaced {
+        assert_ne!(state.lock().unwrap().request_id, original.request_id);
+        assert!(observed.lock().unwrap().is_none(),"A superseded request cannot publish an old error");
+    } else {
+        let report=observed.lock().unwrap().clone().expect("concrete control error");
+        assert_eq!(report.recovery,Some(factory_protocol::AgentRecoveryAction::ControlFailure));
+        assert!(report.progress.summary.starts_with("Container-Steuerung: "));
+        assert!(!report.progress.summary.contains("unverified"));
+        assert_eq!(report.progress.session_id,command.session_id());
+        assert_eq!(state.lock().unwrap().state,PauseState::InterruptUnverified);
+    }
     assert!(record.container_actions.is_empty());
     server.abort();
 }

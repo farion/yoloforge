@@ -18,16 +18,16 @@ pub struct Receipt {
 fn summary(state: CompactionState) -> &'static str {
     match state {
         CompactionState::Requested => "Awaiting compaction admission",
-        CompactionState::Admitted => "Compaction admitted; completion not yet verified",
+        CompactionState::Admitted => "OpenCode admitted compaction; the Runner is reading its current state",
         CompactionState::Running => "Native compaction is running",
         CompactionState::Succeeded => "Native compaction completed; original session retained",
         CompactionState::Failed => "Native compaction failed; inspect archived session",
-        CompactionState::Aborted => "Runtime removed; native compaction outcome not established",
+        CompactionState::Aborted => "Runtime removed; compaction processing stopped",
         CompactionState::Rejected => {
             "Compaction not submitted or definitively rejected; no automatic retry"
         }
         CompactionState::Unknown => {
-            "Compaction delivery or result uncertain; read-only reconciliation, no resubmission"
+            "The Runner is rereading the existing compaction request without resubmitting it"
         }
     }
 }
@@ -76,6 +76,7 @@ pub async fn process(
             && receipt.request.command_id == request.command_id,
         "Compaction request changed"
     );
+    let mut observation_error=None;
     if !receipt.state.terminal() {
         if !receipt.attempted && !allow_new {
             receipt.state = CompactionState::Rejected;
@@ -92,7 +93,15 @@ pub async fn process(
             .await
             {
                 Ok(state) => state,
-                Err(_) => CompactionState::Unknown,
+                Err(error) => {
+                    let mut detail=format!("Compaction-Abgleich: {error:#}")
+                        .split_whitespace().collect::<Vec<_>>().join(" ");
+                    let mut end=detail.len().min(240);
+                    while !detail.is_char_boundary(end) {end-=1;}
+                    detail.truncate(end);
+                    observation_error=Some(detail);
+                    CompactionState::Unknown
+                },
             };
         }
         record
@@ -109,7 +118,7 @@ pub async fn process(
                 request_id: request.request_id,
                 ownership_epoch: record.command.ownership_epoch,
                 state: receipt.state,
-                summary: summary(receipt.state).into(),
+                summary: observation_error.unwrap_or_else(||summary(receipt.state).into()),
             },
         )
         .await?;
