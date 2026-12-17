@@ -7063,16 +7063,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private boolean clearSentDraft(String key,JSONObject content,JSONObject attachments,String... fields)throws Exception{
         synchronized(Vault.class){
             JSONObject draft=vault.get(key);
-            if(draft==null)return true;
-            for(String field:fields){
-                if(field.equals("grill_me")){
-                    if(draft.optBoolean(field)!=content.optBoolean(field))return false;
-                }else if(!Objects.equals(draft.optString(field),content.optString(field)))return false;
-            }
-            for(String field:List.of("images","files")){
-                JSONArray saved=draft.optJSONArray(field), sent=attachments.optJSONArray(field);
-                if(!Objects.equals(saved==null?"[]":saved.toString(),sent==null?"[]":sent.toString()))return false;
-            }
+            if(!SubmittedDraft.matches(draft,content,attachments,fields))return false;
             vault.put(key,null);return true;
         }
     }
