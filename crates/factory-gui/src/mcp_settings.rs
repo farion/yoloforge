@@ -968,6 +968,18 @@ fn project_grant_row(
     });
 }
 
+pub(crate) fn intent_names(ui: &mut egui::Ui, app: &mut App, ids: &[String]) -> Vec<String> {
+    let mut state = std::mem::take(&mut app.mcp_settings);
+    if !ids.is_empty() {
+        state.choices.refresh(ui, app, CHOICES);
+    }
+    let names = ids.iter().map(|id| state.choices.saved.as_ref()
+        .and_then(|choices| choices.iter().find(|choice| &choice.id == id && !choice.name.trim().is_empty()))
+        .map_or_else(|| id.clone(), |choice| choice.name.clone())).collect();
+    app.mcp_settings = state;
+    names
+}
+
 pub fn task_choices(
     ui: &mut egui::Ui,
     app: &mut App,
@@ -2064,6 +2076,33 @@ mod tests {
             .any(|command| matches!(command, egui::OutputCommand::OpenUrl(_))));
         assert!(editor.oauth_wait.is_some());
         assert!(app.settings.pending.is_empty());
+    }
+
+    #[test]
+    fn intent_mcp_names_load_catalog_and_preserve_saved_selection() {
+        let mut app = crate::tests::fixture();
+        app.online = true;
+        let ids = vec!["mcp-remote-id".into(), "local-id".into(), "deleted-id".into()];
+        let ctx = app.backend.context().clone();
+        let mut frame = |app: &mut App| {
+            let mut names = Vec::new();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    names = intent_names(ui, app, &ids);
+                });
+            });
+            names
+        };
+        assert_eq!(frame(&mut app), ids);
+        let (request, writing) = app.mcp_settings.choices.pending.unwrap();
+        assert!(!writing);
+        app.responses.insert(request, Ok(json!([
+            {"id":"local-id","name":"Local docs"},
+            {"id":"mcp-remote-id","name":"OpenArt","remote":true}
+        ])));
+        assert_eq!(frame(&mut app), vec!["OpenArt", "Local docs", "deleted-id"]);
+        assert_eq!(ids, vec!["mcp-remote-id", "local-id", "deleted-id"]);
+        assert_eq!(app.mcp_settings.choices.saved.as_ref().unwrap().len(), 2);
     }
 
     #[test]

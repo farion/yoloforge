@@ -5452,6 +5452,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private boolean integrator;
         private IntentPane intentPane=IntentPane.SESSION;
         private JSONObject intentPayload,intentSettings;
+        private JSONArray intentMcpChoices;
         private boolean intentSettingsUnavailable;
         private String intentReadError="",passiveRenderKey="";
         private final Map<Long,JSONObject> integrationLog=new HashMap<>();
@@ -5583,6 +5584,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             boolean showIntent=intentPane==IntentPane.INTENT;
             boolean showOrchestrator=intentPane==IntentPane.ORCHESTRATOR;
             JSONObject priorPayload=intentPayload,priorSettings=intentSettings;
+            JSONArray priorMcpChoices=intentMcpChoices;
             boolean priorSettingsUnavailable=intentSettingsUnavailable;
             String priorError=intentReadError;
             long logReadAt=integrationLogReadAt;
@@ -5618,6 +5620,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                          &&(latest==null||IntentFlow.RunPhase.of(latest)==IntentFlow.RunPhase.ORCHESTRATOR);
                      if(currentTicket!=null&&(showIntent||orchestrator)){
                          JSONObject payload=priorPayload,settings=priorSettings,log=null;
+                         JSONArray mcpChoices=priorMcpChoices;
                          boolean settingsUnavailable=priorSettingsUnavailable;
                          String error=priorError;
                          long revision=currentTicket.optLong("revision");
@@ -5631,10 +5634,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                                      settings=client.optionalObject("/v1/tasks/"+ticketId+"/settings");
                                      settingsUnavailable=settings==null;
                                  }
+                                 if(settings!=null&&settings.optJSONArray("local_mcps")!=null
+                                     &&settings.optJSONArray("local_mcps").length()>0&&(manual||mcpChoices==null))
+                                     mcpChoices=client.array("/v1/mcp/local/choices");
                              }else if(refreshLog){log=readIntentLog(client,ticketId,"orchestrator",0);error="";}
                          }catch(InterruptedException cancelled){return;}
                          catch(Exception failure){error=showIntent?"Intent-Details konnten nicht vollständig geladen werden.":"Orchestrator-Verlauf konnte nicht geladen werden.";}
                          JSONObject loadedPayload=payload,loadedSettings=settings,loadedLog=log;
+                         JSONArray loadedMcpChoices=mcpChoices;
                          boolean loadedSettingsUnavailable=settingsUnavailable;
                          String readError=error;
                          ui(()->{
@@ -5645,6 +5652,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                                  if(!online)setOnline(true);
                              }
                              intentPayload=loadedPayload;intentSettings=loadedSettings;intentReadError=readError;
+                             intentMcpChoices=loadedMcpChoices;
                              intentSettingsUnavailable=loadedSettingsUnavailable;
                              if(refreshLog){
                                  integrationLogReadAt=android.os.SystemClock.elapsedRealtime()+5000;
@@ -5993,6 +6001,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             String key=details+"/"+online+"/"+IntentFlow.field(ticket,"revision")+"/"+intentReadError+"/"+
                 (details?IntentFlow.field(intentPayload,"revision")+"/"+IntentFlow.field(intentSettings,"revision")+"/"+intentSettingsUnavailable
+                    +"/"+intentMcpChoices
                     +"\n"+blockerDetail+"\n"+(recovery==null?"":recovery.renderKey())
                     :(integrationLogReadAt>0)+"/"+integrationLogVersion);
             if(key.equals(passiveRenderKey))return;
@@ -6022,9 +6031,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     intentIntegrationLabel(messages,"Modell: "+(!override.isEmpty()?override:resolved.isEmpty()?"Default":"Default ("+resolved+")"),MUTED);
                     intentDetailToggle(messages,"Grill me",intentSettings.optBoolean("grill_me"));
                     intentDetailToggle(messages,"Projektwissen",intentSettings.optBoolean("include_project_knowledge"));
-                    List<String> mcps=new ArrayList<>();
-                    JSONArray saved=intentSettings.optJSONArray("local_mcps");
-                    if(saved!=null)for(int i=0;i<saved.length();i++)mcps.add(saved.optString(i));
+                    List<String> mcps=DirectOptions.mcpNames(intentSettings.optJSONArray("local_mcps"),intentMcpChoices);
                     intentIntegrationLabel(messages,"MCPs: "+(mcps.isEmpty()?"Keine":String.join(", ",mcps)),MUTED);
                 }else if(intentReadError.isEmpty()){
                     intentIntegrationLabel(messages,intentSettingsUnavailable?getString(R.string.intent_settings_update_factory):

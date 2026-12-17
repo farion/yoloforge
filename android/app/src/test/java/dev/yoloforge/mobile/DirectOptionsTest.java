@@ -6,6 +6,16 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class DirectOptionsTest {
+    @Test public void intentMcpsDisplayCatalogNamesInSavedOrderWithoutChangingIds() throws Exception {
+        JSONArray selected=new JSONArray("[\"mcp-remote-id\",\"local-id\",\"deleted-id\"]");
+        JSONArray choices=new JSONArray("[{\"id\":\"local-id\",\"name\":\"Local docs\"},"
+            +"{\"id\":\"mcp-remote-id\",\"name\":\"OpenArt\",\"remote\":true}]");
+        assertEquals(java.util.List.of("OpenArt","Local docs","deleted-id"),DirectOptions.mcpNames(selected,choices));
+        assertEquals("[\"mcp-remote-id\",\"local-id\",\"deleted-id\"]",selected.toString());
+        assertTrue(DirectOptions.mcpNames(new JSONArray(),choices).isEmpty());
+        assertEquals(java.util.List.of("mcp-remote-id","local-id","deleted-id"),DirectOptions.mcpNames(selected,null));
+    }
+
     @Test public void refreshedGrantsDropRevokedAndPromotedMcpsButKeepExplicitOptOuts() throws Exception {
         DirectOptions current=new DirectOptions();
         current.addMcps(new JSONObject("{\"required\":[\"promoted\"],\"optional\":[\"remote\",\"new\"]}"),

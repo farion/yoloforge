@@ -85,6 +85,20 @@ final class DirectOptions {
             options.addMcps(grants,api.array("/v1/mcp/local/choices"));
         return options;
     }
+    static List<String> mcpNames(JSONArray selected,JSONArray choices){
+        Map<String,String> names=new HashMap<>();
+        if(choices!=null)for(int i=0;i<choices.length();i++){
+            JSONObject choice=choices.optJSONObject(i);
+            if(choice!=null&&!choice.optString("name").isBlank())
+                names.put(choice.optString("id"),choice.optString("name"));
+        }
+        List<String> result=new ArrayList<>();
+        if(selected!=null)for(int i=0;i<selected.length();i++){
+            String id=selected.optString(i);
+            result.add(names.getOrDefault(id,id));
+        }
+        return result;
+    }
     JSONArray reconcile(JSONArray selected)throws JSONException{
         if(selected==null)return null; // Defaults are resolved against current server grants.
         JSONArray result=new JSONArray();

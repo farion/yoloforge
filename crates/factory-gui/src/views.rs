@@ -2531,8 +2531,9 @@ impl App {
                                             egui::WidgetInfo::labeled(egui::WidgetType::Label, true, state));
                                     });
                                 }
-                                ui.label(format!("MCPs: {}", if value.local_mcps.is_empty() { crate::tr!("Keine").into() }
-                                    else { value.local_mcps.join(", ") }));
+                                let mcps = crate::mcp_settings::intent_names(ui, self, &value.local_mcps);
+                                ui.label(format!("MCPs: {}", if mcps.is_empty() { crate::tr!("Keine").into() }
+                                    else { mcps.join(", ") }));
                             } else if let Some(error) = &settings.error {
                                 ui.colored_label(RED, error);
                                 if self.online && ui.button(crate::tr!("Erneut versuchen")).clicked() { settings.fetch(self, &path); }
