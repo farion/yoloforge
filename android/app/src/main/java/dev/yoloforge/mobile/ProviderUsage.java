@@ -76,12 +76,12 @@ final class ProviderUsage {
         }
         return null;
     }
-    static Double elapsedFraction(JSONObject row,long now,boolean online){
+    static Double remainingTimeFraction(JSONObject row,long now,boolean online){
         JSONObject window=bindingWindow(row,now,online);
         if(window==null||window.isNull("resets_unix_ms"))return null;
         double seconds=window.optDouble("duration_seconds",0);
         if(!Double.isFinite(seconds)||seconds<=0)return null;
-        return Math.max(0,Math.min(1,1-(window.optLong("resets_unix_ms")-now)/(seconds*1000)));
+        return Math.max(0,Math.min(1,(window.optLong("resets_unix_ms")-now)/(seconds*1000)));
     }
     static String resetCountdown(JSONObject row,long now,boolean online){
         JSONObject window=bindingWindow(row,now,online);

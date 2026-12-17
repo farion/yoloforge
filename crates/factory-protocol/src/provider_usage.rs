@@ -61,12 +61,12 @@ impl ProviderUsage {
         self.binding_window(now)?.resets_unix_ms
     }
 
-    /// Elapsed fraction of the same window that drives the quota bar.
-    pub fn elapsed_fraction(&self, now: u64) -> Option<f64> {
+    /// Remaining time fraction, decreasing on the same scale as the quota bar.
+    pub fn remaining_time_fraction(&self, now: u64) -> Option<f64> {
         let window = self.binding_window(now)?;
         let reset = window.resets_unix_ms?;
         if window.duration_seconds == 0 { return None; }
-        Some((1.0 - reset.saturating_sub(now) as f64
+        Some((reset.saturating_sub(now) as f64
             / (window.duration_seconds as f64 * 1000.0)).clamp(0.0, 1.0))
     }
 
@@ -82,7 +82,7 @@ impl ProviderUsage {
 mod tests {
     use super::*;
     #[test]
-    fn elapsed_time_tracks_binding_window_and_requires_a_valid_reset() {
+    fn remaining_time_tracks_binding_window_and_requires_a_valid_reset() {
         let duration=604_800;
         let reset=duration*1000+100;
         let mut usage=ProviderUsage {windows:vec![
@@ -93,19 +93,21 @@ mod tests {
             UsageWindow {scope:None,duration_seconds:duration,
                 remaining_percent:40.0,resets_unix_ms:Some(reset)},
         ],..Default::default()};
-        assert_eq!(usage.elapsed_fraction(0),Some(0.0));
-        assert_eq!(usage.elapsed_fraction(100),Some(0.0));
-        assert_eq!(usage.elapsed_fraction(100+duration*500),Some(0.5));
-        assert!(usage.elapsed_fraction(reset-1).unwrap()>0.999);
-        assert_eq!(usage.elapsed_fraction(reset),None);
+        assert_eq!(usage.remaining_time_fraction(0),Some(1.0));
+        assert_eq!(usage.remaining_time_fraction(100),Some(1.0));
+        assert_eq!(usage.remaining_time_fraction(100+duration*250),Some(0.75));
+        assert_eq!(usage.remaining_time_fraction(100+duration*500),Some(0.5));
+        assert_eq!(usage.remaining_time_fraction(100+duration*750),Some(0.25));
+        assert!(usage.remaining_time_fraction(reset-1).unwrap()<0.001);
+        assert_eq!(usage.remaining_time_fraction(reset),None);
         usage.windows[2].duration_seconds=0;
-        assert_eq!(usage.elapsed_fraction(100),None);
+        assert_eq!(usage.remaining_time_fraction(100),None);
         usage.windows[2].duration_seconds=duration;
         usage.windows[2].resets_unix_ms=None;
-        assert_eq!(usage.elapsed_fraction(100),None);
+        assert_eq!(usage.remaining_time_fraction(100),None);
         usage.windows[2].resets_unix_ms=Some(reset);
         usage.issue=Some(UsageIssue::RequestFailed);
-        assert_eq!(usage.elapsed_fraction(100),None);
+        assert_eq!(usage.remaining_time_fraction(100),None);
     }
     #[test]
     fn runner_quota_rejects_stale_future_or_unbounded_telemetry() {

@@ -146,8 +146,8 @@ fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: 
         let fill=egui::Rect::from_min_size(bar.min,egui::vec2(bar.width()*percent as f32/100.0,bar.height()));
         ui.painter().rect_filled(fill,2,color);
     }
-    if let Some(elapsed)=online.then(||value.elapsed_fraction(now)).flatten() {
-        let x=bar.left()+bar.width()*elapsed as f32;
+    if let Some(time_remaining)=online.then(||value.remaining_time_fraction(now)).flatten() {
+        let x=bar.left()+bar.width()*time_remaining as f32;
         ui.painter().line_segment([
             egui::pos2(x,bar.center().y-5.0),egui::pos2(x,bar.center().y+5.0),
         ],egui::Stroke::new(1.5,ui.visuals().text_color()));
@@ -186,15 +186,18 @@ pub(crate) fn menu(ui: &mut egui::Ui, app: &App) {
 mod tests {
     use super::*;
     #[test]
-    fn time_marker_is_centered_at_half_period_and_hidden_offline() {
+    fn time_marker_decreases_with_remaining_time_and_is_hidden_offline() {
         let value=ProviderUsage {windows:vec![
             factory_protocol::provider_usage::UsageWindow {scope:None,duration_seconds:604800,
                 remaining_percent:80.0,resets_unix_ms:Some(604800000)}],..Default::default()};
-        for online in [true,false] {
+        for (online,now,fraction) in [
+            (true,0,1.0),(true,151200000,0.75),(true,302400000,0.5),
+            (true,453600000,0.25),(false,302400000,0.5),
+        ] {
             let ctx=egui::Context::default();
             let output=ctx.run(egui::RawInput::default(),|ctx| {
                 egui::CentralPanel::default().show(ctx,|ui| {
-                    row(ui,&value,online,302400000,None);
+                    row(ui,&value,online,now,None);
                 });
             });
             let bar=ctx.data(|data|data.get_temp::<(egui::Rect,Option<f64>,egui::Color32)>(
@@ -207,7 +210,7 @@ mod tests {
             });
             assert_eq!(marker.is_some(),online);
             if let Some(points)=marker {
-                assert!((points[0].x-bar.center().x).abs()<0.01);
+                assert!((points[0].x-(bar.left()+bar.width()*fraction)).abs()<0.01);
                 assert_eq!(points[0].y,bar.center().y-5.0);
                 assert_eq!(points[1].y,bar.center().y+5.0);
             }

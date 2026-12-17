@@ -33,7 +33,7 @@ final class ProviderUsageView {
         labels.addView(percent,new LinearLayout.LayoutParams(-2,-2));
         row.addView(labels,new LinearLayout.LayoutParams(-1,-2));
         View gap=new View(context);row.addView(gap,new LinearLayout.LayoutParams(-1,FactoryStyle.dp(context,8)));
-        row.addView(new Bar(context,remaining,ProviderUsage.elapsedFraction(data,now,online)),
+        row.addView(new Bar(context,remaining,ProviderUsage.remainingTimeFraction(data,now,online)),
             new LinearLayout.LayoutParams(-1,FactoryStyle.dp(context,10)));
         String details=ProviderUsage.details(data,online,now)+(error==null?"":"\n"+error);
         row.setTooltipText(details);row.setContentDescription(details);
@@ -43,10 +43,10 @@ final class ProviderUsageView {
     }
     private static final class Bar extends View {
         private final Double remaining;
-        private final Double elapsed;
+        private final Double timeRemaining;
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        Bar(Context context,Double remaining,Double elapsed){
-            super(context);this.remaining=remaining;this.elapsed=elapsed;
+        Bar(Context context,Double remaining,Double timeRemaining){
+            super(context);this.remaining=remaining;this.timeRemaining=timeRemaining;
         }
         @Override protected void onDraw(Canvas canvas){
             float radius=FactoryStyle.dp(getContext(),2);
@@ -57,10 +57,10 @@ final class ProviderUsageView {
                 paint.setColor(remaining<=5?FactoryStyle.RED:remaining<=20?FactoryStyle.AMBER:FactoryStyle.GREEN);
                 canvas.drawRoundRect(0,top,getWidth()*remaining.floatValue()/100f,bottom,radius,radius,paint);
             }
-            if(elapsed!=null){
+            if(timeRemaining!=null){
                 paint.setColor(FactoryStyle.TEXT);
                 paint.setStrokeWidth(FactoryStyle.dp(getContext(),1));
-                float x=getWidth()*elapsed.floatValue();
+                float x=getWidth()*timeRemaining.floatValue();
                 canvas.drawLine(x,0,x,getHeight(),paint);
             }
         }

@@ -6,24 +6,26 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProviderUsageTest {
-    @Test public void elapsedTimeUsesBindingWindowAndSevenDayMidpoint()throws Exception{
+    @Test public void remainingTimeDecreasesUsingBindingWindow()throws Exception{
         long duration=604800,reset=duration*1000+100;
         JSONObject binding=window(40.0,reset,null).put("duration_seconds",duration);
         JSONObject row=new JSONObject().put("windows",new JSONArray()
             .put(window(0.0,reset,"model")).put(window(90.0,reset,null)).put(binding));
-        assertEquals(0.0,ProviderUsage.elapsedFraction(row,0,true),0.000001);
-        assertEquals(0.0,ProviderUsage.elapsedFraction(row,100,true),0.000001);
-        assertEquals(0.5,ProviderUsage.elapsedFraction(row,100+duration*500,true),0.000001);
-        assertTrue(ProviderUsage.elapsedFraction(row,reset-1,true)>0.999);
-        assertNull(ProviderUsage.elapsedFraction(row,reset,true));
-        assertNull(ProviderUsage.elapsedFraction(row,100,false));
+        assertEquals(1.0,ProviderUsage.remainingTimeFraction(row,0,true),0.000001);
+        assertEquals(1.0,ProviderUsage.remainingTimeFraction(row,100,true),0.000001);
+        assertEquals(0.75,ProviderUsage.remainingTimeFraction(row,100+duration*250,true),0.000001);
+        assertEquals(0.5,ProviderUsage.remainingTimeFraction(row,100+duration*500,true),0.000001);
+        assertEquals(0.25,ProviderUsage.remainingTimeFraction(row,100+duration*750,true),0.000001);
+        assertTrue(ProviderUsage.remainingTimeFraction(row,reset-1,true)<0.001);
+        assertNull(ProviderUsage.remainingTimeFraction(row,reset,true));
+        assertNull(ProviderUsage.remainingTimeFraction(row,100,false));
         binding.put("duration_seconds",0);
-        assertNull(ProviderUsage.elapsedFraction(row,100,true));
+        assertNull(ProviderUsage.remainingTimeFraction(row,100,true));
         binding.put("duration_seconds",duration).put("resets_unix_ms",JSONObject.NULL);
-        assertNull(ProviderUsage.elapsedFraction(row,100,true));
+        assertNull(ProviderUsage.remainingTimeFraction(row,100,true));
         binding.put("resets_unix_ms",reset);
         row.put("issue","request_failed");
-        assertNull(ProviderUsage.elapsedFraction(row,100,true));
+        assertNull(ProviderUsage.remainingTimeFraction(row,100,true));
     }
     @Test public void connectedOpenaiSurvivesMissingOrEmptyQuotaEndpoint()throws Exception{
         for(boolean missing:new boolean[]{false,true}){
