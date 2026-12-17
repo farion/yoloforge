@@ -371,12 +371,6 @@ pub(super) fn start(tx: &Transaction<'_>, policy: &SchedulerPolicy) -> Result<()
     let mut ticket=super::relational::load_ticket(tx,ticket.parse().map_err(|_|StoreError::Internal)?)?;
     let source = super::command_storage::load(tx, source.parse().map_err(|_| StoreError::Internal)?)?;
     let Some(controller) = controller(tx, policy, &source, ticket.id)? else { return Ok(()); };
-    // The controller stream is shared. Only resume this intent's latest review,
-    // regardless of any intervening turns for other intents on that stream.
-    let previous = super::command_storage::select(tx,
-        "SELECT c.id FROM validations v JOIN commands c ON c.id=v.reviewer_id
-         WHERE v.ticket_id=$1 ORDER BY v.rowid DESC NULLS LAST,c.id DESC LIMIT 1",
-        [ticket.id.to_string()])?.pop();
     let mut stmt = tx.prepare(
         "SELECT cr.agent_summary_utf8, v.followup FROM validations v
          JOIN commands c ON c.id=v.source_id
@@ -477,19 +471,7 @@ Evidence:
         }
         Err(error)=>return Err(error),
     };
-    cmd.agent_spec.as_mut().ok_or(StoreError::Internal)?.review_of = Some(ticket.id);
-    cmd.agent_spec.as_mut().ok_or(StoreError::Internal)?.review_source = Some(source.id);
-    if let Some(previous) = previous.filter(|previous| compatible_review(&cmd, previous)) {
-        let root = previous.session_root();
-        let archived: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND final_scan_complete)",
-            [previous.id.to_string()], |r| r.get(0))?;
-        if archived && !super::sessions::closed(tx, root)? && super::termination::load(tx, previous.id)?.is_none() {
-            cmd.agent_spec.as_mut().ok_or(StoreError::Internal)?.continuation = Some(SessionContinuation {
-                root_command_id: root, previous_command_id: previous.id,
-            });
-        }
-    }
+    configure_review(&mut cmd, ticket.id, source.id)?;
     super::work::save_command(tx, &cmd, "pending")?;
     tx.execute("INSERT INTO validations(source_id,ticket_id,reviewer_id) VALUES($1,$2,$3)",
         params![source.id.to_string(), ticket.id.to_string(), cmd.id.to_string()])?;
@@ -497,26 +479,20 @@ Evidence:
     Ok(())
 }
 
-fn compatible_review(next: &RunnerCommand, previous: &RunnerCommand) -> bool {
-    let (Some(next_spec), Some(prior_spec)) = (&next.agent_spec, &previous.agent_spec) else { return false; };
-    next.stream_id == previous.stream_id && next.runner_id == previous.runner_id
-        && next.ownership_epoch == previous.ownership_epoch && next.workspace_spec == previous.workspace_spec
-        && next_spec.profile == prior_spec.profile && next_spec.review_of.is_some() && prior_spec.review_of == next_spec.review_of
-        && prior_spec.role == "reviewer" && prior_spec.read_only && !prior_spec.discussion && !prior_spec.manual_turn
-        && match &previous.result {
-            Some(CommandOutput::Agent { agent }) => match agent.phase {
-                AgentPhase::Succeeded => previous.state == CommandState::Succeeded,
-                AgentPhase::Failed => previous.state == CommandState::Failed
-                    && !agent.summary.starts_with(factory_protocol::releases::CONTINUATION_NOT_SENT)
-                    && agent.summary != WORKSPACE_IDENTITY_FAILURE,
-                _ => false,
-            },
-            _ => false,
-        }
+fn configure_review(command: &mut RunnerCommand, ticket: TicketId, source: CommandId) -> Result<()> {
+    let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
+    spec.review_of = Some(ticket);
+    spec.review_source = Some(source);
+    // Every review prompt contains its complete evidence, including prior
+    // findings. An archive receipt does not guarantee that the old native
+    // session still exists. Keep reviews independent of that session's lifetime,
+    // also when retrying a failed legacy continuation.
+    spec.continuation = None;
+    Ok(())
 }
 
 #[test]
-fn reviewer_session_reuse_is_scoped_to_the_intent_and_runner_epoch() {
+fn stateless_reviews_use_fresh_sessions_after_approval_or_failed_continuation() {
     let ticket = TicketId::new();
     let mut previous: RunnerCommand = serde_json::from_value(serde_json::json!({
         "id": CommandId::new(), "stream_id": StreamId::new(), "runner_id": RunnerId::new(),
@@ -528,21 +504,29 @@ fn reviewer_session_reuse_is_scoped_to_the_intent_and_runner_epoch() {
         session_id: previous.session_id(), message_id: agent_message_id(previous.id),
         phase: AgentPhase::Succeeded, summary: r#"{"action":"approve"}"#.into(),
     }});
-    let mut next = previous.clone();
-    next.id = CommandId::new();
-    next.agent_spec.as_mut().unwrap().review_source = Some(CommandId::new());
-    assert!(compatible_review(&next, &previous));
-    next.agent_spec.as_mut().unwrap().review_of = Some(TicketId::new());
-    assert!(!compatible_review(&next, &previous));
-    next.agent_spec.as_mut().unwrap().review_of = Some(ticket);
-    next.ownership_epoch += 1;
-    assert!(!compatible_review(&next, &previous));
-    next.ownership_epoch = previous.ownership_epoch;
-    let Some(CommandOutput::Agent { agent }) = &mut previous.result else { unreachable!() };
-    previous.state = CommandState::Failed;
-    agent.phase = AgentPhase::Failed;
-    agent.summary = factory_protocol::releases::CONTINUATION_NOT_SENT.into();
-    assert!(!compatible_review(&next, &previous));
+    for failed in [false, true] {
+        if failed {
+            previous.state = CommandState::Failed;
+            let Some(CommandOutput::Agent { agent }) = &mut previous.result else { unreachable!() };
+            agent.phase = AgentPhase::Failed;
+            agent.summary = factory_protocol::releases::CONTINUATION_NOT_SENT.into();
+        }
+        let mut next = previous.clone();
+        next.id = CommandId::new();
+        next.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+            root_command_id: previous.session_root(), previous_command_id: previous.id,
+        });
+        let source = CommandId::new();
+        configure_review(&mut next, ticket, source).unwrap();
+        assert_eq!(next.session_root(), next.id);
+        assert_ne!(next.session_id(), previous.session_id());
+        let spec = next.agent_spec.as_ref().unwrap();
+        assert_eq!(spec.review_of, Some(ticket));
+        assert_eq!(spec.review_source, Some(source));
+        assert_eq!(spec.prompt, previous.agent_spec.as_ref().unwrap().prompt);
+        assert_eq!(spec.profile, previous.agent_spec.as_ref().unwrap().profile);
+        assert!(spec.read_only);
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
