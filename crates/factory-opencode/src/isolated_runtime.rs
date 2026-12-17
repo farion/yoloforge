@@ -18,6 +18,8 @@ const FILES: &[(&str, &[u8])] = &[
     ("native-catalog.js", include_bytes!("../runtime/native-catalog.js")),
     ("bunfig.toml", include_bytes!("../runtime/bunfig.toml")),
     ("tsconfig.json", include_bytes!("../runtime/tsconfig.json")),
+    // Override target for the Claude Agent SDK's bundled `claude`; OpenCode runs `claude` from PATH.
+    ("no-claude-binary/package.json", include_bytes!("../runtime/no-claude-binary/package.json")),
 ];
 
 #[derive(Clone, Copy)]
@@ -106,6 +108,9 @@ async fn prepare_private(root: &Path, binary: &Path) -> Result<PathBuf> {
     let directory = directory.canonicalize()?;
     for (name, bytes) in FILES {
         let path = directory.join(name);
+        if let Some(parent) = path.parent().filter(|parent| *parent != directory) {
+            factory_platform::private_dir(parent)?;
+        }
         if !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_file())
             || fs::read(&path).ok().as_deref() != Some(*bytes) {
             write_private(&path, bytes)?;
@@ -223,7 +228,9 @@ mod tests {
     fn preinstalled_modules_require_matching_sources_and_lockfile() {
         let directory = tempfile::tempdir().unwrap();
         for (name, bytes) in FILES {
-            fs::write(directory.path().join(name), bytes).unwrap();
+            let path = directory.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
         }
         assert!(preinstalled(directory.path()).is_err());
         fs::create_dir_all(directory.path().join("node_modules/@opencode/server")).unwrap();
