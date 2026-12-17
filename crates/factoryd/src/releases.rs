@@ -9,7 +9,92 @@ pub(super) type Runners = BTreeMap<RunnerId, Listening>;
 pub(super) struct Listening {
     registration: RegistrationId,
     observations: Vec<Observation>,
-    sender: oneshot::Sender<Job>,
+    observed_at: std::time::Instant,
+    sender: Option<oneshot::Sender<Job>>,
+    pending: Option<Job>,
+    dispatched: bool,
+}
+
+impl Listening {
+    fn fresh(&self) -> bool {
+        !self.dispatched && self.pending.is_none()
+            && self.observed_at.elapsed() < Duration::from_secs(30)
+    }
+
+    fn dispatch(&mut self, job: Job) {
+        self.observed_at = std::time::Instant::now();
+        self.pending = match self.sender.take() {
+            Some(sender) => sender.send(job).err(),
+            None => Some(job),
+        };
+        self.dispatched = self.pending.is_none();
+    }
+
+    fn take_pending(&mut self, registration: RegistrationId) -> Option<Job> {
+        if self.registration != registration || self.observed_at.elapsed() >= Duration::from_secs(30) {
+            return None;
+        }
+        let job = self.pending.take()?;
+        self.dispatched = true;
+        Some(job)
+    }
+}
+
+#[test]
+fn stateless_release_observation_survives_listener_turnover_and_expires() {
+    let (sender, receiver) = oneshot::channel();
+    let mut slot = Listening {
+        registration: RegistrationId::new(), observations: vec![],
+        observed_at: std::time::Instant::now(), sender: Some(sender),
+        pending: None, dispatched: false,
+    };
+    drop(receiver);
+    assert!(slot.fresh(), "closing a poll must not remove Runner availability");
+    slot.observed_at -= Duration::from_secs(31);
+    assert!(!slot.fresh(), "old observations must not advertise availability indefinitely");
+}
+
+#[test]
+fn stateless_release_dispatch_bridges_closed_poll_exactly_once() {
+    let project = ProjectId::new();
+    let (sender, receiver) = oneshot::channel();
+    drop(receiver);
+    let mut slot = Listening {
+        registration: RegistrationId::new(), observations: vec![],
+        observed_at: std::time::Instant::now(), sender: Some(sender),
+        pending: None, dispatched: false,
+    };
+    let job = Job {
+        run: Release { id: RequestId::new(), project, runner: RunnerId::new(),
+            status: Status::Running, cancel_requested: false, started_unix_ms: 0,
+            script: "a".repeat(40), checkout_commit: Some("b".repeat(40)),
+            checkout_dirty: None, tag: None, attributes: Values::new() },
+        checkout: Checkout { project, branch: "main".into(), path: PROJECT_CHECKOUT.into() },
+        definition: Definition { script: "a".repeat(40), manifest_blob: None, manifest: Manifest::default() },
+        script_inputs: Default::default(),
+    };
+    let id = job.run.id;
+    slot.dispatch(job);
+    assert!(!slot.fresh(), "queued work must exclude another admission");
+    assert!(slot.take_pending(RegistrationId::new()).is_none(), "a replacement registration cannot claim old work");
+    let registration = slot.registration;
+    assert_eq!(slot.take_pending(registration).unwrap().run.id, id);
+    assert!(slot.take_pending(registration).is_none());
+    assert!(!slot.fresh(), "delivery waits for a new observation before admitting more work");
+    let (sender, mut receiver) = oneshot::channel();
+    slot.sender = Some(sender);
+    let job = Job {
+        run: Release { id, project, runner: RunnerId::new(), status: Status::Running,
+            cancel_requested: false, started_unix_ms: 0, script: "a".repeat(40),
+            checkout_commit: Some("b".repeat(40)), checkout_dirty: None, tag: None, attributes: Values::new() },
+        checkout: Checkout { project, branch: "main".into(), path: PROJECT_CHECKOUT.into() },
+        definition: Definition { script: "a".repeat(40), manifest_blob: None, manifest: Manifest::default() },
+        script_inputs: Default::default(),
+    };
+    slot.dispatch(job);
+    assert_eq!(receiver.try_recv().unwrap().run.id, id);
+    assert!(slot.dispatched);
+    assert!(!slot.fresh());
 }
 
 fn available(registry: &Registry, runners: &Runners, project: ProjectId) -> Vec<AvailableRunner> {
@@ -17,7 +102,7 @@ fn available(registry: &Registry, runners: &Runners, project: ProjectId) -> Vec<
         .iter()
         .filter_map(|(id, listening)| {
             let entry = registry.entries.get(id)?;
-            if listening.sender.is_closed()
+            if !listening.fresh()
                 || entry.registration != listening.registration
                 || entry.connection() == ConnectionState::Unreachable
             {
@@ -75,48 +160,43 @@ pub(super) async fn start(
     let Ok(Json(body)) = body else {
         return invalid();
     };
+    // Admission may commit after the caller disconnects. Always finish queuing
+    // the pinned job; an idempotent retry then returns the same receipt.
+    tokio::spawn(start_admission(app, project, body)).await
+        .unwrap_or_else(|_| db_error(StoreError::Internal, RequestId::new()))
+}
+
+async fn start_admission(app: App, project: ProjectId, body: Start) -> Response {
     let request = body.request_id;
-    let mut listeners = app.releases.lock().await;
-    let registry = app.registry.read().await;
-    let candidates = available(&registry, &listeners, project)
-        .into_iter()
-        .filter_map(|r| Some((listeners.get(&r.id)?.registration, r)))
-        .collect();
-    let store = app.store.clone();
-    match tokio::task::spawn_blocking(move || {
-        store.expire_releases()?;
-        store.start_release(project, &body, candidates)
-    })
-    .await
-    {
-        Ok(Ok((release, dispatch))) => {
-            if let Some((registration, job)) = dispatch {
-                if listeners
-                    .remove(&release.runner)
-                    .is_none_or(|slot| slot.sender.send(job).is_err())
-                {
-                    let store = app.store.clone();
-                    let runner = release.runner;
-                    return db_call(request, move || {
-                        store.update_release(
-                            runner,
-                            registration,
-                            request,
-                            Update {
-                                log: "Runner disconnected before accepting the release.\n".into(),
-                                finish: Some(Status::Failed),
-                                ..Default::default()
-                            },
-                        )?;
-                        Ok(store.release_detail(project, request)?.release)
-                    })
-                    .await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let mut listeners = app.releases.lock().await;
+        let registry = app.registry.read().await;
+        let candidates = available(&registry, &listeners, project)
+            .into_iter()
+            .filter_map(|r| Some((listeners.get(&r.id)?.registration, r)))
+            .collect();
+        let store = app.store.clone();
+        let body = body.clone();
+        match tokio::task::spawn_blocking(move || {
+            store.expire_releases()?;
+            store.start_release(project, &body, candidates)
+        }).await {
+            Ok(Ok((release, dispatch))) => {
+                if let Some((_, job)) = dispatch {
+                    if let Some(slot) = listeners.get_mut(&release.runner) { slot.dispatch(job); }
                 }
+                return Json(release).into_response();
             }
-            Json(release).into_response()
+            Ok(Err(StoreError::Invalid(message)))
+                if store::releases::retry_admission(message) && tokio::time::Instant::now() < deadline => {
+                    drop(registry);
+                    drop(listeners);
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            Ok(Err(e)) => return db_error(e, request),
+            Err(_) => return db_error(StoreError::Internal, request),
         }
-        Ok(Err(e)) => db_error(e, request),
-        Err(_) => db_error(StoreError::Internal, request),
     }
 }
 
@@ -218,13 +298,23 @@ pub(super) async fn listen(
         if registry.entries.get(&runner).is_none_or(|entry|entry.registration!=registration) {return invalid();}
     } else {drop(registry);}
     let (sender, mut receiver) = oneshot::channel();
-    listeners.retain(|_, slot| !slot.sender.is_closed());
+    // Observations survive poll boundaries; queued admission is bound to the
+    // registration and delivered exactly once by the next poll.
+    if let Some(slot) = listeners.get_mut(&runner) {
+        if let Some(job) = slot.take_pending(registration) {
+            return Json(Some(job)).into_response();
+        }
+    }
+    listeners.retain(|_, slot| slot.observed_at.elapsed() < Duration::from_secs(30));
     listeners.insert(
         runner,
         Listening {
             registration,
             observations,
-            sender,
+            observed_at: std::time::Instant::now(),
+            sender: Some(sender),
+            pending: None,
+            dispatched: false,
         },
     );
     drop(listeners);
@@ -258,7 +348,7 @@ async fn dispatch_engineer_release(app: &App,runner: RunnerId) {
             store.start_release(project,&request,candidates).map(Some)
         }).await;
         if let Ok(Ok(Some((release,Some((_,job))))))=result {
-            if let Some(slot)=listeners.remove(&release.runner) {let _=slot.sender.send(job);}
+            if let Some(slot)=listeners.get_mut(&release.runner) {slot.dispatch(job);}
         }
     }
 }

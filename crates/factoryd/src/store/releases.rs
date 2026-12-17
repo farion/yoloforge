@@ -2,6 +2,9 @@ use super::*;
 use factory_protocol::releases::*;
 
 const LEASE_MS: u64 = 7_000;
+// Admission can land between polls while discovery refreshes Git observations.
+// Once the Runner acknowledges execution, normal short heartbeat leases apply.
+const ADMISSION_LEASE_MS: u64 = 30_000;
 
 fn project(db: &Connection, id: ProjectId) -> Result<Project> {
     super::relational::load_project(db,id)
@@ -91,8 +94,67 @@ fn busy(db: &Connection, id: ProjectId) -> Result<bool> {
 }
 
 fn pinned_commit(observed: &str, confirmed: Option<&str>) -> Option<String> {
-    (valid_object(observed) && confirmed.is_none_or(|head| head == observed))
+    (valid_object(observed) && confirmed == Some(observed))
         .then(|| observed.to_owned())
+}
+
+pub(crate) const WAIT_RUNNER: &str = "No connected Runner refreshed its release observation within the release-start retry window";
+pub(crate) const WAIT_SYNC: &str = "Runner project cache has not synchronized the confirmed commit within the release-start retry window";
+pub(crate) const WAIT_RESTART: &str = "Runner restart reservation still blocks release start after the automatic retries";
+
+fn restart_error(held: bool) -> Option<&'static str> {
+    held.then_some(WAIT_RESTART)
+}
+
+pub(crate) fn retry_admission(message: &str) -> bool {
+    matches!(message, WAIT_RUNNER | WAIT_SYNC | WAIT_RESTART)
+}
+
+fn candidate_error(candidate: &AvailableRunner, body: &Start, bound: &Checkout,
+    confirmed: Option<&str>) -> Option<&'static str> {
+    if candidate.checkout != *bound { return Some(WAIT_SYNC); }
+    if pinned_commit(&candidate.checks.commit, confirmed).is_none() { return Some(WAIT_SYNC); }
+    match &candidate.configuration {
+        Configuration::Missing => Some("The confirmed project commit has no .factory/release.sh"),
+        Configuration::Invalid => Some("The confirmed project release script or manifest is invalid"),
+        Configuration::Ready(def) => {
+            if def.script != body.script { Some("Release script changed on the confirmed commit; review the refreshed configuration before starting") }
+            else if def.manifest_blob != body.manifest_blob { Some("Release manifest changed on the confirmed commit; review the refreshed form before starting") }
+            else if def.manifest.runner_selection != body.runner.is_some() { Some("Release Runner selection does not match the confirmed manifest") }
+            else { None }
+        }
+    }
+}
+
+#[test]
+fn stateless_release_admission_distinguishes_sync_script_manifest_and_restart() {
+    let project = ProjectId::new();
+    let checkout = Checkout { project, branch: "main".into(), path: PROJECT_CHECKOUT.into() };
+    let head = "b".repeat(40);
+    let mut candidate = AvailableRunner {
+        id: RunnerId::new(), name: "test".into(), agent_ready: false,
+        checks: factory_protocol::project_checks::Observation { commit: head.clone(), validation: None },
+        checkout: checkout.clone(),
+        configuration: Configuration::Ready(Definition {
+            script: "a".repeat(40), manifest_blob: Some("c".repeat(40)), manifest: Manifest::default(),
+        }),
+    };
+    let mut body = Start { request_id: RequestId::new(), script: "a".repeat(40),
+        manifest_blob: Some("c".repeat(40)), runner: None, attributes: Values::new() };
+    assert_eq!(candidate_error(&candidate, &body, &checkout, Some(&head)), None);
+    assert_eq!(candidate_error(&candidate, &body, &checkout, Some(&"d".repeat(40))), Some(WAIT_SYNC));
+    assert_eq!(candidate_error(&candidate, &body, &checkout, None), Some(WAIT_SYNC));
+    body.manifest_blob = None;
+    let error = candidate_error(&candidate, &body, &checkout, Some(&head)).unwrap();
+    assert!(error.contains("manifest changed"));
+    assert!(!retry_admission(error));
+    body.script = "e".repeat(40);
+    assert!(candidate_error(&candidate, &body, &checkout, Some(&head)).unwrap().contains("script changed"));
+    candidate.configuration = Configuration::Invalid;
+    assert!(candidate_error(&candidate, &body, &checkout, Some(&head)).unwrap().contains("invalid"));
+    for transient in [WAIT_RUNNER, WAIT_SYNC, WAIT_RESTART] { assert!(retry_admission(transient)); }
+    assert_eq!(restart_error(true), Some(WAIT_RESTART));
+    assert_eq!(restart_error(false), None, "expired/released restart reservations must unblock admission");
 }
 
 #[test]
@@ -101,7 +163,7 @@ fn stateless_release_pins_only_verified_objects() {
     let later = "c".repeat(40);
     let pin = pinned_commit(&head, Some(&head)).unwrap();
     assert_eq!(pin, head);
-    assert_eq!(pinned_commit(&head, None), Some(head.clone()));
+    assert_eq!(pinned_commit(&head, None), None);
     assert_eq!(pinned_commit(&head, Some(&later)), None);
     assert_eq!(pinned_commit("main", None), None);
     assert_eq!(pinned_commit("", None), None);
@@ -219,6 +281,8 @@ impl Store {
     ) -> Result<Overview> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let p = project(&db, id)?;
+        let verified_head = db.query_row("SELECT head FROM project_sync WHERE project_id=$1",
+            [id.to_string()], |r| r.get::<_,Option<String>>(0)).optional()?.flatten();
         let rows = super::catalog_storage::query_releases(
             &db,
             "WHERE project_id=$1 ORDER BY rowid DESC NULLS LAST",
@@ -231,7 +295,8 @@ impl Store {
             busy: p.paused || busy(&db, id)?,
             runners: runners
                 .into_iter()
-                .filter(|r| release_checkout(&p) == r.checkout)
+                .filter(|r| release_checkout(&p) == r.checkout
+                    && pinned_commit(&r.checks.commit, verified_head.as_deref()).is_some())
                 .collect(),
             history: rows.into_iter().map(|(mut release, log, _)| {
                 release.tag = reported_tag(&log).map(str::to_owned);
@@ -261,15 +326,18 @@ impl Store {
             if p.paused || busy(tx, id)? { return Err(StoreError::WorkConflict); }
             let verified_head=tx.query_row("SELECT head FROM project_sync WHERE project_id=$1",
                 [id.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
+            let mut reason = WAIT_RUNNER;
             let mut candidates = candidates.into_iter().filter_map(|(reg, candidate)| {
                 let runner = candidate.id;
+                if body.runner.is_some_and(|r| r != runner) { return None; }
+                let bound = release_checkout(&p);
+                if let Some(message) = candidate_error(&candidate, body, &bound, verified_head.as_deref()) {
+                    // Prefer concrete configuration errors over transient sync lag.
+                    if retry_admission(reason) { reason = message; }
+                    return None;
+                }
                 let observed_commit=Some(pinned_commit(&candidate.checks.commit, verified_head.as_deref())?);
                 let Configuration::Ready(def) = candidate.configuration else { return None; };
-                if def.script != body.script || def.manifest_blob != body.manifest_blob
-                    || def.manifest.runner_selection != body.runner.is_some()
-                    || body.runner.is_some_and(|r| r != runner) { return None; }
-                let bound = release_checkout(&p);
-                if bound != candidate.checkout { return None; }
                 Some((runner, reg, def, bound,observed_commit))
             }).collect::<Vec<_>>();
             candidates.sort_by_key(|(runner, _, _, _,_)| (
@@ -278,7 +346,7 @@ impl Store {
             for (runner, registration, definition, checkout,observed_commit) in candidates {
                 let held: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_restart_holds WHERE runner_id=$1 AND expires_ms>$2)",
                     params![runner.to_string(), crate::unix_ms()], |r| r.get(0))?;
-                if held { continue; }
+                if let Some(message) = restart_error(held) { reason = message; continue; }
                 definition.manifest.validate().map_err(StoreError::Invalid)?;
                 let mut run = Release { id: body.request_id, project: id, runner, status: Status::Running, cancel_requested: false,
                     started_unix_ms: crate::unix_ms(), script: definition.script.clone(), checkout_commit: observed_commit,
@@ -294,14 +362,14 @@ impl Store {
                     // This admission did not have an interactive API caller. Make the
                     // settings error visible in release history without sending a repair agent.
                     Err(StoreError::ValueInput(message)) if engineer_request => {
-                        super::catalog_storage::insert_release(tx, registration, run.started_unix_ms + LEASE_MS, &run)?;
+                        super::catalog_storage::insert_release(tx, registration, run.started_unix_ms + ADMISSION_LEASE_MS, &run)?;
                         run.status = Status::Failed;
                         save(tx,&run,&format!("{message}\n"))?;
                         return Ok(run);
                     }
                     other => other?,
                 };
-                super::catalog_storage::insert_release(tx, registration, run.started_unix_ms + LEASE_MS, &run)?;
+                super::catalog_storage::insert_release(tx, registration, run.started_unix_ms + ADMISSION_LEASE_MS, &run)?;
                 if let Some(step) = &definition.manifest.github_publish {
                     tx.execute("INSERT INTO release_github_steps(release_id,token_key,tag_key) VALUES($1,$2,$3)",
                         params![run.id.to_string(),&step.token.key,&step.tag.key])?;
@@ -313,7 +381,7 @@ impl Store {
                 dispatch = Some((registration, Job { run: run.clone(), checkout, definition, script_inputs }));
                 return Ok(run);
             }
-            Err(StoreError::Invalid("No available runner has this release version; refresh the configuration or connect a runner"))
+            Err(StoreError::Invalid(reason))
         })?;
         Ok((release, dispatch))
     }

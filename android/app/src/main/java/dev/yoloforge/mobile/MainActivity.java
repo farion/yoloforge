@@ -4078,6 +4078,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         releaseEditor(project,definition,runners,this::releases);
     }
     private void releaseEditor(String project,JSONObject definition,List<JSONObject> runners,Runnable back){
+        releaseEditor(project,definition,runners,back,null);
+    }
+    private void releaseEditor(String project,JSONObject definition,List<JSONObject> runners,Runnable back,String preferredRunner){
         screen("Neues Release",back);
         text("Das bestätigte Skript startet sofort auf dem Runner. Es gibt keine Warteschlange.");
         text("Skriptversion: "+IntentFlow.field(definition,"script"));
@@ -4086,6 +4089,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Spinner runner=null;
         if(manifest.optBoolean("runner_selection")){
             sectionLabel(page,"Runner");runner=spinner("Release-Runner",runners.stream().map(r->r.optString("name")).collect(java.util.stream.Collectors.toList()));
+            for(int i=0;i<runners.size();i++)if(runners.get(i).optString("id").equals(preferredRunner))runner.setSelection(i);
         }
         final Spinner selectedRunner=runner;
         List<JSONObject> attributes=records(manifest.optJSONArray("attributes"));
@@ -4132,7 +4136,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     .put("manifest_blob",definition.opt("manifest_blob")==null?JSONObject.NULL:definition.opt("manifest_blob"))
                     .put("runner",selectedRunner==null?JSONObject.NULL:runners.get(selectedRunner.getSelectedItemPosition()).getString("id"))
                     .put("attributes",values);
-                compactConfirmation("Release starten","Das Skript wird sofort ausgeführt. Möchtest du das Release starten?","Starten",()->releaseWrite("POST","/v1/projects/"+project+"/releases",body));
+                readRelease(releasesPath(project),fresh->{
+                    List<JSONObject> current=records(fresh.optJSONArray("runners"));
+                    if(!current.isEmpty()&&ProjectRelease.matchingRunners(current,definition).isEmpty()){
+                        JSONObject updated=current.stream().map(ProjectRelease::definition).filter(Objects::nonNull).findFirst().orElse(null);
+                        if(updated==null){toast("Das bestätigte Release-Skript oder Manifest fehlt oder ist ungültig.");return;}
+                        try{
+                            JSONObject form=ProjectRelease.refreshedForm(definition,updated,values);
+                            releaseEditor(project,form,ProjectRelease.matchingRunners(current,updated),back,
+                                selectedRunner==null?null:runners.get(selectedRunner.getSelectedItemPosition()).optString("id"));
+                            toast("Release-Konfiguration aktualisiert. Bitte die erhaltenen Eingaben prüfen und erneut starten.");
+                        }catch(Exception invalid){toast("Release-Manifest konnte nicht aktualisiert werden.");}
+                        return;
+                    }
+                    compactConfirmation("Release starten","Das Skript wird sofort ausgeführt. Möchtest du das Release starten?","Starten",()->releaseWrite("POST","/v1/projects/"+project+"/releases",body));
+                },cached->toast("Release-Konfiguration konnte nicht aktualisiert werden. Die Eingaben bleiben erhalten."));
             }catch(Exception failure){toast("Release konnte nicht vorbereitet werden.");}
         });
     }
@@ -5205,7 +5223,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                                 DirectOptions fresh=DirectOptions.loadMcps(client,project);
                                 JSONObject change=body.getJSONObject("change");
                                 change.put("optional_mcps",fresh.reconcile(change.getJSONArray("optional_mcps")));
-                                ui(()->{if(generation==started&&stillActive.getAsBoolean()){loading(false);write("PUT",path,body);}});
+                                ui(()->{if(generation==started&&stillActive.getAsBoolean()){
+                                    loading(false);
+                                    try{write("PUT",path,body);}catch(Exception failure){toast("Session-Einstellungen konnten nicht gespeichert werden.");}
+                                }});
                             }catch(Exception failure){
                                 android.util.Log.w("YoloForge","Session options MCP refresh failed",failure);
                                 ui(()->{if(generation==started){loading(false);toast("MCP-Einstellungen konnten nicht geladen werden.");}});
@@ -6728,7 +6749,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                                 ui(()->{
                                     state.mcpChecking=false;
                                     if(generation!=started)return;
-                                    loading(false);write("POST",target,body,draftPath);
+                                    loading(false);
+                                    try{write("POST",target,body,draftPath);}catch(Exception failure){toast("Prompt konnte nicht gesendet werden. Der Entwurf bleibt erhalten.");return;}
                                     if(liveConversation!=null){liveConversation.renderMessages();liveConversation.scrollToEnd();}
                                 });
                             }catch(Exception failure){
@@ -7228,7 +7250,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                          :mergerRetry?"Die Factory hat die Integrator-Wiederholung abgelehnt ("+failure.getMessage()+")."
                         :agentCleanup?"Alte Sessions konnten nicht zum Löschen eingereiht werden: "+failure.getMessage()
                         :projectMutation?"Öffne die Projekteinstellungen und prüfe den aktuellen Projektstatus."
-                        :releaseMutation?"Öffne Releases und prüfe Lauf und Runner-Verbindung."
+                        :releaseMutation?failure.getMessage()
                          :path.endsWith("/session-options")?"Session-Einstellungen wurden nicht gespeichert: "+failure.getMessage()
                          :directArchive?"Chat konnte nicht archiviert werden: "+failure.getMessage()
                         :"DELETE".equals(method)&&path.startsWith("/v1/directs/")?"Chat konnte nicht gelöscht werden: "+failure.getMessage()
