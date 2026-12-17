@@ -282,7 +282,7 @@
   "Wartet auf Technik": ["Wartet auf Technik", "Waiting for infrastructure"],
   "Wartet auf Runner-Rückmeldung": ["Wartet auf Runner-Rückmeldung", "Waiting for Runner update"],
   "Prüfe Startvoraussetzungen": ["Prüfe Startvoraussetzungen", "Checking startup requirements"],
-  "Lade Startstatus …": ["Lade Startstatus …", "Loading startup status …"],
+  "Warte auf Runner-Rückmeldung": ["Warte auf Runner-Rückmeldung", "Waiting for runner feedback"],
   "Warte auf Runner": ["Warte auf Runner", "Waiting for Runner"],
   "Klone Repository": ["Klone Repository", "Cloning repository"],
   "Aktualisiere Git-Stand": ["Aktualisiere Git-Stand", "Updating Git state"],

@@ -2,6 +2,7 @@
 """Shared local/CI checks; never starts PostgreSQL or a Factory service."""
 import argparse
 import ast
+import errno
 import json
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -150,6 +151,10 @@ def integration_step(check, source, env):
         return check(source, env)
     except (OSError, subprocess.CalledProcessError) as error:
         print(f"INTEGRATION VERIFY ERROR: {error}", flush=True)
+        if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+            print("INTEGRATION VERIFY ERROR: runner storage is exhausted; "
+                  "restore free disk space/inodes before retrying. "
+                  "No checks were waived.", flush=True)
         return 2
     except (SyntaxError, ValueError, KeyError) as error:
         print(f"INTEGRATION VERIFY FAILED: {error}", flush=True)
