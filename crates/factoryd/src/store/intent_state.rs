@@ -50,7 +50,14 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
                 Some(command)=>reply_status(tx,command.id)?,
                 None=>ReplyStatus::default(),
             };
-            ticket.status=review_state(command.as_ref(),questions);
+            let recovery = command.as_ref().map(|command| recovery_action(tx, command.id)).transpose()?.flatten();
+            ticket.status=recovery.and_then(|action|action.failure_state(true))
+                .unwrap_or_else(||review_state(command.as_ref(),questions));
+            if recovery.is_some_and(|action|action.failure_state(true).is_some()) {
+                if let Some(detail)=command.as_ref().and_then(|c|c.agent_progress.as_ref()) {
+                    ticket.routing_note=detail.summary.clone();
+                }
+            }
         }
         return Ok(());
     }
@@ -83,10 +90,7 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
         .or_else(||match &command.result {Some(CommandOutput::Agent {agent})=>Some(agent.phase),_=>None});
     let awaiting_runner=command.state==CommandState::Accepted
         && matches!(phase,Some(AgentPhase::Unknown|AgentPhase::Interrupted));
-    let action:Option<String>=tx.query_row("SELECT action FROM command_recovery_actions WHERE command_id=$1",
-        [command.id.to_string()],|r|r.get(0)).optional()?;
-    let recovery=action.map(|a|serde_json::from_value::<AgentRecoveryAction>(serde_json::Value::String(a))
-        .map_err(|_|StoreError::Internal)).transpose()?;
+    let recovery=recovery_action(tx,command.id)?;
     let manually_held:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM manual_sessions
         WHERE stream_id=$1 AND ticket_id=$2 AND held=1 AND review_source IS NULL)",
          params![command.stream_id.to_string(),ticket.id.to_string()],|r|r.get(0))?;
@@ -98,7 +102,13 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     ticket.status=if questions.needs_reply {
         if discussion {TicketState::DiscussionNeedsReply} else {TicketState::ImplementationNeedsReply}
     } else if command.state==CommandState::Accepted && recovery.is_some() {
-        recovery_state(recovery.unwrap())
+        let action=recovery.unwrap();
+        if action.failure_state(false).is_some() {
+            if let Some(detail)=command.agent_progress.as_ref() {
+                ticket.routing_note=detail.summary.clone();
+            }
+        }
+        recovery_state(action)
     } else if awaiting_runner {
         if discussion {TicketState::DiscussionWaitingRunner} else {TicketState::ImplementationWaitingRunner}
     } else if handoff_pending {
@@ -143,7 +153,15 @@ pub(super) fn implementation_state(
     }
 }
 
+fn recovery_action(tx:&Transaction<'_>, command:CommandId)->Result<Option<AgentRecoveryAction>> {
+    let action:Option<String>=tx.query_row("SELECT action FROM command_recovery_actions WHERE command_id=$1",
+        [command.to_string()],|r|r.get(0)).optional()?;
+    action.map(|a|serde_json::from_value(serde_json::Value::String(a))
+        .map_err(|_|StoreError::Internal)).transpose()
+}
+
 fn recovery_state(action:AgentRecoveryAction)->TicketState {
+    if let Some(state)=action.failure_state(false) { return state; }
     match action {
         AgentRecoveryAction::ReconnectOpenCode=>TicketState::ExecutionReconnecting,
         AgentRecoveryAction::RestoreSession=>TicketState::ExecutionRestoringSession,
@@ -154,6 +172,7 @@ fn recovery_state(action:AgentRecoveryAction)->TicketState {
         AgentRecoveryAction::WaitForSession=>TicketState::ExecutionWaitingSession,
         AgentRecoveryAction::WaitForPromptReceipt=>TicketState::ExecutionWaitingPromptReceipt,
         AgentRecoveryAction::WaitForRuntime=>TicketState::ExecutionWaitingRuntime,
+        _=>unreachable!("Failure actions are handled before transient operations"),
     }
 }
 
