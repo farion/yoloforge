@@ -383,7 +383,10 @@ Merger verknüpft Claude Agent im Factory-eigenen OpenCode dann mit dieser
 bestehenden Anmeldung (`connect/external`, Methode „Claude Code login“); die
 Factory speichert oder überträgt dabei kein Claude-Token. Ohne diese Option lässt sich Claude Agent nicht neu als
 Merger oder Standardmodell wählen; ein bereits gesetzter Merger meldet im
-Merger-Tab, dass die Option fehlt. YoloForge bietet keine eigene Claude-Anmeldung
+Merger-Tab, dass die Option fehlt. Der Einrichtungsassistent bietet Claude Agent
+bis dahin nicht als Default Model an und nennt den Grund, etwa den noch
+ausstehenden YoloForge-Neustart. Lehnt die Factory das Speichern der
+Default-Modelle ab, zeigt die Meldung ihre Begründung. YoloForge bietet keine eigene Claude-Anmeldung
 an: Ist der Benutzer des Factory-Servers noch nicht angemeldet, etwa auf einem
 entfernten Linux-Server, meldet er sich dort selbst in Claude Code an, z. B. per
 SSH mit `CLAUDE_CONFIG_DIR=<Ordner> claude auth login`.
