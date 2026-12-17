@@ -28,6 +28,48 @@ mod indexed_context_tests {
     use super::*;
 
     #[test]
+    fn phase_refresh_restores_implementer_tab_and_cache_keeps_each_role() {
+        let mut app = crate::tests::fixture();
+        let original = app.snapshot.as_ref().unwrap().as_ref().clone();
+        let source = original.commands[0].clone();
+        let intent = &original.tickets[0];
+        app.view_intent(intent.id);
+        let mut merger = source.clone();
+        merger.id = CommandId::new();
+        merger.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
+        merger.agent_spec.as_mut().unwrap().prompt = format!("{DIRECT_MERGE_PREFIX}{}", source.id);
+        app.tabs[0].root = merger.id;
+        app.tabs[0].selected_execution = Some(merger.id);
+        app.tabs[0].phase_commands.clear();
+        app.tabs[0].remember_phases([merger.clone()]);
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands = vec![merger.clone()];
+        app.backend.emit_for_test(Event::IntentPhaseRefresh(intent.id, Ok(Box::new(desktop_reads::IntentContext {
+            intent: desktop_reads::IntentRow::from_ticket(intent),
+            commands: vec![source.clone(), merger.clone()], streams: original.streams,
+            questions: vec![], next_before: None, problem: None, runner_offline: false,
+            integration: None, review_outcomes: Default::default(),
+        }))));
+        app.receive();
+        assert!(app.tabs[0].phase_commands.contains_key(&source.id));
+        for i in 0..60 {
+            let mut turn = merger.clone();
+            turn.id = CommandId::new();
+            turn.created_unix_ms += i + 1;
+            app.tabs[0].remember_phases([turn]);
+        }
+        assert_eq!(app.tabs[0].phase_commands.len(), 50);
+        assert!(app.tabs[0].phase_commands.contains_key(&source.id));
+        let ctx = app.backend.context().clone();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx));
+        assert!(ctx.data(|data| data.get_temp::<egui::Rect>(
+            egui::Id::new(("test-session-role", "Implementer")))).is_some());
+        let snapshot = app.snapshot.as_ref().unwrap().clone();
+        app.switch_intent_run(0, &snapshot, intent.id, &source);
+        assert_eq!(app.tabs[0].root, source.session_root());
+        assert_eq!(app.tabs[0].selected_execution, Some(source.id));
+    }
+
+    #[test]
     fn compact_poll_preserves_answer_receipts_and_rejects_stale_question_details() {
         let mut app=crate::tests::fixture();
         let mut compact=app.snapshot.as_ref().unwrap().as_ref().clone();
@@ -412,9 +454,13 @@ impl SessionTab {
             if command.kind==CommandKind::RunAgent {self.phase_commands.insert(command.id,command);}
         }
         while self.phase_commands.len()>50 {
-            let oldest=self.phase_commands.values().filter(|c|c.session_root()!=self.root)
+            // Keep at least one run per phase, even when a long-lived Integrator
+            // has more turns than the history cache can hold.
+            let replaceable = |c: &&RunnerCommand| self.phase_commands.values().any(|other|
+                other.id != c.id && intent_run_stage(other) == intent_run_stage(c));
+            let oldest=self.phase_commands.values().filter(replaceable).filter(|c|c.session_root()!=self.root)
                 .min_by_key(|c|(c.created_unix_ms,c.id)).map(|c|c.id)
-                .or_else(||self.phase_commands.values().filter(|c|Some(c.id)!=self.selected_execution)
+                .or_else(||self.phase_commands.values().filter(replaceable).filter(|c|Some(c.id)!=self.selected_execution)
                     .min_by_key(|c|(c.created_unix_ms,c.id)).map(|c|c.id));
             let Some(id)=oldest else {break;};
             self.phase_commands.remove(&id);
@@ -4220,6 +4266,9 @@ impl App {
                         match result {
                             Ok(context) => {
                                 self.intent_review_outcomes.entry(id).or_default().extend(context.review_outcomes);
+                                for tab in self.tabs.iter_mut().filter(|tab| tab.intent == Some(id)) {
+                                    tab.remember_phases(context.commands.iter().cloned());
+                                }
                                 if let Some(integration) = context.integration {
                                     self.intent_integrations.insert(id,std::sync::Arc::new(integration));
                                 } else {self.intent_integrations.remove(&id);}
