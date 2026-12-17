@@ -6,6 +6,18 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectSyncTest {
+    @Test public void localCopyRemovalTargetsOnlyOneProjectAndDesktop() {
+        String project=java.util.UUID.randomUUID().toString(),desktop=java.util.UUID.randomUUID().toString();
+        String path=ProjectSync.targetRemovalPath(project,desktop);
+        assertEquals("/v1/projects/"+project+"/local-targets/"+desktop,path);
+        assertTrue(ProjectSync.targetRemoval("DELETE",path));
+        assertFalse(ProjectSync.targetRemoval("GET",path));
+        assertFalse(ProjectSync.targetRemoval("DELETE",path+"/extra"));
+        assertFalse(ProjectSync.targetRemoval("DELETE","/v1/projects/"+project+"/local-targets"));
+        assertFalse(ProjectSync.targetRemoval("DELETE","/v1/projects/invalid/local-targets/"+desktop));
+        assertFalse(ProjectSync.targetRemoval("DELETE","/v1/projects/"+project+"/local-targets/invalid"));
+    }
+
     @Test public void offlineRunnerNamesConnectionWait() {
         assertEquals("Synchronisation wartet auf Runner-Verbindung",ProjectSync.Status.OFFLINE.runnerLabel());
     }

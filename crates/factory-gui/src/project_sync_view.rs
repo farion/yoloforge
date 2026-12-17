@@ -970,6 +970,82 @@ mod tests {
     }
 
     #[test]
+    fn local_copy_details_remove_only_the_selected_registration_after_confirmation() {
+        for language in [crate::i18n::Language::German, crate::i18n::Language::English] {
+            let _language = crate::i18n::test_language(language);
+            for (size, supported, online) in [
+                (egui::vec2(820.0,560.0),true,true),
+                (egui::vec2(1440.0,900.0),true,true),
+                (egui::vec2(820.0,560.0),false,true),
+                (egui::vec2(820.0,560.0),true,false),
+            ] {
+                let mut app=fixture();
+                let project=app.settings.project.unwrap();
+                let old=RequestId::new();
+                let current=RequestId::new();
+                app.online=online;
+                let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+                snapshot.server_capabilities.push(wire::TARGETS_CAPABILITY.into());
+                if supported {snapshot.server_capabilities.push(wire::REMOVE_TARGET_CAPABILITY.into());}
+                app.sync_details=Details {project:Some(project),generation:app.backend.generation,
+                    boot:Some(app.snapshot.as_ref().unwrap().boot_id),
+                    targets:Some(wire::TargetPage {entries:vec![
+                        wire::LocalTarget {desktop:old,name:"Old desktop".into(),path:"/old/checkout".into(),
+                            commit:Some("b".repeat(40)),phase:wire::TargetPhase::Current,seen_ms:0,operating_system:None},
+                        wire::LocalTarget {desktop:current,name:"Current desktop".into(),path:"/current/checkout".into(),
+                            commit:Some("a".repeat(40)),phase:wire::TargetPhase::Current,seen_ms:0,operating_system:Some("Linux".into())},
+                    ],next:None,comparison:None}),..Default::default()};
+                for _ in 0..3 {frame(&mut app,size,vec![]);}
+                let ctx=app.backend.context().clone();
+                let title=format!("Old desktop ({})",crate::tr!("OS nicht gemeldet"));
+                let tile=ctx.data(|d| d.get_temp::<(egui::Rect,Color32)>(
+                    egui::Id::new(("test-sync-tile",title.as_str())))).unwrap().0;
+                frame(&mut app,size,crate::tests::click_events(tile.center()));
+                let Some(crate::dialogs::Dialog::Form(form))=&app.dialog else {panic!("Copy click must open details")};
+                assert!(form.help.contains("/old/checkout"));
+                assert_eq!(local_target_removal(&form.method,&form.path),Some((project,old)));
+                assert!(app.settings.pending.is_empty(),"Opening details must not delete");
+                let modal=egui::Id::new(("factory-form",form.id));
+                frame(&mut app,size,vec![]);
+                let (body,_) = ctx.data(|d| d.get_temp::<(egui::Rect,bool)>(
+                    modal.with("test-confirmation-body"))).unwrap();
+                let confirm=ctx.data(|d| d.get_temp::<egui::Rect>(
+                    egui::Id::new("test-local-target-remove-confirm"))).unwrap();
+                assert!(body.bottom()<=confirm.top());
+                assert!(confirm.top()-body.bottom()<64.0,"Footer must follow content");
+                assert!(confirm.bottom()<size.y-24.0,"Actions must fit the viewport");
+                frame(&mut app,size,crate::tests::click_events(confirm.center()));
+                if !supported || !online {
+                    assert!(app.settings.pending.is_empty());
+                    continue;
+                }
+                assert_eq!(app.settings.pending.len(),1);
+                let request=app.settings.pending[0].clone();
+                assert_eq!(local_target_removal(&request.method,&request.path),Some((project,old)));
+                app.backend.emit_for_test(crate::backend::Event::Request(request.id,Ok(serde_json::Value::Null)));
+                frame(&mut app,size,vec![]);
+                let remaining=&app.sync_details.targets.as_ref().unwrap().entries;
+                assert_eq!(remaining.iter().map(|t|t.desktop).collect::<Vec<_>>(),vec![current]);
+                assert!(app.dialog.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn local_target_removal_path_requires_exact_project_and_desktop_ids() {
+        let project=ProjectId::new();
+        let desktop=RequestId::new();
+        let path=format!("/v1/projects/{project}/local-targets/{desktop}");
+        assert_eq!(local_target_removal("DELETE",&path),Some((project,desktop)));
+        assert!(local_target_removal("GET",&path).is_none());
+        for path in [format!("{path}/extra"),format!("/v1/projects/{project}/local-targets"),
+            format!("/v1/projects/not-a-project/local-targets/{desktop}"),
+            format!("/v1/projects/{project}/local-targets/not-a-desktop")] {
+            assert!(local_target_removal("DELETE",&path).is_none());
+        }
+    }
+
+    #[test]
     fn factory_then_local_copy_then_runner_with_ip_and_normal_runner_click() {
         let size = egui::vec2(1250.0, 900.0);
         let mut app = fixture();
