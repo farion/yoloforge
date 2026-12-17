@@ -7,7 +7,6 @@ pub const ROLE: &str = "direct";
 pub const CAPABILITY: &str = "direct-sessions-v1";
 pub const INTENT_APPROVAL: &str = "factory_direct_intent";
 pub const FOLLOW_UP_CAPABILITY: &str = "direct-follow-up-intent-v1";
-pub const GENERATE_FOLLOW_UP_CAPABILITY: &str = "direct-generate-follow-up-v1";
 pub const PROPOSE_FINISH: &str = "factory_direct_propose_finish";
 pub const SESSION_OPTIONS_CAPABILITY: &str = "session-options-v1";
 pub const DELETE_CAPABILITY: &str = "direct-delete-v1";
@@ -286,24 +285,10 @@ pub struct PromptDirect {
     pub files: Vec<PromptFile>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GenerateDirectFollowUp {
-    pub request_id: RequestId,
-}
-
+// Retained for replaying historical follow-up drafting receipts.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DirectFollowUpRun {
     pub command_id: CommandId,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum DirectFollowUpStatus {
-    Waiting,
-    Ready { title: String, prompt: String },
-    NoProposal,
-    Failed,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

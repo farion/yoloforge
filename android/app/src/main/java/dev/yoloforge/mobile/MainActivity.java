@@ -5025,16 +5025,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             if(live.ticket!=null)intentActionMenu(menu,new IntentFlow(snapshot),live.ticket,false);
             if(manualDirectActions(live.direct)){
-                IntentFlow flow=new IntentFlow(snapshot);
-                JSONObject turn=find("commands",IntentFlow.field(live.direct,"current_command_id"));
                 String brief=live.followUpBrief();
-                String blocked=!online?"Keine Verbindung zur Factory.":brief!=null?null:!flow.supports("direct-generate-follow-up-v1")?"Factory aktualisieren.":
-                    IntentFlow.live(turn)?"Warte, bis der laufende OpenCode-Turn beendet ist.":
-                    live.direct.isNull("root_command_id")?"Sende zuerst einen Prompt in dieser Session.":null;
-                menu.action("Folge-Intent erstellen …",0,blocked,()->{
-                    if(brief==null)directFollowUp(live.direct);
-                    else openDirectFollowUp(live.direct,"none",brief);
-                });
+                if(brief!=null)menu.action("Folge-Intent erstellen …",0,!online?"Keine Verbindung zur Factory.":null,
+                    ()->openDirectFollowUp(live.direct,"none",brief));
                 menu.action("Release anlegen",0,directReleaseBlocked(),()->directRelease(live.direct));
             }
             if(live.direct!=null&&"archived".equals(live.direct.optString("state"))){
@@ -6334,44 +6327,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void openDirectFollowUp(JSONObject direct,String command,String brief){
         selectProject(direct.optString("project_id"));
         compose(null,null,direct,command+"/without-changes",brief);
-    }
-
-    private void directFollowUp(JSONObject direct){
-        String path="/v1/directs/"+direct.optString("id")+"/follow-up";
-        int started=generation;
-        long deadline=android.os.SystemClock.elapsedRealtime()+180_000;
-        loading("Ein Intent-Vorschlag wird aus der Session erstellt.");
-        FrameLayout overlay=loading;
-        background(()->{try{
-            String command=api().request("POST",path,newRequest()).getString("command_id");
-            ui(()->pollDirectFollowUp(direct,path,command,started,overlay,deadline));
-        }catch(Exception failure){ui(()->{
-            if(generation==started&&loading==overlay)message(failure.getMessage());
-        });}});
-    }
-
-    private void pollDirectFollowUp(JSONObject direct,String path,String command,int started,FrameLayout overlay,long deadline){
-        if(generation!=started||loading!=overlay)return;
-        if(android.os.SystemClock.elapsedRealtime()>=deadline){
-            message("Der Vorschlagslauf dauert länger als erwartet. Du kannst seinen Verlauf in der Session sehen.");return;
-        }
-        background(()->{try{
-            JSONObject status=api().request("GET",path+"/"+command,null);
-            ui(()->{if(generation!=started||loading!=overlay)return;
-                switch(status.optString("state")){
-                    case "waiting" -> connectionHandler.postDelayed(()->pollDirectFollowUp(direct,path,command,started,overlay,deadline),2000);
-                    case "ready" -> {
-                        loading(false);
-                        openDirectFollowUp(direct,command,status.optString("title")+"\n\n"+status.optString("prompt"));
-                    }
-                    case "no_proposal" -> message("Der Agent hat keinen Intent-Vorschlag geliefert. Du kannst es erneut versuchen.");
-                    case "failed" -> message("Der Vorschlagslauf ist fehlgeschlagen. Details stehen in der Session.");
-                    default -> message("Die Factory hat keinen gültigen Vorschlagsstatus zurückgegeben.");
-                }
-            });
-        }catch(Exception failure){ui(()->{
-            if(generation==started&&loading==overlay)message(failure.getMessage());
-        });}});
     }
 
     private void subagentHistory(String command,String child,String title,JSONObject list,Runnable main){

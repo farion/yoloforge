@@ -402,8 +402,6 @@ pub fn router_with_shutdown(
         .route("/v1/directs/{id}", delete(direct_routes::delete))
         .route("/v1/commands/{id}/session-options", get(direct_routes::session_options).put(direct_routes::set_session_options))
         .route("/v1/directs/{id}/finish", get(direct_routes::preview).post(direct_routes::finish))
-        .route("/v1/directs/{id}/follow-up", post(direct_routes::generate_follow_up))
-        .route("/v1/directs/{id}/follow-up/{command}", get(direct_routes::follow_up_status))
         .route("/v1/directs/{id}/finish/intent/{source}/{mode}", post(direct_routes::convert).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)))
         .route("/v1/directs/{id}/result-intent", get(direct_routes::result_intent))
         .route(
@@ -1395,7 +1393,6 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
     snapshot.server_capabilities.push(INTENT_GRILL_ME_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::subagents::CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::FOLLOW_UP_CAPABILITY.into());
-    snapshot.server_capabilities.push(factory_protocol::directs::GENERATE_FOLLOW_UP_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::DELETE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::ARCHIVE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::SESSION_OPTIONS_CAPABILITY.into());
