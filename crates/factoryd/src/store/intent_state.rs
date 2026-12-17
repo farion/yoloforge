@@ -268,9 +268,9 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
         } else {
             match row.blocker.as_deref() {
                 Some("git_failed")=>TicketState::ValidationGitFailure,
-                Some("model_missing"|"claude_agent_unconfigured")=>TicketState::ValidationModelProblem,
-                Some("agent_failed"|"execution_idle")=>TicketState::ValidationBlocked,
-                Some("opencode_unavailable")=>TicketState::ExecutionReconnecting,
+                Some("model_missing"|"claude_agent_unconfigured")=>TicketState::IntegrationModelProblem,
+                Some("agent_failed"|"execution_idle")=>TicketState::IntegrationFailure,
+                Some("opencode_unavailable")=>TicketState::IntegrationReconnecting,
                 Some(_)=>TicketState::IntegrationRetry,
                 None=>TicketState::IntegrationQueued,
             }
@@ -283,7 +283,7 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
         AND t.status IN ('integration_queued','integration_retry','integration_checkout_blocked',
            'integration_checkout_resume','target_main_pending',
            'target_main_confirmed','legacy_factory_confirmed','validation_git_failure',
-           'validation_model_problem','validation_blocked')
+           'integration_model_problem','integration_failure','integration_reconnecting')
         AND NOT t.draft
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
         .query_map(params![project.to_string(),source.to_string()],|r|r.get::<_,String>(0))?
