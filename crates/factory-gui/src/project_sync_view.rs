@@ -305,7 +305,6 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         else {crate::tr!("Wartet auf Integration")}
     })};
     let mut retry = None;
-    let mut open_check=None;
     design::sync_status_tile(ui, design::SyncTile {
         title: crate::tr!("Projektstand"), subtitle: None, status,
         icon: if app.online {design::status_icon(color)} else {Status::Offline.icon()}, color, working,
@@ -316,11 +315,6 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         }
         if let Some(check)=&state.integration.check {
             ui.add(egui::Label::new(RichText::new(check_message(check)).size(design::LIST_CARD_DETAIL_SIZE).color(color)).wrap());
-            let button=design::action_link(ui,crate::tr!("Zum Integrator"),design::offline(app.online));
-            #[cfg(test)]
-            ui.data_mut(|d|d.insert_temp(egui::Id::new("test-open-validation-log"),
-                button.as_ref().map_or(egui::Rect::NOTHING, |link| link.rect)));
-            if button.is_some_and(|link| link.clicked()) {open_check=Some(check.integration);}
         } else if waiting || working { ui.label(RichText::new(status).size(design::LIST_CARD_DETAIL_SIZE).color(color)); }
         if supports_integration && !server_supports(snapshot,wire::FACTORY_MERGER_CAPABILITY) {
             ui.label(RichText::new(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren.")).size(design::LIST_CARD_DETAIL_SIZE));
@@ -349,7 +343,6 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
             }
         }
     });
-    if let Some(integration)=open_check {crate::project_merger_view::open_validation(app,project,integration);}
     if let Some(id) = retry {
         app.sync_details.writing = true;
         app.backend.retry_personal_merger(project, id);
@@ -1031,7 +1024,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_tiles_fill_the_width_without_an_integrator_shortcut() {
+    fn sync_tiles_fill_the_width_with_integrator_only_in_the_header() {
         for (size,target_confirmed) in [egui::vec2(820.0,560.0),egui::vec2(1440.0,900.0)]
             .into_iter().flat_map(|size|[false,true].map(move |confirmed|(size,confirmed))) {
             let mut app=fixture();
@@ -1053,6 +1046,12 @@ mod tests {
             for _ in 0..2 {output=frame(&mut app,size,vec![]);}
             let ctx=app.backend.context();
             let (tile,color)=ctx.data(|d|d.get_temp::<(egui::Rect,Color32)>(egui::Id::new(("test-sync-tile",crate::tr!("Projektstand"))))).unwrap();
+            let button=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-header-integrator"))).unwrap();
+            let header=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-page-header"))).unwrap();
+            assert!(header.contains_rect(button),"{header:?} must contain {button:?}");
+            assert!(button.center().x>header.center().x,"Integrator must be on the right");
+            assert!(button.bottom()<tile.top(),"Integrator must stay above the scrollable tiles");
+            assert!(!shows(&output,crate::tr!("Zum Integrator")));
             assert_eq!(occurrences(&output, crate::tr!("Integrator öffnen")), 0);
             assert!(!output.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Text(t)
                 if t.pos.y < tile.top() && t.pos.x >= tile.left() && t.galley.job.text == summary(&app).label())));
@@ -1065,6 +1064,14 @@ mod tests {
             assert!((tile.width()-width).abs()<1.0,"Tile must occupy the content width: {tile:?}, {width}");
             assert_eq!(occurrences(&output,&"d".repeat(8)),0,"Local-copy commit history must not be rendered");
             assert_eq!(occurrences(&output,crate::tr!("Ältere Integrationen")),0);
+            frame(&mut app,size,crate::tests::click_events(button.center()));
+            assert!(app.active_tab>0);
+            assert!(app.tabs[app.active_tab-1].merger);
+            assert_eq!(app.tabs[app.active_tab-1].project,project);
+            app.active_tab=0;
+            frame(&mut app,size,vec![]);
+            frame(&mut app,size,crate::tests::click_events(button.center()));
+            assert_eq!(app.tabs.iter().filter(|tab|tab.merger&&tab.project==project).count(),1);
         }
     }
 
@@ -1187,9 +1194,9 @@ mod tests {
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.check=Some(finished);
         frame(&mut app,egui::vec2(820.0,720.0),vec![]);
         let output=frame(&mut app,egui::vec2(820.0,720.0),vec![]);
-        assert!(shows(&output,crate::tr!("Zum Integrator")));
+        assert!(!shows(&output,crate::tr!("Zum Integrator")));
         assert!(!shows(&output,crate::tr!("Prüfprotokoll öffnen")));
-        let button=app.backend.context().data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-open-validation-log"))).unwrap();
+        let button=app.backend.context().data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-header-integrator"))).unwrap();
         frame(&mut app,egui::vec2(820.0,720.0),crate::tests::click_events(button.center()));
         assert!(app.active_tab>0);
         assert!(app.tabs[app.active_tab-1].merger);

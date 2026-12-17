@@ -635,6 +635,23 @@ impl App {
                             if open.clicked() {
                                 crate::releases::open_engineer(self, project);
                             }
+                        } else if let Some(project) = self.settings.project.filter(|_| page == Page::Synchronization) {
+                            let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let open = design::button(ui, egui::Button::new(format!("{}  {}",
+                                    egui_phosphor::regular::PLUGS_CONNECTED, crate::tr!("Integrator"))), design::offline(self.online));
+                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(breadcrumb));
+                                open
+                            }).inner;
+                            #[cfg(test)]
+                            ui.data_mut(|d| d.insert_temp(egui::Id::new("test-header-integrator"), open.rect));
+                            if open.clicked() {
+                                if let Some(integration) = crate::project_sync_view::state(self, project)
+                                    .and_then(|state| state.integration.check.as_ref()).map(|check| check.integration) {
+                                    crate::project_merger_view::open_validation(self, project, integration);
+                                } else {
+                                    crate::project_merger_view::open(self, project);
+                                }
+                            }
                         } else {
                             ui.add(breadcrumb);
                         }

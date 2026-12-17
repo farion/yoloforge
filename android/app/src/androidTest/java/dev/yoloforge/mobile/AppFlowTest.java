@@ -1104,7 +1104,8 @@ public final class AppFlowTest {
             sample.getJSONArray("server_capabilities").put(ProjectSync.STATUS_CAPABILITY).put(ProjectSync.CAPABILITY);
             sample.getJSONArray("projects").getJSONObject(0).put("_metadata",true);
             JSONObject status=new JSONObject().put("boot_id","sync-boot")
-                .put("state",new JSONObject().put("head","a".repeat(40)));
+                .put("state",new JSONObject().put("head","a".repeat(40)).put("integration",
+                    new JSONObject().put("check",new JSONObject().put("integration",380).put("state","running"))));
             factory.reply(SNAPSHOT,200,sample.toString());
             factory.reply("GET /v1/projects/demo/sync-status?compare=false",200,status.toString());
             factory.reply("GET /v1/projects/demo/sync-status?compare=true",200,status.toString());
@@ -1119,6 +1120,16 @@ public final class AppFlowTest {
                     var snapshot=type.getDeclaredField("snapshot");snapshot.setAccessible(true);
                     var render=type.getDeclaredMethod("renderProjectSync");render.setAccessible(true);
                     var section=type.getDeclaredMethod("projectSync");section.setAccessible(true);
+                    var header=type.getDeclaredField("screenHeader");header.setAccessible(true);
+                    Button integrator=null;
+                    ViewGroup controls=(ViewGroup)header.get(activity);
+                    for(int i=0;i<controls.getChildCount();i++){
+                        if(controls.getChildAt(i) instanceof Button button&&"Integrator".contentEquals(button.getText()))
+                            integrator=button;
+                    }
+                    assertNotNull("Integrator must be a header button",integrator);
+                    assertSame(controls,integrator.getParent());
+                    assertSame(integrator,controls.getChildAt(controls.getChildCount()-1));
                     int before=generation.getInt(activity);
                     Object viewport=body.get(activity);
                     View root=((ViewGroup)activity.findViewById(android.R.id.content)).getChildAt(0);
@@ -1136,6 +1147,14 @@ public final class AppFlowTest {
                 }
             });
             assertEquals(detailReads,factory.count("GET /v1/projects/demo"));
+            assertFalse(controlExists(activity.getString(R.string.go_to_integrator)));
+            click("Integrator");
+            instrument.runOnMainSync(()->{
+                try {
+                    var title=MainActivity.class.getDeclaredField("screenTitle");title.setAccessible(true);
+                    assertEquals("Integrator",title.get(activity));
+                } catch(ReflectiveOperationException failure){throw new AssertionError(failure);}
+            });
         });
     }
 
