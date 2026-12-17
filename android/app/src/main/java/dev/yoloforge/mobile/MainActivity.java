@@ -3620,8 +3620,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 item.addView(status);item.addView(retryMerger);
             }
             for(ProjectAutomation.Task task:tasks.update(view,entries,nativePage.messages())){
-                LinearLayout item=column();timeline.addView(item,new LinearLayout.LayoutParams(-1,-2));
-                LinearLayout body=column();body.setPadding(dp(20),0,0,0);
                 boolean complete=task.complete();
                 String current=task.current();
                 if(task.metadata==null){
@@ -3640,21 +3638,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                             "git_operations".equals(last.kind)?ProjectAutomation.gitStatus(last.value):"Schritte abgeschlossen";
                     }else current="Wartet auf den Integrator";
                 }
-                TextView heading=label(MainActivity.this,task.title(),14,TEXT);
-                heading.setSingleLine(true);heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                heading.setPadding(dp(8),dp(10),dp(8),dp(10));
-                heading.setCompoundDrawablesWithIntrinsicBounds(complete?R.drawable.ic_check_circle:R.drawable.ic_caret_right,0,0,0);
-                heading.setCompoundDrawablePadding(dp(12));
-                item.addView(heading,new LinearLayout.LayoutParams(-1,-2));
-                item.addView(label(MainActivity.this,(complete?"Ergebnis: ":"Aktuell: ")+current,14,complete?GREEN:MUTED));
-                item.addView(body,new LinearLayout.LayoutParams(-1,-2));
-                body.setVisibility(expanded.contains("task/"+task.key)?View.VISIBLE:View.GONE);
-                heading.setOnClickListener(v->{String key="task/"+task.key;
-                    if(!expanded.add(key))expanded.remove(key);
-                    body.setVisibility(expanded.contains(key)?View.VISIBLE:View.GONE);});
+                OpenCodeTranscript taskRenderer=new OpenCodeTranscript(timeline,null,expanded,
+                    MainActivity.this::previewArchiveImage,false,null,null);
+                String title=task.title();
+                android.text.SpannableString caption=new android.text.SpannableString(title+" · "+current);
+                boolean failed=task.metadata!=null&&!IntentFlow.field(IntentFlow.child(task.metadata,"progress"),"blocker").isEmpty()
+                    ||(!complete&&task.steps.values().stream().anyMatch(ProjectAutomation::stepFailed));
+                caption.setSpan(new android.text.style.ForegroundColorSpan(complete?GREEN:failed?RED:MUTED),
+                    title.length()+3,caption.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                LinearLayout item=taskRenderer.taskGroup(caption,"task/"+task.key,body->{
+                body.setPadding(dp(20),0,0,0);
                 List<ProjectAutomation.TimelineEntry> steps=new ArrayList<>(task.steps.values());
                 steps.sort(java.util.Comparator.comparingLong(entry->entry.time));
-                AutomationRows factoryRows=new AutomationRows(steps,body,expanded,project,true);
+                AutomationRows factoryRows=new AutomationRows(steps,body,expanded,project);
                 Map<String,List<ConversationHistory.Message>> jobs=new java.util.LinkedHashMap<>();
                 for(var row:ProjectAutomation.chronological(new ArrayList<>(task.messages.values())))
                     jobs.computeIfAbsent(row.source(),key->new ArrayList<>()).add(row);
@@ -3663,15 +3659,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     LinearLayout transcript=column();String source=job.getKey();
                     JSONObject command=find("commands",source);
                     String state=command==null?"":command.optString("state");
-                    TextView step=label(MainActivity.this,state.isEmpty()?"Integrator-Agent · OpenCode":
-                        ProjectAutomation.intentIntegrationCommand(state,false),14,"failed".equals(state)?RED:MUTED);
-                    step.setCompoundDrawablesWithIntrinsicBounds(List.of("succeeded","failed").contains(state)?
-                        R.drawable.ic_check_circle:R.drawable.ic_caret_right,0,0,0);step.setCompoundDrawablePadding(dp(12));
-                    body.addView(step,new LinearLayout.LayoutParams(-1,-2));body.addView(transcript,new LinearLayout.LayoutParams(-1,-2));
+                    String stepCaption=state.isEmpty()?"Integrator-Agent · OpenCode":
+                        ProjectAutomation.intentIntegrationCommand(state,false);
                     String stepKey="task-agent/"+source;
-                    transcript.setVisibility(expanded.contains(stepKey)?View.VISIBLE:View.GONE);
-                    step.setOnClickListener(v->{if(!expanded.add(stepKey))expanded.remove(stepKey);
-                        transcript.setVisibility(expanded.contains(stepKey)?View.VISIBLE:View.GONE);});
+                    body.addView(taskRenderer.taskGroup(stepCaption,stepKey,details->{
+                    details.addView(transcript,new LinearLayout.LayoutParams(-1,-2));
                     OpenCodeTranscript renderer=new OpenCodeTranscript(transcript,specs.get(source),expanded,
                         MainActivity.this::previewArchiveImage,false,toolLinks(source),fileLinks(source));
                     for(var row:job.getValue()){
@@ -3679,6 +3671,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         renderer.append(row.value(),id,List.of(),nativePage.prompts().get(id));
                     }
                     renderer.finish();
+                    }),new LinearLayout.LayoutParams(-1,-2));
                 }
                 factoryRows.rest();
                 if(task.metadata!=null&&!task.complete()){
@@ -3687,6 +3680,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     else if("queued".equals(state))body.addView(label(MainActivity.this,"Validierung ausführen",14,MUTED));
                     body.addView(label(MainActivity.this,"In Factory-Stand übernehmen",14,MUTED));
                 }
+                });
+                timeline.addView(item,new LinearLayout.LayoutParams(-1,-2));
             }
             for(Map.Entry<String,Integer> saved:logOffsets.entrySet()){
                 View item=timeline.findViewWithTag(saved.getKey());
@@ -3703,13 +3698,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         final LinearLayout target;
         final Set<String> expanded;
         final String project;
-        final boolean checklist;
         int next;
         AutomationRows(List<ProjectAutomation.TimelineEntry> entries,LinearLayout target,Set<String> expanded,String project){
-            this(entries,target,expanded,project,false);
-        }
-        AutomationRows(List<ProjectAutomation.TimelineEntry> entries,LinearLayout target,Set<String> expanded,String project,boolean checklist){
-            this.entries=entries;this.target=target;this.expanded=expanded;this.project=project;this.checklist=checklist;
+            this.entries=entries;this.target=target;this.expanded=expanded;this.project=project;
         }
         boolean remaining(){return next<entries.size();}
         OpenCodeTranscript before(ConversationHistory.Message message,OpenCodeTranscript previous){
@@ -3721,16 +3712,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         void rest(){while(remaining())append(entries.get(next++));}
         void append(ProjectAutomation.TimelineEntry entry){
-            if(checklist){
-                LinearLayout step=new LinearLayout(MainActivity.this);step.setGravity(Gravity.TOP);
-                ImageView icon=new ImageView(MainActivity.this);
-                icon.setImageResource(ProjectAutomation.stepDone(entry)?R.drawable.ic_check_circle:R.drawable.ic_caret_right);
-                icon.setColorFilter(ProjectAutomation.stepFailed(entry)?RED:MUTED);
-                LinearLayout.LayoutParams mark=new LinearLayout.LayoutParams(dp(18),dp(18));mark.setMargins(0,dp(8),dp(12),0);
-                step.addView(icon,mark);LinearLayout content=column();step.addView(content,new LinearLayout.LayoutParams(0,-2,1));
-                target.addView(step,new LinearLayout.LayoutParams(-1,-2));
-                new AutomationRows(List.of(entry),content,expanded,project,false).rest();return;
-            }
             JSONObject row=entry.value;
             switch(entry.kind){
                 case "git_operations" -> {
