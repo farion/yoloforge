@@ -115,8 +115,8 @@ fn append_output(log:&mut Vec<u8>,input:&wire::Update) -> Result<bool> {
 pub(super) fn queue(db: &Transaction<'_>, integration: u64, commit: &str) -> Result<()> {
     if succeeded(db,integration,commit)? {return Ok(());}
     db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms,queued_ms)
-        SELECT $1,$2,$3,'queued',$4,$4 WHERE NOT EXISTS(SELECT 1 FROM project_validation_runs
-            WHERE integration=$2 AND commit_oid=$3 AND state<>'interrupted')
+        SELECT $1,$2,$3,'queued',$4,$4 WHERE COALESCE((SELECT state='interrupted' FROM project_validation_runs
+            WHERE integration=$2 AND commit_oid=$3 ORDER BY sequence DESC LIMIT 1),true)
         ON CONFLICT(integration,commit_oid) WHERE state IN ('queued','running','succeeded') DO NOTHING",
         params![RequestId::new().to_string(),integration,commit,crate::unix_ms()])?;
     Ok(())
@@ -417,20 +417,21 @@ impl Store {
 
     pub(crate) fn update_project_check(&self, runner: RunnerId, registration: RegistrationId,
         id: RequestId, input: wire::Update) -> Result<bool> {
-        if input.log.len()>64*1024 || input.script_error && input.exit_code.is_none() {
+        let state=input.state().map_err(StoreError::Invalid)?;
+        if input.log.len()>64*1024 {
             return Err(StoreError::Invalid("Invalid validation output"));
         }
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
         // A terminal acknowledgement can be lost. Recognize an identical
         // replay without changing the result or executing the script again.
-        if let Some(code)=input.exit_code {
+        if state!="running" {
             let duplicate:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_validation_runs
-                WHERE id=$1 AND runner_id=$2 AND registration=$3 AND state IN ('succeeded','failed','script_error')
-                AND exit_code=$4 AND octet_length(log_utf8)=$5
+                WHERE id=$1 AND runner_id=$2 AND registration=$3 AND state=$8
+                AND exit_code IS NOT DISTINCT FROM $4::integer AND octet_length(log_utf8)=$5
                 AND substring(log_utf8 FROM $6::integer)=$7::bytea)",
-                params![id.to_string(),runner.to_string(),registration.to_string(),code,
-                    input.offset.saturating_add(input.log.len() as u64),input.offset.saturating_add(1),input.log.as_bytes()],
+                params![id.to_string(),runner.to_string(),registration.to_string(),input.exit_code,
+                    input.offset.saturating_add(input.log.len() as u64),input.offset.saturating_add(1),input.log.as_bytes(),state],
                 |r|r.get(0))?;
             if duplicate {return Ok(true);}
         }
@@ -440,20 +441,17 @@ impl Store {
             AND v.lease_until>=$4 AND i.status='proposed' AND i.resolution_oid=v.commit_oid FOR UPDATE OF v",
             params![id.to_string(),runner.to_string(),registration.to_string(),crate::unix_ms()],
             |r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Vec<u8>>(3)?))).optional()?;
-        let Some((_integration,project,_commit,mut log))=row else {return Ok(false);};
+        let Some((integration,project,commit,mut log))=row else {return Ok(false);};
         if !append_output(&mut log,&input)? {
             db.execute("UPDATE project_validation_runs SET lease_until=$1 WHERE id=$2",
                 params![crate::unix_ms()+LEASE,id.to_string()])?;
             db.commit()?;
             return Ok(true);
         }
-        let state=match input.exit_code {
-            None=>"running",Some(0)=>"succeeded",
-            Some(_)=>if input.script_error {"script_error"} else {"failed"},
-        };
         db.execute("UPDATE project_validation_runs SET state=$1,log_utf8=$2,exit_code=$3,
             finished_ms=$4,lease_until=$5 WHERE id=$6",
-            params![state,log,input.exit_code,input.exit_code.map(|_|crate::unix_ms()),crate::unix_ms()+LEASE,id.to_string()])?;
+            params![state,log,input.exit_code,(state!="running").then(crate::unix_ms),crate::unix_ms()+LEASE,id.to_string()])?;
+        if state=="interrupted" {queue(&db,integration,&commit)?;}
         let project:ProjectId=project.parse().map_err(|_|StoreError::Internal)?;
         super::sync_targets::changed(&db,project)?;
         db.commit()?;
