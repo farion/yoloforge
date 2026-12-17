@@ -2,6 +2,77 @@
 use super::*;
 use factory_protocol::desktop_reads::*;
 use factory_protocol::project_agents::DirectAssignment;
+use std::collections::BTreeSet;
+
+/// Legacy Intents may only retain their delivery command as the execution pin.
+/// Load its explicit source chain, never unrelated commands from the stream.
+fn append_publication_sources(
+    commands: &mut Vec<RunnerCommand>,
+    mut load: impl FnMut(CommandId) -> Result<Option<RunnerCommand>>,
+) -> Result<()> {
+    let mut visited = BTreeSet::new();
+    let mut index = 0;
+    while index < commands.len() && visited.len() < 50 {
+        let command = &commands[index];
+        index += 1;
+        if !visited.insert(command.id) { continue; }
+        let Some(spec) = command.agent_spec.as_ref() else { continue; };
+        let parent = match spec.role.as_str() {
+            MERGER_ROLE => direct_merge_source(command).or_else(||
+                spec.prompt.lines().next()?.strip_prefix(MERGE_PARENT_PREFIX)?.parse().ok()),
+            APPROVED_PUBLICATION_ROLE => spec.prompt.parse().ok(),
+            _ => None,
+        };
+        let Some(parent) = parent.filter(|id| !commands.iter().any(|c| c.id == *id)) else { continue; };
+        let stream = command.stream_id;
+        if let Some(source) = load(parent)?.filter(|c| c.id == parent && c.stream_id == stream
+            && c.kind == CommandKind::RunAgent) {
+            commands.push(source);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn stateless_intent_context_restores_implementer_from_delivery_ancestry() {
+    let stream = StreamId::new();
+    let command = |role: &str, prompt: String| -> RunnerCommand {
+        serde_json::from_value(serde_json::json!({
+            "id": CommandId::new(), "stream_id": stream, "runner_id": RunnerId::new(),
+            "ownership_epoch": 1, "kind": "run_agent", "state": "succeeded",
+            "result": null, "created_unix_ms": 1,
+            "agent_spec": {"role": role, "prompt": prompt, "profile": ExecutionProfile::default()}
+        })).unwrap()
+    };
+    let source = command("implementer", "Implement".into());
+    let approved = command(APPROVED_PUBLICATION_ROLE, source.id.to_string());
+    let direct = command(MERGER_ROLE, format!("{DIRECT_MERGE_PREFIX}{}", source.id));
+    for approval in [approved, direct] {
+        let retry = command(MERGER_ROLE, format!("{MERGE_PARENT_PREFIX}{}\nRetry", approval.id));
+        let mut runs = vec![retry];
+        let all = [source.clone(), approval];
+        append_publication_sources(&mut runs, |id| Ok(all.iter().find(|c| c.id == id).cloned())).unwrap();
+        assert_eq!(runs.len(), 3);
+        assert!(runs.iter().any(|c| c.id == source.id));
+        // Loading another page must not duplicate the restored source.
+        append_publication_sources(&mut runs, |_| panic!("All ancestors are already present")).unwrap();
+        assert_eq!(runs.len(), 3);
+    }
+
+    let delivery = command(MERGER_ROLE, format!("{DIRECT_MERGE_PREFIX}{}", source.id));
+    let mut runs = vec![delivery.clone()];
+    append_publication_sources(&mut runs, |_| Ok(None)).unwrap();
+    assert_eq!(runs.len(), 1, "A removed source must not break the Intent view");
+    let mut foreign = source.clone();
+    foreign.stream_id = StreamId::new();
+    append_publication_sources(&mut runs, |_| Ok(Some(foreign.clone()))).unwrap();
+    assert_eq!(runs.len(), 1, "Never borrow another stream's Implementer");
+
+    let mut cyclic = delivery.clone();
+    cyclic.agent_spec.as_mut().unwrap().prompt = format!("{DIRECT_MERGE_PREFIX}{}", cyclic.id);
+    let mut runs = vec![cyclic];
+    append_publication_sources(&mut runs, |_| panic!("Self-reference must not be fetched")).unwrap();
+}
 
 // Reuse the existing archive membership rule; do not introduce a second
 // persisted classification or a synchronization mechanism.
@@ -475,6 +546,8 @@ impl Store {
                 }
             }
         }
+        append_publication_sources(&mut commands, |id|
+            Ok(super::command_storage::list_for_ids(&tx, &[id])?.pop()))?;
         commands.sort_by_key(|c| (c.created_unix_ms,c.id));
         // A successful OpenCode turn can still request rework. Read the actual
         // scheduler decision, not the (possibly truncated) Reviewer response.

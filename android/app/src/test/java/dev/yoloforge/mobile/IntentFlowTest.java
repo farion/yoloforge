@@ -10,6 +10,30 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void phaseRefreshRestoresImplementerWithoutDroppingOlderRuns() throws Exception {
+        JSONObject ticket=new JSONObject("""
+            {"id":"intent","project_id":"project","status":"waiting_acceptance","execution_command":"merge"}
+            """);
+        JSONObject cached=new JSONObject("""
+            {"intent":{"id":"intent"},"commands":[
+                {"id":"merge","kind":"run_agent","state":"succeeded","stream_id":"stream",
+                 "agent_spec":{"role":"merger"}}],
+             "streams":[{"id":"stream","project_id":"project","ticket_ids":["intent"]}]}
+            """);
+        JSONObject latest=new JSONObject("""
+            {"commands":[{"id":"work","kind":"run_agent","state":"succeeded","stream_id":"stream",
+              "agent_spec":{"role":"implementer"}}]}
+            """);
+        JSONObject context=IntentSessionContext.refreshPhases(cached,latest);
+        JSONObject snapshot=new JSONObject();
+        IntentSessionContext.apply(snapshot,context,true);
+        IntentFlow flow=new IntentFlow(snapshot);
+        assertNotNull(flow.find("commands","merge"));
+        assertNotNull(flow.find("commands","work"));
+        assertTrue(flow.phaseTabs(ticket).stream().anyMatch(tab->tab.phase()==IntentFlow.RunPhase.IMPLEMENTER));
+        assertEquals(1,cached.getJSONArray("commands").length());
+    }
+
     @Test public void valueGrantsUseCurrentAgentNames(){
         String[][] names={
             {"implementer","Implementer"},{"reviewer","Reviewer"},{"merger","Integrator"},
