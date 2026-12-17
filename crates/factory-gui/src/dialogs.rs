@@ -2778,11 +2778,12 @@ pub(crate) struct SessionPromptFooter {
 
 impl SessionPromptFooter {
     pub(crate) const ROW_HEIGHT: f32 = 36.0;
+    const ACTION_GAP: f32 = 12.0;
 
     fn row(&mut self, ui: &mut egui::Ui, submit: Option<(&str, Option<&str>)>) -> Option<egui::Response> {
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), Self::ROW_HEIGHT),
             egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let gap=ui.spacing().item_spacing.x;
+            let gap=ui.spacing().item_spacing.x.max(Self::ACTION_GAP);
             if self.offer_delivery {
                 ui.spacing_mut().item_spacing.x=0.0;
                 let menu=design::accent_button(ui,egui::Button::new(egui_phosphor::regular::CARET_DOWN)
@@ -2801,11 +2802,13 @@ impl SessionPromptFooter {
                 });
                 menu.on_hover_text(crate::tr!("Zustellaktion"));
             }
+            // egui advances the cursor with the spacing active during allocation.
+            // Keep the split button joined, but reserve the gap after its main half.
+            ui.spacing_mut().item_spacing.x=gap;
             let response = submit.map(|(label, blocked)| design::accent_button(ui,
                 if self.offer_delivery {egui::Button::new(label).corner_radius(egui::CornerRadius {nw:4,sw:4,ne:0,se:0})}
                 else {egui::Button::new(label)},
                 blocked, BLUE.gamma_multiply(0.7)));
-            ui.spacing_mut().item_spacing.x=gap;
             if submit.is_some() {
                 if let Some((_root, blocked)) = self.discussion {
                     for (label, action) in [
@@ -2823,6 +2826,8 @@ impl SessionPromptFooter {
                     let attachments = design::icon_button(ui, egui_phosphor::regular::PAPERCLIP,
                         if self.question_images { crate::tr!("Bilder hinzufügen") } else { crate::tr!("Bilder und Dateien hinzufügen") },
                         if self.question_images { self.question_images_blocked } else { submit.and_then(|(_, blocked)| blocked) });
+                    #[cfg(test)]
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new("test-session-attachments"), attachments.rect));
                     self.pick_attachments = attachments.clicked();
                 }
             }
@@ -5275,6 +5280,34 @@ fn current_revision(app: &App, path: &str, body: &Value) -> Option<(u64, Value)>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn session_footer_separates_attachments_from_the_joined_send_button() {
+        for width in [360.0, 900.0] {
+            for offer_delivery in [false, true] {
+                let ctx = egui::Context::default();
+                let mut footer = SessionPromptFooter {
+                    offer_delivery, offer_attachments: true, ..Default::default()
+                };
+                let _ = ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 200.0))),
+                    ..Default::default()
+                }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let send = footer.row(ui, Some(("Senden", None))).unwrap();
+                        let attachments: egui::Rect = ui.data(|d|
+                            d.get_temp(egui::Id::new("test-session-attachments"))).unwrap();
+                        assert!(send.rect.left() - attachments.right() >= SessionPromptFooter::ACTION_GAP - 0.1);
+                        if offer_delivery {
+                            let menu: egui::Rect = ui.data(|d|
+                                d.get_temp(egui::Id::new("test-session-delivery-menu"))).unwrap();
+                            assert!((menu.left() - send.rect.right()).abs() < 0.1);
+                        }
+                    });
+                });
+            }
+        }
+    }
+
     #[test]
     fn initial_chat_prompt_rechecks_remote_grants_without_changing_the_prompt() {
         let mut app = crate::tests::fixture();
