@@ -366,7 +366,6 @@ pub enum Dialog {
     },
     Form(FormDialog),
     SessionOptions(crate::directs::OptionsDialog),
-    DirectFollowUp(crate::directs::FollowUp),
     ProjectSettings(Box<crate::project_settings::ProjectSettings>),
     LocalCopy { project: ProjectId, confirm_remove: bool },
     FactorySettings,
@@ -579,9 +578,6 @@ impl Dialog {
         if matches!(self, Self::ConnectionInfo) && !app.connection_active() {
             *self = Self::Onboarding;
         }
-        if let Self::DirectFollowUp(follow_up) = self {
-            return follow_up.show(ctx, app);
-        }
         if matches!(self, Self::About) {
             return show_about(ctx);
         }
@@ -688,7 +684,7 @@ impl Dialog {
                 crate::tr!("Neue Aufgabe")
             }
             .into(),
-            Self::TaskEditing { .. } | Self::TaskQueue(_) | Self::DirectFollowUp(_) => unreachable!("Task admission uses a window overlay"),
+            Self::TaskEditing { .. } | Self::TaskQueue(_) => unreachable!("Task admission uses a window overlay"),
             Self::IntentHistory { .. } => crate::tr!("Verlauf").into(),
             Self::Form(form) if form.is_project_create() => match form.body["_create_kind"].as_str() {
                 Some("new") => crate::tr!("Neues Projekt"),
@@ -1044,7 +1040,7 @@ impl Dialog {
                  Self::FactorySettings=>{},
                  Self::ModelSetupRequired=>{},
                  Self::ModelDefaultsConfigured { .. }=>{},
-                  Self::TaskEditing { .. } | Self::TaskQueue(_) | Self::DirectFollowUp(_) => unreachable!(),
+                  Self::TaskEditing { .. } | Self::TaskQueue(_) => unreachable!(),
                 Self::Form(form) => close = form.show(ui, app, if form.is_project_editor() { body_height } else { height }),
                 Self::SessionOptions(_) => unreachable!("Session settings use a fixed footer"),
                 Self::Read { request, path, .. } if path.starts_with("/v1/directs/") && path.ends_with("/result-intent") => {

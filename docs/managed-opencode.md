@@ -250,8 +250,10 @@ Chat-Reads projizieren daraus `ticket_id` und `stage` (`draft`/`queued`) im
 Frage-Payload; diese Felder werden nicht in den nativen Request zurückgeschrieben.
 Desktop und Android zeigen erst mit dieser gespeicherten Relation einen Öffnen-Link.
 
-`factory_propose_follow_up_intent` in Directs bleibt separat und erhält dadurch keine
-Übergaberechte.
+Folge-Intent-Vorschläge stehen direkt in der Antwort mit dem Link
+`[Folge-Intent erstellen](yoloforge://direct/follow-up)`. Desktop und Android
+öffnen damit das bearbeitbare Intent-Formular ohne Proposal-Tool oder zusätzlichen
+Vorschlagslauf. Erst das Absenden des Formulars speichert den Intent.
 
 Zusätzlicher zustandsloser Plugin-Test (Node.js ≥ 18):
 

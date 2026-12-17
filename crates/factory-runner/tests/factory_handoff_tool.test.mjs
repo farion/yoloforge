@@ -59,7 +59,7 @@ test("handoff is visible only in an explicitly pinned top-level implementation",
     [{ ...implementation, permissions: [{ action: "factory_handoff", resource: "*", effect: "allow" }] }, false],
   ]) {
     const f = await fixture(session)
-    const event = { sessionID, system: [], tools: { factory_handoff: {}, factory_propose_follow_up_intent: {}, factory_create_intent: {}, question: {} } }
+    const event = { sessionID, system: [], tools: { factory_handoff: {}, factory_create_intent: {}, question: {} } }
     await f.hook(event)
     assert.equal("factory_handoff" in event.tools, visible)
     assert.equal("factory_create_intent" in event.tools, session.metadata?.factory_direct === true && !session.parentID)
@@ -90,31 +90,27 @@ test("native permission errors propagate unchanged instead of claiming handoff",
   await assert.rejects(f.call, error => error === reason)
 })
 
-test("the Direct tool proposes an Intent without closing the session or submitting anything", async () => {
-  let request
-  const f = await fixture({ metadata: { factory_direct: true } }, async input => { request = input })
+test("Direct suggestions use the answer link without a proposal tool or permission request", async () => {
+  let requests = 0
+  const f = await fixture({ metadata: { factory_direct: true } }, async () => { requests++ })
   const name = "factory_propose_follow_up_intent"
-  const event = { sessionID: "ses_direct", system: [], tools: { factory_handoff: {}, [name]: {}, question: {} } }
+  assert.equal(f.tools.has(name), false)
+  const event = { sessionID: "ses_direct", system: [], tools: { factory_handoff: {}, factory_create_intent: {}, question: {} } }
   await f.hook(event)
   assert.equal("factory_handoff" in event.tools, false)
-  assert.equal(name in event.tools, true)
+  assert.equal("factory_create_intent" in event.tools, true)
   assert.equal("question" in event.tools, false)
   assert.equal(event.system[0].text, directSystem)
-  const tool = f.tools.get(name)
-  assert.deepEqual(Object.keys(tool.input.properties), ["title", "prompt"])
-  const result = await tool.execute({ title: "Follow up", prompt: " Write docs. " }, {
-    sessionID: event.sessionID, agent: "build", messageID: "msg_direct", id: "call_direct",
-  })
-  assert.deepEqual(JSON.parse(JSON.stringify(request.metadata)), {
-    direct_intent: { title: "Follow up", prompt: "Write docs.", enqueue: false },
-  })
-  assert.match(result.content, /No Intent has been created yet/u)
-  assert.match(result.content, /can receive more prompts/u)
+  assert.ok(directSystem.includes("[Folge-Intent erstellen](yoloforge://direct/follow-up)"))
+  assert.equal(directSystem.includes(name), false)
+  assert.match(directSystem, /no proposal tool or separate drafting run/u)
+  assert.equal(requests, 0)
 
   const other = await fixture(implementation)
-  const otherEvent = { sessionID, system: [], tools: { [name]: {} } }
+  assert.equal(other.tools.has(name), false)
+  const otherEvent = { sessionID, system: [], tools: { factory_create_intent: {} } }
   await other.hook(otherEvent)
-  assert.equal(name in otherEvent.tools, false)
+  assert.equal("factory_create_intent" in otherEvent.tools, false)
   assert.equal(otherEvent.system.length, 0)
 })
 

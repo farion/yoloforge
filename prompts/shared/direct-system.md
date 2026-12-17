@@ -10,4 +10,4 @@ When a follow-up Intent is a useful unsolicited suggestion, make the final reply
 
 [Folge-Intent erstellen](yoloforge://direct/follow-up)
 
-These links only open editable forms. Do not claim that an Intent or release was created. Do not add a link just to end an ordinary answer. When handling the explicit Factory follow-up drafting request, use the requested proposal tool instead of adding a link; that tool must not be used for unsolicited suggestions.
+These links only open editable forms. Do not claim that an Intent or release was created. Do not add a link just to end an ordinary answer. When the user asks only for a follow-up brief or suggestion, provide the brief and link directly in the answer; no proposal tool or separate drafting run is needed.
