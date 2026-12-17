@@ -116,6 +116,22 @@ pub fn release_request(text: &str) -> Option<crate::releases::Values> {
 mod tests {
     use super::*;
     #[test]
+    fn validation_interruptions_never_fabricate_a_script_exit_status() {
+        let interrupted=Update {interrupted:true,..Default::default()};
+        assert_eq!(interrupted.state(),Ok("interrupted"));
+        for code in [0,1,2,-1] {
+            assert!(Update {exit_code:Some(code),..interrupted.clone()}.state().is_err());
+        }
+        assert!(Update {script_error:true,..interrupted.clone()}.state().is_err());
+        assert_eq!(Update::default().state(),Ok("running"));
+        assert_eq!(Update {exit_code:Some(0),..Default::default()}.state(),Ok("succeeded"));
+        assert_eq!(Update {exit_code:Some(1),..Default::default()}.state(),Ok("failed"));
+        assert_eq!(Update {exit_code:Some(2),script_error:true,..Default::default()}.state(),Ok("script_error"));
+        let old=serde_json::json!({"offset":0,"log":"","exit_code":null,"script_error":false});
+        assert!(!serde_json::from_value::<Update>(old).unwrap().interrupted);
+        assert!(serde_json::to_value(Update::default()).unwrap().get("interrupted").is_none());
+    }
+    #[test]
     fn engineer_owns_only_release_handoffs_without_an_integration() {
         use HandoffReason::*;
         let mut event = Handoff { sequence: 1, at_ms: 10, reason: EngineerRelease,

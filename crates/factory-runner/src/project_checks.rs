@@ -239,6 +239,20 @@ fn prepare(root:&Path,bundle:&Path,oid:&str) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn lease_and_reporting_failures_request_an_automatic_retry_not_code_repair() {
+        let error=anyhow::Error::new(ValidationInterrupted("Factory unavailable".into()))
+            .context("Cannot publish validation output");
+        let update=execution_error(42,&error);
+        assert_eq!(update.offset,42);
+        assert_eq!(update.state(),Ok("interrupted"));
+        assert_eq!(update.exit_code,None);
+        assert!(!update.script_error);
+        assert!(update.log.contains("Factory unavailable"));
+        let setup=execution_error(0,&anyhow::anyhow!("Missing ordinary tracked .factory/validate.sh"));
+        assert_eq!(setup.state(),Ok("script_error"));
+        assert_eq!(setup.exit_code,Some(2));
+    }
+    #[test]
     fn validation_workspace_is_an_exact_isolated_commit_and_preserves_checkout_edits() {
         let directory=tempfile::tempdir().unwrap();
         let repo=directory.path().join("repo");std::fs::create_dir(&repo).unwrap();
