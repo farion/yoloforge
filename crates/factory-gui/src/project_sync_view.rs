@@ -1024,7 +1024,7 @@ mod tests {
                     ctx.run(egui::RawInput {
                         screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
                         events,..Default::default()
-                    },|ctx| {app.draw_shell(ctx);app.draw_dialog(ctx);})
+                    },|ctx| app.draw_dialog(ctx))
                 };
                 detail_frame(&mut app,vec![]);
                 let (body,_) = ctx.data(|d| d.get_temp::<(egui::Rect,bool)>(
