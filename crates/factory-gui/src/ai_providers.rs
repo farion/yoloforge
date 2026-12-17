@@ -146,6 +146,12 @@ fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: 
         let fill=egui::Rect::from_min_size(bar.min,egui::vec2(bar.width()*percent as f32/100.0,bar.height()));
         ui.painter().rect_filled(fill,2,color);
     }
+    if let Some(elapsed)=online.then(||value.elapsed_fraction(now)).flatten() {
+        let x=bar.left()+bar.width()*elapsed as f32;
+        ui.painter().line_segment([
+            egui::pos2(x,bar.center().y-5.0),egui::pos2(x,bar.center().y+5.0),
+        ],egui::Stroke::new(1.5,ui.visuals().text_color()));
+    }
     let mut details=tooltip(value,online,now);
     if let Some(error)=error {details.push('\n');details.push_str(error);}
     response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Label,true,&details));
@@ -179,6 +185,34 @@ pub(crate) fn menu(ui: &mut egui::Ui, app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn time_marker_is_centered_at_half_period_and_hidden_offline() {
+        let value=ProviderUsage {windows:vec![
+            factory_protocol::provider_usage::UsageWindow {scope:None,duration_seconds:604800,
+                remaining_percent:80.0,resets_unix_ms:Some(604800000)}],..Default::default()};
+        for online in [true,false] {
+            let ctx=egui::Context::default();
+            let output=ctx.run(egui::RawInput::default(),|ctx| {
+                egui::CentralPanel::default().show(ctx,|ui| {
+                    row(ui,&value,online,302400000,None);
+                });
+            });
+            let bar=ctx.data(|data|data.get_temp::<(egui::Rect,Option<f64>,egui::Color32)>(
+                egui::Id::new(("test-provider-bar",""))).unwrap()).0;
+            let marker=output.shapes.iter().find_map(|shape|match &shape.shape {
+                egui::Shape::LineSegment {points,..}
+                    if (points[0].x-points[1].x).abs()<0.01
+                        && (points[1].y-points[0].y-10.0).abs()<0.01=>Some(points),
+                _=>None,
+            });
+            assert_eq!(marker.is_some(),online);
+            if let Some(points)=marker {
+                assert!((points[0].x-bar.center().x).abs()<0.01);
+                assert_eq!(points[0].y,bar.center().y-5.0);
+                assert_eq!(points[1].y,bar.center().y+5.0);
+            }
+        }
+    }
     #[test]
     fn countdown_is_dimmed_left_of_percentage_without_overlapping_name() {
         let value=ProviderUsage {name:"OpenAI Sub".into(),windows:vec![

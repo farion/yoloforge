@@ -33,7 +33,8 @@ final class ProviderUsageView {
         labels.addView(percent,new LinearLayout.LayoutParams(-2,-2));
         row.addView(labels,new LinearLayout.LayoutParams(-1,-2));
         View gap=new View(context);row.addView(gap,new LinearLayout.LayoutParams(-1,FactoryStyle.dp(context,8)));
-        row.addView(new Bar(context,remaining),new LinearLayout.LayoutParams(-1,FactoryStyle.dp(context,4)));
+        row.addView(new Bar(context,remaining,ProviderUsage.elapsedFraction(data,now,online)),
+            new LinearLayout.LayoutParams(-1,FactoryStyle.dp(context,10)));
         String details=ProviderUsage.details(data,online,now)+(error==null?"":"\n"+error);
         row.setTooltipText(details);row.setContentDescription(details);
         row.setOnClickListener(view->new android.app.AlertDialog.Builder(context)
@@ -42,15 +43,25 @@ final class ProviderUsageView {
     }
     private static final class Bar extends View {
         private final Double remaining;
+        private final Double elapsed;
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        Bar(Context context,Double remaining){super(context);this.remaining=remaining;}
+        Bar(Context context,Double remaining,Double elapsed){
+            super(context);this.remaining=remaining;this.elapsed=elapsed;
+        }
         @Override protected void onDraw(Canvas canvas){
-            float radius=getHeight()/2f;
+            float radius=FactoryStyle.dp(getContext(),2);
+            float top=getHeight()/2f-radius,bottom=getHeight()/2f+radius;
             paint.setColor(remaining==null?0xff656b76:0xff343b48);
-            canvas.drawRoundRect(0,0,getWidth(),getHeight(),radius,radius,paint);
+            canvas.drawRoundRect(0,top,getWidth(),bottom,radius,radius,paint);
             if(remaining!=null&&remaining>0){
                 paint.setColor(remaining<=5?FactoryStyle.RED:remaining<=20?FactoryStyle.AMBER:FactoryStyle.GREEN);
-                canvas.drawRoundRect(0,0,getWidth()*remaining.floatValue()/100f,getHeight(),radius,radius,paint);
+                canvas.drawRoundRect(0,top,getWidth()*remaining.floatValue()/100f,bottom,radius,radius,paint);
+            }
+            if(elapsed!=null){
+                paint.setColor(FactoryStyle.TEXT);
+                paint.setStrokeWidth(FactoryStyle.dp(getContext(),1));
+                float x=getWidth()*elapsed.floatValue();
+                canvas.drawLine(x,0,x,getHeight(),paint);
             }
         }
     }

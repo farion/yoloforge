@@ -58,17 +58,55 @@ impl ProviderUsage {
 
     /// Reset of the account-wide window driving the displayed percentage.
     pub fn resets_unix_ms(&self, now: u64) -> Option<u64> {
+        self.binding_window(now)?.resets_unix_ms
+    }
+
+    /// Elapsed fraction of the same window that drives the quota bar.
+    pub fn elapsed_fraction(&self, now: u64) -> Option<f64> {
+        let window = self.binding_window(now)?;
+        let reset = window.resets_unix_ms?;
+        if window.duration_seconds == 0 { return None; }
+        Some((1.0 - reset.saturating_sub(now) as f64
+            / (window.duration_seconds as f64 * 1000.0)).clamp(0.0, 1.0))
+    }
+
+    fn binding_window(&self, now: u64) -> Option<&UsageWindow> {
         let remaining = self.remaining_percent(now)?;
         self.windows.iter().find(|window| window.scope.is_none()
             && window.remaining_percent.is_finite()
             && window.remaining_percent.clamp(0.0,100.0) == remaining)
-            .and_then(|window| window.resets_unix_ms)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn elapsed_time_tracks_binding_window_and_requires_a_valid_reset() {
+        let duration=604_800;
+        let reset=duration*1000+100;
+        let mut usage=ProviderUsage {windows:vec![
+            UsageWindow {scope:Some("model".into()),duration_seconds:1,
+                remaining_percent:0.0,resets_unix_ms:Some(reset)},
+            UsageWindow {scope:None,duration_seconds:18_000,
+                remaining_percent:90.0,resets_unix_ms:Some(reset)},
+            UsageWindow {scope:None,duration_seconds:duration,
+                remaining_percent:40.0,resets_unix_ms:Some(reset)},
+        ],..Default::default()};
+        assert_eq!(usage.elapsed_fraction(0),Some(0.0));
+        assert_eq!(usage.elapsed_fraction(100),Some(0.0));
+        assert_eq!(usage.elapsed_fraction(100+duration*500),Some(0.5));
+        assert!(usage.elapsed_fraction(reset-1).unwrap()>0.999);
+        assert_eq!(usage.elapsed_fraction(reset),None);
+        usage.windows[2].duration_seconds=0;
+        assert_eq!(usage.elapsed_fraction(100),None);
+        usage.windows[2].duration_seconds=duration;
+        usage.windows[2].resets_unix_ms=None;
+        assert_eq!(usage.elapsed_fraction(100),None);
+        usage.windows[2].resets_unix_ms=Some(reset);
+        usage.issue=Some(UsageIssue::RequestFailed);
+        assert_eq!(usage.elapsed_fraction(100),None);
+    }
     #[test]
     fn runner_quota_rejects_stale_future_or_unbounded_telemetry() {
         let mut sample = ProviderUsage { checked_unix_ms: Some(100_000), ..Default::default() };
