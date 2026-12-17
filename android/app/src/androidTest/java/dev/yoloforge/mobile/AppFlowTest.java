@@ -1030,7 +1030,7 @@ public final class AppFlowTest {
                 assertTrue(attach instanceof android.widget.ImageButton);
                 assertTrue(attach.hasOnClickListeners());
                 assertEquals(filter.getRight(),attach.getLeft());
-                assertTrue(modeSlot.getRight()<=send.getLeft());
+                assertEquals(FactoryStyle.dp(activity,8),send.getLeft()-modeSlot.getRight());
                 assertEquals(modeSlot.getWidth()-modeSlot.getPaddingRight(),mode.getRight());
                 assertNull(find(activity.getWindow().getDecorView(),"Grill me",false));
                 assertEquals(android.view.Gravity.TOP,first.getGravity()&android.view.Gravity.VERTICAL_GRAVITY_MASK);

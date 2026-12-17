@@ -4802,7 +4802,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             modePicker.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,R.drawable.ic_caret_down,0);
             modePicker.setCompoundDrawablePadding(dp(6));
             FrameLayout modeSlot=new FrameLayout(this);
-            actions.addView(modeSlot,new LinearLayout.LayoutParams(0,-2,1));
+            LinearLayout.LayoutParams modeLayout=new LinearLayout.LayoutParams(0,-2,1);
+            modeLayout.setMarginEnd(dp(8));
+            actions.addView(modeSlot,modeLayout);
             modeSlot.addView(modePicker,new FrameLayout.LayoutParams(-2,-2,Gravity.END|Gravity.CENTER_VERTICAL));
             modePicker.setOnClickListener(v->{
                 PopupMenu menu=new PopupMenu(this,modePicker,Gravity.START);
