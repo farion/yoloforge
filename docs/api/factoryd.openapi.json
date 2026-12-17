@@ -34807,12 +34807,18 @@
             "type": "string"
           },
           "runner_id": {
-            "$ref": "#/components/schemas/core.RunnerId"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.RunnerId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
-          "name",
-          "runner_id"
+          "name"
         ],
         "additionalProperties": false,
         "x-rust-source": "crates/factoryd/src/model_gateway/claude_agent.rs"
