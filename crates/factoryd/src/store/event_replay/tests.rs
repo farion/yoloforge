@@ -6,6 +6,45 @@ fn assert_exact(actual: &V, expected: &V) {
 }
 
 #[test]
+fn stateless_direct_creation_and_attention_replay_exactly() {
+    use factory_protocol::directs::{Direct, DirectState};
+    let direct = Direct {
+        decision_pending: false, id: CommandId::new(), reference: Some("YOLO-123456".into()),
+        project_id: ProjectId::new(), release_agent: false, state: DirectState::Open,
+        created_unix_ms: 123, stream_id: None, selection: None, root_command_id: None,
+        current_command_id: None, preparation_failed: false,
+    };
+    let current = serde_json::to_value(&direct).unwrap();
+    let mut legacy = current.clone();
+    legacy.as_object_mut().unwrap().remove("decision_pending");
+    for original in [legacy, current.clone(), {
+        let mut pending = current;
+        pending["decision_pending"] = json!(true);
+        pending
+    }] {
+        let schema = request_schema("direct.create", &original, Some(std::any::type_name::<Direct>())).unwrap();
+        for kind in ["direct.created", "direct.state", "direct.prompted", "direct.deleted"] {
+            assert_eq!(event_schema(kind, &original).unwrap().name, "Direct");
+        }
+        let mut groups = prepare(schema, &original).unwrap();
+        for (offset, rows) in groups.iter_mut().enumerate() {
+            for row in rows {
+                let source = std::mem::replace(&mut row.value, V::Null);
+                for column in TABLES[schema.start + offset].columns {
+                    if let Some(value) = decode(column, &encode(column, at(&source, column.path)).unwrap()).unwrap() {
+                        put(&mut row.value, column.path, value);
+                    }
+                }
+            }
+        }
+        let mut replayed = reassemble(schema, groups).unwrap().remove(&0).unwrap();
+        denormalize(schema, &mut replayed).unwrap();
+        assert_exact(&replayed, &original);
+        assert_eq!(serde_json::from_value::<Direct>(replayed).unwrap().id, direct.id);
+    }
+}
+
+#[test]
 fn stateless_direct_follow_up_receipt_replays_exactly() {
     use factory_protocol::directs::DirectFollowUpRun;
     let response = DirectFollowUpRun { command_id: CommandId::new() };

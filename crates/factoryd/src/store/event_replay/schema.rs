@@ -835,6 +835,7 @@ Column { path:&["url"],name:"url",kind:Kind::Text,source:None,scope:false },
 ]},
 Table { name:"history_direct", parent:None, path:&[],depth:0, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
+Column { path:&["decision_pending"],name:"decision_pending",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["reference"],name:"reference",kind:Kind::Text,source:None,scope:false },
 Column { path:&["release_agent"],name:"release_agent",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["id"],name:"id",kind:Kind::Text,source:Some("ticket_id"),scope:true },

@@ -7400,7 +7400,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                          :mergerRetry?"Die Factory hat die Integrator-Wiederholung abgelehnt ("+failure.getMessage()+")."
                         :agentCleanup?"Alte Sessions konnten nicht zum Löschen eingereiht werden: "+failure.getMessage()
                         :projectMutation?"Öffne die Projekteinstellungen und prüfe den aktuellen Projektstatus."
-                        :releaseMutation?failure.getMessage()
+                         :path.equals("/v1/directs")?"Chat konnte nicht angelegt werden: "+failure.getMessage()
+                         :releaseMutation?failure.getMessage()
                          :path.endsWith("/session-options")?"Session-Einstellungen wurden nicht gespeichert: "+failure.getMessage()
                          :directArchive?"Chat konnte nicht archiviert werden: "+failure.getMessage()
                         :"DELETE".equals(method)&&path.startsWith("/v1/directs/")?"Chat konnte nicht gelöscht werden: "+failure.getMessage()
