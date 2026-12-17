@@ -75,7 +75,7 @@ pub(crate) fn prompt_received(command: &RunnerCommand) -> bool {
             matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput | AgentPhase::Finalizing | AgentPhase::Succeeded)))
 }
 
-pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool, ended: bool) -> design::SessionTabStatus {
+pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool, _ended: bool) -> design::SessionTabStatus {
     let active = |label: &'static str| activity(label, BLUE, true);
     let input = || activity(crate::tr!("Eingabe nötig"), AMBER, false);
     let failed = || activity(crate::tr!("Fehlgeschlagen"), RED, false);
@@ -90,7 +90,7 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
         // The prompt receipt can arrive before the first scoped command read.
         if direct.selection.as_ref().is_some_and(|selection| s.runners.iter().any(|runner|
             runner.id == selection.runner_id && runner.connection == ConnectionState::Unreachable)) { return wait(); }
-        return active(crate::tr!("Lade Startstatus …"));
+        return active(crate::tr!("Warte auf Runner-Rückmeldung"));
     };
     if let Some(reason) = match command.result.as_ref() {
         Some(CommandOutput::WorkspaceError { workspace_error }) => Some(workspace_error.as_str()),
@@ -120,7 +120,7 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
         }
         return active(crate::tr!("Warte auf Runner"));
     }
-    if command.state == CommandState::Accepted && !ended {
+    if command.state == CommandState::Accepted {
         if let Some(label) = startup_label(command) {
             return activity(label, BLUE, true);
         }
@@ -133,7 +133,7 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
         (CommandState::Accepted, Some(AgentPhase::WaitingInput)) => input(),
         (CommandState::Accepted, Some(AgentPhase::Succeeded)) => idle(),
         (CommandState::Accepted, _) if label == crate::tr!("Braucht Antwort") => input(),
-        (CommandState::Accepted, _) if !prompt_received(command) => active(crate::tr!("Lade Startstatus …")),
+        (CommandState::Accepted, _) if !prompt_received(command) => active(crate::tr!("Warte auf Runner-Rückmeldung")),
         (CommandState::Accepted, _) => active(crate::tr!("Überlege …")),
         (CommandState::Failed, _) => failed(),
     }
@@ -168,16 +168,14 @@ pub(crate) fn startup_label(command: &RunnerCommand) -> Option<String> {
             "send" => crate::tr!("Sende Prompt an OpenCode"),
             "mcp" => return Some(crate::tr!("Verbinde MCP: {}", detail)),
             "mcp_wait" => return Some(crate::tr!("Warte auf MCP: {}", detail)),
-            _ => return None,
+            _ => return Some(progress.summary.clone()),
         }.into());
     }
     let summary = progress.summary.as_str();
     if let Some(name) = summary.strip_prefix("Wartet auf MCP: ") {
         return Some(crate::tr!("Warte auf MCP: {}", name));
     }
-    (summary.starts_with("MCP-Verbindung wird erneut versucht:") || summary.starts_with("Wartet auf Factory-MCP-Freigabe:")
-        || summary.starts_with("Wartet auf Factory-Skill")
-        || matches!(summary, PROMPT_DELIVERY_WAIT | PROMPT_QUEUED_WAIT | PROMPT_HISTORY_WAIT)).then(|| summary.to_owned())
+    (!summary.trim().is_empty()).then(|| summary.to_owned())
 }
 
 pub(crate) fn accepts_actions(direct: &Direct) -> bool {
