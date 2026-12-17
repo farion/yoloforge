@@ -1028,7 +1028,9 @@ mod tests {
                 };
                 detail_frame(&mut app,vec![]);
                 let (body,_) = ctx.data(|d| d.get_temp::<(egui::Rect,bool)>(
-                    modal.with("test-confirmation-body"))).unwrap();
+                    modal.with("test-confirmation-body"))).unwrap_or_else(||
+                        panic!("Missing details body: {language:?} {size:?} supported={supported} online={online} dialog={}",
+                            app.dialog.is_some()));
                 let confirm=ctx.data(|d| d.get_temp::<egui::Rect>(
                     egui::Id::new("test-local-target-remove-confirm"))).unwrap();
                 assert!(body.bottom()<=confirm.top());
