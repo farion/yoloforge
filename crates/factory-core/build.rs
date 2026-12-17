@@ -7,6 +7,18 @@ fn main() {
         .join("../../shared/intent-states.tsv");
     println!("cargo:rerun-if-changed={}",path.display());
     let contract=fs::read_to_string(path).unwrap();
+    let details_path=PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("../../shared/intent-state-details.tsv");
+    println!("cargo:rerun-if-changed={}",details_path.display());
+    let details_text=fs::read_to_string(details_path).unwrap();
+    let mut details=std::collections::BTreeMap::new();
+    for line in details_text.lines().filter(|l|!l.is_empty() && !l.starts_with('#')) {
+        let fields=line.split('\t').collect::<Vec<_>>();
+        assert_eq!(fields.len(),3,"Invalid Intent explanation");
+        for variant in fields[0].split(',') {
+            assert!(details.insert(variant,(fields[1],fields[2])).is_none(),"Duplicate Intent explanation");
+        }
+    }
     let setting=|key:&str|contract.lines().find_map(|line|
         line.strip_prefix(&format!("# {key}="))).expect("Missing intent state setting");
     let rows=contract.lines().filter(|l|!l.is_empty() && !l.starts_with('#'))
@@ -38,6 +50,12 @@ fn main() {
     code.push_str("}\nimpl TicketState {\npub const ALL:&'static [Self]=&[");
     for row in &rows {code.push_str(&format!("Self::{},",row[1]));}
     code.push_str("];\n");
+    code.push_str("pub const fn explanation(self,german:bool)->&'static str {match self {");
+    for row in &rows {
+        let (de,en)=details.get(row[1]).expect("Every Intent state needs an explanation");
+        code.push_str(&format!("Self::{}=>if german {{{de:?}}} else {{{en:?}}},",row[1]));
+    }
+    code.push_str("}}\n");
     for (name,ty,index) in [("code","&'static str",0),("label_de","&'static str",4),
         ("label_en","&'static str",5),("actions","&'static str",6)] {
         code.push_str(&format!("pub const fn {name}(self)->{ty} {{match self {{"));
