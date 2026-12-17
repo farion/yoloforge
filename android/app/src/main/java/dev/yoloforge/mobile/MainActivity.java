@@ -2717,8 +2717,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 JSONObject cleanup=IntentFlow.child(data.optJSONObject("cleanup"),role.key());
                 addAgentCard(cards,role,status,border,online&&working,cleanup,()->{
                     if(scoped)agentAssignments(role.name(),assignments);
+                    else if(ProjectEngineer.isEngineer(role.key()))openProjectEngineer(project);
                     else if(latest!=null)openAgentSession(project,role.key(),role.name(),latest,sessions);
-                    else if("engineer".equals(role.key()))openProjectEngineer(project);
                     else if("merger".equals(role.key()))projectMerger(project);
                     else new AlertDialog.Builder(this).setTitle(role.name()).setMessage(status.label()).setPositiveButton("Schließen",null).show();
                 });
@@ -2832,17 +2832,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         dialog.show();
     }
     private void openAgentSession(String project,String role,String name,JSONObject row,List<JSONObject> sessions){
+        if(ProjectEngineer.isEngineer(role)){openProjectEngineer(project);return;}
         String root=row.optString("root"), id=row.optString("latest");
         Runnable open=()->openAgentSession(project,role,name,row,sessions);
         if(!selectedContext(null,root,open))return;
         JSONObject command=find("commands",id);
         if(command==null){projectAgents();toast("Session ist nicht mehr verfügbar.");return;}
-        JSONObject direct=records(array("directs")).stream().filter(d->d.optBoolean("release_agent")
-            &&root.equals(d.optString("root_command_id"))).findFirst().orElse(null);
-        if("engineer".equals(role)&&direct!=null){
-            directSession(direct);
-            return;
-        }
         if("merger".equals(role)&&sessions.get(0)==row)projectMerger(project);
         else session(command,null,this::projectAgents);
         addAgentSessionActions(screenHeader,project,role,name,row,sessions);
@@ -2865,12 +2860,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             .setNegativeButton("Schließen",null).show();
     }
     private ImageButton addAgentSessionCleanup(LinearLayout header,String project,String role){
-        String title="engineer".equals(role)?"Engineer-Verlauf leeren":"Alte Sessions löschen";
+        String title="engineer".equals(role)?getString(R.string.engineer_clear_title):"Alte Sessions löschen";
         ImageButton delete=iconButton(header,R.drawable.ic_trash,title,()->compactConfirmation(title,
             ("engineer".equals(role)
-                ?"Alle beendeten Engineer-Sessions einschließlich der aktuellen werden dauerhaft gelöscht. Laufende Arbeit, ausstehende Eingaben oder Veröffentlichungen und Intent-Logs bleiben erhalten."
-                :"Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.")
-                +("engineer".equals(role)?" Frühere Factory-Schritte werden aus dem Engineer-Verlauf entfernt. Die Prüf- und Release-Protokolle bleiben gespeichert.":""),"Löschen",()->{
+                ?getString(R.string.engineer_clear_confirmation)
+                :"Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten."),
+                "engineer".equals(role)?getString(R.string.engineer_clear_action):"Löschen",()->{
                 try{write("/v1/projects/"+project+"/agents/"+role+"/cleanup",newRequest());}
                 catch(Exception failure){toast("Löschauftrag konnte nicht gespeichert werden.");}
             }));
@@ -2879,28 +2874,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return delete;
     }
     private void loadEngineerSessionActions(LinearLayout header,String project,String root){
-        iconButton(header,R.drawable.ic_list_checks,"Sessions auswählen",()->chooseEngineerSession(project,root));
         addAgentSessionCleanup(header,project,"engineer");
-    }
-    private void chooseEngineerSession(String project,String root){
-        if(!online){toast("Keine Verbindung zur Factory.");return;}
-        int started=generation;
-        background(()->{
-            try{
-                JSONObject data=api().request("GET","/v1/projects/"+project+"/agents",null);
-                List<JSONObject> sessions=records(data.optJSONArray("sessions")).stream()
-                    .filter(s->"engineer".equals(s.optString("role"))).collect(java.util.stream.Collectors.toList());
-                JSONObject current=sessions.stream().filter(s->root.equals(s.optString("root"))).findFirst().orElse(null);
-                JSONObject cleanup=IntentFlow.child(data.optJSONObject("cleanup"),"engineer");
-                String caption=cleanup==null?"Engineer":"Engineer · "+cleanup.optInt("pending")+" Sessions warten auf Löschung";
-                String error=IntentFlow.field(cleanup,"error");
-                ui(()->{
-                    if(generation!=started)return;
-                    if(sessions.isEmpty()){toast("Keine Engineer-Sessions verfügbar.");return;}
-                    showAgentSessionPicker(project,"engineer",error.isEmpty()?caption:caption+"\n"+error,current,sessions);
-                });
-            }catch(Exception failure){ui(()->{if(generation==started)reportReadFailure(failure,"Engineer-Sessions konnten nicht geladen werden.");});}
-        });
     }
     private void openIntentIntegration(JSONObject ticket,Runnable back){
         IntentFlow.PhaseTab phase=new IntentFlow(snapshot).integrationTab(ticket);
@@ -3433,9 +3407,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
     }
     private void openProjectEngineer(String project){
-        JSONObject existing=records(array("directs")).stream()
-            .filter(d->d.optBoolean("release_agent")&&project.equals(d.optString("project_id"))).findFirst().orElse(null);
-        if(existing!=null){directSession(existing);return;}
+        JSONObject existing=ProjectEngineer.direct(array("directs"),project);
+        if(existing!=null&&!IntentFlow.field(existing,"root_command_id").isEmpty()){directSession(existing);return;}
         releaseWrite("POST","/v1/projects/"+project+"/project-engineer",null);
     }
     private void projectMerger(String project){projectMerger(project,-1);}
@@ -4898,9 +4871,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(ticket==null&&selectedRun!=null&&!selectedContext(null,IntentFlow.root(latest),
             ()->session(find("commands",selectedRun),selectedTicket==null?null:find("tickets",selectedTicket),back,implementationRevision)))return;
         if(ticket==null&&"release-agent".equals(IntentFlow.role(latest))){
-            JSONObject engineer=records(array("directs")).stream().filter(d->d.optBoolean("release_agent")
-                &&IntentFlow.root(latest).equals(IntentFlow.field(d,"root_command_id"))).findFirst().orElse(null);
-            if(engineer!=null){directSession(engineer);return;}
+            JSONObject engineerProject=commandProject(latest);
+            if(engineerProject!=null)openProjectEngineer(engineerProject.optString("id"));
+            return;
         }
         if(ticket!=null)try{
             viewQuery=intentSessionQuery(selectedTicket,latest==null?null:IntentFlow.root(latest));viewKey="";

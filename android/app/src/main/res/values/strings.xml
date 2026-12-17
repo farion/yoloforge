@@ -1,4 +1,7 @@
 <resources>
+    <string name="engineer_clear_title">Engineer-Verlauf leeren</string>
+    <string name="engineer_clear_action">Leeren</string>
+    <string name="engineer_clear_confirmation">Der gesamte Engineer-Gesprächskontext einschließlich früherer Sessions wird dauerhaft gelöscht. Leeren ist bei laufender Arbeit, wartenden Nachrichten oder ausstehenden Veröffentlichungen gesperrt. Intent-, Prüf- und Release-Protokolle bleiben erhalten.</string>
     <string name="chat_intent_enqueue">Intent einreihen</string>
     <string name="chat_intent_save_draft">Entwurf speichern</string>
     <string name="chat_intent_saved">Intent gespeichert und eingereiht. Öffnen</string>

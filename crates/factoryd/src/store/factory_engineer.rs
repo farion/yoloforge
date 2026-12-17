@@ -1,5 +1,5 @@
-//! One persistent Engineer repository per project on the Factory's existing
-//! executor. No Runner checkout, registration or per-turn worktree is involved.
+//! One persistent Engineer context per project. New contexts use the Factory's
+//! executor; existing native Runner contexts continue until explicit clearing.
 use super::*;
 use factory_protocol::directs::{Direct, DirectSelection, PromptDirect};
 
@@ -20,7 +20,45 @@ pub(super) fn prompt(tx: &Transaction<'_>, direct: &mut Direct, body: &PromptDir
     admit(tx,direct,Some(body))
 }
 
+/// Repair old detached mappings without opening or replaying a native session.
+/// Explicitly cleared roots have deletion receipts and are never restored.
+pub(super) fn restore_context(tx: &Transaction<'_>, direct: &mut Direct) -> Result<()> {
+    if direct.root_command_id.is_some() {return Ok(());}
+    let prior:Option<String>=tx.query_row("SELECT c.id FROM commands c
+        JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id
+        WHERE s.project_id=$1 AND a.role='release-agent'
+            AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions deletion
+                WHERE deletion.root_id=COALESCE(a.continuation_root,c.id))
+            AND (EXISTS(SELECT 1 FROM archive_status archive WHERE archive.command_id=c.id)
+                OR EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=c.id AND e.entity_state='accepted'))
+        ORDER BY (c.state IN ('accepted','pending')) DESC,c.rowid DESC LIMIT 1",
+        [direct.project_id.to_string()],|r|r.get(0)).optional()?;
+    let Some(prior)=prior else {return Ok(());};
+    let command=command_storage::load(tx,prior.parse().map_err(|_|StoreError::Internal)?)?;
+    let root=command.session_root();
+    direct.root_command_id=Some(root);
+    direct.current_command_id=Some(command.id);
+    direct.stream_id=Some(command.stream_id);
+    direct.selection=Some(DirectSelection {runner_id:command.runner_id,
+        model:session_options::model(tx,root)?,optional_mcps:None});
+    direct.state=factory_protocol::directs::DirectState::Open;
+    direct.preparation_failed=false;
+    workflow_storage::save_direct(tx,direct)?;
+    event(tx,"direct.state",direct.id.to_string(),direct)?;
+    Ok(())
+}
+
 fn admit(tx: &Transaction<'_>, direct: &mut Direct, body: Option<&PromptDirect>) -> Result<()> {
+    restore_context(tx,direct)?;
+    if direct.root_command_id.is_some() {
+        // Existing Runner sessions remain continuations of their original
+        // native context. Relocation is only allowed after explicit clearing.
+        if let Some(body)=body {queue(tx,direct,body)?;}
+        directs::advance(tx,direct)?;
+        workflow_storage::save_direct(tx,direct)?;
+        event(tx,"direct.prompted",direct.id.to_string(),direct)?;
+        return Ok(());
+    }
     let actor = super::factory_merger::actor();
     let factory = direct.stream_id.map(|id| work::stream(tx,id))
         .transpose()?.is_some_and(|stream| stream.runner_id == actor);
@@ -47,7 +85,7 @@ fn admit(tx: &Transaction<'_>, direct: &mut Direct, body: Option<&PromptDirect>)
                 work::save_stream(tx,&mut owner,StreamState::Completed)?;
             }
         }
-        let requested = body.and_then(|body|body.selection.as_ref()).or(direct.selection.as_ref());
+        let requested = direct.selection.as_ref().or_else(||body.and_then(|body|body.selection.as_ref()));
         let prior_model=if body.is_none_or(|body|body.selection.is_none()) {
             direct.root_command_id.map(|root|session_options::model(tx,root)).transpose()?.flatten()
         } else {None};
@@ -122,10 +160,15 @@ fn unstarted_turn(command: &RunnerCommand) -> Option<directs::Turn> {
 }
 
 pub(super) fn migrate_queued(tx: &Transaction<'_>) -> Result<()> {
-    let ids=tx.prepare("SELECT d.id FROM directs d JOIN streams s ON s.id=d.stream_id
-        JOIN commands current ON current.id=d.current_command_id
+    let ids=tx.prepare("SELECT d.id FROM directs d LEFT JOIN streams s ON s.id=d.stream_id
+        LEFT JOIN commands current ON current.id=d.current_command_id
         JOIN active_projects p ON p.id=d.project_id WHERE d.release_agent AND NOT d.deleted
-        AND d.state='open' AND NOT p.paused AND s.runner_id<>$1
+        AND d.state='open' AND NOT p.paused AND d.root_command_id IS NULL
+        AND (s.runner_id IS NULL OR s.runner_id<>$1)
+        AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions deletion
+            JOIN commands old ON old.id=deletion.root_id JOIN streams owner ON owner.id=old.stream_id
+            JOIN command_agents old_agent ON old_agent.command_id=old.id
+            WHERE owner.project_id=d.project_id AND old_agent.role='release-agent' AND NOT deletion.complete)
         AND (EXISTS(SELECT 1 FROM session_prompt_queue q WHERE q.deferred_direct_id=d.id)
             OR EXISTS(SELECT 1 FROM direct_pending_turns turn WHERE turn.direct_id=d.id)
             OR (current.state='pending' AND current.kind='run_agent'))
@@ -150,6 +193,36 @@ fn queue(tx: &Transaction<'_>, direct: &Direct, body: &PromptDirect) -> Result<(
     workflow_storage::insert_queued_prompt(tx,direct.current_command_id.ok_or(StoreError::Internal)?,
         &PromptSession {request_id:body.request_id,prompt:body.prompt.clone(),
             images:body.images.clone(),files:body.files.clone()},Some(direct.id)).map(|_|())
+}
+
+#[test]
+fn stateless_engineer_automatic_maintenance_remains_on_the_integrator() {
+    let maintenance=include_str!("project_checks.rs")
+        .split("pub(super) fn integrator_maintenance_tick").nth(1).unwrap()
+        .split("pub(super) fn retry_failed_candidate").next().unwrap();
+    assert!(maintenance.contains("super::project_merger::enqueue"));
+    for engineer_entry in ["factory_engineer::","prompt_direct","release_agent(","prepare_turn("] {
+        assert!(!maintenance.contains(engineer_entry));
+    }
+}
+
+#[test]
+fn stateless_engineer_keeps_existing_native_roots_until_explicit_clearing() {
+    let source=include_str!("factory_engineer.rs").split("#[test]").next().unwrap();
+    let resume=source.split("if direct.root_command_id.is_some() {").nth(2).unwrap()
+        .split("let actor").next().unwrap();
+    assert!(resume.contains("queue(tx,direct,body)"));
+    assert!(resume.contains("directs::advance(tx,direct)"));
+    assert!(resume.contains("return Ok(())"));
+    assert!(!resume.contains("prepare_turn"));
+    assert!(source.contains("d.root_command_id IS NULL"));
+    assert!(source.contains("old_agent.role='release-agent' AND NOT deletion.complete"));
+    let restore=source.split("pub(super) fn restore_context").nth(1).unwrap()
+        .split("fn admit").next().unwrap();
+    assert!(restore.contains("project_agent_session_deletions"));
+    for action in ["prepare_turn","enqueue_turn","admit(tx","queue(tx"] {
+        assert!(!restore.contains(action),"Opening must not start work: {action}");
+    }
 }
 
 #[test]

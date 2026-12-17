@@ -340,6 +340,8 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     });
     if open == Some("direct") {
         app.agents.dialog = open;
+    } else if open == Some("engineer") {
+        crate::releases::open_engineer(app, project);
     } else if let Some(role) = open {
         let session = app.agents.data.as_ref().and_then(|d| d.sessions.iter().find(|s| s.role == role)).cloned();
         if let Some(session) = session { open_session(app, project, role, &session); }
@@ -406,6 +408,10 @@ fn show_direct_assignments(app: &mut App, ctx: &egui::Context, project: ProjectI
 }
 
 fn open_session(app: &mut App, project: ProjectId, role: &'static str, session: &AgentSession) {
+    if role == "engineer" {
+        crate::releases::open_engineer(app, project);
+        return;
+    }
     if role == "merger" && app.agents.data.as_ref().and_then(|d| d.sessions.iter().find(|s| s.role == role))
         .is_some_and(|latest| latest.root == session.root) {
         crate::project_merger_view::open(app, project);
@@ -452,14 +458,14 @@ pub(crate) fn cleanup_title(role: &str) -> &'static str {
 }
 
 pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, role: &'static str,
-    choose: egui::Response, delete: egui::Response) {
+    choose: Option<egui::Response>, delete: egui::Response) {
     let (project, root) = (app.tabs[index].project, app.tabs[index].root);
     #[cfg(test)]
     ui.data_mut(|d| {
-        d.insert_temp(egui::Id::new("test-agent-session-choose"), choose.rect);
+        if let Some(choose)=&choose { d.insert_temp(egui::Id::new("test-agent-session-choose"), choose.rect); }
         d.insert_temp(egui::Id::new("test-agent-session-delete"), (delete.rect, delete.enabled()));
     });
-    let selected = egui::Popup::menu(&choose).show(|ui| {
+    let selected = choose.and_then(|choose| egui::Popup::menu(&choose).show(|ui| {
         for session in role_sessions(app, role) {
             if ui.selectable_label(session.root == root, crate::model::timestamp(session.created_unix_ms)).clicked() {
                 ui.close();
@@ -467,13 +473,13 @@ pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, r
             }
         }
         None
-    }).and_then(|menu| menu.inner);
+    }).and_then(|menu| menu.inner));
     if delete.clicked() { app.agents.confirm_cleanup = true; }
     if app.agents.confirm_cleanup {
         let modal = egui::Modal::new(egui::Id::new("project-agent-session-cleanup")).show(ui.ctx(), |ui| {
             ui.heading(cleanup_title(role));
             if role == "engineer" {
-                ui.label(crate::tr!("Alle beendeten Engineer-Sessions einschließlich der aktuellen werden dauerhaft gelöscht. Laufende Arbeit, ausstehende Eingaben oder Veröffentlichungen und Intent-Logs bleiben erhalten."));
+                ui.label(crate::tr!("Der gesamte Engineer-Gesprächskontext einschließlich früherer Sessions wird dauerhaft gelöscht. Leeren ist bei laufender Arbeit, wartenden Nachrichten oder ausstehenden Veröffentlichungen gesperrt. Intent-, Prüf- und Release-Protokolle bleiben erhalten."));
             } else {
                 ui.label(crate::tr!("Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten."));
             }
@@ -482,7 +488,7 @@ pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, r
             }
             ui.horizontal(|ui| {
                 let cancel = ui.button(crate::tr!("Abbrechen"));
-                let confirm = ui.button(crate::tr!("Löschen"));
+                let confirm = ui.button(if role=="engineer" {crate::tr!("Leeren")} else {crate::tr!("Löschen")});
                 #[cfg(test)]
                 ui.data_mut(|d| d.insert_temp(egui::Id::new("test-agent-session-confirm-cleanup"), confirm.rect));
                 (cancel.clicked(), confirm.clicked())

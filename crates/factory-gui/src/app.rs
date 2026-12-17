@@ -1438,6 +1438,12 @@ impl App {
     }
 
     fn open_session_view(&mut self, project: ProjectId, root: CommandId, execution: Option<CommandId>) {
+        if self.snapshot.as_ref().is_some_and(|s|s.commands.iter().any(|c|
+            c.session_root()==root && command_project(s,c)==Some(project)
+                && c.agent_spec.as_ref().is_some_and(|a|a.role==factory_protocol::releases::AGENT_ROLE))) {
+            crate::releases::open_engineer(self,project);
+            return;
+        }
         if self.snapshot.as_ref().is_some_and(|s|s.server_capabilities.iter()
             .any(|c|c==factory_protocol::desktop_reads::CAPABILITY)) && self.session_context_loading.insert(root) {
             self.backend.session_context(root,None);
@@ -2668,6 +2674,12 @@ impl App {
                 Event::DesktopView(..) | Event::SnapshotAuthRejected(_) => continue, // normalized above
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
                 Event::Snapshot(Ok(mut s)) => {
+                    // A delayed poll from this boot is not a server reset and
+                    // must not resurrect the Engineer's pre-clear native root.
+                    if self.snapshot.as_ref().is_some_and(|old|
+                        old.boot_id==s.boot_id && old.event_cursor>s.event_cursor) {
+                        continue;
+                    }
                     if self.snapshot.as_ref().is_some_and(|old| old.boot_id != s.boot_id) {
                         self.header_presence = None;
                     }
@@ -2855,6 +2867,15 @@ impl App {
                         .is_none_or(|p| !s.projects.iter().any(|v| v.id == p))
                     {
                         self.settings.project = s.projects.first().map(|p| p.id);
+                    }
+                    if let Some(old)=self.snapshot.as_ref().filter(|old|old.boot_id==s.boot_id) {
+                        // Scoped snapshots may omit the Engineer; omission is
+                        // not deletion of its persistent project entry.
+                        for direct in old.directs.iter().filter(|d| d.release_agent) {
+                            if !s.directs.iter().any(|d|d.id==direct.id) {
+                                s.directs.push(direct.clone());
+                            }
+                        }
                     }
                     if let Some(old) = self.snapshot.as_ref().filter(|old|
                         old.boot_id == s.boot_id && old.event_cursor <= s.event_cursor)
