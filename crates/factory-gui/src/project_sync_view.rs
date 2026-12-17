@@ -618,6 +618,9 @@ fn summary(app: &App) -> Status {
         || state.is_some_and(|s| s.integration.waiting > 0) && app.project().is_some_and(|p| p.paused) {
         return Status::NeedsInput;
     }
+    if state.and_then(|s|s.integration.check.as_ref()).is_some_and(check_working) {
+        return Status::Syncing;
+    }
     if state.is_some_and(|s| s.integration.blocked)
         || rows.iter().any(|r| r.status == Status::Retrying) { return Status::Retrying; }
     if progress(app, project, &rows).is_some() { return Status::Syncing; }
