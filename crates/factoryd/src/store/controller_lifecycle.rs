@@ -33,6 +33,43 @@ pub(super) fn retire_superseded(tx: &Transaction<'_>) -> Result<()> {
         params![Vec::<String>::new()])?)
 }
 
+// Only read-only automatic evaluations can be repeated after connection loss.
+// Implementations, reviews, manual turns and user input retain their ownership.
+const OFFLINE_EVALUATIONS: &str = "SELECT c.id FROM commands c
+    JOIN streams s ON s.id=c.stream_id JOIN command_agents a ON a.command_id=c.id
+    JOIN automatic_runner_contacts contact ON contact.runner_id=c.runner_id
+    WHERE c.state IN ('pending','accepted') AND c.kind='run_agent'
+      AND a.read_only AND NOT a.discussion AND NOT a.manual_turn AND a.review_of IS NULL
+      AND a.role IN ('orchestrator','orchestrator-question','orchestrator-memory','supervisor','memorizer')
+      AND c.runner_id=s.runner_id AND c.ownership_epoch=s.ownership_epoch
+      AND contact.seen_ms<$1
+      AND NOT EXISTS(SELECT 1 FROM live_automatic_runners live WHERE live.runner_id=c.runner_id AND live.seen_ms>=$1)
+      AND NOT EXISTS(SELECT 1 FROM tickets t WHERE t.execution_command=c.id)
+      AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.stream_id=s.id)
+    ORDER BY c.rowid LIMIT 32 FOR UPDATE OF c,s";
+
+pub(super) fn retire_offline(tx: &Transaction<'_>, since: u64) -> Result<()> {
+    let commands = super::command_storage::select(tx, OFFLINE_EVALUATIONS, params![since])?;
+    for mut command in commands {
+        let progress = AgentProgress {
+            session_id: command.session_id(), message_id: agent_message_id(command.id),
+            phase: AgentPhase::Interrupted,
+            summary: "Automatische Auswertung nach Runner-Verbindungsverlust beendet; wird auf einem verfügbaren Runner erneut eingeplant.".into(),
+        };
+        command.state = CommandState::Failed;
+        command.agent_progress = Some(progress.clone());
+        command.result = Some(CommandOutput::Agent { agent: progress });
+        super::work::save_command(tx, &command, "failed")?;
+    }
+    Ok(())
+}
+
+pub(super) fn runner_online(tx: &Transaction<'_>, runner: RunnerId) -> Result<bool> {
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM live_automatic_runners
+        WHERE runner_id=$1 AND seen_ms>=$2)", params![runner.to_string(),
+            super::super::unix_ms().saturating_sub(30_000)], |r|r.get(0))?)
+}
+
 impl Store {
     /// Explicit operator repair uses exactly the scheduler's lifecycle guards.
     pub fn retire_superseded_orchestrators(&self, ids: &[CommandId], apply: bool) -> Result<Vec<CommandId>> {
@@ -74,6 +111,18 @@ fn retire_commands(tx: &Transaction<'_>, commands: Vec<RunnerCommand>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_offline_failover_only_retires_automatic_read_only_evaluations() {
+        for guard in ["a.read_only", "NOT a.discussion", "NOT a.manual_turn", "a.review_of IS NULL",
+            "contact.seen_ms<$1", "live.seen_ms>=$1", "c.ownership_epoch=s.ownership_epoch",
+            "t.execution_command=c.id", "st.stream_id=s.id", "FOR UPDATE OF c,s"] {
+            assert!(OFFLINE_EVALUATIONS.contains(guard), "{guard}");
+        }
+        for role in ["'release-agent'", "'merger'", "'reviewer'", "'direct'"] {
+            assert!(!OFFLINE_EVALUATIONS.contains(role), "{role}");
+        }
+    }
 
     #[test]
     fn stateless_retirement_is_limited_to_replaced_unadmitted_automatic_orchestrators() {

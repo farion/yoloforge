@@ -388,7 +388,8 @@ pub(super) fn controller_for_model(
         return controller(tx, p);
     };
     for runner in preferred.into_iter().chain(p.runner_ids.iter().copied()) {
-        if super::models::claude_model_ready(tx, runner, &model.model_id)? {
+        if super::controller_lifecycle::runner_online(tx, runner)?
+            && super::models::claude_model_ready(tx, runner, &model.model_id)? {
             return controller_on(tx, p, Some(runner));
         }
     }
@@ -404,6 +405,10 @@ fn controller_on(tx: &Transaction<'_>, p: &SchedulerPolicy, local_runner: Option
         )
         .optional()?;
     let existing = id.map(|id| super::work::stream(tx, id.parse().map_err(|_| StoreError::Internal)?)).transpose()?;
+    let existing = match existing {
+        Some(owner) if super::controller_lifecycle::runner_online(tx, owner.runner_id)? => Some(owner),
+        _ => None,
+    };
     let owner = if let Some(owner) = existing.filter(|owner| local_runner.is_none_or(|runner| owner.runner_id == runner)) {
         owner
     } else {

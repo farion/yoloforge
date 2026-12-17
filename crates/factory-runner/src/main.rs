@@ -359,6 +359,7 @@ fn independent_sessions(left: &RunnerCommand, right: &RunnerCommand) -> bool {
     left.stream_id != right.stream_id && left.session_root() != right.session_root()
 }
 
+#[cfg(test)]
 fn paths_overlap(left: &std::path::Path, right: &std::path::Path) -> bool {
     left.starts_with(right) || right.starts_with(left)
 }

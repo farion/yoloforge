@@ -3,20 +3,24 @@ use factory_protocol::{project_checks as wire, releases};
 
 const LEASE: u64=30_000;
 
-// A checkout makes a Runner eligible; a project-wide placement restriction does not exist.
+// Validation downloads the immutable candidate into its own temporary checkout.
+// Any connected, capable Runner may pull it, even without a local project binding.
 const CLAIM_CHECK: &str = "SELECT v.id,i.project_id,v.commit_oid,p.base_branch FROM project_validation_runs v
     JOIN project_integrations i ON i.sequence=v.integration JOIN active_projects p ON p.id=i.project_id
     WHERE v.state='queued' AND NOT p.paused AND i.status='proposed' AND i.resolution_oid=v.commit_oid
-    AND (EXISTS(SELECT 1 FROM project_runner_bindings b WHERE b.project_id=p.id AND b.runner_id=$1)
-        OR EXISTS(SELECT 1 FROM project_mirrors m WHERE m.project_id=p.id AND m.runner_id=$1))
+    AND NOT EXISTS(SELECT 1 FROM runner_restart_holds h WHERE h.runner_id=$1 AND h.expires_ms>$2)
     ORDER BY v.started_ms LIMIT 1 FOR UPDATE OF v SKIP LOCKED";
 
 #[test]
-fn stateless_project_validation_uses_available_checkouts_not_project_placement() {
-    assert!(CLAIM_CHECK.contains("project_runner_bindings"));
-    assert!(CLAIM_CHECK.contains("project_mirrors"));
+fn stateless_project_validation_is_independent_of_checkout_placement_and_intent_capacity() {
     assert!(CLAIM_CHECK.contains("i.resolution_oid=v.commit_oid"));
     assert!(CLAIM_CHECK.contains("NOT p.paused"));
+    assert!(CLAIM_CHECK.contains("runner_restart_holds"));
+    assert!(CLAIM_CHECK.contains("FOR UPDATE OF v SKIP LOCKED"));
+    for dependency in ["project_runner_bindings", "project_mirrors", "scheduler_policies",
+        "streams", "commands", "execution_command"] {
+        assert!(!CLAIM_CHECK.contains(dependency), "{dependency}");
+    }
     assert!(!CLAIM_CHECK.contains("project_releases"));
     for retired in ["mapping_kind", "mapping_runner", "runner_mapping", "project_sync_ready"] {
         assert!(!CLAIM_CHECK.contains(retired));
@@ -458,7 +462,7 @@ impl Store {
             .collect::<pg::Result<Vec<_>>>()?;
         for (integration,commit) in expired {queue(&db,integration,&commit)?;}
         let row=db.query_row(CLAIM_CHECK,
-            [runner.to_string()],|r|Ok(wire::Job {
+            params![runner.to_string(),crate::unix_ms()],|r|Ok(wire::Job {
                 id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 project:r.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
                 commit:r.get(2)?,branch:r.get(3)?})).optional()?;

@@ -670,7 +670,12 @@ fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy,
         }
         candidates.push(id);
     }
-    let Some(id) = strongest_runner(candidates, live, &BTreeMap::new()) else { return Ok(()); };
+    let Some(id) = strongest_runner(candidates, live, &BTreeMap::new()) else {
+        // Keep the stored source anchor, but never schedule this tick's
+        // controllers onto an offline Runner merely because no replacement exists.
+        policy.runner_ids.clear();
+        return Ok(());
+    };
     bind_project_runner(&mut project, id);
     project.revision.0 += 1;
     super::relational::save_project(tx,&project)?;
@@ -1537,6 +1542,7 @@ impl Store {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         super::controller_lifecycle::retire_superseded(&tx)?;
+        super::controller_lifecycle::retire_offline(&tx, super::super::unix_ms().saturating_sub(30_000))?;
         super::question_orchestrator::expire_checks(&tx, super::super::unix_ms())?;
         super::manual_sessions::advance_deferred(&tx)?;
         super::directs::advance_queued(&tx)?;
@@ -1579,13 +1585,9 @@ impl Store {
             let priority = super::intent_actions::priority_implementations(&tx, p.project_id)?;
             let live = live_runner_hardware(&tx, since)?;
             if sync.is_none() {
-                let queued: bool = tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM tickets t
-                     WHERE t.project_id=$1 AND NOT t.draft AND t.requested_session IS NULL
-                        AND factory_intent_lifecycle(t.status) IN ('backlog','ready') AND {DEPENDENCIES_READY_SQL})"),
-                    [p.project_id.to_string()], |row|row.get(0))?;
-                if queued {
-                    refresh_automatic_runner(&tx,&mut p,&live)?;
-                }
+                // Question handling and project controllers need a live source
+                // even when all Intents are already running or waiting for input.
+                refresh_automatic_runner(&tx,&mut p,&live)?;
             }
             tx.execute_batch("SAVEPOINT question_orchestration")?;
             match super::question_orchestrator::tick(&tx, &p) {
