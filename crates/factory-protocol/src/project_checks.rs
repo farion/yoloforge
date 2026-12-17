@@ -77,6 +77,28 @@ pub struct Update {
     pub log: String,
     pub exit_code: Option<i32>,
     pub script_error: bool,
+    /// Runner/transport interruption, not an exit status from the project script.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted: bool,
+}
+
+impl Update {
+    pub fn state(&self) -> Result<&'static str, &'static str> {
+        if self.interrupted {
+            if self.exit_code.is_some() || self.script_error {
+                return Err("An interrupted validation cannot report a script result");
+            }
+            return Ok("interrupted");
+        }
+        match self.exit_code {
+            None if self.script_error => Err("A script error requires an exit status"),
+            None => Ok("running"),
+            Some(0) if self.script_error => Err("A successful validation cannot report a script error"),
+            Some(0) => Ok("succeeded"),
+            Some(_) if self.script_error => Ok("script_error"),
+            Some(_) => Ok("failed"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
