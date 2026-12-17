@@ -28,7 +28,7 @@ pub(super) fn entry(db: &Connection, project: ProjectId, sequence: u64) -> Resul
 
 pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<wire::Integration>> {
     let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
-    Ok(db.query_row(&format!("SELECT {fields},EXISTS(SELECT 1 FROM commands c
+    let mut item=db.query_row(&format!("SELECT {fields},EXISTS(SELECT 1 FROM commands c
             WHERE c.id IN (i.merger_prepare,i.merger_command) AND c.state IN ('pending','accepted')
               AND NOT EXISTS(SELECT 1 FROM factory_merger_executions e WHERE e.command_id=c.id AND e.blocker IS NOT NULL)),
             ({PERSONAL_RETRYABLE}),i.processing_failed,
@@ -48,7 +48,13 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
                 item.blocker=Some(code);
             }
             Ok(item)
-        }).optional()?)
+        }).optional()?;
+    if let Some(item)=item.as_mut().filter(|item|item.blocker.as_deref()==Some("git_failed")) {
+        let project:String=db.query_row("SELECT project_id FROM project_integrations WHERE sequence=$1",
+            [item.sequence],|r|r.get(0))?;
+        item.delivery_reason=super::git_journal::integration_failure(db,project.parse().map_err(|_|StoreError::Internal)?,item.sequence)?;
+    }
+    Ok(item)
 }
 
 pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool, blocker: Option<&str>)
@@ -452,7 +458,8 @@ impl Store {
                 db.execute(
                     "UPDATE project_integrations SET retry_after_ms=$1,processing_failed=true,
                         processing_token=NULL,processing_until_ms=0 WHERE sequence=$2 AND status='queued'",
-                    params![now.saturating_add(30_000), sequence])?;
+                     params![now.saturating_add(30_000), sequence])?;
+                super::intent_state::integration_transition(&db,id,sequence)?;
                 super::sync_targets::changed(&db,id)?;
                 db.commit()?;
             }

@@ -32,6 +32,22 @@ pub(super) fn output_preview(stdout: &str, stderr: &str) -> String {
     preview
 }
 
+pub(super) fn integration_failure(db:&Connection, project:ProjectId, integration:u64)->Result<Option<String>> {
+    let failed:Option<(Option<i32>,bool,Option<Vec<u8>>)>=db.query_row(
+        "SELECT g.exit_code,g.spawn_failed,o.stderr FROM project_merger_git_operations g
+         LEFT JOIN project_merger_git_output o ON o.operation_sequence=g.sequence
+         WHERE g.project_id=$1 AND g.integration_sequence=$2
+           AND g.integration_step IS NULL AND (g.spawn_failed OR g.exit_code IS DISTINCT FROM 0)
+         ORDER BY g.sequence DESC LIMIT 1",
+        params![project.to_string(),integration],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+    Ok(failed.map(|(exit,spawn,stderr)| {
+        let detail=stderr.map(|bytes|String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
+        let detail=detail.split_whitespace().collect::<Vec<_>>().join(" ");
+        if spawn {format!("Git konnte nicht gestartet werden: {detail}")}
+        else {format!("Git ist mit Exit {} fehlgeschlagen: {detail}",exit.map_or_else(||"Signal".into(),|c|c.to_string()))}
+    }))
+}
+
 fn response_bytes(directory: &str, arguments: &[String]) -> Result<usize> {
     let bytes=serde_json::to_vec(&(directory,arguments))?.len()+512;
     if bytes>160_000 {return Err(StoreError::Invalid("Git-Befehl überschreitet die Toolbox-Seitengrenze; nichts wurde abgeschnitten"));}
