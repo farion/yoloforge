@@ -126,3 +126,7 @@ ist sein Icon gelb und animiert nicht.
 | `waiting_capacity` | Wartet auf Kapazität | Waiting for capacity | Orchestrator | technical |
 | `waiting_worktree` | Wartet auf Worktree | Waiting for worktree | Implementer | technical |
 | `waiting_synchronization` | Wartet auf Synchronisierung | Waiting for synchronization | Orchestrator | technical |
+| `integration_model_problem` | Modellproblem | Model problem | Validierung | error |
+| `integration_failure` | Interner Fehler | Internal error | Validierung | error |
+| `integration_reconnecting` | Verbindung wird wiederhergestellt | Reconnecting | Validierung | technical |
+| `validation_token_limit` | Tokenlimit | Token limit | Validierung | error |

@@ -355,7 +355,7 @@ pub(super) fn start(tx: &Transaction<'_>, policy: &SchedulerPolicy) -> Result<()
         params![policy.project_id.to_string(), super::super::unix_ms()], |r| Ok((r.get(0)?, r.get(1)?)),
     ).optional()?;
     let Some((ticket, source)) = candidate else { return Ok(()); };
-    let ticket=super::relational::load_ticket(tx,ticket.parse().map_err(|_|StoreError::Internal)?)?;
+    let mut ticket=super::relational::load_ticket(tx,ticket.parse().map_err(|_|StoreError::Internal)?)?;
     let source = super::command_storage::load(tx, source.parse().map_err(|_| StoreError::Internal)?)?;
     let Some(controller) = controller(tx, policy, &source, ticket.id)? else { return Ok(()); };
     // The controller stream is shared. Only resume this intent's latest review,
@@ -421,10 +421,27 @@ If implementation_explicitly_started is true, the user explicitly requested impl
 Evidence:
 {evidence}"#);
     let pins = super::models::ticket(tx, ticket.id)?;
-    let mut cmd = Store::enqueue_with_model(tx, controller.id, &EnqueueCommand {
+    let queued = Store::enqueue_with_model(tx, controller.id, &EnqueueCommand {
         request_id: RequestId::new(), expected_revision: controller.revision,
         kind: CommandKind::RunAgent, prompt: Some(prompt),
-    }, None, "reviewer", pins.as_ref().and_then(|m| m.reviewer.as_ref()))?;
+    }, None, "reviewer", pins.as_ref().and_then(|m| m.reviewer.as_ref()));
+    let mut cmd=match queued {
+        Ok(command)=>command,
+        Err(StoreError::Invalid(reason))=>{
+            ticket.status=if super::token_budgets::budget_reason(reason) {
+                TicketState::ValidationTokenLimit
+            } else {TicketState::ValidationModelProblem};
+            ticket.routing_note=reason.into();
+            super::delivery::defer(tx,ticket.id,"review")?;
+            super::scheduler::save_ticket(tx,&mut ticket)?;
+            return Ok(());
+        }
+        Err(StoreError::WorkConflict|StoreError::RevisionConflict(_))=>{
+            super::delivery::defer(tx,ticket.id,"review")?;
+            return Ok(());
+        }
+        Err(error)=>return Err(error),
+    };
     cmd.agent_spec.as_mut().ok_or(StoreError::Internal)?.review_of = Some(ticket.id);
     cmd.agent_spec.as_mut().ok_or(StoreError::Internal)?.review_source = Some(source.id);
     if let Some(previous) = previous.filter(|previous| compatible_review(&cmd, previous)) {

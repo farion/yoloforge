@@ -33075,7 +33075,11 @@
           "validation_service_unavailable",
           "waiting_capacity",
           "waiting_worktree",
-          "waiting_synchronization"
+          "waiting_synchronization",
+          "integration_model_problem",
+          "integration_failure",
+          "integration_reconnecting",
+          "validation_token_limit"
         ],
         "x-intent-state-contract": [
           {
@@ -34093,6 +34097,53 @@
               "en": "Waiting for synchronization"
             },
             "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "integration_model_problem",
+            "overview": "Validation",
+            "labels": {
+              "de": "Modellproblem",
+              "en": "Model problem"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "integration_failure",
+            "overview": "Validation",
+            "labels": {
+              "de": "Interner Fehler",
+              "en": "Internal error"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "integration_reconnecting",
+            "overview": "Validation",
+            "labels": {
+              "de": "Verbindung wird wiederhergestellt",
+              "en": "Reconnecting"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_token_limit",
+            "overview": "Validation",
+            "labels": {
+              "de": "Tokenlimit",
+              "en": "Token limit"
+            },
+            "actions": [
+              "manual",
               "cancel"
             ]
           }
