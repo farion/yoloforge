@@ -369,6 +369,43 @@ fn restartable_controller(spec: &AgentSpec) -> bool {
         && spec.continuation.is_none() && !spec.manual_turn
 }
 
+fn restore_controller_workspace(command: &RunnerCommand, execution_exists: bool, has_plan: bool) -> bool {
+    command.kind == CommandKind::RunAgent && !execution_exists && !has_plan
+        && command.agent_spec.as_ref().is_some_and(restartable_controller)
+}
+
+#[test]
+fn missing_controller_workspace_is_restored_only_before_a_fresh_automatic_turn() {
+    let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
+        "id": CommandId::new(), "stream_id": StreamId::new(), "runner_id": RunnerId::new(),
+        "ownership_epoch": 1, "kind": "run_agent", "state": "accepted", "created_unix_ms": 1,
+        "agent_spec": {"role": "reviewer", "read_only": true, "prompt": "review",
+            "profile": ExecutionProfile::default()}
+    })).unwrap();
+    assert!(restore_controller_workspace(&command, false, false));
+    assert!(!restore_controller_workspace(&command, true, false));
+    assert!(!restore_controller_workspace(&command, false, true));
+    for role in ["direct", "implementer", ""] {
+        command.agent_spec.as_mut().unwrap().role = role.into();
+        assert!(!restore_controller_workspace(&command, false, false));
+    }
+    let spec = command.agent_spec.as_mut().unwrap();
+    spec.role = "reviewer".into();
+    spec.continuation = Some(SessionContinuation {
+        root_command_id: CommandId::new(), previous_command_id: CommandId::new(),
+    });
+    assert!(!restore_controller_workspace(&command, false, false));
+    command.agent_spec.as_mut().unwrap().continuation = None;
+    command.agent_spec.as_mut().unwrap().manual_turn = true;
+    assert!(!restore_controller_workspace(&command, false, false));
+    command.agent_spec.as_mut().unwrap().manual_turn = false;
+    command.agent_spec.as_mut().unwrap().discussion = true;
+    assert!(!restore_controller_workspace(&command, false, false));
+    command.agent_spec.as_mut().unwrap().discussion = false;
+    command.agent_spec.as_mut().unwrap().read_only = false;
+    assert!(!restore_controller_workspace(&command, false, false));
+}
+
 fn pristine_worker(spec: &AgentSpec, execution: &Execution, session: &serde_json::Value) -> bool {
     matches!(spec.role.as_str(), "" | "implementer") && !spec.read_only
         && !spec.discussion && !spec.manual_turn && spec.continuation.is_none()
@@ -464,6 +501,20 @@ pub async fn step_with_startup(journal: &Journal, record: &mut Record, args: &Ar
     }
     let client = checked.as_ref().expect("OpenCode checked for this start pass");
     if record.agent.is_none() {
+        // The Factory's preparation receipt can outlive this runner's local
+        // workspace journal. Restore only fresh, tool-denied controller turns;
+        // never recreate a worker's checkout or a continuation session.
+        if restore_controller_workspace(&command, false, crate::workspace::has_plan(journal, &command)?)
+        {
+            match crate::setup::prepare(journal, record, args, startup).await {
+                CommandOutput::Workspace { .. } => {}
+                CommandOutput::WorkspaceError { workspace_error } => {
+                    return Ok(progress(&command, AgentPhase::Failed,
+                        format!("Controller-Arbeitsbereich konnte nicht wiederhergestellt werden: {workspace_error}")));
+                }
+                _ => anyhow::bail!("Unexpected controller workspace preparation result"),
+            }
+        }
         if let Some(base) = reviewed_integration_base(&command) {
             let (client, registration) = factory.context("Factory connection required for integration")?;
             let repo = tokio::task::block_in_place(|| crate::publication::reviewed_repository(journal, record))?;

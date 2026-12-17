@@ -17,6 +17,7 @@ struct Lane {
 struct Scope {
     command: RunnerCommand,
     plan: Option<workspace::Plan>,
+    observation_only: bool,
 }
 
 impl Scope {
@@ -32,6 +33,13 @@ impl Scope {
     }
 
     fn blocker(&self, other: &Self) -> Option<&'static str> {
+        // Recovery without an execution journal only observes/reports; it
+        // never opens a worktree or sends a prompt. Its missing Git binding
+        // must not reserve the whole runner while unrelated reviews wait.
+        if independent_sessions(&self.command, &other.command)
+            && (self.observation_only || other.observation_only) {
+            return None;
+        }
         policy::blocker(independent_sessions(&self.command, &other.command),
             workspace::key(&self.command) == workspace::key(&other.command), self.access(), other.access())
     }
@@ -106,7 +114,8 @@ impl Lanes {
     ) -> Result<()> {
         if self.active.contains_key(&command.id) { return Ok(()); }
         let scope = Scope { command: command.clone(),
-            plan: journal.workspace_plan(&workspace::key(command))? };
+            plan: journal.workspace_plan(&workspace::key(command))?,
+            observation_only: journal.record(command.id)?.is_some_and(|r| r.recovery_required) };
         if let Some((reason, id)) = self.blocker(&scope) {
             let detail = format!("{reason}: {id}");
             if scope.chat() && command.state == CommandState::Pending {
@@ -158,7 +167,7 @@ mod tests {
         let plan = workspace::Plan { spec: command.workspace_spec.clone().unwrap(),
             repository: "repo".into(), common_dir: "repo/.git".into(),
             path: path.into(), commit: "head".into(), ready: true };
-        Scope { command, plan: Some(plan) }
+        Scope { command, plan: Some(plan), observation_only: false }
     }
 
     #[tokio::test]
@@ -191,6 +200,28 @@ mod tests {
         release.send(()).unwrap();
         started.unwrap().unwrap();
         for (_, lane) in lanes.active.drain() { lane.task.await.unwrap(); }
+    }
+
+    #[test]
+    fn missing_execution_observation_does_not_reserve_unrelated_worktrees() {
+        let project = ProjectId::new();
+        let mut recovery = scope(project, "lost");
+        recovery.plan = None;
+        recovery.observation_only = true;
+        let mut review = scope(project, "review");
+        review.command.agent_spec.as_mut().unwrap().role = "reviewer".into();
+        assert!(recovery.blocker(&review).is_none());
+        assert!(review.blocker(&recovery).is_none());
+        review.command.stream_id = recovery.command.stream_id;
+        assert!(review.blocker(&recovery).is_some());
+        review.command.stream_id = StreamId::new();
+        review.command.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+            root_command_id: recovery.command.id, previous_command_id: recovery.command.id,
+        });
+        assert!(review.blocker(&recovery).is_some());
+        review.command.agent_spec.as_mut().unwrap().continuation = None;
+        recovery.observation_only = false;
+        assert!(review.blocker(&recovery).is_some(), "Actual Git access still needs its workspace binding");
     }
 
     #[test]

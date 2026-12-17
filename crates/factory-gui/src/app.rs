@@ -638,6 +638,7 @@ pub struct App {
     local_copy_generation: u64,
     pub local_runners_busy: bool,
     pub(crate) restarting_runner: Option<RunnerId>,
+    pub(crate) restoring_local_runners: bool,
     pub action_errors: Vec<(u64, String)>,
     pub(crate) restore_local_runners_at: Option<Instant>,
     pub factory_flow: crate::overview::FlowState,
@@ -835,6 +836,7 @@ impl App {
             confirmed_session_prompts: BTreeMap::new(),
             local_runners_busy: false,
             restarting_runner: None,
+            restoring_local_runners: false,
             action_errors: vec![],
             restore_local_runners_at: None,
             markdown_cache: egui_commonmark::CommonMarkCache::default(),
@@ -1123,6 +1125,7 @@ impl App {
     pub fn manage_local_runners(&mut self, action: crate::local_runners::Action) {
         if self.local_runners_busy || !self.online || !self.backend.is_connected() { return; }
         self.local_runners_busy = true;
+        self.restoring_local_runners = matches!(&action, crate::local_runners::Action::Restore);
         if let crate::local_runners::Action::Restart { id, .. } = &action {
             self.restarting_runner = Some(*id);
             self.notice(crate::tr!("Lokaler Runner wird neu gestartet …"));
@@ -4455,6 +4458,7 @@ impl App {
                     crate::model_settings::claude_runner_result(self, &outcome);
                     self.local_runners_busy = false;
                     self.restarting_runner = None;
+                    self.restoring_local_runners = false;
                     if let Some(runners) = runners { self.local_runners = runners; }
                     match outcome {
                         Outcome::Finished(Some(message)) | Outcome::Waiting(message) => self.notice(message),

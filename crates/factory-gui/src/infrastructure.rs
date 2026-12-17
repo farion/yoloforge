@@ -619,12 +619,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             let removable = if !app.local_runners_busy {
                 managed.iter().map(|r| (runner_key(r.id), r.id)).collect()
             } else { vec![] };
-            let restarting = app.restarting_runner
-                .filter(|id| managed.iter().any(|runner| runner.id == *id))
-                .map(runner_key);
+            let loading = runner_loading(app, now);
             let restart_incompatible = app.snapshot.as_deref()
                 .is_some_and(|s| !server_supports(s, RUNNER_RESTART_CAPABILITY));
-            if let Some(action) = graph(ui, "all", &infra, &removable, restarting.as_deref(), restart_incompatible) {
+            if let Some(action) = graph(ui, "all", &infra, &removable, &loading, restart_incompatible) {
                 let id = match action {
                     RunnerNodeAction::Details(id) => {
                         if let Some(node) = infra.columns.iter().flat_map(|(_, nodes)| nodes).find(|node| node.id == runner_key(id)) {
@@ -651,7 +649,24 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
 }
 
 fn start_action_loading(app: &App) -> bool {
-    app.local_runners_busy && app.restarting_runner.is_none()
+    app.local_runners_busy && app.restarting_runner.is_none() && !app.restoring_local_runners
+}
+
+fn runner_loading(app: &App, now: u64) -> Vec<(String, &'static str)> {
+    app.local_runners.iter().filter(|runner| runner.visible(&app.server) && !runner.removing)
+        .filter_map(|runner| {
+            let label = if app.restarting_runner == Some(runner.id) {
+                crate::tr!("Neustart läuft …")
+            } else if (app.restoring_local_runners || app.restore_local_runners_at.is_some())
+                && !app.snapshot.iter().flat_map(|snapshot| &snapshot.runners)
+                    .any(|registered| registered.id == runner.id && app.online && runner_is_online(registered, now))
+            {
+                crate::tr!("Runner wird gestartet …")
+            } else {
+                return None;
+            };
+            Some((runner_key(runner.id), label))
+        }).collect()
 }
 
 pub(crate) fn runner_management_incompatible(app: &App) -> bool {
@@ -703,7 +718,7 @@ fn local_runner_route(server: Rect, runner: Rect, row: usize, rows: usize) -> [P
     [start, Pos2::new(right, start.y), Pos2::new(right, end.y), end]
 }
 
-fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, RunnerId)], restarting: Option<&str>, restart_incompatible: bool) -> Option<RunnerNodeAction> {
+fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, RunnerId)], loading: &[(String, &str)], restart_incompatible: bool) -> Option<RunnerNodeAction> {
     let mut remove = None;
     if graph.columns.iter().all(|(_, nodes)| nodes.is_empty()) {
         ui.colored_label(
@@ -753,7 +768,7 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
     }
     let mut internet_badges = Vec::new();
     for (from, to, color) in &graph.edges {
-        let restarting_edge = restarting.is_some_and(|key| key == from || key == to);
+        let restarting_edge = loading.iter().any(|(key, _)| key == from || key == to);
         let color = if restarting_edge { BLUE } else { *color };
         let a = placements.iter().find(|(node, ..)| node.id == *from);
         let b = placements.iter().find(|(node, ..)| node.id == *to);
@@ -813,7 +828,8 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
         crate::connection_info::internet_link_badge(ui, ui.painter(), center, id);
     }
     for (node, rect, column, ..) in placements {
-        let is_restarting = restarting == Some(node.id.as_str());
+        let loading_label = loading.iter().find(|(key, _)| key == &node.id).map(|(_, label)| *label);
+        let is_restarting = loading_label.is_some();
         let cloud = column == 2 || node.id == "server" && graph.internet;
         let runner_id = node.id.strip_prefix("runner:").and_then(|id| id.parse::<RunnerId>().ok());
         let managed_runner = removable.iter().find(|(key, _)| key == &node.id);
@@ -854,8 +870,7 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
         #[cfg(test)]
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::new(("test-overview-node", id, &node.id)), rect));
-        if is_restarting {
-            let label = crate::tr!("Neustart läuft …");
+        if let Some(label) = loading_label {
             response.widget_info(|| egui::WidgetInfo::labeled(
                 egui::WidgetType::Label, true, format!("{}: {label}", node.title),
             ));
@@ -1746,6 +1761,32 @@ mod tests {
             assert!((card.width() - idle_card.width()).abs() < 1.0);
             assert_eq!(card.height(), idle_card.height());
         };
+
+        let snapshot = app.snapshot.clone();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Unreachable;
+        app.restore_local_runners_at = Some(std::time::Instant::now());
+        assert_eq!(runner_loading(&app, now_ms()).len(), 2);
+        app.restore_local_runners_at = None;
+        app.local_runners_busy = true;
+        app.restoring_local_runners = true;
+        assert!(!start_action_loading(&app));
+        let (card, labels, spinner) = draw(&mut app);
+        assert_same_card(card);
+        assert!(labels.iter().any(|label| label == "Runner wird gestartet …"));
+        assert!(!labels.iter().any(|label| label == "Neustart läuft …"));
+        assert!(labels.iter().any(|label| label == &other.name));
+        assert_ne!(draw(&mut app).2.unwrap(), spinner.unwrap(), "Startup spinner should animate in the card");
+        app.snapshot = snapshot;
+        assert!(runner_loading(&app, now_ms()).iter().all(|(key, _)| key != &runner_key(id)),
+            "A healthy runner must stop showing startup progress");
+        app.backend.emit_for_test(crate::backend::Event::LocalRunners(crate::local_runners::Report {
+            runners: None,
+            outcome: crate::local_runners::Outcome::Failed { diagnostic: "start failed".into(), message: None },
+        }));
+        app.receive();
+        assert!(!app.restoring_local_runners);
+        assert!(runner_loading(&app, now_ms()).is_empty());
+        assert!(draw(&mut app).2.is_none());
 
         for result in [Ok(None), Err("restart timed out".into())] {
             app.local_runners_busy = true;

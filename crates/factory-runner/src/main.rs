@@ -364,11 +364,10 @@ fn paths_overlap(left: &std::path::Path, right: &std::path::Path) -> bool {
     left.starts_with(right) || right.starts_with(left)
 }
 
-fn continue_direct_start(command: &RunnerCommand, progress: &AgentProgress, already_continued: bool) -> bool {
-    !already_continued && progress.phase == AgentPhase::Starting
+fn continue_agent_start(command: &RunnerCommand, progress: &AgentProgress, already_continued: bool) -> bool {
+    !already_continued && command.kind == CommandKind::RunAgent && progress.phase == AgentPhase::Starting
         && progress.summary == agent::SESSION_CREATED_WITHOUT_PROMPT
-        && command.agent_spec.as_ref().is_some_and(|spec|
-            spec.role == factory_protocol::directs::ROLE && spec.continuation.is_none())
+        && command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_none())
 }
 
 #[cfg(test)]
@@ -411,19 +410,38 @@ mod dispatch_tests {
     }
 
     #[test]
-    fn only_a_new_direct_session_continues_immediately_and_only_once() {
+    fn every_new_agent_session_continues_immediately_and_only_once() {
         let mut command = direct();
         let mut progress = AgentProgress {
             session_id: command.session_id(), message_id: agent_message_id(command.id),
             phase: AgentPhase::Starting, summary: agent::SESSION_CREATED_WITHOUT_PROMPT.into(),
         };
-        assert!(continue_direct_start(&command, &progress, false));
-        assert!(!continue_direct_start(&command, &progress, true));
+        for role in [factory_protocol::directs::ROLE, "implementer", "orchestrator", "reviewer",
+            factory_protocol::releases::AGENT_ROLE, ""] {
+            command.agent_spec.as_mut().unwrap().role = role.into();
+            assert!(continue_agent_start(&command, &progress, false), "{role}");
+            assert!(!continue_agent_start(&command, &progress, true), "{role}");
+        }
         progress.summary = "Wartet auf MCP".into();
-        assert!(!continue_direct_start(&command, &progress, false));
+        assert!(!continue_agent_start(&command, &progress, false));
+        for summary in [factory_protocol::directs::PROMPT_DELIVERY_WAIT,
+            factory_protocol::directs::PROMPT_QUEUED_WAIT, factory_protocol::directs::PROMPT_HISTORY_WAIT] {
+            progress.summary = summary.into();
+            assert!(!continue_agent_start(&command, &progress, false));
+        }
         progress.summary = agent::SESSION_CREATED_WITHOUT_PROMPT.into();
-        command.agent_spec.as_mut().unwrap().role = "orchestrator".into();
-        assert!(!continue_direct_start(&command, &progress, false));
+        for phase in [AgentPhase::Running, AgentPhase::WaitingInput, AgentPhase::Failed, AgentPhase::Succeeded] {
+            progress.phase = phase;
+            assert!(!continue_agent_start(&command, &progress, false));
+        }
+        progress.phase = AgentPhase::Starting;
+        command.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+            root_command_id: CommandId::new(), previous_command_id: CommandId::new(),
+        });
+        assert!(!continue_agent_start(&command, &progress, false));
+        command.agent_spec.as_mut().unwrap().continuation = None;
+        command.kind = CommandKind::PrepareWorkspace;
+        assert!(!continue_agent_start(&command, &progress, false));
     }
 
     #[test]
@@ -642,8 +660,10 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 {
                     return Ok(true);
                 }
-                if continue_direct_start(&record.command, &progress, continued_start) {
+                if continue_agent_start(&record.command, &progress, continued_start) {
                     // The next step still runs all identity, MCP and durable prompt checks.
+                    // This applies to implementers and controllers too: no question,
+                    // compaction or archive pass may delay their initial submission.
                     continued_start = true;
                     continue;
                 }
