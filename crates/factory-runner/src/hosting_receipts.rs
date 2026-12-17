@@ -4,7 +4,7 @@
 use super::{Destination, Identity, Provider, Receipt};
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use std::{fs, path::Path, time::Duration};
 
 pub(crate) const DDL: &str = include_str!("hosting.sql");
@@ -80,7 +80,7 @@ fn save_in(tx: &Transaction<'_>, receipt: &Receipt) -> Result<()> {
 }
 
 pub(super) fn save(db: &Connection, receipt: &Receipt) -> Result<()> {
-    let tx = db.unchecked_transaction()?;
+    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
     save_in(&tx,receipt)?;
     tx.commit()?;
     Ok(())
