@@ -279,6 +279,8 @@ pub(crate) fn show_setup_wizard(ui: &mut egui::Ui, app: &mut App, height: f32) {
         && ready.iter().any(|access| access.id == CLAUDE_AGENT_ACCESS);
     let ready: Vec<_> = ready.into_iter().filter(|access| !(claude_unavailable && access.id == CLAUDE_AGENT_ACCESS)).collect();
     if claude_unavailable && chosen.as_ref().is_some_and(|model| model.access_id == CLAUDE_AGENT_ACCESS) { chosen = None; }
+    let claude_checking = pane.claude_options.value.is_none() && pane.claude_options.error.is_none()
+        && chosen.as_ref().is_some_and(|model| model.access_id == CLAUDE_AGENT_ACCESS);
     egui::ScrollArea::vertical().id_salt("model-setup-wizard-body")
         .max_height((height - design::SETTINGS_FOOTER_HEIGHT - 12.0).max(0.0))
         .min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
@@ -290,7 +292,7 @@ pub(crate) fn show_setup_wizard(ui: &mut egui::Ui, app: &mut App, height: f32) {
                     ui.colored_label(MUTED, if restart {
                         crate::tr!("Claude Agent ist als Default Model erst nach einem Neustart von YoloForge wählbar, weil die Factory-Freigabe erst dann wirkt. Starte YoloForge neu oder verbinde einen anderen Provider.")
                     } else {
-                        crate::tr!("Claude Agent ist für diese Factory nicht freigegeben und kann deshalb nicht Default Model sein. Verbinde einen anderen Provider oder gib Claude in den Model Providern für die Factory frei.")
+                        crate::tr!("Claude Agent ist für diese Factory nicht freigegeben und kann deshalb nicht Default Model sein. Dafür muss factoryd mit --claude-agent-config-dir laufen; verbinde sonst einen anderen Provider.")
                     });
                 } else if ready.is_empty() {
                     ui.label(crate::tr!("Der Provider liefert noch keine nutzbaren Modelle. Du kannst einen anderen Provider verbinden."));
@@ -328,7 +330,8 @@ pub(crate) fn show_setup_wizard(ui: &mut egui::Ui, app: &mut App, height: f32) {
         let next = design::accent_button(ui, egui::Button::new(if access_connected {
             crate::tr!("Weiter")
         } else { crate::tr!("Weiter zur Anmeldung") }), blocked
-            .or((access_connected && chosen.is_none()).then_some(crate::tr!("Wähle zuerst ein Modell."))),
+            .or((access_connected && chosen.is_none()).then_some(crate::tr!("Wähle zuerst ein Modell.")))
+            .or((access_connected && claude_checking).then_some(crate::tr!("Claude-Freigabe der Factory wird geprüft …"))),
             crate::app::BLUE.gamma_multiply(0.7));
         #[cfg(test)]
         ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-model-setup-next"), (next.rect, next.enabled())));
@@ -1821,8 +1824,8 @@ mod tests {
         app.models.setup_access_connected = true;
         app.server = crate::persistence::LOCAL_FACTORY_URL.into();
         app.settings.local_factory_claude_login = Some("/claude".into());
-        let draw = |app: &mut App, granted: bool| {
-            app.models.pane.claude_options.value = Some(ClaudeRunnerOptions { selected: None, runners: vec![], factory_granted: granted });
+        let draw = |app: &mut App, granted: Option<bool>| {
+            app.models.pane.claude_options.value = granted.map(|factory_granted| ClaudeRunnerOptions { selected: None, runners: vec![], factory_granted });
             app.models.pane.draft = None;
             if let Some(settings) = &mut app.models.factory.value {
                 settings.default_model = Some(ModelSelection { access_id: CLAUDE_AGENT_ACCESS.into(), model_id: "opus".into() });
@@ -1831,14 +1834,22 @@ mod tests {
             for shape in app.backend.context().clone().run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| show_setup_wizard(ui, app, 600.0));
             }).shapes { crate::tests::shape_text(&shape.shape, &mut text); }
-            (text, app.models.pane.draft.as_ref().and_then(|draft| draft.default_model.clone()))
+            let next = app.backend.context().data_mut(|data| data.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-model-setup-next"))).unwrap().1;
+            (text, app.models.pane.draft.as_ref().and_then(|draft| draft.default_model.clone()), next)
         };
-        let (text, chosen) = draw(&mut app, false);
+        let (text, chosen, _) = draw(&mut app, Some(false));
         assert!(text.iter().any(|s| s.contains("erst nach einem Neustart von YoloForge")), "{text:?}");
         assert!(chosen.is_none());
-        let (text, chosen) = draw(&mut app, true);
+        let (text, chosen, next) = draw(&mut app, Some(true));
         assert!(!text.iter().any(|s| s.contains("Neustart")));
         assert_eq!(chosen.unwrap().access_id, CLAUDE_AGENT_ACCESS);
+        assert!(next);
+        let (_, chosen, next) = draw(&mut app, None);
+        assert_eq!(chosen.unwrap().access_id, CLAUDE_AGENT_ACCESS);
+        assert!(!next, "Claude stays unconfirmed until the Factory consent is known");
+        app.settings.local_factory_claude_login = None;
+        let (text, _, _) = draw(&mut app, Some(false));
+        assert!(text.iter().any(|s| s.contains("--claude-agent-config-dir")), "{text:?}");
     }
 
     #[test]
