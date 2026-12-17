@@ -1,0 +1,92 @@
+name: Sign locally built Android bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing draft release tag containing the locally built bundle
+        required: true
+      sha256:
+        description: SHA-256 of the unsigned bundle
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Fetch and verify the locally built bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          EXPECTED_SHA256: ${{ inputs.sha256 }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess
+          from pathlib import Path
+          tag = os.environ["RELEASE_TAG"]
+          expected = os.environ["EXPECTED_SHA256"]
+          assert re.fullmatch(r"v\d+\.\d+\.\d+", tag), "Invalid release tag"
+          assert re.fullmatch(r"[a-f0-9]{64}", expected), "Invalid digest"
+          release = json.loads(subprocess.check_output(
+              ["gh", "release", "view", tag, "--json", "isDraft"]))
+          assert release["isDraft"], "Input must be staged in a draft release"
+          name = f"local-unsigned-android-{tag}.aab"
+          Path("signed").mkdir()
+          subprocess.run(["gh", "release", "download", tag, "--pattern", name,
+                          "--dir", "signed"], check=True)
+          source = Path("signed") / name
+          assert hashlib.sha256(source.read_bytes()).hexdigest() == expected, "Bundle digest differs"
+          source.rename(Path("signed") / f"yoloforge-android-{tag}.aab")
+          PY
+      - name: Sign without rebuilding or exporting the private key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, os, re, subprocess, tempfile, zipfile
+          from pathlib import Path
+          os.umask(0o077)
+          bundle, = Path("signed").glob("*.aab")
+          def payload():
+              with zipfile.ZipFile(bundle) as archive:
+                  return {n: hashlib.sha256(archive.read(n)).hexdigest()
+                          for n in archive.namelist() if not n.upper().startswith("META-INF/")}
+          before = payload()
+          with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as temporary:
+              keystore = Path(temporary) / "release.p12"
+              keystore.write_bytes(base64.b64decode(os.environ.pop("KEYSTORE_BASE64"), validate=True))
+              subprocess.run(["jarsigner", "-keystore", str(keystore),
+                              "-storepass:env", "STORE_PASSWORD", "-keypass:env", "STORE_PASSWORD",
+                              "-sigalg", "SHA256withRSA", "-digestalg", "SHA-256",
+                              str(bundle), os.environ["KEY_ALIAS"]], check=True)
+          subprocess.run(["jarsigner", "-verify", str(bundle)], check=True)
+          cert = subprocess.check_output(
+              ["keytool", "-J-Duser.language=en", "-J-Duser.country=US",
+               "-printcert", "-jarfile", str(bundle)], text=True)
+          fingerprints = re.findall(r"SHA256:\s+([0-9A-F:]+)", cert)
+          pinned = Path("android/release-certificate.sha256").read_text().strip()
+          assert [f.replace(":", "").lower() for f in fingerprints] == [pinned], "Signer differs"
+          assert payload() == before, "Signing changed bundle payload"
+          bundle.with_suffix(".aab.sha256").write_text(
+              f"{hashlib.sha256(bundle.read_bytes()).hexdigest()}  {bundle.name}\n")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed-local-android
+          path: signed/*
+          if-no-files-found: error
+          retention-days: 7

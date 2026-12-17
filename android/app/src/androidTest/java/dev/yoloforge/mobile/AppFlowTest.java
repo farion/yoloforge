@@ -1147,7 +1147,8 @@ public final class AppFlowTest {
                 }
             });
             assertEquals(detailReads,factory.count("GET /v1/projects/demo"));
-            assertFalse(controlExists(activity.getString(R.string.go_to_integrator)));
+            assertFalse(controlExists("Zum Integrator"));
+            assertFalse(controlExists("Go to Integrator"));
             click("Integrator");
             instrument.runOnMainSync(()->{
                 try {

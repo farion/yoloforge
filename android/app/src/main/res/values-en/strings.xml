@@ -16,7 +16,6 @@
     <string name="chat_intent_save_draft">Save draft</string>
     <string name="chat_intent_saved">Intent saved and enqueued. Open</string>
     <string name="chat_intent_draft_saved">Draft saved. Open</string>
-    <string name="go_to_integrator">Go to Integrator</string>
     <string name="phase_acceptance">Waiting for acceptance</string>
     <string name="overview_missing_validation">No validate script is present.</string>
     <string name="overview_create_validation">Create one with the Project Engineer</string>
