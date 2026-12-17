@@ -1034,6 +1034,9 @@ mod tests {
                 assert!(body.bottom()<=confirm.top());
                 assert!(confirm.top()-body.bottom()<64.0,"Footer must follow content");
                 assert!(confirm.bottom()<size.y-24.0,"Actions must fit the viewport");
+                detail_frame(&mut app,vec![]);
+                let confirm=ctx.data(|d| d.get_temp::<egui::Rect>(
+                    egui::Id::new("test-local-target-remove-confirm"))).unwrap();
                 detail_frame(&mut app,crate::tests::click_events(confirm.center()));
                 if !supported || !online {
                     assert!(app.settings.pending.is_empty());
