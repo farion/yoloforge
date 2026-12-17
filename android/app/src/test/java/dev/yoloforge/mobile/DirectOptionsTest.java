@@ -6,6 +6,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class DirectOptionsTest {
+    @Test public void refreshedGrantsDropRevokedAndPromotedMcpsButKeepExplicitOptOuts() throws Exception {
+        DirectOptions current=new DirectOptions();
+        current.addMcps(new JSONObject("{\"required\":[\"promoted\"],\"optional\":[\"remote\",\"new\"]}"),
+            new JSONArray("[{\"id\":\"promoted\",\"name\":\"Required\"},{\"id\":\"remote\",\"name\":\"Remote\"},{\"id\":\"new\",\"name\":\"New\"}]"));
+        JSONArray local=new JSONArray("[\"revoked\",\"promoted\",\"remote\"]");
+        assertEquals("[\"remote\"]",current.reconcile(local).toString());
+        assertEquals("[\"revoked\",\"promoted\",\"remote\"]",local.toString());
+        assertEquals("[]",current.reconcile(new JSONArray()).toString());
+        assertNull(current.reconcile(null));
+        assertEquals("[\"remote\"]",current.selection("windows",0,java.util.List.of("revoked","promoted","remote"))
+            .getJSONArray("optional_mcps").toString());
+    }
+
     @Test public void engineerRunsOnFactoryWithoutAnyOnlineRunnerOrCheckout() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject().put("server_capabilities",
             new JSONArray().put(DirectOptions.FACTORY_ENGINEER_CAPABILITY)).put("runners",new JSONArray()));

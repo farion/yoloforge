@@ -227,6 +227,55 @@ mod tests {
     use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst}};
 
     #[tokio::test]
+    async fn project_granted_remote_connects_on_a_new_runner_without_device_activation() {
+        let runner = RunnerId::new();
+        let id = CommandId::new();
+        let command: RunnerCommand = serde_json::from_value(json!({
+            "id":id,"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,
+            "kind":"run_agent","state":"accepted","created_unix_ms":1,
+            "agent_spec":{"profile":{"provider_id":"test","model_id":"test","toolchain":"","start_command":"","test_command":""},
+                "prompt":"test","remote_mcps":[{"id":"github","name":"GitHub","revision":2}]}
+        })).unwrap();
+        let name = remote_name(&command.agent_spec.as_ref().unwrap().remote_mcps[0]).unwrap();
+        let connected = Arc::new(AtomicBool::new(false));
+        let connections = Arc::new(AtomicUsize::new(0));
+        let app = Router::new().fallback({
+            let (name, connected, connections) = (name.clone(), connected.clone(), connections.clone());
+            move |request: Request| {
+                let (name, connected, connections) = (name.clone(), connected.clone(), connections.clone());
+                async move {
+                    match request.uri().path() {
+                        "/api/mcp" => Json(json!({"location":{"directory":"C:/prepared"},"data":[
+                            {"name":name,"status":{"status":if connected.load(SeqCst) {"connected"} else {"disabled"}}}
+                        ]})).into_response(),
+                        path if path.ends_with("/mcp/github") => Json(json!({
+                            "path":format!("/mcp-runtime/{runner}/{id}/github"),"token":"a".repeat(64)
+                        })).into_response(),
+                        path if path == format!("/api/experimental/mcp/{name}") => {
+                            connections.fetch_add(1, SeqCst);
+                            connected.store(true, SeqCst);
+                            axum::http::StatusCode::NO_CONTENT.into_response()
+                        }
+                        _ => axum::http::StatusCode::NOT_FOUND.into_response(),
+                    }
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = OpenCodeClient::from_credentials(url.clone(), "test".into()).unwrap();
+        let factory = FactoryClient::new(&url, &"a".repeat(32)).unwrap();
+        let names = vec![name];
+        let mut statuses = Statuses::new(&client, "C:/prepared", &names);
+        assert_eq!(prepare_remote(&mut statuses, &factory, RegistrationId::new(), &command,
+            &names, true, false, &crate::startup::Updates::default()).await.unwrap(), None);
+        assert_eq!(connections.load(SeqCst), 1);
+        assert!(connected.load(SeqCst));
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn local_and_remote_share_one_snapshot_but_remote_access_is_revalidated() {
         let reads = Arc::new(AtomicUsize::new(0));
         let leases = Arc::new(AtomicUsize::new(0));

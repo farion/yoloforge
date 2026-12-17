@@ -2,7 +2,7 @@ use crate::{app::{App, AMBER, BLUE, MUTED, PURPLE, RED}, design, dialogs::{Dialo
 use factory_core::*;
 use factory_protocol::desktop_reads::{self, DirectsAttention, NavigationCounts};
 use factory_protocol::{directs::*, models::ModelSelection, AnswerQuestion, Snapshot};
-use serde_json::json;
+use serde_json::{json, Value};
 
 #[derive(Default)]
 pub(crate) struct Options {
@@ -341,7 +341,8 @@ fn initial_choices(controls: Option<[egui::Ui; 3]>, app: &mut App, index: usize,
                 design::disabled_tooltip(mcps, blocked);
             });
         }
-        let selection = selected.filter(|id| factory_engineer || runners.iter().any(|r| r.id == *id))
+         crate::mcp_settings::reconcile_selection(app, direct.project_id, &mut options.mcps);
+         let selection = selected.filter(|id| factory_engineer || runners.iter().any(|r| r.id == *id))
             .map(|runner_id| DirectSelection { runner_id, model: options.model.clone(), optional_mcps: options.mcps.clone() });
         app.tabs[index].direct_options = options;
         selection
@@ -408,6 +409,7 @@ pub(crate) struct OptionsDialog {
     root: CommandId,
     read: Option<u64>,
     write: Option<u64>,
+    mcp_check: Option<u64>,
     loaded: bool,
     mcp_editable: bool,
     model: Option<ModelSelection>,
@@ -419,7 +421,7 @@ impl OptionsDialog {
     pub(crate) fn open(app: &mut App, index: usize, initial: Option<&Direct>, kind: OptionKind) -> Self {
         let tab = &app.tabs[index];
         let mut dialog = Self { kind, project:tab.project, initial:initial.map(|d|d.id),
-            root:initial.map_or(tab.root,|d|d.root_command_id.unwrap_or(tab.root)), read:None, write:None,
+             root:initial.map_or(tab.root,|d|d.root_command_id.unwrap_or(tab.root)), read:None, write:None, mcp_check:None,
             loaded:initial.is_some(),mcp_editable:true,model:tab.direct_options.model.clone(),mcps:tab.direct_options.mcps.clone(),error:None };
         if initial.is_none() {
             if let Some(root) = tab.direct_id.and_then(|id|app.snapshot.as_ref()?.directs.iter().find(|d|d.id==id)?.root_command_id) {
@@ -434,6 +436,17 @@ impl OptionsDialog {
     fn path(&self) -> String { format!("/v1/commands/{}/session-options",self.root) }
 
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32) -> bool {
+        let mut checked = false;
+        if let Some(result) = self.mcp_check.and_then(|id| app.responses.remove(&id)) {
+            self.mcp_check = None;
+            match result.ok().and_then(|v| serde_json::from_value::<factory_protocol::mcp::ProjectLocalMcps>(v).ok()) {
+                Some(grants) => {
+                    crate::mcp_settings::receive_project(app, self.project, grants);
+                    checked = true;
+                }
+                None => self.error = Some(crate::tr!("MCP-Einstellungen konnten nicht geladen werden.").into()),
+            }
+        }
         if let Some(result) = self.read.and_then(|id|app.responses.get(&id)) {
             self.read = None;
             match result.as_ref().ok().and_then(|value|serde_json::from_value::<SessionOptions>(value.clone()).ok()) {
@@ -452,7 +465,7 @@ impl OptionsDialog {
             self.error = result.as_ref().err().map(|error| error.message.clone());
             self.write = None;
         }
-        let blocked = design::offline(app.online).or(design::pending(self.write.is_some() || pending(app,&self.path())));
+        let blocked = design::offline(app.online).or(design::pending(self.write.is_some() || self.mcp_check.is_some() || pending(app,&self.path())));
         egui::ScrollArea::vertical().max_height((height-66.0).max(0.0)).show(ui, |ui| {
             if self.read.is_some() {ui.spinner();}
             if let Some(error) = &self.error {ui.colored_label(RED,error);}
@@ -477,7 +490,14 @@ impl OptionsDialog {
         });
         if !self.loaded || matches!(self.kind, OptionKind::Mcps) && !self.mcp_editable {return false;}
         let bottom = ui.cursor().top() + design::SETTINGS_FOOTER_HEIGHT;
-        if !design::settings_footer(ui,bottom,|ui| design::button(ui,egui::Button::new(crate::tr!("Speichern")),blocked).clicked()) {return false;}
+        let save = design::settings_footer(ui,bottom,|ui| design::button(ui,egui::Button::new(crate::tr!("Speichern")),blocked).clicked());
+        if !save && !checked {return false;}
+        if !checked && self.initial.is_none() && matches!(self.kind, OptionKind::Mcps) {
+            self.mcp_check = Some(crate::model_settings::ephemeral(app, "GET",
+                format!("/v1/projects/{}/mcp/local", self.project), Value::Null));
+            return false;
+        }
+        crate::mcp_settings::reconcile_selection(app, self.project, &mut self.mcps);
         if let Some(id) = self.initial {
             if let Some(tab) = app.tabs.iter_mut().find(|t|t.direct_id == Some(id)) {
                 match self.kind {

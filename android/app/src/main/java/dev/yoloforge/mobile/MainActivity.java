@@ -53,6 +53,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private LinearLayout intentAttachments;
     private JSONObject composeModel;
     private JSONArray composeMcps;
+    private boolean mcpSubmitChecking;
     private boolean composeOptionsChanged;
     private int generation;
     private boolean composing;
@@ -4345,6 +4346,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
          if(factoryEngineer)addControl(optionsPanel,label(this,"Factory",14,TEXT),true);
          for(int i=0;select!=null&&i<choices.size();i++)if(preferred.equals(choices.get(i).optString("id")))select.setSelection(i);
         for(DirectOptions.Mcp m:options.mcps)if(!m.required())live.initialMcps.add(m.id());
+        watchMcps(live.direct.optString("project_id"),
+            ()->liveConversation==live&&live.direct.isNull("selection"),
+            fresh->{
+                Set<String> old=new HashSet<>();
+                for(DirectOptions.Mcp m:options.mcps)if(!m.required())old.add(m.id());
+                boolean defaults=live.initialMcps.containsAll(old);
+                options.mcps.clear();options.mcps.addAll(fresh.mcps);
+                live.initialMcps.retainAll(fresh.mcps.stream().filter(m->!m.required())
+                    .map(DirectOptions.Mcp::id).collect(java.util.stream.Collectors.toSet()));
+                if(defaults)for(DirectOptions.Mcp m:fresh.mcps)if(!m.required()&&!old.contains(m.id()))live.initialMcps.add(m.id());
+            });
         live.initialModelPicker=spinner(optionsPanel,"Modell",
             options.models.stream().map(DirectOptions.Model::label).collect(java.util.stream.Collectors.toList()));
         live.initialModelPicker.setSelection(live.initialModel);
@@ -4632,6 +4644,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         try{saveDraft();}catch(Exception e){android.util.Log.w("YoloForge","Intent draft save failed",e);toast("Entwurf konnte nicht gespeichert werden.");}
     }
     private void submitDraft(IntentSubmitMode mode){try{
+        if(mcpSubmitChecking)return;
         saveDraft();
         if(!compatibleIntentSnapshot(false)){toast(new IntentFlow.IncompatibleServer().getMessage());return;}
         boolean runnerSelection=new IntentFlow(snapshot).supports(INTENT_RUNNER_CAPABILITY);
@@ -4671,6 +4684,22 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 .put("local_mcps",composeMcps==null?JSONObject.NULL:composeMcps);
         }
         body.put("request_id",task.getString("request_id"));
+        if(body.optJSONArray("local_mcps")!=null){
+            JSONObject prepared=body;String target=path;Api client=api();int started=generation;
+            mcpSubmitChecking=true;loading("MCPs werden geladen …");
+            background(()->{
+                try{
+                    DirectOptions fresh=DirectOptions.loadMcps(client,task.getString("project_id"));
+                    prepared.put("local_mcps",fresh.reconcile(prepared.getJSONArray("local_mcps")));
+                    new Outbox(vault).prepare(client,"POST",target,prepared,null,mode.next);
+                    ui(()->{mcpSubmitChecking=false;if(generation==started){loading(false);retry("Der Intent wird gerade übermittelt.");}});
+                }catch(Exception failure){
+                    android.util.Log.w("YoloForge","MCP submission refresh failed",failure);
+                    ui(()->{mcpSubmitChecking=false;if(generation==started){loading(false);toast("MCP-Einstellungen konnten nicht geladen werden.");}});
+                }
+            });
+            return;
+        }
         new Outbox(vault).prepare(api(),"POST",path,body,null,mode.next);
         retry("Der Intent wird gerade übermittelt.");
     }catch(Exception e){android.util.Log.w("YoloForge","Intent submission failed",e);toast("Intent konnte nicht gespeichert werden.");}}
@@ -4791,22 +4820,55 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     for(DirectOptions.Mcp m:choices.mcps)
                         if(m.required()||composeMcps==null||IntentFlow.contains(composeMcps,m.id()))selected.add(m.id());
                     LinearLayout fields=column();
-                    if(choices.mcps.isEmpty())fields.addView(label(this,"Für dieses Projekt sind keine MCPs freigegeben.",14,MUTED));
-                    for(DirectOptions.Mcp m:choices.mcps){
-                        CheckBox box=new CheckBox(this);box.setText(m.name());box.setTextColor(TEXT);box.setChecked(selected.contains(m.id()));
-                        box.setEnabled(!m.required());fields.addView(box);
-                        box.setOnCheckedChangeListener((button,checked)->{if(checked)selected.add(m.id());else selected.remove(m.id());});
-                    }
+                    renderMcpChecks(fields,choices,selected);
                     ScrollView scroll=new ScrollView(this);scroll.addView(fields);
-                    new AlertDialog.Builder(this).setTitle("MCPs").setView(scroll).setNegativeButton("Abbrechen",null)
+                    AlertDialog picker=new AlertDialog.Builder(this).setTitle("MCPs").setView(scroll).setNegativeButton("Abbrechen",null)
                         .setPositiveButton("Speichern",(dialog,which)->{
                             composeMcps=new JSONArray();
                             for(DirectOptions.Mcp m:choices.mcps)if(!m.required()&&selected.contains(m.id()))composeMcps.put(m.id());
                             composeOptionsChanged=true;persistIntentDraft();
-                        }).show();
+                        }).create();
+                    picker.show();
+                    watchMcps(project,picker::isShowing,fresh->{
+                        Set<String> old=choices.mcps.stream().map(DirectOptions.Mcp::id).collect(java.util.stream.Collectors.toSet());
+                        selected.retainAll(fresh.mcps.stream().map(DirectOptions.Mcp::id).collect(java.util.stream.Collectors.toSet()));
+                        for(DirectOptions.Mcp m:fresh.mcps)
+                            if(m.required()||composeMcps==null&&!old.contains(m.id()))selected.add(m.id());
+                        choices.mcps.clear();choices.mcps.addAll(fresh.mcps);
+                        fields.removeAllViews();renderMcpChecks(fields,choices,selected);
+                    });
                 }
             });
         });
+    }
+    private void renderMcpChecks(LinearLayout fields,DirectOptions choices,Set<String> selected){
+        if(choices.mcps.isEmpty())fields.addView(label(this,"Für dieses Projekt sind keine MCPs freigegeben.",14,MUTED));
+        for(DirectOptions.Mcp m:choices.mcps){
+            CheckBox box=new CheckBox(this);box.setText(m.required()?getString(R.string.mcp_required_name,m.name()):m.name());
+            box.setTextColor(TEXT);box.setChecked(m.required()||selected.contains(m.id()));
+            box.setCompoundDrawablePadding(dp(12));
+            actionAvailability(box,m.required()?"Dieses MCP ist für das Projekt erforderlich.":null,null);addControl(fields,box,true);
+            box.setOnCheckedChangeListener((button,checked)->{if(checked)selected.add(m.id());else selected.remove(m.id());});
+        }
+    }
+    /** One read at a time; stop when the owning screen/dialog closes. */
+    private void watchMcps(String project,java.util.function.BooleanSupplier active,
+            java.util.function.Consumer<DirectOptions> receive){
+        int started=generation;
+        Runnable poll=new Runnable(){
+            public void run(){
+                if(generation!=started||!active.getAsBoolean())return;
+                if(!foreground||!online){connectionHandler.postDelayed(this,3000);return;}
+                background(()->{
+                    try{
+                        DirectOptions fresh=DirectOptions.loadMcps(api(),project);
+                        ui(()->{if(generation==started&&active.getAsBoolean())receive.accept(fresh);});
+                    }catch(Exception failure){android.util.Log.w("YoloForge","MCP refresh failed",failure);}
+                    finally{ui(()->{if(generation==started&&active.getAsBoolean())connectionHandler.postDelayed(this,3000);});}
+                });
+            }
+        };
+        connectionHandler.postDelayed(poll,3000);
     }
     private String intentRunnerLabel(String id){
         if(id.isEmpty())return "Auto Runner";
@@ -5089,6 +5151,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         ScrollView scroll=new ScrollView(this);scroll.addView(fields);
         if(!initial)fields.addView(label(this,"Gilt ab dem nächsten OpenCode-Turn.",14,MUTED));
         Selection value;
+        Set<String> selectedMcps=new LinkedHashSet<>();
         if(model){
             List<DirectOptions.Model> models=new ArrayList<>(options.models);
             int active=initial?live.initialModel:-1;
@@ -5108,31 +5171,54 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 return newRequest().put("change",new JSONObject().put("model",models.get(chosen).value()));
             };
         }else{
-            Set<String> selected=new LinkedHashSet<>();
+            Set<String> selected=selectedMcps;
             if(initial)selected.addAll(live.initialMcps);
             else{
                 JSONArray ids=current.optJSONArray("optional_mcps");
                 if(ids!=null)for(int i=0;i<ids.length();i++)selected.add(ids.optString(i));
                 selected.retainAll(options.mcps.stream().filter(m->!m.required()).map(DirectOptions.Mcp::id).collect(java.util.stream.Collectors.toSet()));
             }
-            if(options.mcps.isEmpty())fields.addView(label(this,"Für dieses Projekt sind keine MCPs freigegeben.",14,MUTED));
-            for(DirectOptions.Mcp m:options.mcps){
-                CheckBox box=new CheckBox(this);box.setText(m.required()?getString(R.string.mcp_required_name,m.name()):m.name());
-                box.setCompoundDrawablePadding(dp(12));box.setChecked(m.required()||selected.contains(m.id()));
-                actionAvailability(box,m.required()?"Dieses MCP ist für das Projekt erforderlich.":null,null);
-                box.setOnCheckedChangeListener((v,on)->{if(on)selected.add(m.id());else selected.remove(m.id());});addControl(fields,box,true);
-            }
+            renderMcpChecks(fields,options,selected);
             value=()->{
                 if(initial){live.initialMcps.clear();live.initialMcps.addAll(selected);return null;}
                 return newRequest().put("change",new JSONObject().put("optional_mcps",new JSONArray(selected)));
             };
         }
-        new AlertDialog.Builder(this).setTitle(model?"Modell ändern":"MCPs ändern").setView(scroll)
+        AlertDialog picker=new AlertDialog.Builder(this).setTitle(model?"Modell ändern":"MCPs ändern").setView(scroll)
             .setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",(dialog,which)->{
                 if(!stillActive.getAsBoolean()||initial&&!live.direct.isNull("selection"))return;
-                try{JSONObject body=value.get();if(path!=null)write("PUT",path,body);}
+                try{
+                    JSONObject body=value.get();
+                    if(path!=null&&!model){
+                        String project=live.direct!=null?live.direct.optString("project_id"):live.ticket!=null?live.ticket.optString("project_id"):projectId;
+                        Api client=api();int started=generation;loading("MCPs werden geladen …");
+                        background(()->{
+                            try{
+                                DirectOptions fresh=DirectOptions.loadMcps(client,project);
+                                JSONObject change=body.getJSONObject("change");
+                                change.put("optional_mcps",fresh.reconcile(change.getJSONArray("optional_mcps")));
+                                ui(()->{if(generation==started&&stillActive.getAsBoolean()){loading(false);write("PUT",path,body);}});
+                            }catch(Exception failure){
+                                android.util.Log.w("YoloForge","Session options MCP refresh failed",failure);
+                                ui(()->{if(generation==started){loading(false);toast("MCP-Einstellungen konnten nicht geladen werden.");}});
+                            }
+                        });
+                    }else if(path!=null)write("PUT",path,body);
+                }
                 catch(Exception e){toast("Session-Einstellungen konnten nicht gespeichert werden.");}
-            }).show();
+            }).create();
+        picker.show();
+        if(!model){
+            String project=live.direct!=null?live.direct.optString("project_id"):live.ticket!=null?live.ticket.optString("project_id"):projectId;
+            watchMcps(project,()->picker.isShowing()&&stillActive.getAsBoolean(),fresh->{
+                selectedMcps.retainAll(fresh.mcps.stream().filter(m->!m.required())
+                    .map(DirectOptions.Mcp::id).collect(java.util.stream.Collectors.toSet()));
+                options.mcps.clear();options.mcps.addAll(fresh.mcps);
+                fields.removeAllViews();
+                if(!initial)fields.addView(label(this,"Gilt ab dem nächsten OpenCode-Turn.",14,MUTED));
+                renderMcpChecks(fields,options,selectedMcps);
+            });
+        }
     }
 
     @Override public boolean onKeyDown(int keyCode,android.view.KeyEvent event){
@@ -6470,6 +6556,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         final Runnable update,persist;
         String path;
         Selection selection;
+        boolean mcpChecking;
         String suspendedPrompt;
         int suspendedStart,suspendedEnd;
         Runnable answerAction;
@@ -6603,7 +6690,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 return true;
             });
             state.sendDelivery=delivery->{
-                if(!send.isEnabled())return;
+                if(!send.isEnabled()||state.mcpChecking)return;
                 if(state.answerAction!=null){state.answerAction.run();return;}
                 if(state.path==null)return;
                 if(!"queue".equals(delivery)&&!new IntentFlow(snapshot).supports("session-prompt-delivery-v1")){
@@ -6622,6 +6709,27 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                          &&new IntentFlow(snapshot).supports("session-prompt-continuation-v1"))body.put("allow_continuation",true);
                     String target=PromptDelivery.target(state.path,delivery);
                     if(target==null){toast(getString(R.string.prompt_delivery_unsupported));return;}
+                    JSONObject mcpSelection=body.optJSONObject("selection");
+                    if(mcpSelection!=null&&mcpSelection.optJSONArray("optional_mcps")!=null){
+                        String project=liveConversation.direct.optString("project_id");int started=generation;Api client=api();
+                        state.mcpChecking=true;loading("MCPs werden geladen …");
+                        background(()->{
+                            try{
+                                DirectOptions fresh=DirectOptions.loadMcps(client,project);
+                                mcpSelection.put("optional_mcps",fresh.reconcile(mcpSelection.getJSONArray("optional_mcps")));
+                                ui(()->{
+                                    state.mcpChecking=false;
+                                    if(generation!=started)return;
+                                    loading(false);write("POST",target,body,draftPath);
+                                    if(liveConversation!=null){liveConversation.renderMessages();liveConversation.scrollToEnd();}
+                                });
+                            }catch(Exception failure){
+                                android.util.Log.w("YoloForge","Session MCP refresh failed",failure);
+                                ui(()->{state.mcpChecking=false;if(generation==started){loading(false);toast("MCP-Einstellungen konnten nicht geladen werden.");}});
+                            }
+                        });
+                        return;
+                    }
                     write("POST",target,body,draftPath);
                     if(liveConversation!=null){liveConversation.renderMessages();liveConversation.scrollToEnd();}
                 }catch(Exception failure){toast("Prompt konnte nicht gesendet werden.");}

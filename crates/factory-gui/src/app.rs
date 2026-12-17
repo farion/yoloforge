@@ -4695,6 +4695,7 @@ impl App {
             }
         }
         self.receive();
+        crate::mcp_settings::tick(self);
         crate::project_merger_view::tick(self);
         self.poll_intent_phases();
         if self.snapshot.as_ref().is_some_and(|s|crate::model::server_supports(s,factory_protocol::project_sync::TARGETS_CAPABILITY)) {
