@@ -874,7 +874,12 @@ final class OpenCodeTranscript {
         });
         block.setTag(key);addBlock(block);
     }
-    private LinearLayout collapsible(String caption,boolean factory,String key,List<Activity> group,java.util.function.Consumer<LinearLayout> fill){
+    LinearLayout taskGroup(CharSequence caption,String key,java.util.function.Consumer<LinearLayout> fill){
+        LinearLayout block=collapsible(caption,true,key,null,fill);
+        ((TextView)block.getChildAt(0)).setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        return block;
+    }
+    private LinearLayout collapsible(CharSequence caption,boolean factory,String key,List<Activity> group,java.util.function.Consumer<LinearLayout> fill){
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
         boolean initiallyOpen=group==null?expanded.contains(key):group.stream().anyMatch(a->expanded.contains("activity/"+a.key()));
         Button toggle=button(context,"",false);
@@ -882,6 +887,10 @@ final class OpenCodeTranscript {
             toggle.setBackground(interactive(context,0,2));
             toggle.setPaddingRelative(0,0,0,0);
             toggle.setTextColor(MUTED);
+            toggle.setTypeface(Typeface.MONOSPACE);
+            toggle.setSingleLine(true);
+            toggle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            toggle.setTooltipText(caption);
         }
         if(group!=null)insetLog(toggle);
         if(group!=null)toggle.setTooltipText(group.stream().limit(8).map(activity->{
@@ -922,7 +931,7 @@ final class OpenCodeTranscript {
             if(overflow>0)scroll.scrollBy(0,overflow);
         });
     }
-    private void activityButton(Button toggle,String caption,boolean open,boolean plusMinus,boolean active){
+    private void activityButton(Button toggle,CharSequence caption,boolean open,boolean plusMinus,boolean active){
         toggle.setText(caption);toggle.setContentDescription(caption+(open?" · einklappen":" · ausklappen"));
         var caret=context.getDrawable(plusMinus?(open?R.drawable.ic_minus:R.drawable.ic_plus):R.drawable.ic_caret_down);
         if(caret!=null){caret=caret.mutate();caret.setTint(MUTED);caret.setBounds(0,0,dp(16),dp(16));}

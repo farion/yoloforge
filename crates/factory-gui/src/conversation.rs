@@ -520,6 +520,33 @@ fn activity_summary(items: &[Activity<'_>]) -> String {
         .collect::<Vec<_>>().join(", ")
 }
 
+/// Compact transcript disclosure, with no navigation chrome or status controls.
+pub(crate) fn task_header(ui: &mut egui::Ui, title: &str, status: &str, color: Color32, open: bool) -> egui::Response {
+    let font = FontId::monospace(CLI_FONT_SIZE);
+    let height = line_height(ui) + 8.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
+    let heading = format!("{} {title}", if open { "-" } else { "+" });
+    let suffix = if status.is_empty() {String::new()} else {format!(" · {status}")};
+    let text = format!("{heading}{suffix}");
+    let width = (rect.width() - 2.0 * f32::from(LOG_INSET)).max(1.0);
+    let layout = |text:String, color, max_width| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text, font.clone(), color);
+        job.wrap.max_width = max_width;
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        ui.fonts_mut(|fonts| fonts.layout_job(job))
+    };
+    let suffix = layout(suffix,color,width * 0.6);
+    let title_color = if response.hovered() || response.has_focus() {Color32::WHITE} else {MUTED};
+    let heading = layout(heading,title_color,(width - suffix.size().x).max(1.0));
+    let start = rect.left_top() + egui::vec2(f32::from(LOG_INSET), (height - heading.size().y) / 2.0);
+    let suffix_start = start + egui::vec2(heading.size().x,0.0);
+    ui.painter().galley(start, heading, title_color);
+    ui.painter().galley(suffix_start, suffix, color);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &text));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(text)
+}
+
 pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Response {
     let id = items[0].expansion_key();
     // Either end can grow: live events append tools and older history can prepend them.
@@ -2689,8 +2716,11 @@ pub(crate) fn factory_step_log(ui: &mut egui::Ui, key: impl std::hash::Hash, tit
     fetch_full: Option<impl FnOnce(&egui::Ui)>) -> bool {
     let remote = fetch_full.is_some();
     let block=factory_order_block(ui,|ui| {
-            egui::CollapsingHeader::new(RichText::new(title).monospace().color(Color32::from_rgb(218,190,250)))
-                 .id_salt(("factory-step",&key)).show(ui,|ui| {
+            let id=egui::Id::new(("factory-step",&key));
+            let mut open=ui.data(|d|d.get_temp::<bool>(id)).unwrap_or_default();
+            let response=task_header(ui,title,"",Color32::from_rgb(218,190,250),open);
+            if response.clicked() {open=!open;ui.data_mut(|d|d.insert_temp(id,open));}
+            if open {
                      let mut preview = ToolPreview::new(true);
                      if let Some(text) = preview.take(details) {
                          ui.add(egui::Label::new(RichText::new(text).monospace()).wrap());
@@ -2704,12 +2734,13 @@ pub(crate) fn factory_step_log(ui: &mut egui::Ui, key: impl std::hash::Hash, tit
                               else { open_factory_log_dialog(ui.ctx(), title.to_owned(), details.to_owned()); }
                          }
                      }
-                })
+                 }
+            response
         });
     copy_block(ui,&block.response,||format!("{title}\n{details}{}", if remote { "\n…" } else { "" }));
     #[cfg(test)]
-    ui.data_mut(|d|d.insert_temp(egui::Id::new("test-factory-step-header"),block.inner.header_response.rect));
-    block.inner.header_response.clicked()
+    ui.data_mut(|d|d.insert_temp(egui::Id::new("test-factory-step-header"),block.inner.rect));
+    block.inner.clicked()
 }
 
 fn transcript_dialog_id() -> egui::Id { egui::Id::new("transcript-details") }

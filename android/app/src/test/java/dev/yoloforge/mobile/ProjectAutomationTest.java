@@ -6,6 +6,17 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectAutomationTest {
+    @Test public void syncRowsNameTheirSourceAndTheirActualResultCommit() throws Exception {
+        var a=new ProjectAutomation.Task("integration/7");
+        a.metadata=new JSONObject().put("integration",7).put("source","desktop/alice")
+            .put("progress",new JSONObject().put("status","integrated").put("commit","abcdef1234567890"));
+        var b=new ProjectAutomation.Task("integration/8");
+        b.metadata=new JSONObject(a.metadata.toString()).put("source","personal/bob");
+        assertTrue(a.title().contains("desktop/alice"));
+        assertTrue(b.title().contains("personal/bob"));
+        assertNotEquals(a.title(),b.title());
+        assertEquals("Im Factory-Stand übernommen · abcdef123456",a.current());
+    }
     private JSONObject task(long id,String command,String state) throws Exception {
         return new JSONObject().put("integration",id).put("title","Login "+id).put("commands",new JSONArray().put(command))
             .put("progress",new JSONObject().put("integration",id).put("status",state).put("working",true));

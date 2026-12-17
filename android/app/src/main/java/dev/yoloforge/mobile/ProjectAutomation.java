@@ -59,8 +59,8 @@ final class ProjectAutomation {
             }
             String title=IntentFlow.field(metadata,"title");
             return !title.isEmpty()?"Intent „"+title+"“ integrieren":
-                metadata.optString("source").startsWith("engineer/")?"Skriptänderungen integrieren":
-                metadata.optString("source").startsWith("desktop/")||metadata.optString("source").startsWith("personal/")?"Lokale Änderungen synchronisieren":
+                metadata.optString("source").startsWith("engineer/")?"Skriptänderungen integrieren · "+metadata.optString("source"):
+                metadata.optString("source").startsWith("desktop/")||metadata.optString("source").startsWith("personal/")?"Lokale Änderungen synchronisieren · "+metadata.optString("source"):
                     "Änderungen integrieren #"+metadata.optLong("integration");
         }
         String current(){
@@ -69,7 +69,9 @@ final class ProjectAutomation {
             String code=IntentFlow.field(progress,"blocker");
             if(!code.isEmpty())return blocker(code);
             if(repairing())return progress.optBoolean("working")?"Validierungsfehler beheben":"Wartet auf den Integrator";
-            return integrationStatus(progress);
+            String status=integrationStatus(progress);
+            String commit=IntentFlow.field(progress,"commit");
+            return complete()&&!commit.isEmpty()?status+" · "+commit.substring(0,Math.min(12,commit.length())):status;
         }
         boolean repairing(){return metadata!=null&&"conflict".equals(IntentFlow.child(metadata,"progress").optString("status"))
             &&steps.values().stream().filter(e->"validations".equals(e.kind))
