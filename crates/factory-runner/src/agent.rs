@@ -1443,7 +1443,20 @@ async fn advance(
                 }
                 match valid {
                     Some(signal) if signal.status == factory_opencode::turn_signal::TurnAttention::NeedsInput => {
-                        return Ok(progress(&command, AgentPhase::WaitingInput, signal.reason));
+                        let settle = if let Some((factory, registration)) = factory {
+                            factory.settle_waiting_turn(command.runner_id, registration, command.id,
+                                &SessionPromptQueuePoll {
+                                    ownership_epoch: command.ownership_epoch,
+                                    after: execution.queued_prompt.map_or(0, |(sequence, _)| sequence),
+                                    seal: true,
+                                }).await?
+                        } else { false };
+                        if !settle {
+                            return Ok(progress(&command, AgentPhase::WaitingInput, signal.reason));
+                        }
+                        // The native turn is already complete and the user has
+                        // supplied its next message. Finalize/archive this turn
+                        // so the accepted continuation can run in the same session.
                     }
                     Some(_) => {}
                     None => {
@@ -2404,6 +2417,36 @@ mod tests {
                 assert_eq!(waiting.summary, "Offered Intent creation needs approval");
             }
             assert_eq!(posts.load(Ordering::SeqCst), 3);
+            // A legacy/deferred send waits for the current command's final
+            // archive. Its completed needs_input turn must not wait for that
+            // same send forever. No new OpenCode prompt is posted here.
+            let deferred = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let pending = deferred.clone();
+            let app = Router::new()
+                .route("/v1/runners/{runner}/commands/{command}/prompt-queue",
+                    axum::routing::post(|| async { Json(None::<QueuedSessionPrompt>) }))
+                .route("/v1/runners/{runner}/commands/{command}/waiting-turn",
+                    axum::routing::post(move |Json(poll): Json<SessionPromptQueuePoll>| {
+                        assert!(poll.seal);
+                        assert_eq!(poll.ownership_epoch, 1);
+                        let settle = pending.load(Ordering::SeqCst);
+                        async move { Json(settle) }
+                    }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let factory = FactoryClient::new(&format!("http://{}", listener.local_addr().unwrap()), &"t".repeat(32)).unwrap();
+            let factory_server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let registration = RegistrationId::new();
+            mode.store(30, Ordering::SeqCst);
+            assert_eq!(step(&journal, &mut record, &args, Some((&factory, registration))).await.unwrap().phase,
+                AgentPhase::WaitingInput, "No user message: retain attention");
+            deferred.store(true, Ordering::SeqCst);
+            journal.save(&record).unwrap();
+            record = journal.receive(record.command.clone()).unwrap();
+            let settled = step(&journal, &mut record, &args, Some((&factory, registration))).await.unwrap();
+            assert_eq!(settled.phase, AgentPhase::Succeeded, "Finalize the old turn to unblock the accepted message");
+            assert_eq!(settled.summary, "Finished and tested");
+            assert_eq!(posts.load(Ordering::SeqCst), 3, "Do not replay or invent an OpenCode prompt");
+            factory_server.abort();
             mode.store(31, Ordering::SeqCst);
             let idle = step(&journal, &mut record, &args, None).await.unwrap();
             assert_eq!(idle.phase, AgentPhase::Succeeded);

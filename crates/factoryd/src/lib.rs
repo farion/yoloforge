@@ -594,6 +594,7 @@ pub fn router_with_shutdown(
         )
         .route("/v1/streams/{id}/commands", post(enqueue))
         .route("/v1/runners/{runner}/commands/{id}/prompt-queue", post(work_routes::poll_session_prompt_queue))
+        .route("/v1/runners/{runner}/commands/{id}/waiting-turn", post(work_routes::settle_waiting_turn))
         .route("/v1/runners/{runner}/commands/{id}/prompt-steering", post(work_routes::poll_session_prompt_steering))
         .route("/v1/runners/{runner}/commands/{command}/project-knowledge-grant", post(project_knowledge_tool::issue))
         .route("/project-knowledge-runtime/{runner}/{command}", post(project_knowledge_tool::lookup)

@@ -1,6 +1,31 @@
 use super::*;
 
 impl Store {
+    /// Release a completed conversational turn only when an accepted continuation
+    /// is waiting behind it. Native questions are never answered by this path.
+    pub fn settle_waiting_turn(
+        &self, runner: RunnerId, id: CommandId, poll: SessionPromptQueuePoll,
+    ) -> Result<bool> {
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let tx = db.transaction()?;
+        check_poll(&tx, runner, id, poll.ownership_epoch, poll.after)?;
+        let command = super::command_storage::load(&tx, id)?;
+        let deferred = super::manual_sessions::has_deferred(&tx, command.session_root())?;
+        let native_pending = super::workflow_storage::poll_queued_prompt(&tx, id, poll.after)?.is_some();
+        let question_open = tx.query_row("SELECT EXISTS(SELECT 1 FROM questions
+            WHERE command_id=$1 AND state IN ('pending','answer_queued','rejected','unknown'))",
+            [id.to_string()], |row| row.get::<_, bool>(0))?;
+        let settle = waiting_turn_can_settle(deferred, native_pending, question_open);
+        if settle {
+            // Same lock as prompt admission: a new native prompt cannot slip
+            // between this decision and the Runner's final archive scan.
+            tx.execute("INSERT INTO session_prompt_queue_seals(command_id) VALUES($1) ON CONFLICT DO NOTHING",
+                [id.to_string()])?;
+        }
+        tx.commit()?;
+        Ok(settle)
+    }
+
     pub fn queue_session_prompt(
         &self, root: CommandId, body: PromptSession, supported: &[RunnerId],
     ) -> Result<QueuedPromptReceipt> {
@@ -160,6 +185,22 @@ impl Store {
 fn native_inbox_open(state: CommandState, phase: Option<AgentPhase>, supported: bool, sealed: bool) -> bool {
     state == CommandState::Accepted && matches!(phase, Some(AgentPhase::Running | AgentPhase::WaitingInput))
         && supported && !sealed
+}
+
+fn waiting_turn_can_settle(deferred: bool, native_pending: bool, question_open: bool) -> bool {
+    deferred && !native_pending && !question_open
+}
+
+#[test]
+fn stateless_waiting_turn_releases_only_an_accepted_continuation() {
+    for deferred in [false, true] {
+        for native_pending in [false, true] {
+            for question_open in [false, true] {
+                assert_eq!(waiting_turn_can_settle(deferred, native_pending, question_open),
+                    deferred && !native_pending && !question_open);
+            }
+        }
+    }
 }
 
 #[test]
