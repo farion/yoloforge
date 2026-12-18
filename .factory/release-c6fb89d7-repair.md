@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `294f0470`
+
+The supplied historical tail ends with `ClientError::Transport`, rendered as
+“Factory nicht erreichbar”, not a Gradle lint diagnostic. Current release
+execution already uses receipt-stable reporting retries: three transient
+attempts within 30 seconds, below the server's 45-second lease. Permanent
+errors propagate; release execution is never retried. No additional technical
+repair is established by this output.
+
+Reviewed the Rust/Node/Android preflight, cache-independent 28-second
+integration watchdog, fresh-tag and resume-tag authorization, and CI native
+platform/package publication dependencies. Scripts, checks, release inputs and
+original run history remain unchanged. No tests were repeated or new results
+claimed. No services, release rerun, push, tag, upload or deployment ran.
+This commit records diagnosis of the existing repair only.
+
 ## Integrator inspection from `88ac2f1e`
 
 The supplied historical tail reports Runner-to-Factory transport loss, not an
