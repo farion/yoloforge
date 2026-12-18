@@ -83,3 +83,20 @@ so Rust tests could not run locally; the existing native release/CI partition
 retains them. The 28-second integration watchdog, full release/platform/package
 coverage, `.factory/release.json`, and historical runs are unchanged. No service,
 live release, tag, upload, push, deployment, or restart was started.
+
+## Follow-up: execution-level retry regression
+
+The supplied failure is already addressed by the three preceding repairs in this
+checkout. No additional product cause can be inferred from the Android lint tail.
+Extended the existing inert Runner execution fixture to fail the first attempt
+of every report, including checkout, live progress, and completion. It checks
+stable receipts and full payloads across retries, successful completion, and one
+script launch only. Existing literal-input and dirty-checkout assertions remain.
+
+Verification: `.factory/validate.sh` passed (11 API tests), 30 preflight-policy
+tests passed, and eight inert release/Play tests passed. Cargo/rustc are absent,
+so the extended Rust fixture could not run here; the unchanged native release/CI
+partition includes it. The integration watchdog, full source/native/Android
+preflight and platform/package checks, release input contract, and original run
+history remain intact. No release script was changed or executed, and no service
+or external effect was started.

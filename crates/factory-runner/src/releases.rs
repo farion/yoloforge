@@ -691,14 +691,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn releases_run_committed_script_with_literal_attributes_and_inputs_in_dirty_checkout() {
+    async fn releases_run_committed_script_once_despite_transient_reporting_errors_in_dirty_checkout() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
         git(path, &["init", "-b", "main"]).unwrap();
         std::fs::create_dir(path.join(".factory")).unwrap();
         std::fs::write(
             path.join(SCRIPT),
-            "printf '%s\\n' \"$FACTORY_RELEASE_NOTE\" \"$FACTORY_INPUT_CHANNEL\"\nprintf '%s\\n' stderr >&2\n",
+            "printf 'launched\\n' >> launches\nprintf '%s\\n' \"$FACTORY_RELEASE_NOTE\" \"$FACTORY_INPUT_CHANNEL\"\nprintf '%s\\n' stderr >&2\nsleep 1\n",
         )
         .unwrap();
         std::fs::write(
@@ -759,14 +759,36 @@ mod tests {
             script_inputs: [("CHANNEL".into(), "$(touch also-not-executed)".into())].into(),
         };
         let updates = Mutex::new(Vec::<Update>::new());
+        let attempts = Mutex::new(Vec::<Update>::new());
+        let transport = |update: Update| {
+            let mut attempts = attempts.lock().unwrap();
+            attempts.push(update.clone());
+            if attempts.len() % 2 == 1 {
+                std::future::ready(Err(factory_protocol::client::ClientError::Transport))
+            } else {
+                updates.lock().unwrap().push(update);
+                std::future::ready(Ok(Directive::Continue))
+            }
+        };
         execute_inner(&job, |update| {
-            updates.lock().unwrap().push(update);
-            std::future::ready(Ok(Directive::Continue))
+            report_reliably(&transport, update, Duration::ZERO)
         })
         .await
         .unwrap();
+        let attempts = attempts.into_inner().unwrap();
+        assert_eq!(attempts.len() % 2, 0);
+        for pair in attempts.chunks_exact(2) {
+            assert!(pair[0].report_id.is_some());
+            assert_eq!(pair[0].report_id, pair[1].report_id);
+            assert_eq!(pair[0].log, pair[1].log);
+            assert_eq!(pair[0].checkout, pair[1].checkout);
+            assert_eq!(pair[0].finish, pair[1].finish);
+        }
+        assert_eq!(std::fs::read_to_string(path.join("launches")).unwrap(), "launched\n");
         let updates = updates.into_inner().unwrap();
         assert_eq!(updates[0].checkout, Some((commit, true)));
+        assert!(updates.iter().any(|u| u.checkout.is_none() && u.finish.is_none()),
+            "exercise a progress report while the release script is running");
         assert_eq!(updates.last().unwrap().finish, Some(Status::Succeeded));
         let log: String = updates.iter().map(|u| u.log.as_str()).collect();
         assert!(log.contains(literal) && log.contains("stderr"));
