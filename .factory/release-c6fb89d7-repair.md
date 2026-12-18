@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Integrator verification for `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1`
+
+Inspected from `447daa35`. The retained tail reports Factory transport loss,
+not a Gradle lint diagnostic. The current runner already routes execution
+reports through receipt-stable retries (three attempts within 30 seconds);
+the server execution lease remains 45 seconds. No additional product or
+script defect is established, so no runtime repair was made.
+
+Current `.factory/validate.sh` passed, including all 11 API tests and generated
+state checks. Its cache-independent 28-second watchdog remains unchanged.
+Reviewed the actual Rust/Node/Android preflight, exact-commit release gate, and
+Linux x86_64/aarch64, macOS and Windows build/package CI. Full checks and
+`.factory/release.json` inputs remain intact. No scripts were changed, release
+was not rerun, and no services or external effects were started. Original run
+history is preserved.
+
 ## Integrator reinspection from `2e7abb3d`
 
 The supplied historical tail reports Runner-to-Factory transport loss:
