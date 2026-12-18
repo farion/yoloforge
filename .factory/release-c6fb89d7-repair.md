@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `ffccce7d`
+
+Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
+reporting transport failure. Direct source inspection confirms the existing
+repair: one receipt and unchanged report payload across at most three transient
+attempts within 30 seconds, response-body transport classification, and a
+45-second execution lease. Permanent errors still propagate; release execution
+is never retried. The tail supplies no additional product or script defect.
+
+Reviewed the Rust/Node/Android preflight, 28-second integration watchdog,
+exact-commit release authorization, and native platform/package CI gates.
+No code, scripts, checks, release inputs, or historical runs were changed.
+Previously successful tests were not repeated solely for evidence; no new
+test execution is claimed. No services, release, push, tag, upload, or deployment
+ran. This commit records the diagnosis only; it does not claim a new repair.
+
 ## Reinspection at `f55a63b5`
 
 Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
