@@ -1,4 +1,5 @@
 {
+  "Zeitüberschreitung beim Laden der Factory-Antwort.": ["Zeitüberschreitung beim Laden der Factory-Antwort.", "Timed out waiting for the Factory response."],
   "Sync durchführen": ["Sync durchführen", "Run sync"],
   "Sync reparieren": ["Sync reparieren", "Repair sync"],
   "Intents integrieren": ["Intents integrieren", "Integrate Intents"],

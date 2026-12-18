@@ -5626,6 +5626,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             boolean readLog=integrator&&(manual||android.os.SystemClock.elapsedRealtime()>=integrationLogReadAt);
             boolean showIntent=intentPane==IntentPane.INTENT;
             boolean showOrchestrator=intentPane==IntentPane.ORCHESTRATOR;
+            if(showingOrchestrator()&&(manual||android.os.SystemClock.elapsedRealtime()>=integrationLogReadAt)){
+                intentReadError="";
+                renderPassive();
+            }
             JSONObject priorPayload=intentPayload,priorSettings=intentSettings;
             JSONArray priorMcpChoices=intentMcpChoices;
             boolean priorSettingsUnavailable=intentSettingsUnavailable;
@@ -5823,6 +5827,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private void finish(){
             inFlight=false;
             if(liveConversation!=this||!foreground)return;
+            if(showingOrchestrator())renderPassive();
             if(olderRequested)readOlder();else if(forceNext||snapshotNext)request(false);else if(online)connectionHandler.postDelayed(poll,2000);
         }
         private void applyHistory(ConversationHistory.Page loaded){
@@ -6046,7 +6051,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 (details?IntentFlow.field(intentPayload,"revision")+"/"+IntentFlow.field(intentSettings,"revision")+"/"+intentSettingsUnavailable
                     +"/"+intentMcpChoices
                     +"\n"+blockerDetail+"\n"+(recovery==null?"":recovery.renderKey())
-                    :(integrationLogReadAt>0)+"/"+integrationLogVersion);
+                    :(integrationLogReadAt>0)+"/"+integrationLogVersion+"/"+(integrationLog.isEmpty()&&inFlight));
             if(key.equals(passiveRenderKey))return;
             passiveRenderKey=key;messages.removeAllViews();
             if(details){
@@ -6084,7 +6089,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 integrationLog.entrySet().stream().sorted(Map.Entry.comparingByKey())
                     .forEach(entry->intentLogRow(messages,entry.getValue(),expandedTranscriptBlocks));
                 if(integrationLog.isEmpty()&&intentReadError.isEmpty())intentIntegrationLabel(messages,
-                    !online?"Offline":integrationLogReadAt==0?"Orchestrator-Verlauf wird geladen …":"Noch keine Einträge.",MUTED);
+                    !online?"Offline":inFlight||integrationLogReadAt==0?"Orchestrator-Verlauf wird geladen …":"Noch keine Einträge.",MUTED);
             }
             if(!intentReadError.isEmpty()){
                 intentIntegrationLabel(messages,intentReadError,RED);

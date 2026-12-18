@@ -164,7 +164,9 @@ impl From<ClientError> for Failure {
             !matches!(&error, ClientError::Http { status, .. }
                 if status.is_client_error() && !matches!(status.as_u16(), 401 | 408 | 429));
         Self {
-            message: error.to_string(),
+            message: if matches!(error, ClientError::RequestTimeout) {
+                crate::tr!("Zeitüberschreitung beim Laden der Factory-Antwort.").into()
+            } else { error.to_string() },
             uncertain,
         }
     }
@@ -177,6 +179,14 @@ impl From<factory_protocol::client::RequestFailure> for Failure {
         }
         failure
     }
+}
+
+#[test]
+fn factory_request_timeout_does_not_claim_the_factory_is_unreachable() {
+    let failure = Failure::from(ClientError::RequestTimeout);
+    assert_eq!(failure.message, crate::tr!("Zeitüberschreitung beim Laden der Factory-Antwort."));
+    assert_ne!(failure.message, Failure::from(ClientError::Transport).message);
+    assert!(failure.uncertain, "a timed-out write may already have reached the server");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1759,7 +1769,7 @@ impl SnapshotStatus {
 
     fn report_failure(&mut self, error: &ClientError) -> bool {
         let transient = match error {
-            ClientError::Transport | ClientError::DesktopSnapshotTimeout => true,
+            ClientError::Transport | ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout => true,
             ClientError::Http { status, code, .. } =>
                 status.is_server_error() || status.as_u16() == 429
                     || (status.as_u16() == 404 && code.is_none()),
