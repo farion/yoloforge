@@ -1,5 +1,19 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `a6f20d17`
+
+The repeated request supplies the same historical transport failure, not an
+Android build diagnostic. Source inspection confirms the existing repair:
+receipt-stable reporting retries (three attempts within 30 seconds), atomic
+server deduplication and a 45-second lease. Release execution is not retried.
+Only this maintenance record has changed since `e1c455ab`; no additional
+technical repair is supported by the supplied log.
+
+Reviewed the cache-independent 28-second integration watchdog, full release
+preflight and native platform/package CI. No scripts, checks, release inputs or
+original run history were changed. No tests were repeated and no services,
+release, push, tag, upload or deployment ran.
+
 ## Reinspection at `4f771519`
 
 Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
