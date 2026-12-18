@@ -1441,8 +1441,8 @@ mod tests {
             let start = if preview { 1.6 } else { 0.0 };
             let bright = render(start);
             let faded = render(start + 0.8);
-            assert_eq!(bright, [GREEN, GREEN, MUTED, Color32::from_gray(128), Color32::from_gray(128)]);
-            assert_eq!(faded, [bright[0], bright[1], MUTED.gamma_multiply(0.35), bright[3], bright[4]]);
+            assert_eq!(bright, [GREEN, GREEN, BLUE, Color32::from_gray(128), Color32::from_gray(128)]);
+            assert_eq!(faded, [bright[0], bright[1], BLUE.gamma_multiply(0.35), bright[3], bright[4]]);
         }
     }
 
@@ -2690,7 +2690,7 @@ mod tests {
         let mut other = s.tickets[0].clone();
         other.id = TicketId::new();
         other.execution_command = None;
-        other.status = TicketState::Backlog;
+        other.status = TicketState::Accepted;
         s.tickets.push(other);
 
         fn sidebar_icons(app: &mut App) -> Vec<String> {

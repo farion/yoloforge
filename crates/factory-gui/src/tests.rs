@@ -4479,7 +4479,8 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
                 assert_ne!(indicator_angle(&output), indicator_angle(&later),
                     "Working chat navigation gears must rotate between frames");
             }
-            assert_eq!(badges(Page::ProjectActivity),vec![(5,BLUE)]);
+            assert!(badges(Page::ProjectActivity).is_empty(),
+                "Agent navigation uses per-agent actions instead of a numeric badge");
             assert_eq!(ctx.data(|d| d.get_temp::<Option<crate::overview::FactoryAttention>>(
                 egui::Id::new("test-overview-navigation-attention"))).flatten(),
                 Some(crate::overview::FactoryAttention::Blocked),
@@ -4603,7 +4604,7 @@ fn sidebar_shows_only_intent_drafts_and_working_agents() {
     for (page, expected) in [
         (Page::Tasks, &[(1, MUTED)][..]),
         (Page::Sessions, &[][..]),
-        (Page::ProjectActivity, &[(3, BLUE)][..]),
+        (Page::ProjectActivity, &[][..]),
     ] {
         let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-project-navigation", page)))).unwrap();
         assert_eq!(*width.get_or_insert(rect.width()), rect.width());
@@ -6296,7 +6297,7 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     assert!(bottom > 0.0 && text.contains(&"Antwort 70".into()), "{text:?}");
     assert_eq!(pane, initial_pane);
     assert_eq!(app.tabs[0].archives[&root].len(), 32);
-    assert_eq!(app.next_request, request + 1);
+    assert_eq!(app.next_request, request + 1, "pending: {:?}", app.settings.pending);
 
     let id = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap().0;
     app.tabs[0].follow = false;
@@ -7878,7 +7879,7 @@ fn check_task_list_layout(size: egui::Vec2) {
     assert!(title.right() <= pills.left() && title.y_range().intersects(pills.y_range()), "{title:?} {pills:?}");
     let card: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-card", id)))).unwrap();
     let milestone = painted_text(egui_phosphor::regular::PLUGS_CONNECTED).visual_bounding_rect();
-    assert!(metadata.right() < milestone.left());
+    assert!(metadata.right() < milestone.left(), "{metadata:?} {milestone:?}");
     assert!(card.contains_rect(milestone) && card.bottom() - milestone.bottom() < 20.0);
     let (_, border, _) = crate::overview::intent_card_appearance(s, &s.tickets[0]);
     assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
