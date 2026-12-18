@@ -8,6 +8,18 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public final class OpenCodeTranscriptTest {
+    @Test public void sharedTurnOutcomesMatchDesktopWithoutLosingUnknownContent() throws Exception {
+        try(var stream=getClass().getResourceAsStream("/opencode-turn-outcomes.json")){
+            assertNotNull("Shared desktop/Android fixtures",stream);
+            var cases=new JSONArray(new String(stream.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
+            for(int i=0;i<cases.length();i++){
+                var test=cases.getJSONObject(i);
+                assertEquals(test.getString("name"),test.isNull("outcome")?null:test.getString("outcome"),
+                    OpenCodeTranscript.turnOutcome(test.getJSONObject("value")));
+            }
+        }
+    }
+
     @Test public void activityAnimationBelongsToOneTurn() throws Exception {
         var turn=new OpenCodeTranscript.ActivityTurn();
         var tool=new JSONObject().put("type","tool").put("state",new JSONObject().put("status","running"));

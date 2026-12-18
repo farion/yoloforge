@@ -26,7 +26,10 @@ android {
         // until that user-facing permission flow is implemented and tested.
         disable += ['OldTargetApi']
     }
-    sourceSets { main { assets.srcDir(rootProject.file('../assets')) } }
+    sourceSets {
+        main { assets.srcDir(rootProject.file('../assets')) }
+        test { resources.srcDir(rootProject.file('../shared')) }
+    }
     signingConfigs {
         if (signingPath) {
             release {

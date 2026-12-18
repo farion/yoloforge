@@ -78,6 +78,20 @@
     <string name="open_code_details">OpenCode details</string>
     <string name="open_code_model_request_failed">Model request failed</string>
     <string name="open_code_turn_failed">Turn failed</string>
+    <string name="open_code_turn_completed">Turn completed</string>
+    <string name="open_code_turn_interrupted">Turn interrupted</string>
+    <plurals name="open_code_commands">
+        <item quantity="one">%d command</item>
+        <item quantity="other">%d commands</item>
+    </plurals>
+    <plurals name="open_code_tools">
+        <item quantity="one">%d tool</item>
+        <item quantity="other">%d tools</item>
+    </plurals>
+    <plurals name="open_code_instructions">
+        <item quantity="one">%d instruction</item>
+        <item quantity="other">%d instructions</item>
+    </plurals>
     <string name="open_code_execution_failed">OpenCode ended the run with an error.</string>
     <string name="open_code_retry_at">Scheduled for: %1$s</string>
     <string name="open_code_error_type">Error type: %1$s</string>

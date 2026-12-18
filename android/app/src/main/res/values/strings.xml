@@ -72,6 +72,20 @@
     <string name="open_code_details">OpenCode-Details</string>
     <string name="open_code_model_request_failed">Modellanfrage fehlgeschlagen</string>
     <string name="open_code_turn_failed">Turn fehlgeschlagen</string>
+    <string name="open_code_turn_completed">Turn beendet</string>
+    <string name="open_code_turn_interrupted">Turn unterbrochen</string>
+    <plurals name="open_code_commands">
+        <item quantity="one">%d Befehl</item>
+        <item quantity="other">%d Befehle</item>
+    </plurals>
+    <plurals name="open_code_tools">
+        <item quantity="one">%d Tool</item>
+        <item quantity="other">%d Tools</item>
+    </plurals>
+    <plurals name="open_code_instructions">
+        <item quantity="one">%d Anweisung</item>
+        <item quantity="other">%d Anweisungen</item>
+    </plurals>
     <string name="open_code_execution_failed">OpenCode hat die Ausführung mit einem Fehler beendet.</string>
     <string name="open_code_retry_at">Geplant für: %1$s</string>
     <string name="open_code_error_type">Fehlertyp: %1$s</string>

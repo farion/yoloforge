@@ -1,0 +1,15 @@
+[
+  {"name":"success","value":{"id":"done","type":"idle","outcome":"succeeded","time":{"created":2001}},"outcome":"succeeded"},
+  {"name":"failure with details","value":{"id":"failed","type":"idle","outcome":"failed","time":{"created":2001},"error":{"message":"Request failed","code":503}},"outcome":"failed"},
+  {"name":"interrupted","value":{"id":"paused","type":"idle","outcome":"interrupted","time":{"created":2001}},"outcome":"interrupted"},
+  {"name":"empty metadata","value":{"id":"done","type":"idle","outcome":"succeeded","time":{"created":2001},"metadata":{}},"outcome":"succeeded"},
+  {"name":"null metadata","value":{"id":"done","type":"idle","outcome":"succeeded","time":{"created":2001},"metadata":null},"outcome":"succeeded"},
+  {"name":"unknown outcome","value":{"id":"future","type":"idle","outcome":"future","time":{"created":2001}},"outcome":null},
+  {"name":"unknown top-level field","value":{"id":"done","type":"idle","outcome":"succeeded","time":{"created":2001},"future":"Keep this visible"},"outcome":null},
+  {"name":"nonempty metadata","value":{"id":"done","type":"idle","outcome":"succeeded","time":{"created":2001},"metadata":{"notice":"Keep this visible"}},"outcome":null},
+  {"name":"unknown timestamp field","value":{"id":"done","type":"idle","outcome":"succeeded","time":{"created":2001,"future":2002}},"outcome":null},
+  {"name":"missing timestamp","value":{"id":"done","type":"idle","outcome":"succeeded"},"outcome":null},
+  {"name":"string timestamp","value":{"id":"done","type":"idle","outcome":"succeeded","time":{"created":"2001"}},"outcome":null},
+  {"name":"missing id","value":{"type":"idle","outcome":"succeeded","time":{"created":2001}},"outcome":null},
+  {"name":"other event","value":{"id":"done","type":"assistant","outcome":"succeeded","time":{"created":2001}},"outcome":null}
+]

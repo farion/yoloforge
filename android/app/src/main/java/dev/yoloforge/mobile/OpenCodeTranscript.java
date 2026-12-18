@@ -34,6 +34,7 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Native, read-only rendering. Archive content never loads URLs automatically. */
 final class OpenCodeTranscript {
+    private static final int CLI_FONT_SIZE=14;
     private static final int LOG_INSET_DP=14;
     private static final Pattern CODE_TOKEN=Pattern.compile(
         "\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|//[^\\n]*|\\b(?:fn|let|mut|pub|struct|impl|class|new|return|const|function|if|else|import|def|true|false|null|self|this)\\b|\\b\\d+(?:\\.\\d+)?\\b");
@@ -60,6 +61,7 @@ final class OpenCodeTranscript {
     private String messageKey="";
     private int blockOrdinal;
     private TextView answerFooter;
+    private TextView turnFooter;
     private boolean thinking;
     private ActivityTurn activityTurn=new ActivityTurn();
     static final class ActivityTurn {
@@ -188,6 +190,7 @@ final class OpenCodeTranscript {
         String role=message.optString("type",message.optString("role"));
         if("user".equals(role)){
             flushTools();
+            turnFooter=null;
             activityTurn=new ActivityTurn();
         }
         boolean completed=activityTurnComplete(message);
@@ -224,6 +227,17 @@ final class OpenCodeTranscript {
         messageKey=key;blockOrdinal=0;
         String role=message.optString("type",message.optString("role",message.optString("kind")));
         String text=string(message,"text");
+        if("idle".equals(role)){
+            flushTools();
+            if(turnOutcome(message)!=null){
+                TextView target=turnFooter;
+                if(target==null){target=mono("",MUTED);addLogBlock(target);}
+                turnIcon(target,message);
+                if(!message.isNull("error"))failure(message.opt("error"),R.string.open_code_turn_failed);
+            }else addLogBlock(mono(message.toString(),MUTED));
+            turnFooter=null;
+            return;
+        }
         // The bounded excerpt has only kind/text, not the native status fields.
         if("compaction".equals(role)&&(!message.isNull("type")||!message.isNull("role"))){
             compaction(message);
@@ -335,7 +349,12 @@ final class OpenCodeTranscript {
         }
         if(answered&&"assistant".equals(role)&&message.isNull("error")){
             String footer=footer(message);
-            if(!footer.isEmpty()){thinking=false;flushTools();answerFooter=line(rows,footer,MUTED);insetLog(answerFooter);answerFooter.setTag(blockKey());}
+            if(!footer.isEmpty()){
+                thinking=false;flushTools();answerFooter=line(rows,footer,MUTED);
+                insetLog(answerFooter);answerFooter.setTag(blockKey());
+                turnFooter=answerFooter;
+                if(turnOutcome(marker)!=null){turnIcon(answerFooter,marker);turnFooter=null;}
+            }
         }
         if(turnError!=null&&(error==null||!turnError.toString().equals(error.toString())))
             failure(turnError,R.string.open_code_turn_failed);
@@ -369,6 +388,46 @@ final class OpenCodeTranscript {
 
     private static boolean emptyTextPart(JSONObject part){
         return part!=null&&part.length()==2&&"text".equals(part.opt("type"))&&"".equals(part.opt("text"));
+    }
+
+    // Keep this lossless recognition contract in sync with desktop native_blocks::turn_outcome.
+    // Unknown extensions must use the JSON fallback, not disappear behind an icon.
+    static String turnOutcome(JSONObject value){
+        if(value==null||!"idle".equals(value.opt("type"))||!(value.opt("id") instanceof String)
+            ||!knownFields(value,Object.class,"id","type","time","outcome","error","metadata")
+            ||!knownFields(value.optJSONObject("time"),Number.class,"created")
+            ||!(value.optJSONObject("time").opt("created") instanceof Number)
+            ||!value.isNull("metadata")&&(value.optJSONObject("metadata")==null
+                ||value.optJSONObject("metadata").length()!=0))return null;
+        return switch(value.optString("outcome")){
+            case "succeeded","failed","interrupted" -> value.optString("outcome");
+            default -> null;
+        };
+    }
+
+    private void turnIcon(TextView target,JSONObject marker){
+        String outcome=turnOutcome(marker);
+        if(outcome==null)return;
+        int icon=switch(outcome){
+            case "succeeded" -> R.drawable.ic_check_circle;
+            case "failed" -> R.drawable.ic_warning_circle;
+            default -> R.drawable.ic_pause_circle;
+        };
+        int label=switch(outcome){
+            case "succeeded" -> R.string.open_code_turn_completed;
+            case "failed" -> R.string.open_code_turn_failed;
+            default -> R.string.open_code_turn_interrupted;
+        };
+        var drawable=context.getDrawable(icon).mutate();
+        drawable.setTint("failed".equals(outcome)?RED:"interrupted".equals(outcome)?AMBER:MUTED);
+        drawable.setBounds(0,0,dp(16),dp(16));
+        String text=target.getText().toString();
+        var status=new SpannableString(text.isEmpty()?"\uFFFC":"  \uFFFC");
+        status.setSpan(new android.text.style.ImageSpan(drawable,android.text.style.ImageSpan.ALIGN_BASELINE),
+            status.length()-1,status.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        target.append(status);
+        target.setTooltipText(context.getString(label));
+        target.setContentDescription((text.isEmpty()?"":text+" · ")+context.getString(label));
     }
 
     private static boolean knownFields(JSONObject object,Class<?> valueType,String... keys){
@@ -923,14 +982,17 @@ final class OpenCodeTranscript {
         long instructions=group.stream().filter(item->item.kind().equals("instruction")).count();
         long tools=group.size()-commands-instructions;
         List<String> counts=new ArrayList<>();
-        if(commands>0)counts.add(commands+(commands==1?" Befehl":" Befehle"));
-        if(tools>0)counts.add(tools+(tools==1?" Tool":" Tools"));
-        if(instructions>0)counts.add(instructions+(instructions==1?" Anweisung":" Anweisungen"));
+        if(commands>0)counts.add(activityCount(R.plurals.open_code_commands,commands));
+        if(tools>0)counts.add(activityCount(R.plurals.open_code_tools,tools));
+        if(instructions>0)counts.add(activityCount(R.plurals.open_code_instructions,instructions));
         String key="activity/"+group.get(group.size()-1).key();
-        LinearLayout block=collapsible(String.join(" · ",counts),false,key,group,details->{
+        LinearLayout block=collapsible(String.join(", ",counts),false,key,group,details->{
             for(Activity activity:group)renderActivity(details,activity,CELL);
         });
         block.setTag(key);addBlock(block);
+    }
+    private String activityCount(int resource,long count){
+        return context.getResources().getQuantityString(resource,(int)count,count);
     }
     LinearLayout taskGroup(CharSequence caption,String key,java.util.function.Consumer<LinearLayout> fill){
         LinearLayout block=collapsible(caption,true,key,null,fill);
@@ -947,11 +1009,19 @@ final class OpenCodeTranscript {
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
         boolean initiallyOpen=group==null?expanded.contains(key):group.stream().anyMatch(a->expanded.contains("activity/"+a.key()));
         Button toggle=button(context,"",false);
+        // A transcript disclosure is a CLI line, never a normal GUI button.
+        toggle.setBackground(null);
+        toggle.setStateListAnimator(null);
+        toggle.setMinimumWidth(0);toggle.setMinWidth(0);
+        toggle.setMinimumHeight(0);toggle.setMinHeight(0);
+        toggle.setPaddingRelative(0,0,0,0);
+        toggle.setTextSize(CLI_FONT_SIZE);toggle.setTypeface(Typeface.MONOSPACE);
+        toggle.setIncludeFontPadding(false);
+        toggle.setTextColor(new android.content.res.ColorStateList(new int[][]{
+            {android.R.attr.state_pressed},{android.R.attr.state_focused},
+            {android.R.attr.state_hovered},{}
+        },new int[]{TEXT,TEXT,TEXT,MUTED}));
         if(factory){
-            toggle.setBackground(interactive(context,0,2));
-            toggle.setPaddingRelative(0,0,0,0);
-            toggle.setTextColor(MUTED);
-            toggle.setTypeface(Typeface.MONOSPACE);
             toggle.setSingleLine(true);
             toggle.setEllipsize(android.text.TextUtils.TruncateAt.END);
             toggle.setTooltipText(caption);
@@ -1020,12 +1090,13 @@ final class OpenCodeTranscript {
         if(activity.output()==null){tool(target,activity,background);return;}
         ToolPreview budget=budget(activity);
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);block.setBackgroundColor(background);
-        block.setPadding(dp(8),dp(6),dp(8),dp(6));
+        insetLog(block);line(block," ",MUTED);
         String title=activity.kind().equals("command")?"$ "+activity.command():activity.value().optString("name",activity.value().optString("description","Anweisung"));
         OpenCodeRowActivity.set(line(block,budget.take(title),MUTED),activity.running());
         JSONObject output=activity.value().optJSONObject("output");
         if(output!=null&&output.optBoolean("truncated"))line(block,"Die erfasste Toolausgabe ist gekürzt.",AMBER);
         toolText(block,budget,activity.output(),MUTED);
+        line(block," ",MUTED);
         target.addView(block);
         detailsLink(target,budget,activity);
     }
@@ -1034,10 +1105,9 @@ final class OpenCodeTranscript {
 
     private void detailsLink(LinearLayout target,ToolPreview budget,Activity activity){
         if(!budget.cut)return;
-        Button link=button(context,context.getString(R.string.open_code_full_tool),false);
-        link.setTextColor(BLUE);
-        link.setGravity(android.view.Gravity.CENTER_VERTICAL|android.view.Gravity.START);
-        link.setOnClickListener(v->toolDialog.accept(activity.toolKey(),activity));
+        TextView link=actionLink(context.getString(R.string.open_code_full_tool),
+            ()->toolDialog.accept(activity.toolKey(),activity));
+        insetLog(link);
         target.addView(link,new LinearLayout.LayoutParams(-1,-2));
     }
 
@@ -1118,6 +1188,7 @@ final class OpenCodeTranscript {
         ToolHeading heading=toolHeading(part,rawInput,context::getString);
         ToolPreview budget=budget(activity);
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);block.setBackgroundColor(background);
+        insetLog(block);
         line(block," ",MUTED);
         OpenCodeRowActivity.set(line(block,budget.take(heading.text()),MUTED),activity.running());
         if(input!=null){
@@ -1255,7 +1326,7 @@ final class OpenCodeTranscript {
         return link;
     }
     static TextView mono(Context context,String value,int color){
-        TextView view=label(context,value,14,color);view.setTypeface(Typeface.MONOSPACE);view.setIncludeFontPadding(false);
+        TextView view=label(context,value,CLI_FONT_SIZE,color);view.setTypeface(Typeface.MONOSPACE);view.setIncludeFontPadding(false);
         view.setTextIsSelectable(true);return view;
     }
     private int dp(int value){return FactoryStyle.dp(context,value);}

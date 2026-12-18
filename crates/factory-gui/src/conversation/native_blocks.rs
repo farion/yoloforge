@@ -587,4 +587,12 @@ mod tests {
             assert_eq!(unknown.len(),2,"Unknown marker extensions remain visible");
         }
     }
+
+    #[test]
+    fn shared_turn_outcomes_match_android_without_losing_unknown_content() {
+        let cases: Value=serde_json::from_str(include_str!("../../../../shared/opencode-turn-outcomes.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            assert_eq!(turn_outcome(&case["value"]),case["outcome"].as_str(),"{}",case["name"]);
+        }
+    }
 }
