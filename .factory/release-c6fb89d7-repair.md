@@ -135,6 +135,22 @@ dependencies. Scripts, checks, release inputs and original run history remain
 unchanged. No tests were repeated or new results claimed. No services, release
 rerun, push, tag, upload or deployment ran. This is a diagnosis-only record.
 
+## Integrator inspection at `76594a5b`
+
+The supplied historical tail ends with Runner-to-Factory transport failure
+(`ClientError::Transport`), not an Android lint diagnostic. Current `execute`
+already uses `report_reliably`: one receipt and unchanged payload, at most
+three transient attempts within 30 seconds, below the 45-second server lease.
+Permanent failures propagate; release execution is never replayed. No additional
+technical repair is supported by this output.
+
+Inspected the Rust/Node/Android preflight, cache-independent 28-second
+integration watchdog, fresh/resume exact-commit authorization and CI
+platform/package publication dependencies. Scripts, checks, release inputs and
+original run history remain unchanged. No tests were repeated or new results
+claimed. No services, release rerun, push, tag, upload or deployment ran.
+This commit records diagnosis of the existing repair only.
+
 ## Integrator inspection at `ce9c39ed`
 
 Rechecked request `43460f3e0de964e0730faece423258c0cf2d3a3d`. The retained
