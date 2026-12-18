@@ -316,7 +316,7 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
                         request_id: RequestId::new(), expected_revision: owner.revision,
                          kind: CommandKind::RunAgent, prompt: Some(format!("{DIRECT_MERGE_PREFIX}{source}")),
                       }, None, &original, &ticket.key);
-                    let mut command = match queued {
+                    let command = match queued {
                         Ok(command) => command,
                         Err(error @ (StoreError::WorkConflict | StoreError::RevisionConflict(_) | StoreError::Invalid(_))) => {
                             tx.execute_batch("ROLLBACK TO approved_publication; RELEASE approved_publication")?;
