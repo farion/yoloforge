@@ -11,6 +11,17 @@ fn merger_needs_project_lock(role: &str, publication: bool, reviewed_source: Opt
         && !(role == MERGER_ROLE && publication && reviewed_source.is_some_and(managed_repository))
 }
 
+fn scoped_merger_prompt(prompt: &str) -> bool {
+    prompt.starts_with(PERSONAL_MERGER_PREFIX) || prompt.starts_with(PROJECT_MERGER_PREFIX)
+}
+
+#[test]
+fn stateless_automatic_maintenance_starts_a_fresh_native_turn_context() {
+    assert!(scoped_merger_prompt(&format!("{PROJECT_MERGER_PREFIX}{}", "a".repeat(40))));
+    assert!(scoped_merger_prompt(&format!("{PERSONAL_MERGER_PREFIX}1 base source")));
+    assert!(!scoped_merger_prompt("Continue an interactive Merger conversation"));
+}
+
 #[test]
 fn stateless_reviewed_snapshot_submission_does_not_wait_for_project_merger() {
     let synced = format!("{SYNC_REPOSITORY_PREFIX}{}", "a".repeat(40));
@@ -550,7 +561,7 @@ impl Store {
         if let Some(command)=&previous {
             // Conflict jobs have a distinct Intent/branch scope. Never carry
             // their native history to the next project-wide Merger turn.
-            if personal_merger(command).is_some() || body.prompt.as_deref().is_some_and(|p| p.starts_with(PERSONAL_MERGER_PREFIX))
+            if personal_merger(command).is_some() || body.prompt.as_deref().is_some_and(scoped_merger_prompt)
                 || super::sessions::closed(tx,command.session_root())? {previous=None;}
         }
         Self::enqueue_with_result_origin(tx, owner.id, body, previous.map(|c|c.id), MERGER_ROLE, Some(model),

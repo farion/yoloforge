@@ -526,16 +526,17 @@ impl Store {
         // Keep repair requests tied to an actual validation or release failure.
         db.execute("DELETE FROM project_engineer_requests
             WHERE validation_run IS NULL AND release_id IS NULL",[])?;
-        let rows=db.prepare("SELECT q.project_id,q.reason_utf8,q.release_id FROM project_engineer_requests q
+        let rows=db.prepare("SELECT q.project_id,q.reason_utf8,q.release_id,cr.agent_summary_utf8 FROM project_engineer_requests q
             JOIN active_projects p ON p.id=q.project_id
             LEFT JOIN commands c ON c.id=q.command_id
+            LEFT JOIN command_results cr ON cr.command_id=c.id AND cr.kind='agent'
             WHERE NOT p.paused AND q.validation_run IS NULL AND q.requested_ms<=$1
             AND (c.id IS NULL OR c.state='failed')
             AND NOT EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=q.project_id AND i.status<>'integrated')
             ORDER BY q.requested_ms LIMIT 16 FOR UPDATE OF q SKIP LOCKED")?
             .query_map([crate::unix_ms()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<Vec<u8>>>(1)?,
-                r.get::<_,Option<String>>(2)?)))?.collect::<pg::Result<Vec<_>>>()?;
-        for (project,reason,release) in rows {
+                r.get::<_,Option<String>>(2)?,r.get::<_,Option<Vec<u8>>>(3)?)))?.collect::<pg::Result<Vec<_>>>()?;
+        for (project,reason,release,previous_failure) in rows {
             let id=project.parse().map_err(|_|StoreError::Internal)?;
             db.execute("UPDATE project_engineer_requests SET requested_ms=$2 WHERE project_id=$1",
                 params![project,crate::unix_ms().saturating_add(30_000)])?;
@@ -554,7 +555,11 @@ impl Store {
                 },
                 None=>reason.map(|bytes|String::from_utf8_lossy(&bytes).into_owned()),
             };
-            let Some(reason)=reason else {continue;};
+            let Some(mut reason)=reason else {continue;};
+            if let Some(failure)=previous_failure {
+                reason.push_str("\n\nThe previous automatic attempt failed. Resolve this concrete cause before retrying the original repair:\n");
+                reason.push_str(&excerpt(&failure));
+            }
             db.execute_batch("SAVEPOINT integrator_maintenance")?;
             let policy=factory_core::embedded_prompt!("merger/maintenance.md");
             match super::project_merger::enqueue(&db,id,format!("{PROJECT_MERGER_PREFIX}{head}\n\n{policy}\n\n{reason}")) {
