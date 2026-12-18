@@ -254,3 +254,21 @@ Inspected the Rust workspace, Android preflight, exact-commit release gate,
 preparation script, and CI build/package/publication dependencies. The 28-second
 integration watchdog, full release/CI checks, manifest input contract, and run
 history remain unchanged. No release, service, or external effect was started.
+
+## Integrator verification from 8a425d7d
+
+The retained failure is already repaired; no additional runtime or script change
+is justified by this tail. Confirmed receipt-stable reporting retries, interrupted
+response-body transport handling, and the 45-second execution lease.
+
+Offline verification passed: `.factory/validate.sh` (11 API tests), 30 preflight
+policy tests, eight inert release/Play tests, and Bash syntax checks for both
+gates and deployment/local-runner/SSH scripts. Logs:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-8a425-policy.log` and
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-8a425-play.log`.
+Cargo/rustc are unavailable; Rust tests were not run locally.
+
+The cache-independent 28-second integration watchdog, full native/Android
+preflight, platform builds and package checks, release input contract, and
+original run history remain unchanged. No release, service, or external effect
+was started.
