@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `57c0b86e`
+
+Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
+Runner-to-Factory transport failure, not a reported Gradle failure. Direct
+inspection confirms the existing receipt-stable reporting retries (three
+attempts within 30 seconds), permanent-error propagation, and 45-second server
+lease. Reporting retries do not rerun release execution. Only this record
+differs from verified `e1c455ab`; no additional repair is supported by this log.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+source/native/Android preflight, exact-commit authorization before tagging,
+and CI platform/package checks before publication. Scripts, checks, release
+inputs, and original run history remain unchanged. Previously successful tests
+were not repeated; no new test execution is claimed. No services, release,
+push, tag, upload, or deployment ran.
+
 ## Reinspection at `4a2b1bed`
 
 The supplied historical failure is still `ClientError::Transport` (“Factory
