@@ -96,6 +96,8 @@ fn paint_status_contents(
     }
     if let Some((inset, color, angle, glyph)) = icon {
         let angle = if color == crate::app::BLUE { angle } else { 0.0 };
+        // The pill already conveys the status color; keep its icon neutral.
+        let color = Color32::WHITE;
         let mut glyph = painter.layout_no_wrap(
             glyph.into(), egui::FontId::proportional(STATUS_ICON_SIZE), color,
         );
@@ -2903,6 +2905,15 @@ mod tests {
                     let displayed = if variant == "card" { flow_status_text(label) } else { label };
                     let text = mesh_bounds(&|s| matches!(s, egui::Shape::Text(t) if t.galley.text() == displayed));
                     let icon = mesh_bounds(&|s| matches!(s, egui::Shape::Text(t) if t.galley.text() == status_icon(color)));
+                    let icon_shape = output.shapes.iter().find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == status_icon(color) => Some(t),
+                        _ => None,
+                    }).unwrap();
+                    assert_eq!(icon_shape.fallback_color, Color32::WHITE);
+                    for row in &icon_shape.galley.rows {
+                        assert!(row.visuals.mesh.vertices.iter().all(|v| v.color == Color32::WHITE),
+                            "{variant} ({label}): pill icon must be white");
+                    }
                     assert!(pill.contains_rect(text) && pill.contains_rect(icon) && icon.right() < text.left());
                     assert!((text.center().y - pill.center().y).abs() * ppp <= 0.51,
                         "{variant} ({label}, {scale}×): label {text:?} off center in {pill:?}");
