@@ -1,5 +1,23 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Integrator inspection from `5392dd88`
+
+The retained output ends with Runner-to-Factory `ClientError::Transport`
+(`crates/factory-protocol/src/client.rs:54`); it contains no Android lint
+failure diagnostic. Current `execute` already calls `report_reliably` with
+one receipt and unchanged payload, retrying only transport/server failures
+at most three times within 30 seconds. Permanent errors propagate, execution
+is not replayed, and the server lease remains 45 seconds. Existing inert
+tests cover transient recovery, exhausted retries, permanent errors and
+single script execution. No further technical repair is supported by this tail.
+
+Inspected the Rust/Node/Android preflight, 28-second cache-independent
+integration watchdog, fresh/resume exact-commit release authorization and
+CI platform/package prerequisites before publication. Scripts, checks,
+`.factory/release.json` and original run history remain unchanged. This
+diagnosis-only update does not claim new test results: no tests repeated,
+services started, release rerun, push, tag, upload or deployment performed.
+
 ## Inspection from `98c39bf4`
 
 Request `43460f3e0de964e0730faece423258c0cf2d3a3d` retains the historical
