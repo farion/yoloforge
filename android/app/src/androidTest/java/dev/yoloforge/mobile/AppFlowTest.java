@@ -1047,7 +1047,7 @@ public final class AppFlowTest {
                 var modeSlot=(ViewGroup)mode.getParent();
                 var row=(ViewGroup)send.getParent();
                 assertNotNull(find(activity.getWindow().getDecorView(),"Zurück",false));
-                assertNotNull(find(activity.getWindow().getDecorView(),"Navigation öffnen",false));
+                assertNull(find(activity.getWindow().getDecorView(),"Navigation öffnen",false));
                 ViewGroup header=(ViewGroup)title.getParent();
                 for(int i=0;i<header.getChildCount();i++)assertFalse(header.getChildAt(i) instanceof Toolbar);
                 assertSame(filter,row.getChildAt(0));
@@ -1577,13 +1577,16 @@ public final class AppFlowTest {
             }
             factory.reply(SNAPSHOT,200,sample.toString());
             assertFalse(controlExists("Ältere Einträge laden..."));
-            assertTrue(windowControl("Implementer",false).isSelected());
-            Button intentTab=(Button)windowControl("Intent",false);
-            instrument.runOnMainSync(()->assertNotNull(intentTab.getCompoundDrawablesRelative()[0]));
+            TextView phaseSelection=(TextView)windowControl("Ansicht auswählen: Implementer",false);
+            instrument.runOnMainSync(()->{
+                assertNotNull(phaseSelection.getCompoundDrawablesRelative()[0]);
+                assertNotNull(phaseSelection.getCompoundDrawablesRelative()[2]);
+                assertTrue(phaseSelection.getParent() instanceof PhaseSelectorView);
+            });
             View attach=windowControl("Bilder und Dateien hinzufügen",false);
             assertTrue(attach.isEnabled());
             assertSame(windowControl("Prompt senden",false).getParent(),attach.getParent());
-             click("Orchestrator");
+              choosePhase("Implementer","Orchestrator");
              TextView planHeading=waitLogLine(" · Plan erstellt");
              TextView queuedHeading=waitLogLine(" · Orchestrator eingereiht");
              instrument.runOnMainSync(()->{
@@ -1603,7 +1606,7 @@ public final class AppFlowTest {
             click("Zurück");waitLabel("Implementierung abgeschlossen");
             try(var excerpt=factory.hold("GET /v1/commands/review/excerpt",200,
                 "{\"messages\":[{\"id\":\"review-msg\",\"kind\":\"assistant\",\"text\":\"Review abgeschlossen\"}]}")){
-                click("Review");
+                choosePhase("Implementer","Review");
                 excerpt.await();
                 instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),
                     "Starte mit prompten ...")));
@@ -1611,7 +1614,7 @@ public final class AppFlowTest {
             waitLabel("Review abgeschlossen");
             assertFalse(controlExists("Bilder und Dateien hinzufügen"));
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"Implementierung abgeschlossen")));
-             click("Integrator");
+              choosePhase("Review","Integrator");
              waitLabel("Merge abgeschlossen");
              waitLabel("Git-Ausgabe");
               View mergeHeading=waitLogLine("Git Merge eingereiht");
@@ -1621,7 +1624,7 @@ public final class AppFlowTest {
               View closeLog=windowControl("Log schließen",false);
               instrument.runOnMainSync(()->assertNotNull(findLabel(closeLog.getRootView(),mergeLog)));
               instrument.runOnMainSync(closeLog::performClick);
-             assertTrue(windowControl("Integrator",false).isSelected());
+              assertNotNull(windowControl("Ansicht auswählen: Integrator",false));
              assertFalse(controlExists("Git Merge"));
              assertFalse(controlExists("Integrator · Versuche"));
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"Review abgeschlossen")));
@@ -2167,7 +2170,24 @@ public final class AppFlowTest {
         while(System.nanoTime()<deadline){View[] found={null};instrument.runOnMainSync(()->found[0]=find(activity.getWindow().getDecorView(),text,edit));if(found[0]!=null)return found[0];Thread.sleep(50);}
         throw new AssertionError("Missing UI control: "+text);
     }
-    private void click(String label)throws Exception {View view=waitView(label,false);instrument.runOnMainSync(()->view.performClick());}
+    private void choosePhase(String current,String next)throws Exception{
+        click("Ansicht auswählen: "+current);click(next);
+    }
+    private void click(String label)throws Exception {
+        if(label.equals("Navigation öffnen")&&!controlExists(label)){
+            instrument.runOnMainSync(()->{
+                long time=SystemClock.uptimeMillis();
+                float start=FactoryStyle.dp(activity,2),end=FactoryStyle.dp(activity,100),y=FactoryStyle.dp(activity,160);
+                for(int action:new int[]{android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_MOVE,android.view.MotionEvent.ACTION_UP}){
+                    var event=android.view.MotionEvent.obtain(time,time+50,action,
+                        action==android.view.MotionEvent.ACTION_DOWN?start:end,y,0);
+                    activity.dispatchTouchEvent(event);event.recycle();
+                }
+            });
+            return;
+        }
+        View view=waitView(label,false);instrument.runOnMainSync(()->view.performClick());
+    }
     private boolean hasLabel(View view,String label){
         return findLabel(view,label)!=null;
     }
