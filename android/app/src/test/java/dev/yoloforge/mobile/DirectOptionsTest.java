@@ -6,6 +6,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class DirectOptionsTest {
+    @Test public void defaultModelIsRecognizableAndStillUsesServerDefault() throws Exception {
+        DirectOptions options=new DirectOptions();
+        assertEquals("Default Modell",options.models.get(0).label());
+        assertNull(options.models.get(0).value());
+        assertTrue(options.selection("runner",0,java.util.List.of()).isNull("model"));
+    }
+
     @Test public void intentMcpsDisplayCatalogNamesInSavedOrderWithoutChangingIds() throws Exception {
         JSONArray selected=new JSONArray("[\"mcp-remote-id\",\"local-id\",\"deleted-id\"]");
         JSONArray choices=new JSONArray("[{\"id\":\"local-id\",\"name\":\"Local docs\"},"

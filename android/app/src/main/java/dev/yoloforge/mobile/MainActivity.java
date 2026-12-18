@@ -4570,11 +4570,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void renderDirectOptions(LiveConversation live,String path,List<JSONObject> choices,String preferred,DirectOptions options){
         LinearLayout optionsPanel=live.startOptions();
+        ChatStartOptionsView fields=new ChatStartOptionsView(this);
+        optionsPanel.addView(fields,new LinearLayout.LayoutParams(-1,-2));
         live.initialOptions=options;
          boolean factoryEngineer=choices.size()==1
              &&DirectOptions.FACTORY_EXECUTOR_ID.equals(choices.get(0).optString("id"));
-         Spinner select=factoryEngineer?null:spinner(optionsPanel,"Runner",choices.stream().map(r->r.optString("name","Runner")).collect(java.util.stream.Collectors.toList()));
-         if(factoryEngineer)addControl(optionsPanel,label(this,"Factory",14,TEXT),true);
+         Spinner select=factoryEngineer?null:fields.picker("Runner",choices.stream().map(r->r.optString("name","Runner")).collect(java.util.stream.Collectors.toList()));
+         if(factoryEngineer)fields.runner("Factory");
          for(int i=0;select!=null&&i<choices.size();i++)if(preferred.equals(choices.get(i).optString("id")))select.setSelection(i);
         for(DirectOptions.Mcp m:options.mcps)if(!m.required())live.initialMcps.add(m.id());
         watchMcps(live.direct.optString("project_id"),
@@ -4588,15 +4590,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     .map(DirectOptions.Mcp::id).collect(java.util.stream.Collectors.toSet()));
                 if(defaults)for(DirectOptions.Mcp m:fresh.mcps)if(!m.required()&&!old.contains(m.id()))live.initialMcps.add(m.id());
             });
-        live.initialModelPicker=spinner(optionsPanel,"Modell",
+        live.initialModelPicker=fields.picker("Modell",
             options.models.stream().map(DirectOptions.Model::label).collect(java.util.stream.Collectors.toList()));
         live.initialModelPicker.setSelection(live.initialModel);
         live.initialModelPicker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
             public void onItemSelected(AdapterView<?> parent,View view,int position,long id){live.initialModel=position;}
             public void onNothingSelected(AdapterView<?> parent){}
         });
-        Button mcps=new Button(this);mcps.setText(R.string.session_mcps);addControl(optionsPanel,mcps,true);
-        mcps.setOnClickListener(v->openSessionOptions(live,false));
+        fields.mcps(()->openSessionOptions(live,false));
         live.editor=sessionComposer(path,path,
              ()->options.selection(choices.get(select==null?0:select.getSelectedItemPosition()).getString("id"),live.initialModel,live.initialMcps),null);
         live.updateDirect(new IntentFlow(snapshot));
