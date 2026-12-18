@@ -1,3 +1,23 @@
+## Inspection at `edb517af`
+
+The supplied historical tail identifies Runner-to-Factory transport failure:
+`ClientError::Transport` renders “Factory nicht erreichbar”. It does not show
+an Android lint diagnostic or completion. Current `report_reliably` already
+retains one receipt and payload across at most three transient attempts within
+30 seconds; permanent errors propagate and release execution is never replayed.
+Server receipt and log writes are transactional, with a 45-second lease.
+The tail does not establish an additional defect supporting a safe code repair.
+
+Reviewed Rust/Node/Android preflight, fresh/resume exact-commit authorization,
+and CI native platform build, test, package and checksum publication prerequisites.
+`bash .factory/validate.sh` passed once, including 11 API tests, under its
+unchanged cache-independent 28-second watchdog. Full output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-edb517af-gate.log`.
+
+This is an inspection record, not a new technical fix. Scripts, checks,
+`.factory/release.json` and original run history remain unchanged. No services
+started, release rerun, push, tag, upload or deployment occurred.
+
 ## Verification at `d403854b`
 
 The supplied historical tail reports Runner-to-Factory transport loss, not an
