@@ -1,5 +1,18 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `b0f597d1`
+
+Request `eb2bedceeeb7d3e19cc4c9466e43c7ba03023ef8` repeats the retained
+Runner-to-Factory reporting failure. The diff from `e1c455ab` contains only
+this maintenance record. The existing receipt-stable reporting retry remains
+in place; the supplied tail reports no Gradle error or additional defect.
+No further product or script change is warranted.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release gate, native
+platform/package CI, and cache-independent 28-second integration watchdog.
+Checks, release inputs, and original run history remain unchanged. No tests
+were repeated and no release, service, push, tag, upload, or deployment ran.
+
 ## Reinspection at `b7b3e980`
 
 The repeated maintenance request `eb2bedceeeb7d3e19cc4c9466e43c7ba03023ef8`
