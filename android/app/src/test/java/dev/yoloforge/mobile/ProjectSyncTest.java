@@ -94,7 +94,7 @@ public class ProjectSyncTest {
         integration.put("working",true);
         assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,"p",true).summary);
         integration.put("blocked",true);
-        assertEquals(ProjectSync.Status.RETRYING,ProjectSync.fromStatus(response,"p",true).summary);
+        assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,"p",true).summary);
         response.put("requires_input",true);
         assertEquals(ProjectSync.Status.NEEDS_INPUT,ProjectSync.fromStatus(response,"p",true).summary);
         response.put("requires_input",false);
@@ -102,6 +102,17 @@ public class ProjectSyncTest {
         assertEquals(ProjectSync.Status.NEEDS_INPUT,ProjectSync.fromStatus(response,"p",true).summary);
         copies.remove("blocked");
         state.put("conflict",new JSONArray().put("b".repeat(40)));
+        assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,"p",true).summary);
+        integration.put("working",false);
+        assertEquals(ProjectSync.Status.RETRYING,ProjectSync.fromStatus(response,"p",true).summary);
+        assertEquals(ProjectSync.Status.QUEUED,ProjectSync.fromStatus(response,"p",true).factoryStatus(true));
+        JSONObject check=new JSONObject().put("state","running");
+        integration.put("check",check);
+        assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,"p",true).summary);
+        check.put("state","failed").put("repair_state","accepted");
+        assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,"p",true).summary);
+        assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,"p",true).factoryStatus(true));
+        response.put("requires_input",true);
         assertEquals(ProjectSync.Status.NEEDS_INPUT,ProjectSync.fromStatus(response,"p",true).summary);
     }
     @Test public void menuChecksTheConfirmedHeadAndActiveCheckouts() throws Exception {

@@ -663,7 +663,7 @@ fn summary(app: &App) -> Status {
     let state = state(app, project);
     let local_phase = app.local_copy_status.get(&project).map(|copy| copy.phase);
     if current_view(app, project).is_some_and(|view| view.requires_input)
-        || state.is_some_and(|s| !s.conflict.is_empty() || s.local_targets.blocked)
+        || state.is_some_and(|s| s.local_targets.blocked)
         || local_phase == Some(wire::TargetPhase::Unavailable)
         || state.is_some_and(|s| s.integration.waiting > 0) && app.project().is_some_and(|p| p.paused) {
         return Status::NeedsInput;
@@ -671,12 +671,12 @@ fn summary(app: &App) -> Status {
     if state.and_then(|s|s.integration.check.as_ref()).is_some_and(check_working) {
         return Status::Syncing;
     }
-    if state.is_some_and(|s| s.integration.blocked)
-        || rows.iter().any(|r| r.status == Status::Retrying) { return Status::Retrying; }
     if progress(app, project, &rows).is_some() { return Status::Syncing; }
     if state.is_some_and(|s| s.integration.working || s.local_targets.working)
         || local_phase == Some(wire::TargetPhase::Syncing)
         || rows.iter().any(|r|r.status==Status::Syncing) { return Status::Syncing; }
+    if state.is_some_and(|s| s.integration.blocked || !s.conflict.is_empty())
+        || rows.iter().any(|r| r.status == Status::Retrying) { return Status::Retrying; }
     if state.is_some_and(|s| s.integration.waiting > 0) { return Status::Queued; }
     if rows.iter().any(|row| row.connected && row.status == Status::Queued) { return Status::Queued; }
     if rows.iter().any(|row| row.connected && row.status == Status::Unknown) { return Status::Unknown; }
@@ -1798,7 +1798,42 @@ mod tests {
     }
 
     #[test]
-    fn user_blockers_and_automatic_retries_take_priority_over_sync_and_upload() {
+    fn automatic_conflict_recovery_keeps_sync_menu_out_of_error_state() {
+        let mut app = fixture();
+        let project = app.settings.project.unwrap();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(wire::STATUS_CAPABILITY.into());
+        let mut state = snapshot.project_sync.remove(&project).unwrap();
+        state.conflict.push("b".repeat(40));
+        state.integration.blocked = true;
+        let mut view = wire::StatusView {
+            boot_id: snapshot.boot_id, state: Some(state), runners: snapshot.runners.clone(),
+            requires_input: false, comparison: None,
+        };
+        app.sync_status.scope = scope(&app);
+        receive_status(&mut app, project, 0, Some(view.clone()));
+        assert_eq!(summary(&app), Status::Retrying);
+        for (phase, repair) in [("running", None), ("failed", Some("accepted"))] {
+            view.state.as_mut().unwrap().integration.check = Some(wire::IntegrationCheck {
+                integration: 1143, state: phase.into(), exit_code: None,
+                repair_command: None, repair_role: None, repair_state: repair.map(str::to_owned),
+            });
+            receive_status(&mut app, project, 0, Some(view.clone()));
+            assert_eq!(summary(&app), Status::Syncing);
+            let ctx = app.backend.context().clone();
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| { navigation(ui, &app, false); });
+            });
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                if t.galley.job.text == egui_phosphor::regular::GEAR_SIX && t.fallback_color == BLUE)));
+        }
+        view.requires_input = true;
+        receive_status(&mut app, project, 0, Some(view));
+        assert_eq!(summary(&app), Status::NeedsInput);
+    }
+
+    #[test]
+    fn user_blockers_take_priority_but_automatic_retries_do_not_hide_sync() {
         let mut app = fixture();
         let project = app.settings.project.unwrap();
         app.local_copy_status.insert(project, wire::TargetReport {
@@ -1812,7 +1847,7 @@ mod tests {
         state.integration.working = true;
         assert_eq!(summary(&app), Status::Syncing);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.blocked = true;
-        assert_eq!(summary(&app), Status::Retrying);
+        assert_eq!(summary(&app), Status::Syncing);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets.blocked = true;
         assert_eq!(summary(&app), Status::NeedsInput);
         assert_eq!(Status::NeedsInput.color(), RED);

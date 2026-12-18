@@ -120,11 +120,11 @@ final class ProjectSync {
     private Status summarize(boolean online){
         if(!online)return Status.OFFLINE;
         JSONObject integration=child(state,"integration"),copies=child(state,"local_targets");
-        if(requiresInput||conflict||flag(copies,"blocked"))return Status.NEEDS_INPUT;
+        if(requiresInput||flag(copies,"blocked"))return Status.NEEDS_INPUT;
         if(checkWorking(child(integration,"check")))return Status.RUNNING;
-        if(flag(integration,"blocked")||rows.stream().anyMatch(row->row.status==Status.RETRYING))return Status.RETRYING;
         if(repairInProgress()||flag(integration,"working")||flag(copies,"working")
             ||rows.stream().anyMatch(row->row.status==Status.RUNNING))return Status.RUNNING;
+        if(conflict||flag(integration,"blocked")||rows.stream().anyMatch(row->row.status==Status.RETRYING))return Status.RETRYING;
         if(integration!=null&&integration.optLong("waiting")>0)return Status.QUEUED;
         if(rows.stream().anyMatch(row->row.connected&&row.status==Status.QUEUED))return Status.QUEUED;
         if(rows.stream().anyMatch(row->row.connected&&row.status==Status.UNKNOWN))return Status.UNKNOWN;
@@ -144,8 +144,7 @@ final class ProjectSync {
         if(checkWorking(check))return Status.RUNNING;
         if(check!=null&&List.of("failed","script_error","queued","interrupted").contains(field(check,"state")))return Status.QUEUED;
         if(flag(integration,"working"))return Status.RUNNING;
-        if(conflict||requiresInput)return Status.NEEDS_INPUT;
-        if(flag(integration,"blocked")||integration!=null&&integration.optLong("waiting")>0)return Status.QUEUED;
+        if(conflict||flag(integration,"blocked")||integration!=null&&integration.optLong("waiting")>0)return Status.QUEUED;
         return head.isEmpty()?Status.UNKNOWN:Status.CURRENT;
     }
 
