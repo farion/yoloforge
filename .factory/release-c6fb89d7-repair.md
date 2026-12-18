@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Integrator reinspection from `6470e54a`
+
+Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
+Runner-to-Factory reporting failure. `ClientError::Transport` renders the exact
+message “Factory nicht erreichbar”; the tail contains no Android lint failure
+diagnostic. Direct inspection of `crates/factory-runner/src/releases.rs` confirms
+the existing repair: transient reports retry with one receipt and unchanged
+payload, at most three attempts within 30 seconds. Permanent errors propagate;
+release execution is never retried. Server receipt/log writes remain transactional
+and its execution lease is 45 seconds. No further code repair is justified.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization and CI
+platform/package publication gates. Checks, scripts, `.factory/release.json`
+and original run history remain unchanged. No tests were repeated or new test
+results claimed. No services, release, push, tag, upload or deployment ran.
+
 ## Integrator reinspection from `0e1b270b`
 
 Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
