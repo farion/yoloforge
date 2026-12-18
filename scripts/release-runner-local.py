@@ -27,9 +27,12 @@ def runner_binary(target, unlinked=False):
 
 def matches_runner_id(argv, expected):
     ids = []
-    for index, arg in enumerate(argv[1:], 1):
+    args = iter(argv[1:])
+    for arg in args:
+        if arg == b"--":
+            break
         if arg == b"--id":
-            ids.append(argv[index + 1] if index + 1 < len(argv) else b"")
+            ids.append(next(args, None))
         elif arg.startswith(b"--id="):
             ids.append(arg[len(b"--id="):])
     return ids == [expected]

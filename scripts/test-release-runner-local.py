@@ -22,8 +22,16 @@ class RunnerTests(unittest.TestCase):
                      [b"runner", b"--id", b"other"], [b"runner", b"--id=other"],
                      [b"runner", b"--id=expected-extra"],
                      [b"runner", b"--id=expected", b"--id", b"other"],
-                     [b"runner", b"--id", b"expected", b"--id=expected"]):
+                     [b"runner", b"--id", b"expected", b"--id=expected"],
+                     [b"runner", b"--id="],
+                     [b"runner", b"--", b"--id", b"expected"],
+                     [b"runner", b"--other-id=expected"],
+                     [b"runner", b"--id", b"--", b"--id=expected"]):
             self.assertFalse(release.matches_runner_id(args, b"expected"))
+
+    def test_positional_ids_do_not_override_option_identity(self):
+        self.assertTrue(release.matches_runner_id(
+            [b"runner", b"--id=expected", b"--", b"--id=other"], b"expected"))
 
     def test_deleted_annotation_requires_unlinked_inode_and_expected_name(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -151,6 +159,36 @@ class RunnerTests(unittest.TestCase):
                         fork.assert_called_once()
                         self.assertTrue(staged.exists())
                     signal.assert_not_called()
+
+
+class RunnerIdentityTests(unittest.TestCase):
+    def test_running_and_replaced_binary_use_the_installation_path(self):
+        destination = Path("/home/user/with spaces/factory-runner")
+        for suffix in ("", " (deleted)"):
+            for arguments in ([b"--id", b"release-runner"], [b"--id=release-runner"]):
+                with self.subTest(suffix=suffix, arguments=arguments):
+                    self.assertEqual(release.runner_binary(
+                        Path(str(destination) + suffix), unlinked=bool(suffix)), destination)
+                    self.assertTrue(release.matches_runner_id(
+                        [b"factory-runner", b"--server", b"http://localhost", *arguments],
+                        b"release-runner"))
+
+    def test_other_executable_is_rejected_even_with_matching_id(self):
+        for name in ("other", "other (deleted)", "factory-runner.old"):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    release.runner_binary(Path("/bin") / name, unlinked=True)
+
+    def test_missing_wrong_duplicate_and_positional_ids_are_rejected(self):
+        for arguments in (
+                [], [b"--id"], [b"--id", b"other"], [b"--id=other"], [b"--id="],
+                [b"--id", b"release-runner", b"--id=other"],
+                [b"--id=release-runner", b"--id=release-runner"],
+                [b"--", b"--id", b"release-runner"],
+                [b"--other-id=release-runner"]):
+            with self.subTest(arguments=arguments):
+                self.assertFalse(release.matches_runner_id(
+                    [b"factory-runner", *arguments], b"release-runner"))
 
 
 if __name__ == "__main__":

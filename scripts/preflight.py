@@ -49,8 +49,8 @@ def checks(scopes, target=None):
         result.extend((False, command) for command in [
             [python, "scripts/test-preflight.py"],
             [python, "scripts/test-play-release.py"],
-            [python, "scripts/test-android-signing.py"],
             [python, "scripts/test-release-runner-local.py"],
+            [python, "scripts/test-android-signing.py"],
             [python, "scripts/test-app-icons.py"],
             *source_checks(verify_java=True),
         ])
