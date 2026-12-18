@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `be6cefaa`
+
+Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
+Runner-to-Factory reporting transport failure, not a Gradle diagnostic.
+Direct source inspection confirms the existing receipt-stable reporting wrapper:
+at most three transient-error attempts within 30 seconds; permanent errors
+propagate, and release execution is never retried. Since `e1c455ab`, only this
+maintenance record differs. No additional technical repair is supported.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release gate, native
+platform/package CI, and cache-independent 28-second integration watchdog.
+Checks, release inputs, and original run history remain unchanged. No successful
+tests were repeated or new test results claimed. No services, release, push,
+tag, upload, deployment, or other external effect ran.
+
 ## Reinspection at `26648889`
 
 The repeated historical tail reports `ClientError::Transport`, not a Gradle
