@@ -9,14 +9,18 @@ import secrets
 import re
 import subprocess
 import tomllib
+from android_signing import signing_environment
 
 root=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--signing-dir",type=Path,default=Path(os.environ.get("XDG_DATA_HOME",str(Path.home()/".local/share")))/"yoloforge/signing/android")
+parser.add_argument("--signing-dir",type=Path,help="Existing signing directory; otherwise use signing environment or XDG data directory")
 parser.add_argument("--init-signing",action="store_true",help="Create a new signing identity; refuses an existing directory")
 parser.add_argument("--initialize-only",action="store_true")
+parser.add_argument("--check-signing",action="store_true",help="Check existing signing inputs without building or creating keys")
 args=parser.parse_args()
-directory=args.signing_dir.expanduser().resolve()
+if args.check_signing and (args.init_signing or args.initialize_only):
+    parser.error("--check-signing cannot initialize keys")
+directory=(args.signing_dir or Path(os.environ.get("XDG_DATA_HOME",str(Path.home()/".local/share")))/"yoloforge/signing/android").expanduser().resolve()
 def private_write(path,content):
     fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     with os.fdopen(fd,"w") as file:file.write(content);file.flush();os.fsync(file.fileno())
@@ -34,9 +38,13 @@ if args.init_signing:
     print("Created stable Android signing identity:",directory)
 if args.initialize_only:
     raise SystemExit(0)
-config=json.loads((directory/"signing.json").read_text())
-password=(directory/config["password_file"]).read_text().strip()
-env={**os.environ,"YOLOFORGE_ANDROID_KEYSTORE":str(directory/config["keystore"]),"YOLOFORGE_ANDROID_KEY_ALIAS":config["alias"],"YOLOFORGE_ANDROID_STORE_PASSWORD":password,"YOLOFORGE_ANDROID_KEY_PASSWORD":password}
+try:
+    env=signing_environment(directory if args.init_signing else args.signing_dir)
+except ValueError as error:
+    raise SystemExit(str(error)) from None
+if args.check_signing:
+    print("Existing Android signing inputs are readable; APK/AAB certificate verification remains mandatory.")
+    raise SystemExit(0)
 env.setdefault("JAVA_HOME","/usr/lib/jvm/java-17-openjdk-amd64")
 subprocess.run([str(root/"android/gradlew"),"--no-daemon",":app:assembleRelease",":app:bundleRelease",":app:lintRelease"],cwd=root/"android",env=env,check=True)
 sdk=Path(env.get("ANDROID_HOME",env.get("ANDROID_SDK_ROOT",str(Path.home()/"Android/Sdk"))))

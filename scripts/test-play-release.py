@@ -128,6 +128,9 @@ elif args[0] == "-c" and "AuthorizedSession" in args[1]:
         sys.exit(43)
 elif args[0] == "scripts/release-check.py":
     sys.exit(73)
+elif args == ["scripts/android-release.py", "--check-signing"]:
+    if os.environ["FAIL"] == "signing":
+        sys.exit(44)
 elif args[0] == "-":
     os.execv({sys.executable!r}, [{sys.executable!r}, *args])
 elif args[0] == "-c":
@@ -178,6 +181,16 @@ else:
         self.assertEqual(result.returncode, 73, result.stderr)
         self.assertNotIn("venv", calls)
         self.assertNotIn("pip", calls)
+
+    def test_missing_signing_blocks_all_targets_before_prepare_on_both_paths(self):
+        for play in (False, True):
+            for resume in (False, True):
+                with self.subTest(play=play, resume=resume):
+                    result, calls = self.run_fixture(play, "signing", resume)
+                    self.assertEqual(result.returncode, 44, result.stderr)
+                    self.assertIn("scripts/android-release.py --check-signing", calls)
+                    for forbidden in ("prepare\n", "release-check.py", "venv", "pip"):
+                        self.assertNotIn(forbidden, calls)
 
 
 if __name__ == "__main__":

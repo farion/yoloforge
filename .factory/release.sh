@@ -33,6 +33,9 @@ if [[ $rs9tm == true ]]; then tools+=(docker ssh scp); fi
 for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || die "Auf diesem Runner fehlt $tool. Installieren oder einen anderen Runner auswählen."
 done
+# Every target builds signed Android artifacts. Check the existing identity
+# before dependency downloads, version commits, release gates or tags.
+python3 scripts/android-release.py --check-signing
 umask 077
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT

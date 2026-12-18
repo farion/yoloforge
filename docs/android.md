@@ -241,6 +241,22 @@ der öffentliche Zertifikatsfingerprint in `android/release-certificate.sha256`.
 python3 scripts/android-release.py
 ```
 
+Alternativ liest der Helfer die vorhandene Identität aus
+`YOLOFORGE_ANDROID_KEYSTORE` (absoluter Pfad), `YOLOFORGE_ANDROID_KEY_ALIAS`
+und `YOLOFORGE_ANDROID_STORE_PASSWORD`; `YOLOFORGE_ANDROID_KEY_PASSWORD`
+ist optional und verwendet sonst das Store-Passwort. Eine teilweise gesetzte
+Umgebung wird abgelehnt, nicht still durch einen anderen Schlüssel ersetzt.
+`--signing-dir PFAD` hat Vorrang und erhält den bisherigen CI-Vertrag.
+`--check-signing` prüft ausschließlich Lesbarkeit und Vollständigkeit der
+Eingaben, ohne Build, Signierung oder Schlüsselanlage. Die Prüfung ersetzt
+nicht die anschließende APK-/AAB-Zertifikatsprüfung.
+
+Factory prüft diese Eingaben für jedes Release-Ziel vor Versionscommit und
+Tag, auch bei `RESUME_TAG`. Der ausführende Runner benötigt die bestehende
+Signieridentität; das Play-Servicekonto ist kein Android-Signierschlüssel.
+Fehlt die Identität, stoppt das Skript mit einer konkreten Fehlermeldung,
+ohne automatisch einen Ersatzschlüssel anzulegen.
+
 Der Helfer baut mit JDK 17, führt Release-Lint aus und prüft beide Signaturen
 gegen den gepinnten Fingerprint. Ausgabe: `dist/yoloforge-android-vVERSION.aab`
 für die Google Play Console und `dist/yoloforge-android-vVERSION.apk` für die
