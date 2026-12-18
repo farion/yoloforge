@@ -8,6 +8,54 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public final class OpenCodeTranscriptTest {
+    @Test public void activityAnimationBelongsToOneTurn() throws Exception {
+        var turn=new OpenCodeTranscript.ActivityTurn();
+        var tool=new JSONObject().put("type","tool").put("state",new JSONObject().put("status","running"));
+        var first=new OpenCodeTranscript.Activity("tool",tool,"",null,"first",null,turn);
+        var second=new OpenCodeTranscript.Activity("tool",tool,"",null,"second",null,turn);
+        int[] updates={0};
+        turn.onComplete(()->{
+            assertFalse(first.running());
+            assertFalse(second.running());
+            updates[0]++;
+        });
+        assertTrue(first.running());
+        assertTrue(second.running());
+        turn.complete();
+        turn.complete();
+        assertEquals(1,updates[0]);
+        var next=new OpenCodeTranscript.ActivityTurn();
+        var live=new OpenCodeTranscript.Activity("tool",tool,"",null,"next",null,next);
+        assertTrue(live.running());
+        assertFalse(first.running());
+        assertEquals("running",tool.getJSONObject("state").getString("status"));
+        next.complete();
+        assertFalse(live.running());
+    }
+
+    @Test public void activityTurnCompletionMatchesDesktopMarkersAndFinalSteps() throws Exception {
+        assertTrue(OpenCodeTranscript.activityTurnComplete(new JSONObject(
+            "{\"type\":\"assistant\",\"text\":\"Done\",\"time\":{\"created\":1,\"completed\":2}}")));
+        for(String outcome:new String[]{"succeeded","failed","interrupted"}){
+            var marker=new JSONObject().put("type","idle").put("outcome",outcome);
+            assertTrue(OpenCodeTranscript.activityTurnComplete(marker));
+            assertTrue(OpenCodeTranscript.activityTurnComplete(new JSONObject()
+                .put("type","assistant").put("_factory_turn_marker",marker)));
+        }
+        for(String finish:new String[]{"stop","length","content-filter","error"}){
+            var message=new JSONObject().put("type","assistant").put("finish",finish);
+            assertFalse(OpenCodeTranscript.activityTurnComplete(message));
+            assertTrue(OpenCodeTranscript.activityTurnComplete(message.put("time",new JSONObject().put("completed",2))));
+        }
+        for(String message:new String[]{
+            "{\"type\":\"assistant\",\"finish\":\"tool-calls\",\"time\":{\"completed\":2}}",
+            "{\"type\":\"assistant\",\"time\":{\"completed\":2}}",
+            "{\"type\":\"assistant\",\"retry\":{\"attempt\":1}}",
+            "{\"type\":\"idle\",\"outcome\":\"future\"}",
+            "{\"type\":\"user\",\"finish\":\"stop\",\"time\":{\"completed\":2}}"
+        })assertFalse(message,OpenCodeTranscript.activityTurnComplete(new JSONObject(message)));
+    }
+
     private static final Map<Integer,String> TOOL_LABELS=Map.of(
         R.string.open_code_tool_unnamed,"Tool-Aufruf ohne Namen",
         R.string.open_code_tool_writing_command,"Befehl wird geschrieben …",
