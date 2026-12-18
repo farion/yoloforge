@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `97a1743c`
+
+Request `ea366facd66ea2a32b260daeca0e21fd264c75dc` supplies the same
+historical failure. `ClientError::Transport` renders “Factory nicht erreichbar”;
+the tail reports no Gradle error. Only this record differs from `e1c455ab`.
+The existing reporting wrapper preserves one receipt and payload across at most
+three transport/server-error attempts within 30 seconds; permanent errors
+propagate. No additional product or script repair is supported by this evidence.
+
+Inspected the 28-second integration watchdog, full Rust/Node/Android preflight,
+exact-commit release authorization, and native platform/package CI. Gates,
+release inputs, and original run history remain unchanged. No successful tests
+were repeated or new test results claimed. No release, service, push, tag,
+upload, or deployment ran.
+
 ## Reinspection at `008f1e3d`
 
 Request `ea366facd66ea2a32b260daeca0e21fd264c75dc` repeats the retained
