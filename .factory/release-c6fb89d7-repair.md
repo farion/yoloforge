@@ -1,5 +1,19 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `a8dce15a`
+
+Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
+transport failure: `ClientError::Transport` renders “Factory nicht erreichbar”,
+not a Gradle diagnostic. Only this record differs from `e1c455ab`. Inspected the
+existing receipt-stable reporting retries (three attempts within 30 seconds),
+permanent-error propagation and 45-second server lease; no additional repair is
+supported by the supplied tail.
+
+Reviewed the 28-second integration watchdog, full Rust/Node/Android preflight,
+exact-commit release authorization and native platform/package CI. Gates,
+release inputs and original run history remain unchanged. No tests were repeated;
+no services, release, push, tag, upload or deployment ran.
+
 ## Reinspection at `8db06122`
 
 Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
