@@ -15,18 +15,36 @@ def parent(pid):
     return int((Path("/proc") / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()[1])
 
 
+def runner_binary(binary, argv, runner_id):
+    # Linux keeps the old executable alive after an atomic installation and
+    # appends this marker to /proc/PID/exe. Restart at the installation path,
+    # never at a new filename containing the kernel's marker.
+    binary = Path(os.fspath(binary).removesuffix(" (deleted)"))
+    ids = []
+    args = iter(argv[1:])
+    for arg in args:
+        if arg == b"--":
+            break
+        if arg == b"--id":
+            ids.append(next(args, None))
+        elif arg.startswith(b"--id="):
+            ids.append(arg[len(b"--id="):])
+    if binary.name != "factory-runner":
+        raise ValueError("Der ausführende lokale Prozess ist kein factory-runner.")
+    if ids != [runner_id]:
+        raise ValueError("Der ausführende lokale Runner passt nicht zur Release-Runner-ID.")
+    return binary
+
+
 def runner():
     pid = int(os.environ["YOLOFORGE_RELEASE_RUNNER_PID"])
     fd = os.pidfd_open(pid)
     if pid != parent(os.getppid()):
         raise ValueError("Der Release-Runner ist nicht der Elternprozess des Release-Skripts.")
     proc = Path("/proc") / str(pid)
-    binary = proc.joinpath("exe").readlink()
     argv = proc.joinpath("cmdline").read_bytes().rstrip(b"\0").split(b"\0")
     runner_id = os.fsencode(os.environ["FACTORY_RELEASE_RUNNER_ID"])
-    args = list(zip(argv, argv[1:]))
-    if binary.name != "factory-runner" or (b"--id", runner_id) not in args:
-        raise ValueError("Der ausführende lokale Runner passt nicht zur Release-Runner-ID.")
+    binary = runner_binary(proc.joinpath("exe").readlink(), argv, runner_id)
     if not os.access(binary.parent, os.W_OK):
         raise ValueError("Das Verzeichnis des laufenden Runner-Binarys ist nicht beschreibbar.")
     env = dict(item.split(b"=", 1) for item in proc.joinpath("environ").read_bytes().split(b"\0") if item)
