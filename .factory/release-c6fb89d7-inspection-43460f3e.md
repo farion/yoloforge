@@ -1,3 +1,25 @@
+## Verification at `d403854b`
+
+The supplied historical tail reports Runner-to-Factory transport loss, not an
+Android lint diagnostic. `crates/factory-runner/src/releases.rs` already retries
+reports with an unchanged receipt and payload, at most three attempts within
+30 seconds. Permanent errors propagate; release execution is never replayed.
+Existing inert tests cover transient recovery, exhausted retries and invalid
+responses. The tail does not identify the underlying network outage or support
+an additional code repair.
+
+Reviewed the Rust 2021/Node/Android preflight, exact-commit fresh/resume release
+authorization, and CI platform builds, package tests and checksum prerequisites
+before publication. `bash .factory/validate.sh` passed once, including 11 API
+tests. Log:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-current-maintenance-gate.log`.
+The cache-independent 28-second watchdog, release scripts, checks and
+`.factory/release.json` input contract remain unchanged.
+
+This is verification of the existing repair, not a new technical fix. Prior run
+history is preserved. No services started, release rerun, push, tag, upload or
+deployment occurred.
+
 ## Verification at `82daa8f8`
 
 The supplied historical tail identifies `ClientError::Transport` (“Factory
