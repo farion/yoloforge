@@ -2896,3 +2896,20 @@ integration watchdog, and CI platform/package publication dependencies.
 Scripts, checks, release inputs, unrelated work, and original run history remain
 unchanged. No tests were repeated or new results claimed. No services, release,
 push, tag, upload, or deployment ran. This commit records inspection only.
+
+## Integrator reinspection from `6b05895f`
+
+The supplied historical tail identifies Runner-to-Factory transport loss:
+`ClientError::Transport` renders “Factory nicht erreichbar”. It does not
+identify a Gradle lint failure. Direct source inspection confirms the existing
+repair: receipt-stable report retries, three attempts within 30 seconds,
+permanent-error propagation, transactional server receipt/log persistence,
+and a 45-second execution lease. Release execution is never retried.
+No additional technical repair is supported by this output.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization, and CI native
+platform/package publication dependencies. Scripts, checks, release input
+contract, unrelated work, and original run history remain unchanged. No tests
+were repeated or new results claimed. No services, release, push, tag, upload,
+or deployment ran. This commit records inspection only.
