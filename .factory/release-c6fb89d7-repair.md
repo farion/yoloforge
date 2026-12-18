@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection at `5ddd0b24`
+
+The supplied historical tail ends with Runner-to-Factory transport failure:
+`ClientError::Transport` renders “Factory nicht erreichbar”. It does not
+establish an Android lint failure. Current release execution already uses
+`report_reliably`, preserving one receipt and payload through at most three
+transient attempts within 30 seconds. Permanent errors propagate; release
+execution is not retried. Server receipt handling is transactional and the
+execution lease is 45 seconds. No additional code repair is supported.
+
+Reviewed the Rust/Node/Android preflight, cache-independent 28-second
+integration watchdog, exact-commit release authorization, and CI publication
+dependencies on platform builds and Android packaging. No scripts, checks,
+release inputs or original run history changed. No tests were repeated or
+new results claimed. No services, release rerun, push, tag, upload or deployment
+ran. This commit records inspection of the existing repair only.
+
 ## Inspection from `3d8f2043`
 
 The supplied tail identifies Runner-to-Factory transport failure
