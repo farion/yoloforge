@@ -1,5 +1,16 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `26648889`
+
+The repeated historical tail reports `ClientError::Transport`, not a Gradle
+failure. Direct inspection confirms the existing receipt-stable reporting
+retries (three attempts within 30 seconds), atomic server receipts and 45-second
+lease; release execution is not retried. Only this record differs from
+`e1c455ab`, so no additional technical repair is supported by this report.
+The 28-second integration watchdog, full preflight, native platform/package CI,
+release input contract and run history remain unchanged. No tests were repeated;
+no services, release, push, tag, upload or deployment ran.
+
 ## Reinspection at `3d0a3911`
 
 Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
