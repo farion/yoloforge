@@ -77,7 +77,7 @@ fn timestamp(ms: u64) -> String {
 }
 
 fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> String {
-    let mut lines=vec![row.name.clone(),row.provider_id.clone()];
+    let mut lines=vec![row.name.clone(),provider(row).unwrap_or(&row.provider_id).to_owned()];
     if let Some(plan)=&row.plan {lines.push(format!("{}: {plan}",crate::tr!("Abo")));}
     if !online {lines.push(crate::tr!("Keine Verbindung zur Factory.").into());}
     for window in &row.windows {
@@ -107,6 +107,10 @@ fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> String {
     lines.join("\n")
 }
 
+fn provider(row: &ProviderUsage) -> Option<&'static str> {
+    crate::model_settings::provider_label(&row.access_id,&row.provider_id)
+}
+
 fn reset_countdown(value: &ProviderUsage, online: bool, now: u64) -> Option<String> {
     let reset=online.then(||value.resets_unix_ms(now)).flatten()?;
     let minutes=reset.saturating_sub(now)/60_000;
@@ -126,8 +130,18 @@ fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: 
     let reset=reset_countdown(value,online,now).map(|label|
         ui.painter().layout_no_wrap(label,egui::FontId::proportional(12.0),reset_color));
     let reset_width=reset.as_ref().map_or(0.0,|text|text.size().x+10.0);
-    let name=ui.painter().layout_job(design::elided_text_job(value.name.clone(),
-        egui::FontId::proportional(13.0),ui.visuals().text_color(),(rect.width()-right.size().x-reset_width-12.0).max(0.0),1));
+    let mut job=design::elided_text_job(value.name.clone(),
+        egui::FontId::proportional(13.0),ui.visuals().text_color(),(rect.width()-right.size().x-reset_width-12.0).max(0.0),1);
+    if let Some(provider)=provider(value)
+        .filter(|provider| {
+            let (provider,name)=(provider.to_lowercase(),value.name.to_lowercase());
+            // Partial names such as "Claude" must keep the distinguishing label.
+            !name.contains(&provider) && provider.split(" (").next()!=Some(name.trim())
+        }) {
+        job.append(&format!("  {provider}"),0.0,egui::TextFormat {valign:egui::Align::Center,
+            ..egui::TextFormat::simple(egui::FontId::proportional(11.0),MUTED)});
+    }
+    let name=ui.painter().layout_job(job);
     ui.painter().galley(rect.left_top()+egui::vec2(0.0,4.0),name,ui.visuals().text_color());
     if let Some(reset)=reset {
         ui.painter().galley(egui::pos2(rect.right()-right.size().x-reset_width,rect.top()+4.0),reset,reset_color);
@@ -185,6 +199,63 @@ pub(crate) fn menu(ui: &mut egui::Ui, app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn row_names_the_provider_behind_the_access() {
+        use factory_protocol::models::{CLAUDE_AGENT_ACCESS, COPILOT_ACCESS_PREFIX, KeyModelProvider};
+        let draw=|value:&ProviderUsage,width:f32|{
+            let ctx=egui::Context::default();
+            let output=ctx.run(egui::RawInput::default(),|ctx| {
+                egui::CentralPanel::default().show(ctx,|ui| {
+                    ui.allocate_ui(egui::vec2(width,60.0),|ui|row(ui,value,true,100,None));
+                });
+            });
+            output.shapes.into_iter().filter_map(|shape|match shape.shape {
+                egui::Shape::Text(text)=>Some(text),
+                _=>None,
+            }).collect::<Vec<_>>()
+        };
+        let text=|value:&ProviderUsage|draw(value,300.0).into_iter()
+            .find(|text|text.galley.job.text.starts_with(&value.name)).unwrap().galley.job.clone();
+        let usage=|access_id:&str,provider_id:&str,name:&str|ProviderUsage {access_id:access_id.into(),
+            provider_id:provider_id.into(),name:name.into(),..Default::default()};
+        let claude=usage(CLAUDE_AGENT_ACCESS,CLAUDE_AGENT_ACCESS,"Test");
+        let job=text(&claude);
+        assert_eq!(job.text,"Test  Claude Agent (OpenCode)");
+        assert_eq!(job.sections[1].format.color,MUTED);
+        assert!(tooltip(&claude,true,100).starts_with("Test\nClaude Agent (OpenCode)\n"));
+        let legacy=usage("factory-test","openai","Work");
+        assert_eq!(text(&legacy).text,"Work  OpenAI (ChatGPT)");
+        assert!(tooltip(&legacy,true,100).starts_with("Work\nOpenAI (ChatGPT)\n"));
+        let fallback=format!("factory-openai-{}",factory_core::RequestId::new());
+        assert_eq!(text(&usage(&fallback,&fallback,"Work")).text,"Work  OpenAI (ChatGPT)");
+        let copilot=format!("{COPILOT_ACCESS_PREFIX}{}",factory_core::RequestId::new());
+        assert_eq!(text(&usage(&copilot,"github-copilot","Work")).text,"Work  GitHub Copilot");
+        for key in KeyModelProvider::ALL {
+            assert_eq!(text(&usage(&key.new_access_id(),"openai","Work")).text,format!("Work  {}",key.label()));
+        }
+        let free=usage(factory_protocol::models::OPENCODE_FREE_ACCESS,"","Work");
+        assert_eq!(text(&free).text,format!("Work  {}",crate::tr!("OpenCode (kostenlos)")));
+        let gemini=KeyModelProvider::Gemini.new_access_id();
+        for (access,name) in [(CLAUDE_AGENT_ACCESS,"Claude"),(&gemini,"AI")] {
+            assert!(text(&usage(access,"",name)).text.len()>name.len(),"{name} must keep its provider label");
+        }
+        for name in ["OpenAI (ChatGPT)","OpenAI"," OpenAI ","My OpenAI (ChatGPT)"] {
+            assert_eq!(text(&usage("factory-test","openai",name)).text,name);
+        }
+        assert_eq!(text(&usage(CLAUDE_AGENT_ACCESS,"","claude agent")).text,"claude agent");
+        assert_eq!(text(&usage("custom","custom","Mine")).text,"Mine");
+        assert!(tooltip(&usage("custom","custom","Mine"),false,100).starts_with("Mine\ncustom\n"));
+        assert_eq!(text(&usage("factory-google-invalid","","Mine")).text,"Mine");
+        let mut narrow=usage(CLAUDE_AGENT_ACCESS,CLAUDE_AGENT_ACCESS,"Test");
+        narrow.windows=vec![factory_protocol::provider_usage::UsageWindow {scope:None,duration_seconds:18000,
+            remaining_percent:83.0,resets_unix_ms:Some(100+111*60_000)}];
+        let shapes=draw(&narrow,140.0);
+        let name=shapes.iter().find(|text|text.galley.job.text.starts_with("Test")).unwrap();
+        let reset=shapes.iter().find(|text|text.galley.job.text=="1h 51m").unwrap();
+        assert_eq!(name.galley.rows.len(),1);
+        assert_eq!(name.galley.rows[0].glyphs.last().map(|glyph|glyph.chr),Some('…'));
+        assert!(name.pos.x+name.galley.size().x<reset.pos.x);
+    }
     #[test]
     fn time_marker_decreases_with_remaining_time_and_is_hidden_offline() {
         let value=ProviderUsage {windows:vec![
