@@ -1,5 +1,23 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `169e9fa8`
+
+The supplied historical tail identifies Runner-to-Factory transport failure
+(`ClientError::Transport`), not an Android lint diagnostic. Current
+`report_reliably` already retries one receipt and unchanged payload up to three
+times within 30 seconds; permanent errors propagate and release execution is
+never replayed. The tail identifies no additional defect supporting a safe repair.
+
+Reviewed Rust/Node/Android preflight, fresh/resume exact-commit authorization,
+and CI native build, test, packaging and checksum publication prerequisites.
+`bash .factory/validate.sh` passed once, including 11 API tests, under its
+unchanged cache-independent 28-second watchdog. Output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-maintenance-verification.log`.
+
+This is verification of the existing repair, not a new technical fix. Scripts,
+checks, release inputs and original run history remain unchanged. No services
+started, release rerun, push, tag, upload or deployment occurred.
+
 ## Inspection from `3f6d2f22`
 
 The supplied historical tail maps to `ClientError::Transport` in
