@@ -182,3 +182,24 @@ The cache-independent 28-second integration watchdog, full release preflight,
 platform builds, signing, packaging checks, release input contract, and original
 run history remain unchanged. No release, service, tag, upload, push, deployment,
 or other external effect was started.
+
+## Integrator verification from 7146de15
+
+The retained reporting-transport failure is already repaired. This pass confirmed
+receipt-stable retries (three attempts within 30 seconds), transport handling for
+response-body failures, atomic report receipt/log persistence, and the 45-second
+execution lease. The supplied historical tail establishes no new product or
+script defect, so no additional runtime change was made.
+
+Verification passed: `.factory/validate.sh` (11 API tests), 30 preflight-policy
+tests, eight inert release/Play tests, and Bash syntax checks for both gates and
+deployment/local-runner/SSH scripts. Logs:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-current-policy.log` and
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-current-play.log`.
+Cargo and rustc are unavailable; Rust tests were not run locally.
+
+The cache-independent integration gate retains its 28-second watchdog. Full
+native/Android preflight, four-platform native builds, signing, packaging, and
+pre-publication verification remain unchanged, as do the release input contract
+and original run history. No release, service, tag, upload, push, deployment, or
+other external effect was started.
