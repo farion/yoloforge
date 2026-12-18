@@ -175,7 +175,7 @@ impl Drop for Lease {
 
 fn retryable(error: &ClientError) -> bool {
     match error {
-        ClientError::Transport | ClientError::DesktopSnapshotTimeout => true,
+        ClientError::Transport | ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout => true,
         ClientError::Http { status, .. } => status.is_server_error(),
         ClientError::InvalidResponse | ClientError::DesktopReadTooLarge
             | ClientError::UnsupportedIntentState => false,

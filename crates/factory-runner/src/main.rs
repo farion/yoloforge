@@ -1548,7 +1548,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                     "Factory rejected the runner registration"
                 }));
             }
-            Err(ClientError::Transport | ClientError::DesktopSnapshotTimeout) => {
+            Err(ClientError::Transport | ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout) => {
                 eprintln!("Factory unavailable; retrying without starting work");
                 delay = Duration::from_secs(3);
             }

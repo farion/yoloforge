@@ -45,6 +45,13 @@ pub(crate) struct Log {
     refresh: Instant,
 }
 
+impl Log {
+    fn begin_request(&mut self, pending: u64) {
+        self.pending = Some(pending);
+        self.error = None;
+    }
+}
+
 fn read(app: &mut App, path: String) -> u64 {
     let id = app.next_request;
     app.next_request += 1;
@@ -583,7 +590,7 @@ pub(crate) fn integrator_log(app: &App, ticket: TicketId) -> Option<&Log> {
 pub(crate) fn request_log(app: &mut App, ticket: TicketId, role: &str, before: Option<u64>) {
     let query = before.map(|id| format!("?before={id}")).unwrap_or_default();
     let pending = read(app, format!("/v1/tasks/{ticket}/agent-log/{role}{query}"));
-    app.agents.log.as_mut().unwrap().pending = Some(pending);
+    app.agents.log.as_mut().unwrap().begin_request(pending);
 }
 
 fn show_log(ui: &mut egui::Ui, log: &Log, online: bool) -> Option<u64> {
@@ -635,8 +642,11 @@ fn orchestrator_log_uses_collapsible_factory_rows_and_centers_only_initial_loadi
         crate::app::configure_style(&ctx);
         ctx.style_mut(|style| style.animation_time = 0.0);
         let spinner = egui::Id::new("test-transcript-spinner");
-        let mut log = Log { ticket: TicketId::new(), role: "orchestrator", page: None, pending: Some(1),
-            error: None, refresh: Instant::now() };
+        let mut log = Log { ticket: TicketId::new(), role: "orchestrator", page: None, pending: None,
+            error: Some("Previous request timed out".into()), refresh: Instant::now() };
+        log.begin_request(1);
+        assert_eq!(log.pending, Some(1));
+        assert!(log.error.is_none(), "a retry must show loading instead of the previous failure");
         let render = |log: &Log, events| {
             let mut bounds = egui::Rect::NOTHING;
             ctx.data_mut(|d| d.remove::<(egui::Rect, egui::Rect)>(spinner));
@@ -666,7 +676,12 @@ fn orchestrator_log_uses_collapsible_factory_rows_and_centers_only_initial_loadi
             sequence: 1, created_unix_ms: 0, message: message.into(), level: TaskHistoryLevel::Info,
             command_id: None, factory_order: None, log: Some(details.into()),
         }], next_before: Some(1) });
-        // A refresh is still pending, but it must not replace the visible log.
+        // Retrying a failed refresh must keep the visible entries and clear
+        // the obsolete error, without replacing the log with a spinner.
+        log.error = Some("Refresh timed out".into());
+        log.begin_request(2);
+        assert!(log.error.is_none());
+        assert_eq!(log.page.as_ref().unwrap().entries.len(), 1);
         let (output, bounds) = render(&log, vec![]);
         assert!(ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner)).is_none());
         let title = format!("{} · {message}", crate::model::timestamp(0));
