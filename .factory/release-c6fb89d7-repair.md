@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `5feb2547`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+Factory reporting transport failure; the tail contains no Gradle failure.
+Direct inspection confirms `execute` uses `report_reliably`, preserving one
+receipt across at most three transient reporting attempts within 30 seconds.
+Permanent errors propagate; reporting retries never rerun release execution.
+The server lease remains 45 seconds. Only this record differs from `e1c455ab`;
+the supplied historical report supports no additional technical repair.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization, and native
+platform/package CI gates before publication. Scripts, checks, release input
+contract, and original run history remain unchanged. No tests were repeated or
+new test results claimed. No services, release, push, tag, upload, or deployment
+ran.
+
 ## Inspection at `cce78a5a`
 
 The repeated request `5146ff6461038c9d419643309e05319b3f171c2a` still supplies
