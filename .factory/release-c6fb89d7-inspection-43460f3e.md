@@ -234,3 +234,19 @@ and CI platform/package prerequisites before publication. Ran
 The compilation-free 28-second watchdog, release scripts, checks, input contract
 and original run history remain unchanged. This records verification only.
 No services, release rerun, push, tag, upload or deployment occurred.
+## Inspection at `c0c84305`
+
+The retained failure is `ClientError::Transport` (“Factory nicht erreichbar”),
+not an Android lint diagnostic. Current `execute` already uses
+`report_reliably`: one receipt and payload, up to three transient attempts
+within 30 seconds, no permanent-error retry and no replay of release execution.
+Server report writes remain transactional with a 45-second lease. The supplied
+tail establishes no additional technical defect warranting a code change.
+
+Reviewed Rust/Node/Android preflight, fresh/resume exact-commit authorization,
+and CI platform build/package publication dependencies. The integration gate
+passed once under its unchanged cache-independent 28-second watchdog; log:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-c0c84305-validation.log`.
+Scripts, checks, release input contract and original run history remain intact.
+This is a verification record, not a new repair. No services started, release
+rerun, push, tag, upload or deployment occurred.
