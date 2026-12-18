@@ -35,6 +35,24 @@ This records verification of the existing repair, not a new technical fix.
 Scripts, checks, release inputs and original run history remain unchanged.
 No services, release rerun, push, tag, upload or deployment occurred.
 
+## Inspection at `a6055a32`
+
+The supplied tail maps to `ClientError::Transport`, not an Android lint
+diagnostic. Direct inspection confirms the existing reporting repair: one
+receipt and payload, up to three transient attempts within 30 seconds, no
+permanent-error retry and no replay of release execution. The historical
+output does not establish an additional defect; no speculative repair was made.
+
+Reviewed Rust/Node/Android preflight, fresh/resume exact-commit authorization,
+and CI platform build/package prerequisites before publication. The integration
+gate passed once, including 11 API tests, under its unchanged 28-second
+watchdog. Log:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-integrator-gate.log`.
+
+This is a verification-only record. Scripts, checks, release inputs and original
+run history remain unchanged. No services started, release rerun, push, tag,
+upload or deployment occurred.
+
 # Release c6fb89d7: maintenance inspection
 
 Input: `factory_project_merge=43460f3e0de964e0730faece423258c0cf2d3a3d`.
