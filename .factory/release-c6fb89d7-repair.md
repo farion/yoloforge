@@ -123,3 +123,23 @@ builds, signed artifacts, and publication package verification are retained.
 The release manifest and original run history are untouched. This pass only
 records verification of the existing repair; no release, service, tag, upload,
 push, deployment, or other external effect was repeated.
+
+## Revalidation of the retained failure (2026-12-18)
+
+The maintenance checkout starts at `04cc25d1`, after all repairs above. Inspection
+confirms that release execution uses receipt-backed reporting retries with a
+30-second deadline and that the server execution lease remains 45 seconds.
+The supplied historical tail establishes no additional defect; no product,
+script, retry-policy, or manifest change is warranted.
+
+This pass successfully ran the integration gate (11 API tests), 30 preflight
+policy tests, eight inert release/Play tests, and Bash syntax checks for both
+gates and the deployment/local-runner/SSH scripts. Test logs are
+`/data/factory.sqlite3.opencode/tmp/opencode/maintenance-c6fb-preflight.log` and
+`/data/factory.sqlite3.opencode/tmp/opencode/maintenance-c6fb-play.log`.
+Cargo and rustc remain unavailable, so Rust tests were not run.
+
+The integration watchdog remains 28 seconds, with no cold compilation. Full
+native/Android preflight, platform builds, signing, and package verification
+remain in the release/CI paths. No release was rerun, no service was started,
+and no external effect or historical run mutation was performed.
