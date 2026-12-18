@@ -3183,3 +3183,16 @@ platform/package publication dependencies. Gates and `.factory/release.json`
 remain unchanged. Original history is preserved. No tests were repeated, and
 no services, release, push, tag, upload, or deployment ran. This is a diagnosis
 record, not a new technical repair.
+## Integrator inspection at `6ea945a8`
+
+Rechecked maintenance input `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1`.
+The historical tail reports Factory transport loss, not a Gradle lint error.
+`crates/factory-runner/src/releases.rs:313-363` already uses receipt-stable
+reporting retries (three attempts, 30-second total deadline), without retrying
+release execution. This input provides no new defect requiring a code change.
+
+Inspected the Rust/Node/Android preflight, 28-second integration watchdog,
+fresh/resume exact-commit release authorization, and CI platform/package gates.
+Checks and `.factory/release.json` remain unchanged. No tests were repeated,
+services started, release rerun, push, tag, upload, or deployment performed.
+Existing run history is preserved; this change records inspection only.
