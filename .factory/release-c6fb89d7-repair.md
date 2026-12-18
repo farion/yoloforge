@@ -1,5 +1,25 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `29cf8597`
+
+The supplied historical tail identifies Runner-to-Factory transport failure:
+`ClientError::Transport` renders “Factory nicht erreichbar”. It does not show
+an Android lint diagnostic or completion. Current reporting already retries
+one receipt and unchanged payload up to three times within 30 seconds; permanent
+errors propagate and release execution is never replayed. Server receipt writes
+remain transactional with a 45-second lease. No additional technical repair is
+supported by this output.
+
+Reviewed Rust/Node/Android preflight, fresh/resume exact-commit authorization,
+and CI platform build, test, package and checksum publication prerequisites.
+`bash .factory/validate.sh` passed once, including 11 API tests, under its
+unchanged cache-independent 28-second watchdog. Full output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-29cf8597-validation.log`.
+
+This is an inspection record, not a new code fix. Scripts, checks, release
+inputs and original run history remain unchanged. No services started, release
+rerun, push, tag, upload or deployment occurred.
+
 ## Inspection from `d85f7411`
 
 The supplied historical tail reports Runner-to-Factory transport failure
