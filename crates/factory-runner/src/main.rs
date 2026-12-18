@@ -1,3 +1,18 @@
+// Preserve native stdout/stderr while capturing timestamped, masked diagnostics.
+macro_rules! eprintln {
+    ($($arg:tt)*) => {{
+        let text = format!($($arg)*);
+        crate::runner_diagnostics::record(text.clone());
+        std::eprintln!("{}", text);
+    }};
+}
+macro_rules! println {
+    ($($arg:tt)*) => {{
+        let text = format!($($arg)*);
+        crate::runner_diagnostics::record(text.clone());
+        std::println!("{}", text);
+    }};
+}
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use factory_core::*;
@@ -33,6 +48,7 @@ mod heartbeat;
 mod connected_sync;
 mod claude_usage;
 mod file_preview;
+mod runner_diagnostics;
 mod health;
 mod presence;
 mod publication;
@@ -1029,6 +1045,7 @@ async fn opencode_status(path: &Option<PathBuf>) -> OpenCodeStatus {
 fn registration_capabilities(managed: bool) -> Vec<String> {
     [
         SESSION_LIFECYCLE_CAPABILITY,
+        factory_protocol::runner_diagnostics::CAPABILITY,
         CONTAINER_FREEZE_CAPABILITY,
         RUNTIME_TERMINATION_CAPABILITY,
         CHECKPOINT_CAPABILITY,

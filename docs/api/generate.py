@@ -348,7 +348,7 @@ def document(gateway=False):
         public = path in ("/healthz", "/mcp-oauth/callback", "/mcp-oauth/client.json")
         relay = path.startswith("/mcp-runtime/")
         knowledge_runtime = path.startswith("/project-knowledge-runtime/")
-        values_runtime = path.startswith("/values-runtime/")
+        values_runtime = path.startswith(("/values-runtime/", "/runner-diagnostics-runtime/"))
         if knowledge_runtime:
             doc["components"]["securitySchemes"]["ProjectKnowledgeGrant"] = {
                 "type": "http", "scheme": "bearer", "description": "Read-only grant bound to the current Factory command and Runner registration"}

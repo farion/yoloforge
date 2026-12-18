@@ -84,6 +84,16 @@ impl From<ClientError> for RequestFailure {
 }
 
 impl FactoryClient {
+    pub async fn poll_runner_diagnostics(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<runner_diagnostics::Job>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/diagnostics", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(25)).send().await).await
+    }
+
+    pub async fn report_runner_diagnostics(&self, runner: RunnerId, registration: RegistrationId, id: RequestId, page: &runner_diagnostics::Page) -> Result<bool, ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/diagnostics/{id}", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(page).send().await).await
+    }
+
     pub async fn file_preview(&self, command: CommandId, request: &file_preview::Request) -> Result<file_preview::Preview, ClientError> {
         Self::decode(self.http.post(format!("{}/v1/commands/{command}/file-preview", self.base))
             .timeout(Duration::from_secs(12)).json(request).send().await).await

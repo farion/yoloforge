@@ -315,6 +315,7 @@ mod client_tests {
             releases: Default::default(),
             snapshot_work: Default::default(),
             file_previews: Default::default(),
+            runner_diagnostics: Default::default(),
             registry: Arc::default(),
             token_hash: None,
             boot_id: BootId::new(),

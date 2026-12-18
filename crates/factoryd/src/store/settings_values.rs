@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 use factory_protocol::settings_values::*;
 use ring::{
     aead,
@@ -400,6 +401,17 @@ fn context_hash(root: CommandId, project: ProjectId, role: &str) -> Vec<u8> {
     Sha256::digest(format!("{root}:{project}:{role}")).to_vec()
 }
 
+fn authenticated_context(db: &Connection, runner: RunnerId, registration: Option<RegistrationId>,
+    command: CommandId, token: &str) -> Result<(ProjectId, String)> {
+    let pinned = db.query_row("SELECT context_hash FROM settings_value_run_grants WHERE command_id=$1
+        AND registration_id IS NOT DISTINCT FROM $2 AND token_hash=$3",
+        params![command.to_string(), registration.map(|r| r.to_string()), Sha256::digest(token.as_bytes()).to_vec()],
+        |r| r.get::<_, Vec<u8>>(0)).optional()?.ok_or(StoreError::NotFound)?;
+    let (root, project, role) = agent_context(db, runner, command)?.ok_or(StoreError::NotFound)?;
+    if pinned != context_hash(root, project, &role) { return Err(StoreError::NotFound); }
+    Ok((project, role))
+}
+
 pub(crate) enum AgentUse {
     Metadata(Vec<Metadata>),
     Value(String),
@@ -590,24 +602,7 @@ impl Store {
     ) -> Result<AgentUse> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        let pinned = tx
-            .query_row(
-                "SELECT context_hash FROM settings_value_run_grants WHERE command_id=$1
-            AND registration_id IS NOT DISTINCT FROM $2 AND token_hash=$3",
-                params![
-                    command.to_string(),
-                    registration.map(|r| r.to_string()),
-                    Sha256::digest(token.as_bytes()).to_vec()
-                ],
-                |r| r.get::<_, Vec<u8>>(0),
-            )
-            .optional()?
-            .ok_or(StoreError::NotFound)?;
-        let (root, project, role) =
-            agent_context(&tx, runner, command)?.ok_or(StoreError::NotFound)?;
-        if pinned != context_hash(root, project, &role) {
-            return Err(StoreError::NotFound);
-        }
+        let (project, role) = authenticated_context(&tx, runner, registration, command, token)?;
         let consumer = Consumer::Agent(&role);
         match tool {
             Tool::List => Ok(AgentUse::Metadata(agent_list(
@@ -646,6 +641,21 @@ impl Store {
                 )?))
             }
         }
+    }
+
+    pub(crate) fn diagnostic_runners(&self, runner: RunnerId, registration: Option<RegistrationId>,
+        command: CommandId, token: &str) -> Result<BTreeSet<RunnerId>> {
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        let (project, _) = authenticated_context(&tx, runner, registration, command, token)?;
+        let project = super::relational::load_project(&tx, project)?;
+        let mut runners: BTreeSet<_> = project.runner_bindings.keys().chain(project.mirrors.keys()).copied().collect();
+        let mut statement = tx.prepare("SELECT DISTINCT runner_id FROM streams WHERE project_id=$1")?;
+        for id in statement.query_map([project.id.to_string()], |r| r.get::<_, String>(0))? {
+            runners.insert(id?.parse().map_err(|_| StoreError::Internal)?);
+        }
+        runners.remove(&super::factory_merger::actor());
+        Ok(runners)
     }
 
     pub(super) fn release_script_inputs(

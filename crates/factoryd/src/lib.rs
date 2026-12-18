@@ -31,6 +31,7 @@ mod direct_routes;
 mod desktop;
 mod knowledge_routes;
 mod project_knowledge_tool;
+mod runner_diagnostics;
 mod settings_values;
 mod live;
 mod mcp_probe;
@@ -140,6 +141,7 @@ struct App {
     releases: Arc<tokio::sync::Mutex<releases::Runners>>,
     snapshot_work: snapshot_work::Gate,
     file_previews: Arc<file_preview::Broker>,
+    runner_diagnostics: Arc<runner_diagnostics::Broker>,
 }
 
 mod work_wakeup;
@@ -166,6 +168,7 @@ pub fn router_with_shutdown(
         releases: Default::default(),
         snapshot_work: Default::default(),
         file_previews: Default::default(),
+        runner_diagnostics: Default::default(),
     };
     Router::new()
         .route("/v1/desktop/projects/{id}/intents", get(indexed_intents))
@@ -436,6 +439,9 @@ pub fn router_with_shutdown(
         .route("/v1/commands/{id}/archive", get(archive_routes::read))
         .route("/v1/commands/{id}/file-preview", post(file_preview::read))
         .route("/v1/runners/{runner}/file-preview", get(file_preview::poll))
+        .route("/v1/runners/{runner}/diagnostics", get(runner_diagnostics::poll))
+        .route("/v1/runners/{runner}/diagnostics/{id}", post(runner_diagnostics::report))
+        .route("/runner-diagnostics-runtime/{runner}/{command}", post(runner_diagnostics::agent))
         .route("/v1/runners/{runner}/file-preview/{id}", post(file_preview::report))
         .route("/v1/commands/{id}/subagents", get(archive_routes::subagents))
         .route("/v1/commands/{id}/subagents/{child}", get(archive_routes::subagent_window))
@@ -701,6 +707,7 @@ async fn authenticate(State(app): State<App>, mut request: Request, next: Next) 
     ) || request.uri().path().starts_with("/mcp-runtime/")
         || request.uri().path().starts_with("/project-knowledge-runtime/")
         || request.uri().path().starts_with("/values-runtime/")
+        || request.uri().path().starts_with("/runner-diagnostics-runtime/")
     {
         return next.run(request).await;
     }

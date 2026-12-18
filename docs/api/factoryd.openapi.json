@@ -18175,6 +18175,322 @@
         }
       }
     },
+    "/v1/runners/{runner}/diagnostics": {
+      "get": {
+        "operationId": "get_v1_runners_runner_diagnostics",
+        "tags": [
+          "runner_diagnostics"
+        ],
+        "summary": "Poll",
+        "description": "Implemented by `runner_diagnostics::poll` in `crates/factoryd/src/runner_diagnostics.rs`.",
+        "x-rust-handler": "runner_diagnostics::poll",
+        "x-rust-source": "crates/factoryd/src/runner_diagnostics.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runners/{runner}/diagnostics/{id}": {
+      "post": {
+        "operationId": "post_v1_runners_runner_diagnostics_id",
+        "tags": [
+          "runner_diagnostics"
+        ],
+        "summary": "Report",
+        "description": "Implemented by `runner_diagnostics::report` in `crates/factoryd/src/runner_diagnostics.rs`.",
+        "x-rust-handler": "runner_diagnostics::report",
+        "x-rust-source": "crates/factoryd/src/runner_diagnostics.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RequestId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.runner_diagnostics.Page"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runner-diagnostics-runtime/{runner}/{command}": {
+      "post": {
+        "operationId": "post_runner_diagnostics_runtime_runner_command",
+        "tags": [
+          "runner_diagnostics"
+        ],
+        "summary": "Agent",
+        "description": "Implemented by `runner_diagnostics::agent` in `crates/factoryd/src/runner_diagnostics.rs`.",
+        "x-rust-handler": "runner_diagnostics::agent",
+        "x-rust-source": "crates/factoryd/src/runner_diagnostics.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "command",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SettingsValuesRunGrant": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.runner_diagnostics.Query"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/runners/{runner}/file-preview/{id}": {
       "post": {
         "operationId": "post_v1_runners_runner_file_preview_id",
@@ -30994,15 +31310,15 @@
         "scheme": "bearer",
         "description": "Short-lived per-command MCP lease token, not a Factory device token."
       },
-      "ProjectKnowledgeGrant": {
-        "type": "http",
-        "scheme": "bearer",
-        "description": "Read-only grant bound to the current Factory command and Runner registration"
-      },
       "SettingsValuesRunGrant": {
         "type": "http",
         "scheme": "bearer",
         "description": "Grant bound to the active Factory command, role, project and Runner registration"
+      },
+      "ProjectKnowledgeGrant": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Read-only grant bound to the current Factory command and Runner registration"
       }
     },
     "schemas": {
@@ -43852,6 +44168,129 @@
       "protocol.releases.Values": {
         "type": "object",
         "additionalProperties": {}
+      },
+      "protocol.runner_diagnostics.Line": {
+        "type": "object",
+        "properties": {
+          "at_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at_ms",
+          "text"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/runner_diagnostics.rs"
+      },
+      "protocol.runner_diagnostics.Page": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "const": "ok"
+              },
+              "lines": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/protocol.runner_diagnostics.Line"
+                }
+              },
+              "next_cursor": {
+                "type": "string"
+              },
+              "has_more": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "status",
+              "lines",
+              "next_cursor",
+              "has_more"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "const": "error"
+              },
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "code"
+            ]
+          }
+        ],
+        "x-rust-source": "crates/factory-protocol/src/runner_diagnostics.rs"
+      },
+      "protocol.runner_diagnostics.Query": {
+        "type": "object",
+        "properties": {
+          "runner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.RunnerId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "since_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "until_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lines": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/runner_diagnostics.rs"
       },
       "protocol.settings_values.Catalog": {
         "type": "object",

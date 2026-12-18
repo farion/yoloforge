@@ -19,6 +19,7 @@ pub(crate) struct Lease {
     ready: watch::Receiver<Option<Registration>>,
     task: JoinHandle<ClientError>,
     file_previews: Option<JoinHandle<()>>,
+    diagnostics: Option<JoinHandle<()>>,
     usage_task: Option<JoinHandle<()>>,
     usage: watch::Sender<Option<factory_protocol::provider_usage::ProviderUsage>>,
 }
@@ -128,7 +129,7 @@ impl Lease {
                 }
             }
         });
-        Self { ready, task, file_previews: None, usage_task: None, usage }
+        Self { ready, task, file_previews: None, diagnostics: None, usage_task: None, usage }
     }
 
     pub(crate) fn start_claude_usage(&mut self, settings: Option<PathBuf>) {
@@ -145,6 +146,7 @@ impl Lease {
     }
 
     pub(crate) fn start_file_previews(&mut self, client: FactoryClient, runner: RunnerId, registration: factory_core::RegistrationId, journal: PathBuf) {
+        self.diagnostics = Some(tokio::spawn(super::runner_diagnostics::listen(client.clone(), runner, registration)));
         self.file_previews = Some(tokio::spawn(super::file_preview::listen(client, runner, registration, journal)));
     }
 
@@ -165,6 +167,7 @@ impl Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         if let Some(task) = &self.file_previews { task.abort(); }
+        if let Some(task) = &self.diagnostics { task.abort(); }
         if let Some(task) = &self.usage_task { task.abort(); }
         self.task.abort();
     }
