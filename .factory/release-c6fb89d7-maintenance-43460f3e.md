@@ -24,3 +24,21 @@ unchanged compilation-free 28-second process-group watchdog. Full output:
 This records verification of the existing repair, not a new product fix.
 Original run history was preserved. No services started, release rerun,
 push, tag, upload, deployment or other release effects occurred.
+
+## Reinspection at `a5a0e504`
+
+Direct source inspection confirms the same diagnosis and existing bounded
+reporting repair in `crates/factory-runner/src/releases.rs:313-364`.
+The historical tail does not identify the underlying connectivity failure or
+support another safe code change. Reviewed the inert transient-recovery,
+retry-exhaustion, permanent-error and invalid-response fixtures.
+
+Reviewed the Rust/Node/Android preflight, exact-commit fresh/resume release
+authorization, and CI native platform builds and extracted-package checks.
+No scripts, checks or `.factory/release.json` inputs changed.
+The unchanged integration gate passed once under its 28-second watchdog,
+including all 11 API tests. Full output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-current-maintenance-validation.log`.
+
+This is a verification record, not a new technical repair. Prior history remains
+intact. No services started, release rerun, push, tag, upload or deployment occurred.
