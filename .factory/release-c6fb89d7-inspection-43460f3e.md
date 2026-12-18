@@ -1,3 +1,21 @@
+## Inspection at `02576c35`
+
+The supplied historical tail identifies `ClientError::Transport` (“Factory
+nicht erreichbar”), not an Android lint diagnostic. Source inspection confirms
+the existing repair retries reporting with one receipt and unchanged payload,
+at most three attempts within 30 seconds; permanent errors propagate and release
+execution is not replayed. The tail establishes no additional defect to repair.
+
+Reviewed the Rust/Node/Android preflight, exact-commit fresh/resume release gate,
+and CI native platform/package publication prerequisites. The compilation-free
+integration worker retains its 28-second watchdog. `bash .factory/validate.sh`
+passed once, including 11 API tests; output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-current-validation.log`.
+
+This records verification of the existing repair, not a new technical fix.
+Scripts, checks, release inputs and original run history remain unchanged.
+No services, release rerun, push, tag, upload or deployment occurred.
+
 # Release c6fb89d7: maintenance inspection
 
 Input: `factory_project_merge=43460f3e0de964e0730faece423258c0cf2d3a3d`.
