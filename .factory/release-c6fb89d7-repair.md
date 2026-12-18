@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `ee0fd5b7`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+reporting-transport failure, not a Gradle lint diagnostic. Source inspection
+confirms the existing receipt-stable retry wrapper: three attempts within
+30 seconds, below the 45-second server lease; permanent errors propagate and
+release execution is never retried. Since repair baseline `e1c455ab`, only this
+record changed. No additional code repair is supported by this historical tail.
+
+Reviewed the 28-second integration watchdog, full release preflight,
+exact-commit authorization, and CI platform/package gates. Checks, release
+inputs, and original run history remain unchanged. Previously successful tests
+were not repeated; no new test execution is claimed. No services, release,
+push, tag, upload, deployment, or other external effect ran.
+
 ## Reinspection at `06c43bb8`
 
 The repeated historical tail reports Runner-to-Factory transport loss, not an
