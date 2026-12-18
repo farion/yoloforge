@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `905bea44`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+Runner-to-Factory reporting transport failure. Source inspection confirms
+`ClientError::Transport` renders the reported message, and release execution
+already uses receipt-stable retries (three attempts within 30 seconds) below
+the 45-second execution lease. Permanent errors propagate; the script itself
+is never retried. The tail contains no Gradle failure diagnostic.
+
+Only this record differs from repair baseline `e1c455ab`; no additional
+technical repair is supported. Reviewed the 28-second integration watchdog,
+full Rust/Node/Android preflight, exact-commit release authorization, and CI
+native platform/package gates. Checks, scripts, release input contract and
+original run history remain unchanged. Previously successful tests were not
+repeated; no new test execution is claimed. No services, release, push, tag,
+upload or deployment ran.
+
 ## Reinspection at `ee0fd5b7`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
