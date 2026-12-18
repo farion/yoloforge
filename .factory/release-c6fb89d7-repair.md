@@ -162,3 +162,23 @@ The 28-second integration watchdog, full release preflight, four-platform native
 build/package matrix, signed Android checks, and pre-publication package
 verification remain intact. Release inputs and run history are unchanged.
 No release, service, or external effect was started.
+
+## Integrator verification from a168db0c
+
+The same retained failure is already repaired. Inspected the execution reporter,
+shared response decoder, atomic receipt/log persistence, 45-second lease, both
+gate scripts, release preparation, and CI/platform/package paths. No new defect
+is established by the supplied tail, so no additional product or script change
+was made.
+
+Verification passed: integration gate (11 API tests), 30 preflight-policy tests,
+eight offline release/Play tests, and Bash syntax checks for both gates and
+deployment/local-runner/SSH scripts. Logs:
+`/data/factory.sqlite3.opencode/tmp/opencode/integrator-c6fb-a168-policy.log` and
+`/data/factory.sqlite3.opencode/tmp/opencode/integrator-c6fb-a168-play.log`.
+Cargo/rustc are unavailable; Rust tests were not run locally.
+
+The cache-independent 28-second integration watchdog, full release preflight,
+platform builds, signing, packaging checks, release input contract, and original
+run history remain unchanged. No release, service, tag, upload, push, deployment,
+or other external effect was started.
