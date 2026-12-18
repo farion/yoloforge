@@ -51,6 +51,7 @@ final class Api {
         if (pingMillis >= 0) connection.setRequestProperty("x-factory-ping-ms", Long.toString(pingMillis));
         if (FactoryRoute.internet(base)) connection.setRequestProperty("x-factory-client-internet", "true");
         if (token != null) connection.setRequestProperty("Authorization", "Bearer " + token);
+        NavigationLoad.opened(connection);
         return connection;
     }
     JSONObject request(String method, String path, JSONObject body) throws Exception {
@@ -219,7 +220,7 @@ final class Api {
             int status=connection.getResponseCode();
             if(status==200) pingMillis=Math.max(1,Math.min(60000,(System.nanoTime()-started)/1000000));
             return status;
-        }finally{connection.disconnect();}
+        }finally{NavigationLoad.closed(connection);connection.disconnect();}
     }
     JSONArray array(String path) throws Exception {
         return (JSONArray) requestJson("GET",path,null);
@@ -299,7 +300,7 @@ final class Api {
             }
             int limit=path.equals(VIEW_PATH)?200_000:16 * 1024 * 1024;
             try (InputStream in = connection.getInputStream()) { return new JSONTokener(new String(read(in,limit), StandardCharsets.UTF_8)).nextValue(); }
-        } finally { connection.disconnect(); }
+        } finally { NavigationLoad.closed(connection);connection.disconnect(); }
     }
     static boolean missingIntentSettingsRoute(String body){
         try{
