@@ -109,3 +109,22 @@ The integration worker remains compilation-free under its 28-second watchdog.
 This is a verification record, not a new repair. Release inputs, checks, scripts
 and prior history are unchanged. No services started, release rerun, push, tag,
 upload or deployment occurred.
+
+## Verification at `d1326365`
+
+The supplied historical error is `ClientError::Transport` (“Factory nicht
+erreichbar”), not a Gradle lint diagnostic. Inspected the existing reporting
+repair: one receipt and unchanged payload, three transient attempts within
+30 seconds, no permanent-error retry and no release execution replay. Server
+receipt writes remain transactional with a 45-second lease. The supplied tail
+does not identify the network outage's cause or establish another defect.
+
+Reviewed the Rust/Node/Android preflight, exact-commit fresh/resume release
+authorization and CI platform/package publication prerequisites. The integration
+gate remains cache-independent under its 28-second process-group watchdog.
+`bash .factory/validate.sh` passed once, including 11 API tests. Output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-d1326365-validation.log`.
+
+No speculative code repair was made. Scripts, checks, release inputs and
+original run history remain unchanged. No services started, release rerun,
+push, tag, upload or deployment occurred.
