@@ -1,5 +1,19 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `8a95d82c`
+
+The supplied historical tail reports Runner-to-Factory transport failure, not
+an Android lint error. Current `releases::execute` already uses receipt-stable
+report retries: three attempts within 30 seconds, below the 45-second server
+lease. Permanent errors propagate; release execution is never retried.
+Only this record differs from repair baseline `e1c455ab`; no additional code
+defect is established by this repeated output.
+
+Inspected the cache-independent 28-second integration watchdog, full preflight,
+exact-commit release authorization and native platform/package CI gates.
+Scripts, checks, release input contract and original run history remain unchanged.
+No tests were repeated and no service, release, push, tag, upload or deployment ran.
+
 ## Reinspection at `a0dec429`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
