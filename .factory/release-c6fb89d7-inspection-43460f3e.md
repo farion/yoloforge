@@ -19,3 +19,21 @@ contracts were changed. Existing run history remains intact.
 
 This is a diagnosis-only commit, not a new technical fix. No tests were repeated,
 services started, release rerun, push, tag, upload or deployment performed.
+
+## Reinspection at `fdd3d394`
+
+The same retained failure still identifies report transport, not a failing
+Gradle check. Direct source inspection confirms the existing bounded retry
+in `crates/factory-runner/src/releases.rs:343-364`, stable report receipts,
+and transactional deduplication in `crates/factoryd/src/store/releases.rs`.
+The existing offline fixtures cover transient recovery, exhausted retries,
+permanent errors and single script execution. The tail does not identify the
+network outage's cause; another technical change would be speculative.
+
+Verified that the integration worker remains cache-independent under its
+28-second watchdog, and that fresh/resumed releases require exact-commit
+gate evidence. Full Rust/Node/Android checks, native builds, platform
+packaging and checksum verification remain in the release/CI paths before
+publication. No script, check, release input or historical record was changed.
+No tests or release execution were repeated, no services started, and no
+external effects performed. This update records inspection only.
