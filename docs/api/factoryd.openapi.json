@@ -43606,6 +43606,9 @@
           "integration": {
             "$ref": "#/components/schemas/protocol.project_sync.IntegrationActivity"
           },
+          "integrator": {
+            "$ref": "#/components/schemas/protocol.project_sync.IntegrationActivity"
+          },
           "local_targets": {
             "$ref": "#/components/schemas/protocol.project_sync.LocalTargetActivity"
           }

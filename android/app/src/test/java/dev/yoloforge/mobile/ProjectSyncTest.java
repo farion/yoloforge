@@ -6,6 +6,40 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectSyncTest {
+    @Test public void generalIntegratorWorkNeverAnimatesCurrentProjectOrFactory() throws Exception {
+        String project="p",runner=java.util.UUID.randomUUID().toString(),head="a".repeat(40);
+        JSONObject integration=new JSONObject();
+        JSONObject general=new JSONObject().put("waiting",1).put("working",true);
+        JSONObject copies=new JSONObject().put("waiting",0).put("working",false);
+        JSONObject state=new JSONObject().put("head",head).put("integration",integration)
+            .put("integrator",general).put("local_targets",copies);
+        JSONObject response=new JSONObject().put("state",state).put("runners",new JSONArray().put(
+            new JSONObject().put("id",runner).put("connection","online")
+                .put("project_sync_status",new JSONObject().put(project,
+                    new JSONObject().put("applied",head).put("confirmed",true)))));
+        for(boolean working:new boolean[]{true,false})for(boolean blocked:new boolean[]{false,true}){
+            general.put("working",working).put("blocked",blocked);
+            ProjectSync sync=ProjectSync.fromStatus(response,project,true);
+            assertEquals(ProjectSync.Status.CURRENT,sync.summary);
+            assertEquals(ProjectSync.Status.CURRENT,sync.factoryStatus(true));
+            assertEquals(FactoryStyle.GREEN,sync.summary.color());
+            assertEquals("",sync.validationDetail());
+        }
+        integration.put("waiting",1);
+        ProjectSync sync=ProjectSync.fromStatus(response,project,true);
+        assertEquals(ProjectSync.Status.QUEUED,sync.summary);
+        assertEquals(ProjectSync.Status.QUEUED,sync.factoryStatus(true));
+        integration.put("working",true);
+        sync=ProjectSync.fromStatus(response,project,true);
+        assertEquals(ProjectSync.Status.RUNNING,sync.summary);
+        assertEquals(ProjectSync.Status.RUNNING,sync.factoryStatus(true));
+        integration.put("working",false).put("blocked",true);
+        assertEquals(ProjectSync.Status.RETRYING,ProjectSync.fromStatus(response,project,true).summary);
+        integration.remove("waiting");integration.remove("blocked");
+        copies.put("working",true);
+        assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,project,true).summary);
+    }
+
     @Test public void localCopyRemovalTargetsOnlyOneProjectAndDesktop() {
         String project=java.util.UUID.randomUUID().toString(),desktop=java.util.UUID.randomUUID().toString();
         String path=ProjectSync.targetRemovalPath(project,desktop);
@@ -52,7 +86,7 @@ public class ProjectSyncTest {
         assertFalse(sync.validationDetail().contains("Exit"));
         assertEquals(FactoryStyle.BLUE,sync.validationColor());
         state.getJSONObject("integration").remove("check");
-        assertEquals("Integrator synchronisiert.",ProjectSync.fromStatus(response,"p",true).validationDetail());
+        assertEquals("Git-Projektabgleich läuft",ProjectSync.fromStatus(response,"p",true).validationDetail());
     }
 
     @Test public void showsDistanceOnlyForTheMatchingFactoryHeadAndCopy() throws Exception {
