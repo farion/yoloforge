@@ -786,8 +786,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         button.setOnClickListener(v->open.run());
         LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,dp(40),1);
         size.setMarginStart(dp(4));parent.addView(button,size);
-        ImageView gear=icon(R.drawable.ic_gear_six,BLUE);
-        button.addView(gear,new LinearLayout.LayoutParams(dp(16),dp(16)));
         ImageView agent=icon(resource,TEXT);
         button.addView(agent,new LinearLayout.LayoutParams(dp(18),dp(18)));
         actionAvailability(button,online?null:"Keine Verbindung zur Factory.",label);
@@ -801,12 +799,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(roles[i].equals(session.optString("role"))
                         &&Arrays.asList("accepted","finalizing").contains(session.optString("state")))working=true;
             LinearLayout button=(LinearLayout)buttons.getChildAt(i);
-            ImageView gear=(ImageView)button.getChildAt(0);
-            boolean changed=gear.getVisibility()!=(working?View.VISIBLE:View.GONE);
-            gear.setVisibility(working?View.VISIBLE:View.GONE);
-            LinearLayout.LayoutParams params=(LinearLayout.LayoutParams)gear.getLayoutParams();
-            params.setMarginEnd(dp(working?4:0));gear.setLayoutParams(params);
-            if(changed||gear.getTag()==null){animateNavigationGear(gear,working);gear.setTag(working);}
+            ImageView agent=(ImageView)button.getChildAt(0);
+            if(!Boolean.valueOf(working).equals(agent.getTag())){
+                agent.clearAnimation();
+                agent.setColorFilter(working?BLUE:TEXT);
+                if(working)pulseWorkIcon(agent);
+                agent.setTag(working);
+            }
             actionAvailability(button,online?null:"Keine Verbindung zur Factory.",button.getContentDescription().toString());
         }
     }
