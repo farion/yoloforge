@@ -173,11 +173,30 @@ def run_integration(source, env):
     return status
 
 
+def failure_excerpt(lines):
+    """Keep earlier Cargo failures visible after later gate partitions finish."""
+    selected = set()
+    markers = re.compile(r"panicked at|^error(?:\[|:)|^failures:|"
+                         r"^test result: FAILED|^test .* \.\.\. FAILED")
+    for index, line in enumerate(lines):
+        if markers.search(line):
+            selected.update(range(max(0, index - 2), min(len(lines), index + 9)))
+    # Non-Cargo tools and startup errors still need a useful diagnostic tail.
+    if not selected:
+        selected.update(range(max(0, len(lines) - 20), len(lines)))
+    text = "".join(lines[index] for index in sorted(selected))
+    limit = 12000
+    if len(text) > limit:
+        text = text[:limit // 2] + "\n[diagnostic excerpt truncated; full output above]\n" + text[-limit // 2:]
+    return text.rstrip()
+
+
 def run_checks(source, scopes, target, env):
     failed = []
     for android, command in checks(scopes, target):
         label = shlex.join(command)
         print(f"\nPREFLIGHT: {label}", flush=True)
+        lines = []
         try:
             command_env = env
             if command[:len(CORE_RUST_CHECK)] == CORE_RUST_CHECK:
@@ -186,7 +205,6 @@ def run_checks(source, scopes, target, env):
                                        env=command_env, stdout=subprocess.PIPE,
                                        stderr=subprocess.STDOUT, text=True,
                                        encoding="utf-8", errors="replace")
-            lines = []
             for line in process.stdout:
                 print(line, end="", flush=True)
                 lines.append(line)
@@ -195,14 +213,20 @@ def run_checks(source, scopes, target, env):
             if code == 0 and command[:2] == ["cargo", "test"]:
                 if not any(re.search(r"test result: ok\. [1-9]\d* passed;", line) for line in lines):
                     code = 1
-                    print("PREFLIGHT ERROR: no Rust tests passed for this command.", flush=True)
+                    diagnostic = "PREFLIGHT ERROR: no Rust tests passed for this command.\n"
+                    lines.append(diagnostic)
+                    print(diagnostic, end="", flush=True)
         except OSError as error:
             code = 1
-            print(f"PREFLIGHT ERROR: {error}", flush=True)
+            diagnostic = f"PREFLIGHT ERROR: {error}\n"
+            lines.append(diagnostic)
+            print(diagnostic, end="", flush=True)
         if code:
-            failed.append(label)
+            failed.append((label, code, failure_excerpt(lines)))
     if failed:
-        print("\nPREFLIGHT FAILED:\n" + "\n".join(f"  {item}" for item in failed), flush=True)
+        print("\nPREFLIGHT FAILED:", flush=True)
+        for label, code, excerpt in failed:
+            print(f"\n  {label}\n  exit status: {code}\n{excerpt}", flush=True)
         return 1
     print("\nPREFLIGHT PASSED (shared database-free checks; release packaging is separate).", flush=True)
     return 0

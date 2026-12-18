@@ -14,6 +14,68 @@ spec.loader.exec_module(preflight)
 
 
 class PreflightTests(unittest.TestCase):
+    def test_failure_excerpt_retains_early_panics_and_bounds_large_diagnostics(self):
+        lines = ["test earlier ... ok\n"] * 100
+        lines += ["thread 'domain::case' panicked at src/domain.rs:42:9:\n",
+                  "assertion `left == right` failed\n", "  left: 1\n", " right: 2\n"]
+        lines += ["test later ... ok\n"] * 1000
+        lines += ["test result: FAILED. 1 failed\n"]
+        excerpt = preflight.failure_excerpt(lines)
+        self.assertIn("src/domain.rs:42:9", excerpt)
+        self.assertIn("left: 1", excerpt)
+        self.assertIn("test result: FAILED", excerpt)
+        self.assertLess(len(excerpt), 2000)
+        huge = preflight.failure_excerpt(["error: " + "x" * 20000 + "\n"])
+        self.assertLess(len(huge), 12100)
+        self.assertIn("truncated", huge)
+
+    def test_gate_summary_preserves_failure_after_later_success_without_retries(self):
+        from unittest.mock import Mock
+        failed = ["cargo", "test", "--no-fail-fast"]
+        passed = ["fixture", "android"]
+        process1 = Mock(stdout=io.StringIO(
+            "thread 'case' panicked at src/case.rs:12:\nexpected receipt\n"
+            "test result: FAILED. 1 failed\n"))
+        process1.wait.return_value = 101
+        process2 = Mock(stdout=io.StringIO("BUILD SUCCESSFUL\n"))
+        process2.wait.return_value = 0
+        with patch.object(preflight, "checks", return_value=[
+                (False, failed), (True, passed)]), \
+                patch.object(preflight.subprocess, "Popen",
+                             side_effect=[process1, process2]) as run, \
+                patch("sys.stdout", new_callable=io.StringIO) as log:
+            self.assertEqual(preflight.run_checks(Path("."), ["native", "android"], None, {}), 1)
+        self.assertEqual(run.call_count, 2)
+        summary = log.getvalue().split("PREFLIGHT FAILED:")[1]
+        self.assertIn("cargo test --no-fail-fast", summary)
+        self.assertIn("exit status: 101", summary)
+        self.assertIn("src/case.rs:12", summary)
+        self.assertIn("expected receipt", summary)
+        self.assertNotIn("fixture android", summary)
+
+    def test_gate_summary_handles_success_empty_rust_tests_and_startup_errors(self):
+        from unittest.mock import Mock
+        for code, output, expected in [
+                (0, "test result: ok. 1 passed; 0 failed;\n", 0),
+                (0, "test result: ok. 0 passed; 0 failed;\n", 1),
+                (1, "linker failed\n", 1)]:
+            process = Mock(stdout=io.StringIO(output))
+            process.wait.return_value = code
+            with self.subTest(code=code, output=output), \
+                    patch.object(preflight, "checks", return_value=[
+                        (False, ["cargo", "test"])]), \
+                    patch.object(preflight.subprocess, "Popen", return_value=process), \
+                    patch("sys.stdout", new_callable=io.StringIO) as log:
+                self.assertEqual(preflight.run_checks(Path("."), ["native"], None, {}), expected)
+                self.assertEqual("PREFLIGHT FAILED:" in log.getvalue(), bool(expected))
+                if expected and code == 0:
+                    self.assertIn("no Rust tests passed", log.getvalue().split("PREFLIGHT FAILED:")[1])
+        with patch.object(preflight, "checks", return_value=[(False, ["absent"])]), \
+                patch.object(preflight.subprocess, "Popen", side_effect=FileNotFoundError("absent")), \
+                patch("sys.stdout", new_callable=io.StringIO) as log:
+            self.assertEqual(preflight.run_checks(Path("."), ["native"], None, {}), 1)
+        self.assertIn("absent", log.getvalue().split("PREFLIGHT FAILED:")[1])
+
     def test_shell_entrypoints_stay_lf_with_windows_checkout_settings(self):
         import subprocess
         root = Path(__file__).resolve().parents[1]
