@@ -11,7 +11,7 @@ final class DirectOptions {
     final List<Model> models=new ArrayList<>();
     final List<Mcp> mcps=new ArrayList<>();
 
-    DirectOptions(){models.add(new Model("Default",null));}
+    DirectOptions(){models.add(new Model("Default Modell",null));}
     static boolean factoryEngineer(IntentFlow flow,boolean engineer){
         return engineer&&flow.supports(FACTORY_ENGINEER_CAPABILITY);
     }
