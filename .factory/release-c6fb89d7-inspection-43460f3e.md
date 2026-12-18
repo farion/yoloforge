@@ -599,3 +599,24 @@ unchanged cache-independent 28-second process-group watchdog.
 Log: `/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-c93dc9ac-gate.log`.
 This records verification only. No services started, release rerun, push,
 tag, upload or deployment occurred.
+
+## Maintenance verification at `2cd4ed07`
+
+The supplied historical failure maps to Runner-to-Factory
+`ClientError::Transport` (“Factory nicht erreichbar”), not Android lint.
+Inspected the existing reporting repair and offline fixtures: one receipt,
+unchanged payload, at most three transient attempts within 30 seconds,
+permanent errors propagated, and no replay of release execution. The tail
+does not identify the underlying connectivity failure or establish another
+defect supporting a safe code change.
+
+Reviewed shared Rust/Node/Android preflight, fresh/resume exact-commit
+authorization, and CI native platform builds, extracted-package tests and
+complete-release checksum verification before publication. Scripts, checks,
+`.factory/release.json` and previous history remain unchanged.
+
+`bash .factory/validate.sh` passed once, including 11 API tests, under its
+unchanged compilation-free 28-second process-group watchdog. Log:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-2cd4ed07-gate.log`.
+This records verification of the existing repair, not a new technical fix.
+No services started, release rerun, push, tag, upload or deployment occurred.
