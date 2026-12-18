@@ -2851,3 +2851,18 @@ to `e1c455ab` are preserved. Scripts, checks, `.factory/release.json`, and origi
 run history remain unchanged. Previously successful tests were not repeated;
 no new test execution is claimed. No services, release, push, tag, upload, or
 deployment ran.
+
+## Integrator reinspection from `a88b069f`
+
+The retained failure is `ClientError::Transport` (“Factory nicht erreichbar”),
+not a Gradle lint diagnostic. Source inspection confirms the existing repair:
+receipt-stable reporting retries, at most three attempts within 30 seconds,
+transactional server receipt/log persistence, and a 45-second execution lease.
+Permanent errors propagate; release execution is not retried. No additional
+technical repair is supported by this historical output.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release gate, 28-second
+integration watchdog, and CI platform/package publication dependencies.
+Scripts, checks, release inputs, unrelated work, and original run history remain
+unchanged. No tests were repeated or new results claimed. No services, release,
+push, tag, upload, or deployment ran. This commit records inspection only.
