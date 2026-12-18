@@ -35,6 +35,17 @@ and original run history remain unchanged. No release or external effect ran.
 
 ## Failure and repair
 
+### Duplicate maintenance at `1d3755a3`
+
+Rechecked request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4` against the
+current source. Since the previously verified `e1c455ab`, only this record
+changed. The execution wrapper still uses receipt-stable reporting retries,
+response-body failures still map to transport errors, and the server lease
+remains 45 seconds. The supplied tail establishes no additional defect.
+Existing successful checks were not repeated solely for evidence. Integration
+and release gates, CI coverage, release inputs, and run history are unchanged.
+No release, service, or external effect was started.
+
 The retained tail ends during Android lint with `Release failed: Factory nicht
 erreichbar`. That text comes from the runner's error handler, not Gradle. An
 `update_release` transport error propagated out of the progress loop immediately;
