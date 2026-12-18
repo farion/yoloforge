@@ -1,5 +1,18 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Maintenance request b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4
+
+This request repeats the retained failure with no intervening source changes:
+HEAD is `12111fd1` and the working tree was clean. The preceding verification
+therefore still applies: integration gate, 30 policy tests, eight inert release
+tests, and shell syntax checks passed. Tests were not repeated solely to create
+more evidence; Cargo/rustc remain unavailable in this environment.
+
+The reporting transport failure is covered by the existing receipt-backed retry,
+response-body transport handling, and execution-lease repairs. The tail supplies
+no additional product or script defect. Gates, CI coverage, release inputs, and
+historical runs are unchanged. No release or external effect was repeated.
+
 ## Failure and repair
 
 The retained tail ends during Android lint with `Release failed: Factory nicht
