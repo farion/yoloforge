@@ -13,35 +13,34 @@ final class ProviderUsageView {
         long now=System.currentTimeMillis();
         Double remaining=ProviderUsage.remaining(data,now,online);
         LinearLayout row=new LinearLayout(context);row.setOrientation(LinearLayout.VERTICAL);
-        row.setMinimumHeight(FactoryStyle.dp(context,44));
-        int inset=FactoryStyle.dp(context,4);
-        row.setPadding(0,inset,0,inset);
+        row.setPadding(0,FactoryStyle.dp(context,4),0,FactoryStyle.dp(context,16));
         LinearLayout labels=new LinearLayout(context);
         TextView name=new TextView(context);
-        android.text.SpannableString caption=new android.text.SpannableString(ProviderUsage.rowLabel(data));
-        int providerStart=data.optString("name").length();
-        if(caption.length()>providerStart){
-            caption.setSpan(new android.text.style.ForegroundColorSpan(FactoryStyle.MUTED),
-                providerStart,caption.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            caption.setSpan(new android.text.style.RelativeSizeSpan(11f/13f),
-                providerStart,caption.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        }
-        name.setText(caption);name.setTextColor(FactoryStyle.TEXT);
-        name.setTextSize(13);name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setText(data.optString("name"));name.setTextColor(FactoryStyle.TEXT);
+        name.setTextSize(13);
         labels.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        TextView percent=new TextView(context);percent.setTextColor(FactoryStyle.MUTED);percent.setTextSize(12);
+        percent.setText(remaining==null?"—":String.format(java.util.Locale.getDefault(),"%.0f %%",remaining));
+        LinearLayout.LayoutParams percentParams=new LinearLayout.LayoutParams(-2,-2);
+        percentParams.setMarginStart(FactoryStyle.dp(context,12));
+        labels.addView(percent,percentParams);
+        row.addView(labels,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout secondary=new LinearLayout(context);
+        String caption=ProviderUsage.rowLabel(data);
+        TextView provider=new TextView(context);
+        provider.setText(caption.substring(data.optString("name").length()).trim());
+        provider.setTextSize(11);provider.setTextColor(FactoryStyle.MUTED);
+        secondary.addView(provider,new LinearLayout.LayoutParams(0,-2,1));
         String countdown=ProviderUsage.resetCountdown(data,now,online);
         if(countdown!=null){
             TextView reset=new TextView(context);reset.setText(countdown);reset.setTextSize(12);
             reset.setTextColor(FactoryStyle.MUTED);reset.setAlpha(0.7f);reset.setSingleLine(true);
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);
-            params.setMarginStart(FactoryStyle.dp(context,12));params.setMarginEnd(FactoryStyle.dp(context,10));
-            labels.addView(reset,params);
+            params.setMarginStart(FactoryStyle.dp(context,10));
+            secondary.addView(reset,params);
         }
-        TextView percent=new TextView(context);percent.setTextColor(FactoryStyle.MUTED);percent.setTextSize(12);
-        percent.setText(remaining==null?"—":String.format(java.util.Locale.getDefault(),"%.0f %%",remaining));
-        labels.addView(percent,new LinearLayout.LayoutParams(-2,-2));
-        row.addView(labels,new LinearLayout.LayoutParams(-1,-2));
-        View gap=new View(context);row.addView(gap,new LinearLayout.LayoutParams(-1,FactoryStyle.dp(context,8)));
+        row.addView(secondary,new LinearLayout.LayoutParams(-1,-2));
+        View gap=new View(context);row.addView(gap,new LinearLayout.LayoutParams(-1,FactoryStyle.dp(context,3)));
         row.addView(new Bar(context,remaining,ProviderUsage.remainingTimeFraction(data,now,online)),
             new LinearLayout.LayoutParams(-1,FactoryStyle.dp(context,10)));
         String details=ProviderUsage.details(data,online,now)+(error==null?"":"\n"+error);
