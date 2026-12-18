@@ -6288,6 +6288,8 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     assert!(!text.contains(&load), "{text:?}");
     let (_, spinner) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner_id)).unwrap();
     assert_eq!(spinner.center(), initial_pane.center());
+    // Sidebar agent-status reads share the request counter with archives.
+    let after_initial_render = app.next_request;
 
     let recent = (39..=70).map(|n| message(n, "assistant", format!("Antwort {n}"))).collect();
     app.backend.emit_for_test(Event::Archive(root, request, ArchiveRead::Latest, page(70, Some(39), recent)));
@@ -6297,7 +6299,8 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     assert!(bottom > 0.0 && text.contains(&"Antwort 70".into()), "{text:?}");
     assert_eq!(pane, initial_pane);
     assert_eq!(app.tabs[0].archives[&root].len(), 32);
-    assert_eq!(app.next_request, request + 1, "pending: {:?}", app.settings.pending.iter().map(|p| &p.path).collect::<Vec<_>>());
+    assert_eq!(app.next_request, after_initial_render,
+        "Receiving the latest page must not start another history read");
 
     let id = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap().0;
     app.tabs[0].follow = false;
@@ -7878,8 +7881,12 @@ fn check_task_list_layout(size: egui::Vec2) {
     assert!((preview.pos.x + preview.galley.job.wrap.max_width - pills.right()).abs() < 1.0);
     assert!(title.right() <= pills.left() && title.y_range().intersects(pills.y_range()), "{title:?} {pills:?}");
     let card: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-card", id)))).unwrap();
-    let milestone = painted_text(egui_phosphor::regular::PLUGS_CONNECTED).visual_bounding_rect();
-    assert!(metadata.right() < milestone.left(), "{metadata:?} {milestone:?}");
+    let milestone = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.text() == egui_phosphor::regular::PLUGS_CONNECTED
+            && card.contains_rect(text.visual_bounding_rect()) => Some(text.visual_bounding_rect()),
+        _ => None,
+    }).expect("Integration milestone inside the Intent card");
+    assert!(metadata.right() < milestone.left());
     assert!(card.contains_rect(milestone) && card.bottom() - milestone.bottom() < 20.0);
     let (_, border, _) = crate::overview::intent_card_appearance(s, &s.tickets[0]);
     assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
