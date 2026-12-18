@@ -1,5 +1,19 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `91823fa7`
+
+Request `c76217be838de09e02c6d17b81ad64b23cf8b6d0` supplies the same
+historical Factory connectivity failure; the tail contains no Gradle error.
+Only this maintenance record differs from `e1c455ab`. Direct inspection confirms
+the existing stable reporting receipt, at most three transport/server-error
+attempts within 30 seconds, and the server's 45-second lease. No additional
+product or script repair is supported by the supplied evidence.
+
+Reviewed the 28-second integration watchdog, full Rust/Node/Android preflight,
+exact-commit release gate before tagging, and native platform/package CI.
+Checks, release inputs, and original run history remain unchanged. No tests
+were repeated; no release, service, push, tag, upload, or deployment ran.
+
 ## Reinspection at `f6407ffb`
 
 Request `c76217be838de09e02c6d17b81ad64b23cf8b6d0` again supplies the
