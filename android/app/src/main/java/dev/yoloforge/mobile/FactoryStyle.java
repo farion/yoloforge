@@ -360,7 +360,7 @@ final class FactoryStyle {
     }
 
     static TextView pill(Context context,String text,int color) {
-        TextView view=label(context,text,12,color);
+        TextView view=label(context,text,12,android.graphics.Color.WHITE);
         view.setBackground(fill(context,pillFill(color),6));
         view.setPaddingRelative(dp(context,9),dp(context,4),dp(context,9),dp(context,4));
         view.setMaxLines(1);
@@ -422,7 +422,7 @@ final class FactoryStyle {
         if(view instanceof StatusPill pill) {
             if(pill.spin!=null){pill.spin.cancel();pill.spin=null;}
         }
-        view.setText(text);view.setTextColor(color);
+        view.setText(text);view.setTextColor(android.graphics.Color.WHITE);
         view.setBackground(fill(view.getContext(),pillFill(color),6));
         view.setTooltipText(text);
         if(icon==0){

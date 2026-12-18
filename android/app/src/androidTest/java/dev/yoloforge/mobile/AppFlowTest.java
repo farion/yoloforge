@@ -28,6 +28,25 @@ import org.json.JSONObject;
 /** Real Rust-server acceptance supplied by scripts/smoke-android.py; no model calls. */
 @RunWith(AndroidJUnit4.class)
 public final class AppFlowTest {
+    @Test public void pillsKeepWhiteTextForEveryStatusColor() {
+        var instrumentation=InstrumentationRegistry.getInstrumentation();
+        var context=instrumentation.getTargetContext();
+        instrumentation.runOnMainSync(()->{
+            TextView status=FactoryStyle.statusPill(context,"Status",FactoryStyle.BLUE);
+            for(int color:new int[]{FactoryStyle.GREEN,FactoryStyle.BLUE,FactoryStyle.PURPLE,
+                    FactoryStyle.AMBER,FactoryStyle.RED,FactoryStyle.MUTED}){
+                assertEquals(android.graphics.Color.WHITE,
+                    FactoryStyle.pill(context,"Pill",color).getCurrentTextColor());
+                assertEquals(android.graphics.Color.WHITE,
+                    FactoryStyle.statusPill(context,"Status",color).getCurrentTextColor());
+                FactoryStyle.updateStatusPill(status,"Neuer Status",color);
+                assertEquals(android.graphics.Color.WHITE,status.getCurrentTextColor());
+                assertEquals(android.graphics.Color.WHITE,
+                    FactoryStyle.intentCardStatusPill(context,"INT-1","Status",color).getCurrentTextColor());
+            }
+        });
+    }
+
     @Test public void overviewShowsRoutingAndWaitsForAcceptance() throws Exception {
         IntentFlow flow=new IntentFlow(null);
         JSONObject ticket=new JSONObject().put("status","backlog");
@@ -603,7 +622,7 @@ public final class AppFlowTest {
         });
     }
 
-    @Test public void agentsMenuShowsBlueCountAndHidesItWhenWorkEnds() throws Exception {
+    @Test public void agentsMenuShowsWhiteCountAndHidesItWhenWorkEnds() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject reply=new JSONObject().put("snapshot",new JSONObject(snapshot(false)));
             JSONObject navigation=new JSONObject().put("project_id","demo").put("working_agents",4)
@@ -614,7 +633,7 @@ public final class AppFlowTest {
             TextView badge=(TextView)waitLabel("4");
             instrument.runOnMainSync(()->{
                 assertSame(row,badge.getParent());
-                assertEquals(FactoryStyle.BLUE,badge.getCurrentTextColor());
+                assertEquals(android.graphics.Color.WHITE,badge.getCurrentTextColor());
             });
             factory.reply(SNAPSHOT,200,reply.put("navigation",navigation.put("working_agents",0)).toString());
             long deadline=SystemClock.uptimeMillis()+12000;
@@ -979,7 +998,7 @@ public final class AppFlowTest {
             TextView badge=(TextView)header.getChildAt(0),body=(TextView)card.getChildAt(1);
             assertEquals(label,badge.getText().toString());
             assertEquals(label,badge.getTooltipText());
-            assertEquals(color,badge.getCurrentTextColor());
+            assertEquals(android.graphics.Color.WHITE,badge.getCurrentTextColor());
             assertEquals(color!=FactoryStyle.MUTED,badge.getCompoundDrawablesRelative()[0]!=null);
             assertEquals(card.getPaddingLeft(),header.getLeft()+badge.getLeft());
             assertTrue(header.getTop()+badge.getBottom()<body.getTop());
@@ -1962,7 +1981,7 @@ public final class AppFlowTest {
             instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
             instrument.runOnMainSync(()->{
                 assertEquals("Mein Entwurf",draft.getText().toString());
-                assertEquals(FactoryStyle.AMBER,((TextView)badge).getCurrentTextColor());
+                assertEquals(android.graphics.Color.WHITE,((TextView)badge).getCurrentTextColor());
                 assertFalse(hasLabel(activity.getWindow().getDecorView(),"Diskussion"));
                 assertFalse(hasLabel(activity.getWindow().getDecorView(),"OpenCode arbeitet"));
             });
