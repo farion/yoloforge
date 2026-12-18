@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `ffa5697c`
+
+Request `c76217be838de09e02c6d17b81ad64b23cf8b6d0` supplies the same
+historical Runner-to-Factory connectivity failure; the tail reports no Gradle
+error. The diff from `e1c455ab` changes only this maintenance record. Direct
+inspection confirms the existing receipt-stable reporting retries (at most
+three attempts within 30 seconds), permanent-error handling, and 45-second
+server lease. No additional product or script repair is supported.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization before tagging,
+and native platform/package CI. Checks, release inputs, and original run
+history remain unchanged. No successful tests were repeated or new test results
+claimed. No release, service, push, tag, upload, or deployment ran.
+
 ## Reinspection at `7ac842a6`
 
 Request `c76217be838de09e02c6d17b81ad64b23cf8b6d0` repeats the retained
