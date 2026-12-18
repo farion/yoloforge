@@ -457,3 +457,22 @@ unchanged 28-second watchdog and no compilation or test services. Output:
 This is an inspection record, not a new technical repair. Checks, scripts,
 `.factory/release.json` and prior run history remain unchanged. No release
 rerun, push, tag, upload or deployment occurred.
+## Maintenance verification at `cfd4680b`
+
+The supplied historical tail ends with a Runner-to-Factory transport failure
+(`ClientError::Transport`), not an Android lint diagnostic. Current
+`crates/factory-runner/src/releases.rs` already routes reports through
+`report_reliably`: the same receipt and payload are retried at most three times
+within 30 seconds; permanent errors propagate and release execution is not
+replayed. The tail does not identify the underlying connectivity failure.
+No additional defect was established, so no speculative tooling change was made.
+
+Reviewed shared Rust/Node/Android preflight, fresh/resume exact-commit gate
+authorization, and CI platform builds and packaging before publication.
+Scripts, checks, `.factory/release.json` and previous run history remain intact.
+The integration gate retains its compilation-free 28-second process-group
+watchdog within the total 30-second budget.
+
+`bash .factory/validate.sh` passed once, including all 11 API tests.
+Log: `/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-cfd4680b-validation.log`.
+No services, release rerun, push, tag, upload or deployment occurred.
