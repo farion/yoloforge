@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Duplicate maintenance at `9495515e`
+
+Reinspected request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`.
+The diff from previously verified `e1c455ab` contains only this record.
+The execution reporter retains one receipt across three attempts within
+30 seconds; the server execution lease remains 45 seconds. The supplied
+historical transport failure establishes no additional defect.
+
+Reviewed the Rust/Android preflight, exact-commit release gate, integration
+watchdog, and native platform/package CI. No product or script change is
+warranted. The 28-second integration watchdog, full release coverage, release
+input contract, and original run history remain unchanged. Previously
+successful checks were not repeated solely for evidence; no new test execution
+is claimed. No release, service, push, tag, upload, deployment, or other
+external effect ran.
+
 ## Duplicate maintenance at `3870fa17`
 
 Reinspected request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`.
