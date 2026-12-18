@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `f4664e08`
+
+Merge request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+Runner-to-Factory reporting failure, not a Gradle diagnostic. Only this record
+differs from `e1c455ab`. Direct inspection confirms execution still uses the
+receipt-stable reporting wrapper: three transient-error attempts within
+30 seconds, permanent-error propagation, and no retry of release execution.
+The supplied historical tail establishes no additional defect to repair.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization, and CI native
+platform/package gates before publication. Scripts, checks, release inputs and
+original run history remain unchanged. Previously successful tests were not
+repeated; no new test execution is claimed. No services, release, push, tag,
+upload or deployment ran.
+
 ## Reinspection for merge `5146ff6461038c9d419643309e05319b3f171c2a`
 
 The supplied failure is identical to the preceding request. At `157bb015`,
