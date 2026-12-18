@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Integrator inspection from `151a717e`
+
+The repeated historical tail identifies `ClientError::Transport` (“Factory
+nicht erreichbar”), not an Android lint diagnostic. Current release reporting
+already preserves one receipt and payload across three transient attempts
+within 30 seconds; permanent errors propagate. Server receipt/log writes are
+transactional, with a 45-second lease. Release execution is not retried.
+No additional product or script defect is established by the supplied output.
+
+Inspected the Rust/Node/Android preflight, cache-independent 28-second
+integration watchdog, exact-commit release authorization, and CI native
+platform/package publication dependencies. No scripts, checks, release inputs,
+or prior run history changed. No previously successful tests were repeated;
+no new test results are claimed. No services, release rerun, push, tag, upload,
+or deployment ran. This commit records diagnosis, not a new technical repair.
+
 ## Inspection at `e53ab67d`
 
 Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
