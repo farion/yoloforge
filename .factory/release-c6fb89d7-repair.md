@@ -1,5 +1,15 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `7ea8ae70`
+
+Request `9385b822c11c16073f4e83d8db3903b3e5e1f4fd` repeats the retained
+transport failure. Compared with verified `e1c455ab`, only this record changed.
+Source inspection confirms receipt-stable reporting retries (three attempts in
+30 seconds) and the 45-second execution lease. No additional repair is warranted.
+Integration/release gates, CI coverage, release inputs, and run history remain
+unchanged. No tests were repeated or new test results claimed; no release,
+service, push, tag, upload, or deployment ran.
+
 ## Maintenance request `9385b822c11c16073f4e83d8db3903b3e5e1f4fd`
 
 The checkout is unchanged from the preceding inspection at `3f263bf2`, with
