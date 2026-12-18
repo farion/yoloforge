@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Integrator inspection at `d56ba702`
+
+The repeated historical tail identifies `ClientError::Transport` (“Factory
+nicht erreichbar”), not a Gradle lint diagnostic. Current
+`crates/factory-runner/src/releases.rs` already calls `report_reliably` with
+one receipt and unchanged payload, retrying transient transport/server errors
+at most three times within 30 seconds. Permanent errors propagate; the release
+script itself is not retried. The server lease remains 45 seconds. No further
+technical repair is supported by this tail.
+
+Inspected the Rust/Node/Android preflight, exact-commit release gate, 28-second
+integration watchdog, and CI platform/package gates before publication.
+Scripts, checks, release inputs and original run history remain unchanged.
+No tests were repeated or new results claimed. No services, release, push,
+tag, upload or deployment ran. This documentation-only commit records that
+the existing repair remains present; unrelated work is preserved.
+
 ## Inspection at `d0d29002`
 
 The supplied historical tail reports Runner-to-Factory transport loss:
