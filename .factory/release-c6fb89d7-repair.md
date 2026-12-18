@@ -2962,3 +2962,20 @@ platform/package publication dependencies. Scripts, checks, release input
 contract, unrelated work, and original run history remain unchanged. No tests
 were repeated or new results claimed. No services, release, push, tag, upload,
 or deployment ran. This commit records inspection only.
+## Integrator reinspection from `5d9ec396`
+
+The repeated historical failure is Runner-to-Factory transport loss:
+`crates/factory-protocol/src/client.rs` renders `ClientError::Transport` as
+“Factory nicht erreichbar”. The supplied tail reports no Gradle lint failure.
+Current `crates/factory-runner/src/releases.rs` already retries transient
+reports three times within 30 seconds with one receipt and unchanged payload,
+without retrying release execution. Server receipt/log persistence is atomic,
+and the execution lease is 45 seconds. No additional code repair is supported
+by this output.
+
+Inspected the Rust/Node/Android preflight, exact-commit release gate, CI native
+platform/package checks and publication dependencies. The cache-independent
+28-second integration watchdog, full release coverage, release input contract,
+unrelated work and original run history remain unchanged. No tests were repeated
+or new results claimed. No services, release, push, tag, upload or deployment ran.
+This commit records inspection only.
