@@ -1,5 +1,19 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `77c7c4e7`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+reporting transport failure. Source inspection confirms receipt-stable retries
+(three attempts within 30 seconds), permanent-error propagation, and the
+45-second execution lease. Only this record differs from repair baseline
+`e1c455ab`; the supplied tail establishes no additional defect.
+
+Reviewed the 28-second integration watchdog, full Rust/Node/Android preflight,
+exact-commit release authorization and native platform/package CI. Scripts,
+checks, release inputs and original run history remain unchanged. No successful
+tests were repeated or new test results claimed. No service, release, push,
+tag, upload or deployment ran.
+
 ## Reinspection at `6311b923`
 
 The repeated request supplies the same historical Runner-to-Factory transport
