@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `8e437798`
+
+The supplied historical tail reports Runner-to-Factory transport failure
+(`ClientError::Transport`), not an Android compiler or lint failure. The
+existing repair remains present: one receipt and payload across at most three
+transient reporting attempts within 30 seconds, permanent-error propagation,
+atomic server receipt/log persistence, and a 45-second execution lease.
+Reporting retries do not repeat release execution.
+
+Only this maintenance record differs from `e1c455ab`; the repeated failure
+report supports no additional technical change. Reviewed the 28-second
+integration watchdog, full source/native/Android preflight, exact-commit
+authorization before tagging, and native platform/package CI before publication.
+Scripts, checks, release inputs and original run history remain unchanged.
+Previously successful tests were not repeated; no new test execution is claimed.
+No services, release, push, tag, upload or deployment ran.
+
 ## Reinspection at `57c0b86e`
 
 Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
