@@ -1,5 +1,15 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `1ba9179e`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+reporting transport failure. Source is unchanged from `e1c455ab`; only this
+record differs. Confirmed receipt-stable retries, response-body transport
+classification, and the 45-second execution lease. No additional repair is
+supported by the supplied tail. The 28-second integration watchdog, full
+release/CI checks, manifest contract, and original run history remain intact.
+No tests were repeated, and no service, release, or external effect was started.
+
 ## Reinspection at `f31aeb95`
 
 The repeated request `5146ff6461038c9d419643309e05319b3f171c2a` supplies the
