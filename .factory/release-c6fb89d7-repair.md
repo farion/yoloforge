@@ -143,3 +143,22 @@ The integration watchdog remains 28 seconds, with no cold compilation. Full
 native/Android preflight, platform builds, signing, and package verification
 remain in the release/CI paths. No release was rerun, no service was started,
 and no external effect or historical run mutation was performed.
+
+## Integrator verification from 8529d41a
+
+The retained failure is already repaired in this checkout. Confirmed the live
+execution wrapper uses `report_reliably`, response-body transport failures remain
+retryable, and receipt-backed log writes renew the 45-second execution lease.
+No additional defect is established, so no product or gate change was made.
+
+Integration verification passed (11 API tests), as did 30 preflight-policy tests,
+eight inert release/Play tests, and Bash syntax checks for both gates and the
+deployment/local-runner/SSH scripts. Logs:
+`/data/factory.sqlite3.opencode/tmp/opencode/integrator-c6fb-policy.log` and
+`/data/factory.sqlite3.opencode/tmp/opencode/integrator-c6fb-play.log`.
+Cargo/rustc are unavailable; Rust execution is not claimed.
+
+The 28-second integration watchdog, full release preflight, four-platform native
+build/package matrix, signed Android checks, and pre-publication package
+verification remain intact. Release inputs and run history are unchanged.
+No release, service, or external effect was started.
