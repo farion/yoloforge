@@ -1,5 +1,18 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Integrator reinspection from `3c72ac8d`
+
+Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
+Runner-to-Factory transport failure, not a Gradle failure diagnostic. Source
+inspection confirms receipt-stable reporting retries (three attempts within
+30 seconds), permanent-error propagation and a 45-second server lease. The
+release script is never retried. No additional code repair is justified.
+
+Reviewed the 28-second integration watchdog, full Rust/Node/Android preflight,
+exact-commit release authorization and CI platform/package publication gates.
+Scripts, checks, release inputs and original run history remain unchanged.
+No tests, services, release, push, tag, upload or deployment ran.
+
 ## Integrator reinspection from `ce9a926b`
 
 Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` supplies the retained
