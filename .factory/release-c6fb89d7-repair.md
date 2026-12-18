@@ -1,5 +1,13 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Request `8812a694c0c88644789fdf05ab7108f0bbe3d77c`
+
+HEAD is `af5c4b9a` with a clean working tree. This request repeats the same
+historical connectivity failure; no source or gate changes intervened since
+the inspection below. The existing reporting retry repair applies; the supplied
+tail establishes no additional defect. Gates, release inputs, and original run
+history remain unchanged. No tests, services, release, or external effects ran.
+
 ## Reinspection at `ffa5697c`
 
 Request `c76217be838de09e02c6d17b81ad64b23cf8b6d0` supplies the same
