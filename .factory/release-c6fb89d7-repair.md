@@ -2651,3 +2651,19 @@ platform/package CI publication dependencies. Intervening product changes
 relative to `e1c455ab` remain untouched. Scripts, checks, `.factory/release.json`
 and original run history remain unchanged. No tests were repeated or new test
 results claimed. No services, release, push, tag, upload or deployment ran.
+## Integrator reinspection from `fc777215`
+
+Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
+release failure. Direct source inspection identifies the message as
+`ClientError::Transport`; the supplied tail contains no Gradle lint error.
+Runner reporting already preserves one receipt and payload across three
+transient-error attempts within 30 seconds; the server execution lease is
+45 seconds. Release execution is not retried. No additional code repair is
+supported by this historical output.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release gate, native
+platform/package CI, and publication dependencies. The cache-independent
+28-second integration watchdog, full release checks, release input contract,
+unrelated product changes, and original run history remain unchanged.
+No previously successful tests were repeated and no new test results are
+claimed. No service, release, push, tag, upload, or deployment ran.
