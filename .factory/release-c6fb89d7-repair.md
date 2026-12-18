@@ -1,5 +1,19 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection at `cce78a5a`
+
+The repeated request `5146ff6461038c9d419643309e05319b3f171c2a` still supplies
+the historical Factory transport error, not a Gradle failure. Current execution
+already retries reporting with a stable receipt, at most three attempts within
+30 seconds, without retrying release execution. Only this record differs from
+`e1c455ab`; no additional technical repair is supported by the supplied evidence.
+
+Inspected the Rust/Node/Android preflight, exact-commit release authorization,
+native platform/package CI, and cache-independent 28-second integration watchdog.
+Scripts, checks, release inputs and original run history remain unchanged.
+No tests were repeated, services started, or release, push, tag, upload or
+deployment executed.
+
 ## Inspection at `08f86dec`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
