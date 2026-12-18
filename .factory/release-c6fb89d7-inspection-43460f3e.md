@@ -1,3 +1,22 @@
+## Verification at `82daa8f8`
+
+The supplied historical tail identifies `ClientError::Transport` (“Factory
+nicht erreichbar”), not a Gradle lint failure. Current runner reporting already
+retains one receipt and payload across three transient attempts within 30 seconds,
+without retrying permanent failures or replaying release execution. Server receipt
+writes are transactional with a 45-second lease. The output establishes no
+additional technical defect; no speculative script or product repair was made.
+
+Reviewed the Rust/Node/Android preflight, exact-commit fresh/resume release gate,
+and Linux/macOS/Windows build, test and package prerequisites before publication.
+`bash .factory/validate.sh` passed once, including 11 API tests, under its unchanged
+28-second process-group watchdog. Output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-82daa8f8-validation.log`.
+
+This is a verification record, not a new repair. Scripts, checks, release input
+contract and prior run history remain unchanged. No services started, release
+rerun, push, tag, upload or deployment occurred.
+
 ## Inspection at `02576c35`
 
 The supplied historical tail identifies `ClientError::Transport` (“Factory
