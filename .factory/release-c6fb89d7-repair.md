@@ -1303,6 +1303,23 @@ run history remain unchanged. Previously successful tests were not repeated;
 no new test execution is claimed. No services, release, push, tag, upload, or
 deployment ran.
 
+## Integrator reinspection from `486f46c3`
+
+Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` supplies the same
+historical reporting transport failure. Inspected the actual client, Runner
+execution/reporting, transactional server receipts and 45-second lease. The
+receipt-stable repair remains present: three transient reporting attempts
+within 30 seconds; permanent errors propagate and execution is never retried.
+The tail contains no Gradle lint failure diagnostic or evidence warranting
+another technical repair.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release authorization,
+CI native platform/package publication dependencies and cache-independent
+28-second integration watchdog. Scripts, checks, release input contract,
+unrelated work and original run history remain unchanged. No tests were
+repeated or new results claimed. No service, live release, push, tag, upload
+or deployment ran. This commit records inspection, not a new code fix.
+
 ## Reinspection at `a6f20d17`
 
 The repeated request supplies the same historical transport failure, not an
