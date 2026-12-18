@@ -449,6 +449,8 @@ mod tests {
         })]);
         check(&mut app, crate::tr!("Leerlauf"), false);
         app.tab_activity.statuses.clear();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Unknown;
+        check(&mut app, crate::tr!("Leerlauf"), false);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
         check(&mut app, crate::tr!("Eingabe nötig"), false);
         let mut answered = crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
