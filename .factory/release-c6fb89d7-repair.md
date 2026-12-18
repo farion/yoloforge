@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `8906e118`
+
+Request `ea366facd66ea2a32b260daeca0e21fd264c75dc` repeats the retained
+Runner-to-Factory reporting failure. The diff from previously verified
+`e1c455ab` contains only this record. Direct source inspection confirms the
+receipt-stable retry wrapper (three transport/server-error attempts within
+30 seconds) and the server's 45-second execution lease. The supplied tail
+does not report a Gradle failure or establish another defect.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+source/native/Android preflight, exact-commit release authorization before
+tagging, and native platform/package CI. No further code repair is warranted.
+Checks, release inputs, and original run history remain unchanged. Previously
+successful tests were not repeated; no new test execution is claimed.
+No release, service, push, tag, upload, or deployment ran.
+
 ## Request `ea366facd66ea2a32b260daeca0e21fd264c75dc`
 
 The supplied historical reporting transport failure is unchanged. At `2cb45cd`,
