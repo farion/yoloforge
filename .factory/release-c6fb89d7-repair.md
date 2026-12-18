@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `131b523a`
+
+Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
+Runner-to-Factory reporting transport failure. The supplied tail contains no
+Gradle failure. Direct source inspection confirms the existing receipt-stable
+reporting retries (three attempts within 30 seconds), permanent-error
+propagation, atomic server receipt handling, and 45-second execution lease.
+Release execution is not retried. Only this record differs from `e1c455ab`;
+the historical log supports no additional product or script repair.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+source/native/Android preflight, exact-commit release authorization, and native
+platform/package CI. Checks, release inputs, and original run history remain
+unchanged. Previously successful tests were not repeated and no new test
+execution is claimed. No services, release, push, tag, upload, or deployment ran.
+
 ## Reinspection at `4ed5a6c9`
 
 The supplied historical tail ends with `ClientError::Transport`, rendered as
