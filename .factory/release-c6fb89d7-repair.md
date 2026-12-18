@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `c7c0799c`
+
+Request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` repeats the retained
+Factory reporting transport failure; the supplied tail contains no Gradle
+error. The diff from `e1c455ab` changes only this record. Direct inspection
+confirms receipt-stable reporting retries (three attempts within 30 seconds),
+response-body transport classification, and the 45-second server lease.
+No additional product or script repair is supported by this evidence.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release gate, and native
+platform/package CI. The cache-independent 28-second integration watchdog,
+full release checks, `.factory/release.json`, and original run history remain
+unchanged. No successful tests were repeated or new test execution claimed.
+No release, service, push, tag, upload, deployment, or other external effect ran.
+
 ## Reinspection at `e99d373e`
 
 Request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` repeats the retained
