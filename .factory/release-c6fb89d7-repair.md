@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `dbedb35e`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the same historical
+reporting transport failure. Only this record differs from repair baseline
+`e1c455ab`. Current execution still wraps reports with receipt-stable retries
+(three attempts within 30 seconds), response-body transport classification,
+and a 45-second server execution lease. No additional defect is established.
+
+Inspected the Rust/Android preflight and native/platform/package CI paths.
+The cache-independent 28-second integration watchdog, full release checks,
+release input contract, and original run history remain unchanged. No scripts
+were modified, no successful tests were repeated solely for evidence, and no
+new test execution is claimed. No release, service, push, tag, upload, deployment,
+or other external effect was started.
+
 ## Reinspection at `306a092a`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
