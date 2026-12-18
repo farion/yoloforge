@@ -1,3 +1,23 @@
+## Inspection at `c81e05e7`
+
+The supplied historical tail reports Runner-to-Factory `ClientError::Transport`
+(`Factory nicht erreichbar`), not an Android lint diagnostic. Direct inspection
+confirms that `execute` already uses `report_reliably`: one receipt and payload,
+at most three transient attempts within 30 seconds, without replaying release
+execution. `update_release` bounds individual progress requests to eight seconds.
+The tail does not identify the underlying outage or establish another defect
+supporting a safe product or script repair.
+
+Reviewed the Rust 2021/Node/Android preflight, fresh/resume exact-commit
+authorization, and CI native platform build, test and package publication
+dependencies. The unchanged compilation-free integration gate passed once,
+including 11 API tests, under its 28-second watchdog. Output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-c81e05e7-gate.log`.
+
+This is a diagnosis record, not a new technical fix. Scripts, checks,
+`.factory/release.json` and previous run history remain unchanged. No services
+started, release rerun, push, tag, upload or deployment occurred.
+
 ## Inspection at `47a170d8`
 
 The supplied historical tail maps to `ClientError::Transport` in
