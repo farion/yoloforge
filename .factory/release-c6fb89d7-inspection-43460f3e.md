@@ -146,3 +146,21 @@ gate remains cache-independent under its 28-second process-group watchdog.
 No speculative code repair was made. Scripts, checks, release inputs and
 original run history remain unchanged. No services started, release rerun,
 push, tag, upload or deployment occurred.
+## Inspection at `e36c1006`
+
+The retained failure is `ClientError::Transport` (“Factory nicht erreichbar”),
+not an Android lint diagnostic. Direct inspection confirms the existing repair
+in `crates/factory-runner/src/releases.rs`: reporting retains one receipt and
+payload across at most three transient attempts within 30 seconds; permanent
+errors propagate and release execution is never replayed. Server report writes
+remain transactional with a 45-second lease. The supplied historical tail does
+not establish another defect, so no speculative code change was made.
+
+Reviewed the Rust/Node/Android preflight, exact-commit fresh/resume release gate
+and native CI build/package publication dependencies. The cache-independent
+integration watchdog remains 28 seconds. `bash .factory/validate.sh` passed
+once; output: `/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-e36c1006-validation.log`.
+
+This is an inspection-only record. Scripts, checks, release inputs and original
+run history are unchanged. No services started, release rerun, push, tag,
+upload or deployment occurred.
