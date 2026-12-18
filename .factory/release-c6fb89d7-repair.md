@@ -21,6 +21,18 @@ response-body transport errors remain retryable, and persisted reports renew the
 remain in place. This duplicate request changes only this maintenance record;
 previous successful tests were not repeated and no new test execution is claimed.
 
+### Duplicate maintenance at `a0914ece`
+
+Reinspected the retained failure for merge request
+`b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`. Since `e1c455ab`, only this
+maintenance record changed. The reporter still preserves one receipt over three
+attempts within 30 seconds; interrupted response bodies remain transport errors,
+and the server execution lease remains 45 seconds. No new defect is established.
+The existing successful verification above applies to the unchanged source;
+tests were not repeated merely for evidence. Cargo/rustc are still unavailable.
+The 28-second integration watchdog, full release/CI checks, manifest contract,
+and original run history remain unchanged. No release or external effect ran.
+
 ## Failure and repair
 
 The retained tail ends during Android lint with `Release failed: Factory nicht
