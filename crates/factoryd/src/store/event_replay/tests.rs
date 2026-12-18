@@ -627,3 +627,18 @@ fn bounded_event_pages_use_fixed_batches_and_indexed_historical_references() {
         .collect::<pg::Result<Vec<_>>>().unwrap().join("\n");
     assert!(plan.contains("history_ticket_event_sequence_key"),"{plan}");
 }
+
+#[test]
+fn stateless_direct_history_ignores_the_decision_projection() {
+    let direct=|decision_pending|serde_json::to_value(factory_protocol::directs::Direct {
+        decision_pending,id:factory_core::CommandId::new(),reference:None,project_id:factory_core::ProjectId::new(),
+        release_agent:false,state:factory_protocol::directs::DirectState::Open,created_unix_ms:1,stream_id:None,
+        selection:None,root_command_id:None,current_command_id:None,preparation_failed:false,
+    }).unwrap();
+    for decision_pending in [false,true] {
+        let mut value=direct(decision_pending);
+        assert!(event_variant("direct.created",&value).is_ok(),"decision_pending={decision_pending}");
+        value["unknown"]=true.into();
+        assert!(event_variant("direct.created",&value).is_err(),"unknown fields must stay rejected");
+    }
+}

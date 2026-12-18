@@ -290,6 +290,10 @@ fn discussion_transport(value:&V,format:u64)->Result<String> {
 
 fn normalize(schema: &Schema, value: &V) -> Result<V> {
     let mut value=value.clone();
+    if schema.name=="Direct" {
+        // Read-time projection, recomputed on load and never part of the history.
+        if let Some(direct)=value.as_object_mut() {direct.remove("decision_pending");}
+    }
     if schema.name=="CheckpointSpec" {
         let context=value.get_mut("context").ok_or_else(||invalid(schema.name,"missing pinned checkpoint context"))?;
         let original=context.as_str().ok_or_else(||invalid(schema.name,"expected checkpoint context transport string"))?;
