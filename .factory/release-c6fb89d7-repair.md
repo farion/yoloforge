@@ -3196,3 +3196,18 @@ fresh/resume exact-commit release authorization, and CI platform/package gates.
 Checks and `.factory/release.json` remain unchanged. No tests were repeated,
 services started, release rerun, push, tag, upload, or deployment performed.
 Existing run history is preserved; this change records inspection only.
+
+## Integrator inspection at `2273ec9e`
+
+The supplied tail maps to `ClientError::Transport`, not a Gradle lint
+diagnostic. Source inspection confirms the existing repair in
+`crates/factory-runner/src/releases.rs:313-363`: receipt-stable reporting retries,
+three transient attempts within 30 seconds, without restarting execution.
+Permanent errors propagate; server receipts remain transactional under the
+45-second lease. No additional technical repair is supported by this output.
+
+Reviewed the Rust/Node/Android preflight, cache-independent 28-second integration
+watchdog, fresh/resume exact-commit authorization, and CI platform/package gates.
+Scripts, checks, release inputs and original run history remain unchanged.
+No tests were repeated or new results claimed. No services, release rerun,
+push, tag, upload or deployment ran. This commit records diagnosis only.
