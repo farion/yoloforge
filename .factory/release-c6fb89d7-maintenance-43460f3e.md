@@ -64,3 +64,24 @@ process-group watchdog, including all 11 API tests. Full output:
 This records verification of the existing repair, not a new technical fix.
 Original run history remains intact. No services started, release rerun, push,
 tag, upload or deployment occurred.
+
+## Reinspection at `b2387869`
+
+The supplied historical failure maps to `ClientError::Transport` in
+`crates/factory-protocol/src/client.rs:54`, not an Android lint diagnostic.
+Direct inspection confirms that release reporting already retries an unchanged
+receipt and payload at most three times within 30 seconds; permanent errors
+propagate and release execution is never replayed. Inspected the existing offline
+recovery, retry-exhaustion and invalid-response fixtures. The tail does not
+identify the underlying outage or establish another defect supporting a safe
+technical repair.
+
+Reviewed Rust/Node/Android preflight, fresh/resume exact-commit authorization,
+and CI native platform build, test, extracted-package and checksum publication
+prerequisites. The unchanged compilation-free integration gate passed once,
+including 11 API tests, under its 28-second process-group watchdog. Full output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-b2387869-gate.log`.
+
+This records verification of the existing repair, not a new code fix. Scripts,
+checks, `.factory/release.json` and original run history remain unchanged.
+No services started, release rerun, push, tag, upload or deployment occurred.
