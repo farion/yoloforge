@@ -164,3 +164,19 @@ once; output: `/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-e36c1006-val
 This is an inspection-only record. Scripts, checks, release inputs and original
 run history are unchanged. No services started, release rerun, push, tag,
 upload or deployment occurred.
+## Inspection at `d50c473e`
+
+The retained tail maps to `ClientError::Transport`, not an Android lint
+diagnostic. Direct inspection confirms that release reporting already retains
+one receipt and payload across three transient attempts within 30 seconds,
+without retrying permanent failures or replaying release execution. Server
+receipt writes remain transactional with a 45-second lease. The supplied output
+does not establish an additional technical defect; no speculative repair was made.
+
+Reviewed the Rust/Node/Android preflight, exact-commit fresh/resume release gate
+and native CI build/package publication prerequisites. `bash .factory/validate.sh`
+passed once, including 11 API tests; output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-integrator-validation.log`.
+The cache-independent 28-second watchdog, release scripts, checks, release input
+contract and original run history remain unchanged. No services started, release
+rerun, push, tag, upload or deployment occurred. This records verification only.
