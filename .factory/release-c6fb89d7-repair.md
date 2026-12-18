@@ -116,6 +116,21 @@ dependencies. Scripts, checks, release inputs and original run history remain
 unchanged. No tests were repeated or new results claimed. No services, release
 rerun, push, tag, upload or deployment ran. This is a diagnosis-only record.
 
+## Integrator inspection at `ce9c39ed`
+
+Rechecked request `43460f3e0de964e0730faece423258c0cf2d3a3d`. The retained
+tail ends in the protocol's `ClientError::Transport`, not a Gradle lint
+diagnostic. Current runner source already retries reporting with one receipt
+and unchanged payload, at most three attempts within 30 seconds; permanent
+errors propagate and release execution is never replayed. The server lease
+remains 45 seconds. No additional technical repair is supported by this log.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, fresh/resume exact-commit authorization and CI
+platform/package publication dependencies. Scripts, checks, release inputs and
+original run history remain unchanged. No tests were repeated or new results
+claimed. No services, release rerun, push, tag, upload or deployment ran.
+
 ## Inspection from `d3831c74`
 
 The supplied historical tail reports `ClientError::Transport`, not a Gradle
