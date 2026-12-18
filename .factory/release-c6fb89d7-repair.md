@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `b570a61c`
+
+Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
+Runner-to-Factory reporting transport failure. The diff from `e1c455ab`
+contains only this maintenance record. Direct source inspection confirms the
+receipt-stable reporting retries (three attempts within 30 seconds), permanent
+error propagation, and the 45-second server execution lease. The supplied tail
+reports no Gradle failure and establishes no additional defect requiring repair.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization, and native
+platform/package CI. No product or script change is warranted. Checks,
+`.factory/release.json`, and original run history remain unchanged. Previously
+successful tests were not repeated; no new test execution is claimed. No
+release, service, push, tag, upload, or deployment ran.
+
 ## Reinspection at `4a38a037`
 
 Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
