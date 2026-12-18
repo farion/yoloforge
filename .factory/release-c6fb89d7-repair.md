@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `ff1064a4`
+
+Request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` supplies the same
+historical Runner-to-Factory transport failure. Only this record differs from
+`e1c455ab`; current source still preserves one receipt across up to three
+reporting attempts within 30 seconds, below the 45-second server lease.
+The supplied tail contains no Gradle error. No additional code repair is
+supported by this evidence.
+
+Inspected the integration watchdog, full source/native/Android preflight,
+exact-commit release authorization, and platform/package CI. The 28-second
+integration watchdog, checks, release input contract, and original run history
+remain unchanged. No successful tests were repeated or new test results claimed.
+No release, service, push, tag, upload, deployment, or other external effect ran.
+
 ## Reinspection at `99fead20`
 
 Request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` repeats the retained
