@@ -154,7 +154,10 @@ fn save_claude_consent(root: &Path, login: &Path) -> Result<()> {
 
 // Compare the saved opt-in with the running process configuration, not with
 // catalog availability: a missing Claude login must not cause restart loops.
-fn claude_restart_pending(root: &Path, id: RunnerId) -> Result<bool> {
+fn claude_restart_pending(root: &Path, id: RunnerId, running: bool) -> Result<bool> {
+    // A stopped process loads saved consent on startup. Its old configuration
+    // must not force a restart fence that unfinished sessions could block.
+    if !running { return Ok(false); }
     let settings = root.join("managed-opencode.json");
     if !settings.is_file() { return Ok(false); }
     let settings: serde_json::Value = serde_json::from_slice(&fs::read(settings)?)?;
@@ -194,30 +197,32 @@ fn claude_agent_consent_keeps_the_runner_settings() {
 fn claude_consent_restarts_only_until_process_configuration_matches() {
     let root = tempfile::tempdir().unwrap();
     let id = RunnerId::new();
-    assert!(!claude_restart_pending(root.path(), id).unwrap());
+    assert!(!claude_restart_pending(root.path(), id, true).unwrap());
     let settings = root.path().join("managed-opencode.json");
     atomic_json(&settings, &serde_json::json!({"port":4711})).unwrap();
-    assert!(!claude_restart_pending(root.path(), id).unwrap());
+    assert!(!claude_restart_pending(root.path(), id, true).unwrap());
     let login = root.path().join(".claude");
     save_claude_consent(root.path(), &login).unwrap();
-    assert!(!claude_restart_pending(root.path(), id).unwrap(), "first start loads consent");
+    assert!(!claude_restart_pending(root.path(), id, true).unwrap(), "first start loads consent");
     let config = root.path().join(format!("opencode-{id}/config/opencode/opencode.jsonc"));
     fs::create_dir_all(config.parent().unwrap()).unwrap();
     atomic_json(&config, &serde_json::json!({})).unwrap();
-    assert!(claude_restart_pending(root.path(), id).unwrap(), "old saved consent is discovered");
+    assert!(claude_restart_pending(root.path(), id, true).unwrap(), "old saved consent is discovered");
+    assert!(!claude_restart_pending(root.path(), id, false).unwrap(), "a stopped runner loads consent without a restart fence");
     let mut active = serde_json::json!({
         "providers":{"claude-agent":{"settings":{"configDir":login}}},
         "policies":[{"action":"provider.use","resource":"claude-agent","effect":"allow"}]
     });
     atomic_json(&config, &active).unwrap();
-    assert!(!claude_restart_pending(root.path(), id).unwrap(), "no catalog/login-dependent restart loop");
+    assert!(!claude_restart_pending(root.path(), id, true).unwrap(), "no catalog/login-dependent restart loop");
     active["policies"].as_array_mut().unwrap().push(serde_json::json!({
         "action":"provider.use","resource":"claude-agent","effect":"deny"
     }));
     atomic_json(&config, &active).unwrap();
-    assert!(claude_restart_pending(root.path(), id).unwrap(), "effective policy is the last one");
+    assert!(claude_restart_pending(root.path(), id, true).unwrap(), "effective policy is the last one");
     fs::write(&config, "invalid config").unwrap();
-    assert!(claude_restart_pending(root.path(), id).is_err());
+    assert!(claude_restart_pending(root.path(), id, true).is_err());
+    assert!(!claude_restart_pending(root.path(), id, false).unwrap(), "stale configuration cannot block startup");
 }
 
 #[test]
@@ -958,7 +963,9 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                         } else {
                             create(client, &mut runners[index]).await?;
                             atomic_json(&catalog, &runners)?;
-                            if claude_restart_pending(&runners[index].root()?, runners[index].id)? {
+                            let root = runners[index].root()?;
+                            let running = find_process(&runners[index], &root)?.is_some();
+                            if claude_restart_pending(&root, runners[index].id, running)? {
                                 // The server atomically fences new work and rejects the
                                 // hold while sessions/commands still need this process.
                                 let mut restarting = runners[index].clone();
