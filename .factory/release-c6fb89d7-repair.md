@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `f31aeb95`
+
+The repeated request `5146ff6461038c9d419643309e05319b3f171c2a` supplies the
+same historical reporting transport failure, not a Gradle diagnostic. Only this
+record differs from repair baseline `e1c455ab`. Direct inspection confirms
+`execute` uses receipt-stable reporting retries (three attempts within 30 seconds),
+propagates permanent errors, and never retries release execution. The server
+execution lease remains 45 seconds. No additional code repair is supported.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization, and CI native
+platform/package gates before publication. Scripts, checks, release inputs and
+original run history remain unchanged. No successful tests were repeated or new
+test execution claimed. No services, release, push, tag, upload or deployment ran.
+
 ## Reinspection at `452a9611`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` supplies the same retained
