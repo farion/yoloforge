@@ -1084,6 +1084,11 @@ impl App {
                 .is_some_and(|outcome| matches!(outcome, "failed" | "error")) {
                 return crate::directs::activity(crate::tr!("Fehlgeschlagen"), RED, false);
             }
+            // A terminal event for the current prompt supersedes a delayed
+            // Runner/status response. Queued follow-ups are excluded above.
+            if ended {
+                return crate::directs::status(s, direct, self.online, sending, true);
+            }
             if let Some(session) = index.and_then(|index| crate::tab_activity::session(self, index)) {
                 use factory_protocol::desktop_reads::TabSessionStatus::*;
                 return match session {

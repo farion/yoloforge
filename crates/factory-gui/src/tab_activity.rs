@@ -441,8 +441,14 @@ mod tests {
             sequence, message, captured_unix_ms: sequence, sample_revision: 1,
         });
         app.tabs[0].archives.insert(root, vec![message(1, json!({"type":"idle","outcome":"succeeded"}))]);
-        // A native stop is not attention metadata. Keep waiting for validation.
-        check(&mut app, crate::tr!("Überlege …"), true);
+        // A completed current turn must stop the dots even before the Runner
+        // publishes its terminal command progress.
+        check(&mut app, crate::tr!("Leerlauf"), false);
+        receive(&mut app, request, vec![(active, TabStatus {
+            intent_status: None, awaiting_title: false, session: TabSessionStatus::WaitingRunner,
+        })]);
+        check(&mut app, crate::tr!("Leerlauf"), false);
+        app.tab_activity.statuses.clear();
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
         check(&mut app, crate::tr!("Eingabe nötig"), false);
         let mut answered = crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
