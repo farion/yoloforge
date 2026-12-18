@@ -3057,3 +3057,19 @@ cache-independent 28-second integration watchdog, full release checks,
 `.factory/release.json` contract and original run history remain unchanged.
 No previously successful tests were repeated or new results claimed. No
 services, release rerun, push, tag, upload or deployment occurred.
+
+## Integrator reinspection from `d7a3aab0`
+
+The retained tail identifies `ClientError::Transport` (“Factory nicht
+erreichbar”), not an Android lint diagnostic. Direct source inspection confirms
+the existing repair: receipt-stable report retries, at most three transient
+attempts within 30 seconds; permanent errors propagate. Server receipts are
+transactional, with a 45-second execution lease. Release execution is never
+retried. This historical output supports no additional technical repair.
+
+Reviewed the Rust/Node/Android preflight, fresh-tag and resume-tag authorization,
+and CI platform/package dependencies before publication. The cache-independent
+28-second integration watchdog, full checks, `.factory/release.json` and original
+run history remain unchanged. No tests were repeated or new results claimed.
+No services, release, push, tag, upload or deployment ran. This commit records
+diagnosis only, not a new code fix.
