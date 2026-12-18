@@ -272,3 +272,22 @@ passed once under its unchanged cache-independent 28-second watchdog; log:
 Scripts, checks, release input contract and original run history remain intact.
 This is a verification record, not a new repair. No services started, release
 rerun, push, tag, upload or deployment occurred.
+## Verification at `9398cf43`
+
+The retained failure maps directly to `ClientError::Transport` in
+`crates/factory-protocol/src/client.rs:54`, not an Android lint diagnostic.
+Current release reporting already retries an unchanged receipt and payload
+up to three times within 30 seconds; permanent errors propagate and release
+execution is not replayed. Inspected the existing offline retry fixtures.
+The supplied tail does not establish another technical defect or identify
+the network outage's underlying cause; no speculative repair was made.
+
+Reviewed the Rust/Node/Android preflight, fresh/resume exact-commit release
+authorization and CI platform/package checks before publication. Scripts,
+checks, release inputs and prior history remain unchanged. The compilation-free
+integration gate retains its 28-second process-group watchdog.
+
+`bash .factory/validate.sh` passed once, including 11 API tests. Full output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-9398cf43-validation.log`.
+This is verification of the existing repair, not a new code fix. No services,
+release rerun, push, tag, upload or deployment occurred.
