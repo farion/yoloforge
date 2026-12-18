@@ -105,17 +105,17 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
         return activity(crate::tr!("Projekt pausiert"), MUTED, false);
     }
     let label = session_status(s, command);
-    if label != command_status(command) && !crate::overview::agent_running(s, command) {
-        if label == crate::tr!("Braucht Antwort") { return input(); }
-        let color = crate::views::pill_status_color(label);
-        return activity(label, if color == BLUE { MUTED } else { color }, false);
-    }
     if command.state == CommandState::Failed { return failed(); }
     if ended {
         return if label == crate::tr!("Braucht Antwort")
             || command.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::WaitingInput) {
             input()
         } else { idle() };
+    }
+    if label != command_status(command) && !crate::overview::agent_running(s, command) {
+        if label == crate::tr!("Braucht Antwort") { return input(); }
+        let color = crate::views::pill_status_color(label);
+        return activity(label, if color == BLUE { MUTED } else { color }, false);
     }
     if runner_offline_for_command(s, command) { return wait(); }
     if command.kind == CommandKind::PrepareWorkspace && command.state == CommandState::Succeeded {
