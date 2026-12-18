@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `3d8f2043`
+
+The supplied tail identifies Runner-to-Factory transport failure
+(`ClientError::Transport`), not an Android lint diagnostic. Current
+`crates/factory-runner/src/releases.rs` already retries reports with one receipt
+and unchanged payload, at most three attempts within 30 seconds; permanent
+errors propagate and release execution is never replayed. Server receipt
+deduplication is transactional in `crates/factoryd/src/store/releases.rs`.
+No additional technical repair is supported by this historical output.
+
+Inspected the Rust/Node/Android preflight, cache-independent 28-second
+integration watchdog, fresh-tag gate and resume-tag exact-commit authorization,
+and CI native platform/package checks before publication. Gates, release input
+contract and run history remain unchanged. This diagnosis-only commit does not
+claim new test results. No services, release rerun, push, tag, upload or deployment
+ran.
+
 ## Inspection from `b517b28e`
 
 The supplied historical tail ends with `ClientError::Transport`, rendered as
