@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `6311b923`
+
+The repeated request supplies the same historical Runner-to-Factory transport
+failure, not a Gradle failure. Only this record differs from repair baseline
+`e1c455ab`. Direct inspection confirms receipt-stable reporting retries (three
+attempts within 30 seconds), permanent-error propagation and the 45-second server
+lease. Reporting retries never repeat release execution; no additional code
+repair is supported by this output.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release gate and native platform/package
+CI before publication. Scripts, checks, release input contract and original run
+history remain unchanged. No tests were repeated or new test results claimed.
+No services, release, push, tag, upload or deployment ran.
+
 ## Reinspection at `7a88c7de`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
