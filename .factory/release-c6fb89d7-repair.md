@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection at `1456b9fb`
+
+The repeated historical tail identifies Runner-to-Factory transport loss, not
+an Android lint diagnostic. Direct inspection confirms the existing repair in
+`crates/factory-runner/src/releases.rs`: receipt-stable transient report retries,
+three attempts within 30 seconds; permanent errors propagate and release
+execution is never retried. Server receipt/log writes remain transactional with
+a 45-second lease. No additional technical repair is supported by this tail.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization and CI
+platform/package publication dependencies. Scripts, checks, release inputs and
+original run history are unchanged. No tests were repeated or new results
+claimed. No services, release, push, tag, upload or deployment ran.
+
 ## Inspection from `70d430d6`
 
 The supplied historical tail ends with Runner-to-Factory transport failure,
