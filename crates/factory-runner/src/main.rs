@@ -1136,6 +1136,7 @@ fn legacy_registration_capabilities(capabilities: &mut Vec<String>) {
             && capability != factory_protocol::WORKSPACE_HEALTH_CAPABILITY
             && capability != factory_protocol::settings_values::CAPABILITY
             && capability != factory_protocol::project_knowledge::CAPABILITY
+            && capability != factory_protocol::runner_diagnostics::CAPABILITY
     });
 }
 
@@ -1147,7 +1148,8 @@ fn fit_registration_to_v018(capabilities: &mut Vec<String>) -> bool {
     // of letting newer feature advertisements exhaust that server's limit.
     capabilities.retain(|capability|
         capability != factory_protocol::settings_values::CAPABILITY
-            && capability != factory_protocol::project_knowledge::CAPABILITY);
+            && capability != factory_protocol::project_knowledge::CAPABILITY
+            && capability != factory_protocol::runner_diagnostics::CAPABILITY);
     if capabilities.len() <= 18 { return true; }
     if let Some(index)=capabilities.iter().position(|capability|capability==factory_protocol::WORKSPACE_HEALTH_CAPABILITY) {
         capabilities.remove(index);
