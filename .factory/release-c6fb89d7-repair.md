@@ -82,6 +82,21 @@ platform/package CI publication ordering. Scripts, checks, release input contrac
 and original run history remain unchanged. No tests were repeated or new test
 results claimed. No services, release, push, tag, upload or deployment ran.
 
+## Integrator reinspection from `6dcf0b08`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+reporting-transport failure. Direct source inspection confirms the existing
+receipt-stable reporter (three attempts within 30 seconds), response-body
+transport handling, and 45-second execution lease. The supplied Android lint
+tail establishes no additional defect. Only this record differs from repair
+baseline `e1c455ab`; no speculative runtime change was made.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release gate, and native platform/package
+CI. Gates, release inputs, and original run history remain unchanged. Previously
+successful tests were not repeated; no new test execution is claimed. No release,
+service, push, tag, upload, deployment, or other external effect ran.
+
 ## Integrator reinspection from `34ebe049`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
