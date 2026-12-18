@@ -1712,3 +1712,19 @@ Cargo/rustc are unavailable; Rust tests were not run locally.
 The cache-independent 28-second integration watchdog, full native/Android
 preflight, platform/package CI, release input contract, and run history remain
 unchanged. No release, service, or external effect was started.
+
+## Integrator reinspection from 1af1cd76
+
+Merge request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+Runner-to-Factory transport failure, not a reported Gradle failure. Source
+inspection confirms that execution uses receipt-stable reporting retries:
+three attempts within 30 seconds, transient errors only, with atomic server
+receipt/log persistence and a 45-second lease. Release execution is not retried.
+Only this maintenance record differs from baseline `e1c455ab`; no additional
+technical repair is supported by the supplied historical tail.
+
+Reviewed the 28-second integration watchdog, full Rust/Node/Android preflight,
+exact-commit release authorization, and native platform/package CI. Scripts,
+checks, release inputs and original run history remain unchanged. Previously
+successful tests were not repeated; no new test execution is claimed. No
+release, service, push, tag, upload, deployment or external effect was started.
