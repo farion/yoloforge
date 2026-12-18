@@ -1,5 +1,16 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Request `ea366facd66ea2a32b260daeca0e21fd264c75dc`
+
+The supplied historical reporting transport failure is unchanged. At `2cb45cd`,
+only this maintenance record differs from previously verified `e1c455ab`; the
+receipt-stable reporting repair and inspected Rust/Node/Android gates and CI
+therefore remain unchanged. No additional defect is established by the tail.
+No code or script change is warranted. The 28-second integration watchdog, full
+release/platform/package checks, release input contract, and original run history
+are preserved. No successful tests were repeated or new test results claimed.
+No release, service, push, tag, upload, or deployment ran.
+
 ## Reinspection at `3fbec213`
 
 Request `8812a694c0c88644789fdf05ab7108f0bbe3d77c` repeats the retained
