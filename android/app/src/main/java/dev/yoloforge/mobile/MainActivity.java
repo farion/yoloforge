@@ -2105,14 +2105,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!separateSyncStatus()&&!scopedView("metadata","","",false,"active",this::projectSync))return;
         if(syncPage!=page||!Objects.equals(syncPageProject,projectId)){
             sectionScreen("Synchronisierung",true,find("projects",projectId));
-            Button integrator=FactoryStyle.button(this,"Integrator",false);
-            integrator.setTag("sync-header-integrator");
-            integrator.setOnClickListener(view->{
+            ImageButton integrator=iconButton(screenHeader,R.drawable.ic_plugs_connected,"Integrator",()->{
                 JSONObject check=IntentFlow.child(IntentFlow.child(projectSyncStatus(projectId).state,"integration"),"check");
                 if(check!=null)projectMerger(projectId,check.optLong("integration",-1));
                 else projectMerger(projectId);
             });
-            screenHeader.addView(integrator,new LinearLayout.LayoutParams(-2,-2));
+            integrator.setTag("sync-header-integrator");
             syncPage=page;syncPageProject=projectId;
         }
         loading(false);

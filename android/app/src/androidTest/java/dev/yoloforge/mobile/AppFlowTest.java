@@ -1148,13 +1148,15 @@ public final class AppFlowTest {
                     var render=type.getDeclaredMethod("renderProjectSync");render.setAccessible(true);
                     var section=type.getDeclaredMethod("projectSync");section.setAccessible(true);
                     var header=type.getDeclaredField("screenHeader");header.setAccessible(true);
-                    Button integrator=null;
                     ViewGroup controls=(ViewGroup)header.get(activity);
-                    for(int i=0;i<controls.getChildCount();i++){
-                        if(controls.getChildAt(i) instanceof Button button&&"Integrator".contentEquals(button.getText()))
-                            integrator=button;
-                    }
-                    assertNotNull("Integrator must be a header button",integrator);
+                    View action=controls.findViewWithTag("sync-header-integrator");
+                    assertTrue("Integrator must be a header icon button",action instanceof android.widget.ImageButton);
+                    android.widget.ImageButton integrator=(android.widget.ImageButton)action;
+                    assertNotNull("Integrator icon must be visible",integrator.getDrawable());
+                    assertEquals("Integrator",integrator.getContentDescription());
+                    assertEquals("Integrator",integrator.getTooltipText());
+                    assertEquals(FactoryStyle.dp(activity,46),integrator.getLayoutParams().width);
+                    assertEquals(FactoryStyle.dp(activity,46),integrator.getLayoutParams().height);
                     assertSame(controls,integrator.getParent());
                     assertSame(integrator,controls.getChildAt(controls.getChildCount()-1));
                     int before=generation.getInt(activity);
@@ -1165,6 +1167,7 @@ public final class AppFlowTest {
                     ((JSONObject)snapshot.get(activity)).getJSONArray("projects").getJSONObject(0).put("_metadata",true);
                     render.invoke(activity);
                     section.invoke(activity);
+                    assertSame(integrator,controls.findViewWithTag("sync-header-integrator"));
                     assertEquals(before,generation.getInt(activity));
                     assertSame(viewport,body.get(activity));
                     assertSame(root,((ViewGroup)activity.findViewById(android.R.id.content)).getChildAt(0));
