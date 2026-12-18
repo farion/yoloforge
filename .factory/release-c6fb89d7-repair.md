@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `452a9611`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` supplies the same retained
+reporting transport failure, not a Gradle diagnostic. Only this record differs
+from repair baseline `e1c455ab`. Current execution still uses receipt-stable
+reporting retries (three attempts within 30 seconds), propagates permanent
+errors, and never retries release execution. No additional code repair is
+supported by the supplied historical output.
+
+Inspected the Rust/Node/Android preflight, exact-commit release authorization,
+CI native/platform/package checks, and cache-independent 28-second integration
+watchdog. Checks, scripts, release input contract, and original run history
+remain unchanged. No successful tests were repeated or new test results claimed.
+No service, release, push, tag, upload, or deployment ran.
+
 ## Reinspection at `c3feb4c8`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
