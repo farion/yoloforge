@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `cf0f8c21`
+
+The repeated request supplies the same reporting transport failure, not a
+Gradle diagnostic. Direct inspection confirms receipt-stable retries remain
+wired into execution (three attempts within 30 seconds, below the 45-second
+server lease), with permanent errors propagated and no release execution retry.
+Only this maintenance record differs from repair baseline `e1c455ab`; no
+additional code repair is supported by the supplied evidence.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release gate, and native platform/package
+CI ordering. Scripts, checks, release inputs and original run history remain
+unchanged. No tests were repeated or new test results claimed. No services,
+release, push, tag, upload or deployment ran.
+
 ## Reinspection at `4ea5665f`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
