@@ -3357,3 +3357,19 @@ platform/package publication dependencies. Scripts, checks, release inputs and
 original run history remain unchanged. No tests were repeated or new results
 claimed. No services, release rerun, push, tag, upload or deployment ran.
 This entry records diagnosis of the existing repair, not a new technical fix.
+
+## Integrator inspection at `7caef12d`
+
+Maintenance input `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` again supplies
+the retained transport failure, not a Gradle diagnostic. Direct inspection of
+`crates/factory-protocol/src/client.rs` and
+`crates/factory-runner/src/releases.rs` confirms the message origin and the
+existing receipt-stable reporting retries: three attempts within 30 seconds,
+below the server's 45-second lease. Permanent errors propagate; execution is
+not retried. No additional technical repair is supported by this log.
+
+Reviewed the Rust/Node/Android preflight, cache-independent 28-second integration
+watchdog, exact-commit release authorization and platform/package CI dependencies.
+Scripts, checks, release input contract and original run history remain unchanged.
+No tests were repeated or new results claimed. No services, release rerun, push,
+tag, upload or deployment ran. This commit records inspection, not a new fix.
