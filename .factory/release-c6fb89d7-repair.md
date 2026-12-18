@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `787e04bb`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+reporting transport failure. Source inspection confirms `ClientError::Transport`
+produces the supplied message and execution retains receipt-stable retries:
+three attempts within 30 seconds, below the 45-second server lease. Permanent
+errors propagate; release execution is never retried. The supplied tail contains
+no Gradle failure diagnostic.
+
+The diff from repair baseline `e1c455ab` changes only this maintenance record.
+No additional code repair is supported. Reviewed the cache-independent
+28-second integration watchdog, full Rust/Node/Android preflight, exact-commit
+release authorization, and CI native platform/package gates. Checks, scripts,
+release input contract, and original run history remain unchanged. Previously
+successful tests were not repeated; no new test execution is claimed. No
+release, service, push, tag, upload, or deployment ran.
+
 ## Reinspection at `025a78e0`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` again supplies the
