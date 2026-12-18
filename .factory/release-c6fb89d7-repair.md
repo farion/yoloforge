@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `fa569527`
+
+The supplied historical tail reports Runner-to-Factory transport failure, not
+an Android lint diagnostic (`crates/factory-protocol/src/client.rs:54`).
+`execute` already uses `report_reliably`: one receipt and unchanged payload,
+up to three transient attempts within 30 seconds; permanent errors propagate.
+Release execution is not retried. No additional technical repair is supported
+by this output.
+
+Reviewed the cache-independent 28-second integration watchdog, Rust/Node/Android
+preflight, exact-commit fresh/resume release authorization and CI platform/package
+publication dependencies. Scripts, checks, release inputs and original run
+history remain unchanged. This documentation-only inspection did not repeat
+tests, start services, rerun release, push, tag, upload or deploy.
+
 ## Integrator inspection from `88ad8131`
 
 The supplied historical tail reports Runner-to-Factory transport failure
