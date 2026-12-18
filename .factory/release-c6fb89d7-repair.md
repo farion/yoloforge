@@ -1,5 +1,26 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `3f6d2f22`
+
+The supplied historical tail maps to `ClientError::Transport` in
+`crates/factory-protocol/src/client.rs`, not an Android lint diagnostic.
+The existing repair in `crates/factory-runner/src/releases.rs:343-364`
+retries one report receipt and unchanged payload up to three times within
+30 seconds; permanent errors propagate and release execution is never retried.
+Inspected the offline recovery, retry-exhaustion and invalid-response fixtures.
+The tail does not identify the underlying outage or establish another defect
+supporting a safe code repair.
+
+Reviewed the Rust/Node/Android preflight, fresh/resume exact-commit release
+authorization, and CI native build/package/checksum publication prerequisites.
+`bash .factory/validate.sh` passed once, including 11 API tests, under its
+unchanged compilation-free 28-second watchdog. Full output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-3f6d2f22-validation.log`.
+
+This records verification of the existing repair, not a new technical fix.
+Scripts, checks, `.factory/release.json` and original run history remain unchanged.
+No services started, release rerun, push, tag, upload or deployment occurred.
+
 ## Inspection from `0e6c7a26`
 
 The supplied tail identifies Runner-to-Factory `ClientError::Transport`
