@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `3d0a3911`
+
+Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
+reporting transport failure, not a reported Gradle failure. Direct inspection
+confirms that execution uses the existing receipt-stable reporting wrapper:
+three transient-error attempts within 30 seconds, with permanent errors
+propagated and server receipt/log updates committed atomically. The server
+lease remains 45 seconds. Reporting retries never repeat release execution.
+
+Only this record differs from `e1c455ab`; no additional technical repair is
+supported by this historical tail. The cache-independent 28-second integration
+watchdog, full release preflight, exact-commit authorization, native platform
+and package CI, release input contract, and original run history remain intact.
+No tests were repeated or new test results claimed. No services, release,
+push, tag, upload, or deployment ran.
+
 ## Reinspection at `1fa63984`
 
 The supplied historical tail ends with the reporting transport error
