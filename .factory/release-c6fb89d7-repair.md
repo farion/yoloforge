@@ -1,5 +1,26 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `d85f7411`
+
+The supplied historical tail reports Runner-to-Factory transport failure
+(`ClientError::Transport`), not an Android lint diagnostic. Current
+`crates/factory-runner/src/releases.rs` already retries the same report receipt
+and payload up to three times within 30 seconds, without replaying release
+execution. Offline fixtures cover transient recovery, exhausted retries and
+permanent/invalid responses. The tail identifies no additional product or
+script defect that supports a safe code repair.
+
+Inspected the Rust/Node/Android preflight, fresh/resume exact-commit release
+authorization, and CI native platform builds, package tests and checksum
+prerequisites before publication. `bash .factory/validate.sh` passed once,
+including 11 API tests, under its unchanged cache-independent 28-second
+watchdog. Output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-d85f7411-gate.log`.
+
+This is an inspection record, not a new technical fix. Scripts, checks,
+`.factory/release.json` and prior run history remain unchanged. No services
+started, release rerun, push, tag, upload or deployment occurred.
+
 ## Inspection from `fe422c77`
 
 The supplied historical tail identifies Runner-to-Factory transport loss:
