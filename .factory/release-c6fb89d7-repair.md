@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `d3831c74`
+
+The supplied historical tail reports `ClientError::Transport`, not a Gradle
+lint diagnostic. Direct inspection confirms the existing repair in
+`crates/factory-runner/src/releases.rs`: reporting retains one receipt and
+payload for up to three transient attempts within 30 seconds; permanent
+errors propagate and release execution is never retried. No additional
+technical repair is supported by this output.
+
+Reviewed the Rust 2021/Node/Android preflight, 28-second integration watchdog,
+fresh-tag and resume-tag exact-commit authorization, and CI platform/package
+publication dependencies. Scripts, checks, release inputs and original run
+history remain unchanged. No successful tests were repeated or new results
+claimed. No services, release rerun, push, tag, upload or deployment ran.
+
 ## Inspection from `172229c0`
 
 The supplied historical tail ends with the protocol's transport error, not a
