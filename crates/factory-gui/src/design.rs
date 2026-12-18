@@ -1785,18 +1785,50 @@ pub(crate) fn agent_navigation_button(
         button(ui, egui::Button::new(()).min_size(egui::vec2(width, ICON_BUTTON_SIZE)), blocked)
     }).inner;
     let center = response.rect.center();
-    let color = ui.style().interact(&response).text_color();
-    let icon_center = center + egui::vec2(if working { 10.0 } else { 0.0 }, 0.0);
+    let color = if working {
+        if animate && response.enabled() && ui.is_rect_visible(response.rect) {
+            crate::connection_info::pulse_color(ui.ctx(), crate::app::BLUE)
+        } else {
+            crate::app::BLUE
+        }
+    } else {
+        ui.style().interact(&response).text_color()
+    };
     let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(18.0), color);
-    ui.painter().galley(icon_center - glyph.mesh_bounds.center().to_vec2(), glyph, color);
-    if working {
-        paint_gear(ui, center - egui::vec2(10.0, 0.0), 16.0, crate::app::BLUE,
-            gear_angle(ui, animate && response.enabled() && ui.is_rect_visible(response.rect)));
-    }
+    ui.painter().galley(center - glyph.mesh_bounds.center().to_vec2(), glyph, color);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
     #[cfg(test)]
     ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-agent-navigation", label)), response.rect));
     response.on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[test]
+fn agent_navigation_fades_like_runner_header_only_while_working() {
+    let ctx = egui::Context::default();
+    let mut fonts = egui::FontDefinitions::default();
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    ctx.set_fonts(fonts);
+    let render = |time, working, animate| {
+        let frame = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                agent_navigation_button(ui, 52.0, egui_phosphor::regular::PLUGS_CONNECTED,
+                    "Integrator", working, animate, None);
+            });
+        });
+        let colors: Vec<_> = frame.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some(text.galley.job.sections[0].format.color),
+            _ => None,
+        }).collect();
+        assert_eq!(colors.len(), 1, "Only the agent icon is painted");
+        colors[0]
+    };
+    assert_eq!(render(0.0, true, true), crate::app::BLUE);
+    assert_eq!(render(0.7, true, true), crate::connection_info::pulse_color(&ctx, crate::app::BLUE));
+    assert_ne!(render(1.4, true, true), render(2.1, true, true));
+    assert_eq!(render(2.8, false, true), render(3.5, false, true));
+    assert_eq!(render(4.2, true, false), crate::app::BLUE);
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    assert_eq!(render(4.9, true, true), crate::app::BLUE);
 }
 
 #[test]
@@ -1823,13 +1855,11 @@ fn agent_navigation_keeps_size_and_centers_idle_and_working_icons() {
         }).collect();
         let agent = centers.iter().find(|(text, _)| *text == egui_phosphor::regular::PLUGS_CONNECTED).unwrap().1;
         assert!((agent.y - rect.center().y).abs() < 0.1);
+        assert_eq!(centers.len(), 1);
+        assert!((agent - rect.center()).length() < 0.1);
         if working {
-            let gear = centers.iter().find(|(text, _)| *text == egui_phosphor::regular::GEAR_SIX).unwrap().1;
-            assert!((gear.x + agent.x - 2.0 * rect.center().x).abs() < 0.1);
-            assert!(gear.x < agent.x);
-        } else {
-            assert_eq!(centers.len(), 1);
-            assert!((agent - rect.center()).length() < 0.1);
+            assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.job.sections[0].format.color == crate::app::BLUE)));
         }
     }
 }
