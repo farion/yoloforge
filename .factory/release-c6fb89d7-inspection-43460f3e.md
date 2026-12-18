@@ -37,3 +37,20 @@ packaging and checksum verification remain in the release/CI paths before
 publication. No script, check, release input or historical record was changed.
 No tests or release execution were repeated, no services started, and no
 external effects performed. This update records inspection only.
+
+## Verification at `2a16be6f`
+
+The supplied historical failure still maps to `ClientError::Transport`, not
+an Android lint diagnostic. Inspected the existing reporting repair and its
+offline fixtures: stable receipt/payload, three transient attempts within
+30 seconds, no permanent-error retry, and no replay of release execution.
+Server report deduplication remains transactional with a 45-second lease.
+The tail provides no additional script or product defect to repair safely.
+
+Reviewed fresh/resumed exact-commit release authorization, full
+Rust/Node/Android preflight and CI platform/package publication prerequisites.
+Ran `bash .factory/validate.sh` once: passed in 8 seconds, without compilation
+or services. Full output: `/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-integration.log`.
+The 28-second integration watchdog, release scripts, checks, release input
+contract and original run history remain unchanged. This is a verification
+record, not a new technical fix. No release rerun or external effects occurred.
