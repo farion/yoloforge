@@ -1,9 +1,11 @@
 use super::*;
 use factory_protocol::releases::*;
 
-const LEASE_MS: u64 = 7_000;
+// Progress reporting retries for up to 30 seconds. Renewals must leave room
+// for that whole window, not just the normal 500 ms reporting interval.
+const LEASE_MS: u64 = 45_000;
 // Admission can land between polls while discovery refreshes Git observations.
-// Once the Runner acknowledges execution, normal short heartbeat leases apply.
+// Once the Runner acknowledges execution, the reporting retry lease applies.
 const ADMISSION_LEASE_MS: u64 = 30_000;
 
 fn project(db: &Connection, id: ProjectId) -> Result<Project> {
@@ -406,7 +408,7 @@ impl Store {
         let step = GithubStep { token: Input { key: token, kind: Kind::Secret }, tag: Input { key: tag, kind: Kind::Value } };
         let input = self.release_github_inputs(&tx,&project,&step);
         tx.execute("UPDATE release_github_steps SET started=true WHERE release_id=$1", [id.to_string()])?;
-        tx.execute("UPDATE project_releases SET lease_until=$2 WHERE id=$1", params![id.to_string(),crate::unix_ms()+45_000])?;
+        tx.execute("UPDATE project_releases SET lease_until=$2 WHERE id=$1", params![id.to_string(),crate::unix_ms()+LEASE_MS])?;
         tx.commit()?;
         Ok(GithubClaim::Claimed(input))
     }
@@ -613,6 +615,15 @@ fn save(tx: &Transaction<'_>, run: &Release, log: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_release_lease_covers_progress_reporting_retries() {
+        let report_deadline_ms = 30_000;
+        let report_interval_ms = 500;
+        assert!(LEASE_MS > report_deadline_ms + report_interval_ms);
+        assert_eq!(LEASE_MS, 45_000);
+        assert_eq!(ADMISSION_LEASE_MS, 30_000);
+    }
 
     #[test]
     fn stateless_release_report_receipts_only_match_the_same_update() {

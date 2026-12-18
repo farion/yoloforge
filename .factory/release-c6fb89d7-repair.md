@@ -42,3 +42,24 @@ the migration.
 
 No live release, tag, upload, push, deployment, or restart was performed. Existing
 run history and failed execution checkouts are preserved.
+
+## Follow-up: align the actual execution lease
+
+The retry repair above assumed a 45-second execution lease, but `save()` still
+renewed progress reports for only seven seconds. Only the GitHub step claim used
+45 seconds. Consequently a single eight-second reporting request could outlive
+the renewed lease, and the next retry would receive `Stop` instead of recovering.
+
+The execution lease is now 45 seconds for both ordinary renewals (including
+duplicate receipts) and GitHub claims. The 30-second admission lease is unchanged.
+Expiration still fails closed, cancellation still returns immediately on an
+acknowledged report, and no script execution is retried. A stateless Rust
+regression test checks that the execution lease covers the complete 30-second
+report deadline plus the normal 500 ms interval.
+
+Follow-up verification: integration verification passed (11 API tests), all
+30 preflight-policy tests passed, and all eight inert release/Play tests passed.
+Cargo/rustc are absent in this workspace, so the new Rust test could not run here;
+it is included in the existing `factoryd --lib stateless_` release/CI partition.
+No gate scripts, CI coverage, release inputs, or historical rows were changed.
+No live release or external effects were repeated.
