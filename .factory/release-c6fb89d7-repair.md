@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `10437209`
+
+The retained tail reports `ClientError::Transport`, rendered by
+`crates/factory-protocol/src/client.rs:54` as “Factory nicht erreichbar”,
+not a Gradle lint failure. `execute` already uses `report_reliably` with
+one receipt and unchanged payload, three transient attempts within 30 seconds;
+permanent errors propagate and release execution is never retried.
+No additional technical repair is supported by this historical output.
+
+Inspected the 28-second integration watchdog, full Rust/Node/Android preflight,
+fresh-tag and resume-tag authorization, and CI platform/package publication
+dependencies. Scripts, checks, release inputs and original run history remain
+unchanged. No tests were repeated or new results claimed. No services, release
+rerun, push, tag, upload or deployment ran. This commit records diagnosis only.
+
 ## Integrator inspection from `151a717e`
 
 The repeated historical tail identifies `ClientError::Transport` (“Factory
