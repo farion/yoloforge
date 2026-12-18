@@ -85,7 +85,15 @@ final class OverflowMenu {
     }
 
     void choice(String title,boolean selected,Runnable choose){
+        choice(title,selected,0,FactoryStyle.TEXT,choose);
+    }
+
+    void choice(String title,boolean selected,int icon,int color,Runnable choose){
         RadioButton row=new RadioButton(context);row.setChecked(selected);
+        if(icon!=0){
+            Drawable glyph=drawable(icon,20);glyph.setTint(color);
+            row.setCompoundDrawablesRelative(glyph,null,null,null);
+        }
         addRow(row,title,null);
         row.setOnClickListener(v->{popup.dismiss();choose.run();});
     }

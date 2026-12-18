@@ -178,9 +178,26 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         @Override public void handleOnBackPressed(){if(detailBack!=null)detailBack.run();}
     };
 
+    private final EdgeNavigation edgeNavigation=new EdgeNavigation();
+    private boolean edgeNavigationOpened;
     @Override public boolean dispatchTouchEvent(MotionEvent event){
         if(disabledTooltips==null)disabledTooltips=FactoryStyle.disabledTooltips(this,()->frame);
         disabledTooltips.onTouchEvent(event);
+        int action=event.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN){
+            edgeNavigationOpened=false;
+            if(frame!=null&&flyout==null&&!"Anmeldung".equals(screenTitle)&&(snapshot!=null||"Verbinden".equals(screenTitle)))
+                edgeNavigation.start(event.getX(),event.getY(),dp(24));
+            else edgeNavigation.cancel();
+        }
+        if(action==MotionEvent.ACTION_POINTER_DOWN)edgeNavigation.cancel();
+        if(action==MotionEvent.ACTION_MOVE&&edgeNavigation.move(event.getX(),event.getY(),dp(48))){
+            MotionEvent cancel=MotionEvent.obtain(event);cancel.setAction(MotionEvent.ACTION_CANCEL);
+            super.dispatchTouchEvent(cancel);cancel.recycle();
+            openFlyout();edgeNavigationOpened=true;
+        }
+        if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)edgeNavigation.cancel();
+        if(edgeNavigationOpened)return true;
         return super.dispatchTouchEvent(event);
     }
     private boolean opensOverview(Intent intent) {
@@ -560,6 +577,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         headerProject=new LinearLayout(this);headerProject.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(headerProject,new LinearLayout.LayoutParams(-2,-2));
         updateHeaderProject("Anmeldung".equals(title)?null:project);
+        if(conversation||"OpenCode".equals(title)||"Archiv".equals(title))headerProject.setVisibility(View.GONE);
         TextView heading=label(this,"Anmeldung".equals(title)?getString(R.string.page_title,title):title,19,TEXT);
         screenHeading=heading;
         truncate(heading);
@@ -568,9 +586,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(Arrays.asList("Overview","Intents","Chats","Agenten","Releases","Infrastructure").contains(title)
             ||("Synchronisierung".equals(title)&&!separateSyncStatus()))
             iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",this::refresh);
-        if(back!=null&&snapshot!=null){
-            iconButton(header,R.drawable.ic_menu,"Navigation öffnen",this::openFlyout);
-        }
         divider(surface);
         loading=null;
         page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);
@@ -600,7 +615,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private ImageView icon(int resource,int color){ImageView icon=new ImageView(this);icon.setImageResource(resource);icon.setColorFilter(color);return icon;}
     private ImageButton iconButton(LinearLayout target,int resource,String label,Runnable action){
         ImageButton button=iconButton(resource,label,action);
-        target.addView(button,new LinearLayout.LayoutParams(dp(46),dp(46)));
+        HeaderNavigation.addAction(target,button,resource==R.drawable.ic_dots_three);
         return button;
     }
     private ImageButton iconButton(int resource,String label,Runnable action){
@@ -2949,7 +2964,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             loadEngineerSessionActions(header,project,row.optString("root"));
             return;
         }
-        header.addView(agentSessionPicker(project,role,name,row,sessions),new LinearLayout.LayoutParams(dp(46),dp(46)));
+        HeaderNavigation.addAction(header,agentSessionPicker(project,role,name,row,sessions),false);
         addAgentSessionCleanup(header,project,role);
     }
     private ImageButton agentSessionPicker(String project,String role,String name,JSONObject row,List<JSONObject> sessions){
@@ -5201,19 +5216,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         live.titleStatus=statusPill(this,"",MUTED);
         live.titleStatus.setMaxWidth(dp(104));
         truncate(live.titleStatus);
-        LinearLayout.LayoutParams statusSpace=new LinearLayout.LayoutParams(-2,-2);
-        statusSpace.setMarginStart(dp(8));
         int statusIndex=header.indexOfChild(screenHeading)+1;
-        header.addView(live.titleStatus,statusIndex,statusSpace);
         live.titleAccept=intentAcceptButton();
         live.titleAccept.setVisibility(View.GONE);
-        header.addView(live.titleAccept,statusIndex+1);
+        header.addView(live.titleAccept,statusIndex);
         live.implementationRevision=implementationRevision;
         live.loadingIntentContext=ticket!=null&&latest==null&&!integrator;
-        live.phaseStrip=new HorizontalScrollView(this);
-        live.phaseStrip.setHorizontalScrollBarEnabled(false);
-        live.phaseStrip.setBackgroundColor(SHELL);
-        live.phaseStrip.setVisibility(View.GONE);
+        live.phaseStrip=new PhaseSelectorView(this,live.titleStatus);
         surface.addView(live.phaseStrip,surface.indexOfChild(pageBody),new LinearLayout.LayoutParams(-1,-2));
         live.info=info;liveConversation=live;
         bindSessionMenu(header,live);
@@ -5536,7 +5545,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private final List<Runnable> questionDrafts=new ArrayList<>();
         private final List<Runnable> clarificationDrafts=new ArrayList<>();
         private LinearLayout info,directOptions;
-        private HorizontalScrollView phaseStrip;
+        private PhaseSelectorView phaseStrip;
         private ImageButton directTrash,directArchive;
         private DirectOptions initialOptions;
         private Spinner initialModelPicker;
@@ -6136,50 +6145,33 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 .collect(java.util.stream.Collectors.joining("/"))+statuses+orchestratorStatus+integrationStatus;
             if(key.equals(phaseKey))return;
             phaseKey=key;
-            phaseStrip.removeAllViews();
             phaseStrip.setVisibility(showTabs?View.VISIBLE:View.GONE);
-            if(!showTabs)return;
-            LinearLayout tabs=new LinearLayout(MainActivity.this);
-            tabs.setGravity(Gravity.CENTER_VERTICAL);
-            tabs.setPadding(dp(8),0,dp(8),0);
-            phaseStrip.addView(tabs);
-            Button intent=FactoryStyle.intentDetailsTab(MainActivity.this,intentSelected);
-            tabs.addView(intent);
-            intent.setOnClickListener(v->{if(!intentSelected)session(null,owner,back,-1,false,IntentPane.INTENT);});
-            if(!showLogs)return;
-            Button orchestrator=FactoryStyle.phaseTab(MainActivity.this,"Orchestrator",orchestratorSelected,orchestratorStatus);
-            tabs.addView(orchestrator);
-            orchestrator.setOnClickListener(v->{if(!orchestratorSelected)openOrchestrator(owner,back);});
-            for(int i=0;i<phases.size();i++){
+            List<PhaseSelectorView.Entry> entries=new ArrayList<>();
+            if(showTabs)entries.add(new PhaseSelectorView.Entry("Intent",R.drawable.ic_lightbulb,BLUE,intentSelected,
+                ()->{if(!intentSelected)session(null,owner,back,-1,false,IntentPane.INTENT);},List.of()));
+            if(showLogs)entries.add(new PhaseSelectorView.Entry("Orchestrator",orchestratorStatus.icon,orchestratorStatus.color,orchestratorSelected,
+                ()->{if(!orchestratorSelected)openOrchestrator(owner,back);},List.of()));
+            for(int i=0;showLogs&&i<phases.size();i++){
                 IntentFlow.PhaseTab phase=phases.get(i);
                 if(phase.phase()==IntentFlow.RunPhase.MERGER)continue;
                 IntentFlow.RunChoice shown=phase.shown(run);
                 boolean selected=!integrator&&!orchestratorSelected&&!intentSelected&&shown.matches(run);
                 String phaseLabel=phase.phase().label;
-                Button tab=FactoryStyle.phaseTab(MainActivity.this,phaseLabel,selected,statuses.get(i));
-                tabs.addView(tab);
-                tab.setOnClickListener(v->{if(!selected)session(shown.run(),owner,back);});
-                if(selected)tab.post(()->phaseStrip.scrollTo(Math.max(0,tab.getRight()-phaseStrip.getWidth()),0));
+                List<PhaseSelectorView.Entry> attempts=new ArrayList<>();
                 if(phase.attempts().size()>1){
-                    String title=phaseLabel+" · Versuche";
-                    ImageButton attempts=iconButton(tabs,R.drawable.ic_caret_down,title,null);
-                    attempts.setOnClickListener(v->{
-                        PopupMenu menu=new PopupMenu(MainActivity.this,attempts);
-                        for(IntentFlow.RunChoice attempt:phase.attempts()){
-                            String when=date(attempt.run().optLong("created_unix_ms"));
-                            String label=attempt.label()+(when.isEmpty()?"":" · "+when);
-                            menu.getMenu().add(label).setCheckable(true).setChecked(attempt.matches(run))
-                                .setOnMenuItemClickListener(item->{session(attempt.run(),owner,back);return true;});
-                        }
-                        menu.show();
-                    });
+                    for(IntentFlow.RunChoice attempt:phase.attempts()){
+                        String when=date(attempt.run().optLong("created_unix_ms"));
+                        String label=attempt.label()+(when.isEmpty()?"":" · "+when);
+                        attempts.add(new PhaseSelectorView.Entry(label,statuses.get(i).icon,statuses.get(i).color,attempt.matches(run),
+                            ()->session(attempt.run(),owner,back),List.of()));
+                    }
                 }
+                entries.add(new PhaseSelectorView.Entry(phaseLabel,statuses.get(i).icon,statuses.get(i).color,selected,
+                    ()->{if(!selected)session(shown.run(),owner,back);},attempts));
             }
-            if(!showIntegration)return;
-            Button integrationTab=FactoryStyle.phaseTab(MainActivity.this,"Integrator",integrator,integrationStatus);
-            tabs.addView(integrationTab);
-            integrationTab.setOnClickListener(v->{if(!integrator)openIntentIntegration(owner,back);});
-            if(integrator)integrationTab.post(()->phaseStrip.scrollTo(Math.max(0,integrationTab.getRight()-phaseStrip.getWidth()),0));
+            if(showIntegration)entries.add(new PhaseSelectorView.Entry("Integrator",integrationStatus.icon,integrationStatus.color,integrator,
+                ()->{if(!integrator)openIntentIntegration(owner,back);},List.of()));
+            phaseStrip.render(entries);
         }
         private List<JSONObject> resolvedQuestions(IntentFlow flow){
             Map<String,JSONObject> rows=new LinkedHashMap<>();
