@@ -1,5 +1,19 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Duplicate maintenance at `bb9bc61d`
+
+Reinspected request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`.
+The diff from previously verified `e1c455ab` changes only this record.
+Current execution code retains one report receipt across at most three
+transport/server-error retries within 30 seconds; the server lease remains
+45 seconds. The supplied historical tail establishes no additional defect.
+
+The 28-second integration watchdog, full release preflight, native platform
+builds/tests/package checks, Android checks, and release input contract remain
+unchanged. Existing successful tests were not repeated solely for evidence;
+no new test execution is claimed. Original run history is preserved. No
+release, service, push, tag, upload, deployment, or other external effect ran.
+
 ## Duplicate maintenance at `36af2fc5`
 
 Reinspected request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`.
