@@ -15,27 +15,52 @@ def parent(pid):
     return int((Path("/proc") / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()[1])
 
 
-def runner():
+def runner_binary(target, unlinked=False):
+    # Linux annotates /proc/PID/exe after Cargo/install atomically replaces the
+    # on-disk executable. Only remove that annotation for a proven unlinked inode.
+    if unlinked and target.name == "factory-runner (deleted)":
+        target = target.with_name("factory-runner")
+    if target.name != "factory-runner" or target.is_symlink():
+        raise ValueError("Das lokale Runner-Binary ist kein regulärer factory-runner-Pfad.")
+    return target
+
+
+def matches_runner_id(argv, expected):
+    ids = []
+    for index, arg in enumerate(argv[1:], 1):
+        if arg == b"--id":
+            ids.append(argv[index + 1] if index + 1 < len(argv) else b"")
+        elif arg.startswith(b"--id="):
+            ids.append(arg[len(b"--id="):])
+    return ids == [expected]
+
+
+def runner(proc_root=Path("/proc")):
     pid = int(os.environ["YOLOFORGE_RELEASE_RUNNER_PID"])
     fd = os.pidfd_open(pid)
-    if pid != parent(os.getppid()):
-        raise ValueError("Der Release-Runner ist nicht der Elternprozess des Release-Skripts.")
-    proc = Path("/proc") / str(pid)
-    binary = proc.joinpath("exe").readlink()
-    argv = proc.joinpath("cmdline").read_bytes().rstrip(b"\0").split(b"\0")
-    runner_id = os.fsencode(os.environ["FACTORY_RELEASE_RUNNER_ID"])
-    args = list(zip(argv, argv[1:]))
-    if binary.name != "factory-runner" or (b"--id", runner_id) not in args:
-        raise ValueError("Der ausführende lokale Runner passt nicht zur Release-Runner-ID.")
-    if not os.access(binary.parent, os.W_OK):
-        raise ValueError("Das Verzeichnis des laufenden Runner-Binarys ist nicht beschreibbar.")
-    env = dict(item.split(b"=", 1) for item in proc.joinpath("environ").read_bytes().split(b"\0") if item)
-    return fd, binary, argv, env, proc.joinpath("cwd").readlink()
+    try:
+        if pid != parent(os.getppid()):
+            raise ValueError("Der Release-Runner ist nicht der Elternprozess des Release-Skripts.")
+        proc = proc_root / str(pid)
+        executable = proc.joinpath("exe")
+        binary = runner_binary(executable.readlink(), executable.stat().st_nlink == 0)
+        argv = proc.joinpath("cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+        runner_id = os.fsencode(os.environ["FACTORY_RELEASE_RUNNER_ID"])
+        if not matches_runner_id(argv, runner_id):
+            raise ValueError("Der ausführende lokale Runner passt nicht zur Release-Runner-ID.")
+        if not os.access(binary.parent, os.W_OK):
+            raise ValueError("Das Verzeichnis des laufenden Runner-Binarys ist nicht beschreibbar.")
+        env = dict(item.split(b"=", 1) for item in proc.joinpath("environ").read_bytes().split(b"\0") if item)
+        return fd, binary, argv, env, proc.joinpath("cwd").readlink()
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def main(source):
     fd, binary, argv, env, cwd = runner()
     if source == "--check":
+        os.close(fd)
         return
     lock = os.open(binary.with_suffix(".release.lock"), os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

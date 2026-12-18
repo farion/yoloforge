@@ -207,6 +207,11 @@ sowie das [Android-SDK, JDK und den Release-Schlüssel](android.md#stabile-relea
   Unterstützt werden die systemd-Benutzer-Unit aus `deploy/factory-runner@.service`
   und direkt gestartete Runner mit beschreibbarem Binary-Verzeichnis und
   Linux-PID-FDs. Es wird kein anderer Runner ausgewählt oder neu gestartet.
+  Direkt gestartete Runner werden auch nach atomarem Ersetzen ihres Binarys
+  erkannt: Der Linux-Zusatz ` (deleted)` wird nur bei nachweislich entlinktem
+  Executable entfernt. Die Elternprozess- und Release-Runner-ID-Prüfung bleibt
+  zwingend; `--id WERT` und `--id=WERT` sind gleichwertig. Symlink-Ziele und
+  mehrdeutige oder abweichende IDs werden abgelehnt.
 - **Deploy android app to google play** lädt ausschließlich das signierte AAB
   für `com.trigonmedia.yoloforge` in den Track `internal` (Status `completed`).
   Der Publisher verwendet die Service-Account-JSON aus `ANDROID_PLAY_PUBLISHING`.
