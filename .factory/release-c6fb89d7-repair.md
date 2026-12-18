@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Integrator inspection from `3bd29a62`
+
+The retained failure is `ClientError::Transport` (“Factory nicht erreichbar”),
+not a Gradle lint diagnostic. Source inspection confirms the existing repair:
+`execute` uses `report_reliably` with one receipt and unchanged payload, at most
+three transient attempts within 30 seconds. Permanent errors propagate; release
+execution is never retried. The server execution lease remains 45 seconds.
+The supplied historical output establishes no additional repair.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release authorization,
+28-second integration watchdog, and CI native platform/package publication
+dependencies. Scripts, checks, release inputs and original run history remain
+unchanged. No tests were repeated or new results claimed. No services, release,
+push, tag, upload or deployment ran. This commit records inspection only.
+
 ## Inspection from `f4dfe562`
 
 The supplied historical failure is still `ClientError::Transport`, rendered
