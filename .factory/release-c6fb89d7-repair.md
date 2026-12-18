@@ -151,6 +151,22 @@ dependencies. Scripts, checks, release inputs and original run history remain
 unchanged. No tests were repeated or new results claimed. No services, release
 rerun, push, tag, upload or deployment ran. This is a diagnosis-only record.
 
+## Integrator inspection at `908950c5`
+
+Request `43460f3e0de964e0730faece423258c0cf2d3a3d` retains the historical
+Runner-to-Factory transport failure, not a Gradle lint diagnostic.
+`crates/factory-runner/src/releases.rs:313-363` already retries report delivery
+with one receipt and unchanged payload, at most three attempts within 30 seconds.
+Permanent failures propagate; execution is never replayed. Server receipt/log
+writes are transactional and the lease remains 45 seconds. No additional
+technical repair is supported by this tail.
+
+Reviewed the cache-independent 28-second integration watchdog, Rust/Node/Android
+preflight, fresh/resume exact-commit authorization and CI platform/package
+publication dependencies. Scripts, checks, release inputs and original run
+history remain unchanged. Documentation-only inspection; no tests repeated,
+services started, release rerun, push, tag, upload or deployment performed.
+
 ## Integrator inspection at `76594a5b`
 
 The supplied historical tail ends with Runner-to-Factory transport failure
