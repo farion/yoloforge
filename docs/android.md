@@ -257,6 +257,23 @@ Signieridentität; das Play-Servicekonto ist kein Android-Signierschlüssel.
 Fehlt die Identität, stoppt das Skript mit einer konkreten Fehlermeldung,
 ohne automatisch einen Ersatzschlüssel anzulegen.
 
+Das Factory-Release-Manifest fordert außerdem die Secrets
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD` und `ANDROID_KEY_ALIAS`
+an – dieselben Werte wie im GitHub-Release-Workflow. Diese müssen in Factory
+unter „Values and Secrets“ hinterlegt und für den Release-Workflow freigegeben
+sein. GitHub erlaubt keinen Export bereits gespeicherter Secret-Werte;
+verwende die ursprüngliche Signieridentität, keinen neu erzeugten Schlüssel.
+Das Play-Servicekonto (`ANDROID_PLAY_PUBLISHING`) bleibt ein separates Secret.
+Factory materialisiert die Signierdateien ausschließlich im privaten temporären
+Release-Verzeichnis und entfernt sie bei Erfolg oder Abbruch. Rohe Signing-Secrets
+werden nicht an Build-, Download- oder Deployment-Prozesse weitergereicht.
+`YOLOFORGE_ANDROID_SIGNING_DIR` verbindet den temporären Speicherort mit dem
+archivierten Android-Build; ein explizites `--signing-dir` hat weiterhin Vorrang.
+Die Zertifikatsprüfung gegen `android/release-certificate.sha256` bleibt zwingend.
+Ein alter Release-Tag enthält weiterhin seine alten Skripte; `RESUME_TAG=v0.2.94`
+übernimmt diese Änderung nicht. Für die korrigierte Fassung ein neues Release
+vom integrierten Commit starten.
+
 Der Helfer baut mit JDK 17, führt Release-Lint aus und prüft beide Signaturen
 gegen den gepinnten Fingerprint. Ausgabe: `dist/yoloforge-android-vVERSION.aab`
 für die Google Play Console und `dist/yoloforge-android-vVERSION.apk` für die

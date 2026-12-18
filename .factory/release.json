@@ -30,6 +30,9 @@
     { "key": "SSH_RS9TM_USER", "kind": "value" },
     { "key": "SSH_RS9TM_PORT", "kind": "value" },
     { "key": "SSH_RS9TM_KEY", "kind": "secret" },
-    { "key": "ANDROID_PLAY_PUBLISHING", "kind": "secret" }
+    { "key": "ANDROID_PLAY_PUBLISHING", "kind": "secret" },
+    { "key": "ANDROID_KEYSTORE_BASE64", "kind": "secret" },
+    { "key": "ANDROID_STORE_PASSWORD", "kind": "secret" },
+    { "key": "ANDROID_KEY_ALIAS", "kind": "secret" }
   ]
 }

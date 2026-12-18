@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Inert signing input fixtures: no keys, Gradle, services or network."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -8,12 +9,46 @@ import sys
 import tempfile
 import unittest
 
-from android_signing import signing_environment
+from android_signing import import_factory_identity, signing_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class SigningTests(unittest.TestCase):
+    def test_factory_secrets_use_existing_identity_with_private_files(self):
+        with tempfile.TemporaryDirectory() as raw:
+            directory = Path(raw) / "signing"
+            env = {
+                "FACTORY_INPUT_ANDROID_KEYSTORE_BASE64": base64.b64encode(b"existing inert key").decode(),
+                "FACTORY_INPUT_ANDROID_STORE_PASSWORD": "private",
+                "FACTORY_INPUT_ANDROID_KEY_ALIAS": "existing",
+            }
+            import_factory_identity(directory, env)
+            self.assertEqual((directory / "release.p12").read_bytes(), b"existing inert key")
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+            for path in directory.iterdir():
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            result = signing_environment(environ={
+                "YOLOFORGE_ANDROID_SIGNING_DIR": str(directory),
+                "YOLOFORGE_ANDROID_KEYSTORE": "/wrong",
+            })
+            self.assertEqual(result["YOLOFORGE_ANDROID_KEY_ALIAS"], "existing")
+            self.assertEqual(result["YOLOFORGE_ANDROID_STORE_PASSWORD"], "private")
+            with self.assertRaises(FileExistsError):
+                import_factory_identity(directory, env)
+
+    def test_invalid_factory_secrets_create_nothing_and_do_not_leak(self):
+        with tempfile.TemporaryDirectory() as raw:
+            directory = Path(raw) / "signing"
+            for env in ({}, {"FACTORY_INPUT_ANDROID_KEYSTORE_BASE64": "private-invalid"},
+                        {"FACTORY_INPUT_ANDROID_KEYSTORE_BASE64": "private-invalid",
+                         "FACTORY_INPUT_ANDROID_STORE_PASSWORD": "private-password",
+                         "FACTORY_INPUT_ANDROID_KEY_ALIAS": "private-alias"}):
+                with self.assertRaises(ValueError) as error:
+                    import_factory_identity(directory, env)
+                self.assertNotIn("private-", str(error.exception))
+                self.assertFalse(directory.exists())
+
     def fixture(self, directory):
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "signing.json").write_text(json.dumps({

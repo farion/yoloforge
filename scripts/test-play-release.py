@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline Play publishing and Factory release failure-path fixtures."""
+import base64
 import importlib.util
 import os
 from pathlib import Path
@@ -84,7 +85,7 @@ class PublisherTests(unittest.TestCase):
 
 
 class ReleaseSetupTests(unittest.TestCase):
-    def run_fixture(self, play, failure="", resume=False):
+    def run_fixture(self, play, failure="", resume=False, signing=None):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             (root / "scripts").mkdir()
@@ -131,6 +132,10 @@ elif args[0] == "scripts/release-check.py":
 elif args == ["scripts/android-release.py", "--check-signing"]:
     if os.environ["FAIL"] == "signing":
         sys.exit(44)
+    if os.environ.get("YOLOFORGE_ANDROID_SIGNING_DIR"):
+        os.execv({sys.executable!r}, [{sys.executable!r}, {str(ROOT / "scripts/android-release.py")!r}, "--check-signing"])
+elif args[0] == "scripts/android_signing.py":
+    os.execv({sys.executable!r}, [{sys.executable!r}, {str(ROOT / "scripts/android_signing.py")!r}, *args[1:]])
 elif args[0] == "-":
     os.execv({sys.executable!r}, [{sys.executable!r}, *args])
 elif args[0] == "-c":
@@ -148,7 +153,12 @@ else:
                        FACTORY_RELEASE_DEPLOY_PLAY_INTERNAL=str(play).lower(),
                        FACTORY_INPUT_ANDROID_PLAY_PUBLISHING=
                        '{"type":"service_account","client_email":"fixture","private_key":"fixture"}',
-                       FACTORY_RELEASE_RESUME_TAG="v1.2.3" if resume else "")
+                        FACTORY_RELEASE_RESUME_TAG="v1.2.3" if resume else "")
+            for name in list(env):
+                if name.startswith(("YOLOFORGE_ANDROID_", "FACTORY_INPUT_ANDROID_KEY",
+                                    "FACTORY_INPUT_ANDROID_STORE")):
+                    env.pop(name)
+            env.update(signing or {})
             # Select local instead of Play to exercise the non-Play path.
             if not play:
                 env["FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL"] = "true"
@@ -191,6 +201,31 @@ else:
                     self.assertIn("scripts/android-release.py --check-signing", calls)
                     for forbidden in ("prepare\n", "release-check.py", "venv", "pip"):
                         self.assertNotIn(forbidden, calls)
+
+    def test_factory_signing_import_and_cleanup_on_new_and_resumed_release(self):
+        secrets = {
+            "FACTORY_INPUT_ANDROID_KEYSTORE_BASE64": base64.b64encode(b"inert existing key").decode(),
+            "FACTORY_INPUT_ANDROID_STORE_PASSWORD": "private-password",
+            "FACTORY_INPUT_ANDROID_KEY_ALIAS": "existing",
+        }
+        for resume in (False, True):
+            for invalid in (False, True):
+                with self.subTest(resume=resume, invalid=invalid):
+                    supplied = dict(secrets)
+                    if invalid:
+                        supplied["FACTORY_INPUT_ANDROID_KEYSTORE_BASE64"] = "private-invalid"
+                    result, calls = self.run_fixture(True, resume=resume, signing=supplied)
+                    self.assertEqual(result.returncode, 1 if invalid else 73, result.stderr)
+                    imported = next(line for line in calls.splitlines()
+                                    if line.startswith("scripts/android_signing.py "))
+                    self.assertFalse(Path(imported.split(" ", 1)[1]).parent.exists())
+                    self.assertNotIn(b"private-", result.stderr + result.stdout)
+                    if invalid:
+                        for forbidden in ("prepare\n", "release-check.py", "venv", "pip"):
+                            self.assertNotIn(forbidden, calls)
+                    else:
+                        self.assertLess(calls.index("scripts/android_signing.py"),
+                                        calls.index("scripts/android-release.py --check-signing"))
 
 
 if __name__ == "__main__":
