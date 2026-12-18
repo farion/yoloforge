@@ -979,6 +979,17 @@ public final class IntentFlowTest {
         assertEquals(R.drawable.ic_question,labeledStatusIcon("Braucht Antwort",AMBER));
     }
 
+    @Test public void projectChooserPlaceholderHasNoOverviewAttention() throws Exception {
+        JSONObject snapshot=new JSONObject();
+        IntentFlow flow=new IntentFlow(snapshot);
+        assertNull(flow.overviewAttention(null));
+        assertNull(flow.overviewAttention(""));
+        assertNull(flow.overviewAttention("demo"));
+        snapshot.put("_navigation",new JSONObject().put("overview_waiting_acceptance",true));
+        assertNull(flow.overviewAttention(""));
+        assertNull(flow.overviewAttention("demo"));
+    }
+
     @Test public void overviewWorkTakesPriorityOverAcceptanceButNotQuestions() throws Exception {
         JSONObject ticket=new JSONObject().put("status","waiting_runner").put("project_id","demo");
         JSONObject other=new JSONObject().put("status","waiting_runner").put("project_id","demo");

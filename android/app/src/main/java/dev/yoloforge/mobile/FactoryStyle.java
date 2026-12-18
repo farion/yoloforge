@@ -238,6 +238,8 @@ final class FactoryStyle {
 
     private static Button button(Context context,String text,int color) {
         Button button=new Button(context);
+        // Platform themes must not tint our own backgrounds (including navigation actions).
+        button.setBackgroundTintList(null);
         button.setText(text);button.setAllCaps(false);button.setTextSize(14);button.setTextColor(TEXT);
         button.setTypeface(Typeface.DEFAULT);button.setLetterSpacing(0);
         button.setGravity(Gravity.CENTER);button.setMinHeight(0);button.setMinimumHeight(dp(context,44));

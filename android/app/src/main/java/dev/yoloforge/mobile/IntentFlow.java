@@ -1010,11 +1010,11 @@ final class IntentFlow {
             this==WAITING_ACCEPTANCE?R.drawable.ic_check_circle:statusIcon(color);}
     }
     OverviewAttention overviewAttention(String project){
-        if(project==null)return null;
+        if(project==null||project.isEmpty())return null;
         JSONObject entry=child(child(snapshot,"_project_picker"),project);
         if(entry!=null)return indexedOverviewAttention(entry);
         JSONObject navigation=child(snapshot,"_navigation");
-        if(project.equals(field(navigation,"project_id"))&&navigation.has("overview_waiting_acceptance")){
+        if(navigation!=null&&project.equals(field(navigation,"project_id"))&&navigation.has("overview_waiting_acceptance")){
             return indexedOverviewAttention(navigation);
         }
         OverviewAttention attention=null;
