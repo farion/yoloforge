@@ -519,36 +519,24 @@ impl Store {
         Ok(true)
     }
 
-    pub(crate) fn integrator_observe(&self, project: ProjectId, candidate: releases::AvailableRunner,
-        observation: &wire::Observation) -> Result<()> {
-        {
-            let db=self.0.get().map_err(|_|StoreError::Internal)?;
-            if observation.validation.is_none() || !matches!(candidate.configuration,releases::Configuration::Ready(_)) {
-                db.execute("INSERT INTO project_engineer_requests(project_id,reason_utf8,requested_ms)
-                    VALUES($1,$2,$3) ON CONFLICT(project_id) DO NOTHING",
-                    params![project.to_string(),SETUP_AUTOMATION.as_bytes(),crate::unix_ms()])?;
-            } else {
-                db.execute("DELETE FROM project_engineer_requests WHERE project_id=$1 AND reason_utf8=$2",
-                    params![project.to_string(),SETUP_AUTOMATION.as_bytes()])?;
-            }
-        }
-        self.wake_scheduler();
-        Ok(())
-    }
-
     pub(super) fn integrator_maintenance_tick(&self) -> Result<()> {
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
-        let rows=db.prepare("SELECT q.project_id,q.reason_utf8,q.release_id FROM project_engineer_requests q
+        // Drop legacy proactive setup requests, including their retry source.
+        // Keep repair requests tied to an actual validation or release failure.
+        db.execute("DELETE FROM project_engineer_requests
+            WHERE validation_run IS NULL AND release_id IS NULL",[])?;
+        let rows=db.prepare("SELECT q.project_id,q.reason_utf8,q.release_id,cr.agent_summary_utf8 FROM project_engineer_requests q
             JOIN active_projects p ON p.id=q.project_id
             LEFT JOIN commands c ON c.id=q.command_id
+            LEFT JOIN command_results cr ON cr.command_id=c.id AND cr.kind='agent'
             WHERE NOT p.paused AND q.validation_run IS NULL AND q.requested_ms<=$1
             AND (c.id IS NULL OR c.state='failed')
             AND NOT EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=q.project_id AND i.status<>'integrated')
             ORDER BY q.requested_ms LIMIT 16 FOR UPDATE OF q SKIP LOCKED")?
             .query_map([crate::unix_ms()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<Vec<u8>>>(1)?,
-                r.get::<_,Option<String>>(2)?)))?.collect::<pg::Result<Vec<_>>>()?;
-        for (project,reason,release) in rows {
+                r.get::<_,Option<String>>(2)?,r.get::<_,Option<Vec<u8>>>(3)?)))?.collect::<pg::Result<Vec<_>>>()?;
+        for (project,reason,release,previous_failure) in rows {
             let id=project.parse().map_err(|_|StoreError::Internal)?;
             db.execute("UPDATE project_engineer_requests SET requested_ms=$2 WHERE project_id=$1",
                 params![project,crate::unix_ms().saturating_add(30_000)])?;
@@ -567,7 +555,11 @@ impl Store {
                 },
                 None=>reason.map(|bytes|String::from_utf8_lossy(&bytes).into_owned()),
             };
-            let Some(reason)=reason else {continue;};
+            let Some(mut reason)=reason else {continue;};
+            if let Some(failure)=previous_failure {
+                reason.push_str("\n\nThe previous automatic attempt failed. Resolve this concrete cause before retrying the original repair:\n");
+                reason.push_str(&excerpt(&failure));
+            }
             db.execute_batch("SAVEPOINT integrator_maintenance")?;
             let policy=factory_core::embedded_prompt!("merger/maintenance.md");
             match super::project_merger::enqueue(&db,id,format!("{PROJECT_MERGER_PREFIX}{head}\n\n{policy}\n\n{reason}")) {
@@ -596,12 +588,22 @@ pub(super) fn retry_failed_candidate(db:&Transaction<'_>,integration:u64,commit:
     Ok(())
 }
 
-const SETUP_AUTOMATION:&str="Set up or repair .factory/release.sh and .factory/validate.sh. Inspect the existing scripts and release configuration; preserve working configuration and commit any corrections.";
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stateless_runner_observations_do_not_schedule_proactive_maintenance() {
+        let listener=include_str!("../releases.rs")
+            .split("async fn dispatch_engineer_release").next().unwrap();
+        assert!(!listener.contains("integrator_observe"));
+        assert!(!listener.contains("project_merger::enqueue"));
+        let source=include_str!("project_checks.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(!source.contains("fn integrator_observe"));
+        assert!(!source.contains("SETUP_AUTOMATION"));
+        assert!(source.contains("DELETE FROM project_engineer_requests\n            WHERE validation_run IS NULL AND release_id IS NULL"));
+        assert!(source.contains("request_source(db,project,None,None,Some(release))"));
+    }
+
     #[test]
     fn stateless_legacy_transport_errors_are_retried_without_relabeling_real_script_failures() {
         let log=b"\nValidation execution error: Runner validation lease could not be renewed; execution stopped\n";

@@ -312,21 +312,19 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
                     }
                     tx.execute_batch("SAVEPOINT approved_publication")?;
                     transition(tx, &mut ticket, TicketState::IntegrationQueued, "validation.approved", Some(reviewer.id))?;
-                    let queued = Store::enqueue_with_pins(tx, owner.id, &EnqueueCommand {
+                    let queued = Store::enqueue_reviewed_delivery(tx, &owner, &EnqueueCommand {
                         request_id: RequestId::new(), expected_revision: owner.revision,
                          kind: CommandKind::RunAgent, prompt: Some(format!("{DIRECT_MERGE_PREFIX}{source}")),
-                     }, None, MERGER_ROLE, None, Some((&Default::default(), &McpProfile::default())), None, true,
-                        original.intent_key.as_deref().or(Some(&ticket.key)));
-                    let mut command = match queued {
+                      }, None, &original, &ticket.key);
+                    let command = match queued {
                         Ok(command) => command,
-                        Err(StoreError::WorkConflict | StoreError::RevisionConflict(_) | StoreError::Invalid(_)) => {
+                        Err(error @ (StoreError::WorkConflict | StoreError::RevisionConflict(_) | StoreError::Invalid(_))) => {
                             tx.execute_batch("ROLLBACK TO approved_publication; RELEASE approved_publication")?;
+                            eprintln!("Approved publication deferred for {} ({}): {error:?}", ticket.key, original.id);
                             continue;
                         }
                         Err(error) => return Err(error),
                     };
-                    command.workspace_spec = original.workspace_spec;
-                    super::work::save_command(tx, &command, "pending")?;
                     tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
                         params![command.id.to_string(), ticket.id.to_string(), source])?;
                     ticket.execution_command = Some(command.id);

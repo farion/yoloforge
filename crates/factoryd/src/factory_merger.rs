@@ -20,6 +20,20 @@ fn turn_ended(prompt: Option<f64>, idle: Option<f64>) -> bool {
     prompt.zip(idle).is_some_and(|(prompt,idle)|idle>=prompt)
 }
 
+fn advance_maintenance_base(directory: &Path, branch: &str, base: &str,
+    mut git: impl FnMut(&Path,&[&str])->Result<String>) -> Result<()> {
+    ensure!(git(directory,&["symbolic-ref","--short","HEAD"])?==branch,
+        "Merger workspace branch differs; no reset applied");
+    // Never reset, stash or overwrite an earlier repair. Divergence and local
+    // changes belong to the agent; only a clean ancestor can advance directly.
+    if git(directory,&["status","--porcelain=v1","--untracked-files=all"])?.is_empty()
+        && git(directory,&["merge-base","--is-ancestor","HEAD",base]).is_ok()
+    {
+        git(directory,&["merge","--ff-only",base])?;
+    }
+    Ok(())
+}
+
 fn observation_phase(finished: bool, stalled: bool, waiting: bool, active: bool) -> Option<AgentPhase> {
     if finished {None}
     else {Some(if stalled {AgentPhase::Unknown} else if waiting {AgentPhase::WaitingInput}
@@ -397,6 +411,10 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
                     execution.repository.to_str().context("Factory Git path encoding")?,
                     &format!("{oid}:refs/factory/inputs/{oid}")])?;
             }
+            if let Some(base)=project_merger_base(command) {
+                advance_maintenance_base(&execution.directory,&spec.branch,base,
+                    |path,args|git(store,execution,path,args))?;
+            }
             Ok(())
         })?;
         store.factory_merger_prompt_attempt(command.id).map_err(store_error)?;
@@ -449,6 +467,17 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
             .map_or(0.0,|duration|duration.as_millis() as f64);
         now-time>30_000.0
     });
+    if stalled && !engineer {
+        // A service restart can leave an admitted prompt without a terminal
+        // native turn. Preserve its workspace, but release the dead job so
+        // automatic maintenance can retry in a fresh native session.
+        archive_execution(store,client,execution,false,None).await?;
+        store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
+            session_id:session,message_id:message,phase:AgentPhase::Failed,
+            summary:"OpenCode-Turn abgebrochen: Session ist inaktiv und hat kein Turn-Ergebnis. Arbeitsstand bleibt erhalten; automatische Wartung wird in einer neuen Session erneut gestartet.".into(),
+        }},None).map_err(store_error)?;
+        return Ok(());
+    }
     // A native completed turn and the exact Git ancestry/cleanliness checks
     // authorize publication. Copying old session pages is not a Git gate.
     if let Some(phase)=observation_phase(finished,stalled,waiting,active) {
@@ -742,6 +771,37 @@ mod tests {
                 "-c","core.hooksPath=/dev/null"]).args(args).output()?;
         ensure!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
         Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+    }
+
+    #[test]
+    fn maintenance_advances_stale_clean_base_but_preserves_dirty_and_diverged_work() {
+        let temp=tempfile::tempdir().unwrap();
+        let path=temp.path();
+        test_git(path,&["init","--initial-branch=main"]).unwrap();
+        test_git(path,&["commit","--allow-empty","-m","old base"]).unwrap();
+        let old=test_git(path,&["rev-parse","HEAD"]).unwrap();
+        test_git(path,&["checkout","-b","factory/test"]).unwrap();
+        test_git(path,&["checkout","main"]).unwrap();
+        test_git(path,&["commit","--allow-empty","-m","new Factory base"]).unwrap();
+        let base=test_git(path,&["rev-parse","HEAD"]).unwrap();
+        test_git(path,&["checkout","factory/test"]).unwrap();
+        let draft=path.join("draft.txt");
+        std::fs::write(&draft,"keep this work").unwrap();
+        advance_maintenance_base(path,"factory/test",&base,test_git).unwrap();
+        assert_eq!(test_git(path,&["rev-parse","HEAD"]).unwrap(),old);
+        assert_eq!(std::fs::read_to_string(&draft).unwrap(),"keep this work");
+        std::fs::remove_file(draft).unwrap();
+        advance_maintenance_base(path,"factory/test",&base,test_git).unwrap();
+        assert_eq!(test_git(path,&["rev-parse","HEAD"]).unwrap(),base);
+        test_git(path,&["commit","--allow-empty","-m","saved repair"]).unwrap();
+        let repair=test_git(path,&["rev-parse","HEAD"]).unwrap();
+        test_git(path,&["checkout","main"]).unwrap();
+        test_git(path,&["commit","--allow-empty","-m","another Factory base"]).unwrap();
+        let newer=test_git(path,&["rev-parse","HEAD"]).unwrap();
+        test_git(path,&["checkout","factory/test"]).unwrap();
+        advance_maintenance_base(path,"factory/test",&newer,test_git).unwrap();
+        assert_eq!(test_git(path,&["rev-parse","HEAD"]).unwrap(),repair);
+        assert!(advance_maintenance_base(path,"other-branch",&newer,test_git).is_err());
     }
 
     #[test]

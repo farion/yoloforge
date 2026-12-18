@@ -75,7 +75,7 @@ pub(crate) fn prompt_received(command: &RunnerCommand) -> bool {
             matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput | AgentPhase::Finalizing | AgentPhase::Succeeded)))
 }
 
-pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool, _ended: bool) -> design::SessionTabStatus {
+pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool, ended: bool) -> design::SessionTabStatus {
     let active = |label: &'static str| activity(label, BLUE, true);
     let input = || activity(crate::tr!("Eingabe nötig"), AMBER, false);
     let failed = || activity(crate::tr!("Fehlgeschlagen"), RED, false);
@@ -105,13 +105,19 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
         return activity(crate::tr!("Projekt pausiert"), MUTED, false);
     }
     let label = session_status(s, command);
+    if command.state == CommandState::Failed { return failed(); }
+    if ended {
+        return if label == crate::tr!("Braucht Antwort")
+            || command.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::WaitingInput) {
+            input()
+        } else { idle() };
+    }
     if label != command_status(command) && !crate::overview::agent_running(s, command) {
         if label == crate::tr!("Braucht Antwort") { return input(); }
         let color = crate::views::pill_status_color(label);
         return activity(label, if color == BLUE { MUTED } else { color }, false);
     }
     if runner_offline_for_command(s, command) { return wait(); }
-    if command.state == CommandState::Failed { return failed(); }
     if command.kind == CommandKind::PrepareWorkspace && command.state == CommandState::Succeeded {
         return active(crate::tr!("Prüfe Startvoraussetzungen"));
     }

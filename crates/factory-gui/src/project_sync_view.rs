@@ -237,33 +237,6 @@ fn personal_copy_status(app: &App, copy: &crate::persistence::LocalCopy) -> (cra
     }
 }
 
-fn check_status(check:&wire::IntegrationCheck) -> &'static str {
-    match check.state.as_str() {
-        "running"=>crate::tr!("Projektprüfung läuft"),
-        "queued"|"interrupted"=>crate::tr!("Projektprüfung wartet auf Runner"),
-        "failed"|"script_error"=>crate::tr!("Projektprüfung fehlgeschlagen"),
-        "succeeded"=>crate::tr!("Projektprüfung erfolgreich"),
-        _=>crate::tr!("Projektprüfung wartet auf Status"),
-    }
-}
-
-fn check_message(check:&wire::IntegrationCheck) -> String {
-    let action=match (check.repair_role.as_deref(),check.repair_state.as_deref()) {
-        (Some("engineer"),Some("accepted"))=>crate::tr!("Project Engineer untersucht den Fehler"),
-        (Some("engineer"),Some("pending"))=>crate::tr!("Project Engineer ist eingereiht"),
-        (Some("merger"),Some("accepted"))=>crate::tr!("Merger repariert den Fehler"),
-        (Some("merger"),Some("pending"))=>crate::tr!("Merger-Reparatur ist eingereiht"),
-        (_,Some("failed"))=>crate::tr!("Reparatur fehlgeschlagen; automatischer Neustart ausstehend"),
-        (_,Some("succeeded"))=>crate::tr!("Reparatur beendet; erneute Projektprüfung ausstehend"),
-        _ if matches!(check.state.as_str(),"failed"|"script_error")=>
-            crate::tr!("Automatische Fehlerbehebung wartet auf Start"),
-        _ if check.state=="running"=>crate::tr!("Runner führt .factory/validate.sh aus (kein Agent-Auftrag)"),
-        _=>crate::tr!("Vollständiges Protokoll im Merger"),
-    };
-    let result=check.exit_code.map(|code|format!(" · Exit {code}")).unwrap_or_default();
-    format!("#{} · {}{} · {}",check.integration,check_status(check),result,action)
-}
-
 fn check_working(check:&wire::IntegrationCheck)->bool {
     check.state=="running" || matches!(check.state.as_str(),"failed"|"script_error")
         && check.repair_state.as_deref()==Some("accepted")
@@ -299,81 +272,29 @@ fn integrator_activity_status(activity: &wire::IntegrationActivity, requires_inp
     (crate::tr!("Bereit"), GREEN)
 }
 
-fn integration_color(online:bool,requires_input:bool,check:Option<&wire::IntegrationCheck>,
-    working:bool,waiting:bool,has_head:bool)->egui::Color32 {
-    if !online {return MUTED;}
-    if requires_input {return AMBER;}
-    if let Some(check)=check {
-        if check_working(check) {return BLUE;}
-        if matches!(check.state.as_str(),"failed"|"script_error"|"queued"|"interrupted") {
-            return crate::app::PURPLE;
-        }
-    }
-    if working {BLUE} else if waiting {crate::app::PURPLE} else if has_head {GREEN} else {MUTED}
-}
-
-fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: ProjectId, state: &wire::State) {
+fn show_factory_head(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, state: &wire::State) {
     let supports_integration = server_supports(snapshot, wire::INTEGRATION_CAPABILITY);
-    let active=app.sync_details.page.as_ref().and_then(|page|page.entries.iter()
-        .find(|row|!row.factory_integrated())).cloned();
-    // History is detail data and can lag behind the current status response.
-    // Only the live candidate activity determines the Factory tile and animation.
-    let waiting=state.integration.waiting>0 || state.integration.blocked
-        || !state.conflict.is_empty();
-    let working = app.online && (state.integration.working
-        || state.integration.check.as_ref().is_some_and(check_working));
-    let color=integration_color(app.online,current_view(app,project).is_some_and(|view|view.requires_input),
-        state.integration.check.as_ref(),working,waiting,state.head.is_some());
-    let status=if !app.online {Status::Offline.label()} else if let Some(check)=&state.integration.check {
-        check_status(check)
-    } else {
-        if state.integration.working {crate::tr!("Git-Projektabgleich läuft")}
-        else if waiting {crate::tr!("Wartet auf Integration")}
-        else if state.head.is_some() {crate::tr!("Im Factory-Stand bestätigt")} else {crate::tr!("Warte auf Sync")}
-    };
-    let mut retry = None;
+    // Candidates, preparation and validation do not change the current reference.
+    let waiting = !state.conflict.is_empty();
+    let color = if !app.online {MUTED} else if waiting {crate::app::PURPLE}
+        else if state.head.is_some() {GREEN} else {MUTED};
+    let status = if !app.online {Status::Offline.label()}
+        else if waiting {Status::Retrying.label()}
+        else if state.head.is_some() {crate::tr!("Im Factory-Stand bestätigt")}
+        else {crate::tr!("Warte auf Sync")};
     design::sync_status_tile(ui, design::SyncTile {
         title: crate::tr!("Projektstand"), subtitle: None, status,
-        icon: if app.online {design::status_icon(color)} else {Status::Offline.icon()}, color, working,
+        icon: if app.online {design::status_icon(color)} else {Status::Offline.icon()}, color, working: false,
         clickable: false, commit: state.head.as_deref(), distance: Some(crate::tr!("Referenzstand")),
     }, |ui| {
         if let Some(error) = &app.sync_details.integration_error {
             show_read_error(ui, app.online, crate::tr!("Integrationsverlauf konnte nicht geladen werden."), error);
         }
-        if let Some(check)=&state.integration.check {
-            ui.add(egui::Label::new(RichText::new(check_message(check)).size(design::LIST_CARD_DETAIL_SIZE).color(color)).wrap());
-        } else if waiting || working { ui.label(RichText::new(status).size(design::LIST_CARD_DETAIL_SIZE).color(color)); }
+        if waiting { ui.label(RichText::new(status).size(design::LIST_CARD_DETAIL_SIZE).color(color)); }
         if supports_integration && !server_supports(snapshot,wire::FACTORY_MERGER_CAPABILITY) {
             ui.label(RichText::new(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren.")).size(design::LIST_CARD_DETAIL_SIZE));
         }
-        if let Some(row)=&active {
-            if row.merger_retry_available {
-                ui.label(RichText::new(crate::tr!("Der Merger hat keine Lösung gespeichert. Runner und Merger-Modell prüfen, dann erneut versuchen.")).size(design::LIST_CARD_DETAIL_SIZE));
-                if design::action_link(ui, crate::tr!("Integrator erneut starten"),
-                    design::offline(app.online).or(design::pending(app.sync_details.writing)))
-                    .is_some_and(|link| link.clicked()) { retry = Some(row.sequence); }
-            } else if let Some(reason)=&row.blocker {
-                if reason!="target_main" {
-                let message=match reason.as_str() {
-                    "prompt_unconfirmed"=>crate::tr!("Der Merger-Prompt wurde nicht bestätigt. Zustellung erneut prüfen; es wird kein laufender Turn doppelt gestartet."),
-                    "execution_idle"=>crate::tr!("OpenCode ist ohne bestätigten Abschluss inaktiv. Im Merger-Tab mit einem Prompt fortsetzen."),
-                    "opencode_unavailable"=>crate::tr!("Die Factory kann OpenCode nicht erreichen. Factory-Log und Modellzugang prüfen; automatischer Wiederholungsversuch folgt."),
-                    "worker_missing"=>crate::tr!("Der bestehende Merger muss vor der Factory-Übernahme geprüft werden. Arbeitsstand und Verlauf bleiben erhalten."),
-                    "model_missing"=>crate::tr!("Merger-Modell oder Zugang nicht bereit. In Settings → Default-Modelle und Provider prüfen."),
-                    "git_failed"=>crate::tr!("Git-Integration fehlgeschlagen. Factory-Log und Git-Speicher prüfen; automatischer Wiederholungsversuch folgt."),
-                    "paused"=>crate::tr!("Projekt pausiert. Im Projektmenü die Verarbeitung fortsetzen."),
-                    "project_merger_failed"=>crate::tr!("Vorherigen Merge im Projekt-Merger-Tab fortsetzen. Sein Arbeitsstand bleibt erhalten."),
-                    _=>crate::tr!("Der Projekt-Merger wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot."),
-                };
-                ui.label(RichText::new(message).size(design::LIST_CARD_DETAIL_SIZE));
-                }
-            }
-        }
     });
-    if let Some(id) = retry {
-        app.sync_details.writing = true;
-        app.backend.retry_personal_merger(project, id);
-    }
 }
 
 fn target_label(phase: wire::TargetPhase, current: bool, connected: bool) -> &'static str {
@@ -667,22 +588,16 @@ fn summary(app: &App) -> Status {
     if !app.online { return Status::Offline; }
     let state = state(app, project);
     let local_phase = app.local_copy_status.get(&project).map(|copy| copy.phase);
-    if current_view(app, project).is_some_and(|view| view.requires_input)
-        || state.is_some_and(|s| s.local_targets.blocked)
-        || local_phase == Some(wire::TargetPhase::Unavailable)
-        || state.is_some_and(|s| s.integration.waiting > 0) && app.project().is_some_and(|p| p.paused) {
+    if state.is_some_and(|s| s.local_targets.blocked)
+        || local_phase == Some(wire::TargetPhase::Unavailable) {
         return Status::NeedsInput;
     }
-    if state.and_then(|s|s.integration.check.as_ref()).is_some_and(check_working) {
-        return Status::Syncing;
-    }
     if progress(app, project, &rows).is_some() { return Status::Syncing; }
-    if state.is_some_and(|s| s.integration.working || s.local_targets.working)
+    if state.is_some_and(|s| s.local_targets.working)
         || local_phase == Some(wire::TargetPhase::Syncing)
         || rows.iter().any(|r|r.status==Status::Syncing) { return Status::Syncing; }
-    if state.is_some_and(|s| s.integration.blocked || !s.conflict.is_empty())
+    if state.is_some_and(|s| !s.conflict.is_empty())
         || rows.iter().any(|r| r.status == Status::Retrying) { return Status::Retrying; }
-    if state.is_some_and(|s| s.integration.waiting > 0) { return Status::Queued; }
     if rows.iter().any(|row| row.connected && row.status == Status::Queued) { return Status::Queued; }
     if rows.iter().any(|row| row.connected && row.status == Status::Unknown) { return Status::Unknown; }
     if local_copy_behind(app,project) {return Status::LocalBehind;}
@@ -711,9 +626,7 @@ fn local_copy_behind(app: &App, project: ProjectId) -> bool {
 
 pub(crate) fn navigation(ui: &mut egui::Ui, app: &App, selected: bool) -> egui::Response {
     let status = summary(app);
-    let hint=app.settings.project.and_then(|project|state(app,project))
-        .and_then(|state|state.integration.check.as_ref()).map(check_message)
-        .unwrap_or_else(||status.label().to_owned());
+    let hint = status.label().to_owned();
     if status == Status::Syncing {
         return design::navigation_row_with_activity(ui, Page::Synchronization.icon(), Page::Synchronization.title(),
             selected, app.factory_flow.animations_enabled(), status.color(), &hint);
@@ -873,7 +786,7 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
     egui::ScrollArea::vertical().id_salt(("project-sync-runners", project)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = design::SYNC_ITEM_GAP;
         sync_heading(ui, crate::tr!("Factory"));
-        show_integrations(ui, app, snapshot, project, state);
+        show_factory_head(ui, app, snapshot, state);
         if server_supports(snapshot, wire::TARGETS_CAPABILITY) {
             sync_heading(ui, crate::tr!("Lokale Kopien"));
             show_local_targets(ui, app, project, state);
@@ -1301,33 +1214,68 @@ mod tests {
             assert!(!output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(text)
                 if tile.contains(text.pos) && text.galley.job.text==egui_phosphor::regular::GEAR_SIX)));
         }
-        // The live candidate, not identical OIDs or history, controls adoption.
+        // Candidate adoption is Integrator work, not checkout synchronization.
         let state=Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
         state.integration.waiting=1;
-        assert_eq!(summary(&app),Status::Queued);
+        assert_eq!(summary(&app),Status::Current);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.working=true;
-        assert_eq!(summary(&app),Status::Syncing);
+        assert_eq!(summary(&app),Status::Current);
         frame(&mut app,size,vec![]);
         let (_,color)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,Color32)>(
             egui::Id::new(("test-sync-tile",crate::tr!("Projektstand"))))).unwrap();
-        assert_eq!(color,BLUE);
+        assert_eq!(color,GREEN);
     }
 
     #[test]
-    fn merger_activity_and_local_blockers_drive_navigation_without_loading_history() {
+    fn merger_activity_does_not_drive_navigation_but_local_blockers_do() {
         let mut app=fixture();
         let project=app.settings.project.unwrap();
         let state=Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
         state.integration=wire::IntegrationActivity {waiting:1,working:true,blocked:false,..Default::default()};
-        assert_eq!(summary(&app),Status::Syncing);
+        assert_eq!(summary(&app),Status::Current);
         let state=Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
         state.integration.working=false;
-        assert_eq!(summary(&app),Status::Queued);
+        assert_eq!(summary(&app),Status::Current);
         let state=Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
         state.integration=Default::default();
         state.local_targets=wire::LocalTargetActivity {waiting:1,blocked:true,..Default::default()};
         assert_eq!(summary(&app),Status::NeedsInput);
         assert!(app.sync_details.page.is_none(),"Navigation does not fetch integration history");
+    }
+
+    #[test]
+    fn merger_input_and_pause_do_not_hide_actual_transfers_or_sync_errors() {
+        let mut app=fixture();
+        let project=app.settings.project.unwrap();
+        let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(wire::STATUS_CAPABILITY.into());
+        snapshot.projects.iter_mut().find(|p|p.id==project).unwrap().paused=true;
+        let mut state=snapshot.project_sync.remove(&project).unwrap();
+        state.integration=wire::IntegrationActivity {waiting:1,working:true,blocked:true,..Default::default()};
+        let mut view=wire::StatusView {boot_id:snapshot.boot_id,state:Some(state),
+            runners:snapshot.runners.clone(),requires_input:true,comparison:None};
+        app.sync_status.scope=scope(&app);
+        receive_status(&mut app,project,0,Some(view.clone()));
+        assert_eq!(summary(&app),Status::Current);
+        view.runners[0].project_sync_status.get_mut(&project).unwrap().syncing=true;
+        receive_status(&mut app,project,0,Some(view.clone()));
+        assert_eq!(summary(&app),Status::Syncing);
+        view.runners[0].project_sync_status.get_mut(&project).unwrap().syncing=false;
+        view.state.as_mut().unwrap().blocked.insert(view.runners[0].id.to_string(),"Git fetch failed".into());
+        receive_status(&mut app,project,0,Some(view.clone()));
+        assert_eq!(summary(&app),Status::Retrying);
+        view.state.as_mut().unwrap().blocked.clear();
+        view.state.as_mut().unwrap().local_targets.working=true;
+        receive_status(&mut app,project,0,Some(view.clone()));
+        assert_eq!(summary(&app),Status::Syncing);
+        view.state.as_mut().unwrap().local_targets.working=false;
+        view.state.as_mut().unwrap().local_targets.blocked=true;
+        receive_status(&mut app,project,0,Some(view.clone()));
+        assert_eq!(summary(&app),Status::NeedsInput);
+        view.state.as_mut().unwrap().local_targets.blocked=false;
+        view.state.as_mut().unwrap().head=Some("b".repeat(40));
+        receive_status(&mut app,project,0,Some(view));
+        assert_eq!(summary(&app),Status::Unknown,"New Factory heads still require new runner receipts");
     }
 
     #[test]
@@ -1396,44 +1344,30 @@ mod tests {
     }
 
     #[test]
-    fn sync_names_failed_validation_and_its_real_repair_even_when_counts_do_not_change() {
+    fn validation_and_repairs_never_animate_or_discolor_confirmed_sync() {
         let mut app=fixture();
         let project=app.settings.project.unwrap();
-        let check=wire::IntegrationCheck {integration:380,state:"failed".into(),exit_code:Some(1),
-            repair_command:Some(CommandId::new()),repair_role:Some("engineer".into()),repair_state:Some("accepted".into())};
-        assert!(check_working(&check));
-        assert_eq!(integration_color(true,false,Some(&check),false,true,true),BLUE);
-        for repair in ["pending","failed","succeeded",""] {
-            let mut waiting=check.clone();waiting.repair_state=Some(repair.into());
-            assert!(!check_working(&waiting));
-            assert_eq!(integration_color(true,false,Some(&waiting),true,true,true),crate::app::PURPLE);
+        for phase in ["queued","running","failed","script_error","interrupted","succeeded"] {
+            for repair in ["pending","accepted","failed","succeeded",""] {
+                let activity=&mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration;
+                *activity=wire::IntegrationActivity {waiting:7,working:true,blocked:true,
+                    check:Some(wire::IntegrationCheck {integration:380,state:phase.into(),exit_code:Some(1),
+                        repair_command:Some(CommandId::new()),repair_role:Some("merger".into()),repair_state:Some(repair.into())})};
+                assert_eq!(summary(&app),Status::Current,"{phase}/{repair}");
+                for size in [egui::vec2(820.0,720.0),egui::vec2(1440.0,1000.0)] {
+                    let output=frame(&mut app,size,vec![]);
+                    let (tile,color)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,Color32)>(
+                        egui::Id::new(("test-sync-tile",crate::tr!("Projektstand"))))).unwrap();
+                    assert_eq!(color,GREEN,"{phase}/{repair}");
+                    assert!(!shows(&output,crate::tr!("Git-Projektabgleich läuft")));
+                    assert!(!shows(&output,crate::tr!("Projektprüfung läuft")));
+                    assert!(!shows(&output,crate::tr!("Projektprüfung fehlgeschlagen")));
+                    assert!(!output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(text)
+                        if tile.contains(text.pos) && text.galley.job.text==egui_phosphor::regular::GEAR_SIX)));
+                }
+            }
         }
-        assert_eq!(integration_color(true,true,Some(&check),true,true,true),AMBER);
-        assert_eq!(integration_color(false,true,Some(&check),true,true,true),MUTED);
-        let activity=&mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration;
-        activity.waiting=7;activity.working=true;activity.blocked=true;activity.check=Some(check.clone());
-        for size in [egui::vec2(820.0,720.0),egui::vec2(1440.0,1000.0)] {
-            frame(&mut app,size,vec![]);
-            let output=frame(&mut app,size,vec![]);
-            let mut labels=Vec::new();
-            for shape in &output.shapes {crate::tests::shape_text(&shape.shape,&mut labels);}
-            assert!(labels.iter().any(|label|label.contains(crate::tr!("Projektprüfung fehlgeschlagen"))),"{labels:?}");
-            assert!(shows(&output,&check_message(&check)),"{labels:?}");
-        }
-        let mut finished=check;
-        finished.repair_state=Some("succeeded".into());
-        assert!(check_message(&finished).contains(crate::tr!("Reparatur beendet; erneute Projektprüfung ausstehend")));
-        finished.state="running".into();finished.exit_code=None;finished.repair_state=None;
-        assert_eq!(check_status(&finished),crate::tr!("Projektprüfung läuft"));
-        assert!(!check_message(&finished).contains("Exit"));
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.check=None;
-        let output=frame(&mut app,egui::vec2(820.0,720.0),vec![]);
-        assert!(shows(&output,crate::tr!("Git-Projektabgleich läuft")));
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.check=Some(finished);
-        frame(&mut app,egui::vec2(820.0,720.0),vec![]);
-        let output=frame(&mut app,egui::vec2(820.0,720.0),vec![]);
-        assert!(!shows(&output,crate::tr!("Zum Integrator")));
-        assert!(!shows(&output,crate::tr!("Prüfprotokoll öffnen")));
+        // The Integrator still provides access to validation and its log.
         let button=app.backend.context().data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-header-integrator"))).unwrap();
         frame(&mut app,egui::vec2(820.0,720.0),crate::tests::click_events(button.center()));
         assert!(app.active_tab>0);
@@ -1773,7 +1707,7 @@ mod tests {
         view.requires_input = true;
         view.state.as_mut().unwrap().integration.working = true;
         receive_status(&mut app, project, 0, Some(view.clone()));
-        assert_eq!(summary(&app), Status::NeedsInput, "A user blocker outranks other live sync activity");
+        assert_eq!(summary(&app), Status::Unknown, "Merger input must not override checkout status");
         view.requires_input = false;
         view.state.as_mut().unwrap().integration.working = false;
         view.runners.clear();
@@ -1866,17 +1800,17 @@ mod tests {
                 repair_command: None, repair_role: None, repair_state: repair.map(str::to_owned),
             });
             receive_status(&mut app, project, 0, Some(view.clone()));
-            assert_eq!(summary(&app), Status::Syncing);
+            assert_eq!(summary(&app), Status::Retrying);
             let ctx = app.backend.context().clone();
             let output = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| { navigation(ui, &app, false); });
             });
             assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
-                if t.galley.job.text == egui_phosphor::regular::GEAR_SIX && t.fallback_color == BLUE)));
+                if t.galley.job.text == egui_phosphor::regular::CLOCK && t.fallback_color == crate::app::PURPLE)));
         }
         view.requires_input = true;
         receive_status(&mut app, project, 0, Some(view));
-        assert_eq!(summary(&app), Status::NeedsInput);
+        assert_eq!(summary(&app), Status::Retrying);
     }
 
     #[test]
@@ -1889,12 +1823,12 @@ mod tests {
         });
         assert_eq!(summary(&app), Status::LocalBehind);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.waiting = 1;
-        assert_eq!(summary(&app), Status::Queued);
+        assert_eq!(summary(&app), Status::LocalBehind);
         let state = Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
         state.integration.working = true;
-        assert_eq!(summary(&app), Status::Syncing);
+        assert_eq!(summary(&app), Status::LocalBehind);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.blocked = true;
-        assert_eq!(summary(&app), Status::Syncing);
+        assert_eq!(summary(&app), Status::LocalBehind);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets.blocked = true;
         assert_eq!(summary(&app), Status::NeedsInput);
         assert_eq!(Status::NeedsInput.color(), RED);
@@ -1920,8 +1854,8 @@ mod tests {
         let output=frame(&mut app,egui::vec2(1100.0,760.0),vec![]);
         let (_,color)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,Color32)>(
             egui::Id::new(("test-sync-tile",crate::tr!("Projektstand"))))).unwrap();
-        assert_eq!(color,crate::app::PURPLE);
-        assert!(shows(&output,crate::tr!("Wartet auf Integration")));
+        assert_eq!(color,GREEN);
+        assert!(!shows(&output,crate::tr!("Wartet auf Integration")));
         assert_eq!(Status::Retrying.color(),crate::app::PURPLE);
         assert_eq!(Status::Queued.color(),crate::app::PURPLE);
         let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());

@@ -827,10 +827,14 @@ final class IntentFlow {
         if(failure.isBlank()&&"failed".equals(field(result(run),"phase")))failure=field(result(run),"summary");
         if(!failure.isBlank())return new DirectActivity(failure,false,true);
         if(direct.optBoolean("preparation_failed"))return new DirectActivity("Fehlgeschlagen",false);
-        if(runnerOffline(run))return new DirectActivity("Wartet auf Runner-Rückmeldung",false);
         String status=sessionStatus(run);
         if("Braucht Antwort".equals(status))return new DirectActivity("Eingabe nötig",false);
         if("Fehlgeschlagen".equals(status))return new DirectActivity(status,false);
+        if(ended){
+            if("waiting_input".equals(phase(run)))return new DirectActivity("Eingabe nötig",false);
+            return new DirectActivity("Leerlauf",false);
+        }
+        if(runnerOffline(run))return new DirectActivity("Wartet auf Runner-Rückmeldung",false);
         if(!List.of("Wartet auf Start","Fertig","Wird gestartet","In Bearbeitung","Wird fortgesetzt","Wird abgeschlossen").contains(status))
             return new DirectActivity(status,false);
         if("pending".equals(state)){
