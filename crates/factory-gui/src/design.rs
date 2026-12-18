@@ -1756,13 +1756,13 @@ pub fn navigation_row_with_status_icon(
 const NAVIGATION_ACTION_SIZE: egui::Vec2 = egui::vec2(88.0, ICON_BUTTON_SIZE);
 
 pub(crate) fn agent_navigation_button(
-    ui: &mut egui::Ui, icon: &str, label: &str, working: bool, animate: bool, blocked: Option<&str>,
+    ui: &mut egui::Ui, width: f32, icon: &str, label: &str, working: bool, animate: bool, blocked: Option<&str>,
 ) -> egui::Response {
     let response = ui.scope(|ui| {
         let hovered = &mut ui.visuals_mut().widgets.hovered;
         hovered.bg_fill = NESTED_ACTION_HOVER_FILL;
         hovered.weak_bg_fill = NESTED_ACTION_HOVER_FILL;
-        button(ui, egui::Button::new(()).min_size(egui::vec2(40.0, ICON_BUTTON_SIZE)), blocked)
+        button(ui, egui::Button::new(()).min_size(egui::vec2(width, ICON_BUTTON_SIZE)), blocked)
     }).inner;
     let center = response.rect.center();
     let color = ui.style().interact(&response).text_color();
@@ -1790,7 +1790,7 @@ fn agent_navigation_keeps_size_and_centers_idle_and_working_icons() {
         let mut rect = egui::Rect::NOTHING;
         let frame = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                rect = agent_navigation_button(ui, egui_phosphor::regular::PLUGS_CONNECTED,
+                rect = agent_navigation_button(ui, 52.0, egui_phosphor::regular::PLUGS_CONNECTED,
                     "Integrator", working, false, None).rect;
             });
         });
@@ -2630,7 +2630,7 @@ mod tests {
                         (egui_phosphor::regular::HARD_HAT, "Project Engineer", false),
                         (egui_phosphor::regular::PLUGS_CONNECTED, "Integrator", true),
                     ] {
-                        rects.push(super::agent_navigation_button(ui, icon, label, working, false, None).rect);
+                        rects.push(super::agent_navigation_button(ui, 52.0, icon, label, working, false, None).rect);
                     }
                     rects.push(ui.button("Other action").rect);
                 });

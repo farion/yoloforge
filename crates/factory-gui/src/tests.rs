@@ -4776,6 +4776,9 @@ fn agent_navigation_opens_engineer_and_integrator_without_switching_the_page() {
         && rect.top() == buttons[0].top() && rect.size() == buttons[0].size()
         && sidebar.contains_rect(*rect)));
     assert!(buttons.windows(2).all(|pair| pair[0].right() < pair[1].left()));
+    assert!((buttons[0].left() - agents.left()).abs() < 1.0);
+    assert!((buttons[4].right() - agents.right()).abs() < 1.0);
+    assert!(buttons[0].width() > 40.0);
     let engineer: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-agent-navigation", "Engineer")))).unwrap();
     let integrator: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-agent-navigation", "Integrator")))).unwrap();
     assert_eq!(engineer.size(), integrator.size());

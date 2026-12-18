@@ -70,9 +70,11 @@ pub(crate) fn navigation_actions(app: &mut App, ui: &mut egui::Ui, blocked: Opti
     let working = navigation_working(app, ui);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
+        let width = (ui.available_width() - ui.spacing().item_spacing.x
+            * (NAVIGATION_ROLES.len() - 1) as f32) / NAVIGATION_ROLES.len() as f32;
         for (index, role) in NAVIGATION_ROLES.into_iter().enumerate() {
             let (_, name, icon, _) = ROLES.iter().find(|r| r.0 == role).unwrap();
-            if design::agent_navigation_button(ui, icon, name, working[index],
+            if design::agent_navigation_button(ui, width, icon, name, working[index],
                 app.factory_flow.animations_enabled(), blocked).clicked() {
                 if let Some(project) = app.settings.project { open_role(app, project, role); }
             }
