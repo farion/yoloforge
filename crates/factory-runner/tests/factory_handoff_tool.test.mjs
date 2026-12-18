@@ -14,14 +14,11 @@ async function fixture(session, permission = async () => {}, pluginSource = sour
   let hook
   const context = {
     Plugin: { define: value => value },
-    FACTORY_SAVE_INTENT_DESCRIPTION: "Save Intent",
-    FACTORY_INTENT_BRIEF_DESCRIPTION: "Brief",
     FACTORY_HANDOFF_DESCRIPTION: handoffDescription,
     FACTORY_HANDOFF_ACTION: "factory_handoff",
     registerProjectKnowledge: async () => {},
     registerFactoryValues: async () => {},
     FACTORY_DIRECT_SYSTEM: directSystem,
-    TextEncoder,
   }
   vm.runInNewContext(pluginSource.replace(/^import [^\r\n]*\r?\n/gmu, "")
     .replace("export default Plugin.define", "globalThis.plugin = Plugin.define"), context)
@@ -59,10 +56,10 @@ test("handoff is visible only in an explicitly pinned top-level implementation",
     [{ ...implementation, permissions: [{ action: "factory_handoff", resource: "*", effect: "allow" }] }, false],
   ]) {
     const f = await fixture(session)
-    const event = { sessionID, system: [], tools: { factory_handoff: {}, factory_create_intent: {}, question: {} } }
+    const event = { sessionID, system: [], tools: Object.fromEntries([...f.tools, ["question", {}]]) }
     await f.hook(event)
     assert.equal("factory_handoff" in event.tools, visible)
-    assert.equal("factory_create_intent" in event.tools, session.metadata?.factory_direct === true && !session.parentID)
+    assert.equal("factory_create_intent" in event.tools, false)
     if (!visible) await assert.rejects(f.call, /only available/u)
   }
 })
@@ -95,10 +92,10 @@ test("Direct suggestions use the answer link without a proposal tool or permissi
   const f = await fixture({ metadata: { factory_direct: true } }, async () => { requests++ })
   const name = "factory_propose_follow_up_intent"
   assert.equal(f.tools.has(name), false)
-  const event = { sessionID: "ses_direct", system: [], tools: { factory_handoff: {}, factory_create_intent: {}, question: {} } }
+  const event = { sessionID: "ses_direct", system: [], tools: Object.fromEntries([...f.tools, ["question", {}]]) }
   await f.hook(event)
   assert.equal("factory_handoff" in event.tools, false)
-  assert.equal("factory_create_intent" in event.tools, true)
+  assert.equal("factory_create_intent" in event.tools, false)
   assert.equal("question" in event.tools, false)
   assert.equal(event.system[0].text, directSystem)
   assert.ok(directSystem.includes("[Folge-Intent erstellen](yoloforge://direct/follow-up)"))
@@ -108,45 +105,26 @@ test("Direct suggestions use the answer link without a proposal tool or permissi
 
   const other = await fixture(implementation)
   assert.equal(other.tools.has(name), false)
-  const otherEvent = { sessionID, system: [], tools: { factory_create_intent: {} } }
+  const otherEvent = { sessionID, system: [], tools: Object.fromEntries(other.tools) }
   await other.hook(otherEvent)
   assert.equal("factory_create_intent" in otherEvent.tools, false)
   assert.equal(otherEvent.system.length, 0)
 })
 
-test("explicit chat creation preserves enqueue versus saved draft and waits for confirmation", async () => {
-  for (const enqueue of [false, true]) {
-    let request
-    let confirm
-    const confirmation = new Promise(resolve => { confirm = resolve })
-    const f = await fixture({ metadata: { factory_direct: true } }, async input => {
-      request = input
-      await confirmation
-    })
-    const tool = f.tools.get("factory_create_intent")
-    assert.deepEqual(Array.from(tool.input.required), ["title", "prompt", "enqueue"])
-    let finished = false
-    const result = tool.execute({ title: " Intent ", prompt: " Brief ", enqueue }, {
-      sessionID: "ses_direct", agent: "build", messageID: "msg_create", id: "call_create",
-    }).then(value => { finished = true; return value })
-    await new Promise(resolve => setImmediate(resolve))
-    assert.equal(finished, false, "never report success before the Factory confirms saving")
-    assert.equal(request.action, "factory_direct_intent")
-    assert.deepEqual(JSON.parse(JSON.stringify(request.metadata)), {
-      direct_intent: { title: "Intent", prompt: "Brief", enqueue },
-    })
-    confirm()
-    const output = (await result).content
-    assert.match(output, enqueue ? /saved and enqueued/u : /saved the Intent draft.*without enqueueing/u)
-    assert.match(output, /linked in the chat/u)
+test("Intent and draft requests use only the editable follow-up form, never the inline tool", async () => {
+  for (const session of [
+    { metadata: { factory_direct: true } },
+    { metadata: { factory_direct: true }, parentID: "parent" },
+    implementation,
+    { metadata: {} },
+  ]) {
+    const f = await fixture(session)
+    assert.equal(f.tools.has("factory_create_intent"), false)
   }
-})
-
-test("failed or rejected chat creation never claims success", async () => {
-  const error = new Error("Saving failed or confirmation rejected")
-  const f = await fixture({ metadata: { factory_direct: true } }, async () => { throw error })
-  const tool = f.tools.get("factory_create_intent")
-  const context = { sessionID: "ses_direct", agent: "build", messageID: "msg_create", id: "call_create" }
-  await assert.rejects(tool.execute({ title: "Intent", prompt: "Brief", enqueue: false }, context), value => value === error)
-  await assert.rejects(tool.execute({ title: "Intent", prompt: "Brief" }, context), /whether to enqueue/u)
+  assert.equal(directSystem.includes("factory_create_intent"), false)
+  assert.match(directSystem, /user asks to create an Intent or Intent draft/u)
+  assert.match(directSystem, /Use only the follow-up link, never an inline confirmation dialog/u)
+  assert.match(directSystem, /saved without enqueueing/u)
+  assert.match(directSystem, /links only open editable forms/u)
+  assert.match(directSystem, /Do not claim that an Intent or release was created/u)
 })

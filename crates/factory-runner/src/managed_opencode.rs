@@ -608,12 +608,11 @@ pub(crate) fn register_build_cache(args: &crate::Args, project: factory_core::Pr
 
 fn direct_intent_plugin() -> String {
     // JSON string literals keep prompt edits from changing the JavaScript code.
-    let brief = serde_json::json!(factory_core::embedded_prompt!("shared/intent-brief-field.md"));
     let handoff = serde_json::json!(factory_core::embedded_prompt!("shared/factory-handoff-tool.md"));
     let handoff_action = serde_json::json!(factory_core::FACTORY_HANDOFF_ACTION);
     let direct_system = serde_json::json!(factory_core::embedded_prompt!("shared/direct-system.md"));
     let source = include_str!("direct_intent_tool.js");
-    format!("const FACTORY_INTENT_BRIEF_DESCRIPTION = {brief}\nconst FACTORY_HANDOFF_DESCRIPTION = {handoff}\nconst FACTORY_HANDOFF_ACTION = {handoff_action}\nconst FACTORY_DIRECT_SYSTEM = {direct_system}\n\n{source}")
+    format!("const FACTORY_HANDOFF_DESCRIPTION = {handoff}\nconst FACTORY_HANDOFF_ACTION = {handoff_action}\nconst FACTORY_DIRECT_SYSTEM = {direct_system}\n\n{source}")
 }
 
 pub(crate) async fn sync_project_knowledge(

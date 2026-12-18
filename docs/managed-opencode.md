@@ -242,18 +242,12 @@ Ein fehlgeschlagener Turn, fehlender Snapshot oder unbestätigter Tool-Empfang
 führt zu einem konkreten Intent-Blocker mit Wiederaufnahmeaktion.
 
 Die bestehende Kopfmenü-Aktion „An Factory übergeben“ bleibt erhalten.
-Explizite Chat-Aufträge legen über `factory_create_intent` nach Einzelbestätigung
-einen Intent an (`enqueue=true`: einreihen; `enqueue=false`: gespeicherter Draft).
-Die Bestätigung und die normale Task-Submission werden in derselben Transaktion
-gespeichert. `direct_intents` verknüpft Rückfrage und Intent über Fremdschlüssel.
-Chat-Reads projizieren daraus `ticket_id` und `stage` (`draft`/`queued`) im
-Frage-Payload; diese Felder werden nicht in den nativen Request zurückgeschrieben.
-Desktop und Android zeigen erst mit dieser gespeicherten Relation einen Öffnen-Link.
-
-Folge-Intent-Vorschläge stehen direkt in der Antwort mit dem Link
+Explizite Chat-Aufträge für Intents und Intent-Drafts sowie Folge-Intent-Vorschläge
+stehen direkt als Briefing in der Antwort mit dem Link
 `[Folge-Intent erstellen](yoloforge://direct/follow-up)`. Desktop und Android
 öffnen damit das bearbeitbare Intent-Formular ohne Proposal-Tool oder zusätzlichen
-Vorschlagslauf. Erst das Absenden des Formulars speichert den Intent.
+Vorschlagslauf. Das Inline-Erstellungstool wird nicht mehr registriert.
+Erst das Absenden des Formulars speichert den Intent.
 
 Zusätzlicher zustandsloser Plugin-Test (Node.js ≥ 18):
 
