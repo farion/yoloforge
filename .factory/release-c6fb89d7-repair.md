@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `f4dfe562`
+
+The supplied historical failure is still `ClientError::Transport`, rendered
+as “Factory nicht erreichbar”; it does not establish an Android lint error.
+Direct inspection confirms `execute` already uses `report_reliably` with one
+receipt and unchanged payload, three transient attempts within 30 seconds.
+Permanent errors propagate and release execution is not retried. No additional
+code repair is justified by this output.
+
+Reviewed the Rust/Node/Android preflight, cache-independent 28-second integration
+watchdog, exact-commit release gate and CI platform/package checks. Scripts,
+checks, release inputs and original run history remain unchanged. No tests were
+repeated or new results claimed. No services, release, push, tag, upload or
+deployment ran. This commit records inspection, not a new technical fix.
+
 ## Integrator verification for `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1`
 
 Inspected from `447daa35`. The retained tail reports Factory transport loss,
