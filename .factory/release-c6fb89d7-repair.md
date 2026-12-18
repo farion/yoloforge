@@ -1,5 +1,23 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection from `8c484e7e`
+
+Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
+transport failure. `ClientError::Transport` renders “Factory nicht erreichbar”;
+the tail contains no Android lint failure diagnostic. Current release execution
+already retries reporting with the same receipt and payload, at most three
+attempts within 30 seconds. Permanent errors propagate; the release script is
+not replayed. Server receipt/log writes are transactional and the lease is
+45 seconds. Existing inert fixtures assert stable receipts and one script launch.
+No additional technical repair is supported by this historical output.
+
+Inspected the Rust 2021/Node/Android preflight, cache-independent 28-second
+integration watchdog, fresh-tag and resume-tag exact-commit authorization, and
+CI platform/package dependencies before publication. Scripts, checks,
+`.factory/release.json` and original run history remain unchanged. No tests
+were repeated or new results claimed. No services, release rerun, push, tag,
+upload or deployment ran. This commit records inspection only.
+
 ## Inspection from `fa569527`
 
 The supplied historical tail reports Runner-to-Factory transport failure, not
