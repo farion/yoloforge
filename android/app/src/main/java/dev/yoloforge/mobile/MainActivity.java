@@ -2143,9 +2143,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             :targets.isEmpty()&&!sync.conflict?"Keine weiteren Syncprobleme behebbar.":null;
         syncActionLink(page,"Alle Syncprobleme beheben",allBlocker,()->confirmSyncRepair(project,sync,targets,true));
         syncHeading("Factory");
-        LinearLayout factoryCard=syncCard("Projektstand","",sync.factoryStatus(online),sync.head,"Referenzstand",null);
-        if(!sync.validationDetail().isEmpty())
-            factoryCard.addView(label(this,sync.validationDetail(),LIST_CARD_DETAIL_SIZE,sync.validationColor()));
+        syncCard("Projektstand","",sync.factoryStatus(online),sync.head,"Referenzstand",null);
         if(new IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)){
             syncHeading("Lokale Kopien");
             if(sync.copiesReadFailed)syncMessage("Lokale Kopien konnten nicht geladen werden. Der Abruf wird wiederholt.");
