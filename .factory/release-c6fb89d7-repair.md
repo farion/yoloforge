@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `674179b9`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+Runner-to-Factory transport failure, not a Gradle failure diagnostic.
+`crates/factory-protocol/src/client.rs` maps `ClientError::Transport` to the
+supplied message. `crates/factory-runner/src/releases.rs` already wires
+receipt-stable reporting retries into execution: three attempts within 30 seconds,
+permanent errors propagated, and no retry of release execution.
+Only this maintenance record differs from repair baseline `e1c455ab`.
+No additional script or product repair is supported by this historical tail.
+
+Inspected the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization and native
+platform/package CI publication ordering. Scripts, checks, release input contract
+and original run history remain unchanged. No tests were repeated or new test
+results claimed. No services, release, push, tag, upload or deployment ran.
+
 ## Reinspection at `79cc7bdf`
 
 The supplied historical failure is Runner-to-Factory reporting transport loss:
