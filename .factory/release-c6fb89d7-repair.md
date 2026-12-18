@@ -100,3 +100,26 @@ partition includes it. The integration watchdog, full source/native/Android
 preflight and platform/package checks, release input contract, and original run
 history remain intact. No release script was changed or executed, and no service
 or external effect was started.
+
+## Maintenance verification: merge 44cef064d31deaf6e80b55ddcac0177ce5528717
+
+The supplied run tail is the same reporting-transport failure, not evidence of
+an Android lint failure. The current checkout already contains the repairs in
+`b7ab17f4`, `ea1220b2`, and `902f24ad`, and the execution regression in
+`0f0ca906`. No new product or script defect is established by this historical
+tail; changing retry policy or rerunning the release would be unwarranted.
+
+Rechecked `.factory/validate.sh` successfully (11 API tests), all 30 preflight
+policy tests, and all eight inert release/Play tests. Full test logs for this
+maintenance pass are in
+`/data/factory.sqlite3.opencode/tmp/opencode/merge-44cef-preflight.log` and
+`/data/factory.sqlite3.opencode/tmp/opencode/merge-44cef-play.log`.
+Cargo and rustc are not installed here, so no Rust execution is claimed.
+
+Inspected the shared preflight, exact-commit release gate, local preparation
+script, and CI/release workflows. The 28-second integration watchdog and
+cache-independent checks remain unchanged; full native/Android checks, platform
+builds, signed artifacts, and publication package verification are retained.
+The release manifest and original run history are untouched. This pass only
+records verification of the existing repair; no release, service, tag, upload,
+push, deployment, or other external effect was repeated.
