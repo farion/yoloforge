@@ -48,6 +48,56 @@ fn stateless_queued_prompt_receipt_continuation_cells_match_migration() {
 }
 
 #[test]
+fn stateless_engineer_open_receipt_and_events_replay_exactly() {
+    use factory_protocol::directs::{Direct, DirectSelection, DirectState};
+    let mut direct = Direct {
+        decision_pending: false, id: CommandId::new(), reference: None,
+        project_id: ProjectId::new(), release_agent: true, state: DirectState::Open,
+        created_unix_ms: 123, stream_id: None, selection: None,
+        root_command_id: None, current_command_id: None, preparation_failed: false,
+    };
+    for stage in 0..4 {
+        if stage > 0 {
+            direct.stream_id = Some(StreamId::new());
+            direct.root_command_id = Some(CommandId::new());
+            direct.current_command_id = direct.root_command_id;
+            direct.selection = Some(DirectSelection {
+                runner_id: RunnerId::new(),
+                model: (stage > 1).then(|| factory_protocol::models::ModelSelection {
+                    access_id: "native".into(), model_id: "engineer-model".into(),
+                }),
+                optional_mcps: match stage {
+                    2 => Some(vec![]),
+                    3 => Some(vec!["project-mcp".into(), "factory-mcp".into()]),
+                    _ => None,
+                },
+            });
+        }
+        let original = serde_json::to_value(&direct).unwrap();
+        let schema = request_schema("release.agent", &original,
+            Some(std::any::type_name::<Direct>())).unwrap();
+        assert_eq!(request_variant("legacy-engineer-open", &original, None).unwrap(), schema.name);
+        for kind in ["direct.created", "direct.state", "direct.prompted"] {
+            validate_event_identity(kind, &direct.id.to_string(), &original).unwrap();
+            assert_eq!(event_schema(kind, &original).unwrap().name, schema.name);
+        }
+        let mut groups = prepare(schema, &original).unwrap();
+        for (offset, rows) in groups.iter_mut().enumerate() {
+            for row in rows {
+                let source = std::mem::replace(&mut row.value, V::Null);
+                for column in TABLES[schema.start + offset].columns {
+                    if let Some(value) = decode(column, &encode(column, at(&source, column.path)).unwrap()).unwrap() {
+                        put(&mut row.value, column.path, value);
+                    }
+                }
+            }
+        }
+        let replayed = reassemble(schema, groups).unwrap().remove(&0).unwrap();
+        assert_exact(&replayed, &original);
+    }
+}
+
+#[test]
 fn stateless_direct_creation_and_attention_replay_exactly() {
     use factory_protocol::directs::{Direct, DirectState};
     let migration = include_str!("../../../postgres/137_direct_decision_history.sql");
