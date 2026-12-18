@@ -641,20 +641,19 @@ fn orchestrator_log_uses_collapsible_factory_rows_and_centers_only_initial_loadi
         let (output, bounds) = render(&log, vec![]);
         assert!(ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner)).is_none());
         let title = format!("{} · {message}", crate::model::timestamp(0));
+        let collapsed_title = format!("+ {title}");
         let text = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == title => Some(text),
+            egui::Shape::Text(text) if text.galley.text() == collapsed_title => Some(text),
             _ => None,
         }).expect("collapsed row shows timestamp and message inline");
         assert!(text.pos.x >= bounds.left() + f32::from(conversation::SURFACE_INSET.left));
         assert!(text.galley.job.sections.iter().all(|section|
             section.format.font_id == egui::FontId::monospace(conversation::CLI_FONT_SIZE)));
-        assert!(output.shapes.iter().any(|shape| match &shape.shape {
-            egui::Shape::Vec(shapes) => matches!(shapes.as_slice(),
-                [egui::Shape::Rect(background), egui::Shape::Rect(marker)] if marker.fill == PURPLE
-                    && marker.rect.width() == 6.0 && marker.rect.height() == background.rect.height()
-                    && background.rect.width() >= bounds.width() - 24.0),
-            _ => false,
-        }));
+        let block = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-factory-step-block"))).unwrap();
+        assert!(block.width() >= bounds.width() - 24.0);
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Rect(background) if background.fill == egui::Color32::from_rgb(33, 36, 42)
+                && background.rect == block)));
         let shows_details = |output: &egui::FullOutput| output.shapes.iter().any(|shape|
             matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == details));
         assert!(!shows_details(&output));
@@ -665,7 +664,11 @@ fn orchestrator_log_uses_collapsible_factory_rows_and_centers_only_initial_loadi
                     pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
                 }]);
             }
-            assert_eq!(shows_details(&render(&log, vec![]).0), expected);
+            let output = render(&log, vec![]).0;
+            assert_eq!(shows_details(&output), expected);
+            let heading = format!("{} {title}", if expected { "-" } else { "+" });
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.text() == heading)));
         }
         // A log line without extra detail doesn't offer a disclosure control.
         let header_id = egui::Id::new("test-factory-step-header");
