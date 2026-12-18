@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `ef8d8847`
+
+Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
+reporting transport failure, not a reported Gradle failure. Compared with
+`e1c455ab`, only this record changed. Direct inspection confirms the existing
+receipt-stable reporting retries (three attempts within 30 seconds), permanent
+error propagation, and 45-second server execution lease. The supplied tail
+establishes no additional product or tooling defect; no further repair is warranted.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit authorization before tagging, and
+platform/package CI. Gates, release inputs, and original run history remain
+unchanged. No tests were repeated or new test results claimed. No release,
+service, push, tag, upload, or deployment ran.
+
 ## Reinspection at `0f9a5ac3`
 
 Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
