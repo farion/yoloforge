@@ -1,5 +1,19 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `172229c0`
+
+The supplied historical tail ends with the protocol's transport error, not a
+Gradle lint diagnostic. Current `execute` already uses `report_reliably`:
+unchanged receipt and payload, three transient attempts within 30 seconds,
+below the server's 45-second lease. Permanent failures propagate; execution is
+not retried. This output establishes no additional product or script defect.
+
+Reviewed the 28-second integration watchdog, Rust/Node/Android preflight,
+fresh-tag and resume-tag exact-commit gates, and CI publication dependencies.
+No code, scripts, checks, release inputs or original run history changed.
+This documentation-only inspection did not repeat tests, start services,
+rerun release, push, tag, upload or deploy.
+
 ## Inspection from `294f0470`
 
 The supplied historical tail ends with `ClientError::Transport`, rendered as
