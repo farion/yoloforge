@@ -595,6 +595,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn release_reporting_does_not_retry_invalid_response_payloads() {
+        use factory_protocol::client::ClientError;
+        let calls = Mutex::new(0);
+        let report = |_: Update| {
+            *calls.lock().unwrap() += 1;
+            std::future::ready(Err(ClientError::InvalidResponse))
+        };
+        assert!(matches!(
+            report_reliably(&report, Update::default(), Duration::ZERO).await,
+            Err(ClientError::InvalidResponse)
+        ));
+        assert_eq!(*calls.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
     async fn releases_discover_and_execute_the_confirmed_snapshot_without_personal_files() {
         let dir = tempfile::tempdir().unwrap();
         let personal = dir.path().join("personal");

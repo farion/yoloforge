@@ -63,3 +63,23 @@ Cargo/rustc are absent in this workspace, so the new Rust test could not run her
 it is included in the existing `factoryd --lib stateless_` release/CI partition.
 No gate scripts, CI coverage, release inputs, or historical rows were changed.
 No live release or external effects were repeated.
+
+## Follow-up: response-body transport failures
+
+The shared client decoder previously mapped every successful-status JSON read
+failure to `InvalidResponse`, including a timeout or disconnect while receiving
+the body. Those failures bypassed the release reporter's transport retries even
+when the server had already committed the receipt.
+
+The decoder now reads the body with transport error handling before parsing
+JSON. Interrupted bodies use the existing bounded, receipt-backed retry path;
+fully received malformed JSON still fails immediately. Added a Runner regression
+test for the latter permanent-error boundary. No release script is retried.
+
+Verification: `.factory/validate.sh` passed (11 API tests); all 30 preflight-policy
+tests and eight inert release/Play tests passed. Bash syntax checks passed for both
+gate scripts and deployment/local-runner/SSH scripts. Cargo and rustc are absent,
+so Rust tests could not run locally; the existing native release/CI partition
+retains them. The 28-second integration watchdog, full release/platform/package
+coverage, `.factory/release.json`, and historical runs are unchanged. No service,
+live release, tag, upload, push, deployment, or restart was started.

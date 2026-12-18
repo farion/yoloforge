@@ -1972,10 +1972,11 @@ impl FactoryClient {
                 current_revision,
             });
         }
-        response
-            .json()
-            .await
-            .map_err(|_| ClientError::InvalidResponse)
+        // A lost response body is still a transport failure, even after the
+        // server committed the request. Receipt-backed release reports must be
+        // able to retry it. Only a fully received, invalid payload is permanent.
+        let body = response.bytes().await.map_err(|_| ClientError::Transport)?;
+        serde_json::from_slice(&body).map_err(|_| ClientError::InvalidResponse)
     }
 
     pub async fn snapshot(&self) -> Result<Snapshot, ClientError> {
