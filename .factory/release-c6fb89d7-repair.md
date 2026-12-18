@@ -203,3 +203,17 @@ native/Android preflight, four-platform native builds, signing, packaging, and
 pre-publication verification remain unchanged, as do the release input contract
 and original run history. No release, service, tag, upload, push, deployment, or
 other external effect was started.
+
+## Integrator verification from a6e7a554
+
+The supplied historical failure remains covered by the existing receipt-backed
+reporting retries, response-body transport classification, and 45-second lease.
+No new product or tooling defect was found; no runtime change is warranted.
+Offline verification passed: integration gate (11 API tests), 30 preflight-policy
+tests, eight inert release/Play tests, and Bash syntax checks for both gates and
+deployment/local-runner/SSH scripts. Policy and Play logs are
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-current-preflight.log` and
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-current-play.log`.
+Cargo/rustc remain unavailable, so Rust tests were not run. The 28-second
+integration watchdog, full release/CI coverage, release manifest, and run history
+are unchanged. No release, service, or external effect was started.
