@@ -264,6 +264,10 @@ unter „Values and Secrets“ hinterlegt und für den Release-Workflow freigege
 sein. GitHub erlaubt keinen Export bereits gespeicherter Secret-Werte;
 verwende die ursprüngliche Signieridentität, keinen neu erzeugten Schlüssel.
 Das Play-Servicekonto (`ANDROID_PLAY_PUBLISHING`) bleibt ein separates Secret.
+Der Factory-Importer akzeptiert Base64 mit ASCII-Leerraum, insbesondere
+Zeilenumbrüche üblicher Base64-Werkzeuge und CRLF. Alphabet und Padding werden
+weiterhin strikt geprüft; Anführungszeichen, ungültige Zeichen und leere
+dekodierte Daten werden abgelehnt.
 Factory materialisiert die Signierdateien ausschließlich im privaten temporären
 Release-Verzeichnis und entfernt sie bei Erfolg oder Abbruch. Rohe Signing-Secrets
 werden nicht an Build-, Download- oder Deployment-Prozesse weitergereicht.

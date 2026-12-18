@@ -204,7 +204,8 @@ else:
 
     def test_factory_signing_import_and_cleanup_on_new_and_resumed_release(self):
         secrets = {
-            "FACTORY_INPUT_ANDROID_KEYSTORE_BASE64": base64.b64encode(b"inert existing key").decode(),
+            # MIME-style wrapping reproduces output from ordinary base64 tools.
+            "FACTORY_INPUT_ANDROID_KEYSTORE_BASE64": base64.encodebytes(b"inert existing key" * 20).decode().replace("\n", "\r\n"),
             "FACTORY_INPUT_ANDROID_STORE_PASSWORD": "private-password",
             "FACTORY_INPUT_ANDROID_KEY_ALIAS": "existing",
         }

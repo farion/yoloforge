@@ -15,6 +15,40 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SigningTests(unittest.TestCase):
+    def test_wrapped_factory_base64_preserves_exact_bytes(self):
+        key = bytes(range(256)) * 4
+        encoded = base64.b64encode(key).decode()
+        variants = [
+            encoded,
+            encoded + "\n",
+            base64.encodebytes(key).decode(),
+            " \t" + "\r\n".join(encoded[i:i + 64] for i in range(0, len(encoded), 64)) + "\r\n",
+        ]
+        for value in variants:
+            with self.subTest(format=variants.index(value)), tempfile.TemporaryDirectory() as raw:
+                directory = Path(raw) / "signing"
+                import_factory_identity(directory, {
+                    "FACTORY_INPUT_ANDROID_KEYSTORE_BASE64": value,
+                    "FACTORY_INPUT_ANDROID_STORE_PASSWORD": "private",
+                    "FACTORY_INPUT_ANDROID_KEY_ALIAS": "existing",
+                })
+                self.assertEqual((directory / "release.p12").read_bytes(), key)
+                self.assertEqual((directory / "release.p12").stat().st_mode & 0o777, 0o600)
+
+    def test_whitespace_normalization_does_not_accept_invalid_credentials(self):
+        for value in (" \r\n\t", "!!!!", "Zg", "Zg==\n!private", "Zg==\u00a0",
+                      '"Zg=="', "Zg==\r\nZg=="):
+            with self.subTest(format="invalid"), tempfile.TemporaryDirectory() as raw:
+                directory = Path(raw) / "signing"
+                with self.assertRaises(ValueError) as error:
+                    import_factory_identity(directory, {
+                        "FACTORY_INPUT_ANDROID_KEYSTORE_BASE64": value,
+                        "FACTORY_INPUT_ANDROID_STORE_PASSWORD": "private-password",
+                        "FACTORY_INPUT_ANDROID_KEY_ALIAS": "private-alias",
+                    })
+                self.assertNotIn("private", str(error.exception))
+                self.assertFalse(directory.exists())
+
     def test_factory_secrets_use_existing_identity_with_private_files(self):
         with tempfile.TemporaryDirectory() as raw:
             directory = Path(raw) / "signing"

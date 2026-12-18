@@ -56,7 +56,10 @@ def import_factory_identity(directory, environ=None):
         raise ValueError("Factory Android signing secrets are incomplete: "
                          "ANDROID_KEYSTORE_BASE64, ANDROID_STORE_PASSWORD and ANDROID_KEY_ALIAS are required.")
     try:
-        key = base64.b64decode(env[names[0]], validate=True)
+        # Standard base64 tools wrap lines and append a newline. Normalize only
+        # ASCII transport whitespace; retain strict alphabet/padding validation.
+        encoded = env[names[0]].translate(str.maketrans("", "", " \t\r\n\v\f"))
+        key = base64.b64decode(encoded, validate=True)
         if not key:
             raise ValueError
     except (ValueError, binascii.Error):
