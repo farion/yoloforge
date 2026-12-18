@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `6913bc7e`
+
+Request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` repeats the retained
+Runner reporting transport failure, not a reported Gradle failure. Only this
+record differs from previously verified `e1c455ab`. Direct inspection confirms
+receipt-stable reporting retries (three attempts within 30 seconds), with
+permanent errors failing immediately, and the 45-second server execution lease.
+No additional product or script repair is supported by the supplied evidence.
+
+Reviewed Rust/Node/Android preflight, exact-commit release authorization,
+platform/package CI, and the cache-independent 28-second integration watchdog.
+All checks, release inputs, and original run history remain unchanged. Previously
+successful checks were not repeated solely for evidence; no new test execution
+is claimed. No release, service, push, tag, upload, deployment, or other external
+effect ran.
+
 ## Reinspection at `c7c0799c`
 
 Request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` repeats the retained
