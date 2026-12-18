@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `5ee1ec91`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+Runner-to-Factory reporting transport failure; the supplied tail contains no
+Gradle failure diagnostic. Only this record differs from repair baseline
+`e1c455ab`. Direct inspection confirms receipt-stable reporting retries (three
+attempts within 30 seconds), permanent-error propagation and a 45-second server
+lease. Release execution is not retried. No additional code repair is supported.
+
+Reviewed the 28-second integration watchdog, full Rust/Node/Android preflight,
+exact-commit release authorization and CI platform/package publication ordering.
+Scripts, checks, release input contract and original run history remain unchanged.
+No tests were repeated or new test results claimed. No services, release, push,
+tag, upload or deployment ran.
+
 ## Reinspection at `77c7c4e7`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
