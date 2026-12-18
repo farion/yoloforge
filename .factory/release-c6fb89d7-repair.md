@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `f55a63b5`
+
+Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
+Runner-to-Factory reporting transport failure, not a Gradle lint diagnostic.
+Direct inspection confirms `execute` uses receipt-stable reporting retries:
+three attempts within 30 seconds, below the 45-second server execution lease.
+Permanent errors propagate; release execution is never retried. The supplied
+historical output establishes no additional script or product repair.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization, and CI native
+platform/package verification before publication. Intervening product changes
+relative to `e1c455ab` are preserved. Scripts, checks, release input contract,
+and original run history remain unchanged. No tests were repeated or new test
+results claimed. No service, release, push, tag, upload, or deployment ran.
+
 ## Reinspection at `1ab52d4c`
 
 Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
