@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `ef5c2c06`
+
+Request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` repeats the retained
+Runner-to-Factory reporting disconnect, not a reported Android lint failure.
+The diff from `e1c455ab` contains only this maintenance record. Direct inspection
+confirms receipt-stable reporting retries (three attempts within 30 seconds),
+response-body transport classification, and the 45-second execution lease.
+No additional product or script repair is supported by the supplied evidence.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+source/native/Android release preflight, exact-commit authorization, and native
+platform/package CI. Checks, release inputs, and original run history remain
+unchanged. Previously successful tests were not repeated; no new test execution
+is claimed. No release, service, push, tag, upload, deployment, or other external
+effect ran.
+
 ## Reinspection at `6913bc7e`
 
 Request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` repeats the retained
