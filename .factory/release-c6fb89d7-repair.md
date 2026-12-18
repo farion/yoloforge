@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `49ee2d81`
+
+Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
+Runner-to-Factory reporting transport failure, not a Gradle diagnostic.
+Only this maintenance record differs from `e1c455ab`. Direct inspection
+confirms the existing repair: one report receipt across three transient-error
+attempts within 30 seconds, atomic server receipt handling, and a 45-second
+execution lease. Release execution is not retried.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+source/native/Android preflight, exact-commit authorization before tagging,
+and native platform/package CI. No additional product or script repair is
+supported by the supplied historical tail. Checks, release inputs, and original
+run history remain unchanged. Previously successful tests were not repeated;
+no new test execution is claimed. No services, release, push, tag, upload, or
+deployment ran.
+
 ## Reinspection at `a6f20d17`
 
 The repeated request supplies the same historical transport failure, not an
