@@ -1,0 +1,14 @@
+﹣ google: installed native broker, plugin discovery and direct dispatch (0.604296ms) # SKIP
+﹣ anthropic: installed native broker, plugin discovery and direct dispatch (0.096488ms) # SKIP
+﹣ openrouter: installed native broker, plugin discovery and direct dispatch (0.716206ms) # SKIP
+﹣ litellm: installed native broker, plugin discovery and direct dispatch (0.078259ms) # SKIP
+﹣ ollama: installed native broker, plugin discovery and direct dispatch (0.084222ms) # SKIP
+﹣ github-copilot: installed native broker, plugin discovery and direct dispatch (0.062291ms) # SKIP
+ℹ tests 6
+ℹ suites 0
+ℹ pass 0
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 6
+ℹ todo 0
+ℹ duration_ms 48.94059

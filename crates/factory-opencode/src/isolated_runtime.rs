@@ -18,6 +18,8 @@ const FILES: &[(&str, &[u8])] = &[
     ("native-catalog.js", include_bytes!("../runtime/native-catalog.js")),
     ("bunfig.toml", include_bytes!("../runtime/bunfig.toml")),
     ("tsconfig.json", include_bytes!("../runtime/tsconfig.json")),
+    // Override target for the Claude Agent SDK's bundled `claude`; OpenCode runs `claude` from PATH.
+    ("no-claude-binary/package.json", include_bytes!("../runtime/no-claude-binary/package.json")),
 ];
 
 #[derive(Clone, Copy)]
@@ -106,6 +108,9 @@ async fn prepare_private(root: &Path, binary: &Path) -> Result<PathBuf> {
     let directory = directory.canonicalize()?;
     for (name, bytes) in FILES {
         let path = directory.join(name);
+        if let Some(parent) = path.parent().filter(|parent| *parent != directory) {
+            factory_platform::private_dir(parent)?;
+        }
         if !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_file())
             || fs::read(&path).ok().as_deref() != Some(*bytes) {
             write_private(&path, bytes)?;
@@ -183,6 +188,28 @@ mod tests {
     }
 
     #[test]
+    fn claude_sdk_and_all_platform_stubs_are_embedded_and_locked() {
+        let manifest: serde_json::Value = serde_json::from_slice(FILES[0].1).unwrap();
+        let lock = include_str!("../runtime/bun.lock");
+        assert_eq!(manifest["dependencies"]["@anthropic-ai/claude-agent-sdk"], "0.3.301");
+        assert!(lock.contains("@anthropic-ai/claude-agent-sdk@0.3.301"));
+        let overrides = manifest["overrides"].as_object().unwrap();
+        assert_eq!(overrides.len(), 8);
+        for platform in ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-arm64-musl",
+            "linux-x64", "linux-x64-musl", "win32-arm64", "win32-x64"] {
+            let name = format!("@anthropic-ai/claude-agent-sdk-{platform}");
+            assert_eq!(overrides[&name], "file:./no-claude-binary");
+            assert!(lock.contains(&format!(
+                "\"@anthropic-ai/claude-agent-sdk/{name}\": [\"no-claude-binary@file:no-claude-binary\"")));
+        }
+        assert!(FILES.iter().any(|(name, _)| *name == "no-claude-binary/package.json"));
+        for dockerfile in [include_str!("../../../deploy/Dockerfile"),
+            include_str!("../../../deploy/Dockerfile.runner")] {
+            assert!(dockerfile.contains("COPY crates/factory-opencode/runtime/no-claude-binary/package.json /usr/local/lib/yoloforge-opencode/no-claude-binary/"));
+        }
+    }
+
+    #[test]
     fn runtime_cache_is_scoped_to_its_owner_and_embedded_sources() {
         let root = Path::new("private");
         let directory = runtime_directory(root);
@@ -223,7 +250,9 @@ mod tests {
     fn preinstalled_modules_require_matching_sources_and_lockfile() {
         let directory = tempfile::tempdir().unwrap();
         for (name, bytes) in FILES {
-            fs::write(directory.path().join(name), bytes).unwrap();
+            let path = directory.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
         }
         assert!(preinstalled(directory.path()).is_err());
         fs::create_dir_all(directory.path().join("node_modules/@opencode/server")).unwrap();
@@ -272,6 +301,9 @@ esac
         factory_platform::set_private_executable(&binary).unwrap();
         let script = prepare_private(directory.path(), &binary).await.unwrap();
         let root = script.parent().unwrap();
+        assert_eq!(fs::read(root.join("no-claude-binary/package.json")).unwrap(),
+            include_bytes!("../runtime/no-claude-binary/package.json"));
+        factory_platform::ensure_private(&root.join("no-claude-binary")).unwrap();
         assert_eq!(fs::read_to_string(root.join("steps")).unwrap(), "install\ncheck\n");
         assert_eq!(prepare_private(directory.path(), &binary).await.unwrap(), script);
         assert_eq!(fs::read_to_string(root.join("steps")).unwrap(), "install\ncheck\n");

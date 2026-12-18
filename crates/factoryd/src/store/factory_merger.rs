@@ -54,6 +54,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stateless_every_explained_blocker_fits_the_database_rule() {
+        // Check the actual migration and explanation match arms, not a second
+        // hand-maintained allowlist. No Store, connection or test database.
+        let source = include_str!("factory_merger.rs");
+        let reasons = source.split_once("pub(super) fn blocker_reason(").unwrap().1
+            .split_once("\nfn integration_observed(").unwrap().0;
+        let explained = reasons.lines().filter_map(|line| {
+            let arm = line.trim().strip_prefix('"')?;
+            Some(arm.split_once('"').unwrap().0)
+        }).collect::<std::collections::BTreeSet<_>>();
+        assert!(!explained.is_empty());
+        for code in &explained {
+            assert_ne!(blocker_reason(code), blocker_reason("unsupported"), "{code}");
+        }
+        let migration = include_str!("../../postgres/138_factory_merger_blockers.sql");
+        let rule = migration.split_once("CHECK(blocker IN (").unwrap().1
+            .split_once("))").unwrap().0;
+        let allowed = rule.split('\'').skip(1).step_by(2)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(explained, allowed, "Merger explanations and SQL constraint must agree");
+        assert!(migration.contains("DROP CONSTRAINT factory_merger_executions_blocker_check"));
+        assert!(migration.contains("ADD CONSTRAINT factory_merger_executions_blocker_check"));
+        assert!(include_str!("../store.rs").contains(
+            "include_str!(\"../postgres/138_factory_merger_blockers.sql\")"));
+    }
+
+    #[test]
     fn takeover_requires_a_fresh_absolute_exact_commit_observation() {
         let mut receipt=factory_protocol::project_sync::AdoptEmptyMerger {
             request_id:RequestId::new(),command:CommandId::new(),

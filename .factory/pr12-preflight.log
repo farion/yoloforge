@@ -1,0 +1,14 @@
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 docs/api/generate.py --check
+factoryd: 254 paths, 307 operations, 390 schemas
+model-gateway: 6 paths, 6 operations, 2 schemas
+factory-gui: 1 paths, 1 operations, 0 schemas
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 -m unittest discover -s docs/api -p 'test_*.py'
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 1.820s
+
+OK
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/generate-intent-states.py --check
+QUICK CHECK: cargo metadata --offline --locked --no-deps --format-version 1
+QUICK CHECK: rustfmt --edition 2021 --emit stdout --config skip_children=true crates/factory-cli/build.rs
+QUICK CHECK PASSED (syntax/contracts; platform builds run on GitHub).
