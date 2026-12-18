@@ -3389,3 +3389,17 @@ watchdog, exact-commit release authorization and platform/package CI dependencie
 Scripts, checks, release input contract and original run history remain unchanged.
 No tests were repeated or new results claimed. No services, release rerun, push,
 tag, upload or deployment ran. This commit records inspection, not a new fix.
+
+## Integrator inspection at `2a976e99`
+
+Request `43460f3e0de964e0730faece423258c0cf2d3a3d` repeats the historical
+`ClientError::Transport` failure, not an Android lint diagnostic. Source
+inspection confirms the existing receipt-stable reporting retries (three
+attempts within 30 seconds) and no release execution retry. No additional
+technical repair is supported by this tail.
+
+Reviewed the 28-second integration watchdog, full Rust/Node/Android preflight,
+fresh/resume exact-commit authorization and CI platform/package publication
+dependencies. Scripts, checks, release inputs and original run history remain
+unchanged. No tests were repeated or new results claimed. No services, release
+rerun, push, tag, upload or deployment ran. This is a diagnosis-only record.
