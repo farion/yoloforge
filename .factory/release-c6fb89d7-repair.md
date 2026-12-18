@@ -17,6 +17,28 @@ platform/package publication gates. Checks, scripts, `.factory/release.json`
 and original run history remain unchanged. No tests were repeated or new test
 results claimed. No services, release, push, tag, upload or deployment ran.
 
+## Integrator reinspection: merge `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1`
+
+Inspected the clean checkout at `2966a687`. The supplied historical tail
+reports a Runner-to-Factory transport failure, not a Gradle lint diagnostic.
+The existing repair is still present: `execute` wraps reporting in
+`report_reliably`, preserving one receipt and payload over at most three
+transient-error attempts within 30 seconds. Response-body interruptions remain
+transport errors; complete malformed JSON remains a permanent error. Server
+report persistence renews the 45-second execution lease. Scripts are not retried.
+
+Unlike some earlier reinspections, the diff from `e1c455ab` includes unrelated
+product changes, not only this record. Inspected the relevant client and release
+store changes: management-request timeout classification does not alter release
+decoding, and the added migration regression does not alter the execution lease.
+No additional repair is supported by this tail; unrelated work is preserved.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release gate, 28-second
+integration watchdog, and native platform/package CI. No scripts, checks or
+release inputs changed. Previously successful tests were not repeated solely
+for evidence; no new test execution is claimed. Original run history remains
+intact. No service, live release, push, tag, upload or deployment was started.
+
 ## Integrator reinspection from `0e1b270b`
 
 Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
