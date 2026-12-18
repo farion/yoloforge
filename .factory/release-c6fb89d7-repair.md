@@ -82,6 +82,21 @@ platform/package CI publication ordering. Scripts, checks, release input contrac
 and original run history remain unchanged. No tests were repeated or new test
 results claimed. No services, release, push, tag, upload or deployment ran.
 
+## Integrator reinspection from `34ebe049`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+reporting transport failure. Direct source inspection confirms the existing
+receipt-stable retry wrapper (three attempts within 30 seconds), response-body
+transport handling, and 45-second execution lease. The supplied tail reports
+no Gradle error. Only this record differs from repair baseline `e1c455ab`;
+no additional runtime or script repair is supported by this historical output.
+
+Reviewed the 28-second integration watchdog, exact-commit release gate, and
+Rust/Node/Android and native platform/package CI coverage. Gates, release input
+contract, and original run history remain unchanged. Previously successful
+tests were not repeated; no new test execution is claimed. No release, service,
+push, tag, upload, deployment, or other external effect was started.
+
 ## Reinspection at `79cc7bdf`
 
 The supplied historical failure is Runner-to-Factory reporting transport loss:
