@@ -1,5 +1,19 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `347ec98e`
+
+The repeated request supplies the historical Runner-to-Factory transport
+failure, not an Android lint diagnostic. Compared with `e1c455ab`, only this
+record changed. Source inspection confirms receipt-stable reporting retries
+(three attempts within 30 seconds), permanent-error propagation and the
+45-second execution lease. Release execution is never retried.
+
+No additional code repair is supported by this output. Reviewed the 28-second
+integration watchdog, full Rust/Node/Android preflight, exact-commit release
+authorization and native platform/package CI gates. Checks, scripts, release
+input contract and original run history remain unchanged. No tests were
+repeated; no services, release, push, tag, upload or deployment ran.
+
 ## Reinspection at `8a95d82c`
 
 The supplied historical tail reports Runner-to-Factory transport failure, not
