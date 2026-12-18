@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Integrator inspection from `88ac2f1e`
+
+The supplied historical tail reports Runner-to-Factory transport loss, not an
+Android lint diagnostic: `ClientError::Transport` renders “Factory nicht
+erreichbar”. Current release execution already uses `report_reliably` with one
+receipt and unchanged payload, at most three transient attempts within 30
+seconds. Permanent errors propagate; release execution is never retried.
+Server receipt handling remains transactional with a 45-second lease. No
+additional technical repair is supported by this output.
+
+Inspected the Rust 2021/Node/Android preflight, cache-independent 28-second
+integration watchdog, fresh-tag and resume-tag authorization, and CI native
+platform/package publication dependencies. Scripts, checks, release inputs and
+original run history remain unchanged. No previously successful tests were
+repeated or new results claimed. No services, release rerun, push, tag, upload
+or deployment ran. This commit records inspection of the existing repair only.
+
 ## Inspection from `ce7d700f`
 
 The supplied historical tail ends with `ClientError::Transport`, rendered as
