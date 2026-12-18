@@ -1,5 +1,24 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `672d5add`
+
+The retained tail identifies `ClientError::Transport` (“Factory nicht
+erreichbar”), not a Gradle lint diagnostic. Current release reporting already
+retries the same receipt and payload up to three times within 30 seconds,
+without retrying permanent failures or replaying release execution. Server
+receipt/log writes are transactional and the execution lease is 45 seconds.
+The supplied output establishes no additional defect warranting a code change.
+
+Reviewed the Rust 2021/Node/Android preflight, fresh/resume exact-commit
+authorization, and CI native platform builds, package tests and publication
+dependencies. The cache-independent integration gate passed once, including
+11 API tests, under its unchanged 28-second watchdog. Log:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-672d5add-gate.log`.
+
+This is a verification record, not a new technical repair. Scripts, checks,
+`.factory/release.json` and prior run history remain unchanged. No services
+started, release rerun, push, tag, upload or deployment occurred.
+
 ## Inspection from `f027e8a4`
 
 Maintenance request `43460f3e0de964e0730faece423258c0cf2d3a3d` supplies the
