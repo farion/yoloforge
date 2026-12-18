@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `e24504dc`
+
+The supplied historical tail ends with the Runner-to-Factory transport error
+`ClientError::Transport` (“Factory nicht erreichbar”), not a Gradle diagnostic.
+Direct inspection confirms the repair already present: one stable report receipt
+across at most three transient-error attempts within 30 seconds, permanent-error
+propagation, atomic server receipt/log persistence, and a 45-second execution
+lease. Reporting retries do not rerun release execution.
+
+Only this maintenance record differs from `e1c455ab`; this repeated log supports
+no additional code or script repair. Reviewed the 28-second cache-independent
+integration watchdog, full Rust/Node/Android preflight, exact-commit release
+authorization before tagging, and native platform/package CI. Gates, release
+inputs, and original run history remain unchanged. No tests were repeated or new
+test results claimed. No services, release, push, tag, upload, or deployment ran.
+
 ## Reinspection at `0fb215e0`
 
 The repeated request supplies the same historical reporting transport failure:
