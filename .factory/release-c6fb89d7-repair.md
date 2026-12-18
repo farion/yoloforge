@@ -1,5 +1,19 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Duplicate maintenance at `491e6716`
+
+Rechecked request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`.
+The diff from verified `e1c455ab` contains only this maintenance record.
+The current execution wrapper retains receipt-stable retries (three attempts
+within 30 seconds), and the server execution lease remains 45 seconds. The
+historical `Factory nicht erreichbar` tail establishes no additional defect.
+
+No product or script change is warranted. The 28-second integration watchdog,
+full release and platform/package checks, release input contract, and original
+run history remain unchanged. Previously successful tests were not repeated;
+no new test execution is claimed. No release, service, push, tag, upload,
+deployment, or other external effect was started.
+
 ## Duplicate maintenance at `d87d7675`
 
 Rechecked request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`. The diff
