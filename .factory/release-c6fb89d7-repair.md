@@ -1,5 +1,23 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `016a53f6`
+
+Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` supplies the same historical
+Runner-to-Factory transport failure. The exact message is rendered by
+`ClientError::Transport`, not Gradle lint. Current `execute` already routes
+updates through `report_reliably`: one receipt and unchanged payload, at most
+three transient attempts within 30 seconds. Permanent errors propagate and
+release execution is never retried. Server receipt handling and the 45-second
+lease remain present. No additional technical repair is supported by this tail.
+
+Inspected the Rust/Node/Android preflight, cache-independent 28-second
+integration watchdog, exact-commit full release gate, and native platform and
+Android packaging CI before publication. Scripts, checks, release input
+contract, and prior run history are unchanged. This documentation-only commit
+records the existing repair, not a new code fix. No tests were repeated, no
+new test results are claimed, and no services, release, push, tag, upload, or
+deployment ran.
+
 ## Reinspection at `ffccce7d`
 
 Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
