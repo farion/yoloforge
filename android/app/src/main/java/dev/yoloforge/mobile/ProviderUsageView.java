@@ -9,6 +9,7 @@ import android.widget.TextView;
 import org.json.JSONObject;
 
 final class ProviderUsageView {
+    private static final float SECONDARY_TEXT_SIZE=9;
     static View row(Context context,JSONObject data,boolean online,String error){
         long now=System.currentTimeMillis();
         Double remaining=ProviderUsage.remaining(data,now,online);
@@ -29,11 +30,11 @@ final class ProviderUsageView {
         String caption=ProviderUsage.rowLabel(data);
         TextView provider=new TextView(context);
         provider.setText(caption.substring(data.optString("name").length()).trim());
-        provider.setTextSize(11);provider.setTextColor(FactoryStyle.MUTED);
+        provider.setTextSize(SECONDARY_TEXT_SIZE);provider.setTextColor(FactoryStyle.MUTED);
         secondary.addView(provider,new LinearLayout.LayoutParams(0,-2,1));
         String countdown=ProviderUsage.resetCountdown(data,now,online);
         if(countdown!=null){
-            TextView reset=new TextView(context);reset.setText(countdown);reset.setTextSize(12);
+            TextView reset=new TextView(context);reset.setText(countdown);reset.setTextSize(SECONDARY_TEXT_SIZE);
             reset.setTextColor(FactoryStyle.MUTED);reset.setAlpha(0.7f);reset.setSingleLine(true);
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);
             params.setMarginStart(FactoryStyle.dp(context,10));

@@ -126,8 +126,9 @@ fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: 
     let label=remaining.map_or_else(||"—".into(),|percent|format!("{percent:.0} %"));
     let right=ui.painter().layout_no_wrap(label,egui::FontId::proportional(12.0),MUTED);
     let reset_color=MUTED.gamma_multiply(0.7);
+    let secondary_font=egui::FontId::proportional(9.0);
     let reset=reset_countdown(value,online,now).map(|label|
-        ui.painter().layout_no_wrap(label,egui::FontId::proportional(12.0),reset_color));
+        ui.painter().layout_no_wrap(label,secondary_font.clone(),reset_color));
     let name=ui.painter().layout(value.name.clone(),egui::FontId::proportional(13.0),
         ui.visuals().text_color(),(width-right.size().x-12.0).max(0.0));
     let provider=provider(value)
@@ -135,7 +136,7 @@ fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: 
             let (provider,name)=(provider.to_lowercase(),value.name.to_lowercase());
             // Partial names such as "Claude" must keep the distinguishing label.
             !name.contains(&provider) && provider.split(" (").next()!=Some(name.trim())
-        }).map(|label|ui.painter().layout(label.into(),egui::FontId::proportional(11.0),MUTED,
+        }).map(|label|ui.painter().layout(label.into(),secondary_font,MUTED,
             (width-reset.as_ref().map_or(0.0,|text|text.size().x+10.0)).max(0.0)));
     let second_top=4.0+name.size().y.max(right.size().y)+2.0;
     let second_height=provider.as_ref().map_or(0.0,|text|text.size().y)
@@ -232,6 +233,7 @@ mod tests {
         let job=text(&claude);
         assert_eq!(job.text,"Test  Claude Agent (OpenCode)");
         assert_eq!(job.sections[1].format.color,MUTED);
+        assert_eq!(job.sections[1].format.font_id.size,9.0);
         assert!(tooltip(&claude,true,100).starts_with("Test\nClaude Agent (OpenCode)\n"));
         let legacy=usage("factory-test","openai","Work");
         assert_eq!(text(&legacy).text,"Work  OpenAI (ChatGPT)");
@@ -358,6 +360,9 @@ mod tests {
             assert!((reset.pos.x+reset.galley.size().x-percent.pos.x-percent.galley.size().x).abs()<0.1);
             assert_eq!(name.pos.y,percent.pos.y);
             assert_eq!(reset.galley.job.sections[0].format.color,MUTED.gamma_multiply(0.7));
+            assert_eq!(reset.galley.job.sections[0].format.font_id.size,9.0);
+            assert_eq!(name.galley.job.sections[0].format.font_id.size,13.0);
+            assert_eq!(percent.galley.job.sections[0].format.font_id.size,12.0);
             assert_eq!(percent.galley.job.sections[0].format.color,MUTED);
         }
     }
