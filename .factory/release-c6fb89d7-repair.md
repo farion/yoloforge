@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection from `9ea07cc9`
+
+The supplied historical tail identifies `ClientError::Transport` during release
+reporting, not an Android lint diagnostic. Source inspection confirms the repair
+is already present: receipt-stable transient retries, at most three attempts in
+30 seconds, transactional server receipts and a 45-second execution lease.
+Permanent failures propagate; release execution is never retried. This tail
+does not establish another technical defect.
+
+Reviewed the Rust/Node/Android preflight, cache-independent 28-second integration
+watchdog, fresh-tag and resume-tag authorization, and CI platform/package gates.
+No code or scripts changed; checks, release inputs and original run history
+remain intact. No tests were repeated, and no new test results are claimed.
+No services, release rerun, push, tag, upload or deployment occurred.
+This commit records diagnosis only, not a new repair.
+
 ## Inspection at `1456b9fb`
 
 The repeated historical tail identifies Runner-to-Factory transport loss, not
