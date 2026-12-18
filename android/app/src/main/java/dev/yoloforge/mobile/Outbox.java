@@ -50,7 +50,7 @@ final class Outbox {
                     clear(pending,false);return run;
                 }
             }
-            Object result=api.requestJson(method,path,ProjectAutomation.mergerRetry(path)?body.getString("request_id"):body);
+            Object result=api.requestJson(method,path,requestBody(method,path,body));
             if("POST".equals(method)&&path.startsWith("/v1/commands/")&&path.endsWith("/queued-prompt")
                 &&(!(result instanceof JSONObject receipt)||!body.getString("request_id").equals(receipt.optString("request_id"))
                 ||!path.equals("/v1/commands/"+receipt.optString("root")+"/queued-prompt")||receipt.optString("command_id").isEmpty()))
@@ -73,6 +73,12 @@ final class Outbox {
         }throw error;}
     }
     static boolean rejected(int status){return status>=400&&status<500&&status!=401&&status!=408&&status!=429;}
+    static Object requestBody(String method,String path,JSONObject body)throws Exception{
+        // Opening the canonical Engineer is bodyless, just like on Desktop.
+        // Keep the delivery key in the encrypted outbox for retries/clearing only.
+        if(ProjectEngineer.openRequest(method,path))return null;
+        return ProjectAutomation.mergerRetry(path)?body.getString("request_id"):body;
+    }
     static JSONObject wireBody(String path,JSONObject body)throws Exception{
         boolean direct=path.startsWith("/v1/directs/")&&body.optJSONObject("submission")!=null;
         if(!direct&&!"/v1/tasks/submit".equals(path)&&!"/v1/tasks/submit-with-model".equals(path))return body;

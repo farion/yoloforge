@@ -9,6 +9,10 @@ final class ProjectEngineer {
 
     static boolean isEngineer(String role) { return "engineer".equals(role); }
 
+    static boolean openRequest(String method,String path) {
+        return "POST".equals(method)&&path.matches("/v1/projects/[^/?]+/(project-engineer|release-agent)");
+    }
+
     static JSONObject direct(JSONArray directs, String project) {
         if (directs == null) return null;
         for (int i = 0; i < directs.length(); i++) {
