@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `4fcfd074`
+
+Request `ea366facd66ea2a32b260daeca0e21fd264c75dc` repeats the retained
+Runner-to-Factory reporting transport failure. The supplied tail reports no
+Gradle error. Only this record differs from `e1c455ab`; direct source inspection
+confirms one stable receipt and payload across three reporting attempts within
+30 seconds, below the server's 45-second lease. Permanent errors propagate.
+No additional product or tooling repair is supported by this evidence.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization before tagging,
+and native platform/package CI. Checks, release inputs, and original run history
+remain unchanged. No successful tests were repeated or new test results claimed.
+No release, service, push, tag, upload, or deployment ran.
+
 ## Reinspection at `97a1743c`
 
 Request `ea366facd66ea2a32b260daeca0e21fd264c75dc` supplies the same
