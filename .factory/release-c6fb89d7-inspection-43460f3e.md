@@ -311,3 +311,30 @@ integration gate retains its 28-second process-group watchdog.
 `/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-9398cf43-validation.log`.
 This is verification of the existing repair, not a new code fix. No services,
 release rerun, push, tag, upload or deployment occurred.
+
+## Verification at `710a7a9f`
+
+The supplied tail ends in `ClientError::Transport`, rendered as
+“Factory nicht erreichbar” by `crates/factory-protocol/src/client.rs:54`.
+It contains no Android lint failure. The underlying network outage cannot
+be identified from this tail.
+
+Inspected the existing repair in `crates/factory-runner/src/releases.rs`:
+`execute` uses `report_reliably`, preserving one receipt and payload across
+at most three transient attempts within 30 seconds. Permanent failures
+propagate; release execution is never retried. Existing offline fixtures
+cover transient recovery, exhausted attempts and permanent errors. Server
+receipt/log writes are transactional, with a 45-second execution lease.
+No additional defect justifying a speculative code change was found.
+
+Reviewed shared Rust/Node/Android preflight, exact-commit fresh/resume release
+authorization, and CI platform builds and package verification before
+publication. Scripts, checks, `.factory/release.json` and prior run history
+remain unchanged. The cache-independent integration gate retains its
+28-second process-group watchdog within the 30-second budget.
+
+`bash .factory/validate.sh` passed once, including all 11 API tests.
+Full output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-current-validation.log`.
+This records verification of the existing repair only. No services started,
+release rerun, push, tag, upload or deployment occurred.
