@@ -12,7 +12,7 @@ const ROLES: &[Role] = &[
     ("merger", "Integrator", icons::PLUGS_CONNECTED, || crate::tr!("Integriert geprüfte Änderungen.")),
     ("memorizer", "Memorizer", icons::TRAY, || crate::tr!("Speichert wiederverwendbare Erkenntnisse.")),
     ("supervisor", "Supervisor", icons::PULSE, || crate::tr!("Prüft laufende Arbeit auf Blockaden.")),
-    ("engineer", "Engineer", icons::GEAR, || crate::tr!("Betreut Projektprüfungen und Releases.")),
+    ("engineer", "Engineer", icons::HARD_HAT, || crate::tr!("Betreut Projektprüfungen und Releases.")),
     ("direct", "Chats", icons::TERMINAL_WINDOW, || crate::tr!("Zeigt die arbeitenden Chats dieses Projekts.")),
 ];
 
@@ -45,6 +45,13 @@ pub(crate) struct Log {
     refresh: Instant,
 }
 
+impl Log {
+    fn begin_request(&mut self, pending: u64) {
+        self.pending = Some(pending);
+        self.error = None;
+    }
+}
+
 fn read(app: &mut App, path: String) -> u64 {
     let id = app.next_request;
     app.next_request += 1;
@@ -62,6 +69,32 @@ fn refresh(app: &mut App, ui: &egui::Ui, project: ProjectId) {
         }
         ui.ctx().request_repaint_after(Duration::from_secs(5));
     }
+}
+
+pub(crate) const NAVIGATION_ROLES: [&str; 5] = ["engineer", "merger", "orchestrator", "memorizer", "supervisor"];
+
+pub(crate) fn navigation_actions(app: &mut App, ui: &mut egui::Ui, blocked: Option<&str>) {
+    let working = navigation_working(app, ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let width = (ui.available_width() - ui.spacing().item_spacing.x
+            * (NAVIGATION_ROLES.len() - 1) as f32) / NAVIGATION_ROLES.len() as f32;
+        for (index, role) in NAVIGATION_ROLES.into_iter().enumerate() {
+            let (_, name, icon, _) = ROLES.iter().find(|r| r.0 == role).unwrap();
+            if design::agent_navigation_button(ui, width, icon, name, working[index],
+                app.factory_flow.animations_enabled(), blocked).clicked() {
+                if let Some(project) = app.settings.project { open_role(app, project, role); }
+            }
+        }
+    });
+}
+
+pub(crate) fn navigation_working(app: &mut App, ui: &egui::Ui) -> [bool; 5] {
+    let Some(project) = app.settings.project else { return [false; 5]; };
+    refresh(app, ui, project);
+    NAVIGATION_ROLES.map(|role| app.online && app.agents.data.as_ref().is_some_and(|data|
+        data.sessions.iter().any(|session| session.role == role
+            && matches!(session.state.as_str(), "accepted" | "finalizing"))))
 }
 
 pub(crate) fn response(app: &mut App, id: u64, result: &Result<serde_json::Value, Failure>) -> bool {
@@ -338,17 +371,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(8.0);
         }
     });
-    if open == Some("direct") {
-        app.agents.dialog = open;
-    } else if open == Some("engineer") {
-        crate::releases::open_engineer(app, project);
-    } else if let Some(role) = open {
-        let session = app.agents.data.as_ref().and_then(|d| d.sessions.iter().find(|s| s.role == role)).cloned();
-        if let Some(session) = session { open_session(app, project, role, &session); }
-        else if role == "merger" { crate::project_merger_view::open(app, project); }
-        else if role == "engineer" { crate::releases::open_engineer(app, project); }
-        else { app.agents.dialog = Some(role); }
-    }
+    if let Some(role) = open { open_role(app, project, role); }
     if app.agents.dialog == Some("direct") {
         show_direct_assignments(app, ui.ctx(), project);
     } else if let Some(role) = app.agents.dialog {
@@ -375,6 +398,19 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         });
         if modal.should_close() || selected.is_some() { app.agents.dialog = None; }
         if let Some(id) = selected { app.view_intent(id); }
+    }
+}
+
+fn open_role(app: &mut App, project: ProjectId, role: &'static str) {
+    if role == "direct" { app.agents.dialog = Some(role); }
+    else if role == "engineer" { crate::releases::open_engineer(app, project); }
+    else if role == "merger" { crate::project_merger_view::open(app, project); }
+    else if let Some(session) = app.agents.data.as_ref()
+        .and_then(|d| d.sessions.iter().find(|s| s.role == role)).cloned() {
+        open_session(app, project, role, &session);
+    } else {
+        app.set_page(crate::model::Page::ProjectActivity);
+        app.agents.dialog = Some(role);
     }
 }
 
@@ -554,7 +590,7 @@ pub(crate) fn integrator_log(app: &App, ticket: TicketId) -> Option<&Log> {
 pub(crate) fn request_log(app: &mut App, ticket: TicketId, role: &str, before: Option<u64>) {
     let query = before.map(|id| format!("?before={id}")).unwrap_or_default();
     let pending = read(app, format!("/v1/tasks/{ticket}/agent-log/{role}{query}"));
-    app.agents.log.as_mut().unwrap().pending = Some(pending);
+    app.agents.log.as_mut().unwrap().begin_request(pending);
 }
 
 fn show_log(ui: &mut egui::Ui, log: &Log, online: bool) -> Option<u64> {
@@ -606,8 +642,11 @@ fn orchestrator_log_uses_collapsible_factory_rows_and_centers_only_initial_loadi
         crate::app::configure_style(&ctx);
         ctx.style_mut(|style| style.animation_time = 0.0);
         let spinner = egui::Id::new("test-transcript-spinner");
-        let mut log = Log { ticket: TicketId::new(), role: "orchestrator", page: None, pending: Some(1),
-            error: None, refresh: Instant::now() };
+        let mut log = Log { ticket: TicketId::new(), role: "orchestrator", page: None, pending: None,
+            error: Some("Previous request timed out".into()), refresh: Instant::now() };
+        log.begin_request(1);
+        assert_eq!(log.pending, Some(1));
+        assert!(log.error.is_none(), "a retry must show loading instead of the previous failure");
         let render = |log: &Log, events| {
             let mut bounds = egui::Rect::NOTHING;
             ctx.data_mut(|d| d.remove::<(egui::Rect, egui::Rect)>(spinner));
@@ -637,7 +676,12 @@ fn orchestrator_log_uses_collapsible_factory_rows_and_centers_only_initial_loadi
             sequence: 1, created_unix_ms: 0, message: message.into(), level: TaskHistoryLevel::Info,
             command_id: None, factory_order: None, log: Some(details.into()),
         }], next_before: Some(1) });
-        // A refresh is still pending, but it must not replace the visible log.
+        // Retrying a failed refresh must keep the visible entries and clear
+        // the obsolete error, without replacing the log with a spinner.
+        log.error = Some("Refresh timed out".into());
+        log.begin_request(2);
+        assert!(log.error.is_none());
+        assert_eq!(log.page.as_ref().unwrap().entries.len(), 1);
         let (output, bounds) = render(&log, vec![]);
         assert!(ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner)).is_none());
         let title = format!("{} · {message}", crate::model::timestamp(0));

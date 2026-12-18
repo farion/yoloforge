@@ -6,6 +6,37 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProviderUsageTest {
+    private JSONObject usage(String access,String provider,String name)throws Exception{
+        return new JSONObject().put("access_id",access).put("provider_id",provider).put("name",name);
+    }
+    @Test public void providerNamesMatchDesktopIncludingFallbackAndLegacyAliases()throws Exception{
+        String uuid="12345678-1234-1234-1234-123456789abc";
+        String[][] cases={{"claude-agent","Claude Agent (OpenCode)"},{"opencode","OpenCode (kostenlos)"},
+            {"factory-github-copilot-"+uuid,"GitHub Copilot"},{"factory-google-"+uuid,"Google Gemini"},
+            {"factory-openrouter-"+uuid,"OpenRouter"},{"factory-anthropic-"+uuid,"Anthropic (Claude)"},
+            {"factory-litellm-"+uuid,"LiteLLM"},{"factory-ollama-"+uuid,"Ollama"},
+            {"factory-opencode-console-"+uuid,"OpenCode Console"},{"factory-openai-"+uuid,"OpenAI (ChatGPT)"}};
+        for(String[] entry:cases){
+            JSONObject row=usage(entry[0],entry[0],"Work");
+            assertEquals(entry[1],ProviderUsage.providerLabel(row));
+            assertEquals("Work  "+entry[1],ProviderUsage.rowLabel(row));
+            assertTrue(ProviderUsage.details(row,true,100).startsWith("Work\n"+entry[1]+"\n"));
+        }
+        assertEquals("Work  OpenAI (ChatGPT)",ProviderUsage.rowLabel(usage("legacy","openai","Work")));
+        // The reserved access wins over a misleading integration id.
+        assertEquals("Google Gemini",ProviderUsage.providerLabel(usage("factory-google-"+uuid,"openai","Work")));
+        assertEquals("Claude  Claude Agent (OpenCode)",ProviderUsage.rowLabel(usage("claude-agent","","Claude")));
+        assertEquals("AI  Google Gemini",ProviderUsage.rowLabel(usage("factory-google-"+uuid,"","AI")));
+        for(String name:new String[]{"OpenAI (ChatGPT)","OpenAI"," OpenAI ","My OpenAI (ChatGPT)"}){
+            assertEquals(name,ProviderUsage.rowLabel(usage("legacy","openai",name)));
+        }
+        assertEquals("claude agent",ProviderUsage.rowLabel(usage("claude-agent","","claude agent")));
+        JSONObject custom=usage("custom","custom","Mine");
+        assertEquals("Mine",ProviderUsage.rowLabel(custom));
+        assertTrue(ProviderUsage.details(custom,false,100).startsWith("Mine\ncustom\n"));
+        assertNull(ProviderUsage.providerLabel(usage("factory-google-invalid","","Mine")));
+        assertNull(ProviderUsage.providerLabel(usage("factory-github-copilot-invalid","","Mine")));
+    }
     @Test public void remainingTimeDecreasesUsingBindingWindow()throws Exception{
         long duration=604800,reset=duration*1000+100;
         JSONObject binding=window(40.0,reset,null).put("duration_seconds",duration);

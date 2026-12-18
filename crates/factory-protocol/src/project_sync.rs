@@ -557,6 +557,10 @@ pub struct State {
     /// as a duplicate state or reconstructed from execution bodies.
     #[serde(default,skip_serializing_if="IntegrationActivity::is_empty")]
     pub integration: IntegrationActivity,
+    /// General Integrator jobs/prompts, independent of Git candidate adoption.
+    /// Read-time metadata only; never used to determine project synchronization.
+    #[serde(default,skip_serializing_if="IntegrationActivity::is_empty")]
+    pub integrator: IntegrationActivity,
     #[serde(default,skip_serializing_if="LocalTargetActivity::is_empty")]
     pub local_targets: LocalTargetActivity,
 }

@@ -4479,7 +4479,8 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
                 assert_ne!(indicator_angle(&output), indicator_angle(&later),
                     "Working chat navigation gears must rotate between frames");
             }
-            assert_eq!(badges(Page::ProjectActivity),vec![(5,BLUE)]);
+            assert!(badges(Page::ProjectActivity).is_empty(),
+                "Agent navigation uses per-agent actions instead of a numeric badge");
             assert_eq!(ctx.data(|d| d.get_temp::<Option<crate::overview::FactoryAttention>>(
                 egui::Id::new("test-overview-navigation-attention"))).flatten(),
                 Some(crate::overview::FactoryAttention::Blocked),
@@ -4519,7 +4520,7 @@ fn overview_attention_uses_the_requested_project_even_on_an_empty_indexed_page()
 
 #[test]
 fn sidebar_shows_only_intent_drafts_and_working_agents() {
-    use crate::app::{BLUE, MUTED};
+    use crate::app::MUTED;
 
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -4603,7 +4604,7 @@ fn sidebar_shows_only_intent_drafts_and_working_agents() {
     for (page, expected) in [
         (Page::Tasks, &[(1, MUTED)][..]),
         (Page::Sessions, &[][..]),
-        (Page::ProjectActivity, &[(3, BLUE)][..]),
+        (Page::ProjectActivity, &[][..]),
     ] {
         let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-project-navigation", page)))).unwrap();
         assert_eq!(*width.get_or_insert(rect.width()), rect.width());
@@ -4686,7 +4687,7 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
     let card = |role: &'static str| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-card", role)))).unwrap();
     for (role, icon) in [("Orchestrator", icons::FUNNEL_SIMPLE), ("Implementer", icons::PENCIL_SIMPLE),
         ("Reviewer", icons::SHIELD_CHECK), ("Integrator", icons::PLUGS_CONNECTED), ("Memorizer", icons::TRAY),
-        ("Supervisor", icons::PULSE), ("Engineer", icons::GEAR), ("Chats", icons::TERMINAL_WINDOW)] {
+        ("Supervisor", icons::PULSE), ("Engineer", icons::HARD_HAT), ("Chats", icons::TERMINAL_WINDOW)] {
         assert!(text.iter().any(|label| label == role), "missing tile: {role}");
         assert!(text.iter().any(|label| label == icon), "missing icon: {role}");
     }
@@ -4712,6 +4713,102 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
     for shape in draw(&mut app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
     assert!(text.iter().any(|label| label == "TEST-42: Assigned intent"));
     assert!(text.iter().any(|label| label == "Legacy assignment"));
+}
+
+#[test]
+fn agent_navigation_activity_tracks_each_role_and_ignores_waiting_sessions() {
+    use factory_protocol::project_agents::{AgentSession, ProjectAgents};
+    let mut app = fixture();
+    let ctx = app.backend.context().clone();
+    for (state, expected) in [("accepted", true), ("finalizing", true),
+        ("pending", false), ("waiting_input", false), ("succeeded", false), ("failed", false)] {
+        for role in crate::project_agents::NAVIGATION_ROLES {
+            let root = CommandId::new();
+            crate::project_agents::set_test_data(&mut app, ProjectAgents {
+                sessions: vec![AgentSession { role: role.into(), root, latest: root,
+                    state: state.into(), created_unix_ms: 1 }], ..Default::default()
+            });
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let activity = crate::project_agents::navigation_working(&mut app, ui);
+                    assert_eq!(activity, crate::project_agents::NAVIGATION_ROLES.map(|r| expected && role == r));
+                });
+            });
+        }
+    }
+    app.online = false;
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            assert_eq!(crate::project_agents::navigation_working(&mut app, ui), [false; 5]);
+        });
+    });
+}
+
+#[test]
+fn agent_navigation_opens_engineer_and_integrator_without_switching_the_page() {
+    use factory_protocol::directs::{Direct, DirectState};
+    use factory_protocol::project_agents::{AgentSession, ProjectAgents};
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let root = CommandId::new();
+    let direct = Direct { decision_pending: false, id: CommandId::new(), reference: None,
+        project_id: project, release_agent: true, state: DirectState::Open, created_unix_ms: 1,
+        stream_id: None, selection: None, root_command_id: Some(root),
+        current_command_id: Some(root), preparation_failed: false };
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.push(direct.clone());
+    crate::project_agents::set_test_data(&mut app, ProjectAgents {
+        sessions: vec![AgentSession { role: "engineer".into(), root, latest: root,
+            state: "accepted".into(), created_unix_ms: 1 }], ..Default::default()
+    });
+    app.set_page(Page::Overview);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 750.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let _ = draw(&mut app, vec![]);
+    let agents: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-project-navigation", Page::ProjectActivity)))).unwrap();
+    let sync: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-project-navigation", Page::Synchronization)))).unwrap();
+    assert!(agents.top() > sync.bottom());
+    let sidebar: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-sidebar-panel"))).unwrap();
+    let buttons = ["Engineer", "Integrator", "Orchestrator", "Memorizer", "Supervisor"].map(|name|
+        ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-navigation", name)))).unwrap());
+    assert!(buttons.iter().all(|rect| rect.top() > agents.bottom()
+        && rect.top() == buttons[0].top() && rect.size() == buttons[0].size()
+        && sidebar.contains_rect(*rect)));
+    assert!(buttons.windows(2).all(|pair| pair[0].right() < pair[1].left()));
+    assert!((buttons[0].left() - agents.left()).abs() < 1.0);
+    assert!((buttons[4].right() - agents.right()).abs() < 1.0);
+    assert!(buttons[0].width() > 40.0);
+    let engineer: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-agent-navigation", "Engineer")))).unwrap();
+    let integrator: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-agent-navigation", "Integrator")))).unwrap();
+    assert_eq!(engineer.size(), integrator.size());
+    assert!(engineer.right() < integrator.left());
+    let _ = draw(&mut app, click_events(engineer.center()));
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.tabs[0].direct_id, Some(direct.id));
+    assert_eq!(app.page(), Page::Overview);
+    let _ = draw(&mut app, vec![]);
+    let _ = draw(&mut app, click_events(integrator.center()));
+    assert_eq!(app.tabs.len(), 2);
+    assert!(app.tabs[1].merger);
+    assert_eq!(app.active_tab, 2);
+    assert_eq!(app.page(), Page::Overview);
+    let _ = draw(&mut app, vec![]);
+    let _ = draw(&mut app, click_events(integrator.center()));
+    assert_eq!(app.tabs.len(), 2);
+    for (role, name) in [("orchestrator", "Orchestrator"), ("memorizer", "Memorizer"), ("supervisor", "Supervisor")] {
+        let root = CommandId::new();
+        crate::project_agents::set_test_data(&mut app, ProjectAgents {
+            sessions: vec![AgentSession { role: role.into(), root, latest: root,
+                state: "accepted".into(), created_unix_ms: 1 }], ..Default::default()
+        });
+        let _ = draw(&mut app, vec![]);
+        let button = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-navigation", name)))).unwrap();
+        let _ = draw(&mut app, click_events(button.center()));
+        assert_eq!(app.tabs[app.active_tab - 1].root, root);
+        assert_eq!(app.page(), Page::Overview);
+    }
 }
 
 #[test]
@@ -6191,6 +6288,8 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     assert!(!text.contains(&load), "{text:?}");
     let (_, spinner) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner_id)).unwrap();
     assert_eq!(spinner.center(), initial_pane.center());
+    // Sidebar agent-status reads share the request counter with archives.
+    let after_initial_render = app.next_request;
 
     let recent = (39..=70).map(|n| message(n, "assistant", format!("Antwort {n}"))).collect();
     app.backend.emit_for_test(Event::Archive(root, request, ArchiveRead::Latest, page(70, Some(39), recent)));
@@ -6200,7 +6299,8 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     assert!(bottom > 0.0 && text.contains(&"Antwort 70".into()), "{text:?}");
     assert_eq!(pane, initial_pane);
     assert_eq!(app.tabs[0].archives[&root].len(), 32);
-    assert_eq!(app.next_request, request + 1);
+    assert_eq!(app.next_request, after_initial_render,
+        "Receiving the latest page must not start another history read");
 
     let id = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap().0;
     app.tabs[0].follow = false;
@@ -7781,7 +7881,11 @@ fn check_task_list_layout(size: egui::Vec2) {
     assert!((preview.pos.x + preview.galley.job.wrap.max_width - pills.right()).abs() < 1.0);
     assert!(title.right() <= pills.left() && title.y_range().intersects(pills.y_range()), "{title:?} {pills:?}");
     let card: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-card", id)))).unwrap();
-    let milestone = painted_text(egui_phosphor::regular::PLUGS_CONNECTED).visual_bounding_rect();
+    let milestone = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.text() == egui_phosphor::regular::PLUGS_CONNECTED
+            && card.contains_rect(text.visual_bounding_rect()) => Some(text.visual_bounding_rect()),
+        _ => None,
+    }).expect("Integration milestone inside the Intent card");
     assert!(metadata.right() < milestone.left());
     assert!(card.contains_rect(milestone) && card.bottom() - milestone.bottom() < 20.0);
     let (_, border, _) = crate::overview::intent_card_appearance(s, &s.tickets[0]);

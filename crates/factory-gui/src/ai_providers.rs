@@ -77,7 +77,7 @@ fn timestamp(ms: u64) -> String {
 }
 
 fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> String {
-    let mut lines=vec![row.name.clone(),row.provider_id.clone()];
+    let mut lines=vec![row.name.clone(),provider(row).unwrap_or(&row.provider_id).to_owned()];
     if let Some(plan)=&row.plan {lines.push(format!("{}: {plan}",crate::tr!("Abo")));}
     if !online {lines.push(crate::tr!("Keine Verbindung zur Factory.").into());}
     for window in &row.windows {
@@ -107,6 +107,10 @@ fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> String {
     lines.join("\n")
 }
 
+fn provider(row: &ProviderUsage) -> Option<&'static str> {
+    crate::model_settings::provider_label(&row.access_id,&row.provider_id)
+}
+
 fn reset_countdown(value: &ProviderUsage, online: bool, now: u64) -> Option<String> {
     let reset=online.then(||value.resets_unix_ms(now)).flatten()?;
     let minutes=reset.saturating_sub(now)/60_000;
@@ -117,24 +121,39 @@ fn reset_countdown(value: &ProviderUsage, online: bool, now: u64) -> Option<Stri
 
 fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: Option<&str>) {
     let remaining=online.then(||value.remaining_percent(now)).flatten();
-    let (rect,response)=ui.allocate_exact_size(egui::vec2(ui.available_width(),42.0),egui::Sense::hover());
+    let width=(ui.available_width()-28.0).max(0.0);
     // No icon: start at the navigation's leading content edge, not its label column.
-    let rect=egui::Rect::from_min_max(rect.min+egui::vec2(14.0,0.0),rect.max-egui::vec2(14.0,0.0));
     let label=remaining.map_or_else(||"—".into(),|percent|format!("{percent:.0} %"));
     let right=ui.painter().layout_no_wrap(label,egui::FontId::proportional(12.0),MUTED);
     let reset_color=MUTED.gamma_multiply(0.7);
+    let secondary_font=egui::FontId::proportional(9.0);
     let reset=reset_countdown(value,online,now).map(|label|
-        ui.painter().layout_no_wrap(label,egui::FontId::proportional(12.0),reset_color));
-    let reset_width=reset.as_ref().map_or(0.0,|text|text.size().x+10.0);
-    let name=ui.painter().layout_job(design::elided_text_job(value.name.clone(),
-        egui::FontId::proportional(13.0),ui.visuals().text_color(),(rect.width()-right.size().x-reset_width-12.0).max(0.0),1));
+        ui.painter().layout_no_wrap(label,secondary_font.clone(),reset_color));
+    let name=ui.painter().layout(value.name.clone(),egui::FontId::proportional(13.0),
+        ui.visuals().text_color(),(width-right.size().x-12.0).max(0.0));
+    let provider=provider(value)
+        .filter(|provider| {
+            let (provider,name)=(provider.to_lowercase(),value.name.to_lowercase());
+            // Partial names such as "Claude" must keep the distinguishing label.
+            !name.contains(&provider) && provider.split(" (").next()!=Some(name.trim())
+        }).map(|label|ui.painter().layout(label.into(),secondary_font,MUTED,
+            (width-reset.as_ref().map_or(0.0,|text|text.size().x+10.0)).max(0.0)));
+    let second_top=4.0+name.size().y.max(right.size().y)+2.0;
+    let second_height=provider.as_ref().map_or(0.0,|text|text.size().y)
+        .max(reset.as_ref().map_or(0.0,|text|text.size().y));
+    let bar_top=second_top+second_height+6.0;
+    let (rect,response)=ui.allocate_exact_size(egui::vec2(width+28.0,bar_top+4.0+16.0),egui::Sense::hover());
+    let rect=egui::Rect::from_min_max(rect.min+egui::vec2(14.0,0.0),rect.max-egui::vec2(14.0,0.0));
     ui.painter().galley(rect.left_top()+egui::vec2(0.0,4.0),name,ui.visuals().text_color());
+    if let Some(provider)=provider {
+        ui.painter().galley(rect.left_top()+egui::vec2(0.0,second_top),provider,MUTED);
+    }
     if let Some(reset)=reset {
-        ui.painter().galley(egui::pos2(rect.right()-right.size().x-reset_width,rect.top()+4.0),reset,reset_color);
+        ui.painter().galley(egui::pos2(rect.right()-reset.size().x,rect.top()+second_top),reset,reset_color);
         ui.ctx().request_repaint_after(Duration::from_secs(30));
     }
     ui.painter().galley(egui::pos2(rect.right()-right.size().x,rect.top()+4.0),right,MUTED);
-    let bar=egui::Rect::from_min_size(egui::pos2(rect.left(),rect.bottom()-8.0),egui::vec2(rect.width(),4.0));
+    let bar=egui::Rect::from_min_size(egui::pos2(rect.left(),rect.top()+bar_top),egui::vec2(rect.width(),4.0));
     let color=match remaining {
         None=>MUTED,
         Some(percent) if percent<=5.0=>RED,
@@ -186,6 +205,106 @@ pub(crate) fn menu(ui: &mut egui::Ui, app: &App) {
 mod tests {
     use super::*;
     #[test]
+    fn row_names_the_provider_behind_the_access() {
+        use factory_protocol::models::{CLAUDE_AGENT_ACCESS, COPILOT_ACCESS_PREFIX, KeyModelProvider};
+        let draw=|value:&ProviderUsage,width:f32|{
+            let ctx=egui::Context::default();
+            let output=ctx.run(egui::RawInput::default(),|ctx| {
+                egui::CentralPanel::default().show(ctx,|ui| {
+                    ui.allocate_ui(egui::vec2(width,60.0),|ui|row(ui,value,true,100,None));
+                });
+            });
+            output.shapes.into_iter().filter_map(|shape|match shape.shape {
+                egui::Shape::Text(text)=>Some(text),
+                _=>None,
+            }).collect::<Vec<_>>()
+        };
+        let text=|value:&ProviderUsage|{
+            let shapes=draw(value,300.0);
+            let mut job=(*shapes.iter().find(|text|text.galley.job.text==value.name).unwrap().galley.job).clone();
+            if let Some(label)=shapes.iter().find(|text|text.galley.job.text!=value.name && text.galley.job.text!="—") {
+                job.append(&format!("  {}",label.galley.job.text),0.0,label.galley.job.sections[0].format.clone());
+            }
+            job
+        };
+        let usage=|access_id:&str,provider_id:&str,name:&str|ProviderUsage {access_id:access_id.into(),
+            provider_id:provider_id.into(),name:name.into(),..Default::default()};
+        let claude=usage(CLAUDE_AGENT_ACCESS,CLAUDE_AGENT_ACCESS,"Test");
+        let job=text(&claude);
+        assert_eq!(job.text,"Test  Claude Agent (OpenCode)");
+        assert_eq!(job.sections[1].format.color,MUTED);
+        assert_eq!(job.sections[1].format.font_id.size,9.0);
+        assert!(tooltip(&claude,true,100).starts_with("Test\nClaude Agent (OpenCode)\n"));
+        let legacy=usage("factory-test","openai","Work");
+        assert_eq!(text(&legacy).text,"Work  OpenAI (ChatGPT)");
+        assert!(tooltip(&legacy,true,100).starts_with("Work\nOpenAI (ChatGPT)\n"));
+        let fallback=format!("factory-openai-{}",factory_core::RequestId::new());
+        assert_eq!(text(&usage(&fallback,&fallback,"Work")).text,"Work  OpenAI (ChatGPT)");
+        let copilot=format!("{COPILOT_ACCESS_PREFIX}{}",factory_core::RequestId::new());
+        assert_eq!(text(&usage(&copilot,"github-copilot","Work")).text,"Work  GitHub Copilot");
+        for key in KeyModelProvider::ALL {
+            assert_eq!(text(&usage(&key.new_access_id(),"openai","Work")).text,format!("Work  {}",key.label()));
+        }
+        let free=usage(factory_protocol::models::OPENCODE_FREE_ACCESS,"","Work");
+        assert_eq!(text(&free).text,format!("Work  {}",crate::tr!("OpenCode (kostenlos)")));
+        let gemini=KeyModelProvider::Gemini.new_access_id();
+        for (access,name) in [(CLAUDE_AGENT_ACCESS,"Claude"),(&gemini,"AI")] {
+            assert!(text(&usage(access,"",name)).text.len()>name.len(),"{name} must keep its provider label");
+        }
+        for name in ["OpenAI (ChatGPT)","OpenAI"," OpenAI ","My OpenAI (ChatGPT)"] {
+            assert_eq!(text(&usage("factory-test","openai",name)).text,name);
+        }
+        assert_eq!(text(&usage(CLAUDE_AGENT_ACCESS,"","claude agent")).text,"claude agent");
+        assert_eq!(text(&usage("custom","custom","Mine")).text,"Mine");
+        assert!(tooltip(&usage("custom","custom","Mine"),false,100).starts_with("Mine\ncustom\n"));
+        assert_eq!(text(&usage("factory-google-invalid","","Mine")).text,"Mine");
+        let mut narrow=usage(CLAUDE_AGENT_ACCESS,CLAUDE_AGENT_ACCESS,"Test");
+        narrow.windows=vec![factory_protocol::provider_usage::UsageWindow {scope:None,duration_seconds:18000,
+            remaining_percent:83.0,resets_unix_ms:Some(100+111*60_000)}];
+        let shapes=draw(&narrow,140.0);
+        let name=shapes.iter().find(|text|text.galley.job.text.starts_with("Test")).unwrap();
+        let reset=shapes.iter().find(|text|text.galley.job.text=="1h 51m").unwrap();
+        assert_eq!(name.galley.rows.len(),1);
+        assert_eq!(name.galley.job.text,"Test");
+        let provider=shapes.iter().find(|text|text.galley.job.text=="Claude Agent (OpenCode)").unwrap();
+        assert!(provider.pos.y>name.pos.y);
+        assert!(provider.galley.rows.len()>1);
+        assert!(provider.pos.x+provider.galley.size().x<=reset.pos.x-9.0);
+        assert_eq!(provider.pos.y,reset.pos.y);
+    }
+    #[test]
+    fn wrapped_provider_stays_with_its_bar_and_separate_from_next_provider() {
+        let value=ProviderUsage {access_id:"claude-agent".into(),name:"Claude Local".into(),
+            windows:vec![factory_protocol::provider_usage::UsageWindow {scope:None,duration_seconds:18000,
+                remaining_percent:83.0,resets_unix_ms:Some(100+111*60_000)}],..Default::default()};
+        for width in [168.0,264.0] {
+            let ctx=egui::Context::default();
+            let output=ctx.run(egui::RawInput::default(),|ctx| {
+                egui::CentralPanel::default().show(ctx,|ui| {
+                    ui.set_width(width);
+                    row(ui,&value,true,100,None);
+                    row(ui,&ProviderUsage {access_id:"next".into(),name:"Next Provider".into(),..Default::default()},true,100,None);
+                });
+            });
+            let text=|label:&str|output.shapes.iter().find_map(|shape|match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text==label=>Some(text),
+                _=>None,
+            }).unwrap();
+            let provider=text("Claude Agent (OpenCode)");
+            let reset=text("1h 51m");
+            let next=text("Next Provider");
+            let bar=ctx.data(|data|data.get_temp::<(egui::Rect,Option<f64>,egui::Color32)>(
+                egui::Id::new(("test-provider-bar","claude-agent"))).unwrap()).0;
+            assert!((provider.pos.y-reset.pos.y).abs()<0.1);
+            assert!(provider.pos.x+provider.galley.size().x+9.0<=reset.pos.x);
+            assert!(!provider.galley.rows.iter().flat_map(|row|&row.glyphs).any(|glyph|glyph.chr=='…'));
+            let above=bar.top()-(provider.pos.y+provider.galley.size().y)
+                .max(reset.pos.y+reset.galley.size().y);
+            assert!((above-6.0).abs()<0.1);
+            assert!(next.pos.y-bar.bottom()>above+10.0);
+        }
+    }
+    #[test]
     fn time_marker_decreases_with_remaining_time_and_is_hidden_offline() {
         let value=ProviderUsage {windows:vec![
             factory_protocol::provider_usage::UsageWindow {scope:None,duration_seconds:604800,
@@ -217,7 +336,7 @@ mod tests {
         }
     }
     #[test]
-    fn countdown_is_dimmed_left_of_percentage_without_overlapping_name() {
+    fn countdown_is_dimmed_on_second_line_and_right_aligned_with_percentage() {
         let value=ProviderUsage {name:"OpenAI Sub".into(),windows:vec![
             factory_protocol::provider_usage::UsageWindow {scope:None,duration_seconds:604800,
                 remaining_percent:85.0,resets_unix_ms:Some(7740*60_000+100)}],..Default::default()};
@@ -236,10 +355,14 @@ mod tests {
             let name=text("OpenAI Sub");
             let reset=text("5d 9h");
             let percent=text("85 %");
-            assert!(name.pos.x+name.galley.size().x<reset.pos.x);
-            assert!(reset.pos.x+reset.galley.size().x<percent.pos.x);
-            assert_eq!(reset.pos.y,percent.pos.y);
+            assert!(name.pos.x+name.galley.size().x<percent.pos.x);
+            assert!(reset.pos.y>name.pos.y);
+            assert!((reset.pos.x+reset.galley.size().x-percent.pos.x-percent.galley.size().x).abs()<0.1);
+            assert_eq!(name.pos.y,percent.pos.y);
             assert_eq!(reset.galley.job.sections[0].format.color,MUTED.gamma_multiply(0.7));
+            assert_eq!(reset.galley.job.sections[0].format.font_id.size,9.0);
+            assert_eq!(name.galley.job.sections[0].format.font_id.size,13.0);
+            assert_eq!(percent.galley.job.sections[0].format.font_id.size,12.0);
             assert_eq!(percent.galley.job.sections[0].format.color,MUTED);
         }
     }

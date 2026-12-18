@@ -47,7 +47,7 @@ final class IntentFlow {
 
     enum MilestoneStatus {
         INPUT(AMBER,R.string.milestone_input), COMPLETE(GREEN,R.string.milestone_complete),
-        NOT_NEEDED(GREEN,R.string.milestone_not_needed), WORKING(MUTED,R.string.milestone_working),
+        NOT_NEEDED(GREEN,R.string.milestone_not_needed), WORKING(BLUE,R.string.milestone_working),
         OPEN(0xff808080,R.string.milestone_open);
         final int color,label;
         MilestoneStatus(int color,int label){this.color=color;this.label=label;}
@@ -998,8 +998,8 @@ final class IntentFlow {
         };
     }
     enum OverviewAttention {
-        COMPLETED(GREEN,"Bereit"), WAITING(PURPLE,"Intents warten auf Technik"),
-        WAITING_ACCEPTANCE(AMBER,IntentState.WaitingAcceptance.de), WORKING(BLUE,"Factory arbeitet"),
+        COMPLETED(GREEN,"Bereit"), WAITING_ACCEPTANCE(AMBER,IntentState.WaitingAcceptance.de),
+        WAITING(PURPLE,"Intents warten auf Technik"), WORKING(BLUE,"Factory arbeitet"),
         QUESTIONS(AMBER,"Antwort oder Entscheidung erforderlich"),
         BLOCKED(RED,"Fehler beheben");
 
@@ -1010,11 +1010,11 @@ final class IntentFlow {
             this==WAITING_ACCEPTANCE?R.drawable.ic_check_circle:statusIcon(color);}
     }
     OverviewAttention overviewAttention(String project){
-        if(project==null)return null;
+        if(project==null||project.isEmpty())return null;
         JSONObject entry=child(child(snapshot,"_project_picker"),project);
         if(entry!=null)return indexedOverviewAttention(entry);
         JSONObject navigation=child(snapshot,"_navigation");
-        if(project.equals(field(navigation,"project_id"))&&navigation.has("overview_waiting_acceptance")){
+        if(navigation!=null&&project.equals(field(navigation,"project_id"))&&navigation.has("overview_waiting_acceptance")){
             return indexedOverviewAttention(navigation);
         }
         OverviewAttention attention=null;

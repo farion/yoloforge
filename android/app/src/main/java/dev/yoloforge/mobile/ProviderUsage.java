@@ -94,8 +94,34 @@ final class ProviderUsage {
     static String time(long millis){
         return new SimpleDateFormat("dd.MM. HH:mm",Locale.getDefault()).format(new Date(millis));
     }
+    static String providerLabel(JSONObject row){
+        String id=row.optString("access_id");
+        if(id.equals("claude-agent"))return "Claude Agent (OpenCode)";
+        if(id.equals("opencode"))return "OpenCode (kostenlos)";
+        if(reservedAccess(id,"factory-github-copilot-"))return "GitHub Copilot";
+        String[][] keys={{"google","Google Gemini"},{"openrouter","OpenRouter"},{"anthropic","Anthropic (Claude)"},
+            {"litellm","LiteLLM"},{"ollama","Ollama"},{"opencode-console","OpenCode Console"}};
+        for(String[] key:keys)if(reservedAccess(id,"factory-"+key[0]+"-"))return key[1];
+        if(row.optString("provider_id").equals("openai")||id.startsWith("factory-openai-"))return "OpenAI (ChatGPT)";
+        return null;
+    }
+    private static boolean reservedAccess(String id,String prefix){
+        if(!id.startsWith(prefix))return false;
+        String suffix=id.substring(prefix.length());
+        try{return java.util.UUID.fromString(suffix).toString().equals(suffix);}
+        catch(IllegalArgumentException invalid){return false;}
+    }
+    static String rowLabel(JSONObject row){
+        String name=row.optString("name"),provider=providerLabel(row);
+        if(provider==null)return name;
+        String normalized=provider.toLowerCase(Locale.ROOT),accessName=name.toLowerCase(Locale.ROOT);
+        if(accessName.contains(normalized)||normalized.split(" \\(",2)[0].equals(accessName.trim()))return name;
+        return name+"  "+provider;
+    }
     static String details(JSONObject row,boolean online,long now){
-        StringBuilder text=new StringBuilder(row.optString("name")).append("\n").append(row.optString("provider_id"));
+        String provider=providerLabel(row);
+        StringBuilder text=new StringBuilder(row.optString("name")).append("\n")
+            .append(provider==null?row.optString("provider_id"):provider);
         if(!row.isNull("plan"))text.append("\nAbo: ").append(row.optString("plan"));
         if(!online)text.append("\nKeine Verbindung zur Factory.");
         JSONArray windows=row.optJSONArray("windows");

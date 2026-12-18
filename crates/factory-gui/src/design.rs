@@ -96,6 +96,8 @@ fn paint_status_contents(
     }
     if let Some((inset, color, angle, glyph)) = icon {
         let angle = if color == crate::app::BLUE { angle } else { 0.0 };
+        // The pill already conveys the status color; keep its icon neutral.
+        let color = Color32::WHITE;
         let mut glyph = painter.layout_no_wrap(
             glyph.into(), egui::FontId::proportional(STATUS_ICON_SIZE), color,
         );
@@ -275,7 +277,7 @@ impl IntentMilestones {
     fn color(&self, index: usize, pulse: f32) -> Color32 {
         if self.input == Some(index) { crate::app::AMBER }
         else if index < self.completed { crate::app::GREEN }
-        else if index == self.completed && self.working { crate::app::MUTED.gamma_multiply(pulse) }
+        else if index == self.completed && self.working { crate::app::BLUE.gamma_multiply(pulse) }
         else { Color32::from_gray(128) }
     }
 
@@ -289,6 +291,26 @@ impl IntentMilestones {
         for (index, (icon, _)) in Self::stages().into_iter().enumerate() {
             ui.painter().text(rect.left_center() + egui::vec2(Self::SIZE / 2.0 + index as f32 * Self::STEP, 0.0),
                 egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(Self::SIZE), self.color(index, pulse));
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn intent_milestone_active_icon_fades_blue() {
+    use crate::app::{BLUE, GREEN};
+    use factory_core::TicketState::*;
+    for (state, merging) in [(InProgress, false), (Validating, false),
+        (IntegrationQueued, true), (TargetMainPending, false)] {
+        let milestones = IntentMilestones::new(state, merging);
+        assert!(milestones.working, "{state:?}");
+        for pulse in [0.35, 0.675, 1.0] {
+            for index in 0..5 {
+                let expected = if index < milestones.completed { GREEN }
+                    else if index == milestones.completed { BLUE.gamma_multiply(pulse) }
+                    else { Color32::from_gray(128) };
+                assert_eq!(milestones.color(index, pulse), expected, "{state:?}, {index}, {pulse}");
+            }
         }
     }
 }
@@ -1755,6 +1777,95 @@ pub fn navigation_row_with_status_icon(
 
 const NAVIGATION_ACTION_SIZE: egui::Vec2 = egui::vec2(88.0, ICON_BUTTON_SIZE);
 
+pub(crate) fn agent_navigation_button(
+    ui: &mut egui::Ui, width: f32, icon: &str, label: &str, working: bool, animate: bool, blocked: Option<&str>,
+) -> egui::Response {
+    let response = ui.scope(|ui| {
+        let hovered = &mut ui.visuals_mut().widgets.hovered;
+        hovered.bg_fill = NESTED_ACTION_HOVER_FILL;
+        hovered.weak_bg_fill = NESTED_ACTION_HOVER_FILL;
+        button(ui, egui::Button::new(()).min_size(egui::vec2(width, ICON_BUTTON_SIZE)), blocked)
+    }).inner;
+    let center = response.rect.center();
+    let color = if working {
+        if animate && response.enabled() && ui.is_rect_visible(response.rect) {
+            crate::connection_info::pulse_color(ui.ctx(), crate::app::BLUE)
+        } else {
+            crate::app::BLUE
+        }
+    } else {
+        ui.style().interact(&response).text_color()
+    };
+    let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(18.0), color);
+    ui.painter().galley(center - glyph.mesh_bounds.center().to_vec2(), glyph, color);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-agent-navigation", label)), response.rect));
+    response.on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[test]
+fn agent_navigation_fades_like_runner_header_only_while_working() {
+    let ctx = egui::Context::default();
+    let mut fonts = egui::FontDefinitions::default();
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    ctx.set_fonts(fonts);
+    let render = |time, working, animate| {
+        let frame = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                agent_navigation_button(ui, 52.0, egui_phosphor::regular::PLUGS_CONNECTED,
+                    "Integrator", working, animate, None);
+            });
+        });
+        let colors: Vec<_> = frame.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some(text.galley.job.sections[0].format.color),
+            _ => None,
+        }).collect();
+        assert_eq!(colors.len(), 1, "Only the agent icon is painted");
+        colors[0]
+    };
+    assert_eq!(render(0.0, true, true), crate::app::BLUE);
+    assert_eq!(render(0.7, true, true), crate::connection_info::pulse_color(&ctx, crate::app::BLUE));
+    assert_ne!(render(1.4, true, true), render(2.1, true, true));
+    assert_eq!(render(2.8, false, true), render(3.5, false, true));
+    assert_eq!(render(4.2, true, false), crate::app::BLUE);
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    assert_eq!(render(4.9, true, true), crate::app::BLUE);
+}
+
+#[test]
+fn agent_navigation_keeps_size_and_centers_idle_and_working_icons() {
+    let ctx = egui::Context::default();
+    let mut fonts = egui::FontDefinitions::default();
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    ctx.set_fonts(fonts);
+    let mut previous = None;
+    for working in [false, true] {
+        let mut rect = egui::Rect::NOTHING;
+        let frame = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                rect = agent_navigation_button(ui, 52.0, egui_phosphor::regular::PLUGS_CONNECTED,
+                    "Integrator", working, false, None).rect;
+            });
+        });
+        if let Some(size) = previous { assert_eq!(rect.size(), size); }
+        previous = Some(rect.size());
+        let centers: Vec<_> = frame.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some((text.galley.text(),
+                text.pos + text.galley.mesh_bounds.center().to_vec2())),
+            _ => None,
+        }).collect();
+        let agent = centers.iter().find(|(text, _)| *text == egui_phosphor::regular::PLUGS_CONNECTED).unwrap().1;
+        assert!((agent.y - rect.center().y).abs() < 0.1);
+        assert_eq!(centers.len(), 1);
+        assert!((agent - rect.center()).length() < 0.1);
+        if working {
+            assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.job.sections[0].format.color == crate::app::BLUE)));
+        }
+    }
+}
+
 pub(crate) fn navigation_row_with_trailing_action(
     ui: &mut egui::Ui, icon: &str, title: &str, selected: bool,
     counts: &[(usize, Color32)], indicator: Option<RowIndicator>, animate: bool,
@@ -2560,6 +2671,47 @@ mod tests {
     }
 
     #[test]
+    fn agent_buttons_hover_lighter_without_changing_other_buttons() {
+        let app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let draw = |events| {
+            let mut rects = Vec::new();
+            let output = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    for (icon, label, working) in [
+                        (egui_phosphor::regular::HARD_HAT, "Project Engineer", false),
+                        (egui_phosphor::regular::PLUGS_CONNECTED, "Integrator", true),
+                    ] {
+                        rects.push(super::agent_navigation_button(ui, 52.0, icon, label, working, false, None).rect);
+                    }
+                    rects.push(ui.button("Other action").rect);
+                });
+            });
+            (output, rects)
+        };
+        let (_, rects) = draw(vec![]);
+        for (index, rect) in rects.iter().enumerate() {
+            let _ = draw(vec![egui::Event::PointerMoved(rect.center())]);
+            let (output, _) = draw(vec![]);
+            let painted = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if r.rect == *rect => Some(r),
+                _ => None,
+            }).unwrap();
+            assert_eq!(painted.fill, if index < 2 {
+                super::NESTED_ACTION_HOVER_FILL
+            } else {
+                super::HOVER_FILL
+            });
+            assert_eq!(painted.stroke.width, 0.0);
+        }
+        for (nested, row) in super::NESTED_ACTION_HOVER_FILL.to_array()[..3].iter()
+            .zip(super::HOVER_FILL.to_array()[..3].iter())
+        {
+            assert!(nested > row);
+        }
+    }
+
+    #[test]
     fn tab_label_and_leading_icon_share_the_available_space() {
         let app=crate::tests::fixture();
         let ctx=app.backend.context().clone();
@@ -2803,6 +2955,15 @@ mod tests {
                     let displayed = if variant == "card" { flow_status_text(label) } else { label };
                     let text = mesh_bounds(&|s| matches!(s, egui::Shape::Text(t) if t.galley.text() == displayed));
                     let icon = mesh_bounds(&|s| matches!(s, egui::Shape::Text(t) if t.galley.text() == status_icon(color)));
+                    let icon_shape = output.shapes.iter().find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == status_icon(color) => Some(t),
+                        _ => None,
+                    }).unwrap();
+                    assert_eq!(icon_shape.fallback_color, Color32::WHITE);
+                    for row in &icon_shape.galley.rows {
+                        assert!(row.visuals.mesh.vertices.iter().all(|v| v.color == Color32::WHITE),
+                            "{variant} ({label}): pill icon must be white");
+                    }
                     assert!(pill.contains_rect(text) && pill.contains_rect(icon) && icon.right() < text.left());
                     assert!((text.center().y - pill.center().y).abs() * ppp <= 0.51,
                         "{variant} ({label}, {scale}×): label {text:?} off center in {pill:?}");

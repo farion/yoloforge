@@ -858,7 +858,8 @@ fn stateless_working_directs_are_selected_individually_even_when_others_need_inp
     assert_eq!(DirectsAttention::summarize(turns.iter().map(|(_, attention)| *attention)), DirectsAttention::WorkingNeedsInput);
 }
 
-const OVERVIEW_ACCEPTANCE_RANK: i32 = 3;
+const OVERVIEW_ACCEPTANCE_RANK: i32 = 2;
+const OVERVIEW_WAITING_RANK: i32 = 3;
 const OVERVIEW_WORKING_RANK: i32 = 4;
 
 fn overview_attention_from_rank(rank: Option<i32>) -> (Option<OverviewAttention>, bool) {
@@ -866,7 +867,7 @@ fn overview_attention_from_rank(rank: Option<i32>) -> (Option<OverviewAttention>
         6 => OverviewAttention::Blocked,
         5 | OVERVIEW_ACCEPTANCE_RANK => OverviewAttention::Questions,
         OVERVIEW_WORKING_RANK => OverviewAttention::Working,
-        2 => OverviewAttention::Waiting,
+        OVERVIEW_WAITING_RANK => OverviewAttention::Waiting,
         _ => OverviewAttention::Completed,
     });
     (attention, rank == Some(OVERVIEW_ACCEPTANCE_RANK))
@@ -877,7 +878,7 @@ fn overview_pill_rank_sql() -> String {
         .map(|state| {
             let rank=match state.pill_status() {
                 "error"=>6,"user" if state.permits("accept")=>OVERVIEW_ACCEPTANCE_RANK,"user"=>5,
-                "working"=>OVERVIEW_WORKING_RANK,"technical"=>2,"ready"=>1,
+                "working"=>OVERVIEW_WORKING_RANK,"technical"=>OVERVIEW_WAITING_RANK,"ready"=>1,
                 status=>unreachable!("Hidden overview pill status: {status}"),
             };
             format!("WHEN '{}' THEN {rank}",state.code())
@@ -1089,18 +1090,19 @@ mod tests {
     }
 
     #[test]
-    fn stateless_overview_pill_ranks_put_work_before_acceptance_but_after_questions() {
+    fn stateless_overview_pill_ranks_put_work_and_waiting_before_acceptance_but_after_questions() {
         let sql=super::overview_pill_rank_sql();
         for &state in factory_core::TicketState::ALL {
             let prefix=format!("WHEN '{}' THEN ",state.code());
             assert_eq!(sql.contains(&prefix),state.visible_overview_column().is_some(),"{}",state.code());
         }
-        for (code,rank) in [("ready",1),("waiting_runner",2),("in_progress",4),
-            ("waiting_acceptance",3),("target_main_confirmed",3),("merger_exhausted",5),
-            ("recovery_queued",2),("handoff_blocked",6)] {
+        for (code,rank) in [("ready",1),("waiting_runner",3),("in_progress",4),
+            ("waiting_acceptance",2),("target_main_confirmed",2),("merger_exhausted",5),
+            ("recovery_queued",3),("integration_queued",3),("handoff_blocked",6)] {
             assert!(sql.contains(&format!("WHEN '{code}' THEN {rank}")));
         }
-        assert_eq!(overview_attention_from_rank(Some(3)), (Some(OverviewAttention::Questions), true));
+        assert_eq!(overview_attention_from_rank(Some(2)), (Some(OverviewAttention::Questions), true));
+        assert_eq!(overview_attention_from_rank(Some(3)), (Some(OverviewAttention::Waiting), false));
         assert_eq!(overview_attention_from_rank(Some(4)), (Some(OverviewAttention::Working), false));
         assert_eq!(overview_attention_from_rank(Some(5)), (Some(OverviewAttention::Questions), false));
     }

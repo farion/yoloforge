@@ -65,17 +65,13 @@ pub(super) fn requires_input(db: &Connection, project: ProjectId) -> Result<bool
          FROM factory_merger_executions e JOIN commands c ON c.id=e.command_id
          WHERE e.project_id=$1 AND (
              EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=$1 AND i.status<>'integrated'
-                 AND (i.merger_command=c.id OR i.merger_prepare=c.id))
-             OR EXISTS(SELECT 1 FROM project_mergers m WHERE m.project_id=$1
-                 AND (m.command_id=c.id OR m.prepare_id=c.id)))
-         UNION SELECT blocker FROM project_merger_prompts
-             WHERE project_id=$1 AND command_id IS NULL AND blocker IS NOT NULL
+                  AND (i.merger_command=c.id OR i.merger_prepare=c.id)))
          UNION SELECT 'paused' WHERE EXISTS(SELECT 1 FROM projects p WHERE p.id=$1 AND p.paused
-             AND (EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=$1 AND i.status<>'integrated')
-                 OR EXISTS(SELECT 1 FROM project_merger_prompts q WHERE q.project_id=$1 AND q.command_id IS NULL)))
-         UNION SELECT 'question' FROM questions q JOIN project_mergers m
-             ON q.command_id=m.command_id OR q.command_id=m.prepare_id
-             WHERE m.project_id=$1 AND q.state IN ('pending','rejected') AND q.orchestration_note<>$2")?;
+              AND EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=$1 AND i.status<>'integrated'))
+         UNION SELECT 'question' FROM questions q JOIN project_integrations i
+              ON q.command_id=i.merger_command OR q.command_id=i.merger_prepare
+              WHERE i.project_id=$1 AND i.status<>'integrated'
+                  AND q.state IN ('pending','rejected') AND q.orchestration_note<>$2")?;
     let blockers = statement.query_map(params![project.to_string(), QUESTION_AUTOMATION_PENDING], |row| row.get::<_,Option<String>>(0))?
         .collect::<pg::Result<Vec<_>>>()?;
     if blockers.iter().flatten().any(|code| super::factory_merger::blocker_requires_input(code)) {
@@ -124,7 +120,7 @@ fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Res
             FROM project_integrations i JOIN project_validation_runs v ON v.integration=i.sequence
              LEFT JOIN commands c ON c.id=i.merger_command AND i.status='conflict'
             WHERE i.project_id=ANY($1::text[]) AND i.status IN ('proposed','conflict')
-            ORDER BY i.project_id,i.sequence,v.sequence DESC")?;
+             ORDER BY i.project_id,i.sequence DESC,v.sequence DESC")?;
         for row in statement.query_map([keys.clone()],|r|Ok((r.get::<_,String>(0)?,wire::IntegrationCheck {
             integration:r.get(1)?,state:r.get(2)?,exit_code:r.get(3)?,
             repair_command:r.get::<_,Option<String>>(4)?.map(|s|s.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
@@ -149,16 +145,13 @@ fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Res
         for row in statement.query_map([keys.clone()],|r|
             Ok((r.get::<_,String>(0)?,r.get::<_,Option<bool>>(1)?.unwrap_or(false),r.get::<_,bool>(2)?)))? {
             let (id,working,blocked)=row?;
-            let activity=&mut selected(states,&id)?.integration;
-            activity.waiting+=1;
-            activity.working|=working;
-            activity.blocked|=blocked;
+            add_integrator_activity(selected(states,&id)?,1,working,blocked);
         }
         let mut statement=db.prepare("SELECT project_id,COUNT(*),bool_or(blocker IS NOT NULL AND blocker<>'busy') FROM project_merger_prompts
             WHERE project_id=ANY($1::text[]) AND command_id IS NULL GROUP BY project_id")?;
         for row in statement.query_map([keys.clone()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,r.get::<_,bool>(2)?)))? {
-            let (id,count,blocked)=row?;let activity=&mut selected(states,&id)?.integration;
-            activity.waiting+=count;activity.blocked|=blocked;
+            let (id,count,blocked)=row?;
+            add_integrator_activity(selected(states,&id)?,count,false,blocked);
         }
         // Offline checkouts remain visible in the target list but cannot keep
         // the project waiting on a report from a desktop that is no longer active.
@@ -172,6 +165,14 @@ fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Res
             let (id,activity)=row?;selected(states,&id)?.local_targets=activity;
         }
     Ok(())
+}
+
+// General jobs and free prompts have no candidate adoption to confirm.
+// Keep their metadata available to the Integrator, never to sync consumers.
+fn add_integrator_activity(state: &mut wire::State, waiting: u64, working: bool, blocked: bool) {
+    state.integrator.waiting+=waiting;
+    state.integrator.working|=working;
+    state.integrator.blocked|=blocked;
 }
 
 fn selected<'a>(states: &'a mut BTreeMap<ProjectId,wire::State>,project: &str) -> Result<&'a mut wire::State> {
@@ -236,6 +237,26 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_general_integrator_jobs_and_prompts_do_not_change_git_sync() {
+        let mut state=wire::State {head:Some("a".repeat(40)),..Default::default()};
+        for (working,blocked) in [(true,false),(false,false),(false,true),(true,true)] {
+            add_integrator_activity(&mut state,1,working,blocked);
+            assert!(state.integration.is_empty());
+        }
+        assert_eq!(state.integrator.waiting,4);
+        assert!(state.integrator.working && state.integrator.blocked);
+        // A candidate is still pending even when all visible commits match.
+        state.integration=wire::IntegrationActivity {waiting:1,..Default::default()};
+        add_integrator_activity(&mut state,1,true,false);
+        assert_eq!(state.integration.waiting,1);
+        assert!(!state.integration.working);
+        state.integration.working=true;
+        state.integration.blocked=true;
+        add_integrator_activity(&mut state,1,false,false);
+        assert!(state.integration.working && state.integration.blocked);
+    }
 
     fn example() -> wire::State {
         wire::State {

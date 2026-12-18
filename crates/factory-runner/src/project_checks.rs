@@ -143,10 +143,27 @@ impl ProcessGroup {
 impl Drop for ProcessGroup {fn drop(&mut self) {self.stop();}}
 
 fn validation_command(root:&Path) -> Command {
-    let mut command=Command::from(factory_platform::background_command("bash"));
-    // Bash may be MSYS or WSL on Windows; neither portably accepts C:/...
-    // script arguments. The OS sets cwd, so the tracked relative path works
-    // without translating a native absolute path into a shell-specific path.
+    let bash=std::path::PathBuf::from("bash");
+    #[cfg(windows)]
+    let bash={
+        let mut bash=bash;
+        // System32/bash.exe is a WSL launcher, not a native interpreter.
+        // Prefer the Bash shipped with the Git installation on PATH.
+        if let Some(paths)=std::env::var_os("PATH") {
+            for directory in std::env::split_paths(&paths) {
+                if !directory.join("git.exe").is_file() {continue;}
+                if let Some(candidate)=[directory.join("bash.exe"),
+                    directory.join("../bin/bash.exe"),directory.join("../../bin/bash.exe")]
+                    .into_iter().find(|path|path.is_file()) {
+                    bash=candidate;
+                    break;
+                }
+            }
+        }
+        bash
+    };
+    let mut command=Command::from(factory_platform::background_command(&bash));
+    // Let the OS set cwd and pass the tracked relative script path to MSYS.
     command.arg("--").arg(wire::SCRIPT).current_dir(root);
     command
 }
@@ -263,7 +280,8 @@ mod tests {
                 vec![std::ffi::OsStr::new("--"),std::ffi::OsStr::new(wire::SCRIPT)]);
             assert_eq!(command.as_std().get_current_dir(),Some(root.as_path()));
             let output=command.output().await.unwrap();
-            assert_eq!(output.status.code(),Some(code));
+            assert_eq!(output.status.code(),Some(code), "Bash stderr: {}",
+                String::from_utf8_lossy(&output.stderr));
             assert!(String::from_utf8_lossy(&output.stdout).contains("validation fixture"));
             assert!(String::from_utf8_lossy(&output.stderr).contains("diagnostic"));
         }

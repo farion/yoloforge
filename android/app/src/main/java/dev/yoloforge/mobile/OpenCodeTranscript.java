@@ -61,11 +61,33 @@ final class OpenCodeTranscript {
     private int blockOrdinal;
     private TextView answerFooter;
     private boolean thinking;
-    record Activity(String kind,JSONObject value,String command,String output,String key,ToolKey toolKey){
-        boolean running(){
-            return (output==null||"shell".equals(value.optString("type",value.optString("role"))))
-                &&ProjectAutomation.toolRunning(value);
+    private ActivityTurn activityTurn=new ActivityTurn();
+    static final class ActivityTurn {
+        private boolean ended;
+        private final List<Runnable> listeners=new ArrayList<>();
+        boolean running(boolean toolRunning){return !ended&&toolRunning;}
+        void onComplete(Runnable listener){
+            if(ended)listener.run();else listeners.add(listener);
         }
+        void complete(){
+            ended=true;
+            for(Runnable listener:listeners)listener.run();
+            listeners.clear();
+        }
+    }
+    record Activity(String kind,JSONObject value,String command,String output,String key,ToolKey toolKey,ActivityTurn turn){
+        Activity(String kind,JSONObject value,String command,String output,String key,ToolKey toolKey){
+            this(kind,value,command,output,key,toolKey,null);
+        }
+        boolean running(){
+            boolean active=(output==null||"shell".equals(value.optString("type",value.optString("role"))))
+                &&ProjectAutomation.toolRunning(value);
+            return turn==null?active:turn.running(active);
+        }
+    }
+    private void addActivity(Activity activity){
+        activities.add(new Activity(activity.kind(),activity.value(),activity.command(),activity.output(),
+            activity.key(),activity.toolKey(),activityTurn));
     }
     record ToolKey(String message,int index,String id){
         Activity resolve(JSONObject value){
@@ -163,7 +185,18 @@ final class OpenCodeTranscript {
 
     void append(JSONObject message,String key,List<OpenCodeQuestion> forms,TranscriptPrompt.Metadata prompt,
                 DirectAction action,Runnable openAction){
+        String role=message.optString("type",message.optString("role"));
+        if("user".equals(role)){
+            flushTools();
+            activityTurn=new ActivityTurn();
+        }
+        boolean completed=activityTurnComplete(message);
+        if(completed)activityTurn.complete();
         appendMessage(message,key,forms,prompt,action);
+        if(completed){
+            flushTools();
+            activityTurn=new ActivityTurn();
+        }
         bluePromptRendered=null;
         if(action!=null){
             flushTools();
@@ -213,11 +246,11 @@ final class OpenCodeTranscript {
         }
         JSONArray parts=nativeParts(message);
         Activity command=commandActivity(message,key);
-        if(command!=null){activities.add(command);return;}
+        if(command!=null){addActivity(command);return;}
         JSONObject metadata=message.optJSONObject("metadata");
         if("system".equals(role)||"skill".equals(role)||"synthetic".equals(role)&&
             (text.startsWith("Instructions from: ")||metadata!=null&&metadata.optJSONObject("instruction")!=null)){
-            activities.add(new Activity("instruction",message,"",text,key,null));return;
+            addActivity(new Activity("instruction",message,"",text,key,null));return;
         }
         if("user".equals(role)){
             flushTools();
@@ -267,7 +300,7 @@ final class OpenCodeTranscript {
                 case "tool","tool-call","tool_call","tool-result","tool_result" -> {
                     thinking=false;
                     if(projectedScripts&&!ProjectAutomation.scriptCommand(part).isEmpty()){flushTools();continue;}
-                    activities.add(toolActivity(part,key,i));
+                    addActivity(toolActivity(part,key,i));
                     String question=OpenCodeQuestion.archivedText(part);
                     if(!question.isEmpty()&&forms.stream().noneMatch(form->form.matchesPart(part))){flushTools();markdown(question);}
                 }
@@ -307,6 +340,31 @@ final class OpenCodeTranscript {
         if(turnError!=null&&(error==null||!turnError.toString().equals(error.toString())))
             failure(turnError,R.string.open_code_turn_failed);
         if(error!=null)failure(error,R.string.open_code_model_request_failed);
+    }
+
+    static boolean activityTurnComplete(JSONObject message){
+        if(message==null)return false;
+        String role=message.optString("type",message.optString("role"));
+        if("idle".equals(role))return switch(message.optString("outcome")){
+            case "succeeded","failed","interrupted" -> true;
+            default -> false;
+        };
+        if(!"assistant".equals(role))return false;
+        if(activityTurnComplete(message.optJSONObject("_factory_turn_marker")))return true;
+        // Older captures omit finish on final replies; use the existing footer
+        // contract, but never confuse a completed tool-call step with a turn.
+        boolean text=!string(message,"text").isBlank()||!string(message,"content").isBlank();
+        JSONArray parts=nativeParts(message);
+        if(parts!=null)for(int i=0;i<parts.length();i++){
+            JSONObject part=parts.optJSONObject(i);
+            if(part!=null&&"text".equals(part.optString("type"))&&!string(part,"text").isBlank())text=true;
+        }
+        if(text&&message.isNull("error")&&!"error".equals(message.optString("finish"))&&!footer(message).isEmpty())return true;
+        JSONObject time=message.optJSONObject("time");
+        return time!=null&&time.opt("completed") instanceof Number&&switch(message.optString("finish")){
+            case "stop","length","content-filter","error" -> true;
+            default -> false;
+        };
     }
 
     private static boolean emptyTextPart(JSONObject part){
@@ -917,11 +975,15 @@ final class OpenCodeTranscript {
         }
         if(initiallyOpen)fill.accept(details);
         details.setVisibility(initiallyOpen?View.VISIBLE:View.GONE);block.addView(details);
+        if(group!=null)group.stream().map(Activity::turn).filter(java.util.Objects::nonNull).distinct().forEach(turn->
+            turn.onComplete(()->activityButton(toggle,caption,details.getVisibility()==View.VISIBLE,
+                true,group.stream().anyMatch(Activity::running),result)));
         toggle.setOnClickListener(v->{
             boolean open=details.getVisibility()==View.VISIBLE;
             if(!open&&details.getChildCount()==0)fill.accept(details);
             details.setVisibility(open?View.GONE:View.VISIBLE);
-            activityButton(toggle,caption,!open,factory||group!=null,active,result);
+            activityButton(toggle,caption,!open,factory||group!=null,
+                group!=null&&group.stream().anyMatch(Activity::running),result);
             List<String> keys=group==null?List.of(key):group.stream().map(a->"activity/"+a.key()).collect(java.util.stream.Collectors.toList());
             if(open)expanded.removeAll(keys);else expanded.addAll(keys);
             if(!open&&group!=null)revealActivityEnd(details);

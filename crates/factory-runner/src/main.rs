@@ -1,3 +1,18 @@
+// Preserve native stdout/stderr while capturing timestamped, masked diagnostics.
+macro_rules! eprintln {
+    ($($arg:tt)*) => {{
+        let text = format!($($arg)*);
+        crate::runner_diagnostics::record(text.clone());
+        std::eprintln!("{}", text);
+    }};
+}
+macro_rules! println {
+    ($($arg:tt)*) => {{
+        let text = format!($($arg)*);
+        crate::runner_diagnostics::record(text.clone());
+        std::println!("{}", text);
+    }};
+}
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use factory_core::*;
@@ -33,6 +48,7 @@ mod heartbeat;
 mod connected_sync;
 mod claude_usage;
 mod file_preview;
+mod runner_diagnostics;
 mod health;
 mod presence;
 mod publication;
@@ -1029,6 +1045,7 @@ async fn opencode_status(path: &Option<PathBuf>) -> OpenCodeStatus {
 fn registration_capabilities(managed: bool) -> Vec<String> {
     [
         SESSION_LIFECYCLE_CAPABILITY,
+        factory_protocol::runner_diagnostics::CAPABILITY,
         CONTAINER_FREEZE_CAPABILITY,
         RUNTIME_TERMINATION_CAPABILITY,
         CHECKPOINT_CAPABILITY,
@@ -1119,6 +1136,7 @@ fn legacy_registration_capabilities(capabilities: &mut Vec<String>) {
             && capability != factory_protocol::WORKSPACE_HEALTH_CAPABILITY
             && capability != factory_protocol::settings_values::CAPABILITY
             && capability != factory_protocol::project_knowledge::CAPABILITY
+            && capability != factory_protocol::runner_diagnostics::CAPABILITY
     });
 }
 
@@ -1130,7 +1148,8 @@ fn fit_registration_to_v018(capabilities: &mut Vec<String>) -> bool {
     // of letting newer feature advertisements exhaust that server's limit.
     capabilities.retain(|capability|
         capability != factory_protocol::settings_values::CAPABILITY
-            && capability != factory_protocol::project_knowledge::CAPABILITY);
+            && capability != factory_protocol::project_knowledge::CAPABILITY
+            && capability != factory_protocol::runner_diagnostics::CAPABILITY);
     if capabilities.len() <= 18 { return true; }
     if let Some(index)=capabilities.iter().position(|capability|capability==factory_protocol::WORKSPACE_HEALTH_CAPABILITY) {
         capabilities.remove(index);
@@ -1531,7 +1550,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                     "Factory rejected the runner registration"
                 }));
             }
-            Err(ClientError::Transport | ClientError::DesktopSnapshotTimeout) => {
+            Err(ClientError::Transport | ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout) => {
                 eprintln!("Factory unavailable; retrying without starting work");
                 delay = Duration::from_secs(3);
             }
@@ -1794,7 +1813,8 @@ mod startup_identity_tests {
             assert!(!capabilities.iter().any(|cap|cap==factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY));
             assert!(!capabilities.iter().any(|cap|cap==INTENT_STATE_CAPABILITY));
             for unsupported in [factory_protocol::settings_values::CAPABILITY,
-                factory_protocol::project_knowledge::CAPABILITY] {
+                factory_protocol::project_knowledge::CAPABILITY,
+                factory_protocol::runner_diagnostics::CAPABILITY] {
                 assert!(!capabilities.iter().any(|cap| cap == unsupported));
             }
         }
@@ -1809,7 +1829,8 @@ mod startup_identity_tests {
         assert!(capabilities.iter().any(|c| c == MERGER_CAPABILITY));
         assert!(capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY));
         for unsupported in [factory_protocol::settings_values::CAPABILITY,
-            factory_protocol::project_knowledge::CAPABILITY] {
+            factory_protocol::project_knowledge::CAPABILITY,
+            factory_protocol::runner_diagnostics::CAPABILITY] {
             assert!(!capabilities.iter().any(|cap| cap == unsupported));
         }
         assert!(!fit_registration_to_v018(&mut capabilities));

@@ -636,6 +636,19 @@ mod tests {
     }
 
     #[test]
+    fn stateless_version_139_reconciles_both_version_138_variants() {
+        let migration = include_str!("../../postgres/139_reconcile_release_and_merger.sql");
+        assert!(migration.contains("ADD COLUMN IF NOT EXISTS last_report_id"));
+        let source = include_str!("../store.rs");
+        let upgrade = source.split_once("if version == 138 {").unwrap().1
+            .split_once("version=139;").unwrap().0;
+        assert!(upgrade.contains("139_reconcile_release_and_merger.sql"));
+        assert!(upgrade.contains("138_factory_merger_blockers.sql"));
+        assert!(upgrade.contains("UPDATE factory_schema SET version=139"));
+        assert_eq!(super::super::SCHEMA_VERSION, 139);
+    }
+
+    #[test]
     fn releases_allow_project_work_and_never_redispatch() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_test(&dir.path().join("factory.db")).unwrap();

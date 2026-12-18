@@ -491,6 +491,14 @@ public final class AppFlowTest {
                 assertTrue(add.getWidth()>0);
                 assertEquals(add.getWidth(),addChat.getWidth());
                 for(View action:new View[]{add,addChat}){
+                    assertTrue(action.isEnabled());
+                    assertNull(action.getBackgroundTintList());
+                    var background=action.getBackground();
+                    var pixels=android.graphics.Bitmap.createBitmap(action.getWidth(),action.getHeight(),
+                        android.graphics.Bitmap.Config.ARGB_8888);
+                    background.draw(new android.graphics.Canvas(pixels));
+                    assertEquals(FactoryStyle.PRIMARY,pixels.getPixel(action.getWidth()/2,action.getHeight()/2));
+                    pixels.recycle();
                     var params=(android.widget.LinearLayout.LayoutParams)action.getLayoutParams();
                     int gap=Math.round(12*action.getResources().getDisplayMetrics().density);
                     assertEquals(gap,params.getMarginStart());

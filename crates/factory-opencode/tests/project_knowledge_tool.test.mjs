@@ -60,6 +60,7 @@ test("opt-out hides and rejects the tool; upstream errors differ from empty resu
 })
 
 const list = "factory_list_values", read = "factory_read_value", publish = "factory_publish_github_release"
+const runners = "factory_list_runners", logs = "factory_runner_logs"
 
 async function valuesFixture({ publishAllowed = false, response = () => Response.json({ entries: [] }) } = {}) {
   const tools = {}, calls = []
@@ -71,7 +72,7 @@ async function valuesFixture({ publishAllowed = false, response = () => Response
       hook: (_, callback) => { hook = callback },
     },
   }, {
-    grantFor: id => id === root ? { token: "opaque", endpoint: "https://factory.example/values", publish: publishAllowed } : undefined,
+    grantFor: id => id === root ? { token: "opaque", endpoint: "https://factory.example/values-runtime/runner/command", publish: publishAllowed } : undefined,
     request: (url, options) => { calls.push({ url, options }); return response() },
   })
   return { calls, async visible(sessionID) {
@@ -83,7 +84,7 @@ async function valuesFixture({ publishAllowed = false, response = () => Response
 
 test("values tools require the managed root and only the release role can publish", async () => {
   const f = await valuesFixture()
-  assert.deepEqual(await f.visible(root), [list, read])
+  assert.deepEqual(await f.visible(root), [list, read, runners, logs])
   for (const id of ["child", "foreign"]) {
     assert.deepEqual(await f.visible(id), [])
     assert.match((await f.run(list, id)).content, /Not available/)
@@ -91,13 +92,39 @@ test("values tools require the managed root and only the release role can publis
   assert.match((await f.run(publish, root)).content, /Not available/)
   assert.equal(f.calls.length, 0)
   const release = await valuesFixture({ publishAllowed: true, response: () => new Response("discard this") })
-  assert.deepEqual(await release.visible(root), [list, read, publish])
+  assert.deepEqual(await release.visible(root), [list, read, publish, runners, logs])
   assert.equal((await release.run(publish, root, { key: "TOKEN", tag: "v1.2.3", repository: "other" })).content, "GitHub release published.")
   const [{ url, options }] = release.calls
-  assert.equal(url, "https://factory.example/values")
+  assert.equal(url, "https://factory.example/values-runtime/runner/command")
   assert.equal(options.redirect, "error")
   assert.equal(options.headers.authorization, "Bearer opaque")
   assert.deepEqual(JSON.parse(options.body), { action: "publish_github_release", key: "TOKEN", tag: "v1.2.3" })
+})
+
+test("Runner tools use the project grant, whitelist inputs and preserve concrete errors", async () => {
+  const f = await valuesFixture({ response: () => Response.json({ status: "error", code: "runner_unreachable" }) })
+  const input = { runner: command, lines: 20, since_ms: 10, until_ms: 100, cursor: "boot:1", path: "/etc/passwd", action: "publish_github_release" }
+  assert.equal(JSON.parse((await f.run(logs, root, input)).content).code, "runner_unreachable")
+  assert.equal(f.calls[0].url, "https://factory.example/runner-diagnostics-runtime/runner/command")
+  assert.deepEqual(JSON.parse(f.calls[0].options.body), {
+    runner: command, lines: 20, since_ms: 10, until_ms: 100, cursor: "boot:1",
+  })
+  assert.match((await f.run(logs, "child", input)).content, /not available/)
+  assert.equal(f.calls.length, 1)
+  const listing = await valuesFixture({ response: () => Response.json({ runners: [{ id: command, connection: "unreachable" }] }) })
+  assert.equal(JSON.parse((await listing.run(runners, root)).content).runners.length, 1)
+  assert.deepEqual(JSON.parse(listing.calls[0].options.body), {})
+})
+
+test("Runner tools reject excessive or malformed results and never echo denied responses", async () => {
+  for (const response of [
+    () => new Response("sensitive body", { status: 403 }),
+    () => Response.json({ status: "ok", text: "x".repeat(32768) }),
+    () => Response.json({ unexpected: "sensitive body" }),
+  ]) {
+    const f = await valuesFixture({ response })
+    assert.doesNotMatch((await f.run(logs, root, { runner: command })).content, /sensitive body|xxxx/)
+  }
 })
 
 test("tool listing projects metadata only and a denied read never echoes its body", async () => {

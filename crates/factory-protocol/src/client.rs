@@ -37,6 +37,7 @@ pub struct FactoryClient {
 #[derive(Debug)]
 pub enum ClientError {
     Transport,
+    RequestTimeout,
     DesktopSnapshotTimeout,
     DesktopReadTooLarge,
     UnsupportedIntentState,
@@ -51,6 +52,7 @@ impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Transport => write!(f, "Factory nicht erreichbar"),
+            Self::RequestTimeout => write!(f, "Factory request timed out"),
             Self::DesktopSnapshotTimeout => write!(f, "Desktop snapshot timed out (15 s)"),
             Self::DesktopReadTooLarge => write!(f,"Scoped desktop response exceeds 200,000 bytes"),
             Self::UnsupportedIntentState => write!(f,
@@ -69,6 +71,23 @@ impl fmt::Display for ClientError {
 }
 impl std::error::Error for ClientError {}
 
+#[tokio::test]
+async fn management_timeout_is_not_reported_as_an_unreachable_factory() {
+    // Keep an HTTP connection open without answering; no Factory service or DB.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = FactoryClient {
+        http: Client::builder().no_proxy().timeout(Duration::from_millis(30)).build().unwrap(),
+        bundles: Client::new(),
+        base: format!("http://{}", listener.local_addr().unwrap()),
+        ping_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
+    };
+    let failure = client.management_request_detailed(
+        "GET", "/v1/tasks/test/agent-log/orchestrator", &serde_json::Value::Null,
+    ).await.unwrap_err();
+    assert!(matches!(failure.error, ClientError::RequestTimeout), "{failure:?}");
+    assert!(!failure.error.to_string().contains("nicht erreichbar"));
+}
+
 #[derive(Debug)]
 pub struct RequestFailure {
     pub error: ClientError,
@@ -84,6 +103,16 @@ impl From<ClientError> for RequestFailure {
 }
 
 impl FactoryClient {
+    pub async fn poll_runner_diagnostics(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<runner_diagnostics::Job>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/diagnostics", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(25)).send().await).await
+    }
+
+    pub async fn report_runner_diagnostics(&self, runner: RunnerId, registration: RegistrationId, id: RequestId, page: &runner_diagnostics::Page) -> Result<bool, ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/diagnostics/{id}", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(page).send().await).await
+    }
+
     pub async fn file_preview(&self, command: CommandId, request: &file_preview::Request) -> Result<file_preview::Preview, ClientError> {
         Self::decode(self.http.post(format!("{}/v1/commands/{command}/file-preview", self.base))
             .timeout(Duration::from_secs(12)).json(request).send().await).await
@@ -507,7 +536,11 @@ impl FactoryClient {
         let response = request
             .send()
             .await
-            .map_err(|_| RequestFailure::from(ClientError::Transport))?;
+            .map_err(|error| RequestFailure::from(if error.is_timeout() {
+                ClientError::RequestTimeout
+            } else {
+                ClientError::Transport
+            }))?;
         let status = response.status();
         if !status.is_success() {
             let api = response.json::<ApiError>().await.ok();
@@ -523,7 +556,11 @@ impl FactoryClient {
         response
             .json()
             .await
-            .map_err(|_| ClientError::InvalidResponse.into())
+            .map_err(|error| if error.is_timeout() {
+                ClientError::RequestTimeout.into()
+            } else {
+                ClientError::InvalidResponse.into()
+            })
     }
     pub async fn instances(&self) -> Result<Vec<OpenCodeInstance>, ClientError> {
         Self::decode(

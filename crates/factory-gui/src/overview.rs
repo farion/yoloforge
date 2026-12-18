@@ -30,8 +30,8 @@ pub(crate) fn now_ms() -> u64 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum FactoryAttention {
     Completed,
-    Waiting,
     WaitingAcceptance,
+    Waiting,
     Working,
     Questions,
     Blocked,
@@ -1441,8 +1441,8 @@ mod tests {
             let start = if preview { 1.6 } else { 0.0 };
             let bright = render(start);
             let faded = render(start + 0.8);
-            assert_eq!(bright, [GREEN, GREEN, MUTED, Color32::from_gray(128), Color32::from_gray(128)]);
-            assert_eq!(faded, [bright[0], bright[1], MUTED.gamma_multiply(0.35), bright[3], bright[4]]);
+            assert_eq!(bright, [GREEN, GREEN, BLUE, Color32::from_gray(128), Color32::from_gray(128)]);
+            assert_eq!(faded, [bright[0], bright[1], BLUE.gamma_multiply(0.35), bright[3], bright[4]]);
         }
     }
 
@@ -2690,7 +2690,7 @@ mod tests {
         let mut other = s.tickets[0].clone();
         other.id = TicketId::new();
         other.execution_command = None;
-        other.status = TicketState::Backlog;
+        other.status = TicketState::Accepted;
         s.tickets.push(other);
 
         fn sidebar_icons(app: &mut App) -> Vec<String> {
@@ -2976,7 +2976,8 @@ mod tests {
         s.tickets.push(other);
         for (status, expected) in [
             (TicketState::InProgress, FactoryAttention::Working),
-            (TicketState::WaitingAcceptance, FactoryAttention::WaitingAcceptance),
+            (TicketState::WaitingAcceptance, FactoryAttention::Waiting),
+            (TicketState::TargetMainConfirmed, FactoryAttention::Waiting),
             (TicketState::ImplementationNeedsReply, FactoryAttention::Questions),
             (TicketState::HandoffBlocked, FactoryAttention::Blocked),
         ] {
@@ -3000,6 +3001,13 @@ mod tests {
         working.status = TicketState::InProgress;
         s.tickets.push(working);
         assert_eq!(factory_attention(&s, &flow, project), Some(FactoryAttention::Working));
+
+        for status in [TicketState::WaitingRunner, TicketState::RecoveryQueued, TicketState::IntegrationQueued] {
+            s.tickets[1].status = status;
+            assert_eq!(factory_attention(&s, &flow, project), Some(FactoryAttention::Waiting));
+        }
+        s.tickets[1].status = TicketState::WaitingAcceptance;
+        assert_eq!(factory_attention(&s, &flow, project), Some(FactoryAttention::WaitingAcceptance));
 
         s.tickets[0].status = TicketState::ImplementationNeedsReply;
         assert_eq!(factory_attention(&s, &flow, project), Some(FactoryAttention::Questions));

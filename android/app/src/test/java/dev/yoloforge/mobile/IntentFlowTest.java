@@ -160,6 +160,17 @@ public final class IntentFlowTest {
         assertTrue(flow.milestoneWorking(ticket));
     }
 
+    @Test public void intentMilestonesUseBlueOnlyForTheActiveStep(){
+        for(IntentState state:new IntentState[]{IntentState.InProgress,IntentState.Validating,
+                IntentState.IntegrationQueued,IntentState.TargetMainPending}){
+            for(int step=0;step<5;step++){
+                int expected=step<state.completedMilestones?GREEN:
+                    step==state.completedMilestones?BLUE:0xff808080;
+                assertEquals(state.code,expected,IntentFlow.milestoneStatus(state,true,step).color);
+            }
+        }
+    }
+
     @Test public void intentMilestonesHighlightOnlyTheStepThatNeedsInput(){
         IntentState[] states={IntentState.DispatchBlocked,IntentState.ImplementationNeedsReply,
             IntentState.ValidationNeedsReply,IntentState.MergerExhausted,IntentState.WaitingAcceptance,
@@ -979,7 +990,18 @@ public final class IntentFlowTest {
         assertEquals(R.drawable.ic_question,labeledStatusIcon("Braucht Antwort",AMBER));
     }
 
-    @Test public void overviewWorkTakesPriorityOverAcceptanceButNotQuestions() throws Exception {
+    @Test public void projectChooserPlaceholderHasNoOverviewAttention() throws Exception {
+        JSONObject snapshot=new JSONObject();
+        IntentFlow flow=new IntentFlow(snapshot);
+        assertNull(flow.overviewAttention(null));
+        assertNull(flow.overviewAttention(""));
+        assertNull(flow.overviewAttention("demo"));
+        snapshot.put("_navigation",new JSONObject().put("overview_waiting_acceptance",true));
+        assertNull(flow.overviewAttention(""));
+        assertNull(flow.overviewAttention("demo"));
+    }
+
+    @Test public void overviewWorkAndWaitingTakePriorityOverAcceptanceButNotQuestions() throws Exception {
         JSONObject ticket=new JSONObject().put("status","waiting_runner").put("project_id","demo");
         JSONObject other=new JSONObject().put("status","waiting_runner").put("project_id","demo");
         JSONObject blockedElsewhere=new JSONObject().put("status","handoff_blocked").put("project_id","elsewhere");
@@ -989,6 +1011,12 @@ public final class IntentFlowTest {
         assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
         assertEquals(PURPLE,flow.overviewAttention("demo").color);
         ticket.put("status","waiting_acceptance");
+        for(String status:new String[]{"waiting_runner","recovery_queued","integration_queued"}){
+            other.put("status",status);
+            assertEquals(IntentFlow.OverviewAttention.WAITING,flow.overviewAttention("demo"));
+            assertEquals(PURPLE,flow.overviewAttention("demo").color);
+        }
+        other.put("status","target_main_confirmed");
         assertEquals(R.drawable.ic_check_circle,flow.overviewAttention("demo").icon());
         other.put("status","in_progress");
         assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());

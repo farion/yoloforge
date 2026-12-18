@@ -149,7 +149,10 @@ impl SubmittedPrompt {
             if let Some(state)=self.steering.and_then(|(command,prompt)|app.snapshot.as_ref()?.prompt_deliveries.iter()
                 .find(|s|s.command_id==command && s.prompt_request_id==prompt)).cloned() {
                 if matches!(state.actual.as_str(),"preparing"|"queue"|"steer"|"interrupting") {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                    // Bound the row height: with_layout alone centers the controls
+                    // in the entire remaining transcript viewport.
+                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(),20.0),
+                        egui::Layout::right_to_left(egui::Align::Center),|ui|{
                         let label=match state.actual.as_str() {
                             "interrupting"=>crate::tr!("Unterbrechung angefordert"),
                             "steer"=>crate::tr!("Beim nächsten Schritt"),
@@ -254,6 +257,7 @@ pub struct Activity<'a> {
     part: Option<usize>,
     value: &'a Value,
     kind: ActivityKind,
+    turn_complete: bool,
 }
 
 impl Activity<'_> {
@@ -262,7 +266,8 @@ impl Activity<'_> {
     }
 
     fn running(&self) -> bool {
-        (self.part.is_some() || self.value["type"].as_str().or(self.value["role"].as_str()) == Some("shell"))
+        !self.turn_complete
+            && (self.part.is_some() || self.value["type"].as_str().or(self.value["role"].as_str()) == Some("shell"))
             && tool_running(self.value)
     }
 }
@@ -399,6 +404,7 @@ impl ActivityKind {
 /// Coalesce consecutive activity even across native messages, without moving it
 /// across prose, answers, or execution boundaries.
 pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_>> {
+    let completed = completed_activity_turns(rows);
     let mut display = Vec::new();
     let projected_scripts=rows.iter().filter_map(|row| match row {
         TranscriptRow::Factory(crate::project_merger_view::TimelineStep::NativeScript(entry,index,_))=>
@@ -411,7 +417,7 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
             display.push(DisplayRow::Activity(std::mem::take(pending)));
         }
     }
-    for row in rows {
+    for (row_index, row) in rows.iter().enumerate() {
         if let TranscriptRow::Message(command, entry) = row {
             let message = &entry.message;
             if !versions {
@@ -437,7 +443,8 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
                     _ => None,
                 };
                 if let Some(kind) = kind {
-                    pending.push(Activity { command: *command, entry, part: None, value: message, kind });
+                    pending.push(Activity { command: *command, entry, part: None, value: message, kind,
+                        turn_complete: completed[row_index] });
                     continue;
                 }
             }
@@ -471,6 +478,7 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
                                     pending.push(Activity {
                                         command: *command, entry, part: Some(index), value: tool,
                                         kind: ActivityKind::tool(tool),
+                                        turn_complete: completed[row_index],
                                     });
                                 }
                             } else if !matches!(part, Part::EncryptedReasoning) {
@@ -494,6 +502,35 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
     }
     flush(&mut display, &mut pending);
     display
+}
+
+// A step ending in tool-calls is not a turn ending. Idle markers (including
+// presentation-folded ones) also cover failures and interrupted turns.
+fn activity_turn_complete(message: &Value) -> bool {
+    let role = message["type"].as_str().or(message["role"].as_str());
+    (role == Some("idle") && matches!(message["outcome"].as_str(), Some("succeeded" | "failed" | "interrupted")))
+        || (role == Some("assistant") && (
+            activity_turn_complete(&message["_factory_turn_marker"])
+                || response_footer(message, &parts(message)).is_some()
+                || (message["time"]["completed"].is_number()
+                    && matches!(message["finish"].as_str(), Some("stop" | "length" | "content-filter" | "error")))))
+}
+
+fn completed_activity_turns(rows: &[TranscriptRow]) -> Vec<bool> {
+    let mut completed = vec![false; rows.len()];
+    let mut turns: BTreeMap<CommandId, Vec<usize>> = BTreeMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        let TranscriptRow::Message(command, entry) = row else { continue; };
+        let turn = turns.entry(*command).or_default();
+        if entry.message["type"].as_str().or(entry.message["role"].as_str()) == Some("user") {
+            turn.clear();
+        }
+        turn.push(index);
+        if activity_turn_complete(&entry.message) {
+            for index in turn.drain(..) { completed[index] = true; }
+        }
+    }
+    completed
 }
 
 fn encrypted_reasoning_only(parts: &[Part<'_>]) -> bool {
@@ -4791,6 +4828,56 @@ mod tests {
     }
 
     #[test]
+    fn submitted_prompt_delivery_row_stays_compact_at_every_viewport_height() {
+        for size in [egui::vec2(420.0,320.0),egui::vec2(1040.0,900.0)] {
+            for actual in ["preparing","queue","steer","interrupting"] {
+                let mut app=crate::tests::fixture();
+                let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+                let command=snapshot.commands[0].id;
+                let request=RequestId::new();
+                snapshot.prompt_deliveries=vec![factory_protocol::PromptDeliveryState {
+                    sequence:1,prompt:"Kurzer Prompt".into(),attachments:vec![],
+                    command_id:command,prompt_request_id:request,operation_id:request,
+                    requested:factory_protocol::PromptDelivery::Queue,actual:actual.into(),
+                    pending:false,interrupt_dispatched:false,error:None,
+                }];
+                let mut prompt=SubmittedPrompt::new("Kurzer Prompt",std::iter::empty());
+                prompt.steering=Some((command,request));
+                let ctx=app.backend.context().clone();
+                for _ in 0..2 {
+                    let mut bounds=egui::Rect::NOTHING;
+                    let mut height=0.0;
+                    let output=ctx.run(egui::RawInput {
+                        screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                        ..Default::default()
+                    },|ctx| {
+                        egui::CentralPanel::default().show(ctx,|ui| {
+                            transcript_style(ui);
+                            height=line_height(ui);
+                            bounds=prompt.show(ui,&mut app,PENDING_PROMPT_MARKER).rect;
+                        });
+                    });
+                    assert!(bounds.height()<=3.0*height+24.0,"{actual}: {bounds:?}");
+                    let label=match actual {
+                        "interrupting"=>crate::tr!("Unterbrechung angefordert"),
+                        "steer"=>crate::tr!("Beim nächsten Schritt"),
+                        _=>crate::tr!("Nach Abschluss"),
+                    };
+                    let status=output.shapes.iter().find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text()==label =>
+                            Some(egui::Rect::from_min_size(text.pos,text.galley.size())),
+                        _=>None,
+                    }).expect("delivery status stays visible");
+                    assert!(status.top()>=bounds.top() && status.bottom()<=bounds.bottom(),
+                        "{actual}: status {status:?}, block {bounds:?}");
+                    assert!(bounds.bottom()-status.bottom()<=height+4.0,
+                        "{actual}: status {status:?}, block {bounds:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn empty_user_rows_are_not_conversation_blocks_but_files_and_failures_remain() {
         for value in [json!({"type":"user","text":""}), json!({"role":"user","parts":[]}),
             json!({"type":"user","text":" \n\t","parts":[{"type":"text","text":"  "}]})] {
@@ -5101,6 +5188,77 @@ mod tests {
             let expected = format!("$ Tool-Aufruf ohne Namen · {label}");
             assert!(texts.contains(&expected), "{texts:?}");
         }
+    }
+
+    #[test]
+    fn activity_spinner_follows_its_turn_across_groups_and_new_turns() {
+        let command = CommandId::new();
+        let other = CommandId::new();
+        let row = |command, sequence, message| TranscriptRow::Message(command, Arc::new(
+            ArchivedMessage { sequence, sample_revision: 1, captured_unix_ms: sequence, message }
+        ));
+        let tool = |id, status| json!({"id":id,"type":"assistant","finish":"tool-calls",
+            "time":{"created":1,"completed":2},"content":[
+                {"type":"tool","name":"bash","state":{"status":status,"input":{"command":"test"}}}
+            ]});
+        for outcome in ["succeeded", "failed", "interrupted"] {
+            for folded in [false, true] {
+                let marker = json!({"id":"idle","type":"idle","outcome":outcome,"time":{"created":5}});
+                let mut rows = vec![
+                    row(command, 1, tool("first", "running")),
+                    row(command, 2, json!({"id":"prose","type":"assistant","text":"Continuing"})),
+                    row(command, 3, tool("second", "streaming")),
+                ];
+                let states = |rows: &[TranscriptRow]| display_rows(rows, false).iter().filter_map(|row| {
+                    if let DisplayRow::Activity(items) = row {
+                        Some(items.iter().any(Activity::running))
+                    } else { None }
+                }).collect::<Vec<_>>();
+                assert_eq!(states(&rows), [true, true], "Completed tool-call steps are not completed turns");
+                let final_message = if folded {
+                    json!({"id":"final","type":"assistant","text":"Done","_factory_turn_marker":marker})
+                } else { marker };
+                rows.push(row(command, 4, final_message));
+                assert_eq!(states(&rows), [false, false]);
+                rows.push(row(command, 5, json!({"id":"next-user","type":"user","text":"Next"})));
+                rows.push(row(command, 6, tool("next-tool", "running")));
+                // A terminal event for another execution must not stop this tool.
+                rows.push(row(other, 7, json!({"id":"other-idle","type":"idle","outcome":"succeeded"})));
+                assert_eq!(states(&rows), [false, false, true]);
+                let ctx = egui::Context::default();
+                let display = display_rows(&rows, false);
+                let frame = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        for item in &display {
+                            if let DisplayRow::Activity(items) = item { activity_group(ui, items); }
+                        }
+                    });
+                });
+                assert_eq!(frame.shapes.iter().filter(|shape| matches!(&shape.shape,
+                    egui::Shape::Rect(rect) if design::WORK_INDICATOR_COLORS.contains(&rect.fill))).count(), 6,
+                    "Only the new turn paints a spinner");
+                let TranscriptRow::Message(_, original) = &rows[0] else { unreachable!() };
+                assert_eq!(original.message["content"][0]["state"]["status"], "running");
+            }
+        }
+    }
+
+    #[test]
+    fn activity_turn_completion_requires_a_terminal_marker_or_final_step() {
+        assert!(activity_turn_complete(&json!({"type":"assistant","text":"Done",
+            "time":{"created":1,"completed":2}})));
+        for finish in ["stop", "length", "content-filter", "error"] {
+            assert!(activity_turn_complete(&json!({"type":"assistant","finish":finish,
+                "time":{"completed":2}})));
+            assert!(!activity_turn_complete(&json!({"type":"assistant","finish":finish})));
+        }
+        for message in [
+            json!({"type":"assistant","finish":"tool-calls","time":{"completed":2}}),
+            json!({"type":"assistant","time":{"completed":2}}),
+            json!({"type":"assistant","retry":{"attempt":1}}),
+            json!({"type":"idle","outcome":"future"}),
+            json!({"type":"user","finish":"stop","time":{"completed":2}}),
+        ] { assert!(!activity_turn_complete(&message), "{message}"); }
     }
 
     #[test]

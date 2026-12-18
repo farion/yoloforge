@@ -238,6 +238,8 @@ final class FactoryStyle {
 
     private static Button button(Context context,String text,int color) {
         Button button=new Button(context);
+        // Platform themes must not tint our own backgrounds (including navigation actions).
+        button.setBackgroundTintList(null);
         button.setText(text);button.setAllCaps(false);button.setTextSize(14);button.setTextColor(TEXT);
         button.setTypeface(Typeface.DEFAULT);button.setLetterSpacing(0);
         button.setGravity(Gravity.CENTER);button.setMinHeight(0);button.setMinimumHeight(dp(context,44));
@@ -428,7 +430,7 @@ final class FactoryStyle {
             return;
         }
         Drawable glyph=view.getContext().getDrawable(icon).mutate();
-        glyph.setTint(color);
+        glyph.setTint(android.graphics.Color.WHITE);
         if(color==BLUE&&view instanceof StatusPill pill) {
             var rotation=new android.graphics.drawable.RotateDrawable();
             rotation.setDrawable(glyph);

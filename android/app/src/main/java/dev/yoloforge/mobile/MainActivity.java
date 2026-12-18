@@ -36,7 +36,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private int eventWatch;
     private final Runnable eventRefresh=this::refreshFromEvents;
     private LinearLayout releasesMenuRow;
-    private TextView agentsMenuBadge;
+    private LinearLayout agentsMenuActions;
     private TextView draftIntentsMenuBadge;
     private ImageView directsMenuIndicator;
     private boolean releaseMenuRunning;
@@ -461,7 +461,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(online&&projectId!=null)try{data=releaseCache.get(api().base+releasesPath(projectId));}catch(Exception ignored){}
             renderReleaseMenu(data);
         }
-        if(!online&&agentsMenuBadge!=null)renderAgentsMenu(agentsMenuBadge,projectId,null);
+        if(!online&&agentsMenuActions!=null)renderAgentsMenu(agentsMenuActions,projectId,null);
         if(!online){renderDirectsMenu(null);renderIntentsMenu(null);}
         renderInfrastructure();
         if(logView!=null)logView.availability(componentLog,online,logLoading);
@@ -676,17 +676,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout overviewRow=navigationRow(rows,R.drawable.ic_squares_four,"Overview",selectedSection==Section.OVERVIEW,0,AMBER,this::overview);
         actionAvailability(overviewRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Overview");
         overviewIndicator(flow,overviewRow);
-        LinearLayout agentsRow=navigationRow(rows,R.drawable.ic_robot,"Agenten",selectedSection==Section.ACTIVITY,0,BLUE,this::projectAgents);
-        actionAvailability(agentsRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Agenten");
         LinearLayout usageRow=navigationRow(rows,R.drawable.ic_chart_line,"Verbrauch",false,0,BLUE,()->projectUsage(project));
         actionAvailability(usageRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Verbrauch");
-        if(project!=null){
-            agentsMenuBadge=pill(this,"",BLUE);
-            agentsMenuBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            agentsRow.addView(agentsMenuBadge);
-            renderAgentsMenu(agentsMenuBadge,projectId,snapshot.optJSONObject("_navigation"));
-            refreshProjectMenu(agentsMenuBadge,projectId);
-        }
         if(flow.supports("project-releases-v1")){
             releasesMenuRow=navigationRow(rows,R.drawable.ic_play,"Releases",selectedSection==Section.RELEASES,0,AMBER,this::releases);
             actionAvailability(releasesMenuRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Releases");
@@ -698,6 +689,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             syncIndicatorStatus=null;
             syncMenuRow.addView(syncIndicator,new LinearLayout.LayoutParams(dp(18),dp(18)));
             if(project!=null){renderSyncIndicator();refreshProjectSync();}
+        LinearLayout agentsRow=navigationRow(rows,R.drawable.ic_robot,"Agenten",selectedSection==Section.ACTIVITY,0,BLUE,this::projectAgents);
+        actionAvailability(agentsRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Agenten");
+        if(project!=null){
+            agentsMenuActions=new LinearLayout(this);
+            rows.addView(agentsMenuActions,new LinearLayout.LayoutParams(-1,dp(40)));
+            String agentProject=projectId;
+            agentNavigationButton(agentsMenuActions,R.drawable.ic_hard_hat,"Engineer",()->openProjectEngineer(agentProject));
+            agentNavigationButton(agentsMenuActions,R.drawable.ic_plugs_connected,"Integrator",()->projectMerger(agentProject));
+            for(String key:new String[]{"orchestrator","memorizer","supervisor"})
+                for(ProjectAgent role:PROJECT_AGENTS)if(key.equals(role.key()))
+                    agentNavigationButton(agentsMenuActions,role.icon(),role.name(),()->openNavigationAgent(agentProject,role));
+            renderAgentsMenu(agentsMenuActions,projectId,null);
+            refreshProjectMenu(agentsMenuActions,projectId);
+        }
         View space=new View(this);rows.addView(space,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
         sectionLabel(rows,"FACTORY");
         navigationRow(rows,R.drawable.ic_hard_drives,"Infrastructure",selectedSection==Section.INFRASTRUCTURE,0,this::infrastructure);
@@ -773,13 +778,36 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(android.os.Build.VERSION.SDK_INT>=30)
             ((View)draftIntentsMenuBadge.getParent()).setStateDescription(drafts==0?null:drafts==1?"1 Entwurf":drafts+" Entwürfe");
     }
-    private void renderAgentsMenu(TextView badge,String project,JSONObject navigation){
-        int count=online&&navigation!=null&&Objects.equals(project,navigation.optString("project_id"))
-            ?navigation.optInt("working_agents",navigation.optInt("activity_working")):0;
-        badge.setVisibility(count>0?View.VISIBLE:View.GONE);
-        if(count>0)badge.setText(getString(R.string.count_value,count));
-        if(android.os.Build.VERSION.SDK_INT>=30)
-            ((View)badge.getParent()).setStateDescription(count>0?count+" arbeitende Agenten":null);
+    private void agentNavigationButton(LinearLayout parent,int resource,String label,Runnable open){
+        LinearLayout button=new LinearLayout(this);
+        button.setGravity(Gravity.CENTER);
+        button.setBackground(FactoryStyle.navigationActionBackground(this));
+        button.setContentDescription(label);button.setTooltipText(label);
+        button.setOnClickListener(v->open.run());
+        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,dp(40),1);
+        size.setMarginStart(dp(4));parent.addView(button,size);
+        ImageView agent=icon(resource,TEXT);
+        button.addView(agent,new LinearLayout.LayoutParams(dp(18),dp(18)));
+        actionAvailability(button,online?null:"Keine Verbindung zur Factory.",label);
+    }
+    private void renderAgentsMenu(LinearLayout buttons,String project,JSONObject agents){
+        String[] roles={"engineer","merger","orchestrator","memorizer","supervisor"};
+        for(int i=0;i<roles.length;i++){
+            boolean working=false;
+            if(online&&Objects.equals(project,projectId)&&agents!=null)
+                for(JSONObject session:records(agents.optJSONArray("sessions")))
+                    if(roles[i].equals(session.optString("role"))
+                        &&Arrays.asList("accepted","finalizing").contains(session.optString("state")))working=true;
+            LinearLayout button=(LinearLayout)buttons.getChildAt(i);
+            ImageView agent=(ImageView)button.getChildAt(0);
+            if(!Boolean.valueOf(working).equals(agent.getTag())){
+                agent.clearAnimation();
+                agent.setColorFilter(working?BLUE:TEXT);
+                if(working)pulseWorkIcon(agent);
+                agent.setTag(working);
+            }
+            actionAvailability(button,online?null:"Keine Verbindung zur Factory.",button.getContentDescription().toString());
+        }
     }
     private void renderDirectsMenu(JSONObject navigation){
         if(directsMenuIndicator==null)return;
@@ -800,22 +828,25 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         animateNavigationGear(directsMenuIndicator,visible&&(attention==IntentFlow.DirectsAttention.WORKING
             ||attention==IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT));
     }
-    private void refreshProjectMenu(TextView badge,String project){
-        if(agentsMenuBadge!=badge||!Objects.equals(project,projectId)||isDestroyed())return;
+    private void refreshProjectMenu(LinearLayout badge,String project){
+        if(agentsMenuActions!=badge||!Objects.equals(project,projectId)||isDestroyed())return;
         if(!foreground||!online){
             connectionHandler.postDelayed(()->refreshProjectMenu(badge,project),5000);
             return;
         }
         background(()->{
-            JSONObject navigation=null;
+            JSONObject navigation=null,agents=null;
             try{
                 JSONObject query=new JSONObject().put("view","metadata").put("navigation_project",project);
                 navigation=api().request("POST",Api.VIEW_PATH,query).optJSONObject("navigation");
             }catch(Exception failure){android.util.Log.d("YoloForge","Project navigation unavailable",failure);}
+            try{agents=api().request("GET","/v1/projects/"+project+"/agents",null);}
+            catch(Exception failure){android.util.Log.d("YoloForge","Project agents unavailable",failure);}
             JSONObject result=navigation;
+            JSONObject agentResult=agents;
             ui(()->{
-                if(agentsMenuBadge!=badge||!Objects.equals(project,projectId))return;
-                renderAgentsMenu(badge,project,result);
+                if(agentsMenuActions!=badge||!Objects.equals(project,projectId))return;
+                renderAgentsMenu(badge,project,agentResult);
                 if(result!=null){renderDirectsMenu(result);renderIntentsMenu(result);}
                 connectionHandler.postDelayed(()->refreshProjectMenu(badge,project),5000);
             });
@@ -1483,7 +1514,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(flyout==null)return;
         flyout.animate().cancel();
         flyout.getChildAt(0).animate().cancel();
-        frame.removeView(flyout);flyout=null;connectionHeader=null;connectionHeaderSnapshot=null;releasesMenuRow=null;agentsMenuBadge=null;draftIntentsMenuBadge=null;directsMenuIndicator=null;syncMenuRow=null;syncIndicator=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        frame.removeView(flyout);flyout=null;connectionHeader=null;connectionHeaderSnapshot=null;releasesMenuRow=null;agentsMenuActions=null;draftIntentsMenuBadge=null;directsMenuIndicator=null;syncMenuRow=null;syncIndicator=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
     private void sectionLabel(LinearLayout rows,String title){
         TextView label=label(this,title,12,MUTED);label.setPaddingRelative(0,dp(9),0,dp(6));rows.addView(label);
@@ -2742,7 +2773,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         new ProjectAgent("merger","Integrator",R.drawable.ic_plugs_connected,"Integriert geprüfte Änderungen."),
         new ProjectAgent("memorizer","Memorizer",R.drawable.ic_tray,"Speichert wiederverwendbare Erkenntnisse."),
         new ProjectAgent("supervisor","Supervisor",R.drawable.ic_pulse,"Prüft laufende Arbeit auf Blockaden."),
-        new ProjectAgent("engineer","Engineer",R.drawable.ic_gear,"Betreut Projektprüfungen und Releases.")
+        new ProjectAgent("engineer","Engineer",R.drawable.ic_hard_hat,"Betreut Projektprüfungen und Releases.")
     };
     private void projectAgents(){
         if(showEmptyProjectPage())return;
@@ -2755,6 +2786,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         int started=generation;
         renderDirectAgent(directCard,project,null,R.string.project_agent_loading);
         if(online)renderProjectAgents(project,started,cards,directCard,null);
+    }
+    private void openNavigationAgent(String project,ProjectAgent role){
+        closeFlyout();
+        int started=generation;
+        readProjectAgents(project,started,data->{
+            List<JSONObject> sessions=new ArrayList<>(records(data.optJSONArray("sessions")));
+            sessions.removeIf(s->!role.key().equals(s.optString("role")));
+            if(!sessions.isEmpty())openAgentSession(project,role.key(),role.name(),sessions.get(0),sessions);
+            else new AlertDialog.Builder(this).setTitle(role.name()).setMessage("Noch keine Session")
+                .setPositiveButton("Schließen",null).show();
+        },()->toast(getString(R.string.project_agent_load_failed)));
     }
     private void renderProjectAgents(String project,int started,LinearLayout cards,LinearLayout directCard,String previous){
         readProjectAgents(project,started,data->{
@@ -4142,7 +4184,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void projectEngineerHeader(LinearLayout header){
         String project=projectId;
-        ImageButton engineer=iconButton(header,R.drawable.ic_pulse,"Project Engineer",
+        ImageButton engineer=iconButton(header,R.drawable.ic_hard_hat,"Project Engineer",
             ()->openProjectEngineer(project));
         actionAvailability(engineer,online?null:"Keine Verbindung zur Factory.","Project Engineer");
     }
@@ -5583,6 +5625,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             boolean readLog=integrator&&(manual||android.os.SystemClock.elapsedRealtime()>=integrationLogReadAt);
             boolean showIntent=intentPane==IntentPane.INTENT;
             boolean showOrchestrator=intentPane==IntentPane.ORCHESTRATOR;
+            if(showingOrchestrator()&&(manual||android.os.SystemClock.elapsedRealtime()>=integrationLogReadAt)){
+                intentReadError="";
+                renderPassive();
+            }
             JSONObject priorPayload=intentPayload,priorSettings=intentSettings;
             JSONArray priorMcpChoices=intentMcpChoices;
             boolean priorSettingsUnavailable=intentSettingsUnavailable;
@@ -5780,6 +5826,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private void finish(){
             inFlight=false;
             if(liveConversation!=this||!foreground)return;
+            if(showingOrchestrator())renderPassive();
             if(olderRequested)readOlder();else if(forceNext||snapshotNext)request(false);else if(online)connectionHandler.postDelayed(poll,2000);
         }
         private void applyHistory(ConversationHistory.Page loaded){
@@ -6003,7 +6050,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 (details?IntentFlow.field(intentPayload,"revision")+"/"+IntentFlow.field(intentSettings,"revision")+"/"+intentSettingsUnavailable
                     +"/"+intentMcpChoices
                     +"\n"+blockerDetail+"\n"+(recovery==null?"":recovery.renderKey())
-                    :(integrationLogReadAt>0)+"/"+integrationLogVersion);
+                    :(integrationLogReadAt>0)+"/"+integrationLogVersion+"/"+(integrationLog.isEmpty()&&inFlight));
             if(key.equals(passiveRenderKey))return;
             passiveRenderKey=key;messages.removeAllViews();
             if(details){
@@ -6041,7 +6088,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 integrationLog.entrySet().stream().sorted(Map.Entry.comparingByKey())
                     .forEach(entry->intentLogRow(messages,entry.getValue(),expandedTranscriptBlocks));
                 if(integrationLog.isEmpty()&&intentReadError.isEmpty())intentIntegrationLabel(messages,
-                    !online?"Offline":integrationLogReadAt==0?"Orchestrator-Verlauf wird geladen …":"Noch keine Einträge.",MUTED);
+                    !online?"Offline":inFlight||integrationLogReadAt==0?"Orchestrator-Verlauf wird geladen …":"Noch keine Einträge.",MUTED);
             }
             if(!intentReadError.isEmpty()){
                 intentIntegrationLabel(messages,intentReadError,RED);

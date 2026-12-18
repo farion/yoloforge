@@ -69,8 +69,24 @@ impl Store {
                 SELECT id FROM assigned_commands WHERE id IS NOT NULL
                 UNION SELECT id FROM integration_commands WHERE $3='integrator'
                 UNION SELECT id FROM questions WHERE command_id IN (SELECT id FROM assigned_commands)
-                UNION SELECT $1
-             )
+                 UNION SELECT $1
+              ), relevant_sequences(event_sequence) AS MATERIALIZED (
+                -- Resolve the small set of aggregates before sorting history.
+                -- A global descending event scan can otherwise inspect every
+                -- unrelated project's events before finding this intent's log.
+                SELECT e.sequence FROM related r CROSS JOIN LATERAL (
+                    SELECT sequence FROM events WHERE aggregate_id=r.id
+                      AND sequence<$2 AND sequence >= (SELECT sequence FROM history_start)
+                    OFFSET 0
+                ) e
+                UNION
+                SELECT e.sequence FROM assigned_commands c CROSS JOIN LATERAL (
+                    SELECT sequence FROM events WHERE $3='' AND kind='supervisor.evaluation'
+                      AND source_command_id=c.id
+                      AND sequence<$2 AND sequence >= (SELECT sequence FROM history_start)
+                    OFFSET 0
+                ) e
+              )
                SELECT sequence, kind, created_unix_ms,
                       CASE WHEN kind='publication.recovery_failed' THEN aggregate_id ELSE command_id END,
                       retry_of_command_id,
@@ -92,15 +108,11 @@ impl Store {
                             NULLIF(hc.result_agent_summary_value,''::bytea),
                              NULLIF(hc.agent_progress_summary_value,''::bytea)) END,
                          ts.title_runner, ts.title_routing_reason
-                 FROM events e
+                  FROM relevant_sequences relevant JOIN events e ON e.sequence=relevant.event_sequence
                  LEFT JOIN history_runner_command hc ON hc.event_sequence=e.sequence AND $3='integrator'
                  LEFT JOIN title_step ts ON ts.title_sequence=e.sequence
                WHERE sequence<$2
                   AND sequence >= (SELECT sequence FROM history_start)
-                 AND (
-                   aggregate_id IN (SELECT id FROM related)
-                   OR (kind='supervisor.evaluation' AND source_command_id IN (SELECT id FROM assigned_commands))
-              )
                AND (($3='' AND kind IN ('ticket.created','ticket.updated','task.saved','task.edit_started',
                     'task.routing','task.retried','task.session_recovered','task.merger_recovered','scheduler.blocked','command.created','command.updated',
                       'question.created','question.updated','validation.snapshot_recovered','validation.rework_queued','validation.approved',

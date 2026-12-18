@@ -454,11 +454,11 @@ impl App {
                             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-overview-navigation-attention"), attention));
                               for page in [
                                   Page::Sessions, Page::Tasks, Page::Overview,
-                                  Page::Releases, Page::ProjectActivity, Page::Synchronization,
+                                   Page::Releases, Page::Synchronization, Page::ProjectActivity,
                                ] {
                                   let release_running = page == Page::Releases && self.online
                                       && self.settings.project.is_some_and(|project| crate::releases::is_running(self, project));
-                                   let (badges, hint) = if matches!(page, Page::Overview | Page::Sessions)
+                                    let (badges, hint) = if matches!(page, Page::Overview | Page::Sessions | Page::ProjectActivity)
                                        || !self.online && matches!(page, Page::Tasks | Page::ProjectActivity) {
                                        (Vec::new(), String::new())
                                   } else {
@@ -511,7 +511,12 @@ impl App {
                                                  }
                                              }
                                              row
-                                       } else if page == Page::Synchronization && blocked.is_none() {
+                                        } else if page == Page::ProjectActivity {
+                                             let row = design::navigation_row_with_icon(ui,
+                                                 Some(page.icon()), page.title(), selected, None);
+                                             crate::project_agents::navigation_actions(self, ui, blocked);
+                                            row
+                                        } else if page == Page::Synchronization && blocked.is_none() {
                                            crate::project_sync_view::navigation(ui, self, selected)
                                        } else if release_running {
                                            design::navigation_row_with_activity(ui, page.icon(), page.title(), selected,
@@ -622,7 +627,7 @@ impl App {
                     page_header_row(ui, |ui| {
                         if let Some(project) = engineer {
                             let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let open = design::button(ui, egui::Button::new(format!("{}  {}", Page::ProjectActivity.icon(), crate::tr!("Project Engineer"))),
+                                let open = design::button(ui, egui::Button::new(format!("{}  {}", egui_phosphor::regular::HARD_HAT, crate::tr!("Project Engineer"))),
                                     design::offline(self.online));
                                 if page == Page::Overview {
                                     ui.label(crate::tr!("Fragen oder Probleme?"));
