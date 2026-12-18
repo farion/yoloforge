@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `824fe1a1`
+
+Request `8812a694c0c88644789fdf05ab7108f0bbe3d77c` repeats the retained
+Runner-to-Factory transport failure. Only this record differs from `e1c455ab`.
+Direct inspection confirms receipt-stable reporting retries: at most three
+transport/server-error attempts within 30 seconds; permanent errors propagate.
+The supplied tail contains no Gradle error or evidence of another code defect.
+No additional repair is warranted.
+
+Reviewed the 28-second integration watchdog, full Rust/Node/Android preflight,
+exact-commit release authorization, native platform/package CI, and unchanged
+release input contract. Checks and original run history remain unchanged.
+No successful tests were repeated or new test results claimed. No release,
+service, push, tag, upload, or deployment ran.
+
 ## Reinspection at `9acc19d7`
 
 Request `8812a694c0c88644789fdf05ab7108f0bbe3d77c` repeats the retained
