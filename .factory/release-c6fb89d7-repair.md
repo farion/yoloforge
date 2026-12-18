@@ -1,5 +1,19 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Duplicate maintenance at `d87d7675`
+
+Rechecked request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`. The diff
+from verified `e1c455ab` still changes only this record. The retained failure
+is the reporting transport failure described below, not a reported Gradle
+failure. Receipt-stable retries remain bounded to three attempts in 30 seconds,
+with a 45-second server execution lease. No additional defect is established.
+
+The cache-independent 28-second integration watchdog, full release preflight,
+native platform builds/tests/package checks, Android checks, and release input
+contract remain unchanged. Existing successful tests were not repeated solely
+for evidence; no new test execution is claimed. Original run history is retained.
+No release, service, push, tag, upload, deployment, or other external effect ran.
+
 ## Duplicate maintenance at `039c3842`
 
 Reinspected request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`.
