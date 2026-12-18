@@ -236,3 +236,21 @@ No runtime or gate change is warranted. The cache-independent 28-second
 integration watchdog, full release preflight, platform/package CI, release
 manifest, and historical runs remain unchanged. No release, service, or
 external effect was started.
+
+## Integrator verification from 94c1c69d
+
+The supplied historical failure remains covered by the existing repair:
+receipt-stable reporting retries, response-body transport classification, and
+the 45-second execution lease. No additional defect is established by the tail.
+
+Offline verification passed: integration gate (11 API tests), 30 preflight-policy
+tests, eight inert release/Play tests, and Bash syntax checks for both gates and
+deployment/local-runner/SSH scripts. Logs:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-94c1-policy.log` and
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-94c1-play.log`.
+Cargo/rustc are unavailable; Rust tests were not run locally.
+
+Inspected the Rust workspace, Android preflight, exact-commit release gate,
+preparation script, and CI build/package/publication dependencies. The 28-second
+integration watchdog, full release/CI checks, manifest input contract, and run
+history remain unchanged. No release, service, or external effect was started.
