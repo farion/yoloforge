@@ -990,7 +990,7 @@ public final class IntentFlowTest {
         assertNull(flow.overviewAttention("demo"));
     }
 
-    @Test public void overviewWorkTakesPriorityOverAcceptanceButNotQuestions() throws Exception {
+    @Test public void overviewWorkAndWaitingTakePriorityOverAcceptanceButNotQuestions() throws Exception {
         JSONObject ticket=new JSONObject().put("status","waiting_runner").put("project_id","demo");
         JSONObject other=new JSONObject().put("status","waiting_runner").put("project_id","demo");
         JSONObject blockedElsewhere=new JSONObject().put("status","handoff_blocked").put("project_id","elsewhere");
@@ -1000,6 +1000,12 @@ public final class IntentFlowTest {
         assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
         assertEquals(PURPLE,flow.overviewAttention("demo").color);
         ticket.put("status","waiting_acceptance");
+        for(String status:new String[]{"waiting_runner","recovery_queued","integration_queued"}){
+            other.put("status",status);
+            assertEquals(IntentFlow.OverviewAttention.WAITING,flow.overviewAttention("demo"));
+            assertEquals(PURPLE,flow.overviewAttention("demo").color);
+        }
+        other.put("status","target_main_confirmed");
         assertEquals(R.drawable.ic_check_circle,flow.overviewAttention("demo").icon());
         other.put("status","in_progress");
         assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
