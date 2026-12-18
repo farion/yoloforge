@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `6869df2e`
+
+Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
+Runner-to-Factory transport failure. Direct source inspection confirms that
+`ClientError::Transport` renders “Factory nicht erreichbar”; the supplied tail
+does not report a Gradle check failure. Execution already retries reporting with
+one receipt and unchanged payload, at most three attempts within 30 seconds,
+below the server's 45-second lease. Permanent errors propagate; the release
+script is not retried. No additional code repair is supported by this output.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization, and CI native
+platform/package verification before publication. Scripts, checks,
+`.factory/release.json`, and original run history remain unchanged. Previously
+successful checks were not repeated; no new test result is claimed. No service,
+release, push, tag, upload, or deployment ran.
+
 ## Integrator request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1`
 
 Inspected checkout `58825092`. The retained tail reports Runner-to-Factory
