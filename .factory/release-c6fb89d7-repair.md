@@ -1,5 +1,18 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `071e30c0`
+
+Request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` repeats the retained
+reporting transport failure. Source inspection confirms receipt-stable retries
+(three attempts within 30 seconds), response-body transport classification, and
+the 45-second execution lease. Since `e1c455ab`, only this record changed.
+No additional code repair is supported by the supplied tail.
+
+Reviewed the integration watchdog, full preflight and release authorization,
+and platform/package CI. Gates, release inputs, and original run history remain
+unchanged. No successful tests were repeated or new test execution claimed.
+No release, service, push, tag, upload, deployment, or other external effect ran.
+
 ## Reinspection at `ff1064a4`
 
 Request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` supplies the same
