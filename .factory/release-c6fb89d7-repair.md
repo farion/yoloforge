@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `a993efee`
+
+The supplied failure remains a Runner-to-Factory reporting transport error:
+`ClientError::Transport` renders “Factory nicht erreichbar”. It does not
+establish a Gradle lint failure. The current `execute` path already uses
+`report_reliably`: the same receipt and payload are retried up to three times
+within 30 seconds; permanent errors propagate and release execution is not
+retried. Existing inert-fixture assertions check receipt stability and exactly
+one script launch. No additional repair is supported by this historical tail.
+
+Inspected the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, fresh-tag verification before tagging, resume-tag
+exact-commit authorization, and CI native platform/package publication
+dependencies. No script, check, release input or prior history was changed.
+No tests were repeated, services started, release rerun, tag created, push,
+upload or deployment performed. This entry records inspection only.
+
 ## Inspection from `01155c03`
 
 Merge request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` supplies the
