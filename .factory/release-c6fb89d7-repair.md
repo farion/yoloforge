@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Duplicate maintenance at `36af2fc5`
+
+Reinspected request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`.
+The diff from previously verified `e1c455ab` contains only this maintenance
+record. The runner still retries reporting transport/server errors with one
+receipt, at most three attempts within 30 seconds; the server execution lease
+remains 45 seconds. The retained tail reports a Factory transport error, not a
+Gradle failure, and establishes no additional defect requiring a code change.
+
+Reviewed the existing 28-second integration watchdog, full release preflight,
+and CI platform/Android/package checks. These and `.factory/release.json`
+remain unchanged. Existing successful checks were not repeated solely for
+evidence; no new test execution is claimed. Original run history is preserved.
+No release, service, push, tag, upload, deployment, or other external effect ran.
+
 ## Duplicate maintenance at `491e6716`
 
 Rechecked request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`.
