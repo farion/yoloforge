@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `b277e6d2`
+
+Request `9385b822c11c16073f4e83d8db3903b3e5e1f4fd` supplies the same
+retained reporting-transport failure. The diff from previously verified
+`e1c455ab` contains only this record. Current source still preserves one report
+receipt across three attempts within 30 seconds; the server lease is 45 seconds.
+No additional script or product repair is warranted by the supplied failure.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release gate, integration
+watchdog, and native platform/package CI. The cache-independent 28-second
+integration watchdog, full release coverage, release input contract, and original
+run history remain unchanged. Successful checks were not repeated solely for
+evidence; no new test execution is claimed. No release, service, push, tag,
+upload, deployment, or other external effect ran.
+
 ## Reinspection at `7ea8ae70`
 
 Request `9385b822c11c16073f4e83d8db3903b3e5e1f4fd` repeats the retained
