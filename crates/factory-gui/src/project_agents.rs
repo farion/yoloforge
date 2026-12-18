@@ -12,7 +12,7 @@ const ROLES: &[Role] = &[
     ("merger", "Integrator", icons::PLUGS_CONNECTED, || crate::tr!("Integriert geprüfte Änderungen.")),
     ("memorizer", "Memorizer", icons::TRAY, || crate::tr!("Speichert wiederverwendbare Erkenntnisse.")),
     ("supervisor", "Supervisor", icons::PULSE, || crate::tr!("Prüft laufende Arbeit auf Blockaden.")),
-    ("engineer", "Engineer", icons::GEAR, || crate::tr!("Betreut Projektprüfungen und Releases.")),
+    ("engineer", "Engineer", icons::HARD_HAT, || crate::tr!("Betreut Projektprüfungen und Releases.")),
     ("direct", "Chats", icons::TERMINAL_WINDOW, || crate::tr!("Zeigt die arbeitenden Chats dieses Projekts.")),
 ];
 
@@ -62,6 +62,14 @@ fn refresh(app: &mut App, ui: &egui::Ui, project: ProjectId) {
         }
         ui.ctx().request_repaint_after(Duration::from_secs(5));
     }
+}
+
+pub(crate) fn navigation_working(app: &mut App, ui: &egui::Ui) -> [bool; 2] {
+    let Some(project) = app.settings.project else { return [false; 2]; };
+    refresh(app, ui, project);
+    ["engineer", "merger"].map(|role| app.online && app.agents.data.as_ref().is_some_and(|data|
+        data.sessions.iter().any(|session| session.role == role
+            && matches!(session.state.as_str(), "accepted" | "finalizing"))))
 }
 
 pub(crate) fn response(app: &mut App, id: u64, result: &Result<serde_json::Value, Failure>) -> bool {

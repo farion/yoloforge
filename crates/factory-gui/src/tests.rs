@@ -4686,7 +4686,7 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
     let card = |role: &'static str| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-card", role)))).unwrap();
     for (role, icon) in [("Orchestrator", icons::FUNNEL_SIMPLE), ("Implementer", icons::PENCIL_SIMPLE),
         ("Reviewer", icons::SHIELD_CHECK), ("Integrator", icons::PLUGS_CONNECTED), ("Memorizer", icons::TRAY),
-        ("Supervisor", icons::PULSE), ("Engineer", icons::GEAR), ("Chats", icons::TERMINAL_WINDOW)] {
+        ("Supervisor", icons::PULSE), ("Engineer", icons::HARD_HAT), ("Chats", icons::TERMINAL_WINDOW)] {
         assert!(text.iter().any(|label| label == role), "missing tile: {role}");
         assert!(text.iter().any(|label| label == icon), "missing icon: {role}");
     }
@@ -4712,6 +4712,77 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
     for shape in draw(&mut app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
     assert!(text.iter().any(|label| label == "TEST-42: Assigned intent"));
     assert!(text.iter().any(|label| label == "Legacy assignment"));
+}
+
+#[test]
+fn agent_navigation_activity_tracks_each_role_and_ignores_waiting_sessions() {
+    use factory_protocol::project_agents::{AgentSession, ProjectAgents};
+    let mut app = fixture();
+    let ctx = app.backend.context().clone();
+    for (state, expected) in [("accepted", true), ("finalizing", true),
+        ("pending", false), ("waiting_input", false), ("succeeded", false), ("failed", false)] {
+        for role in ["engineer", "merger"] {
+            let root = CommandId::new();
+            crate::project_agents::set_test_data(&mut app, ProjectAgents {
+                sessions: vec![AgentSession { role: role.into(), root, latest: root,
+                    state: state.into(), created_unix_ms: 1 }], ..Default::default()
+            });
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let activity = crate::project_agents::navigation_working(&mut app, ui);
+                    assert_eq!(activity, [expected && role == "engineer", expected && role == "merger"]);
+                });
+            });
+        }
+    }
+    app.online = false;
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            assert_eq!(crate::project_agents::navigation_working(&mut app, ui), [false; 2]);
+        });
+    });
+}
+
+#[test]
+fn agent_navigation_opens_engineer_and_integrator_without_switching_the_page() {
+    use factory_protocol::directs::{Direct, DirectState};
+    use factory_protocol::project_agents::{AgentSession, ProjectAgents};
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let root = CommandId::new();
+    let direct = Direct { decision_pending: false, id: CommandId::new(), reference: None,
+        project_id: project, release_agent: true, state: DirectState::Open, created_unix_ms: 1,
+        stream_id: None, selection: None, root_command_id: Some(root),
+        current_command_id: Some(root), preparation_failed: false };
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.push(direct.clone());
+    crate::project_agents::set_test_data(&mut app, ProjectAgents {
+        sessions: vec![AgentSession { role: "engineer".into(), root, latest: root,
+            state: "accepted".into(), created_unix_ms: 1 }], ..Default::default()
+    });
+    app.set_page(Page::Overview);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 750.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let _ = draw(&mut app, vec![]);
+    let engineer: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-agent-navigation", "Project Engineer")))).unwrap();
+    let integrator: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-agent-navigation", "Integrator")))).unwrap();
+    assert_eq!(engineer.size(), integrator.size());
+    assert!(engineer.right() < integrator.left());
+    let _ = draw(&mut app, click_events(engineer.center()));
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.tabs[0].direct_id, Some(direct.id));
+    assert_eq!(app.page(), Page::Overview);
+    let _ = draw(&mut app, vec![]);
+    let _ = draw(&mut app, click_events(integrator.center()));
+    assert_eq!(app.tabs.len(), 2);
+    assert!(app.tabs[1].merger);
+    assert_eq!(app.active_tab, 2);
+    assert_eq!(app.page(), Page::Overview);
+    let _ = draw(&mut app, vec![]);
+    let _ = draw(&mut app, click_events(integrator.center()));
+    assert_eq!(app.tabs.len(), 2);
 }
 
 #[test]

@@ -1755,6 +1755,71 @@ pub fn navigation_row_with_status_icon(
 
 const NAVIGATION_ACTION_SIZE: egui::Vec2 = egui::vec2(88.0, ICON_BUTTON_SIZE);
 
+pub(crate) fn navigation_row_with_agent_actions(
+    ui: &mut egui::Ui, icon: &str, title: &str, selected: bool,
+) -> (egui::Response, egui::Rect) {
+    let size = egui::vec2(104.0, ICON_BUTTON_SIZE);
+    let row = navigation_row_content(ui, Some(RowIcon::Glyph(icon)), title, selected, &[],
+        None, None, LIST_ROW_HEIGHT, size.x);
+    let actions = egui::Rect::from_center_size(
+        egui::pos2(row.rect.right() - 5.0 - size.x / 2.0, row.rect.center().y), size);
+    (row, actions)
+}
+
+pub(crate) fn agent_navigation_button(
+    ui: &mut egui::Ui, icon: &str, label: &str, working: bool, animate: bool, blocked: Option<&str>,
+) -> egui::Response {
+    let response = button(ui, egui::Button::new(()).min_size(egui::vec2(48.0, ICON_BUTTON_SIZE)), blocked);
+    let center = response.rect.center();
+    let color = ui.style().interact(&response).text_color();
+    let icon_center = center + egui::vec2(if working { 10.0 } else { 0.0 }, 0.0);
+    let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(18.0), color);
+    ui.painter().galley(icon_center - glyph.mesh_bounds.center().to_vec2(), glyph, color);
+    if working {
+        paint_gear(ui, center - egui::vec2(10.0, 0.0), 16.0, crate::app::BLUE,
+            gear_angle(ui, animate && response.enabled() && ui.is_rect_visible(response.rect)));
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-agent-navigation", label)), response.rect));
+    response.on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[test]
+fn agent_navigation_keeps_size_and_centers_idle_and_working_icons() {
+    let ctx = egui::Context::default();
+    let mut fonts = egui::FontDefinitions::default();
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    ctx.set_fonts(fonts);
+    let mut previous = None;
+    for working in [false, true] {
+        let mut rect = egui::Rect::NOTHING;
+        let frame = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                rect = agent_navigation_button(ui, egui_phosphor::regular::PLUGS_CONNECTED,
+                    "Integrator", working, false, None).rect;
+            });
+        });
+        if let Some(size) = previous { assert_eq!(rect.size(), size); }
+        previous = Some(rect.size());
+        let centers: Vec<_> = frame.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some((text.galley.text(),
+                text.pos + text.galley.mesh_bounds.center().to_vec2())),
+            _ => None,
+        }).collect();
+        let agent = centers.iter().find(|(text, _)| *text == egui_phosphor::regular::PLUGS_CONNECTED).unwrap().1;
+        assert!((agent.y - rect.center().y).abs() < 0.1);
+        if working {
+            let gear = centers.iter().find(|(text, _)| *text == egui_phosphor::regular::GEAR_SIX).unwrap().1;
+            assert!((gear.x + agent.x - 2.0 * rect.center().x).abs() < 0.1);
+            assert!(gear.x < agent.x);
+        } else {
+            assert_eq!(centers.len(), 1);
+            assert!((agent - rect.center()).length() < 0.1);
+        }
+    }
+}
+
 pub(crate) fn navigation_row_with_trailing_action(
     ui: &mut egui::Ui, icon: &str, title: &str, selected: bool,
     counts: &[(usize, Color32)], indicator: Option<RowIndicator>, animate: bool,
