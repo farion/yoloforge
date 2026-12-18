@@ -90,3 +90,22 @@ and CI platform/package publication prerequisites. Scripts, checks, release
 inputs and original run history remain unchanged. No tests were repeated or
 new results claimed; no services, release rerun, push, tag, upload or deployment
 ran. This commit records inspection only.
+
+## Verification at `b1af24ce`
+
+The retained tail reports Factory transport loss, not an Android lint failure.
+The existing runner repair still retries only reporting: one receipt and payload,
+at most three attempts within 30 seconds; permanent errors propagate without
+retry. No additional technical defect is established by this historical output,
+so no speculative product or script changes were made.
+
+Inspected the Rust/Node/Android preflight, fresh/resume exact-commit release
+authorization, and Linux/macOS/Windows native build, test and package gates.
+Publication still depends on platform builds and complete checksum verification.
+The integration worker remains compilation-free under its 28-second watchdog.
+`bash .factory/validate.sh` passed once in 9 seconds; output is retained at
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-b1af24ce-validation.log`.
+
+This is a verification record, not a new repair. Release inputs, checks, scripts
+and prior history are unchanged. No services started, release rerun, push, tag,
+upload or deployment occurred.
