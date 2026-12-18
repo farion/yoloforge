@@ -272,3 +272,23 @@ The cache-independent 28-second integration watchdog, full native/Android
 preflight, platform builds and package checks, release input contract, and
 original run history remain unchanged. No release, service, or external effect
 was started.
+
+## Integrator verification from a4e641be
+
+The supplied historical reporting-transport failure is already repaired. Verified
+the execution wrapper's receipt-stable retries (three attempts within 30 seconds),
+response-body transport classification, and 45-second server execution lease.
+The Android lint tail establishes no additional failure; no runtime or script
+change is warranted.
+
+Offline verification passed: `.factory/validate.sh` (11 API tests), 30 preflight
+policy tests, eight inert release/Play tests, and Bash syntax checks for both
+gates and deployment/local-runner/SSH scripts. Logs:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-a4e641-policy.log` and
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-a4e641-play.log`.
+Cargo/rustc are unavailable; Rust tests were not run locally.
+
+The cache-independent 28-second integration watchdog, full native/Android
+preflight, platform/package CI, and release input contract remain unchanged.
+Original run history is preserved. No release, service, or external effect was
+started.
