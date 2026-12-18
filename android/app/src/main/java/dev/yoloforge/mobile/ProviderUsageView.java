@@ -17,7 +17,16 @@ final class ProviderUsageView {
         int inset=FactoryStyle.dp(context,4);
         row.setPadding(0,inset,0,inset);
         LinearLayout labels=new LinearLayout(context);
-        TextView name=new TextView(context);name.setText(data.optString("name"));name.setTextColor(FactoryStyle.TEXT);
+        TextView name=new TextView(context);
+        android.text.SpannableString caption=new android.text.SpannableString(ProviderUsage.rowLabel(data));
+        int providerStart=data.optString("name").length();
+        if(caption.length()>providerStart){
+            caption.setSpan(new android.text.style.ForegroundColorSpan(FactoryStyle.MUTED),
+                providerStart,caption.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            caption.setSpan(new android.text.style.RelativeSizeSpan(11f/13f),
+                providerStart,caption.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        name.setText(caption);name.setTextColor(FactoryStyle.TEXT);
         name.setTextSize(13);name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         labels.addView(name,new LinearLayout.LayoutParams(0,-2,1));
         String countdown=ProviderUsage.resetCountdown(data,now,online);
