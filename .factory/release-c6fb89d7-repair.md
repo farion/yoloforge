@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `540c5482`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+Runner-to-Factory transport failure, not a Gradle diagnostic. Only this record
+differs from repair baseline `e1c455ab`. Direct inspection confirms execution
+still uses receipt-stable reporting retries (three attempts within 30 seconds),
+permanent-error propagation, and a 45-second server lease. Reporting retries
+do not rerun release execution; no additional technical repair is supported.
+
+Reviewed the 28-second integration watchdog, Rust/Node/Android preflight,
+exact-commit release authorization, and native platform/package CI. Scripts,
+checks, release inputs and original run history remain unchanged. Previously
+successful tests were not repeated; no new test execution is claimed. No
+service, release, push, tag, upload, deployment, or external effect ran.
+
 ## Reinspection at `4cc05cf0`
 
 The repeated merge request `5146ff6461038c9d419643309e05319b3f171c2a`
