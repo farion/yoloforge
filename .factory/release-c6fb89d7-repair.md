@@ -292,3 +292,23 @@ The cache-independent 28-second integration watchdog, full native/Android
 preflight, platform/package CI, and release input contract remain unchanged.
 Original run history is preserved. No release, service, or external effect was
 started.
+
+## Integrator verification from 3756db13
+
+The retained failure is already repaired. Confirmed receipt-stable reporting
+retries (three attempts within 30 seconds), response-body transport classification,
+atomic receipt/log persistence, and the 45-second execution lease. The supplied
+tail establishes no additional Android or tooling defect; runtime changes would
+be speculative.
+
+Offline verification passed: integration gate (11 API tests), 30 preflight-policy
+tests, eight inert release/Play tests, and Bash syntax checks for both gates and
+deployment/local-runner/SSH scripts. Logs:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-3756-policy.log` and
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-3756-play.log`.
+Cargo/rustc are unavailable; Rust tests were not run locally.
+
+The cache-independent 28-second integration watchdog, full release preflight,
+native platform/package CI, signed Android checks, pre-publication verification,
+release input contract, and original run history remain unchanged. No release,
+service, tag, upload, push, deployment, or other external effect was started.
