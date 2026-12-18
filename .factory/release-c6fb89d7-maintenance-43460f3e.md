@@ -1,5 +1,27 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390: maintenance verification
 
+## Inspection at `37d8d6b4`
+
+The supplied historical tail reports Runner-to-Factory `ClientError::Transport`
+(`Factory nicht erreichbar`), not an Android lint diagnostic. Direct inspection
+confirms that `crates/factory-runner/src/releases.rs:313-364` already retries
+reporting with an unchanged receipt and payload, at most three attempts within
+30 seconds. Release execution is not replayed; permanent errors and invalid
+responses propagate. Existing offline fixtures cover recovery and exhaustion.
+The tail does not identify the underlying connectivity failure or establish
+another script or product defect supporting a safe repair.
+
+Reviewed the Rust/Node/Android preflight, exact-commit fresh/resume release
+authorization, and CI native platform build, test, packaging and publication
+prerequisites. No scripts, checks or `.factory/release.json` inputs changed.
+`bash .factory/validate.sh` passed once under its unchanged compilation-free
+28-second process-group watchdog, including all 11 API tests. Full output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-040bb485-validation.log`.
+
+This records verification of the existing repair, not a new technical fix.
+Original run history remains intact. No services started, release rerun, push,
+tag, upload or deployment occurred.
+
 ## Inspection at `f1186feb`
 
 The supplied historical tail reports Runner-to-Factory `ClientError::Transport`
