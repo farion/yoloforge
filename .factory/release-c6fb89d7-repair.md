@@ -312,3 +312,21 @@ The cache-independent 28-second integration watchdog, full release preflight,
 native platform/package CI, signed Android checks, pre-publication verification,
 release input contract, and original run history remain unchanged. No release,
 service, tag, upload, push, deployment, or other external effect was started.
+
+## Integrator verification from 13699b70
+
+The retained reporting-transport failure is already repaired. Reconfirmed the
+receipt-stable retry wrapper, retryable response-body transport errors, atomic
+receipt/log persistence, and 45-second execution lease. The historical tail
+establishes no new defect; no speculative runtime or script change was made.
+
+Offline verification passed: integration gate (11 API tests), 30 preflight-policy
+tests, eight inert release/Play tests, and Bash syntax checks for both gates and
+deployment/local-runner/SSH scripts. Logs:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-current-policy.log` and
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-current-play.log`.
+Cargo/rustc are unavailable; Rust tests were not run locally.
+
+The cache-independent 28-second integration watchdog, full native/Android
+preflight, platform/package CI, release input contract, and run history remain
+unchanged. No release, service, or external effect was started.
