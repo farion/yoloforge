@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Integrator request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1`
+
+Inspected checkout `58825092`. The retained tail reports Runner-to-Factory
+transport loss: `ClientError::Transport` renders “Factory nicht erreichbar”.
+It contains no Gradle failure diagnostic. Current release execution already
+retries reporting with one receipt and unchanged payload, at most three attempts
+within 30 seconds; permanent errors propagate and release execution is not retried.
+No additional script or product repair is justified by this historical output.
+
+Reviewed the 28-second integration watchdog, full Rust/Node/Android preflight,
+exact-commit release authorization, and CI native platform/package verification
+before publication. Unlike older reinspections above, the current checkout also
+contains intervening product changes relative to `e1c455ab`; these were preserved.
+Checks, scripts, `.factory/release.json`, and run history remain unchanged.
+Previously successful tests were not repeated; no new test result is claimed.
+No service, release, push, tag, upload, or deployment ran.
+
 ## Reinspection at `c306f479`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
