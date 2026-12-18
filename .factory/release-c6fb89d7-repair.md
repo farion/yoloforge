@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Duplicate maintenance at `039c3842`
+
+Reinspected request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`.
+The diff from previously verified `e1c455ab` contains only this maintenance
+record. Current source retains receipt-stable reporting retries (three attempts
+within 30 seconds), response-body transport classification, and the 45-second
+execution lease. The historical Android lint tail establishes no additional
+defect; no further product or script repair is warranted.
+
+Reviewed the cache-independent 28-second integration watchdog, full release
+preflight, native platform/package CI, and Android checks. These and the release
+input contract remain unchanged. Existing successful checks were not repeated
+solely for evidence; no new test execution is claimed. Only this record changes.
+The original run history is preserved, and no release, service, push, tag,
+upload, deployment, or other external effect was started.
+
 ## Duplicate maintenance at `5ee910c5`
 
 Reinspected request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`.
