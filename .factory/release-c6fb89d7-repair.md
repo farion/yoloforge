@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection for merge `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106`
+
+At `7ad22490`, the diff from verified baseline `e1c455ab` contains only this
+maintenance record. The retained tail is a reporting transport failure, not a
+Gradle diagnostic. Current source retains receipt-stable retries (three attempts
+within 30 seconds), permanent-error propagation, and the 45-second execution
+lease. No additional product or script defect is established.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release authorization,
+and native platform/package CI. The cache-independent 28-second integration
+watchdog, full release checks, release input contract, and original run history
+remain unchanged. No further code repair is warranted. Previously successful
+tests were not repeated solely for evidence; no new test execution is claimed.
+No release, service, push, tag, upload, deployment, or external effect ran.
+
 ## Reinspection at `83ad2164`
 
 The retained tail reports Factory connectivity failure, not a Gradle diagnostic.
