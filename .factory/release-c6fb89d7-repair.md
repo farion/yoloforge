@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Duplicate maintenance at `f15cc465`
+
+Reinspected request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`.
+The diff from verified `e1c455ab` contains only this maintenance record.
+The retained failure is a reporting transport error, not a reported Android
+lint error. Current source retains one receipt across three reporting attempts
+within 30 seconds, with a matching 45-second execution lease. The supplied
+historical tail establishes no additional defect requiring a repair.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release gate, and native
+platform/package CI. The cache-independent 28-second integration watchdog,
+full release checks, release input contract, and original run history remain
+unchanged. Previously successful checks were not repeated solely for evidence;
+no new test execution is claimed. No release, service, push, tag, upload,
+deployment, or other external effect ran.
+
 ## Duplicate maintenance at `9495515e`
 
 Reinspected request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`.
