@@ -2979,3 +2979,20 @@ platform/package checks and publication dependencies. The cache-independent
 unrelated work and original run history remain unchanged. No tests were repeated
 or new results claimed. No services, release, push, tag, upload or deployment ran.
 This commit records inspection only.
+
+## Integrator reinspection from `ca628252`
+
+The supplied historical tail reports Runner-to-Factory transport loss, not an
+Android lint diagnostic. Direct inspection confirms that `execute` already
+uses `report_reliably`: one receipt and unchanged payload, at most three
+transient attempts within 30 seconds. Permanent failures propagate; execution
+is never retried. Server receipt/log writes are transactional and the execution
+lease remains 45 seconds. The supplied output establishes no additional
+technical defect, so no speculative product or script change was made.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release authorization,
+CI native platform/package checks and publication dependencies. The
+cache-independent 28-second integration watchdog, full release checks,
+`.factory/release.json` contract and original run history remain unchanged.
+No previously successful tests were repeated or new results claimed. No
+services, release rerun, push, tag, upload or deployment occurred.
