@@ -3226,3 +3226,18 @@ watchdog, fresh/resume exact-commit authorization, and CI platform/package gates
 Scripts, checks, release inputs and original run history remain unchanged.
 No tests were repeated or new results claimed. No services, release rerun,
 push, tag, upload or deployment ran. This commit records diagnosis only.
+## Integrator inspection at `5a573866`
+
+Maintenance input: `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1`.
+The supplied historical tail ends with Factory transport loss, not a Gradle
+failure diagnostic. Current `crates/factory-runner/src/releases.rs:313-363`
+already retries transient reporting failures with one receipt and payload,
+at most three attempts within 30 seconds; it does not retry release execution.
+No additional technical defect is established by this input.
+
+Inspected the Rust/Node/Android preflight, cache-independent 28-second
+integration watchdog, exact-commit release proof checks for fresh and resumed
+tags, and CI publication dependencies. Checks, scripts, `.factory/release.json`
+and original run history remain unchanged. No tests were repeated, services
+started, release rerun, push, tag, upload or deployment performed. This commit
+records diagnosis only; it does not claim a new repair.
