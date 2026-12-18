@@ -1,5 +1,16 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `7a88c7de`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+reporting transport failure. Only this record differs from repair baseline
+`e1c455ab`. Source inspection confirms receipt-stable reporting retries (three
+attempts within 30 seconds), permanent-error propagation and a 45-second server
+lease; release execution is never retried. No additional defect is established.
+The 28-second integration watchdog, full release preflight, platform/package CI,
+release input contract and original run history remain unchanged. No successful
+tests were repeated, and no service, release or external effect ran.
+
 ## Reinspection at `06ed38fd`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
