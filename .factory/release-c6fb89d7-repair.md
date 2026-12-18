@@ -1,5 +1,19 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `4af6c3a7`
+
+Maintenance request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` repeats the
+retained reporting transport failure. Only this record differs from previously
+verified `e1c455ab`. Current execution code retains one receipt across up to
+three reporting attempts within 30 seconds; the server lease remains 45 seconds.
+The supplied tail contains no Gradle error and establishes no additional repair.
+
+Inspected the integration watchdog, full source/native/Android release gate,
+platform/package CI, and unchanged release input contract. No code or gate was
+changed, no successful tests were repeated, and no new test execution is claimed.
+Original run history is preserved. No release, service, push, tag, upload,
+deployment, or other external effect ran.
+
 ## Maintenance request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9`
 
 The checkout is unchanged from `26b3caf`, with a clean working tree. This
