@@ -149,7 +149,10 @@ impl SubmittedPrompt {
             if let Some(state)=self.steering.and_then(|(command,prompt)|app.snapshot.as_ref()?.prompt_deliveries.iter()
                 .find(|s|s.command_id==command && s.prompt_request_id==prompt)).cloned() {
                 if matches!(state.actual.as_str(),"preparing"|"queue"|"steer"|"interrupting") {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                    // Bound the row height: with_layout alone centers the controls
+                    // in the entire remaining transcript viewport.
+                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(),20.0),
+                        egui::Layout::right_to_left(egui::Align::Center),|ui|{
                         let label=match state.actual.as_str() {
                             "interrupting"=>crate::tr!("Unterbrechung angefordert"),
                             "steer"=>crate::tr!("Beim nächsten Schritt"),
@@ -4821,6 +4824,56 @@ mod tests {
                 assert!(text.contains(expected), "{text}");
             }
             assert!(!text.contains("## Ziel") && !text.contains("**Prüfen**") && !text.contains("`cargo test`"), "{text}");
+        }
+    }
+
+    #[test]
+    fn submitted_prompt_delivery_row_stays_compact_at_every_viewport_height() {
+        for size in [egui::vec2(420.0,320.0),egui::vec2(1040.0,900.0)] {
+            for actual in ["preparing","queue","steer","interrupting"] {
+                let mut app=crate::tests::fixture();
+                let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+                let command=snapshot.commands[0].id;
+                let request=RequestId::new();
+                snapshot.prompt_deliveries=vec![factory_protocol::PromptDeliveryState {
+                    sequence:1,prompt:"Kurzer Prompt".into(),attachments:vec![],
+                    command_id:command,prompt_request_id:request,operation_id:request,
+                    requested:factory_protocol::PromptDelivery::Queue,actual:actual.into(),
+                    pending:false,interrupt_dispatched:false,error:None,
+                }];
+                let mut prompt=SubmittedPrompt::new("Kurzer Prompt",std::iter::empty());
+                prompt.steering=Some((command,request));
+                let ctx=app.backend.context().clone();
+                for _ in 0..2 {
+                    let mut bounds=egui::Rect::NOTHING;
+                    let mut height=0.0;
+                    let output=ctx.run(egui::RawInput {
+                        screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                        ..Default::default()
+                    },|ctx| {
+                        egui::CentralPanel::default().show(ctx,|ui| {
+                            transcript_style(ui);
+                            height=line_height(ui);
+                            bounds=prompt.show(ui,&mut app,PENDING_PROMPT_MARKER).rect;
+                        });
+                    });
+                    assert!(bounds.height()<=3.0*height+24.0,"{actual}: {bounds:?}");
+                    let label=match actual {
+                        "interrupting"=>crate::tr!("Unterbrechung angefordert"),
+                        "steer"=>crate::tr!("Beim nächsten Schritt"),
+                        _=>crate::tr!("Nach Abschluss"),
+                    };
+                    let status=output.shapes.iter().find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text()==label =>
+                            Some(egui::Rect::from_min_size(text.pos,text.galley.size())),
+                        _=>None,
+                    }).expect("delivery status stays visible");
+                    assert!(status.top()>=bounds.top() && status.bottom()<=bounds.bottom(),
+                        "{actual}: status {status:?}, block {bounds:?}");
+                    assert!(bounds.bottom()-status.bottom()<=height+4.0,
+                        "{actual}: status {status:?}, block {bounds:?}");
+                }
+            }
         }
     }
 
