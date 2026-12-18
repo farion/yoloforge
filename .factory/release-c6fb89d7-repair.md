@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Duplicate maintenance at `5ee910c5`
+
+Reinspected request `b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4`.
+Only this maintenance record changed since the previously verified `e1c455ab`.
+The execution wrapper still uses receipt-stable reporting retries (three attempts
+within 30 seconds), successful-status response-body transport errors remain
+retryable, and the server execution lease remains 45 seconds. The retained tail
+establishes no new product or script defect; no additional repair is warranted.
+
+Existing successful verification applies to the unchanged source. Tests were
+not repeated merely to generate evidence. The cache-independent 28-second
+integration watchdog, full release/CI checks, platform/package coverage, release
+input contract, and original run history remain unchanged. No release, service,
+push, tag, upload, deployment, or other external effect was started.
+
 ## Maintenance request b171ccfefb15be54bdc62faf2c9a5525e6ac3cf4
 
 This request repeats the retained failure with no intervening source changes:
