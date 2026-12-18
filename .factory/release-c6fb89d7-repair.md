@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `c3feb4c8`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+reporting transport failure. The diff from repair baseline `e1c455ab` contains
+only this maintenance record. Source inspection confirms receipt-stable retries
+(three attempts within 30 seconds), permanent-error propagation, response-body
+transport handling, and a 45-second execution lease. The supplied tail reports
+no Gradle failure and establishes no additional defect requiring a repair.
+
+Reviewed the Rust/Android preflight, exact-commit release gate, integration
+watchdog, and platform/package CI. The cache-independent 28-second watchdog,
+full release checks, release input contract, and original run history remain
+unchanged. Existing successful tests were not repeated solely for evidence;
+no new test execution is claimed. No release, service, push, tag, upload,
+deployment, or other external effect was started.
+
 ## Reinspection at `fede75a9`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
