@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `4ed5a6c9`
+
+The supplied historical tail ends with `ClientError::Transport`, rendered as
+“Factory nicht erreichbar” by `crates/factory-protocol/src/client.rs:53`.
+It contains no Gradle failure. The reporting repair is already present:
+`crates/factory-runner/src/releases.rs` retries only transient report failures,
+using one receipt and payload for at most three attempts within 30 seconds.
+The server atomically records receipts with updates and retains a 45-second
+execution lease. Release execution is not retried.
+
+Only this maintenance record differs from `e1c455ab`; no additional technical
+repair is supported by this repeated failure report. Reviewed the 28-second
+cache-independent integration watchdog, full release preflight, exact-commit
+authorization before tagging, and native platform/package CI. Checks, release
+inputs and original run history remain unchanged. No tests were repeated or
+new test results claimed; no services, release, push, tag, upload or deployment ran.
+
 ## Reinspection at `49882390`
 
 Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
