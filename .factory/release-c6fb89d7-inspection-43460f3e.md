@@ -338,3 +338,24 @@ Full output:
 `/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-current-validation.log`.
 This records verification of the existing repair only. No services started,
 release rerun, push, tag, upload or deployment occurred.
+## Maintenance verification at `18005b1e`
+
+The supplied failure is `ClientError::Transport`, displayed as “Factory nicht
+erreichbar” (`crates/factory-protocol/src/client.rs:54`), not an Android lint
+diagnostic. The tail does not identify the underlying connectivity failure.
+The existing repair in `crates/factory-runner/src/releases.rs` already retries
+one report receipt and payload at most three times within 30 seconds, without
+replaying release execution. Offline fixtures cover transient recovery,
+exhausted attempts, permanent errors and invalid responses. No additional
+technical defect was established; no speculative script or product edit made.
+
+Reviewed shared Rust/Node/Android preflight, fresh/resume exact-commit release
+authorization, and CI platform/package checks before publication. Scripts,
+checks, `.factory/release.json` and previous run history remain unchanged.
+The integration gate retains its cache-independent 28-second process-group
+watchdog within the 30-second budget.
+
+`bash .factory/validate.sh` passed once, including 11 API tests.
+Full output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-43460f3e-maintenance-validation.log`.
+No services started, release rerun, push, tag, upload or deployment occurred.
