@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Integrator reinspection from `ce9a926b`
+
+Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` supplies the retained
+Runner-to-Factory reporting transport failure. The message originates in
+`ClientError::Transport`, not Gradle. Current release execution already retries
+transient reports with the same receipt and payload, three attempts within
+30 seconds; permanent errors propagate and the script is never retried.
+Server receipt and log updates commit transactionally under a 45-second lease.
+The supplied tail supports no additional code repair.
+
+Inspected the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization and CI native
+platform/package publication gates. Intervening product changes relative to
+`e1c455ab` remain untouched. Scripts, checks, `.factory/release.json` and original
+run history are unchanged. No tests were repeated or new results claimed.
+No services, release, push, tag, upload or deployment ran.
+
 ## Integrator reinspection from `e94e616b`
 
 Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` supplies the retained
