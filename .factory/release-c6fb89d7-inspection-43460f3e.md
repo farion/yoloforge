@@ -359,3 +359,21 @@ watchdog within the 30-second budget.
 Full output:
 `/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-43460f3e-maintenance-validation.log`.
 No services started, release rerun, push, tag, upload or deployment occurred.
+## Inspection at `db0fe835`
+
+The supplied historical tail reports Runner-to-Factory transport failure
+(`ClientError::Transport`), not an Android lint diagnostic. The current runner
+already retries the same report receipt and payload up to three times within
+30 seconds, without replaying release execution. Offline fixtures cover transient,
+permanent and invalid-response failures. No additional defect is established
+by this output; no speculative product or script change was made.
+
+Reviewed the Rust/Node/Android preflight, fresh/resume exact-commit release
+authorization, and native CI build/package prerequisites before publication.
+`bash .factory/validate.sh` passed once, including 11 API tests, with the
+unchanged 28-second watchdog and no compilation or test services. Output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-current-gate.log`.
+
+This is an inspection record, not a new technical repair. Checks, scripts,
+`.factory/release.json` and prior run history remain unchanged. No release
+rerun, push, tag, upload or deployment occurred.
