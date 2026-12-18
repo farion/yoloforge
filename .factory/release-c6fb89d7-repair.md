@@ -2684,3 +2684,20 @@ platform/package CI, and publication dependencies. The cache-independent
 unrelated product changes, and original run history remain unchanged.
 No previously successful tests were repeated and no new test results are
 claimed. No service, release, push, tag, upload, or deployment ran.
+## Integrator reinspection from `6104386f`
+
+Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
+Runner-to-Factory reporting failure. Source inspection confirms the exact message
+comes from `ClientError::Transport`, not a Gradle lint diagnostic. Execution
+already retries transient reports with one receipt and unchanged payload, at
+most three attempts within 30 seconds; permanent errors propagate. The server
+lease remains 45 seconds. Release execution is never retried. No additional
+technical repair is supported by this historical output.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization, and CI native
+platform/package publication dependencies. Intervening product changes relative
+to `e1c455ab` are preserved. Scripts, checks, `.factory/release.json`, and original
+run history remain unchanged. Previously successful tests were not repeated;
+no new test execution is claimed. No services, release, push, tag, upload, or
+deployment ran.
