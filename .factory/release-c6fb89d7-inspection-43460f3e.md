@@ -54,3 +54,24 @@ or services. Full output: `/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-
 The 28-second integration watchdog, release scripts, checks, release input
 contract and original run history remain unchanged. This is a verification
 record, not a new technical fix. No release rerun or external effects occurred.
+
+## Maintenance verification at `7f3d9282`
+
+The supplied tail still identifies a reporting transport failure, not a Gradle
+lint error. Current runner code retries the same report receipt/payload up to
+three times within 30 seconds; server receipt deduplication is transactional.
+Existing offline fixtures cover transient recovery, exhausted retries, permanent
+errors and single execution of the committed release script. No additional
+technical defect is established by this historical output.
+
+Inspected the Rust/Node/Android gates and native CI platform/package matrix:
+fresh preparation requires the full exact-commit gate before tagging, resume
+requires matching evidence, and publication depends on successful builds and
+package verification. The integration gate remains compilation-free with its
+28-second process-group watchdog; the release input contract is unchanged.
+
+Ran `bash .factory/validate.sh` once successfully. Full output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-maintenance-43460f3e.log`.
+This is an inspection record, not a new repair. No checks were weakened, scripts
+changed, services started, release rerun, or external effects repeated. Existing
+run history is preserved.
