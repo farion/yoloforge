@@ -1,5 +1,14 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Request `c76217be838de09e02c6d17b81ad64b23cf8b6d0`
+
+HEAD is `98a399e2`; the working tree is clean and no source, script, manifest,
+or CI changes intervened since the inspection below. This request supplies
+the identical historical transport failure. The existing reporting retry
+repair and gate inspection still apply; no additional defect is established.
+No checks were weakened, tests repeated, release rerun, services started,
+or external effects performed. Original run history remains unchanged.
+
 ## Reinspection at `fc6e46b4`
 
 Request `eb2bedceeeb7d3e19cc4c9466e43c7ba03023ef8` repeats the retained
