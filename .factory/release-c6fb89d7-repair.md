@@ -1,5 +1,14 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Request `dad705d2e253dcf5da08b102112c5236a6d689e2`
+
+At `6bae1c30`, the working tree is clean and only this maintenance record
+differs from `e1c455ab`. The supplied log repeats the same historical reporting
+transport failure; no source, script, CI, or release-input changes intervened.
+The diagnosis and existing bounded, receipt-stable reporting repair below still
+apply. No additional repair is justified. Gates and run history are preserved;
+no tests, services, release, or external effects ran for this request.
+
 ## Reinspection at `e8a4ee26`
 
 Request `ea366facd66ea2a32b260daeca0e21fd264c75dc` repeats the retained
