@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `21c7045e`
+
+Request `c76217be838de09e02c6d17b81ad64b23cf8b6d0` supplies the same
+historical Runner-to-Factory reporting transport failure, not a reported Gradle
+error. Compared with `e1c455ab`, only this maintenance record changed.
+Direct inspection confirms one stable report receipt across at most three
+transport/server-error attempts within 30 seconds, below the 45-second lease.
+No additional product or script repair is supported by the supplied log.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+source/native/Android preflight, exact-commit release authorization, and native
+platform/package CI. Checks, release inputs, and original run history remain
+unchanged. No successful tests were repeated or new test results claimed.
+No release, service, push, tag, upload, or deployment ran.
+
 ## Request `c76217be838de09e02c6d17b81ad64b23cf8b6d0`
 
 HEAD is `98a399e2`; the working tree is clean and no source, script, manifest,
