@@ -1,5 +1,23 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Integrator reinspection from `2e7abb3d`
+
+The supplied historical tail reports Runner-to-Factory transport loss:
+`ClientError::Transport` renders “Factory nicht erreichbar”. It contains no
+Gradle lint failure diagnostic. Current `execute` already uses
+`report_reliably`, preserving one receipt and payload across three transient
+attempts within 30 seconds. Response-body interruptions are transport errors;
+permanent errors propagate. Server receipts are transactional, with a
+45-second execution lease. Release execution is not retried. No additional
+technical repair is supported by this output.
+
+Inspected the Rust/Node/Android preflight, cache-independent 28-second
+integration watchdog, exact-commit release gate, and CI platform/package
+publication dependencies. Scripts, checks, release input contract and original
+run history remain unchanged. No previously successful tests were repeated or
+new test results claimed. No services, release, push, tag, upload or deployment
+ran. This documentation-only commit records the existing repair.
+
 ## Integrator inspection from `c3ca5c4a`
 
 Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
