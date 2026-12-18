@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection for maintenance request `43460f3e0de964e0730faece423258c0cf2d3a3d`
+
+Inspected checkout `85c433a4`. The supplied tail ends in the protocol's
+`ClientError::Transport` (“Factory nicht erreichbar”), not a Gradle lint
+diagnostic. The existing repair in `crates/factory-runner/src/releases.rs`
+already retries reporting with the same receipt and payload, at most three
+attempts within 30 seconds. Permanent failures propagate; the release script
+is never replayed. Server receipt writes remain transactional with a 45-second
+lease. No additional code repair is supported by this historical output.
+
+Reviewed the Rust/Node/Android preflight, cache-independent 28-second integration
+watchdog, fresh-tag and resume-tag exact-commit authorization, and CI native
+platform/package publication dependencies. Scripts, checks, release inputs and
+original run history remain unchanged. No tests were rerun or new test results
+claimed. No services, release rerun, push, tag, upload or deployment ran.
+
 ## Reinspection from `8c484e7e`
 
 Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
