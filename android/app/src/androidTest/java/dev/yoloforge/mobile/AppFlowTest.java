@@ -597,6 +597,22 @@ public final class AppFlowTest {
         });
     }
 
+    @Test public void chatsHeaderShowsDirectCreateAndRefreshActions() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            selectDemo();click("Navigation öffnen");click("Chats");
+            View create=windowControl("Neuer Chat",false);
+            View refresh=windowControl("Aktualisieren",false);
+            instrument.runOnMainSync(()->{
+                assertTrue(create instanceof android.widget.ImageButton);
+                assertTrue(refresh instanceof android.widget.ImageButton);
+                assertSame(create.getParent(),refresh.getParent());
+                ViewGroup header=(ViewGroup)create.getParent();
+                assertEquals(header.indexOfChild(create)+1,header.indexOfChild(refresh));
+                assertNull(find(header,"Weitere Aktionen",false));
+            });
+        });
+    }
+
     @Test public void chatsMenuShowsInputIndicatorWithoutWorkingChats() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));

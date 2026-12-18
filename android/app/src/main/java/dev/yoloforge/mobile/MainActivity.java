@@ -583,6 +583,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         truncate(heading);
         if(android.os.Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
         header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+        if("Chats".equals(title)&&project!=null)
+            iconButton(header,R.drawable.ic_plus,"Neuer Chat",this::createDirect);
         if(Arrays.asList("Overview","Intents","Chats","Agenten","Releases","Infrastructure").contains(title)
             ||("Synchronisierung".equals(title)&&!separateSyncStatus()))
             iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",this::refresh);
@@ -3091,13 +3093,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         sectionScreen("Chats");
         JSONObject project=find("projects",projectId);
         if(project==null){text("Wähle im Menü ein Projekt aus.");return;}
-        LinearLayout header=(LinearLayout)surface.getChildAt(0);
-        ImageButton actions=iconButton(header,R.drawable.ic_dots_three,"Weitere Aktionen",null);
-        header.removeViewAt(header.getChildCount()-2);
-        OverflowMenu.bind(actions,menu->{
-            menu.action("Aktualisieren",this::refresh);
-            menu.action("Neuer Chat",R.drawable.ic_plus,null,this::createDirect);
-        });
         List<JSONObject> directs=records(array("directs")).stream()
             .filter(d->projectId.equals(d.optString("project_id"))&&!d.optBoolean("release_agent")).collect(java.util.stream.Collectors.toList());
         IntentFlow flow=new IntentFlow(snapshot);
