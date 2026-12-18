@@ -186,7 +186,10 @@ pub(super) fn milestone(db: &Transaction<'_>, project: ProjectId, integration: u
 }
 
 pub(super) fn page(db: &Connection, project: ProjectId, before: Option<u64>, timeline: bool, view: &mut MergerView) -> Result<()> {
-    let filter=format!("{}{}",if timeline {""} else {" AND integration_step IS NULL"},
+    let filter=format!("{}{}{}",if timeline {""} else {" AND integration_step IS NULL"},
+        if timeline && view.git_integration.is_none() {
+            " AND sequence>COALESCE((SELECT through_git FROM project_integrator_timeline_cleanup WHERE project_id=$1),0)"
+        } else {""},
         view.git_integration.map(|id|format!(" AND integration_sequence={id}")).unwrap_or_default());
     // Budget before loading arguments. The extra candidate is only a lookahead.
     let candidates=db.prepare(&format!("WITH candidates AS (

@@ -9,6 +9,77 @@ fn blocker_code(reason: &str) -> &'static str {
     else {"workspace_failed"}
 }
 
+pub(super) fn require_idle_cleanup(db: &Transaction<'_>, project: ProjectId) -> Result<()> {
+    // Serialize retirement of the current pointer with enqueue's continuation.
+    db.query_row("SELECT project_id FROM project_mergers WHERE project_id=$1 FOR UPDATE",
+        [project.to_string()], |r|r.get::<_,String>(0)).optional()?;
+    let active: bool = db.query_row("SELECT EXISTS(
+        SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
+        LEFT JOIN command_agents a ON a.command_id=c.id
+        WHERE s.project_id=$1 AND c.state IN ('pending','accepted')
+          AND (a.role='merger' OR c.id IN (SELECT prepare_id FROM project_mergers WHERE project_id=$1)))
+        OR EXISTS(SELECT 1 FROM project_integrations WHERE project_id=$1 AND status<>'integrated')",
+        [project.to_string()], |r|r.get(0))?;
+    let checking = super::project_checks::runs(db, project)?.iter()
+        .any(|run| matches!(run.state.as_str(), "queued" | "running"));
+    if active || checking {
+        return Err(StoreError::Invalid("Integrator-Verlauf kann erst nach Abschluss der laufenden Integration und Prüfungen geleert werden."));
+    }
+    Ok(())
+}
+
+pub(super) fn clear_timeline(db: &Transaction<'_>, project: ProjectId) -> Result<()> {
+    db.execute("INSERT INTO project_integrator_timeline_cleanup
+        (project_id,through_ms,through_integration,through_git)
+        SELECT $1,$2,
+            COALESCE((SELECT MAX(sequence) FROM project_integrations WHERE project_id=$1),0),
+            COALESCE((SELECT MAX(sequence) FROM project_merger_git_operations WHERE project_id=$1),0)
+        ON CONFLICT(project_id) DO UPDATE SET through_ms=EXCLUDED.through_ms,
+            through_integration=EXCLUDED.through_integration,through_git=EXCLUDED.through_git",
+        params![project.to_string(),crate::unix_ms()])?;
+    Ok(())
+}
+
+fn trim_timeline(view: &mut wire::MergerView, through_ms: u64, through_integration: u64) {
+    view.tasks.retain(|task| task.integration > through_integration);
+    if view.integration_progress.as_ref().is_some_and(|p|
+        p.integration <= through_integration && p.status == wire::IntegrationStatus::Integrated) {
+        view.integration_progress = None;
+    }
+    view.validations.retain(|run| matches!(run.state.as_str(), "queued" | "running")
+        || run.finished_ms.unwrap_or(run.started_ms) > through_ms);
+    view.handoffs.retain(|handoff| handoff.at_ms > through_ms);
+}
+
+#[test]
+fn stateless_integrator_cleanup_clears_projection_without_changing_intent_logs() {
+    use factory_protocol::project_checks::{Run,Handoff,HandoffReason};
+    let project = ProjectId::new();
+    let run = Run { id: RequestId::new(), integration: 7, project, commit: "a".repeat(40),
+        state: "passed".into(), runner: None, started_ms: 10, queued_ms: None,
+        finished_ms: Some(20), exit_code: Some(0), log: "retained Intent log".into(),
+        engineer: None, next_action: String::new() };
+    let progress = wire::MergerIntegrationProgress { integration: 7, status: wire::IntegrationStatus::Integrated,
+        commit: None, validation_state: None, branch: None, target_confirmed: true,
+        working: false, blocker: None, delivery_reason: None };
+    let task = wire::MergerTask { integration: 7, source: "personal/runner".into(), title: None,
+        intent_key: None, source_name: None, commands: vec![], progress: progress.clone() };
+    let mut view = wire::MergerView { tasks: vec![task], validations: vec![run.clone()],
+        handoffs: vec![Handoff { sequence: 1, at_ms: 20, reason: HandoffReason::ValidationRetry,
+            release: None, integration: Some(7) }], integration_progress: Some(progress), ..Default::default() };
+    trim_timeline(&mut view, 20, 7);
+    assert!(view.tasks.is_empty() && view.validations.is_empty() && view.handoffs.is_empty());
+    assert!(view.integration_progress.is_none());
+    assert_eq!(run.log, "retained Intent log");
+    for state in ["queued", "running", "passed"] {
+        view.validations.push(Run { state: state.into(), finished_ms: Some(21), ..run.clone() });
+    }
+    trim_timeline(&mut view, 20, 7);
+    assert_eq!(view.validations.len(), 3);
+    trim_timeline(&mut view, 30, 7);
+    assert_eq!(view.validations.iter().map(|r|r.state.as_str()).collect::<Vec<_>>(), ["queued", "running"]);
+}
+
 pub(super) fn prepared(db: &Transaction<'_>, project: ProjectId) -> Result<Option<(Workstream,RunnerCommand)>> {
     let active: bool=db.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
         JOIN command_agents a ON a.command_id=c.id WHERE s.project_id=$1 AND c.state IN ('pending','accepted') AND a.role=$2)
@@ -33,7 +104,7 @@ pub(super) fn prepared(db: &Transaction<'_>, project: ProjectId) -> Result<Optio
 }
 
 pub(super) fn enqueue(db: &Transaction<'_>, project: ProjectId, prompt: String) -> Result<Option<RunnerCommand>> {
-    let previous=db.query_row("SELECT command_id FROM project_mergers WHERE project_id=$1",
+    let previous=db.query_row("SELECT command_id FROM project_mergers WHERE project_id=$1 FOR UPDATE",
         [project.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
     let mut model_override = None;
     if let Some(previous)=previous {
@@ -94,6 +165,10 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query
     } else {None};
     let mut view=wire::MergerView {root,preparing:preparing && blocker.is_none(),blocker,prompts,
         integration_progress,git_before:query.git_before,git_integration:query.git_integration,..Default::default()};
+    let cleanup = db.query_row(
+        "SELECT through_ms,through_integration FROM project_integrator_timeline_cleanup WHERE project_id=$1",
+        [project.to_string()], |r|Ok((r.get::<_,u64>(0)?,r.get::<_,u64>(1)?))).optional()?;
+    view.cleared_through_ms = cleanup.map(|(ms,_)|ms);
     if query.git_integration.is_some() {
         view.integration_progress=None;
         super::git_journal::page(db,project,query.git_before,query.timeline,&mut view)?;
@@ -149,6 +224,11 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query
                 let commands=ownership.remove(&integration).unwrap_or_default();
                 view.tasks.push(wire::MergerTask {integration,source,title,intent_key,source_name,commands,progress});
             }
+        }
+    }
+    if query.timeline {
+        if let Some((ms,integration)) = cleanup {
+            trim_timeline(&mut view, ms, integration);
         }
     }
     Ok(view)

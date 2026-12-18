@@ -2390,9 +2390,6 @@ impl App {
             self.active_tab = 0;
             return;
         }
-        if self.tabs[index].phase_log != Some("intent") {
-            crate::project_agents::session_cleanup_status(self, ui, index);
-        }
         let intent=self.tabs[index].intent;
         let show_details = self.session_shows_intent_details(index);
         if let Some(ticket) = intent.filter(|_| self.tabs[index].showing_intent_integrator(self.snapshot.as_deref())) {

@@ -6,6 +6,21 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectAutomationTest {
+    @Test public void cleanupDiscardsCachedHistoryAndIgnoresLatePages() throws Exception {
+        var list=new ProjectAutomation.TaskList();
+        var old=new JSONObject().put("tasks",new JSONArray().put(task(7,"old","integrated")));
+        assertEquals(1,list.update(old,ProjectAutomation.timeline(old),java.util.List.of()).size());
+        var cleared=new JSONObject().put("cleared_through_ms",100);
+        assertTrue(list.update(cleared,ProjectAutomation.timeline(cleared),java.util.List.of()).isEmpty());
+        assertTrue(list.commands.isEmpty());
+        assertTrue(list.update(old,ProjectAutomation.timeline(old),java.util.List.of()).isEmpty());
+        var fresh=new JSONObject().put("cleared_through_ms",100)
+            .put("tasks",new JSONArray().put(task(8,"new","integrated")));
+        assertEquals(1,list.update(fresh,ProjectAutomation.timeline(fresh),java.util.List.of()).size());
+        assertFalse(list.tasks.containsKey("integration/7"));
+        assertTrue(list.tasks.containsKey("integration/8"));
+    }
+
     @Test public void legacyGitReadsStayUnderOneSyncWithAllCommandsVisible() throws Exception {
         var list=new ProjectAutomation.TaskList();
         JSONArray git=new JSONArray();

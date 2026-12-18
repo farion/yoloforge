@@ -53,14 +53,19 @@ SELECT role,root,id,CASE WHEN state='accepted' AND phase='waiting_input' THEN 'w
 const DELETE_SCOPE: &str = "WITH turns AS ({turns})
     INSERT INTO project_agent_session_deletions(root_id,execution_id)
     SELECT t.root,t.id FROM turns t WHERE t.turn=1 AND t.role=$3
-      AND ($3='engineer' OR EXISTS(SELECT 1 FROM turns newer WHERE newer.turn=1 AND newer.role=t.role AND newer.rowid>t.rowid
+      AND ($3 IN ('engineer','merger') OR EXISTS(SELECT 1 FROM turns newer WHERE newer.turn=1 AND newer.role=t.role AND newer.rowid>t.rowid
           AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions j WHERE j.root_id=newer.root)))
       AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.root_command_id=t.root AND (
           ($3<>'engineer' AND d.state='open')
           OR EXISTS(SELECT 1 FROM commands c WHERE c.stream_id=d.stream_id AND c.state IN ('pending','accepted'))
           OR EXISTS(SELECT 1 FROM direct_pending_turns p WHERE p.direct_id=d.id)))
+      AND NOT EXISTS(SELECT 1 FROM project_mergers m JOIN commands current ON current.id=m.command_id
+          JOIN command_agents a ON a.command_id=m.command_id
+          WHERE current.state IN ('pending','accepted') AND COALESCE(a.continuation_root,m.command_id)=t.root)
+      AND NOT EXISTS(SELECT 1 FROM project_integrations i JOIN command_agents a ON a.command_id=i.merger_command
+          WHERE i.status<>'integrated' AND COALESCE(a.continuation_root,i.merger_command)=t.root)
       AND NOT EXISTS(SELECT 1 FROM project_mergers m JOIN command_agents a ON a.command_id=m.command_id
-          WHERE COALESCE(a.continuation_root,m.command_id)=t.root)
+          WHERE $3<>'merger' AND COALESCE(a.continuation_root,m.command_id)=t.root)
       AND NOT EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
           JOIN streams s ON s.id=c.stream_id
           WHERE COALESCE(a.continuation_root,c.id)=t.root AND (
@@ -177,6 +182,9 @@ impl Store {
         if !matches!(role, "orchestrator" | "merger" | "memorizer" | "supervisor" | "engineer") { return Err(StoreError::NotFound); }
         self.mutate(body.request_id, &format!("project.agent.cleanup/{project}/{role}"), &body, |tx| {
             super::relational::load_project(tx, project)?;
+            if role == "merger" {
+                super::project_merger::require_idle_cleanup(tx, project)?;
+            }
             if role == "engineer" {
                 if let Some(message)=engineer_clear_blocker(engineer_deletion(tx,project)?.is_some(),false,false) {
                     return Err(StoreError::Invalid(message));
@@ -193,6 +201,18 @@ impl Store {
             }
             let queued = tx.execute(&DELETE_SCOPE.replace("{turns}", TURNS).replace("{role}", ROLE),
                 params![project.to_string(), FACTORY_EXECUTOR_ID, role, factory_protocol::models::CLAUDE_AGENT_ACCESS])?;
+            if role == "merger" {
+                let remaining: bool = tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM ({}) heads
+                    WHERE role='merger' AND NOT EXISTS(
+                        SELECT 1 FROM project_agent_session_deletions j WHERE j.root_id=heads.root))",
+                    session_heads_sql()), params![project.to_string(), FACTORY_EXECUTOR_ID], |r|r.get(0))?;
+                if remaining {
+                    return Err(StoreError::Invalid("Integrator-Verlauf kann wegen offener Eingaben, laufender Arbeit oder eines nicht unterstützten Session-Providers nicht geleert werden."));
+                }
+                super::project_merger::clear_timeline(tx, project)?;
+                // Future work starts a fresh native session, never a deleted root.
+                tx.execute("UPDATE project_mergers SET command_id=NULL WHERE project_id=$1", [project.to_string()])?;
+            }
             if role == "engineer" {
                 // All-or-nothing: never clear only the idle part of a history
                 // while another native turn, input or publication still waits.
@@ -215,7 +235,7 @@ impl Store {
                 super::directs::reset_deleted_engineer(tx, project)?;
             }
             let cleared_timeline = role == "engineer" && super::releases::clear_engineer_timeline(tx, project)?;
-            if queued == 0 && !cleared_timeline && role != "engineer" {
+            if queued == 0 && !cleared_timeline && !matches!(role, "engineer" | "merger") {
                 return Err(StoreError::Invalid("Keine älteren Sessions zum Löschen verfügbar."));
             }
             Ok(())
@@ -242,7 +262,9 @@ impl Store {
             tx.execute("UPDATE project_agent_session_deletions SET error=$2,retry_after_ms=$3 WHERE root_id=$1",
                 params![root.to_string(), error, crate::unix_ms().saturating_add(60_000)])?;
         } else {
-            let ids = "SELECT command_id FROM command_agents WHERE COALESCE(continuation_root,command_id)=$1";
+            // Integrator archives also supply Intent phase logs. Delete native
+            // sessions, not these shared receipts.
+            let ids = "SELECT command_id FROM command_agents WHERE COALESCE(continuation_root,command_id)=$1 AND role<>'merger'";
             for table in ["archive_messages", "archive_subagents", "archive_blob_chunks", "archive_blobs", "excerpts"] {
                 tx.execute(&format!("DELETE FROM {table} WHERE command_id IN ({ids})"), [root.to_string()])?;
             }
@@ -286,6 +308,18 @@ fn stateless_agent_session_queries_project_unsigned_command_values_as_text() {
 }
 
 #[test]
+fn stateless_integrator_cleanup_retires_idle_current_sessions_and_protects_work() {
+    assert!(DELETE_SCOPE.contains("$3 IN ('engineer','merger')"));
+    for guard in ["current.state IN ('pending','accepted')", "i.status<>'integrated'",
+        "c.state NOT IN ('succeeded','failed')", "session_prompt_queue", "questions",
+        "ticket.requested_session=t.root", "a.direct_merge_prompt", "a.provider_id=$4"] {
+        assert!(DELETE_SCOPE.contains(guard), "missing protection: {guard}");
+    }
+    assert!(NEXT_DELETION.contains("NOT j.complete AND j.retry_after_ms<=$2"));
+    assert!(SESSION_HEADS.contains("d.complete"));
+}
+
+#[test]
 fn stateless_engineer_cleanup_uses_original_checkout_receipt_for_existing_jobs() {
     assert!(NEXT_DELETION.contains("queued.id=j.execution_id"));
     assert!(NEXT_DELETION.contains("root_agent.command_id=j.root_id"));
@@ -303,7 +337,7 @@ fn stateless_engineer_cleanup_does_not_depend_on_the_current_stream_or_hide_pend
     assert!(DELETE_SCOPE.contains("project_engineer_publications p WHERE p.command_id=c.id"));
     assert!(DELETE_SCOPE.contains("project_engineer_release_requests q WHERE q.command_id=c.id"));
     assert!(DELETE_SCOPE.contains("r.id=c.id AND r.status='running'"));
-    assert!(DELETE_SCOPE.contains("$3='engineer' OR EXISTS"));
+    assert!(DELETE_SCOPE.contains("$3 IN ('engineer','merger') OR EXISTS"));
     assert!(DELETE_SCOPE.contains("session_prompt_queue q WHERE q.command_id=c.id"));
     assert!(SESSION_HEADS.contains("d.root_id=turns.root AND d.complete"));
 }

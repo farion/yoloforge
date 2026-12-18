@@ -2896,25 +2896,25 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         descriptionParams.topMargin=dp(4);card.addView(description,descriptionParams);
 
         String accessibility=role.name()+". "+(steerable?getString(R.string.project_agent_steerable)+". ":"")+status.label()+". "+role.description();
-        if(cleanup!=null){
-            String pending=cleanup.optInt("pending")+" Sessions warten auf Löschung";
-            card.addView(label(this,pending,FLOW_META_SIZE,MUTED));
-            accessibility+=" "+pending+".";
-            if(!cleanup.isNull("error")){
-                String error=cleanup.optString("error");
-                card.addView(label(this,error,LIST_CARD_DETAIL_SIZE,RED));
-                accessibility+=" "+error;
-            }
-        }
         card.setContentDescription(accessibility);
         for(int i=0;i<card.getChildCount();i++)card.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         addClickableIntentCard(list,card,open);
+    }
+    private final Map<String,String> agentCleanupErrors=new HashMap<>();
+    private void reportAgentCleanupErrors(String project,JSONObject data){
+        JSONObject cleanup=data.optJSONObject("cleanup");
+        for(String role:List.of("merger","engineer","orchestrator","memorizer","supervisor")){
+            String key=project+"/"+role;
+            String error=IntentFlow.field(IntentFlow.child(cleanup,role),"error");
+            String previous=agentCleanupErrors.put(key,error);
+            if(!error.isEmpty()&&!error.equals(previous))toast(error);
+        }
     }
     private void readProjectAgents(String project,int started,java.util.function.Consumer<JSONObject> render,Runnable onFailure){
         background(()->{
             try{
                 JSONObject data=api().request("GET","/v1/projects/"+project+"/agents",null);
-                ui(()->{if(generation==started)render.accept(data);});
+                ui(()->{if(generation==started){reportAgentCleanupErrors(project,data);render.accept(data);}});
             }catch(Exception failure){ui(()->{if(generation==started){
                 onFailure.run();
                 reportReadFailure(failure,"Agenten konnten nicht geladen werden.");
@@ -2964,10 +2964,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             .setNegativeButton("Schließen",null).show();
     }
     private ImageButton addAgentSessionCleanup(LinearLayout header,String project,String role){
-        String title="engineer".equals(role)?getString(R.string.engineer_clear_title):"Alte Sessions löschen";
+        String title="engineer".equals(role)?getString(R.string.engineer_clear_title)
+            :"merger".equals(role)?"Integrator-Verlauf leeren":"Alte Sessions löschen";
         ImageButton delete=iconButton(header,R.drawable.ic_trash,title,()->compactConfirmation(title,
             ("engineer".equals(role)
                 ?getString(R.string.engineer_clear_confirmation)
+                :"merger".equals(role)?"Beendete Integrator-Sessions und der Projektverlauf werden geleert. Laufende Arbeit ist geschützt. Intent-, Prüf- und Git-Protokolle bleiben erhalten."
                 :"Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten."),
                 "engineer".equals(role)?getString(R.string.engineer_clear_action):"Löschen",()->{
                 try{write("/v1/projects/"+project+"/agents/"+role+"/cleanup",newRequest());}
@@ -3562,7 +3564,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         ConversationHistory.Page nativePage=new ConversationHistory.Page(List.of(),false,false);
         String nativeRoot="";
         boolean older;
-        long before,focusIntegration;
+        long before,focusIntegration,clearedThrough;
         boolean reading;
         String renderedPage,root="";
         MergerTimeline(String project,long focusIntegration,LinearLayout timeline,TextView status,Button retryMerger){
@@ -3606,6 +3608,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(cursor>0)body.put("git_before",cursor);
                     Api client=api();
                     JSONObject view=client.request("POST","/v1/projects/"+project+"/merger/open",body);
+                    JSONObject agents=null;
+                    try{agents=client.request("GET","/v1/projects/"+project+"/agents",null);}
+                    catch(Exception failure){android.util.Log.w("YoloForge","Cleanup status read failed",failure);}
+                    JSONObject cleanupStatus=agents;
                     String root=IntentFlow.field(view,"root");
                     ConversationHistory.Page messages=null;String archiveError=null;
                     Map<String,JSONObject> promptSpecs=new HashMap<>();
@@ -3622,7 +3628,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     }catch(Exception failure){archiveError="OpenCode-Verlauf konnte nicht geladen werden. Der Abruf wird wiederholt.";}
                     ConversationHistory.Page loaded=messages;String error=archiveError;
                     ui(()->{
-                        if(mergerTimeline!=this)return;
+                         if(mergerTimeline!=this)return;
+                         if(cleanupStatus!=null)reportAgentCleanupErrors(project,cleanupStatus);
                         if(!root.equals(nativeRoot)){nativeRoot=root;nativePage=new ConversationHistory.Page(List.of(),false,false);specs.clear();}
                         if(loaded!=null)nativePage=loaded;
                         specs.putAll(promptSpecs);
@@ -3649,6 +3656,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             render(view);schedule(3000);
         }
         void render(JSONObject view){
+            long cleared=view.optLong("cleared_through_ms");
+            if(cleared<clearedThrough)return;
+            if(cleared>clearedThrough){
+                clearedThrough=cleared;
+                expanded.clear();taskGitNext.clear();taskGitErrors.clear();taskGitLoading.clear();
+                renderedPage=null;
+            }
             lastView=view;
             root=IntentFlow.field(view,"root");
             JSONObject focus=focusIntegration<0?null:ProjectAutomation.validationToOpen(view,focusIntegration);
@@ -7477,6 +7491,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(path.endsWith("/agents/engineer/cleanup")){
                     if(liveConversation!=null)liveConversation.requestSnapshot();
                     toast("Engineer-Aufräumauftrag angenommen. Der Verlauf wird aktualisiert.");
+                }else if(path.endsWith("/agents/merger/cleanup")){
+                    if(mergerTimeline!=null)mergerTimeline.page(0);
                 }else{projectAgents();toast("Aufräumauftrag gespeichert.");}
             }});
             return;

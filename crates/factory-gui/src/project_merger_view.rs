@@ -35,6 +35,16 @@ fn refresh(app:&mut App,project:ProjectId) {
     app.backend.project_merger(project,requests(app,project),before);
 }
 
+pub(crate) fn refresh_after_cleanup(app: &mut App) {
+    let projects: Vec<_> = app.tabs.iter().filter(|tab|tab.merger).map(|tab|tab.project).collect();
+    for project in projects {
+        if let Some(tab) = app.tabs.iter_mut().find(|tab|tab.merger && tab.project==project) {
+            tab.merger_git_before = None;
+        }
+        refresh(app, project);
+    }
+}
+
 pub(crate) fn open_validation(app:&mut App,project:ProjectId,integration:u64) {
     app.backend.context().data_mut(|d|d.insert_temp(egui::Id::new("validation-log-project"),(project,integration)));
     if let Some(tab)=app.tabs.iter_mut().find(|t|t.merger && t.project==project) {
@@ -49,6 +59,7 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
     match result {
         Ok(view)=>{
             if let Some(integration)=view.git_integration {
+                if view.cleared_through_ms != app.tabs[index].merger_cleared_through_ms { return; }
                 let ctx=app.backend.context();
                 ctx.data_mut(|d|{
                     d.insert_temp(egui::Id::new(("task-git-loading",project,integration)),false);
@@ -61,6 +72,23 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
                 for event in view.integration_events {
                     if !app.tabs[index].merger_events.iter().any(|e|e.sequence==event.sequence) {app.tabs[index].merger_events.push(std::sync::Arc::new(event));}
                 }
+                return;
+            }
+            if view.cleared_through_ms > app.tabs[index].merger_cleared_through_ms {
+                app.backend.context().data_mut(|d| {
+                    d.remove::<Vec<String>>(egui::Id::new(("integrator-task-order",project)));
+                });
+                let old = &mut app.tabs[index];
+                let mut tab = App::new_session_tab(project, CommandId::new(), old.title.clone(), None);
+                tab.merger = true;
+                tab.awaiting_session = true;
+                tab.merger_draft = std::mem::take(&mut old.merger_draft);
+                tab.merger_cleared_through_ms = view.cleared_through_ms;
+                tab.merger_git_before = view.git_before;
+                app.tabs[index] = tab;
+            } else if view.cleared_through_ms < app.tabs[index].merger_cleared_through_ms {
+                // A response sent before cleanup must not resurrect old pages.
+                app.tabs[index].merger_reading = false;
                 return;
             }
             app.tabs[index].merger_reading=false;
@@ -104,6 +132,7 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
                     tab.merger_prompt_request=old.merger_prompt_request;
                     tab.merger_sent_prompt=old.merger_sent_prompt.take();
                     tab.merger_git_before=old.merger_git_before;
+                    tab.merger_cleared_through_ms=old.merger_cleared_through_ms;
                     tab.merger_preparing=old.merger_preparing;
                     tab.merger_blocker=old.merger_blocker.take();
                     tab.merger_git=std::mem::take(&mut old.merger_git);
@@ -1218,6 +1247,39 @@ mod tests {
         }
         assert!(discarded_frames<=1,"large script output keeps discarding settled frames: {discarded_frames}");
         assert_eq!(ctx.data(|d|d.get_temp::<factory_protocol::project_checks::Run>(script_dialog_id())).map(|selected|selected.id),Some(run_id));
+    }
+
+    #[test]
+    fn integrator_cleanup_discards_cached_rows_and_rejects_late_pages() {
+        let mut app=crate::tests::fixture();
+        let project=app.settings.project.unwrap();
+        open(&mut app,project);
+        receive(&mut app,project,Ok(MergerView {integration_events:vec![event(1,MergerIntegrationStep::Handoff)],
+            ..Default::default()}));
+        assert_eq!(app.tabs[0].merger_events.len(),1);
+        let ctx=app.backend.context().clone();
+        let order=egui::Id::new(("integrator-task-order",project));
+        ctx.data_mut(|d|d.insert_temp(order,vec!["integration/5".to_string()]));
+        receive(&mut app,project,Ok(MergerView {cleared_through_ms:Some(100),..Default::default()}));
+        assert!(app.tabs[0].merger_events.is_empty());
+        assert!(app.tabs[0].merger_git.is_empty());
+        assert!(app.tabs[0].merger_tasks.is_empty());
+        assert!(app.tabs[0].merger_validations.is_empty());
+        assert!(app.tabs[0].merger_handoffs.is_empty());
+        let output=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                show_tasks(ui,&mut app,0,&[]);
+            });
+        });
+        assert!(ctx.data(|d|d.get_temp::<Vec<String>>(order)).unwrap().is_empty());
+        assert!(!output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(_))),
+            "cleared history must not render stale rows or cleanup notices");
+        receive(&mut app,project,Ok(MergerView {integration_events:vec![event(1,MergerIntegrationStep::Handoff)],
+            ..Default::default()}));
+        assert!(app.tabs[0].merger_events.is_empty());
+        receive(&mut app,project,Ok(MergerView {cleared_through_ms:Some(100),
+            integration_events:vec![event(2,MergerIntegrationStep::Handoff)],..Default::default()}));
+        assert_eq!(app.tabs[0].merger_events.len(),1);
     }
 
     #[test]

@@ -102,7 +102,18 @@ pub(crate) fn response(app: &mut App, id: u64, result: &Result<serde_json::Value
         app.agents.pending = None;
         app.agents.refresh = Some(Instant::now() + Duration::from_secs(5));
         match result.as_ref().map_err(|e| e.message.clone()).and_then(|v| serde_json::from_value(v.clone()).map_err(|e| e.to_string())) {
-            Ok(data) => { app.agents.data = Some(data); app.agents.error = None; }
+            Ok(data) => {
+                let data: ProjectAgents = data;
+                let errors: Vec<_> = data.cleanup.iter().filter_map(|(role, cleanup)| {
+                    let error = cleanup.error.as_ref()?;
+                    (app.agents.data.as_ref().and_then(|old|old.cleanup.get(role))
+                        .and_then(|old|old.error.as_ref()) != Some(error)).then(||error.clone())
+                }).collect();
+                for error in errors {
+                    app.project_notice(crate::app::ToastKind::Error, app.agents.project, error);
+                }
+                app.agents.data = Some(data); app.agents.error = None;
+            }
             Err(error) => app.agents.error = Some(error),
         }
         return true;
@@ -197,7 +208,6 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
         None => (loading_status(view, online).into(), if view.error.is_some() { RED } else { MUTED }, false),
     };
     let description = description();
-    let cleanup = view.data.as_ref().and_then(|data| data.cleanup.get(key));
     let direct_idle = key == "direct" && online && view.error.is_none()
         && view.data.as_ref().and_then(|d| d.working_directs.as_ref()).is_some_and(Vec::is_empty);
     let border = if direct_idle || assignments.is_some_and(|assignments| assignments.is_empty()) { design::IDLE_AGENT_BORDER }
@@ -232,14 +242,6 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
             design::IntentCardPill::status(ui, "", &state, color, None, ui.available_width()).show(ui);
             ui.add(egui::Label::new(egui::RichText::new(description).size(design::LIST_CARD_DETAIL_SIZE).color(MUTED))
                 .wrap().selectable(false));
-            if let Some(cleanup) = cleanup {
-                ui.add(egui::Label::new(egui::RichText::new(crate::tr!("{} Sessions warten auf Löschung", cleanup.pending))
-                    .size(design::FLOW_CARD_META_SIZE).color(MUTED)).wrap().selectable(false));
-                if let Some(error) = &cleanup.error {
-                    ui.add(egui::Label::new(egui::RichText::new(error).size(design::LIST_CARD_DETAIL_SIZE).color(RED))
-                        .wrap().selectable(false));
-                }
-            }
         })
     }).inner;
     let mut label = if steerable { format!("{name} · {}", crate::tr!("Nimmt Prompts an")) } else { name.into() };
@@ -249,7 +251,25 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
 }
 
 #[test]
-fn agent_card_height_follows_wrapped_description_and_cleanup_details() {
+fn cleanup_errors_are_deduplicated_error_toasts() {
+    let mut app = crate::tests::fixture();
+    set_test_data(&mut app, ProjectAgents::default());
+    let mut data = ProjectAgents::default();
+    data.cleanup.insert("merger".into(), factory_protocol::project_agents::CleanupStatus {
+        pending: 1, error: Some("HTTP 503: OpenCode nicht erreichbar".into()),
+    });
+    let before = app.notices.len();
+    for id in [21, 22] {
+        app.agents.pending = Some(id);
+        assert!(response(&mut app, id, &Ok(serde_json::to_value(&data).unwrap())));
+    }
+    assert_eq!(app.notices.len(), before + 1);
+    assert!(matches!(app.notices.last().unwrap().2, crate::app::ToastKind::Error));
+    assert_eq!(app.notices.last().unwrap().0, "HTTP 503: OpenCode nicht erreichbar");
+}
+
+#[test]
+fn agent_card_wraps_description_without_inline_cleanup_status() {
     use factory_protocol::project_agents::CleanupStatus;
 
     let ctx = egui::Context::default();
@@ -262,8 +282,7 @@ fn agent_card_height_follows_wrapped_description_and_cleanup_details() {
                 card = show_card(ui, width, role, view, true).rect;
             });
         });
-        let last_line = view.data.as_ref().unwrap().cleanup.get(role.0)
-            .and_then(|cleanup| cleanup.error.as_deref()).unwrap_or_else(|| (role.3)());
+        let last_line = (role.3)();
         let text_bottom = output.shapes.iter().find_map(|shape| match &shape.shape {
             egui::Shape::Text(text) if text.galley.text() == last_line => {
                 Some(text.pos.y + text.galley.rect.bottom())
@@ -283,7 +302,7 @@ fn agent_card_height_follows_wrapped_description_and_cleanup_details() {
         pending: 2,
         error: Some("HTTP 503".into()),
     });
-    assert!(render(&view, 210.0) > narrow);
+    assert_eq!(render(&view, 210.0), narrow);
 }
 
 #[test]
@@ -490,7 +509,9 @@ pub(crate) fn session_actions(app: &mut App, ui: &egui::Ui, index: usize) -> Opt
 }
 
 pub(crate) fn cleanup_title(role: &str) -> &'static str {
-    if role == "engineer" { crate::tr!("Engineer-Verlauf leeren") } else { crate::tr!("Alte Sessions löschen") }
+    if role == "engineer" { crate::tr!("Engineer-Verlauf leeren") }
+    else if role == "merger" { crate::tr!("Integrator-Verlauf leeren") }
+    else { crate::tr!("Alte Sessions löschen") }
 }
 
 pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, role: &'static str,
@@ -516,6 +537,8 @@ pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, r
             ui.heading(cleanup_title(role));
             if role == "engineer" {
                 ui.label(crate::tr!("Der gesamte Engineer-Gesprächskontext einschließlich früherer Sessions wird dauerhaft gelöscht. Leeren ist bei laufender Arbeit, wartenden Nachrichten oder ausstehenden Veröffentlichungen gesperrt. Intent-, Prüf- und Release-Protokolle bleiben erhalten."));
+            } else if role == "merger" {
+                ui.label(crate::tr!("Beendete Integrator-Sessions und der Projektverlauf werden geleert. Laufende Arbeit ist geschützt. Intent-, Prüf- und Git-Protokolle bleiben erhalten."));
             } else {
                 ui.label(crate::tr!("Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten."));
             }
@@ -538,16 +561,6 @@ pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, r
         }
     }
     if let Some(session) = selected { open_session(app, project, role, &session); }
-}
-
-pub(crate) fn session_cleanup_status(app: &App, ui: &mut egui::Ui, index: usize) {
-    let Some(role) = session_role(app, index) else { return; };
-    if let Some(cleanup) = app.agents.data.as_ref().and_then(|data| data.cleanup.get(role)) {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(crate::tr!("{} Sessions warten auf Löschung", cleanup.pending));
-            if let Some(error) = &cleanup.error { ui.label(error); }
-        });
-    }
 }
 
 pub(crate) fn log_role(app: &App, index: usize) -> Option<&'static str> {

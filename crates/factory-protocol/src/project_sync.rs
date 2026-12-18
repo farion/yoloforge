@@ -254,6 +254,9 @@ pub struct CheckoutState {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct MergerView {
+    /// Invalidates cached project timeline pages after a confirmed clear request.
+    #[serde(default)]
+    pub cleared_through_ms: Option<u64>,
     /// Read model only: ownership comes from integrations and their agent jobs.
     #[serde(default)]
     pub tasks: Vec<MergerTask>,

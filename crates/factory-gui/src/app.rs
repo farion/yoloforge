@@ -411,6 +411,7 @@ pub struct SessionTab {
     pub(crate) merger_integration: Option<factory_protocol::project_sync::MergerIntegrationProgress>,
     pub(crate) merger_tasks: Vec<factory_protocol::project_sync::MergerTask>,
     pub(crate) merger_git_before: Option<u64>,
+    pub(crate) merger_cleared_through_ms: Option<u64>,
     pub(crate) merger_git_next: Option<u64>,
     pub intent: Option<TicketId>,
     pub(crate) phase_log: Option<&'static str>,
@@ -1545,6 +1546,7 @@ impl App {
             merger_integration:None,
             merger_tasks:Vec::new(),
             merger_git_before:None,
+            merger_cleared_through_ms:None,
             merger_git_next:None,
             execution_details: BTreeMap::new(),
             question_details: BTreeMap::new(),
@@ -3109,6 +3111,11 @@ impl App {
                     if result.is_ok() && self.settings.pending.iter().any(|r| r.id == id && r.server == self.server
                         && r.path.starts_with("/v1/projects/") && r.path.ends_with("/agents/engineer/cleanup")) {
                         crate::releases::refresh_engineer_timeline(self);
+                        crate::project_agents::refresh_sessions_after_cleanup(self);
+                    }
+                    if result.is_ok() && self.settings.pending.iter().any(|r| r.id == id && r.server == self.server
+                        && r.path.starts_with("/v1/projects/") && r.path.ends_with("/agents/merger/cleanup")) {
+                        crate::project_merger_view::refresh_after_cleanup(self);
                         crate::project_agents::refresh_sessions_after_cleanup(self);
                     }
                     if result.is_ok() && self.settings.pending.iter().any(|r| r.id==id && r.server==self.server

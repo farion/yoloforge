@@ -82,7 +82,13 @@ final class ProjectAutomation {
     static final class TaskList {
         final Map<String,Task> tasks=new LinkedHashMap<>();
         final Map<String,String> commands=new LinkedHashMap<>();
+        long clearedThrough;
         List<Task> update(JSONObject view,List<TimelineEntry> entries,List<ConversationHistory.Message> messages){
+            long cleared=view.optLong("cleared_through_ms");
+            if(cleared<clearedThrough)return new ArrayList<>(tasks.values());
+            if(cleared>clearedThrough){
+                tasks.clear();commands.clear();clearedThrough=cleared;
+            }
             List<JSONObject> metadataRows=IntentFlow.records(view.optJSONArray("tasks"));
             for(JSONObject metadata:metadataRows){
                 String key="integration/"+metadata.optLong("integration");

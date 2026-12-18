@@ -43213,6 +43213,17 @@
       "protocol.project_sync.MergerView": {
         "type": "object",
         "properties": {
+          "cleared_through_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tasks": {
             "type": "array",
             "items": {
