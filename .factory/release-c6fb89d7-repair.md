@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `0f9a5ac3`
+
+Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
+Runner-to-Factory reporting transport failure. The supplied tail reports no
+Gradle failure. Only this record differs from `e1c455ab`; direct source inspection
+confirms the existing stable-receipt retry wrapper: at most three attempts within
+30 seconds, below the 45-second server lease, with permanent errors propagated.
+No additional code or tooling repair is supported by this evidence.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization before tagging,
+and native platform/package CI. Checks, release inputs and original run history
+remain unchanged. No tests were repeated or new test results claimed. No release,
+services, push, tag, upload or deployment ran.
+
 ## Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106`
 
 HEAD `f1d8b711` has a clean working tree; only this record changed since
