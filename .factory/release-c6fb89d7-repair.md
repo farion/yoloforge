@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Integrator inspection from `c3ca5c4a`
+
+Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
+Runner-to-Factory transport failure, not a Gradle lint diagnostic.
+`crates/factory-runner/src/releases.rs` already retries reporting with one
+receipt and unchanged payload, at most three attempts within 30 seconds.
+Permanent errors propagate; release execution is never retried. The server
+lease remains 45 seconds. This output supports no additional code repair.
+
+Reviewed the Rust/Node/Android preflight, cache-independent 28-second integration
+watchdog, exact-commit release gate, and CI platform/package checks before
+publication. Scripts, checks, `.factory/release.json`, and original run history
+remain unchanged. No tests were repeated or new results claimed. No services,
+release, push, tag, upload, or deployment ran.
+
 ## Integrator inspection at `d56ba702`
 
 The repeated historical tail identifies `ClientError::Transport` (“Factory
