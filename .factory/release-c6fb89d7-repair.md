@@ -3257,3 +3257,19 @@ tags, and CI publication dependencies. Checks, scripts, `.factory/release.json`
 and original run history remain unchanged. No tests were repeated, services
 started, release rerun, push, tag, upload or deployment performed. This commit
 records diagnosis only; it does not claim a new repair.
+
+## Integrator inspection at `b67e7c9d`
+
+Maintenance input `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the
+historical Runner-to-Factory transport failure. The exact message is defined
+by `ClientError::Transport`; the tail contains no Gradle lint failure.
+Source inspection confirms `execute` already uses receipt-stable reporting
+retries: three transient attempts within 30 seconds, without retrying release
+execution. Permanent errors propagate. No additional code repair is supported.
+
+Reviewed the Rust 2021/Node/Android preflight, cache-independent 28-second
+integration watchdog, fresh/resume exact-commit release gates and CI
+platform/package publication dependencies. Scripts, checks, release inputs and
+original run history remain unchanged. No tests were repeated or new results
+claimed. No services, release rerun, push, tag, upload or deployment ran.
+This entry records diagnosis of the existing repair, not a new technical fix.
