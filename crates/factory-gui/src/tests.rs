@@ -4520,7 +4520,7 @@ fn overview_attention_uses_the_requested_project_even_on_an_empty_indexed_page()
 
 #[test]
 fn sidebar_shows_only_intent_drafts_and_working_agents() {
-    use crate::app::{BLUE, MUTED};
+    use crate::app::MUTED;
 
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -6297,7 +6297,7 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     assert!(bottom > 0.0 && text.contains(&"Antwort 70".into()), "{text:?}");
     assert_eq!(pane, initial_pane);
     assert_eq!(app.tabs[0].archives[&root].len(), 32);
-    assert_eq!(app.next_request, request + 1, "pending: {:?}", app.settings.pending);
+    assert_eq!(app.next_request, request + 1, "pending: {:?}", app.settings.pending.iter().map(|p| &p.path).collect::<Vec<_>>());
 
     let id = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap().0;
     app.tabs[0].follow = false;
