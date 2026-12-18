@@ -75,3 +75,18 @@ Ran `bash .factory/validate.sh` once successfully. Full output:
 This is an inspection record, not a new repair. No checks were weakened, scripts
 changed, services started, release rerun, or external effects repeated. Existing
 run history is preserved.
+
+## Inspection at `7004e62e`
+
+The retained failure maps to `ClientError::Transport`, not an Android lint
+diagnostic. Direct inspection confirms that release reporting already retries
+one receipt and unchanged payload up to three times within 30 seconds; permanent
+errors propagate and script execution is not retried. The server lease remains
+45 seconds. The supplied tail establishes no additional defect to repair.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, fresh/resume exact-commit release authorization,
+and CI platform/package publication prerequisites. Scripts, checks, release
+inputs and original run history remain unchanged. No tests were repeated or
+new results claimed; no services, release rerun, push, tag, upload or deployment
+ran. This commit records inspection only.
