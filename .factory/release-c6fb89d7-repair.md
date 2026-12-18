@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `4ea5665f`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+reporting transport failure. `ClientError::Transport` produces the supplied
+message; the tail reports no Gradle failure. Execution already retries reports
+with one receipt and payload, at most three attempts within 30 seconds, below
+the 45-second server lease. It does not retry release execution.
+
+Only this record differs from repair baseline `e1c455ab`; no additional code
+repair is supported. Inspected the 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release gate, native platform/package
+CI and publication ordering. Scripts, checks, release inputs and original run
+history remain unchanged. No tests were repeated, and no service, release,
+push, tag, upload or deployment ran.
+
 ## Reinspection at `1ba9179e`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
