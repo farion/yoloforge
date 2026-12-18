@@ -180,3 +180,20 @@ passed once, including 11 API tests; output:
 The cache-independent 28-second watchdog, release scripts, checks, release input
 contract and original run history remain unchanged. No services started, release
 rerun, push, tag, upload or deployment occurred. This records verification only.
+
+## Inspection at `6e0ef88e`
+
+The retained tail reports Runner-to-Factory transport loss, not an Android lint
+diagnostic. Direct inspection confirms the existing `report_reliably` repair:
+one receipt and payload, at most three transient attempts within 30 seconds,
+permanent errors propagated, and no release execution replay. Server receipt
+writes are transactional and the lease is 45 seconds. The supplied output
+does not establish another technical defect warranting a safe code change.
+
+Reviewed Rust/Node/Android preflight, exact-commit fresh/resume authorization,
+and CI platform/package prerequisites before publication. Ran
+`bash .factory/validate.sh` once successfully; output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-6e0ef88e-validation.log`.
+The compilation-free 28-second watchdog, release scripts, checks, input contract
+and original run history remain unchanged. This records verification only.
+No services, release rerun, push, tag, upload or deployment occurred.
