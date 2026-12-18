@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `2c5f8827`
+
+Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` again supplies the retained
+Runner-to-Factory transport failure, not a Gradle diagnostic. Direct inspection
+confirms the existing repair in `crates/factory-runner/src/releases.rs`: a stable
+report receipt, at most three transient-error attempts within 30 seconds, and
+permanent-error propagation without retrying release execution. Server receipt
+deduplication and the 45-second lease remain in place.
+
+Reviewed the 28-second integration watchdog, full Rust/Node/Android preflight,
+exact-commit release authorization before tagging, and native platform/package
+CI. No additional product or script repair is supported by this repeated log.
+Checks, release inputs and original run history remain unchanged. No tests were
+repeated or new test results claimed; no services, release, push, tag, upload or
+deployment ran.
+
 ## Reinspection at `29840025`
 
 Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
