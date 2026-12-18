@@ -277,26 +277,8 @@ pub(super) async fn listen(
         return invalid();
     }
     let registration = entry.registration;
-    let supports_checks=entry.input.capabilities.iter().any(|c|c==factory_protocol::project_checks::CAPABILITY);
-    if supports_checks {
-        let observations=observations.clone();
-        let choices=observations.iter().map(|o|AvailableRunner {id:runner,name:entry.input.name.clone(),checks:o.checks.clone(),
-            agent_ready:matches!(entry.input.opencode,OpenCodeStatus::Ready {..}),
-            checkout:o.checkout.clone(),configuration:o.configuration.clone()}).collect::<Vec<_>>();
-        let store=app.store.clone();
-        // Never hold the registry/listener locks while admitting agent work.
-        drop(registry);
-        drop(listeners);
-        let _=tokio::task::spawn_blocking(move || -> std::result::Result<(),StoreError> {
-            for (observation,choice) in observations.into_iter().zip(choices) {
-                store.integrator_observe(observation.checkout.project,choice,&observation.checks)?;
-            }
-            Ok(())
-        }).await;
-        listeners=app.releases.lock().await;
-        let registry=app.registry.read().await;
-        if registry.entries.get(&runner).is_none_or(|entry|entry.registration!=registration) {return invalid();}
-    } else {drop(registry);}
+    // Observations describe release availability; polling must not start agents.
+    drop(registry);
     let (sender, mut receiver) = oneshot::channel();
     // Observations survive poll boundaries; queued admission is bound to the
     // registration and delivered exactly once by the next poll.
