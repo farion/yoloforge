@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `98c39bf4`
+
+Request `43460f3e0de964e0730faece423258c0cf2d3a3d` retains the historical
+Runner-to-Factory transport failure, not an Android lint diagnostic. Source
+inspection confirms that reporting already preserves one receipt and payload
+for up to three transient attempts within 30 seconds; permanent errors
+propagate, and execution is not replayed. Server receipt writes are
+transactional with a 45-second lease. No additional repair is supported by
+the supplied tail.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, fresh/resume exact-commit authorization and CI
+platform/package publication prerequisites. Scripts, checks, release inputs
+and prior run history remain unchanged. No tests were repeated or new results
+claimed; no services, release rerun, push, tag, upload or deployment ran.
+
 ## Maintenance inspection from `6ee9dc8b`
 
 Request `43460f3e0de964e0730faece423258c0cf2d3a3d` supplies the historical
