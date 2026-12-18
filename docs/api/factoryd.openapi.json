@@ -43810,6 +43810,16 @@
       "protocol.releases.Update": {
         "type": "object",
         "properties": {
+          "report_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.RequestId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "log": {
             "type": "string"
           },

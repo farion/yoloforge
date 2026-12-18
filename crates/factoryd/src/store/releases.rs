@@ -451,6 +451,28 @@ impl Store {
         if release.runner != runner {
             return Err(StoreError::NotFound);
         }
+        // Replays still have to satisfy checkout and cancellation invariants.
+        if let (Some(expected), Some((commit, _))) =
+            (release.checkout_commit.as_deref(), update.checkout.as_ref())
+        {
+            if expected != commit { return Err(StoreError::WorkConflict); }
+        }
+        if update.finish == Some(Status::Cancelled) && !cancel {
+            return Err(StoreError::Invalid("Release was not cancelled"));
+        }
+        if let Some(report_id) = update.report_id {
+            let previous: Option<String> = tx.query_row(
+                "SELECT last_report_id FROM project_releases WHERE id=$1",
+                [id.to_string()], |row| row.get(0),
+            )?;
+            if same_report(previous.as_deref(), report_id) {
+                // Refresh the lease and re-read cancellation, but never append
+                // output twice when the first response was lost in transit.
+                save(&tx, &release, &log)?;
+                tx.commit()?;
+                return Ok(if cancel { Directive::Cancel } else { Directive::Continue });
+            }
+        }
         if release.checkout_commit.is_none() {
             if let Some((commit, dirty)) = update.checkout {
                 release.checkout_commit = Some(commit);
@@ -463,12 +485,11 @@ impl Store {
         }
         append(&mut log, &update.log);
         if let Some(finish) = update.finish {
-            if finish == Status::Cancelled && !cancel {
-                return Err(StoreError::Invalid("Release was not cancelled"));
-            }
             release.status = finish;
         }
         save(&tx, &release, &log)?;
+        tx.execute("UPDATE project_releases SET last_report_id=$2 WHERE id=$1",
+            params![id.to_string(), update.report_id.map(|id| id.to_string())])?;
         if release.status==Status::Failed {
             super::project_checks::request_release_repair(&tx,release.project,release.id)?;
         }
@@ -493,6 +514,10 @@ impl Store {
         }
         Ok(())
     }
+}
+
+fn same_report(previous: Option<&str>, report_id: RequestId) -> bool {
+    previous == Some(report_id.to_string().as_str())
 }
 
 pub(crate) enum GithubClaim {
@@ -588,6 +613,16 @@ fn save(tx: &Transaction<'_>, run: &Release, log: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_release_report_receipts_only_match_the_same_update() {
+        let report = RequestId::new();
+        assert!(!same_report(None, report));
+        assert!(!same_report(Some(&RequestId::new().to_string()), report));
+        assert!(same_report(Some(&report.to_string()), report));
+        let migration = include_str!("../../postgres/138_release_report_receipt.sql");
+        assert!(migration.contains("ALTER TABLE project_releases ADD COLUMN last_report_id"));
+    }
 
     #[test]
     fn releases_allow_project_work_and_never_redispatch() {
@@ -698,19 +733,27 @@ mod tests {
                 .update_release(runner, registration, run.id, update)
                 .unwrap()
         };
-        assert_eq!(
-            update(Update {
-                log: "first\n".into(),
-                checkout: Some(("b".repeat(40), true)),
-                finish: None
-            }),
-            Directive::Continue
-        );
+        let first = Update {
+            report_id: Some(RequestId::new()),
+            log: "first\n".into(),
+            checkout: Some(("b".repeat(40), true)),
+            ..Default::default()
+        };
+        assert_eq!(update(first.clone()), Directive::Continue);
+        assert_eq!(update(first.clone()), Directive::Continue);
+        assert!(store.update_release(runner, registration, run.id, Update {
+            checkout: Some(("c".repeat(40), true)), ..first.clone()
+        }).is_err(), "a receipt must not bypass the commit pin");
+        assert!(store.update_release(runner, registration, run.id, Update {
+            finish: Some(Status::Cancelled), ..first.clone()
+        }).is_err(), "a receipt must not bypass cancellation admission");
         assert_eq!(
             store.release_detail(project.id, run.id).unwrap().log,
             "first\n"
         );
         store.cancel_release(project.id, run.id).unwrap();
+        assert_eq!(update(first), Directive::Cancel);
+        assert_eq!(store.release_detail(project.id, run.id).unwrap().log, "first\n");
         let stopping = store.release_detail(project.id, run.id).unwrap().release;
         assert_eq!(stopping.status, Status::Running);
         assert!(stopping.cancel_requested);

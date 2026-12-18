@@ -313,9 +313,9 @@ fn prepare(job: &Job) -> Result<(PathBuf, String, bool, tempfile::NamedTempFile)
 async fn execute(client: &FactoryClient, runner: RunnerId, registration: RegistrationId, job: Job,cache_root:&Path) {
     let id = job.run.id;
     let report = |update| async move {
-        client
-            .update_release(runner, registration, id, &update)
-            .await
+        report_reliably(&|update| async move {
+            client.update_release(runner, registration, id, &update).await
+        }, update, Duration::from_millis(250)).await
     };
     let inspect = job.clone();
     let workspace_root = cache_root.to_owned();
@@ -335,6 +335,32 @@ async fn execute(client: &FactoryClient, runner: RunnerId, registration: Registr
         })
         .await;
     }
+}
+
+// Retry reports, never release execution. Keep one receipt ID and payload until
+// acknowledged; the server commits that receipt atomically with the log append.
+// The total deadline stays below the server's 45-second execution lease.
+async fn report_reliably<F, Fut>(
+    report: &F, mut update: Update, delay: Duration,
+) -> Result<Directive, factory_protocol::client::ClientError>
+where
+    F: Fn(Update) -> Fut,
+    Fut: std::future::Future<Output = Result<Directive, factory_protocol::client::ClientError>>,
+{
+    use factory_protocol::client::ClientError;
+    update.report_id = Some(update.report_id.unwrap_or_else(RequestId::new));
+    tokio::time::timeout(Duration::from_secs(30), async {
+        for attempt in 0..3 {
+            match report(update.clone()).await {
+                Err(error) if attempt < 2 && (matches!(&error, ClientError::Transport)
+                    || matches!(&error, ClientError::Http { status, .. } if status.is_server_error())) => {
+                    tokio::time::sleep(delay).await;
+                }
+                result => return result,
+            }
+        }
+        unreachable!()
+    }).await.unwrap_or(Err(ClientError::Transport))
 }
 
 #[cfg(all(test, unix))]
@@ -516,6 +542,57 @@ async fn copy_output(mut pipe: impl AsyncRead + Unpin, tx: mpsc::Sender<String>)
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[tokio::test]
+    async fn release_reporting_retries_transient_errors_with_one_receipt_and_payload() {
+        use factory_protocol::client::ClientError;
+        for directive in [Directive::Continue, Directive::Cancel, Directive::Stop] {
+            let updates = Mutex::new(Vec::<Update>::new());
+            let report = |update: Update| {
+                let mut updates = updates.lock().unwrap();
+                updates.push(update);
+                std::future::ready(match updates.len() {
+                    1 => Err(ClientError::Transport),
+                    2 => Err(ClientError::Http {
+                        status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                        code: None, current_revision: None,
+                    }),
+                    _ => Ok(directive),
+                })
+            };
+            let input = Update {
+                log: "retained output\n".into(),
+                finish: Some(Status::Failed),
+                ..Default::default()
+            };
+            assert_eq!(report_reliably(&report, input, Duration::ZERO).await.unwrap(), directive);
+            let updates = updates.into_inner().unwrap();
+            assert_eq!(updates.len(), 3);
+            assert!(updates[0].report_id.is_some());
+            for update in &updates {
+                assert_eq!(update.report_id, updates[0].report_id);
+                assert_eq!(update.log, "retained output\n");
+                assert_eq!(update.finish, Some(Status::Failed));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn release_reporting_bounds_outages_and_does_not_retry_permanent_errors() {
+        use factory_protocol::client::ClientError;
+        for transient in [false, true] {
+            let calls = Mutex::new(0);
+            let report = |_: Update| {
+                *calls.lock().unwrap() += 1;
+                std::future::ready(Err(if transient { ClientError::Transport } else {
+                    ClientError::Http { status: reqwest::StatusCode::FORBIDDEN,
+                        code: None, current_revision: None }
+                }))
+            };
+            assert!(report_reliably(&report, Update::default(), Duration::ZERO).await.is_err());
+            assert_eq!(*calls.lock().unwrap(), if transient { 3 } else { 1 });
+        }
+    }
 
     #[tokio::test]
     async fn releases_discover_and_execute_the_confirmed_snapshot_without_personal_files() {

@@ -279,6 +279,9 @@ pub struct Job {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Update {
+    /// Stable across retries of one report; absent for older runners.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_id: Option<RequestId>,
     pub log: String,
     pub checkout: Option<(String, bool)>,
     pub finish: Option<Status>,
@@ -296,6 +299,18 @@ pub enum Directive {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn release_update_receipts_are_optional_for_older_runners() {
+        let legacy = json!({"log":"old output","checkout":null,"finish":null});
+        let old: Update = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(old.report_id, None);
+        assert_eq!(serde_json::to_value(old).unwrap(), legacy);
+        let receipt = RequestId::new();
+        let update = Update { report_id: Some(receipt), ..Default::default() };
+        let restored: Update = serde_json::from_value(serde_json::to_value(update).unwrap()).unwrap();
+        assert_eq!(restored.report_id, Some(receipt));
+    }
 
     #[test]
     fn validates_schema_and_keeps_false_and_zero_as_values() {

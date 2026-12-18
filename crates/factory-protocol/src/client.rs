@@ -270,7 +270,9 @@ impl FactoryClient {
     }
 
     pub async fn update_release(&self, runner: RunnerId, registration: RegistrationId, id: RequestId, update: &releases::Update) -> Result<releases::Directive, ClientError> {
-        let timeout = if update.finish == Some(releases::Status::Succeeded) { 25 } else { 2 };
+        // Progress reports share the runner's 30-second bounded retry window.
+        // Allow a busy build host time to respond without losing the lease.
+        let timeout = if update.finish == Some(releases::Status::Succeeded) { 25 } else { 8 };
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/releases/{id}", self.base))
             .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(timeout)).json(update).send().await).await
     }
