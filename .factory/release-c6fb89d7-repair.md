@@ -232,6 +232,24 @@ platform/package CI publication ordering. Scripts, checks, release input contrac
 and original run history remain unchanged. No tests were repeated or new test
 results claimed. No services, release, push, tag, upload or deployment ran.
 
+## Integrator reinspection: merge 9f30edf7df7664d4dc0c3d19584c49a941c5f2b1
+
+Starting checkout: `9b2da5db`, with a clean working tree. The retained tail
+reports a Runner-to-Factory transport failure, not a Gradle lint diagnostic.
+Current `execute` routes reports through `report_reliably`: one receipt and
+payload across at most three transient-error attempts within 30 seconds.
+Response-body transport failures remain retryable; server saves renew the
+45-second execution lease. Permanent errors still fail closed, and release
+execution itself is not retried. No additional defect is established.
+
+Inspected the Rust/Node/Android preflight, exact-commit release authorization,
+and CI native platform/package publication ordering. The cache-independent
+28-second integration watchdog, full release checks, `.factory/release.json`
+input contract, and original run history remain unchanged. No scripts or
+product code changed. Previously successful tests were not repeated solely
+for evidence; no new test execution is claimed. No services, release, push,
+tag, upload, deployment, or other external effect was started.
+
 ## Integrator reinspection from `6dcf0b08`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
