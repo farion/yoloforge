@@ -430,7 +430,7 @@ final class FactoryStyle {
             return;
         }
         Drawable glyph=view.getContext().getDrawable(icon).mutate();
-        glyph.setTint(color);
+        glyph.setTint(android.graphics.Color.WHITE);
         if(color==BLUE&&view instanceof StatusPill pill) {
             var rotation=new android.graphics.drawable.RotateDrawable();
             rotation.setDrawable(glyph);
