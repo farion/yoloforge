@@ -3073,3 +3073,18 @@ and CI platform/package dependencies before publication. The cache-independent
 run history remain unchanged. No tests were repeated or new results claimed.
 No services, release, push, tag, upload or deployment ran. This commit records
 diagnosis only, not a new code fix.
+## Integrator verification for `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1`
+
+The retained failure is Runner-to-Factory reporting transport loss, not a
+reported Gradle failure. At `446858d8`, `execute` already uses
+`report_reliably`: one receipt and payload, up to three transient-error attempts
+within 30 seconds; permanent errors propagate. Server receipt and log updates
+are transactional. Reporting retries never repeat release execution.
+
+No additional defect is established by this historical tail; no speculative
+code change was made. Inspected the Rust/Node/Android preflight, 28-second
+integration watchdog, fresh/resume exact-commit authorization, and CI native
+platform/package publication dependencies. Gates and `.factory/release.json`
+remain unchanged. Original history is preserved. No tests were repeated, and
+no services, release, push, tag, upload, or deployment ran. This is a diagnosis
+record, not a new technical repair.
