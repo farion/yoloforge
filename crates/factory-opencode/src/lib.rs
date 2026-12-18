@@ -47,6 +47,61 @@ pub struct OpenCodeClient {
     registration: ServiceRegistration,
 }
 
+/// Registration rejection, distinct from a transport failure. In particular,
+/// authentication/permission errors must never be treated as transient outages.
+#[derive(Debug)]
+pub struct McpRegistrationRejected(pub StatusCode);
+
+impl std::fmt::Display for McpRegistrationRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "OpenCode hat die MCP-Registrierung abgelehnt (HTTP {})", self.0)
+    }
+}
+impl std::error::Error for McpRegistrationRejected {}
+
+pub fn retryable_mcp_registration(error: &anyhow::Error) -> bool {
+    if let Some(rejected) = error.downcast_ref::<McpRegistrationRejected>() {
+        return rejected.0.is_server_error()
+            || matches!(rejected.0, StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS);
+    }
+    error.downcast_ref::<reqwest::Error>().is_some_and(|e|
+        e.is_connect() || e.is_timeout() || e.is_request() || e.is_body())
+}
+
+#[tokio::test]
+async fn mcp_registration_preserves_disconnect_and_timeout_causes() {
+    for timeout in [false, true] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            // Read the request, then either drop the connection or hold it open.
+            use tokio::io::AsyncReadExt;
+            let mut buffer = [0; 4096];
+            let _ = socket.read(&mut buffer).await;
+            if timeout { std::future::pending::<()>().await; }
+        });
+        let client = OpenCodeClient::with_credentials(url, "test".into(), Duration::from_millis(100)).unwrap();
+        let error = client.connect_local_mcp("/prepared", "yf-test", &["test".into()]).await.unwrap_err();
+        assert!(retryable_mcp_registration(&error), "{error:#}");
+        let cause = error.downcast_ref::<reqwest::Error>().expect("typed transport cause preserved");
+        assert_eq!(cause.is_timeout(), timeout);
+        assert!(format!("{error:#}").contains("yf-test"));
+        assert!(error.chain().count() > 1);
+        server.abort();
+    }
+}
+
+#[test]
+fn mcp_registration_retries_transient_http_errors_but_not_permissions() {
+    for (status, retry) in [(408, true), (429, true), (500, true), (503, true),
+        (400, false), (401, false), (403, false), (404, false)] {
+        let error = anyhow::Error::new(McpRegistrationRejected(StatusCode::from_u16(status).unwrap()));
+        assert_eq!(retryable_mcp_registration(&error), retry);
+        assert!(error.to_string().contains(&status.to_string()));
+    }
+}
+
 fn claude_agent_model_ids(value: &serde_json::Value) -> Result<Vec<String>> {
     let models = value["data"].as_array().context("Invalid OpenCode model catalog")?;
     let mut ids: Vec<_> = models.iter()
@@ -912,8 +967,11 @@ impl OpenCodeClient {
         )).basic_auth("opencode", Some(&self.registration.password))
             .query(&[("location[directory]", directory)])
             .json(&serde_json::json!({"config":config}))
-            .send().await.map_err(|_| anyhow::anyhow!("OpenCode MCP connection unavailable"))?;
-        ensure!(response.status() == reqwest::StatusCode::NO_CONTENT, "OpenCode did not accept MCP");
+            .send().await.map_err(|error| error.without_url())
+            .with_context(|| format!("OpenCode MCP-Registrierung für {name} nicht erreichbar"))?;
+        if response.status() != StatusCode::NO_CONTENT {
+            return Err(McpRegistrationRejected(response.status()).into());
+        }
         Ok(())
     }
     /// Archive without deleting history. Repeating this update is a native no-op.

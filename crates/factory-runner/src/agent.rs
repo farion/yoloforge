@@ -29,7 +29,7 @@ pub struct Execution {
     pub(crate) interrupt_attempted: bool,
     #[serde(default)]
     pub(crate) previous_assistant: Option<String>,
-    // Legacy journal value only; MCP readiness no longer gates prompt delivery.
+    // Durable registration backoff only, not MCP transport-readiness polling.
     #[serde(default)]
     pub(crate) mcp_retry_after_ms: u64,
     // Legacy journal value; runtime integrations are registered at submission.
@@ -501,6 +501,7 @@ pub async fn step_with_startup(journal: &Journal, record: &mut Record, args: &Ar
     // Keep the last confirmed question snapshot across polls and restarts.
     // An empty native projection is not evidence that the user answered.
     let command = record.command.clone();
+    if let Some(waiting) = mcp_registration_wait(record, registration_now_ms()) { return Ok(waiting); }
     if !args.allows_local_models() && command.agent_spec.as_ref().is_some_and(|spec|
         spec.profile.provider_id == factory_protocol::models::CLAUDE_AGENT_ACCESS) {
         return Ok(progress(&command, AgentPhase::Failed, "Claude Agent requires a local Runner without container containment"));
@@ -1285,30 +1286,15 @@ async fn advance(
             // Register only once all other submission prerequisites are met.
             // Do not inspect or wait for the MCP transports OpenCode starts.
             startup.show("harness", "");
-            if let Err(error) = crate::local_mcp::configure(client, &execution.workspace.path, factory, &command).await {
-                if let Some(denied) = error.downcast_ref::<crate::local_mcp::RemoteAccessDenied>() {
-                    record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::McpProblem);
-                    return Ok(progress(&command, AgentPhase::Unknown, format!("{MCP_REMOTE_ACCESS_BLOCKER}{}", denied.0)));
-                }
-                return Err(error);
+            // Preserve the exact prepared message before any registration write.
+            record.agent.as_mut().unwrap().input_prompt = Some(prompt.clone());
+            tokio::task::block_in_place(|| journal.save(record))?;
+            if let Some(waiting) = register_prompt_mcps(client, journal, record, factory).await? {
+                return Ok(waiting);
             }
         }
-        record.agent.as_mut().unwrap().input_prompt = Some(prompt.clone());
-        record.agent.as_mut().unwrap().prompt_attempted = true;
-        record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::DeliverPrompt);
-        tokio::task::block_in_place(|| journal.save(record))?;
         startup.show("send", "");
-        client
-            .prompt_with_materialized_files(
-                &session_id,
-                &message_id,
-                &prompt,
-                &spec.images,
-                &spec.files,
-                false,
-            )
-            .await?;
-        record.agent.as_mut().unwrap().recovery=None;
+        admit_prepared_prompt(client, journal, record, &prompt).await?;
         if manual_session {
             // The POST receipt is for the inbox, not delivery. Check the exact
             // message now, so a running turn needn't wait for another Runner poll.
@@ -1679,6 +1665,84 @@ async fn advance(
         }
     }
     settle_inactive(journal, record, client, &command).await
+}
+
+// A fixed, capped backoff keeps retries bounded without a sleeping Runner task
+// or a second durable copy of the pending message/error. The command's existing
+// progress row retains the cause; the execution retains its next retry deadline.
+const MCP_REGISTRATION_BACKOFF_MS: u64 = 5_000;
+
+fn registration_now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_millis().min(u64::MAX as u128) as u64
+}
+
+fn mcp_registration_wait(record: &mut Record, now: u64) -> Option<AgentProgress> {
+    let execution = record.agent.as_mut()?;
+    if execution.prompt_attempted || execution.mcp_retry_after_ms <= now { return None; }
+    execution.recovery = Some(factory_protocol::AgentRecoveryAction::McpProblem);
+    Some(progress(&record.command, AgentPhase::Starting,
+        record.command.agent_progress.as_ref().map(|p| p.summary.as_str())
+            .unwrap_or("MCP-Registrierung wartet auf automatische Wiederholung; Nachricht bleibt gespeichert")))
+}
+
+fn retryable_registration(error: &anyhow::Error) -> bool {
+    if factory_opencode::retryable_mcp_registration(error) { return true; }
+    // Remote leases can fail before the OpenCode PUT. Keep permission denials
+    // distinct and revalidate the lease on every subsequent registration attempt.
+    matches!(error.downcast_ref::<factory_protocol::client::ClientError>(),
+        Some(factory_protocol::client::ClientError::Http { status, .. })
+            if status.is_server_error() || matches!(status.as_u16(), 408 | 429))
+        || matches!(error.downcast_ref::<factory_protocol::client::ClientError>(),
+            Some(factory_protocol::client::ClientError::Transport))
+}
+
+async fn register_prompt_mcps(client: &OpenCodeClient, journal: &Journal, record: &mut Record,
+    factory: Option<(&FactoryClient, RegistrationId)>) -> Result<Option<AgentProgress>>
+{
+    if let Some(waiting) = mcp_registration_wait(record, registration_now_ms()) { return Ok(Some(waiting)); }
+    let execution = record.agent.as_ref().context("Agent journal missing")?;
+    // Admission may already have succeeded even when its HTTP reply was lost.
+    // Never re-register or reset the durable delivery boundary in that case.
+    if execution.prompt_attempted { return Ok(None); }
+    if let Err(error) = crate::local_mcp::configure(client, &execution.workspace.path, factory, &record.command).await {
+        if let Some(denied) = error.downcast_ref::<crate::local_mcp::RemoteAccessDenied>() {
+            record.agent.as_mut().unwrap().recovery = Some(factory_protocol::AgentRecoveryAction::McpProblem);
+            return Ok(Some(progress(&record.command, AgentPhase::Unknown, format!("{MCP_REMOTE_ACCESS_BLOCKER}{}", denied.0))));
+        }
+        if !retryable_registration(&error) { return Err(error); }
+        let retry = defer_mcp_registration(record, registration_now_ms(), &error);
+        tokio::task::block_in_place(|| journal.save(record))?;
+        return Ok(Some(retry));
+    }
+    record.agent.as_mut().unwrap().mcp_retry_after_ms = 0;
+    Ok(None)
+}
+
+async fn admit_prepared_prompt(client: &OpenCodeClient, journal: &Journal, record: &mut Record, prompt: &str) -> Result<()> {
+    let execution = record.agent.as_mut().context("Agent journal missing")?;
+    if execution.prompt_attempted { return Ok(()); }
+    ensure!(execution.mcp_retry_after_ms == 0, "MCP-Registrierung wartet noch auf Wiederholung");
+    execution.input_prompt = Some(prompt.to_owned());
+    execution.prompt_attempted = true;
+    execution.recovery = Some(factory_protocol::AgentRecoveryAction::DeliverPrompt);
+    tokio::task::block_in_place(|| journal.save(record))?;
+    let spec = record.command.agent_spec.as_ref().context("Agent spec missing")?;
+    client.prompt_with_materialized_files(&record.command.session_id(), &agent_message_id(record.command.id),
+        prompt, &spec.images, &spec.files, false).await?;
+    record.agent.as_mut().unwrap().recovery = None;
+    Ok(())
+}
+
+fn defer_mcp_registration(record: &mut Record, now: u64, error: &anyhow::Error) -> AgentProgress {
+    let execution = record.agent.as_mut().unwrap();
+    debug_assert!(!execution.prompt_attempted);
+    execution.mcp_retry_after_ms = now.saturating_add(MCP_REGISTRATION_BACKOFF_MS);
+    execution.recovery = Some(factory_protocol::AgentRecoveryAction::McpProblem);
+    let retry = progress(&record.command, AgentPhase::Starting, format!(
+        "MCP-Registrierung fehlgeschlagen: {error:#}. Automatische Wiederholung mit 5 Sekunden Backoff; Nachricht bleibt gespeichert."));
+    record.command.agent_progress = Some(retry.clone());
+    retry
 }
 
 fn same_review_intent(spec: &AgentSpec, previous: &RunnerCommand) -> bool {
@@ -2453,6 +2517,105 @@ mod tests {
         posts: Arc<AtomicUsize>,
         info_reads: Arc<AtomicUsize>,
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn mcp_registration_resumes_saved_continuation_and_admits_exactly_once() {
+        for lose_receipt in [false, true] {
+            let registrations = Arc::new(AtomicUsize::new(0));
+            let deliveries = Arc::new(AtomicUsize::new(0));
+            let runner = RunnerId::new();
+            let command: RunnerCommand = serde_json::from_value(json!({
+                "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+                "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,
+                "agent_spec":{"prompt":"Weiter mit der Nutzernachricht","profile":ExecutionProfile::default(),
+                    "continuation":{"root_command_id":CommandId::new(),"previous_command_id":CommandId::new()},
+                    "local_mcps":[{"id":"test","name":"Test","command":["test"],"all_runners":true,"runners":[]}]}
+            })).unwrap();
+            let expected_id = agent_message_id(command.id);
+            let prepared = "Weiter mit der Nutzernachricht\nBereitgestellte Anhänge";
+            let app = Router::new().fallback({
+                let (registrations, deliveries) = (registrations.clone(), deliveries.clone());
+                move |request: Request| {
+                    let (registrations, deliveries, expected_id) =
+                        (registrations.clone(), deliveries.clone(), expected_id.clone());
+                    async move {
+                        if request.uri().path().starts_with("/api/experimental/mcp/") {
+                            return if registrations.fetch_add(1, Ordering::SeqCst) == 0 {
+                                axum::http::StatusCode::SERVICE_UNAVAILABLE
+                            } else { axum::http::StatusCode::NO_CONTENT }.into_response();
+                        }
+                        assert!(request.uri().path().ends_with("/prompt"));
+                        let body = axum::body::to_bytes(request.into_body(), 16_384).await.unwrap();
+                        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                        assert_eq!(body["id"], expected_id);
+                        assert_eq!(body["text"], prepared);
+                        assert_eq!(deliveries.fetch_add(1, Ordering::SeqCst), 0);
+                        if lose_receipt { axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response() }
+                        else { Json(json!({"data":{"id":expected_id,"payload":{"text":prepared}}})).into_response() }
+                    }
+                }
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let client = OpenCodeClient::from_credentials(endpoint.clone(), "test".into()).unwrap();
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("journal.db");
+            let journal = Journal::open(&path, "http://localhost:7432", runner).unwrap();
+            let mut record = journal.receive(command.clone()).unwrap();
+            record.agent = Some(serde_json::from_value(json!({
+                "workspace":{"path":"/prepared","branch":"test","base_commit":"a".repeat(40)},
+                "endpoint":endpoint,"session_attempted":true,"prompt_attempted":false,"input_prompt":prepared
+            })).unwrap());
+            journal.save(&record).unwrap();
+            let retry = register_prompt_mcps(&client, &journal, &mut record, None).await.unwrap().unwrap();
+            assert_eq!(retry.phase, AgentPhase::Starting, "A continuation must not fail before delivery");
+            assert!(retry.summary.contains("503"));
+            assert!(retry.summary.contains("5 Sekunden"));
+            assert!(record.agent.as_ref().unwrap().mcp_retry_after_ms > registration_now_ms());
+            assert!(!record.agent.as_ref().unwrap().prompt_attempted);
+            drop(journal);
+            let journal = Journal::open(&path, "http://localhost:7432", runner).unwrap();
+            let mut record = journal.receive(command.clone()).unwrap();
+            assert_eq!(record.agent.as_ref().unwrap().input_prompt.as_deref(), Some(prepared));
+            assert_eq!(record.command.agent_progress.as_ref().unwrap().summary, retry.summary);
+            for _ in 0..3 {
+                assert!(register_prompt_mcps(&client, &journal, &mut record, None).await.unwrap().is_some());
+            }
+            assert_eq!(registrations.load(Ordering::SeqCst), 1, "Restart must respect the saved backoff");
+            assert_eq!(deliveries.load(Ordering::SeqCst), 0);
+            // Advance the durable deadline without a sleeping test or infrastructure.
+            record.agent.as_mut().unwrap().mcp_retry_after_ms = 1;
+            journal.save(&record).unwrap();
+            assert!(register_prompt_mcps(&client, &journal, &mut record, None).await.unwrap().is_none());
+            assert_eq!(record.agent.as_ref().unwrap().mcp_retry_after_ms, 0);
+            let result = admit_prepared_prompt(&client, &journal, &mut record, prepared).await;
+            assert_eq!(result.is_err(), lose_receipt);
+            drop(journal);
+            let journal = Journal::open(&path, "http://localhost:7432", runner).unwrap();
+            let mut record = journal.receive(command).unwrap();
+            assert!(record.agent.as_ref().unwrap().prompt_attempted);
+            register_prompt_mcps(&client, &journal, &mut record, None).await.unwrap();
+            admit_prepared_prompt(&client, &journal, &mut record, prepared).await.unwrap();
+            assert_eq!(registrations.load(Ordering::SeqCst), 2);
+            assert_eq!(deliveries.load(Ordering::SeqCst), 1, "Lost receipts must reconcile, not duplicate delivery");
+            server.abort();
+        }
+    }
+
+    #[test]
+    fn mcp_registration_lease_denials_are_not_transient() {
+        use factory_protocol::client::ClientError;
+        assert!(retryable_registration(&ClientError::Transport.into()));
+        for (status, retry) in [(403, false), (401, false), (429, true), (503, true)] {
+            let error = ClientError::Http {
+                status: reqwest::StatusCode::from_u16(status).unwrap(), code: None, current_revision: None,
+            };
+            assert_eq!(retryable_registration(&error.into()), retry);
+        }
+        assert!(!retryable_registration(&crate::local_mcp::RemoteAccessDenied("github".into()).into()));
+    }
+
     async fn api(State(fake): State<Fake>, request: Request) -> axum::response::Response {
         if request.method() != axum::http::Method::GET {
             fake.posts.fetch_add(1, Ordering::SeqCst);
