@@ -1769,7 +1769,12 @@ pub(crate) fn navigation_row_with_agent_actions(
 pub(crate) fn agent_navigation_button(
     ui: &mut egui::Ui, icon: &str, label: &str, working: bool, animate: bool, blocked: Option<&str>,
 ) -> egui::Response {
-    let response = button(ui, egui::Button::new(()).min_size(egui::vec2(48.0, ICON_BUTTON_SIZE)), blocked);
+    let response = ui.scope(|ui| {
+        let hovered = &mut ui.visuals_mut().widgets.hovered;
+        hovered.bg_fill = NESTED_ACTION_HOVER_FILL;
+        hovered.weak_bg_fill = NESTED_ACTION_HOVER_FILL;
+        button(ui, egui::Button::new(()).min_size(egui::vec2(48.0, ICON_BUTTON_SIZE)), blocked)
+    }).inner;
     let center = response.rect.center();
     let color = ui.style().interact(&response).text_color();
     let icon_center = center + egui::vec2(if working { 10.0 } else { 0.0 }, 0.0);
@@ -2621,6 +2626,47 @@ mod tests {
             }).collect();
             assert!(lines.len()>=2);
             assert!(lines.iter().all(|color|*color==super::SEPARATOR_COLOR));
+        }
+    }
+
+    #[test]
+    fn agent_buttons_hover_lighter_without_changing_other_buttons() {
+        let app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let draw = |events| {
+            let mut rects = Vec::new();
+            let output = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    for (icon, label, working) in [
+                        (egui_phosphor::regular::HARD_HAT, "Project Engineer", false),
+                        (egui_phosphor::regular::PLUGS_CONNECTED, "Integrator", true),
+                    ] {
+                        rects.push(super::agent_navigation_button(ui, icon, label, working, false, None).rect);
+                    }
+                    rects.push(ui.button("Other action").rect);
+                });
+            });
+            (output, rects)
+        };
+        let (_, rects) = draw(vec![]);
+        for (index, rect) in rects.iter().enumerate() {
+            let _ = draw(vec![egui::Event::PointerMoved(rect.center())]);
+            let (output, _) = draw(vec![]);
+            let painted = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if r.rect == *rect => Some(r),
+                _ => None,
+            }).unwrap();
+            assert_eq!(painted.fill, if index < 2 {
+                super::NESTED_ACTION_HOVER_FILL
+            } else {
+                super::HOVER_FILL
+            });
+            assert_eq!(painted.stroke.width, 0.0);
+        }
+        for (nested, row) in super::NESTED_ACTION_HOVER_FILL.to_array()[..3].iter()
+            .zip(super::HOVER_FILL.to_array()[..3].iter())
+        {
+            assert!(nested > row);
         }
     }
 
