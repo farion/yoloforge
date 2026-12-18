@@ -1,5 +1,18 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `b7b3e980`
+
+The repeated maintenance request `eb2bedceeeb7d3e19cc4c9466e43c7ba03023ef8`
+still supplies the historical reporting disconnect, not a reported Gradle
+failure. Direct inspection confirms the existing receipt-stable reporting
+retry (three attempts within 30 seconds), response-body transport classification,
+and 45-second server lease. No additional code repair is supported by this tail.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release gate, native
+platform/package CI, and cache-independent 28-second integration watchdog.
+Checks, release inputs, and original run history remain unchanged. No tests
+were repeated and no release, service, push, tag, upload, or deployment ran.
+
 ## Maintenance request `eb2bedceeeb7d3e19cc4c9466e43c7ba03023ef8`
 
 HEAD remains `8fccfd44`, with a clean working tree and no intervening changes.
