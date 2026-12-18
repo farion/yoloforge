@@ -160,6 +160,17 @@ public final class IntentFlowTest {
         assertTrue(flow.milestoneWorking(ticket));
     }
 
+    @Test public void intentMilestonesUseBlueOnlyForTheActiveStep(){
+        for(IntentState state:new IntentState[]{IntentState.InProgress,IntentState.Validating,
+                IntentState.IntegrationQueued,IntentState.TargetMainPending}){
+            for(int step=0;step<5;step++){
+                int expected=step<state.completedMilestones?GREEN:
+                    step==state.completedMilestones?BLUE:0xff808080;
+                assertEquals(state.code,expected,IntentFlow.milestoneStatus(state,true,step).color);
+            }
+        }
+    }
+
     @Test public void intentMilestonesHighlightOnlyTheStepThatNeedsInput(){
         IntentState[] states={IntentState.DispatchBlocked,IntentState.ImplementationNeedsReply,
             IntentState.ValidationNeedsReply,IntentState.MergerExhausted,IntentState.WaitingAcceptance,

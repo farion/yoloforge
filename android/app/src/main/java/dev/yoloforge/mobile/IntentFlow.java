@@ -47,7 +47,7 @@ final class IntentFlow {
 
     enum MilestoneStatus {
         INPUT(AMBER,R.string.milestone_input), COMPLETE(GREEN,R.string.milestone_complete),
-        NOT_NEEDED(GREEN,R.string.milestone_not_needed), WORKING(MUTED,R.string.milestone_working),
+        NOT_NEEDED(GREEN,R.string.milestone_not_needed), WORKING(BLUE,R.string.milestone_working),
         OPEN(0xff808080,R.string.milestone_open);
         final int color,label;
         MilestoneStatus(int color,int label){this.color=color;this.label=label;}

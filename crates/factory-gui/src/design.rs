@@ -275,7 +275,7 @@ impl IntentMilestones {
     fn color(&self, index: usize, pulse: f32) -> Color32 {
         if self.input == Some(index) { crate::app::AMBER }
         else if index < self.completed { crate::app::GREEN }
-        else if index == self.completed && self.working { crate::app::MUTED.gamma_multiply(pulse) }
+        else if index == self.completed && self.working { crate::app::BLUE.gamma_multiply(pulse) }
         else { Color32::from_gray(128) }
     }
 
@@ -289,6 +289,26 @@ impl IntentMilestones {
         for (index, (icon, _)) in Self::stages().into_iter().enumerate() {
             ui.painter().text(rect.left_center() + egui::vec2(Self::SIZE / 2.0 + index as f32 * Self::STEP, 0.0),
                 egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(Self::SIZE), self.color(index, pulse));
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn intent_milestone_active_icon_fades_blue() {
+    use crate::app::{BLUE, GREEN};
+    use factory_core::TicketState::*;
+    for (state, merging) in [(InProgress, false), (Validating, false),
+        (IntegrationQueued, true), (TargetMainPending, false)] {
+        let milestones = IntentMilestones::new(state, merging);
+        assert!(milestones.working, "{state:?}");
+        for pulse in [0.35, 0.675, 1.0] {
+            for index in 0..5 {
+                let expected = if index < milestones.completed { GREEN }
+                    else if index == milestones.completed { BLUE.gamma_multiply(pulse) }
+                    else { Color32::from_gray(128) };
+                assert_eq!(milestones.color(index, pulse), expected, "{state:?}, {index}, {pulse}");
+            }
         }
     }
 }
