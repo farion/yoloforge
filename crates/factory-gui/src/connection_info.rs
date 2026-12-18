@@ -333,9 +333,7 @@ fn factory_sync(app: &App, project: Option<ProjectId>) -> SyncBar {
         return SyncBar::Unknown;
     };
     let Some(state) = presence_project(app, project) else { return SyncBar::Unknown; };
-    if state.integration.working {
-        SyncBar::Syncing
-    } else if state.conflicted || state.integration.blocked || state.integration.waiting > 0 {
+    if state.conflicted {
         SyncBar::Technical
     } else if app.header_presence.iter().flat_map(|presence| &presence.runners).any(|runner|
         !app.runner_removed(runner.id) && runner.connection == ConnectionState::Online
@@ -604,7 +602,10 @@ mod tests {
             runner_work: None,
             server_resources: None, instances: vec![], clients: vec![], runners, runner_activity: None,
             project_sync: Some([
-                (project, project_sync::HeaderProject { head: Some(head.clone()), ..Default::default() }),
+                (project, project_sync::HeaderProject { head: Some(head.clone()),
+                    integration: project_sync::IntegrationActivity {
+                        waiting: 1, working: true, blocked: true, ..Default::default()
+                    }, ..Default::default() }),
                 (other, project_sync::HeaderProject { head: Some(head.clone()), conflicted: true, ..Default::default() }),
             ].into()),
         };

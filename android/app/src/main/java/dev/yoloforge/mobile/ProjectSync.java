@@ -119,18 +119,17 @@ final class ProjectSync {
 
     private Status summarize(boolean online){
         if(!online)return Status.OFFLINE;
-        JSONObject integration=child(state,"integration"),copies=child(state,"local_targets");
-        if(requiresInput||flag(copies,"blocked"))return Status.NEEDS_INPUT;
-        if(checkWorking(child(integration,"check")))return Status.RUNNING;
-        if(repairInProgress()||flag(integration,"working")||flag(copies,"working")
+        // Integration, preparation, validation and their input requests belong
+        // to the Integrator, not to the health of the current Git checkouts.
+        JSONObject copies=child(state,"local_targets");
+        if(flag(copies,"blocked"))return Status.NEEDS_INPUT;
+        if(repairInProgress()||flag(copies,"working")
             ||rows.stream().anyMatch(row->row.status==Status.RUNNING))return Status.RUNNING;
-        if(conflict||flag(integration,"blocked")||rows.stream().anyMatch(row->row.status==Status.RETRYING))return Status.RETRYING;
-        if(integration!=null&&integration.optLong("waiting")>0)return Status.QUEUED;
+        if(conflict||rows.stream().anyMatch(row->row.status==Status.RETRYING))return Status.RETRYING;
         if(rows.stream().anyMatch(row->row.connected&&row.status==Status.QUEUED))return Status.QUEUED;
         if(rows.stream().anyMatch(row->row.connected&&row.status==Status.UNKNOWN))return Status.UNKNOWN;
         if(copies!=null&&copies.optLong("waiting")>0)return Status.LOCAL_BEHIND;
         if(flag(copies,"local_changes"))return Status.LOCAL_CHANGES;
-        if((integration!=null&&integration.optLong("waiting")>0)||(copies!=null&&copies.optLong("waiting")>0))return Status.QUEUED;
         return !head.isEmpty()&&rows.stream().filter(Row::connected).allMatch(row->row.status==Status.CURRENT)
             ?Status.CURRENT:Status.UNKNOWN;
     }
@@ -138,13 +137,7 @@ final class ProjectSync {
 
     Status factoryStatus(boolean online){
         if(!online)return Status.OFFLINE;
-        JSONObject integration=child(state,"integration");
-        JSONObject check=child(integration,"check");
-        if(requiresInput)return Status.NEEDS_INPUT;
-        if(checkWorking(check))return Status.RUNNING;
-        if(check!=null&&List.of("failed","script_error","queued","interrupted").contains(field(check,"state")))return Status.QUEUED;
-        if(flag(integration,"working"))return Status.RUNNING;
-        if(conflict||flag(integration,"blocked")||integration!=null&&integration.optLong("waiting")>0)return Status.QUEUED;
+        if(conflict)return Status.RETRYING;
         return head.isEmpty()?Status.UNKNOWN:Status.CURRENT;
     }
 
@@ -156,48 +149,6 @@ final class ProjectSync {
             case "local_changes" -> Status.LOCAL_CHANGES;
             default -> !field(copy,"commit").isEmpty()&&head.equals(field(copy,"commit"))?Status.CURRENT:Status.QUEUED;
         };
-    }
-
-    String validationDetail(){
-        JSONObject check=child(child(state,"integration"),"check");
-        if(check==null)return child(state,"integration")!=null&&child(state,"integration").optBoolean("working")
-              ?"Git-Projektabgleich läuft":"";
-        String phase=field(check,"state");
-        String status=switch(phase){
-            case "running" -> "Projektprüfung läuft";
-            case "queued","interrupted" -> "Projektprüfung wartet auf Runner";
-            case "failed","script_error" -> "Projektprüfung fehlgeschlagen";
-            case "succeeded" -> "Projektprüfung erfolgreich";
-            default -> "Projektprüfung wartet auf Status";
-        };
-        String role=field(check,"repair_role"),repair=field(check,"repair_state");
-        String action=switch(repair){
-             case "accepted" -> role.equals("merger")?"Integrator repariert den Fehler":"Project Engineer untersucht den Fehler";
-             case "pending" -> role.equals("merger")?"Integrator-Reparatur ist eingereiht":"Project Engineer ist eingereiht";
-            case "failed" -> "Reparatur fehlgeschlagen; automatischer Neustart ausstehend";
-            case "succeeded" -> "Reparatur beendet; erneute Projektprüfung ausstehend";
-            default -> phase.equals("failed")||phase.equals("script_error")?
-                "Automatische Fehlerbehebung wartet auf Start":phase.equals("running")?
-                 "Runner führt .factory/validate.sh aus (kein Agent-Auftrag)":"Vollständiges Protokoll im Integrator";
-        };
-        return "#"+check.optLong("integration")+" · "+status+
-            (check.has("exit_code")&&!check.isNull("exit_code")?" · Exit "+check.optInt("exit_code"):"")+" · "+action;
-    }
-
-    int validationColor(){
-        JSONObject check=child(child(state,"integration"),"check");
-        if(requiresInput)return AMBER;
-        if(checkWorking(check))return BLUE;
-        return switch(field(check,"state")){
-            case "succeeded" -> GREEN;
-            default -> PURPLE;
-        };
-    }
-
-    private static boolean checkWorking(JSONObject check){
-        return "running".equals(field(check,"state"))||
-            List.of("failed","script_error").contains(field(check,"state"))&&
-                "accepted".equals(field(check,"repair_state"));
     }
 
     String distance(String commit,JSONObject comparison){

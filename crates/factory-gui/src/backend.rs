@@ -903,15 +903,6 @@ impl Backend {
             sender.send(Event::IntegrationWrite(project, result));
         });
     }
-    pub(crate) fn retry_personal_merger(&self, project: ProjectId, sequence: u64) {
-        let Some(client) = self.client.clone() else { return; };
-        let sender = self.sender();
-        self.runtime.spawn(async move {
-            let path = format!("/v1/projects/{project}/integrations/{sequence}/retry");
-            let result = perform_request(&client, "POST", &path, &serde_json::json!({})).await.and_then(decode_integration);
-            sender.send(Event::IntegrationWrite(project, result));
-        });
-    }
     pub fn reconcile(&self, id: u64, method: String, path: String, body: Value) {
         let Some(client) = self.client.clone() else { return; };
         let sender = self.sender();
