@@ -1,5 +1,28 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390: maintenance verification
 
+## Inspection at `f1186feb`
+
+The supplied historical tail reports Runner-to-Factory `ClientError::Transport`
+(`crates/factory-protocol/src/client.rs:54`), not an Android lint failure.
+Current release execution already uses `report_reliably` with an unchanged
+receipt and payload, at most three attempts within 30 seconds. Inspected its
+offline transient-recovery, exhaustion, permanent-error and invalid-response
+fixtures. Release execution is not retried. The tail does not identify the
+underlying connectivity failure or support an additional safe technical repair.
+
+Reviewed Rust/Node/Android preflight, fresh/resume exact-commit authorization
+and CI platform build, test, extracted-package and publication prerequisites.
+Scripts, checks and `.factory/release.json` remain unchanged.
+
+The compilation-free integration gate passed once under its unchanged
+28-second process-group watchdog, including 11 API tests (3.688 seconds).
+Full output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-integrator-43460f3e-gate.log`.
+
+This records inspection of the existing repair, not a new product fix.
+Original run history remains intact. No services started, release rerun,
+push, tag, upload or deployment occurred.
+
 ## Inspection at `1171e3e0`
 
 The supplied historical tail maps to Runner-to-Factory `ClientError::Transport`
