@@ -1,5 +1,19 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Integrator verification from `6f225850`
+
+The supplied historical tail identifies `ClientError::Transport` during release
+reporting, not a Gradle lint diagnostic. Current `execute` already calls
+`report_reliably` with one receipt and unchanged payload, at most three transient
+attempts within 30 seconds; permanent errors propagate and release execution is
+never retried. No additional product or script repair is supported by this tail.
+
+Inspected the Rust/Node/Android preflight, exact-commit release authorization,
+CI platform/package publication dependencies and cache-independent 28-second
+integration watchdog. Checks, scripts, `.factory/release.json` and original run
+history remain unchanged. No tests were repeated or new results claimed. No
+services, release rerun, push, tag, upload or deployment ran.
+
 ## Inspection from `10437209`
 
 The retained tail reports `ClientError::Transport`, rendered by
