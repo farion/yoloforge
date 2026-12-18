@@ -2013,6 +2013,21 @@ tests were not repeated merely for evidence. Cargo/rustc are still unavailable.
 The 28-second integration watchdog, full release/CI checks, manifest contract,
 and original run history remain unchanged. No release or external effect ran.
 
+## Maintenance request 5146ff6461038c9d419643309e05319b3f171c2a
+
+Reinspected at `641853dc`. Since the previously verified `e1c455ab`, only
+this maintenance record changed. The retained failure is a reporting transport
+error, not a Gradle diagnostic. Current source retains receipt-stable retries
+(three attempts within 30 seconds), response-body transport classification,
+and the 45-second execution lease. No additional repair is warranted.
+
+Reviewed the Rust/Android preflight and native platform/package CI. The
+cache-independent 28-second integration watchdog, full release checks, release
+input contract, and original run history remain unchanged. Previously successful
+tests were not repeated solely for evidence; no new test execution is claimed.
+`git diff --check` passed. No release, service, push, tag, upload, deployment,
+or other external effect was started.
+
 ## Failure and repair
 
 ### Duplicate maintenance at `1d3755a3`
