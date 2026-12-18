@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `fc7c9a78`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+Runner-to-Factory reporting transport failure. `ClientError::Transport` renders
+the supplied message; no Android lint failure is present in the supplied tail.
+Only this maintenance record differs from repair baseline `e1c455ab`.
+Execution already retries transient reports with one receipt and unchanged
+payload, at most three attempts within 30 seconds, below the 45-second server
+lease. Permanent errors propagate; release execution is never retried.
+No additional script or product repair is supported by this historical output.
+
+Inspected the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization and native
+platform/package CI gates before publication. Scripts, checks, release input
+contract and original run history remain unchanged. No tests were repeated or
+new test results claimed. No services, release, push, tag, upload or deployment ran.
+
 ## Reinspection at `2d2d8dcd`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
