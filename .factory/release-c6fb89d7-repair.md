@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `b6aa711a`
+
+Request `eb2bedceeeb7d3e19cc4c9466e43c7ba03023ef8` repeats the retained
+Runner-to-Factory reporting transport failure, not a reported Gradle error.
+Only this maintenance record differs from previously verified `e1c455ab`.
+Direct source inspection confirms receipt-stable reporting retries (three
+attempts within 30 seconds) and the 45-second server execution lease.
+No additional product or script repair is supported by the supplied log.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release gate, native
+platform/package CI, and cache-independent 28-second integration watchdog.
+Checks, release inputs, and original run history remain unchanged. Previously
+successful tests were not repeated; no new test execution is claimed. No
+release, service, push, tag, upload, deployment, or other external effect ran.
+
 ## Reinspection at `129eaba9`
 
 Request `eb2bedceeeb7d3e19cc4c9466e43c7ba03023ef8` repeats the historical
