@@ -1,3 +1,23 @@
+## Inspection at `47a170d8`
+
+The supplied historical tail maps to `ClientError::Transport` in
+`crates/factory-protocol/src/client.rs`, not an Android lint diagnostic.
+Current release reporting already retries an unchanged payload and receipt
+at most three times within 30 seconds; permanent errors propagate and release
+execution is never replayed. Inspected the existing offline retry fixtures.
+The tail does not identify the underlying outage or establish another defect
+that supports a safe technical repair.
+
+Reviewed the Rust/Node/Android preflight, fresh/resume exact-commit release
+authorization, and CI native build, test, packaging and checksum prerequisites
+before publication. The unchanged, compilation-free integration gate passed
+once, including 11 API tests, under its 28-second watchdog. Output:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb89d7-47a170d8-integration.log`.
+
+This records inspection, not a new technical fix. Scripts, checks,
+`.factory/release.json` and prior run history remain unchanged. No services
+started, release rerun, push, tag, upload or deployment occurred.
+
 ## Inspection at `d09debe4`
 
 The supplied historical failure maps to `ClientError::Transport` in
