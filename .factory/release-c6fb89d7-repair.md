@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `6786e0eb`
+
+Request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` supplies the same
+historical reporting transport failure. Compared with verified `e1c455ab`,
+only this maintenance record changed. Direct source inspection confirms the
+receipt-stable reporter still permits at most three transport/server-error
+attempts within 30 seconds, response-body disconnects remain transport errors,
+and the server execution lease remains 45 seconds. The tail reports no Gradle
+error and establishes no additional product or script repair.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release gate, integration
+watchdog, and platform/package CI. The cache-independent 28-second integration
+watchdog, full release coverage, release input contract, and original run history
+remain unchanged. No successful tests were repeated solely for evidence; no new
+test execution is claimed. No release, service, push, tag, upload, deployment,
+or other external effect ran.
+
 ## Reinspection at `132c6fbd`
 
 Request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` repeats the retained
