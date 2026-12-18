@@ -217,3 +217,22 @@ deployment/local-runner/SSH scripts. Policy and Play logs are
 Cargo/rustc remain unavailable, so Rust tests were not run. The 28-second
 integration watchdog, full release/CI coverage, release manifest, and run history
 are unchanged. No release, service, or external effect was started.
+
+## Integrator verification from 976c1638
+
+The retained transport failure is already repaired: execution reports retain
+their receipt across three attempts within 30 seconds, interrupted response
+bodies remain retryable, and receipt-backed updates renew the 45-second lease.
+The historical Android lint tail establishes no additional defect.
+
+Offline verification passed: `.factory/validate.sh` (11 API tests), 30 preflight
+policy tests, eight inert release/Play tests, and Bash syntax checks for both
+gates and the deployment/local-runner/SSH scripts. Logs:
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-976c-policy.log` and
+`/data/factory.sqlite3.opencode/tmp/opencode/c6fb-976c-play.log`.
+Cargo/rustc are unavailable, so Rust tests were not run locally.
+
+No runtime or gate change is warranted. The cache-independent 28-second
+integration watchdog, full release preflight, platform/package CI, release
+manifest, and historical runs remain unchanged. No release, service, or
+external effect was started.
