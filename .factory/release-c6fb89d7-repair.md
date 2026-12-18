@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `2dfdc910`
+
+Request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` again supplies the
+retained reporting transport failure. The diff from `e1c455ab` contains only
+this record. Current Runner reporting retains one receipt across up to three
+attempts within 30 seconds; the server execution lease remains 45 seconds.
+The supplied tail contains no Gradle error and establishes no additional repair.
+
+Reviewed the Rust/Node/Android preflight, exact-commit release gate, integration
+watchdog, and platform/package CI. No product or script changes are warranted.
+The 28-second integration watchdog, full release coverage, release input
+contract, and original run history remain unchanged. No successful tests were
+repeated or new test execution claimed. No release, service, push, tag, upload,
+deployment, or other external effect ran.
+
 ## Reinspection at `4af6c3a7`
 
 Maintenance request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` repeats the
