@@ -458,7 +458,7 @@ impl App {
                                ] {
                                   let release_running = page == Page::Releases && self.online
                                       && self.settings.project.is_some_and(|project| crate::releases::is_running(self, project));
-                                   let (badges, hint) = if matches!(page, Page::Overview | Page::Sessions)
+                                    let (badges, hint) = if matches!(page, Page::Overview | Page::Sessions | Page::ProjectActivity)
                                        || !self.online && matches!(page, Page::Tasks | Page::ProjectActivity) {
                                        (Vec::new(), String::new())
                                   } else {
@@ -511,7 +511,25 @@ impl App {
                                                  }
                                              }
                                              row
-                                       } else if page == Page::Synchronization && blocked.is_none() {
+                                        } else if page == Page::ProjectActivity {
+                                            let working = crate::project_agents::navigation_working(self, ui);
+                                            let (row, rect) = design::navigation_row_with_agent_actions(ui,
+                                                page.icon(), page.title(), selected);
+                                            ui.scope_builder(egui::UiBuilder::new().max_rect(rect)
+                                                .layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                                                ui.spacing_mut().item_spacing.x = 8.0;
+                                                let animate = self.factory_flow.animations_enabled();
+                                                let engineer = design::agent_navigation_button(ui, egui_phosphor::regular::HARD_HAT,
+                                                    crate::tr!("Project Engineer"), working[0], animate, blocked);
+                                                let integrator = design::agent_navigation_button(ui, egui_phosphor::regular::PLUGS_CONNECTED,
+                                                    crate::tr!("Integrator"), working[1], animate, blocked);
+                                                if let Some(project) = self.settings.project {
+                                                    if engineer.clicked() { crate::releases::open_engineer(self, project); }
+                                                    if integrator.clicked() { crate::project_merger_view::open(self, project); }
+                                                }
+                                            });
+                                            row
+                                        } else if page == Page::Synchronization && blocked.is_none() {
                                            crate::project_sync_view::navigation(ui, self, selected)
                                        } else if release_running {
                                            design::navigation_row_with_activity(ui, page.icon(), page.title(), selected,
@@ -622,7 +640,7 @@ impl App {
                     page_header_row(ui, |ui| {
                         if let Some(project) = engineer {
                             let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let open = design::button(ui, egui::Button::new(format!("{}  {}", Page::ProjectActivity.icon(), crate::tr!("Project Engineer"))),
+                                let open = design::button(ui, egui::Button::new(format!("{}  {}", egui_phosphor::regular::HARD_HAT, crate::tr!("Project Engineer"))),
                                     design::offline(self.online));
                                 if page == Page::Overview {
                                     ui.label(crate::tr!("Fragen oder Probleme?"));
