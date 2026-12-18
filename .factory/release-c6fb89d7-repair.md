@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `01155c03`
+
+Merge request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` supplies the
+historical Runner-to-Factory transport failure, not a Gradle lint diagnostic.
+Direct inspection confirms the existing receipt-stable reporting retries:
+three attempts within 30 seconds, below the 45-second server lease. Permanent
+errors propagate; release execution is never retried. No additional technical
+repair is established by this tail, so no speculative code change was made.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, fresh-tag and resume-tag authorization, and CI
+platform/package publication dependencies. Scripts, checks, release inputs and
+original run history remain unchanged. No tests were repeated or new results
+claimed. No services, release, push, tag, upload or deployment ran.
+
 ## Integrator verification from `6f225850`
 
 The supplied historical tail identifies `ClientError::Transport` during release
