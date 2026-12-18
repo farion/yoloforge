@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `3fbec213`
+
+Request `8812a694c0c88644789fdf05ab7108f0bbe3d77c` repeats the retained
+reporting transport failure, not a reported Gradle failure. Direct inspection of
+`crates/factory-runner/src/releases.rs` confirms one receipt and unchanged payload
+across at most three transport/server-error attempts within 30 seconds; permanent
+errors propagate. The server lease remains 45 seconds. Only this record differs
+from previously verified `e1c455ab`; no additional code repair is warranted.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release gate, and native platform/package
+CI. Checks, `.factory/release.json`, and original run history remain unchanged.
+Previously successful tests were not repeated; no new test execution is claimed.
+No release, service, push, tag, upload, deployment, or other external effect ran.
+
 ## Reinspection at `824fe1a1`
 
 Request `8812a694c0c88644789fdf05ab7108f0bbe3d77c` repeats the retained
