@@ -2032,6 +2032,18 @@ and original run history remain unchanged. No release or external effect ran.
 
 ## Maintenance request 5146ff6461038c9d419643309e05319b3f171c2a
 
+Reinspection at `1742da59`: the diff from verified `e1c455ab` contains only
+this maintenance record. Confirmed the current reporter preserves one receipt
+across at most three transport/server-error attempts within 30 seconds; the
+server execution lease remains 45 seconds. The supplied historical transport
+failure establishes no additional script or product defect.
+
+Reviewed the Rust/Android preflight, release gate, and native platform/package
+CI. The cache-independent 28-second integration watchdog, full release checks,
+release input contract, and original run history remain unchanged. Previously
+successful tests were not repeated solely for evidence. No release, service,
+push, tag, upload, deployment, or other external effect was started.
+
 Reinspected at `641853dc`. Since the previously verified `e1c455ab`, only
 this maintenance record changed. The retained failure is a reporting transport
 error, not a Gradle diagnostic. Current source retains receipt-stable retries
