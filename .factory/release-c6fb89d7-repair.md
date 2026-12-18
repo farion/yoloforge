@@ -2230,3 +2230,19 @@ exact-commit release authorization, and native platform/package CI. Scripts,
 checks, release inputs and original run history remain unchanged. Previously
 successful tests were not repeated; no new test execution is claimed. No
 release, service, push, tag, upload, deployment or external effect was started.
+## Integrator reinspection from `1e43f968`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+Runner-to-Factory transport failure. The supplied tail contains no Android
+lint failure diagnostic. Direct inspection confirms that `execute` already
+uses receipt-stable reporting retries: three attempts within 30 seconds for
+transient errors, below the server's 45-second lease. Permanent errors
+propagate; release execution is never retried.
+
+Only this maintenance record differs from repair baseline `e1c455ab`; no
+additional product or script repair is supported by this historical output.
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization, and CI native
+platform/package publication ordering. Scripts, checks, release input contract
+and original run history remain unchanged. No tests were repeated or new test
+results claimed. No services, release, push, tag, upload or deployment ran.
