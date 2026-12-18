@@ -54,6 +54,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_explained_blocker_fits_the_database_rule() {
+        let directory=tempfile::tempdir().unwrap();
+        let store=Store::open_test(&directory.path().join("blockers.db")).unwrap();
+        let db=store.0.get().unwrap();
+        let rule: String=db.query_row("SELECT pg_get_constraintdef(oid) FROM pg_constraint
+            WHERE conrelid='factory_merger_executions'::regclass AND conname='factory_merger_executions_blocker_check'",[],|r|r.get(0)).unwrap();
+        for code in ["opencode_unavailable","prompt_unconfirmed","execution_idle","workspace_failed",
+            "archive_failed","git_failed","agent_failed","claude_agent_unconfigured"] {
+            assert_ne!(blocker_reason(code),blocker_reason("unsupported"),"{code}");
+            assert!(rule.contains(&format!("'{code}'")),"{code} missing in {rule}");
+        }
+    }
+
+    #[test]
     fn takeover_requires_a_fresh_absolute_exact_commit_observation() {
         let mut receipt=factory_protocol::project_sync::AdoptEmptyMerger {
             request_id:RequestId::new(),command:CommandId::new(),
