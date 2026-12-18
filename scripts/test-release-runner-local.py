@@ -14,6 +14,22 @@ spec.loader.exec_module(release)
 
 
 class RunnerTests(unittest.TestCase):
+    def test_uuid_launch_spellings_match_factory_canonical_identity(self):
+        expected = b"12345678-abcd-4abc-8def-123456789abc"
+        for value in (expected, expected.upper(), expected.replace(b"-", b""),
+                      b"{" + expected + b"}", b"urn:uuid:" + expected):
+            for args in ([b"runner", b"--id", value], [b"runner", b"--id=" + value]):
+                with self.subTest(args=args):
+                    self.assertTrue(release.matches_runner_id(args, expected))
+        for value in (b"12345678-abcd-4abc-8def-123456789abd",
+                      b"-" + expected, expected + b"-", b"{{" + expected + b"}}",
+                      b"urn:uuid:" + expected.replace(b"-", b""), b"\xff"):
+            with self.subTest(value=value):
+                self.assertFalse(release.matches_runner_id(
+                    [b"runner", b"--id", value], expected))
+        self.assertFalse(release.matches_runner_id(
+            [b"runner", b"--id", expected.upper(), b"--id", expected], expected))
+
     def test_both_clap_id_forms_match_exactly_once(self):
         for args in ([b"runner", b"--id", b"expected"],
                      [b"runner", b"--id=expected"]):
@@ -77,6 +93,28 @@ class RunnerTests(unittest.TestCase):
                         self.assertEqual((fd, target, original, cwd), (42, binary, args, root))
                         self.assertEqual(env, {b"FIXTURE": b"value=with=equals"})
                         close.assert_not_called()
+
+    def test_proc_uuid_identity_keeps_original_restart_arguments(self):
+        expected = b"12345678-abcd-4abc-8def-123456789abc"
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            binary = root / "factory-runner"
+            binary.write_bytes(b"inert")
+            proc = root / "123"
+            proc.mkdir()
+            (proc / "exe").symlink_to(binary)
+            (proc / "cwd").symlink_to(root)
+            (proc / "environ").write_bytes(b"FIXTURE=private\0")
+            args = [b"factory-runner", b"--id", expected.replace(b"-", b"").upper()]
+            (proc / "cmdline").write_bytes(b"\0".join(args) + b"\0")
+            with patch.dict(os.environ, {"YOLOFORGE_RELEASE_RUNNER_PID": "123",
+                                        "FACTORY_RELEASE_RUNNER_ID": expected.decode()}), \
+                    patch.object(release.os, "pidfd_open", return_value=42, create=True), \
+                    patch.object(release, "parent", return_value=123), \
+                    patch.object(release.os, "close") as close:
+                self.assertEqual(release.runner(root), (
+                    42, binary, args, {b"FIXTURE": b"private"}, root))
+                close.assert_not_called()
 
     def test_wrong_parent_fails_before_reading_process_or_mutating_files(self):
         with patch.dict(os.environ, {"YOLOFORGE_RELEASE_RUNNER_PID": "123"}), \

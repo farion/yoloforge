@@ -3,12 +3,14 @@
 import fcntl
 import os
 from pathlib import Path
+import re
 import select
 import shutil
 import signal
 import sys
 import tempfile
 import time
+import uuid
 
 
 def parent(pid):
@@ -35,7 +37,20 @@ def matches_runner_id(argv, expected):
             ids.append(next(args, None))
         elif arg.startswith(b"--id="):
             ids.append(arg[len(b"--id="):])
-    return ids == [expected]
+    if len(ids) != 1 or ids[0] is None:
+        return False
+    if ids[0] == expected:
+        return True
+    # RunnerId is parsed by Rust's uuid crate, whereas Factory serializes it
+    # in canonical hyphenated form. Compare identities, not launch spellings.
+    # Only accept the UUID formats supported by that parser (not Python's
+    # permissive removal of arbitrarily placed hyphens/braces).
+    simple = rb"[0-9a-fA-F]{32}"
+    hyphenated = rb"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+    pattern = rb"(?:" + simple + rb"|" + hyphenated + rb"|\{" + hyphenated + rb"\}|urn:uuid:" + hyphenated + rb")"
+    if not all(re.fullmatch(pattern, value) for value in (ids[0], expected)):
+        return False
+    return uuid.UUID(ids[0].decode("ascii")) == uuid.UUID(expected.decode("ascii"))
 
 
 def runner(proc_root=Path("/proc")):
