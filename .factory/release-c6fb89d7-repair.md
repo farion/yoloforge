@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection from `ce7d700f`
+
+The supplied historical tail ends with `ClientError::Transport`, rendered as
+“Factory nicht erreichbar”, not a Gradle lint diagnostic. Direct inspection of
+`crates/factory-runner/src/releases.rs` confirms that execution reports already
+retain one receipt and payload through three transient attempts within a
+30-second deadline. Permanent errors propagate; the release script is not
+restarted. No additional technical repair is supported by this output.
+
+Reviewed the cache-independent 28-second integration watchdog, shared
+Rust/Node/Android checks, exact-commit gate before fresh tagging and on resume,
+and CI platform/package dependencies before publication. Scripts, checks,
+`.factory/release.json` and original run history remain unchanged. No tests
+were repeated or new test results claimed. No services, release rerun, push,
+tag, upload or deployment ran. This commit records inspection only.
+
 ## Inspection from `a993efee`
 
 The supplied failure remains a Runner-to-Factory reporting transport error:
