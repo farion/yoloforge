@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Inspection at `d0d29002`
+
+The supplied historical tail reports Runner-to-Factory transport loss:
+`ClientError::Transport` renders “Factory nicht erreichbar”. It does not
+contain a Gradle lint failure diagnostic. Current `execute` already uses
+`report_reliably`: one receipt and unchanged payload, three transient attempts
+within 30 seconds, below the server's 45-second lease. Interrupted response
+bodies are transport errors; permanent errors propagate. Release execution is
+never retried. No additional code repair is justified by this output.
+
+Inspected the cache-independent 28-second integration watchdog, shared
+Rust/Node/Android preflight, exact-commit release gate, and CI platform/package
+publication gates. Scripts, checks, release inputs and original run history
+remain unchanged. Unrelated product changes are preserved. No tests were
+repeated or new test results claimed; no service, release, push, tag, upload
+or deployment ran. This commit records inspection of the existing repair.
+
 ## Reinspection at `016a53f6`
 
 Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` supplies the same historical
