@@ -1,5 +1,20 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `5c91add9`
+
+Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
+reporting-transport failure. Current source still bounds receipt-stable report
+retries to three attempts within 30 seconds, classifies interrupted response
+bodies as transport errors, and uses a 45-second execution lease. The supplied
+tail contains no Gradle failure and establishes no additional repair.
+
+Since `e1c455ab`, only this maintenance record changed. Previously successful
+tests were not repeated solely for evidence; no new test execution is claimed.
+Inspected the integration watchdog, full release preflight, exact-commit gate,
+and native/Android build and packaging CI. Scripts, checks, release inputs, and
+original run history remain unchanged. No release, service, push, tag, upload,
+deployment, or other external effect was started.
+
 ## Reinspection at `fa11a316`
 
 Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the historical
