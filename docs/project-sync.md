@@ -13,6 +13,21 @@ nicht. Der Menüeintrag bleibt einzeilig. Laufende Abgleiche erscheinen als
 blaues, drehendes Zahnrad; wartende Abgleiche und automatische Wiederholungen
 werden nicht als Fehler angezeigt.
 
+Allgemeine Integrator-Aufträge, deren Vorbereitung und freie Prompts sind kein
+Git-Projektabgleich. Ihre Aktivität und Blocker bleiben in der Integrator-Ansicht
+sichtbar, beeinflussen aber weder Syncnavigation noch Gesamtstatus oder
+Factory-Kachel. Das Backend leitet `integration` ausschließlich aus noch nicht
+übernommenen Integrationskandidaten ab; allgemeine Aufträge stehen separat in
+`integrator`. Beide sind reine Lesemodelle aus den bestehenden relationalen
+Quellen, keine zusätzlich gespeicherten Zustände.
+
+Ein offener Kandidat einschließlich seiner Prüfung oder Konfliktreparatur
+bleibt bis zur bestätigten Übernahme sync-relevant. Identische sichtbare
+Commitwerte ersetzen diese Bestätigung nicht. Geladene Verlaufseinträge
+bestimmen weder Statusfarbe noch Syncanimation: Dafür zählt die aktuelle
+Statusantwort. Tatsächlicher Checkout-Abgleich, Rückstände und konkrete
+Syncblocker bleiben unabhängig von allgemeiner Integrator-Arbeit sichtbar.
+
 Die Kacheln stehen mit einheitlichem Abstand unter den Textüberschriften
 **Factory → Lokale Kopien → Runner**.
 Rechts steht der gemeldete Commit. Die Factory ist der Referenzstand; für
