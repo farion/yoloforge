@@ -1,5 +1,24 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Maintenance inspection from `6ee9dc8b`
+
+Request `43460f3e0de964e0730faece423258c0cf2d3a3d` supplies the historical
+Runner-to-Factory transport failure, not an Android lint diagnostic.
+`ClientError::Transport` renders “Factory nicht erreichbar”. Current
+`execute` already calls `report_reliably`, preserving the receipt and payload
+for at most three transient attempts within 30 seconds; permanent errors
+propagate and the release script is not replayed. Server report/log writes
+remain transactional with a 45-second lease. Existing tests cover recovery,
+exhausted retries and permanent errors. No additional code repair is supported
+by the supplied failure.
+
+Inspected the Rust/Node/Android preflight, cache-independent 28-second
+integration watchdog, fresh/resume exact-commit authorization, and CI native
+platform/package and Android publication prerequisites. Checks, scripts,
+`.factory/release.json` and original run history remain unchanged. This
+documentation-only commit records inspection; no tests were repeated, services
+started, release rerun, push, tag, upload or deployment performed.
+
 ## Inspection for maintenance request `43460f3e0de964e0730faece423258c0cf2d3a3d`
 
 Inspected checkout `85c433a4`. The supplied tail ends in the protocol's
