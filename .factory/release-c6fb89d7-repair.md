@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `4cc05cf0`
+
+The repeated merge request `5146ff6461038c9d419643309e05319b3f171c2a`
+supplies the same historical transport failure. `ClientError::Transport` renders
+as “Factory nicht erreichbar”; the tail contains no Gradle failure. Execution
+already uses receipt-stable reporting retries (three attempts within 30 seconds),
+with atomic server receipt/log persistence and a 45-second lease. Reporting
+retries do not repeat release execution.
+
+Only this record differs from repair baseline `e1c455ab`; no additional
+technical repair is supported. Inspected the 28-second integration watchdog,
+Rust/Node/Android preflight, exact-commit release authorization, and native
+platform/package CI. Scripts, checks, release inputs and original run history
+remain unchanged. No successful tests were repeated or new test results claimed.
+No service, release, push, tag, upload or deployment was run.
+
 ## Reinspection at `869a7d51`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
