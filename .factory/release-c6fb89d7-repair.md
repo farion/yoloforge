@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `f5bf2108`
+
+The repeated historical tail ends with `ClientError::Transport` (“Factory
+nicht erreichbar”), not a Gradle diagnostic. Source inspection confirms the
+existing repair is wired into execution: one receipt and payload across at most
+three transient reporting attempts within 30 seconds; permanent errors propagate.
+Server receipt/log persistence remains atomic, with a 45-second execution lease.
+Reporting retries never rerun the release script.
+
+Only this maintenance record differs from `e1c455ab`; no additional technical
+repair is supported by this repeated report. Reviewed the 28-second integration
+watchdog, full Rust/Node/Android preflight, exact-commit release authorization,
+and native platform/package CI. Checks, scripts, release input contract, and
+original run history remain unchanged. No successful tests were repeated or new
+test results claimed. No services, release, push, tag, upload, or deployment ran.
+
 ## Reinspection at `be6cefaa`
 
 Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
