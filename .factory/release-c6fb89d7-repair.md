@@ -1,5 +1,23 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `29840025`
+
+Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
+Runner-to-Factory transport failure. `ClientError::Transport` supplies the exact
+message “Factory nicht erreichbar”; the tail contains no Gradle error.
+Only this maintenance record differs from `e1c455ab`.
+
+Direct source inspection confirms the existing repair: stable report receipts,
+three transient-error attempts within 30 seconds, permanent-error propagation,
+atomic server receipt handling, and a 45-second execution lease. Release execution
+is not retried. No additional product or script repair is supported by this log.
+
+Reviewed the 28-second integration watchdog, full Rust/Node/Android preflight,
+exact-commit authorization before tagging, and native platform/package CI.
+Checks, `.factory/release.json`, and original run history remain unchanged.
+No tests were repeated or new test results claimed. No services, release, push,
+tag, upload, or deployment ran.
+
 ## Reinspection at `82ae831d`
 
 Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
