@@ -1,5 +1,21 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `025a78e0`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` again supplies the
+historical Runner-to-Factory transport failure. The supplied tail contains no
+Gradle failure diagnostic. Direct inspection confirms `execute` already uses
+receipt-stable reporting retries (three attempts within 30 seconds), propagates
+permanent errors, and never retries release execution. Compared with repair
+baseline `e1c455ab`, only this maintenance record changed; no additional product
+or tooling repair is supported by this output.
+
+Reviewed the cache-independent 28-second integration watchdog, full release
+preflight and CI platform/package publication ordering. `bash -n` passed for
+both `.factory/validate.sh` and `.factory/release.sh`. Scripts, checks, release
+input contract and original run history remain unchanged. No release, service,
+push, tag, upload or deployment ran.
+
 ## Reinspection at `24454202`
 
 The supplied historical tail ends with Runner-to-Factory transport failure
