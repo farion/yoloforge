@@ -287,7 +287,8 @@ final class Api {
                 boolean projectUsage="GET".equals(method)&&path.matches("/v1/projects/[^/?]+/usage");
                 if(projectUsage||((status==400||status==409)&&"POST".equals(method)
                     &&(path.matches("/v1/commands/[^/]+/(queued|manual)-prompt")
-                        ||path.matches("/v1/projects/[^/]+/releases")))){
+                        ||path.matches("/v1/projects/[^/]+/releases")
+                        ||ProjectEngineer.openRequest(method,path)))){
                     String detail="";
                     try(InputStream error=connection.getErrorStream()){
                         if(error!=null)detail=new JSONObject(new String(read(error,4096),StandardCharsets.UTF_8)).optString("message");
