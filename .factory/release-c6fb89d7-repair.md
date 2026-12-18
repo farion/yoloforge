@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Integrator inspection from `88ad8131`
+
+The supplied historical tail reports Runner-to-Factory transport failure
+(`ClientError::Transport`), not an Android lint diagnostic. Direct inspection
+confirms that `execute` already uses `report_reliably`: one receipt and unchanged
+payload, at most three transient attempts within 30 seconds, below the server's
+45-second lease. Permanent errors propagate; release execution is not retried.
+Existing tests cover transient recovery, exhausted retries and permanent errors.
+No additional product or script repair is supported by this tail.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, fresh-tag and resume-tag exact-commit authorization,
+and CI platform/package dependencies before publication. Scripts, checks,
+`.factory/release.json` and original run history remain unchanged. This
+documentation-only inspection did not repeat tests, start services, rerun
+release, push, tag, upload or deploy.
+
 ## Inspection at `5ddd0b24`
 
 The supplied historical tail ends with Runner-to-Factory transport failure:
