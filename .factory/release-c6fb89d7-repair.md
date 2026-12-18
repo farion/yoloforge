@@ -1,5 +1,19 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `23d6ebb1`
+
+The repeated historical tail reports Runner-to-Factory transport failure, not a
+Gradle diagnostic. Direct inspection confirms the existing receipt-stable retry
+wrapper remains wired into execution: three transient-error attempts within
+30 seconds, permanent-error propagation, atomic receipt/log persistence, and a
+45-second execution lease. Reporting retries never repeat release execution.
+Only this maintenance record differs from `e1c455ab`; no additional technical
+repair is supported by this report. Reviewed the 28-second integration watchdog,
+full Rust/Node/Android preflight, exact-commit release authorization and native
+platform/package CI. Scripts, checks, release inputs and original run history
+remain unchanged. No tests were repeated; no services, release, push, tag,
+upload or deployment ran.
+
 ## Reinspection at `5c91add9`
 
 Request `bcfa8bc8ce7e2ad2f1857147ae02d8fdd3f5b106` repeats the retained
