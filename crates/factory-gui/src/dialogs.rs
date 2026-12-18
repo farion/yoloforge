@@ -734,7 +734,11 @@ impl Dialog {
             _ => egui::Id::new("factory-dialog"),
         };
         let modal = egui::Modal::new(modal_id).frame(frame);
-        let modal = if matches!(self, Self::LocalCopy { .. }) {
+        let modal = if matches!(self, Self::Task(task) if !task.read_only) {
+            modal.area(egui::Modal::default_area(modal_id)
+                .anchor(egui::Align2::CENTER_BOTTOM, egui::Vec2::ZERO)
+                .constrain_to(viewport.shrink(design::DIALOG_OUTER_GAP)))
+        } else if matches!(self, Self::LocalCopy { .. }) {
             modal.area(egui::Modal::default_area(modal_id).constrain_to(viewport.shrink(design::DIALOG_OUTER_GAP)))
         } else {
             modal

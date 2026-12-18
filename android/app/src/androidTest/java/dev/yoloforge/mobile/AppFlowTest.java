@@ -1060,6 +1060,10 @@ public final class AppFlowTest {
                 assertEquals(FactoryStyle.dp(activity,8),send.getLeft()-modeSlot.getRight());
                 assertEquals(modeSlot.getWidth()-modeSlot.getPaddingRight(),mode.getRight());
                 assertNull(find(activity.getWindow().getDecorView(),"Grill me",false));
+                var body=(android.widget.LinearLayout)first.getParent();
+                assertEquals(android.view.Gravity.BOTTOM,body.getGravity()&android.view.Gravity.VERTICAL_GRAVITY_MASK);
+                assertTrue(((android.widget.ScrollView)body.getParent()).isFillViewport());
+                assertEquals(body.getHeight()-body.getPaddingBottom(),first.getBottom());
                 assertEquals(android.view.Gravity.TOP,first.getGravity()&android.view.Gravity.VERTICAL_GRAVITY_MASK);
                 assertEquals(first.getPaddingTop(),first.getTotalPaddingTop());
                 assertEquals(first.getPaddingTop(),first.getPaddingBottom());

@@ -13932,6 +13932,7 @@ fn task_dialog_grows_before_scrolling_and_keeps_actions_below_the_viewport() {
     };
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0));
     let mut previous_height = 0.0;
+    let mut previous_submit_bottom: Option<f32> = None;
     for lines in [0, 12, 100] {
         if let Dialog::Task(task) = &mut dialog {
             task.draft.prompt = "Promptzeile\n".repeat(lines);
@@ -13975,6 +13976,13 @@ fn task_dialog_grows_before_scrolling_and_keeps_actions_below_the_viewport() {
         let draft = ctx
             .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-as-draft", id))))
             .unwrap();
+        if let Some(bottom) = previous_submit_bottom {
+            assert!((submit.bottom() - bottom).abs() < 1.0,
+                "Growing prompts must not move the action row: {lines} lines, {submit:?}");
+        }
+        previous_submit_bottom = Some(submit.bottom());
+        assert!((rect.bottom() - (screen.bottom() - design::DIALOG_OUTER_GAP)).abs() < 1.0,
+            "The composer must grow upwards from the bottom margin: {rect:?}");
         assert!(submit.top()>=viewport.bottom() && draft.top()>=viewport.bottom(),"lines {lines}: submit {submit:?}, draft {draft:?}, viewport {viewport:?}, modal {rect:?}");
         assert!(rect.contains_rect(submit) && rect.contains_rect(draft));
         assert!(

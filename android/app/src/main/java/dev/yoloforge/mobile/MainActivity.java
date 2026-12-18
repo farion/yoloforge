@@ -4830,6 +4830,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         composeModel=draft==null?null:draft.optJSONObject("implementer");
         composeMcps=draft==null?null:draft.optJSONArray("local_mcps");
         composeOptionsChanged=draft!=null&&draft.has("implementer");
+        page.setGravity(Gravity.BOTTOM);
         intentAttachments=column();page.addView(intentAttachments);
         updateIntentAttachments();
         prompt=openCodePrompt(this,"Was soll bearbeitet werden?",draft==null&&summary!=null?summary:IntentFlow.field(draft,"prompt"),5,Integer.MAX_VALUE);
