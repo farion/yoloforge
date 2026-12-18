@@ -1,5 +1,22 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `306a092a`
+
+Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the retained
+Factory reporting transport failure; the supplied tail contains no Gradle error.
+Only this record differs from repair baseline `e1c455ab`. Direct inspection
+confirms execution uses receipt-stable transient reporting retries (three
+attempts within 30 seconds), propagates permanent errors, and retains the
+45-second server execution lease. These retries do not rerun release execution.
+No additional product or script repair is supported by this historical tail.
+
+Reviewed the 28-second integration watchdog, full Rust/Node/Android preflight,
+exact-commit release authorization, and native platform/package CI gates before
+publication. Scripts, checks, release inputs and original run history remain
+unchanged. Previously successful tests were not repeated; no new test execution
+is claimed. No service, release, push, tag, upload, deployment, or external
+effect ran.
+
 ## Reinspection at `7e79feb6`
 
 Request `5146ff6461038c9d419643309e05319b3f171c2a` repeats the historical
