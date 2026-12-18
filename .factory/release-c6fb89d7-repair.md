@@ -2621,3 +2621,17 @@ Rust/Node/Android preflight, exact-commit release authorization, and CI native
 platform/package publication ordering. Scripts, checks, release input contract
 and original run history remain unchanged. No tests were repeated or new test
 results claimed. No services, release, push, tag, upload or deployment ran.
+## Integrator reinspection from `58a3e9c7`
+
+Request `9f30edf7df7664d4dc0c3d19584c49a941c5f2b1` repeats the retained
+Runner-to-Factory transport failure. Source inspection confirms the exact
+message comes from `ClientError::Transport`, not Android lint. Execution already
+uses receipt-stable reporting retries: three attempts within 30 seconds, below
+the 45-second server lease. Permanent errors propagate; release execution is
+never retried. This historical tail supports no additional code repair.
+
+Reviewed the cache-independent 28-second integration watchdog, full
+Rust/Node/Android preflight, exact-commit release authorization, and CI native
+platform/package publication gates. Scripts, checks, `.factory/release.json`
+and original run history remain unchanged. No tests were repeated or new test
+results claimed. No services, release, push, tag, upload or deployment ran.
