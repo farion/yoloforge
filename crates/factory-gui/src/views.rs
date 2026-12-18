@@ -454,7 +454,7 @@ impl App {
                             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-overview-navigation-attention"), attention));
                               for page in [
                                   Page::Sessions, Page::Tasks, Page::Overview,
-                                  Page::Releases, Page::ProjectActivity, Page::Synchronization,
+                                   Page::Releases, Page::Synchronization, Page::ProjectActivity,
                                ] {
                                   let release_running = page == Page::Releases && self.online
                                       && self.settings.project.is_some_and(|project| crate::releases::is_running(self, project));
@@ -512,22 +512,9 @@ impl App {
                                              }
                                              row
                                         } else if page == Page::ProjectActivity {
-                                            let working = crate::project_agents::navigation_working(self, ui);
-                                            let (row, rect) = design::navigation_row_with_agent_actions(ui,
-                                                page.icon(), page.title(), selected);
-                                            ui.scope_builder(egui::UiBuilder::new().max_rect(rect)
-                                                .layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                                                ui.spacing_mut().item_spacing.x = 8.0;
-                                                let animate = self.factory_flow.animations_enabled();
-                                                let engineer = design::agent_navigation_button(ui, egui_phosphor::regular::HARD_HAT,
-                                                    crate::tr!("Project Engineer"), working[0], animate, blocked);
-                                                let integrator = design::agent_navigation_button(ui, egui_phosphor::regular::PLUGS_CONNECTED,
-                                                    crate::tr!("Integrator"), working[1], animate, blocked);
-                                                if let Some(project) = self.settings.project {
-                                                    if engineer.clicked() { crate::releases::open_engineer(self, project); }
-                                                    if integrator.clicked() { crate::project_merger_view::open(self, project); }
-                                                }
-                                            });
+                                             let row = design::navigation_row_with_icon(ui,
+                                                 Some(page.icon()), page.title(), selected, None);
+                                             crate::project_agents::navigation_actions(self, ui, blocked);
                                             row
                                         } else if page == Page::Synchronization && blocked.is_none() {
                                            crate::project_sync_view::navigation(ui, self, selected)

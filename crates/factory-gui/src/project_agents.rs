@@ -64,10 +64,26 @@ fn refresh(app: &mut App, ui: &egui::Ui, project: ProjectId) {
     }
 }
 
-pub(crate) fn navigation_working(app: &mut App, ui: &egui::Ui) -> [bool; 2] {
-    let Some(project) = app.settings.project else { return [false; 2]; };
+pub(crate) const NAVIGATION_ROLES: [&str; 5] = ["engineer", "merger", "orchestrator", "memorizer", "supervisor"];
+
+pub(crate) fn navigation_actions(app: &mut App, ui: &mut egui::Ui, blocked: Option<&str>) {
+    let working = navigation_working(app, ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (index, role) in NAVIGATION_ROLES.into_iter().enumerate() {
+            let (_, name, icon, _) = ROLES.iter().find(|r| r.0 == role).unwrap();
+            if design::agent_navigation_button(ui, icon, name, working[index],
+                app.factory_flow.animations_enabled(), blocked).clicked() {
+                if let Some(project) = app.settings.project { open_role(app, project, role); }
+            }
+        }
+    });
+}
+
+pub(crate) fn navigation_working(app: &mut App, ui: &egui::Ui) -> [bool; 5] {
+    let Some(project) = app.settings.project else { return [false; 5]; };
     refresh(app, ui, project);
-    ["engineer", "merger"].map(|role| app.online && app.agents.data.as_ref().is_some_and(|data|
+    NAVIGATION_ROLES.map(|role| app.online && app.agents.data.as_ref().is_some_and(|data|
         data.sessions.iter().any(|session| session.role == role
             && matches!(session.state.as_str(), "accepted" | "finalizing"))))
 }
@@ -346,17 +362,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(8.0);
         }
     });
-    if open == Some("direct") {
-        app.agents.dialog = open;
-    } else if open == Some("engineer") {
-        crate::releases::open_engineer(app, project);
-    } else if let Some(role) = open {
-        let session = app.agents.data.as_ref().and_then(|d| d.sessions.iter().find(|s| s.role == role)).cloned();
-        if let Some(session) = session { open_session(app, project, role, &session); }
-        else if role == "merger" { crate::project_merger_view::open(app, project); }
-        else if role == "engineer" { crate::releases::open_engineer(app, project); }
-        else { app.agents.dialog = Some(role); }
-    }
+    if let Some(role) = open { open_role(app, project, role); }
     if app.agents.dialog == Some("direct") {
         show_direct_assignments(app, ui.ctx(), project);
     } else if let Some(role) = app.agents.dialog {
@@ -383,6 +389,19 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         });
         if modal.should_close() || selected.is_some() { app.agents.dialog = None; }
         if let Some(id) = selected { app.view_intent(id); }
+    }
+}
+
+fn open_role(app: &mut App, project: ProjectId, role: &'static str) {
+    if role == "direct" { app.agents.dialog = Some(role); }
+    else if role == "engineer" { crate::releases::open_engineer(app, project); }
+    else if role == "merger" { crate::project_merger_view::open(app, project); }
+    else if let Some(session) = app.agents.data.as_ref()
+        .and_then(|d| d.sessions.iter().find(|s| s.role == role)).cloned() {
+        open_session(app, project, role, &session);
+    } else {
+        app.set_page(crate::model::Page::ProjectActivity);
+        app.agents.dialog = Some(role);
     }
 }
 

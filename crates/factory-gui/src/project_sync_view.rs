@@ -1509,7 +1509,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_view_is_last_project_item_and_repairs_all_in_one_request_without_render_side_effects() {
+    fn sync_view_precedes_agents_and_repairs_all_in_one_request_without_render_side_effects() {
         for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
             let mut app = fixture();
             let project = app.settings.project.unwrap();
@@ -1527,7 +1527,7 @@ mod tests {
             assert!(app.settings.pending.is_empty(), "Rendering must not authorize overwrites");
             let ctx = app.backend.context();
             let nav = |page| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", page)))).unwrap();
-            assert!(nav(Page::Synchronization).top() > nav(Page::ProjectActivity).bottom());
+            assert!(nav(Page::ProjectActivity).top() > nav(Page::Synchronization).bottom());
             let bounds = |id| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-sync-runner-row", id)))).unwrap();
             assert!((bounds(runner).width() - bounds(other_id).width()).abs() < 1.0);
             let (button, enabled) = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-sync-repair-all"))).unwrap();

@@ -221,7 +221,7 @@ mod tests {
         };
         let text=|value:&ProviderUsage|{
             let shapes=draw(value,300.0);
-            let mut job=shapes.iter().find(|text|text.galley.job.text==value.name).unwrap().galley.job.clone();
+            let mut job=(*shapes.iter().find(|text|text.galley.job.text==value.name).unwrap().galley.job).clone();
             if let Some(label)=shapes.iter().find(|text|text.galley.job.text!=value.name && text.galley.job.text!="—") {
                 job.append(&format!("  {}",label.galley.job.text),0.0,label.galley.job.sections[0].format.clone());
             }

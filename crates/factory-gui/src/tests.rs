@@ -4721,7 +4721,7 @@ fn agent_navigation_activity_tracks_each_role_and_ignores_waiting_sessions() {
     let ctx = app.backend.context().clone();
     for (state, expected) in [("accepted", true), ("finalizing", true),
         ("pending", false), ("waiting_input", false), ("succeeded", false), ("failed", false)] {
-        for role in ["engineer", "merger"] {
+        for role in crate::project_agents::NAVIGATION_ROLES {
             let root = CommandId::new();
             crate::project_agents::set_test_data(&mut app, ProjectAgents {
                 sessions: vec![AgentSession { role: role.into(), root, latest: root,
@@ -4730,7 +4730,7 @@ fn agent_navigation_activity_tracks_each_role_and_ignores_waiting_sessions() {
             let _ = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let activity = crate::project_agents::navigation_working(&mut app, ui);
-                    assert_eq!(activity, [expected && role == "engineer", expected && role == "merger"]);
+                    assert_eq!(activity, crate::project_agents::NAVIGATION_ROLES.map(|r| expected && role == r));
                 });
             });
         }
@@ -4738,7 +4738,7 @@ fn agent_navigation_activity_tracks_each_role_and_ignores_waiting_sessions() {
     app.online = false;
     let _ = ctx.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            assert_eq!(crate::project_agents::navigation_working(&mut app, ui), [false; 2]);
+            assert_eq!(crate::project_agents::navigation_working(&mut app, ui), [false; 5]);
         });
     });
 }
@@ -4766,7 +4766,17 @@ fn agent_navigation_opens_engineer_and_integrator_without_switching_the_page() {
         events, ..Default::default()
     }, |ctx| app.draw_shell(ctx));
     let _ = draw(&mut app, vec![]);
-    let engineer: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-agent-navigation", "Project Engineer")))).unwrap();
+    let agents: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-project-navigation", Page::ProjectActivity)))).unwrap();
+    let sync: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-project-navigation", Page::Synchronization)))).unwrap();
+    assert!(agents.top() > sync.bottom());
+    let sidebar: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-sidebar-panel"))).unwrap();
+    let buttons = ["Engineer", "Integrator", "Orchestrator", "Memorizer", "Supervisor"].map(|name|
+        ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-navigation", name)))).unwrap());
+    assert!(buttons.iter().all(|rect| rect.top() > agents.bottom()
+        && rect.top() == buttons[0].top() && rect.size() == buttons[0].size()
+        && sidebar.contains_rect(*rect)));
+    assert!(buttons.windows(2).all(|pair| pair[0].right() < pair[1].left()));
+    let engineer: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-agent-navigation", "Engineer")))).unwrap();
     let integrator: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-agent-navigation", "Integrator")))).unwrap();
     assert_eq!(engineer.size(), integrator.size());
     assert!(engineer.right() < integrator.left());
@@ -4783,6 +4793,18 @@ fn agent_navigation_opens_engineer_and_integrator_without_switching_the_page() {
     let _ = draw(&mut app, vec![]);
     let _ = draw(&mut app, click_events(integrator.center()));
     assert_eq!(app.tabs.len(), 2);
+    for (role, name) in [("orchestrator", "Orchestrator"), ("memorizer", "Memorizer"), ("supervisor", "Supervisor")] {
+        let root = CommandId::new();
+        crate::project_agents::set_test_data(&mut app, ProjectAgents {
+            sessions: vec![AgentSession { role: role.into(), root, latest: root,
+                state: "accepted".into(), created_unix_ms: 1 }], ..Default::default()
+        });
+        let _ = draw(&mut app, vec![]);
+        let button = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-navigation", name)))).unwrap();
+        let _ = draw(&mut app, click_events(button.center()));
+        assert_eq!(app.tabs[app.active_tab - 1].root, root);
+        assert_eq!(app.page(), Page::Overview);
+    }
 }
 
 #[test]

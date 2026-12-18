@@ -676,19 +676,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout overviewRow=navigationRow(rows,R.drawable.ic_squares_four,"Overview",selectedSection==Section.OVERVIEW,0,AMBER,this::overview);
         actionAvailability(overviewRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Overview");
         overviewIndicator(flow,overviewRow);
-        LinearLayout agentsRow=navigationRow(rows,R.drawable.ic_robot,"Agenten",selectedSection==Section.ACTIVITY,0,BLUE,this::projectAgents);
-        actionAvailability(agentsRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Agenten");
         LinearLayout usageRow=navigationRow(rows,R.drawable.ic_chart_line,"Verbrauch",false,0,BLUE,()->projectUsage(project));
         actionAvailability(usageRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Verbrauch");
-        if(project!=null){
-            agentsMenuActions=new LinearLayout(this);
-            agentsRow.addView(agentsMenuActions);
-            String agentProject=projectId;
-            agentNavigationButton(agentsMenuActions,R.drawable.ic_hard_hat,"Project Engineer",()->openProjectEngineer(agentProject));
-            agentNavigationButton(agentsMenuActions,R.drawable.ic_plugs_connected,"Integrator",()->projectMerger(agentProject));
-            renderAgentsMenu(agentsMenuActions,projectId,null);
-            refreshProjectMenu(agentsMenuActions,projectId);
-        }
         if(flow.supports("project-releases-v1")){
             releasesMenuRow=navigationRow(rows,R.drawable.ic_play,"Releases",selectedSection==Section.RELEASES,0,AMBER,this::releases);
             actionAvailability(releasesMenuRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Releases");
@@ -700,6 +689,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             syncIndicatorStatus=null;
             syncMenuRow.addView(syncIndicator,new LinearLayout.LayoutParams(dp(18),dp(18)));
             if(project!=null){renderSyncIndicator();refreshProjectSync();}
+        LinearLayout agentsRow=navigationRow(rows,R.drawable.ic_robot,"Agenten",selectedSection==Section.ACTIVITY,0,BLUE,this::projectAgents);
+        actionAvailability(agentsRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Agenten");
+        if(project!=null){
+            agentsMenuActions=new LinearLayout(this);
+            rows.addView(agentsMenuActions,new LinearLayout.LayoutParams(-1,dp(40)));
+            String agentProject=projectId;
+            agentNavigationButton(agentsMenuActions,R.drawable.ic_hard_hat,"Engineer",()->openProjectEngineer(agentProject));
+            agentNavigationButton(agentsMenuActions,R.drawable.ic_plugs_connected,"Integrator",()->projectMerger(agentProject));
+            for(String key:new String[]{"orchestrator","memorizer","supervisor"})
+                for(ProjectAgent role:PROJECT_AGENTS)if(key.equals(role.key()))
+                    agentNavigationButton(agentsMenuActions,role.icon(),role.name(),()->openNavigationAgent(agentProject,role));
+            renderAgentsMenu(agentsMenuActions,projectId,null);
+            refreshProjectMenu(agentsMenuActions,projectId);
+        }
         View space=new View(this);rows.addView(space,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
         sectionLabel(rows,"FACTORY");
         navigationRow(rows,R.drawable.ic_hard_drives,"Infrastructure",selectedSection==Section.INFRASTRUCTURE,0,this::infrastructure);
@@ -781,8 +784,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         button.setBackground(FactoryStyle.navigationActionBackground(this));
         button.setContentDescription(label);button.setTooltipText(label);
         button.setOnClickListener(v->open.run());
-        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(52),dp(40));
-        size.setMarginStart(dp(6));parent.addView(button,size);
+        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,dp(40),1);
+        size.setMarginStart(dp(4));parent.addView(button,size);
         ImageView gear=icon(R.drawable.ic_gear_six,BLUE);
         button.addView(gear,new LinearLayout.LayoutParams(dp(16),dp(16)));
         ImageView agent=icon(resource,TEXT);
@@ -790,7 +793,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         actionAvailability(button,online?null:"Keine Verbindung zur Factory.",label);
     }
     private void renderAgentsMenu(LinearLayout buttons,String project,JSONObject agents){
-        String[] roles={"engineer","merger"};
+        String[] roles={"engineer","merger","orchestrator","memorizer","supervisor"};
         for(int i=0;i<roles.length;i++){
             boolean working=false;
             if(online&&Objects.equals(project,projectId)&&agents!=null)
@@ -804,7 +807,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             LinearLayout.LayoutParams params=(LinearLayout.LayoutParams)gear.getLayoutParams();
             params.setMarginEnd(dp(working?4:0));gear.setLayoutParams(params);
             if(changed||gear.getTag()==null){animateNavigationGear(gear,working);gear.setTag(working);}
-            actionAvailability(button,online?null:"Keine Verbindung zur Factory.",i==0?"Project Engineer":"Integrator");
+            actionAvailability(button,online?null:"Keine Verbindung zur Factory.",button.getContentDescription().toString());
         }
     }
     private void renderDirectsMenu(JSONObject navigation){
@@ -2784,6 +2787,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         int started=generation;
         renderDirectAgent(directCard,project,null,R.string.project_agent_loading);
         if(online)renderProjectAgents(project,started,cards,directCard,null);
+    }
+    private void openNavigationAgent(String project,ProjectAgent role){
+        closeFlyout();
+        int started=generation;
+        readProjectAgents(project,started,data->{
+            List<JSONObject> sessions=new ArrayList<>(records(data.optJSONArray("sessions")));
+            sessions.removeIf(s->!role.key().equals(s.optString("role")));
+            if(!sessions.isEmpty())openAgentSession(project,role.key(),role.name(),sessions.get(0),sessions);
+            else new AlertDialog.Builder(this).setTitle(role.name()).setMessage("Noch keine Session")
+                .setPositiveButton("Schließen",null).show();
+        },()->toast(getString(R.string.project_agent_load_failed)));
     }
     private void renderProjectAgents(String project,int started,LinearLayout cards,LinearLayout directCard,String previous){
         readProjectAgents(project,started,data->{

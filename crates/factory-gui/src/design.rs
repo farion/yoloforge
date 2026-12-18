@@ -1755,17 +1755,6 @@ pub fn navigation_row_with_status_icon(
 
 const NAVIGATION_ACTION_SIZE: egui::Vec2 = egui::vec2(88.0, ICON_BUTTON_SIZE);
 
-pub(crate) fn navigation_row_with_agent_actions(
-    ui: &mut egui::Ui, icon: &str, title: &str, selected: bool,
-) -> (egui::Response, egui::Rect) {
-    let size = egui::vec2(104.0, ICON_BUTTON_SIZE);
-    let row = navigation_row_content(ui, Some(RowIcon::Glyph(icon)), title, selected, &[],
-        None, None, LIST_ROW_HEIGHT, size.x);
-    let actions = egui::Rect::from_center_size(
-        egui::pos2(row.rect.right() - 5.0 - size.x / 2.0, row.rect.center().y), size);
-    (row, actions)
-}
-
 pub(crate) fn agent_navigation_button(
     ui: &mut egui::Ui, icon: &str, label: &str, working: bool, animate: bool, blocked: Option<&str>,
 ) -> egui::Response {
@@ -1773,7 +1762,7 @@ pub(crate) fn agent_navigation_button(
         let hovered = &mut ui.visuals_mut().widgets.hovered;
         hovered.bg_fill = NESTED_ACTION_HOVER_FILL;
         hovered.weak_bg_fill = NESTED_ACTION_HOVER_FILL;
-        button(ui, egui::Button::new(()).min_size(egui::vec2(48.0, ICON_BUTTON_SIZE)), blocked)
+        button(ui, egui::Button::new(()).min_size(egui::vec2(40.0, ICON_BUTTON_SIZE)), blocked)
     }).inner;
     let center = response.rect.center();
     let color = ui.style().interact(&response).text_color();
