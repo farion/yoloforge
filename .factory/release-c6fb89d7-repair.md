@@ -1,5 +1,17 @@
 # Release c6fb89d7-6309-45a4-a255-bbf432525390
 
+## Reinspection at `e99d373e`
+
+Request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` repeats the retained
+Runner reporting transport failure, not a reported Gradle error. Only this
+record differs from `e1c455ab`; source inspection confirms the existing
+receipt-stable three-attempt/30-second reporting repair and 45-second server
+lease. No additional code repair is warranted. Reviewed integration, release,
+and platform/package CI gates; the 28-second watchdog, full checks, release
+input contract, and original run history remain unchanged. No tests were
+repeated or new test results claimed. No release, service, push, tag, upload,
+deployment, or other external effect ran.
+
 ## Reinspection at `6786e0eb`
 
 Request `4ef67b93ffd9a0e2bc4de1bff6c695e6afc293d9` supplies the same
