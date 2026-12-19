@@ -47,13 +47,27 @@ public class PhaseSelectorViewTest {
                 assertTrue(status.getRight()<=row.getChildAt(1).getWidth());
                 assertNotNull(row.selector.getCompoundDrawablesRelative()[0]);
                 assertNotNull(row.selector.getCompoundDrawablesRelative()[2]);
-                assertTrue(row.selector.getHeight()>=FactoryStyle.dp(context,56));
+                assertEquals(row.selector.getWidth(),row.getChildAt(1).getWidth());
+                assertEquals(row.getChildAt(1).getWidth()-FactoryStyle.dp(context,8),status.getWidth());
+                assertTrue(row.selector.getHeight()>=FactoryStyle.dp(context,64));
                 assertEquals(FactoryStyle.dp(context,8),row.getPaddingTop());
                 assertEquals(FactoryStyle.dp(context,8),row.getPaddingBottom());
                 assertTrue(row.selector.getTop()>=row.getPaddingTop());
                 assertTrue(row.getHeight()-row.selector.getBottom()>=row.getPaddingBottom());
-                assertTrue(row.getMeasuredHeight()>=FactoryStyle.dp(context,72));
+                assertTrue(row.getMeasuredHeight()>=FactoryStyle.dp(context,80));
             }
+        });
+    }
+    @Test public void selectorBackgroundIsLighterThanTheRow(){
+        var instrumentation=InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(()->{
+            var context=instrumentation.getTargetContext();
+            var row=new PhaseSelectorView(context,FactoryStyle.statusPill(context,"Bereit",FactoryStyle.GREEN));
+            var background=(android.graphics.drawable.RippleDrawable)row.selector.getBackground();
+            var fill=(android.graphics.drawable.GradientDrawable)background.getDrawable(0);
+            assertEquals(FactoryStyle.CELL,fill.getColor().getDefaultColor());
+            assertTrue(android.graphics.Color.luminance(FactoryStyle.CELL)>
+                android.graphics.Color.luminance(FactoryStyle.SHELL));
         });
     }
 }

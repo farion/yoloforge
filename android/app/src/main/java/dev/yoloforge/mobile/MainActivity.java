@@ -5378,7 +5378,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         live.integrator=integrator;
         live.intentPane=pane;
         live.titleStatus=statusPill(this,"",MUTED);
-        live.titleStatus.setMaxWidth(dp(104));
         truncate(live.titleStatus);
         int statusIndex=header.indexOfChild(screenHeading)+1;
         live.titleAccept=intentAcceptButton();

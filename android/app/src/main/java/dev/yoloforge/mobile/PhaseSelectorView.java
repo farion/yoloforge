@@ -20,14 +20,14 @@ final class PhaseSelectorView extends LinearLayout {
         setGravity(Gravity.CENTER_VERTICAL);setBackgroundColor(SHELL);
         setPadding(dp(context,8),dp(context,8),dp(context,8),dp(context,8));
         selector=new TextView(context);selector.setTextColor(TEXT);selector.setTextSize(14);
-        selector.setGravity(Gravity.CENTER_VERTICAL);selector.setMinHeight(dp(context,56));
+        selector.setGravity(Gravity.CENTER_VERTICAL);selector.setMinHeight(dp(context,64));
         selector.setSingleLine(true);selector.setEllipsize(android.text.TextUtils.TruncateAt.END);
         selector.setPadding(dp(context,8),0,dp(context,8),0);
-        selector.setBackground(interactive(context,0,4));selector.setCompoundDrawablePadding(dp(context,6));
+        selector.setBackground(interactive(context,CELL,4));selector.setCompoundDrawablePadding(dp(context,6));
         addView(selector,new LayoutParams(0,-2,1));
         LinearLayout right=new LinearLayout(context);right.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         right.setPadding(dp(context,8),0,0,0);
-        right.addView(status,new LayoutParams(-2,-2));
+        right.addView(status,new LayoutParams(-1,-2));
         addView(right,new LayoutParams(0,-2,1));
     }
 
