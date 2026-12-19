@@ -2712,10 +2712,10 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     assert!(spec.read_only && spec.images.is_empty() && spec.files.is_empty());
     assert!(spec.prompt.contains("Implement all three steps"));
     assert!(spec.prompt.contains("I implemented step one."));
-    assert!(spec.prompt.contains("return rework even if the same test already failed on the baseline"));
+    assert!(spec.prompt.contains("auch bei bereits zuvor fehlgeschlagenen Tests"));
     assert!(spec.prompt.contains("Review policy: evidenced-defects-v1"));
-    assert!(spec.prompt.contains("a request only to inspect, verify, test"));
-    assert!(spec.prompt.contains("A missing or truncated diff is NEVER evidence"));
+    assert!(spec.prompt.contains("Verlange keine vorsorglichen Prüfungen oder Wiederholungen erfolgreicher Tests"));
+    assert!(spec.prompt.contains("Fehlende oder gekürzte Ausschnitte rechtfertigen keine Nacharbeit"));
     assert!(spec.prompt.contains(&format!("\"runner_reports_unchanged_git_tree\":{}", !interrupted)));
     assert!(spec.prompt.contains(&format!("\"implementer_stopped_without_final_response\":{interrupted}")));
     assert!(!s.desktop_snapshot().unwrap().intent_session_activity.contains_key(&intent.id));
