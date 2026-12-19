@@ -6993,12 +6993,16 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         hovered = Some(output.clone());
         output
     });
-    for expected in ["v0.2.11", "Online", crate::tr!("Sync"), crate::tr!("Sync läuft"),
-        crate::tr!("Aktivität"), "1 wartet auf Antwort"] {
+    for expected in ["v0.2.11", "Online", crate::tr!("Sync läuft"), "1 wartet auf Antwort"] {
         assert!(hovered.as_ref().unwrap().shapes.iter().any(|shape|
-            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == expected)));
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == expected)),
+            "missing runner tooltip detail: {expected}");
     }
-    for heading in [full_name, crate::tr!("Sync"), crate::tr!("Aktivität")] {
+    for heading in [crate::tr!("Sync"), crate::tr!("Aktivität")] {
+        assert!(!hovered.as_ref().unwrap().shapes.iter().any(|shape|
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == heading)));
+    }
+    for heading in [full_name] {
         assert!(hovered.as_ref().unwrap().shapes.iter().any(|shape|
             matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == heading
                 && text.galley.job.sections.iter().all(|section| section.format.font_id.family
