@@ -34,6 +34,7 @@ final class ProjectAutomation {
             case "opencode_unavailable" -> "Die Factory erreicht OpenCode nicht. Ein automatischer Wiederholungsversuch folgt.";
             case "archive_failed" -> "Der Integrator-Verlauf konnte nicht gespeichert werden. Prüfe Factory-Speicher und Log.";
             case "git_failed" -> "Git-Integration fehlgeschlagen. Prüfe Factory-Log und Git-Speicher. Ein automatischer Wiederholungsversuch folgt.";
+            case "validation_failed" -> "Validierung fehlgeschlagen";
             default -> "Integrator meldet: "+code;
         };
     }

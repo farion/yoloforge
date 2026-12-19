@@ -819,12 +819,14 @@ fn git_output(repo: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<std::p
     output.map_err(|_| StoreError::Internal)
 }
 
-// Git documents exit 1 for a content conflict; all other failures are technical.
+// Both a real conflict and invalid merge-tree arguments can return exit 1.
+// Conflicts/non-ancestry are normal results; diagnostics on stderr indicate a
+// failed invocation and must not be relabeled as an agent-resolvable conflict.
 // Never turn a broken Git invocation into an invitation to start a model.
 fn merge_succeeded(output: &std::process::Output) -> Result<bool> {
     match output.status.code() {
         Some(0)=>Ok(true),
-        Some(1)=>Ok(false),
+        Some(1) if output.stderr.is_empty()=>Ok(false),
         _=>Err(StoreError::Invalid("Git-Merge konnte nicht ausgeführt werden; Git-Protokoll prüfen")),
     }
 }

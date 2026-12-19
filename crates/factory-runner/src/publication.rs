@@ -1645,12 +1645,17 @@ mod tests {
         for attempt in 0..12 {
             let journal=Journal::open(&path,"http://factory.invalid",runner).unwrap();
             let mut record=journal.record(id).unwrap().unwrap();
-            let error=match attempt%3 {
-                0=>factory_protocol::client::ClientError::Transport,
-                1=>factory_protocol::client::ClientError::RequestTimeout,
-                _=>factory_protocol::client::ClientError::InvalidResponse,
+            let error:anyhow::Error=match attempt%5 {
+                0=>factory_protocol::client::ClientError::Transport.into(),
+                1=>factory_protocol::client::ClientError::RequestTimeout.into(),
+                2=>factory_protocol::client::ClientError::InvalidResponse.into(),
+                3=>factory_protocol::client::ClientError::Http {
+                    status:"400".parse().unwrap(),code:Some(factory_protocol::ErrorCode::InvalidRequest),
+                    current_revision:None,
+                }.into(),
+                _=>anyhow::anyhow!("{PUBLICATION_CONFLICT_PREFIX}\nA diagnostic is not a typed Git conflict"),
             };
-            assert!(complete_approved_submission(&mut record,Err(error.into())).is_err());
+            assert!(complete_approved_submission(&mut record,Err(error)).is_err());
             assert_eq!(serde_json::to_value(&record).unwrap(),original);
             assert!(record.agent.is_none(), "Technical delivery must never start a model");
             journal.save(&record).unwrap();
