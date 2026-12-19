@@ -242,7 +242,7 @@ async fn report_failure(client: &FactoryClient, runner: RunnerId, reg: Registrat
     let spec = client.sync_projects(runner, reg).await?.into_iter().find(|p| p.id == project)
         .context("Projekt für Sync-Fehlermeldung nicht gefunden")?;
     let mut reason = if error.downcast_ref::<factory_protocol::client::ClientError>().is_some() {
-        "Factory-Sync konnte nicht abgeschlossen werden. Verbindung und Runner-Zugang prüfen; der Abgleich wird automatisch wiederholt.".into()
+        format!("Factory-Sync: {error:#}. Warte auf Wiederverbindung oder Projektänderung.")
     } else {
         format!("{error:#}")
     };
@@ -255,6 +255,20 @@ async fn report_failure(client: &FactoryClient, runner: RunnerId, reg: Registrat
         registration: reg, source: String::new(), oid: spec.state.head.unwrap_or_default(), error: Some(reason),
     }).await?;
     Ok(())
+}
+
+pub(crate) async fn report_worker_failure(client: &FactoryClient, args: &Args, reg: RegistrationId,
+    error: &anyhow::Error,
+) {
+    let Ok(projects)=client.sync_projects(args.id,reg).await else { return; };
+    for spec in projects {
+        let reason=format!("Projekt-Sync gestoppt: {error:#}; warte auf Wiederverbindung");
+        let input=wire::Input {registration:reg,source:String::new(),
+            oid:spec.state.head.unwrap_or_default(),error:Some(reason.chars().take(4000).collect())};
+        if let Err(report)=client.sync_ack(args.id,spec.id,&input).await {
+            eprintln!("Projekt-Sync {}: Blocker konnte nicht gemeldet werden: {report}",spec.id);
+        }
+    }
 }
 
 async fn project(client: &FactoryClient, runner: RunnerId, root: &Path, reg: RegistrationId, p: wire::Project, journal: &Path) -> Result<()> {
@@ -1173,15 +1187,40 @@ mod tests {
     }
 }
 
-pub(crate) async fn step(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path) -> Result<()> {
+pub(crate) async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path) -> Result<()> {
     let configured = args.workspace_root.as_deref().context("Workspace root missing")?;
     fs::create_dir_all(configured)?;
     let root = fs::canonicalize(configured)?;
-    for p in client.sync_projects(args.id, reg).await? {
-        let id = p.id;
-        if let Err(error) = project(client, args.id, &root, reg, p, journal).await { eprintln!("Projekt-Sync {id}: {error:#}"); }
+    // Capture the cursor before the initial check; changes during that check
+    // are returned immediately by the next event request.
+    let mut cursor = client.sync_event(None, Some((args.id,reg))).await?;
+    let changed = std::sync::Arc::new(tokio::sync::Notify::new());
+    let wake = changed.clone();
+    let mut watcher = factory_platform::file_changes::FileChanges::new(move ||wake.notify_one())?;
+    loop {
+        let projects = client.sync_projects(args.id, reg).await?;
+        let mut paths = Vec::new();
+        for project in &projects {
+            paths.extend(project.local.iter().chain(&project.personal).map(PathBuf::from));
+            if project.legacy.is_some() {
+                if let Some(path) = tokio::task::block_in_place(||legacy(&root, project, args.id, journal, client.base_url()))? {
+                    paths.push(path);
+                }
+            }
+        }
+        watcher.update(paths)?;
+        watcher.check()?;
+        for p in projects {
+            let id = p.id;
+            if let Err(error) = project(client, args.id, &root, reg, p, journal).await { eprintln!("Projekt-Sync {id}: {error:#}"); }
+        }
+        step_external(client, args, reg).await?;
+        check_personal_path(client, args, reg).await;
+        tokio::select! {
+            _ = changed.notified() => {},
+            next = client.wait_sync_event(cursor, Some((args.id,reg))) => { cursor = next?; },
+        }
     }
-    Ok(())
 }
 
 pub(crate) async fn step_external(client: &FactoryClient, args: &Args, reg: RegistrationId) -> Result<()> {

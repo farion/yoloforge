@@ -32,10 +32,10 @@ final class ProjectSync {
     }
     enum Status {
         NEEDS_INPUT("Nutzeraktion für Sync erforderlich"),
-        RETRYING("Sync wird automatisch wiederholt"), RUNNING("Sync läuft"), CURRENT("Synchron"),
-        OFFLINE("Offline · Warte auf Verbindung"), QUEUED("Warte auf Sync"), UNKNOWN("Abgleich ausstehend"),
-        LOCAL_CHANGES("Lokale Änderungen werden abgeglichen"), LOCAL_BEHIND("Lokale Kopie nicht synchron"),
-        UNAVAILABLE("Warte auf Sync · Kopie nicht verfügbar");
+        RETRYING("Synchronisation blockiert"), RUNNING("Sync läuft"), CURRENT("Synchron"),
+        OFFLINE("Offline · Warte auf Verbindung"), QUEUED("Warte auf Runner-Start"), UNKNOWN("Kein Sync-Status vorhanden"),
+        LOCAL_CHANGES("Lokale Änderungen vorhanden"), LOCAL_BEHIND("Lokale Kopie nicht synchron"),
+        UNAVAILABLE("Lokale Kopie nicht verfügbar");
         final String label;
         Status(String label){this.label=label;}
         String runnerLabel(){return this==OFFLINE?"Synchronisation wartet auf Runner-Verbindung":label;}
@@ -43,10 +43,11 @@ final class ProjectSync {
             return switch(this){
                 case CURRENT -> GREEN;
                 case RUNNING -> BLUE;
-                case RETRYING, QUEUED, UNKNOWN, LOCAL_BEHIND, UNAVAILABLE -> AMBER;
+                case RETRYING, UNAVAILABLE -> RED;
+                case QUEUED, LOCAL_BEHIND, OFFLINE -> AMBER;
                 case LOCAL_CHANGES -> AMBER;
                 case NEEDS_INPUT -> PURPLE;
-                case OFFLINE -> MUTED;
+                case UNKNOWN -> MUTED;
             };
         }
         int icon(){return this==LOCAL_CHANGES?R.drawable.ic_box_arrow_up:statusIcon(color());}
@@ -123,7 +124,7 @@ final class ProjectSync {
         // to the Integrator, not to the health of the current Git checkouts.
         JSONObject copies=child(state,"local_targets");
         if(flag(copies,"blocked"))return Status.NEEDS_INPUT;
-        if(repairInProgress()||flag(copies,"working")
+        if(flag(copies,"working")
             ||rows.stream().anyMatch(row->row.status==Status.RUNNING))return Status.RUNNING;
         if(conflict||rows.stream().anyMatch(row->row.status==Status.RETRYING))return Status.RETRYING;
         if(rows.stream().anyMatch(row->row.connected&&row.status==Status.QUEUED))return Status.QUEUED;
@@ -158,9 +159,12 @@ final class ProjectSync {
         JSONObject distance=head.equals(field(comparison,"head"))?child(child(comparison,"distances"),commit):null;
         if(distance==null){
             String observation=head.equals(field(comparison,"head"))?field(child(comparison,"observations"),commit):"";
-            if("failed".equals(observation))return "Git-Vergleich fehlgeschlagen; automatische Wiederholung folgt";
-            if("running".equals(observation))return "Git-Abstand wird berechnet";
-            return "Git-Vergleich wartet auf Hintergrundverarbeitung";
+            if("failed".equals(observation)){
+                String error=field(child(comparison,"errors"),commit);
+                return error.isEmpty()?"Git-Abstandsberechnung fehlgeschlagen":error;
+            }
+            if("running".equals(observation))return "Berechne Git-Abstand";
+            return "Kein Git-Abstand vorhanden";
         }
         long ahead=distance.optLong("ahead"),behind=distance.optLong("behind");
         if(ahead==0)return behind==1?"1 Commit zurück":behind+" Commits zurück";

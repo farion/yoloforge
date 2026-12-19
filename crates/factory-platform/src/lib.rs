@@ -7,6 +7,7 @@ mod bash;
 pub use bash::background_bash;
 pub mod runner_control;
 pub mod resources;
+pub mod file_changes;
 #[cfg(windows)]
 pub mod child_job;
 

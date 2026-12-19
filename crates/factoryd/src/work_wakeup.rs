@@ -29,6 +29,7 @@ where
 pub(crate) struct Wakeups {
     channels: Mutex<BTreeMap<RunnerId, Weak<Notify>>>,
     pub(crate) events: Notify,
+    pub(crate) sync: crate::sync_work::SyncWork,
 }
 
 impl Wakeups {

@@ -284,6 +284,7 @@ pub struct Backend {
     pub(crate) desktop_id: Option<RequestId>,
     connection: Option<tokio::task::JoinHandle<()>>,
     local_sync: Option<AbortTask>,
+    local_sync_wakeup: std::sync::Arc<tokio::sync::Notify>,
     local_copies: Vec<crate::persistence::LocalCopy>,
     intent_archive_read: Option<AbortTask>,
     desktop_scope: tokio::sync::watch::Sender<factory_protocol::desktop_reads::ViewQuery>,
@@ -341,6 +342,7 @@ impl Backend {
             desktop_id: None,
             connection: None,
             local_sync: None,
+            local_sync_wakeup: Default::default(),
             local_copies: vec![],
             intent_archive_read: None,
             desktop_scope,
@@ -864,24 +866,44 @@ impl Backend {
         self.local_copies=copies.clone();
         let sender=self.sender();
         let desktop=self.desktop_id;
+        let changed=self.local_sync_wakeup.clone();
         self.local_sync=Some(AbortTask(self.runtime.spawn(async move {
             let name=std::env::var("COMPUTERNAME").or_else(|_|std::env::var("HOSTNAME"))
                 .unwrap_or_else(|_|"Desktop".into()).chars().take(80).collect::<String>();
-            loop {
-                for copy in &copies {
-                    let mut report=project_sync::TargetReport {name:name.clone(),path:copy.path.clone(),
-                        commit:None,phase:project_sync::TargetPhase::Waiting};
-                    let result=sync_local_copy(&client,copy,&mut report,&sender,desktop).await;
-                    if matches!(result,Ok(false)) {continue;}
-                    if let Err(error)=result {
-                        eprintln!("Local checkout {}/{}: {error:#}",copy.project,copy.path);
-                        sender.send(Event::LocalSyncFailure(copy.project,error.to_string()));
-                        report.phase=project_sync::TargetPhase::Unavailable;
+            let result: anyhow::Result<()> = async {
+                let mut cursor=client.sync_event(None,None).await?;
+                let wake=changed.clone();
+                let mut watcher=factory_platform::file_changes::FileChanges::new(move ||wake.notify_one())?;
+                loop {
+                    watcher.update(copies.iter().map(|copy|PathBuf::from(&copy.path)).collect())?;
+                    watcher.check()?;
+                    for copy in &copies {
+                        let mut report=project_sync::TargetReport {name:name.clone(),path:copy.path.clone(),
+                            commit:None,phase:project_sync::TargetPhase::Waiting};
+                        let result=sync_local_copy(&client,copy,&mut report,&sender,desktop).await;
+                        if matches!(result,Ok(false)) {continue;}
+                        if let Err(error)=result {
+                            eprintln!("Local checkout {}/{}: {error:#}",copy.project,copy.path);
+                            sender.send(Event::LocalSyncFailure(copy.project,error.to_string()));
+                            report.phase=project_sync::TargetPhase::Unavailable;
+                        }
+                        let _=perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),&serde_json::json!(&report)).await;
+                        sender.send(Event::LocalTarget(copy.project,report));
                     }
+                    tokio::select! {
+                        _ = changed.notified() => {},
+                        next = client.wait_sync_event(cursor,None) => { cursor=next?; },
+                    }
+                }
+            }.await;
+            if let Err(error)=result {
+                for copy in &copies {
+                    sender.send(Event::LocalSyncFailure(copy.project,error.to_string()));
+                    let report=project_sync::TargetReport {name:name.clone(),path:copy.path.clone(),
+                        commit:None,phase:project_sync::TargetPhase::Unavailable};
                     let _=perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),&serde_json::json!(&report)).await;
                     sender.send(Event::LocalTarget(copy.project,report));
                 }
-                tokio::time::sleep(Duration::from_secs(5)).await;
             }
         })));
     }
@@ -889,6 +911,7 @@ impl Backend {
         let Some(client) = self.client.clone() else { return; };
         let desktop=self.desktop_id;
         let sender = self.sender();
+        let changed=self.local_sync_wakeup.clone();
         self.runtime.spawn(async move {
             let result=async {
                 let check_path=path.clone();let check_head=head.clone();
@@ -915,6 +938,7 @@ impl Backend {
                 result
             }.await;
             sender.send(Event::IntegrationWrite(project, result));
+            changed.notify_one();
         });
     }
     pub fn reconcile(&self, id: u64, method: String, path: String, body: Value) {
@@ -2105,7 +2129,7 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
     desktop: Option<RequestId>) -> anyhow::Result<bool> {
     anyhow::ensure!(!state.conflicted,"Factory-Stand widersprüchlich; Synchronisation prüfen");
     // Project creation can be confirmed before its initial repository is ready.
-    // Wait for the first Factory commit; the next background pass retries.
+    // The first Factory commit emits the event that resumes this checkout.
     let Some(head) = state.head else {
         report.phase = project_sync::TargetPhase::Waiting;
         return Ok(true);
@@ -2121,7 +2145,7 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
         Ok(Some((lock,commit,phase,present)))
     }).await??;
     // A personal submission holds the same lock. Keep the last published
-    // status and let the next background pass retry instead of reporting failure.
+    // status; completing the submission wakes the checkout worker.
     let Some((lock,commit,phase,present))=checkout else {return Ok(false);};
     report.commit=commit;
     report.phase=phase;

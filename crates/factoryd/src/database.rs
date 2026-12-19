@@ -245,6 +245,7 @@ pub struct Connection {
     sender: mpsc::Sender<Job>,
     statements: std::cell::RefCell<statement_cache::StatementCache<postgres::Statement>>,
     in_transaction: std::cell::Cell<bool>,
+    sync_projects: std::cell::RefCell<std::collections::BTreeSet<factory_core::ProjectId>>,
     url: String,
     broken: std::cell::Cell<bool>,
     embedded: Option<std::sync::Arc<embedded::Server>>,
@@ -367,6 +368,7 @@ impl Connection {
             sender,
             statements: Default::default(),
             in_transaction: std::cell::Cell::new(false),
+            sync_projects: Default::default(),
             url,
             broken: std::cell::Cell::new(false),
             embedded: None,
@@ -413,22 +415,40 @@ impl Connection {
             "BEGIN; SELECT pg_advisory_xact_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))"
         })?;
         self.in_transaction.set(true);
-        struct Guard<'a> { db: &'a Connection, nested: bool, finished: bool }
+        struct Guard<'a> {
+            db: &'a Connection, nested: bool, finished: bool,
+            sync_before: std::collections::BTreeSet<factory_core::ProjectId>,
+        }
         impl Drop for Guard<'_> {
             fn drop(&mut self) {
                 if !self.finished {
                     let _ = self.db.execute_batch(if self.nested {
                         "ROLLBACK TO factory_journal_write; RELEASE factory_journal_write"
                     } else { "ROLLBACK" });
+                    *self.db.sync_projects.borrow_mut() = std::mem::take(&mut self.sync_before);
                 }
                 self.db.in_transaction.set(self.nested);
             }
         }
-        let mut guard = Guard { db: self, nested, finished: false };
+        let mut guard = Guard { db: self, nested, finished: false,
+            sync_before: self.sync_projects.borrow().clone() };
         let value = write(self)?;
         self.execute_batch(if nested { "RELEASE factory_journal_write" } else { "COMMIT" })?;
         guard.finished = true;
+        if !nested { self.publish_sync_work(); }
         Ok(value)
+    }
+    pub(crate) fn sync_project_on_commit(&self, project: factory_core::ProjectId) {
+        self.sync_projects.borrow_mut().insert(project);
+    }
+
+    fn publish_sync_work(&self) {
+        let projects = std::mem::take(&mut *self.sync_projects.borrow_mut());
+        if let Some(wakeups) = &self.work_wakeups { wakeups.sync.enqueue(projects); }
+    }
+
+    pub(crate) fn connected_sync_desktops(&self) -> Vec<String> {
+        self.work_wakeups.as_ref().map(|w|w.sync.connected_desktops()).unwrap_or_default()
     }
     pub fn execute(&self, sql: &str, params: impl Params) -> Result<usize> {
         let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
@@ -496,6 +516,7 @@ impl Connection {
             wake_runners: Default::default(),
             wake_all: Default::default(),
             wake_events: Default::default(),
+            wake_sync: Default::default(),
             created_work: Default::default(),
         })
     }
@@ -513,6 +534,7 @@ impl Connection {
             wake_runners: Default::default(),
             wake_all: Default::default(),
             wake_events: Default::default(),
+            wake_sync: Default::default(),
             created_work: Default::default(),
         })
     }
@@ -556,6 +578,7 @@ pub struct Transaction<'a> {
     wake_runners: std::cell::RefCell<std::collections::BTreeSet<factory_core::RunnerId>>,
     wake_all: std::cell::Cell<bool>,
     wake_events: std::cell::Cell<bool>,
+    wake_sync: std::cell::Cell<bool>,
     created_work: std::cell::RefCell<Vec<(factory_core::CommandId, factory_core::CommandKind, factory_core::StreamId)>>,
 }
 impl std::ops::Deref for Transaction<'_> {
@@ -565,6 +588,8 @@ impl std::ops::Deref for Transaction<'_> {
     }
 }
 impl Transaction<'_> {
+    pub(crate) fn wake_sync_on_commit(&self) { self.wake_sync.set(true); }
+
     pub(crate) fn wake_runner_on_commit(&self, runner: factory_core::RunnerId) {
         self.wake_runners.borrow_mut().insert(runner);
     }
@@ -585,6 +610,7 @@ impl Transaction<'_> {
         self.connection.execute_batch("COMMIT")?;
         self.connection.in_transaction.set(false);
         self.finished = true;
+        self.connection.publish_sync_work();
         let committed_ms = (!self.created_work.get_mut().is_empty()).then(crate::unix_ms);
         if let Some(wakeups) = &self.connection.work_wakeups {
             if self.wake_all.get() {
@@ -595,6 +621,7 @@ impl Transaction<'_> {
                 }
             }
             if self.wake_events.get() { wakeups.events.notify_waiters(); }
+            if self.wake_sync.get() { wakeups.sync.signal(); }
         }
         if let Some(at_ms) = committed_ms {
             for (id, kind, stream) in self.created_work.get_mut().iter() {
@@ -609,6 +636,7 @@ impl Drop for Transaction<'_> {
         if !self.finished {
             let _ = self.connection.execute_batch("ROLLBACK");
             self.connection.in_transaction.set(false);
+            self.connection.sync_projects.borrow_mut().clear();
         }
     }
 }

@@ -830,6 +830,9 @@ fn insert_event_in(tx: &Connection, kind: &str, aggregate_id: &str, payload: &se
         )?;
     }
     event_replay::save_event(tx, seq, kind, payload)?;
+    if crate::sync_work::project_event(kind) {
+        tx.sync_project_on_commit(aggregate_id.parse().map_err(|_| StoreError::Internal)?);
+    }
     Ok(seq)
 }
 

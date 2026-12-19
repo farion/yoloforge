@@ -3813,6 +3813,27 @@ fn local_copy_waiting_is_not_an_error_and_recovery_clears_only_its_own_toast() {
 }
 
 #[test]
+fn local_copy_failure_shows_the_concrete_blocker_without_a_second_generic_toast() {
+    use crate::{app::ToastKind,backend::Event};
+    use factory_protocol::project_sync::{TargetPhase,TargetReport};
+    let mut app=fixture();
+    let project=app.settings.project.unwrap();
+    app.backend.emit_for_test(Event::LocalSyncFailure(project,"Native Dateisystemüberwachung: permission denied".into()));
+    app.backend.emit_for_test(Event::LocalTarget(project,TargetReport {
+        name:"Desktop".into(),path:"/checkout".into(),commit:None,phase:TargetPhase::Unavailable,
+    }));
+    app.receive();
+    assert_eq!(app.notices.len(),1);
+    assert_eq!(app.notices[0].0,"Native Dateisystemüberwachung: permission denied");
+    assert_eq!(app.notices[0].2,ToastKind::Error);
+    app.backend.emit_for_test(Event::LocalTarget(project,TargetReport {
+        name:"Desktop".into(),path:"/checkout".into(),commit:Some("a".repeat(40)),phase:TargetPhase::Current,
+    }));
+    app.receive();
+    assert!(app.notices.is_empty());
+}
+
+#[test]
 fn connection_overview_disconnects_directly_and_keeps_cached_data() {
     let mut app = fixture();
     app.online = true;

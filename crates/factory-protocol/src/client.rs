@@ -5,6 +5,29 @@ use std::{env, fmt, time::Duration};
 mod live;
 pub use live::EventFeed;
 
+async fn changed_sync_cursor<F, W>(after: RequestId, mut read: F) -> Result<RequestId, ClientError>
+where F: FnMut() -> W, W: std::future::Future<Output=Result<RequestId, ClientError>> {
+    loop {
+        let cursor = read().await?;
+        if cursor != after { return Ok(cursor); }
+    }
+}
+
+#[tokio::test]
+async fn sync_event_keepalives_do_not_return_work_and_transport_errors_do_not_retry() {
+    let before=RequestId::new();
+    let changed=RequestId::new();
+    let mut replies=std::collections::VecDeque::from([Ok(before),Ok(before),Ok(changed)]);
+    assert_eq!(changed_sync_cursor(before, || std::future::ready(replies.pop_front().unwrap())).await.unwrap(),changed);
+    assert!(replies.is_empty());
+    let mut calls=0;
+    assert!(matches!(changed_sync_cursor(before, || {
+        calls+=1;
+        std::future::ready(Err(ClientError::Transport))
+    }).await,Err(ClientError::Transport)));
+    assert_eq!(calls,1);
+}
+
 fn management_timeout(method:&str,path:&str)->Option<Duration> {
     let seconds=if method=="POST" && path.starts_with("/v1/model-settings/accesses/")
         && path.ends_with("/openai/oauth/complete") {310}
@@ -165,6 +188,22 @@ impl FactoryClient {
     pub async fn sync_projects(&self, runner: RunnerId, reg: RegistrationId) -> Result<Vec<project_sync::Project>, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/project-sync", self.base))
             .header(RUNNER_HEADER, reg.to_string()).send().await).await
+    }
+
+    /// Transport keepalives return the same cursor. They never represent work.
+    pub async fn sync_event(&self, after: Option<RequestId>,
+        runner: Option<(RunnerId, RegistrationId)>) -> Result<RequestId, ClientError> {
+        let path = runner.map_or_else(||"/v1/sync-events".to_owned(),
+            |(id, _)|format!("/v1/runners/{id}/sync-events"));
+        let mut request = self.http.get(format!("{}{path}",self.base)).timeout(Duration::from_secs(25));
+        if let Some(after) = after { request = request.query(&[("after",after.to_string())]); }
+        if let Some((_, registration)) = runner { request = request.header(RUNNER_HEADER, registration.to_string()); }
+        Self::decode(request.send().await).await
+    }
+
+    pub async fn wait_sync_event(&self, after: RequestId,
+        runner: Option<(RunnerId, RegistrationId)>) -> Result<RequestId, ClientError> {
+        changed_sync_cursor(after, ||self.sync_event(Some(after),runner)).await
     }
     pub async fn main_delivery(&self, runner: RunnerId, reg: RegistrationId) -> Result<Option<project_sync::MainDelivery>, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/main-delivery",self.base))

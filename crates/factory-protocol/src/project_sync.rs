@@ -156,6 +156,8 @@ pub struct CommitComparison {
     pub distances: BTreeMap<String, CommitDistance>,
     #[serde(default)]
     pub observations: BTreeMap<String, ObservationStatus>,
+    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+    pub errors: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

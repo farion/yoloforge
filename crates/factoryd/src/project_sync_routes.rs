@@ -7,6 +7,31 @@ use tokio_util::io::ReaderStream;
 
 const INTEGRATION_BUNDLE_LIMIT: u64 = 512 * 1024 * 1024;
 
+#[derive(serde::Deserialize)]
+pub(super) struct SyncEventQuery { after: Option<RequestId> }
+
+async fn wait_sync_event(app: App, after: Option<RequestId>) -> Response {
+    let mut events = app.store.sync_events();
+    if Some(*events.borrow_and_update()) == after {
+        // A transport keepalive must never cause a Git check on either side.
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(20), events.changed()).await;
+    }
+    let cursor = *events.borrow_and_update();
+    Json(cursor).into_response()
+}
+
+pub(super) async fn sync_events(State(app): State<App>, headers: HeaderMap,
+    Query(query): Query<SyncEventQuery>) -> Response {
+    if let Ok(id) = desktop(&headers) { app.store.sync_desktop_connected(id); }
+    wait_sync_event(app, query.after).await
+}
+
+pub(super) async fn runner_sync_events(State(app): State<App>, Path(id): Path<RunnerId>,
+    headers: HeaderMap, Query(query): Query<SyncEventQuery>) -> Response {
+    if let Err(e) = runner_access(&app, id, &headers).await { return *e; }
+    wait_sync_event(app, query.after).await
+}
+
 pub(super) async fn adopt_empty_merger(State(app): State<App>, Path(project): Path<ProjectId>,
     axum::Extension(principal): axum::Extension<crate::access::Principal>,
     Json(receipt): Json<wire::AdoptEmptyMerger>) -> Response {
@@ -150,6 +175,7 @@ pub(super) async fn set_verified_mirror(app: App, id: ProjectId, body: SetProjec
         });
         entry.registration
     };
+    app.store.signal_sync_event();
     match tokio::time::timeout(std::time::Duration::from_secs(18), result).await {
         Ok(Ok(true)) => {},
         Ok(Ok(false)) => return db_error(StoreError::Invalid("Arbeitskopie auf dem Runner nicht geprüft. Checkout-Hauptordner und bestätigten Git-Stand prüfen."), request),

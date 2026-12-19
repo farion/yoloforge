@@ -169,20 +169,31 @@ async fn main() -> Result<()> {
         let store = store.clone();
         let stopping = stopping.clone();
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let initial = store.clone();
+            match tokio::task::spawn_blocking(move || initial.initialize_sync_work()).await {
+                Ok(Ok(())) => {},
+                Ok(Err(error)) => eprintln!("Initial project synchronization scan failed: {error:?}"),
+                Err(error) => eprintln!("Initial project synchronization worker failed: {error}"),
+            }
             loop {
-                interval.tick().await;
+                let projects = store.next_sync_work().await;
                 if stopping.load(std::sync::atomic::Ordering::Relaxed) {break;}
                 let store = store.clone();
-                if !matches!(tokio::task::spawn_blocking(move || {
-                    // Failures in one maintenance unit must not starve the other.
-                    let sync=store.refresh_project_sync_step();
-                    let observations=store.refresh_read_observations();
-                    let merger=store.prepare_project_merger_step();
-                    sync.and(observations).and(merger)
-                }).await,Ok(Ok(()))) {
-                    eprintln!("Read observation worker failed; automatic retry follows");
+                if let Err(error) = tokio::task::spawn_blocking(move || {
+                    for project in projects {
+                        // Independent units; one failure must not starve others.
+                        for (operation, result) in [
+                            ("project synchronization", store.refresh_project_sync_step(project)),
+                            ("Git observations", store.refresh_read_observations(project)),
+                            ("merge preparation", store.prepare_project_merger_step(project)),
+                        ] {
+                            if let Err(error) = result {
+                                eprintln!("{operation} for {project} failed: {error:?}; waiting for a project event or restart");
+                            }
+                        }
+                    }
+                }).await {
+                    eprintln!("Project synchronization worker failed: {error}; waiting for a project event or restart");
                 }
             }
         })

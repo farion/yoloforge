@@ -1,7 +1,7 @@
 //! Connection-scoped background work. Dropping an attempt cancels HTTP transfers;
 //! completed Git transactions and the execution journal remain untouched.
 use factory_protocol::Registration;
-use std::{future::Future, time::Duration};
+use std::future::Future;
 use tokio::{sync::watch, task::JoinHandle};
 
 pub(crate) struct Task(JoinHandle<()>);
@@ -11,7 +11,7 @@ impl Drop for Task {
 }
 
 pub(crate) fn spawn<F, W>(
-    mut connection: watch::Receiver<Option<Registration>>, interval: Duration, mut work: F,
+    mut connection: watch::Receiver<Option<Registration>>, mut work: F,
 ) -> Task
 where
     F: FnMut() -> W + Send + 'static,
@@ -20,16 +20,14 @@ where
     Task(tokio::spawn(async move {
         loop {
             if connection.wait_for(Option::is_some).await.is_err() { return; }
-            // Also covers the pacing delay: reconnect starts a fresh attempt
-            // immediately, fetching current metadata rather than replaying a tip.
-            tokio::select! {
+            // Work owns its event subscriptions. Completion/error does not
+            // manufacture a retry: only a new connection starts another attempt.
+            let completed = tokio::select! {
                 biased;
-                _ = connection.wait_for(Option::is_none) => {},
-                () = async {
-                    work().await;
-                    tokio::time::sleep(interval).await;
-                } => {},
-            }
+                _ = async { connection.wait_for(Option::is_none).await.map(|_|()) } => false,
+                () = work() => true,
+            };
+            if completed && connection.wait_for(Option::is_none).await.is_err() { return; }
             if connection.has_changed().is_err() { return; }
         }
     }))
@@ -41,6 +39,7 @@ mod tests {
     use factory_core::{BootId, RegistrationId};
     use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
     use tokio::sync::mpsc;
+    use std::time::Duration;
 
     fn registration() -> Registration {
         // Keep this fixture compatible with optional registration capabilities.
@@ -55,11 +54,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn completed_attempt_is_not_restarted_by_heartbeats_or_idle_time() {
+        let registration=registration();
+        let (connection,status)=watch::channel(Some(registration.clone()));
+        let (started,mut attempts)=mpsc::unbounded_channel();
+        let task=spawn(status,move || {
+            let started=started.clone();
+            async move { started.send(()).unwrap(); }
+        });
+        attempts.recv().await.unwrap();
+        for _ in 0..10 {
+            connection.send_replace(Some(registration.clone()));
+            tokio::task::yield_now().await;
+        }
+        assert!(tokio::time::timeout(Duration::from_millis(2),attempts.recv()).await.is_err());
+        connection.send_replace(None);
+        for _ in 0..10 { tokio::task::yield_now().await; }
+        connection.send_replace(Some(registration));
+        tokio::time::timeout(Duration::from_secs(5),attempts.recv()).await.unwrap().unwrap();
+        drop(task);
+    }
+
+    #[tokio::test]
     async fn initially_offline_sync_waits_and_closed_registration_stops_it() {
         let (connection, status) = watch::channel(None);
         let calls = Arc::new(AtomicUsize::new(0));
         let (started, mut attempts) = mpsc::unbounded_channel();
-        let task = spawn(status, Duration::from_secs(60), {
+        let task = spawn(status, {
             let calls = calls.clone();
             move || {
                 calls.fetch_add(1, Ordering::SeqCst);
@@ -84,7 +105,7 @@ mod tests {
         let slots = Arc::new(AtomicUsize::new(0));
         let head = Arc::new(AtomicUsize::new(1));
         let (started, mut attempts) = mpsc::unbounded_channel();
-        let task = spawn(status, Duration::from_secs(60), {
+        let task = spawn(status, {
             let slots = slots.clone();
             let head = head.clone();
             move || {
@@ -106,7 +127,7 @@ mod tests {
         // Another online Runner and central integration have independent lanes.
         let (online, windows) = watch::channel(Some(registration()));
         let (integrated, mut commits) = mpsc::unbounded_channel();
-        let windows_task = spawn(windows, Duration::ZERO, {
+        let windows_task = spawn(windows, {
             let head = head.clone();
             move || {
                 let next = head.fetch_add(1, Ordering::SeqCst) + 1;

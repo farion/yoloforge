@@ -268,14 +268,14 @@ impl Store {
     }
 
     /// Idempotent automatic initialization. Polling is never its trigger.
-    pub fn prepare_project_merger_step(&self) -> Result<()> {
+    pub fn prepare_project_merger_step(&self, id: ProjectId) -> Result<()> {
         let project = {
             let db=self.0.read().map_err(|_|StoreError::Internal)?;
             db.query_row("SELECT p.id FROM active_projects p JOIN project_sync s ON s.project_id=p.id
-                WHERE NOT p.paused AND p.repository='factory:managed' AND s.head IS NOT NULL
+                WHERE p.id=$1 AND NOT p.paused AND p.repository='factory:managed' AND s.head IS NOT NULL
                 AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=p.id)
                 AND NOT EXISTS(SELECT 1 FROM project_mergers m WHERE m.project_id=p.id)
-                ORDER BY p.id LIMIT 1",[],|r|r.get::<_,String>(0)).optional()?
+                ORDER BY p.id LIMIT 1",[id.to_string()],|r|r.get::<_,String>(0)).optional()?
         };
         let Some(project)=project else {return Ok(());};
         let project: ProjectId=project.parse().map_err(|_|StoreError::Internal)?;
@@ -316,7 +316,10 @@ impl Store {
             db.execute("DELETE FROM project_mergers WHERE project_id=$1",[project.to_string()])?;
             Ok(())
         });
-        if result.is_ok() {self.wake_scheduler();}
+        if result.is_ok() {
+            self.0.work_wakeups.sync.enqueue([project]);
+            self.wake_scheduler();
+        }
         result
     }
 
