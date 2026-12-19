@@ -5565,6 +5565,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private final OpenCodeWorkingDots thinking=new OpenCodeWorkingDots(MainActivity.this);
         private final LinearLayout activityRow=new LinearLayout(MainActivity.this);
         private final TextView activityStatus=label(MainActivity.this,"",13,MUTED);
+        private final TextView activityDetails=label(MainActivity.this,"",10,MUTED);
         private final LinearLayout subagents=column();
         private String subagentCommand="";
         private final ConversationViewport viewport=(ConversationViewport)pageBody;
@@ -5646,11 +5647,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             emptyArchive.setVisibility(View.GONE);transcript.addView(emptyArchive);
             questions=conversationControls();extra=conversationControls();
             // Read-only sessions can still show live activity without a composer.
-            activityRow.setGravity(Gravity.CENTER_VERTICAL);
-            activityRow.addView(thinking,new LinearLayout.LayoutParams(dp(96),dp(16)));
-            activityRow.addView(activityStatus,new LinearLayout.LayoutParams(0,-2,1));
+            activityRow.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout statusRow=new LinearLayout(MainActivity.this);
+            statusRow.setGravity(Gravity.CENTER_VERTICAL);
+            statusRow.addView(thinking,new LinearLayout.LayoutParams(dp(64),dp(14)));
+            statusRow.addView(activityStatus,new LinearLayout.LayoutParams(0,-2,1));
+            activityRow.addView(statusRow,new LinearLayout.LayoutParams(-1,-2));
+            activityRow.addView(activityDetails,new LinearLayout.LayoutParams(-1,-2));
+            activityStatus.setIncludeFontPadding(false);
+            activityDetails.setIncludeFontPadding(false);
             truncate(activityStatus);
+            truncate(activityDetails);
             activityStatus.setVisibility(View.GONE);
+            activityDetails.setVisibility(View.GONE);
             surface.addView(activityRow,surface.indexOfChild(pageBody)+1,new LinearLayout.LayoutParams(-1,-2));
             surface.addView(subagents,surface.indexOfChild(pageBody)+1,new LinearLayout.LayoutParams(-1,-2));
             subagents.setGravity(Gravity.END);
@@ -6606,6 +6615,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         &&body.optString("request_id").equals(existing.optString("request_id"))))provisional.add(body);
             }
             boolean composerVisible=updateActivityFooter();
+            JSONObject profile=IntentFlow.child(IntentFlow.spec(run),"profile");
+            if(profile==null&&direct!=null)profile=IntentFlow.child(direct,"selection");
+            String model=intentModel(profile,"provider_id");
+            String runner=IntentFlow.field(flow.runner(run),"name");
+            activityDetails.setText(model.isEmpty()?runner:runner.isEmpty()?model:model+" · "+runner);
+            activityDetails.setVisibility((direct!=null||composerVisible)&&activityDetails.length()>0?View.VISIBLE:View.GONE);
             if(direct!=null){
                 String command=IntentFlow.field(run,"id");
                 boolean queuedFollowup=sentSessionPrompts.entrySet().stream().anyMatch(e->e.getKey().startsWith("msg_factory_queue_")
@@ -6625,12 +6640,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 activityStatus.setVisibility(View.VISIBLE);
                 thinking.display(online&&(sending||!submittedAnswers.isEmpty()||status.working()),true);
             }else{
-                JSONObject profile=IntentFlow.child(IntentFlow.spec(run),"profile");
-                String model=intentModel(profile,"provider_id");
-                String runner=IntentFlow.field(flow.runner(run),"name");
                 String startup=online&&ticket!=null&&IntentFlow.field(ticket,"execution_command").equals(IntentFlow.field(run,"id"))
                     ?flow.implementationStartupLabel(ticket):null;
-                activityStatus.setText(startup!=null?startup:model.isEmpty()?runner:runner.isEmpty()?model:model+" · "+runner);
+                activityStatus.setText(startup!=null?startup:flow.conversationStatus(run,ticket));
+                activityStatus.setTextColor(flow.conversationColor(run,ticket));
                 activityStatus.setVisibility(composerVisible?View.VISIBLE:View.GONE);
                 thinking.display(online&&OpenCodeWorkingDots.isWorking(flow,run,follow,pending,submittedAnswers.keySet(),
                     sending||awaitingRun||reopeningPrompt!=null||follow&&"pending".equals(IntentFlow.field(deferred,"state"))),composerVisible);

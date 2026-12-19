@@ -66,7 +66,8 @@ final class OpenCodeWorkingDots extends View {
             int age=head-(right?i:COUNT-1-i);
             boolean lit=active&&age>=0&&age<TRAIL.length;
             if(lit)paint.setColor(TRAIL[age]);else paint.setARGB(255,(int)(48*fade),(int)(64*fade),(int)(102*fade));
-            float x=(14+10*i)*unit, y=getHeight()/2f, radius=(lit?4f:1.5f)*unit;
+            float scale=Math.min(unit,getWidth()/96f);
+            float x=(14+10*i)*scale, y=getHeight()/2f, radius=(lit?4f:1.5f)*scale;
             canvas.drawRect(x-radius,y-radius,x+radius,y+radius,paint);
         }
         if(active&&isShown()&&getWindowVisibility()==VISIBLE)postInvalidateDelayed(50);

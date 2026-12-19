@@ -1958,10 +1958,10 @@ public final class AppFlowTest {
             JSONObject active=new JSONObject(snapshot(false));
             active.put("server_capabilities",new org.json.JSONArray(java.util.List.of(IntentState.CAPABILITY,"session-chat-v1","intent-discussion-v1","session-prompt-queue-v1")));
             active.put("manual_sessions",new org.json.JSONArray().put("run"));
-            active.put("runners",new org.json.JSONArray().put(new JSONObject("{\"id\":\"runner\",\"connection\":\"online\",\"capabilities\":[\"session-prompt-queue-v1\"]}")));
+            active.put("runners",new org.json.JSONArray().put(new JSONObject("{\"id\":\"runner\",\"name\":\"Test runner\",\"connection\":\"online\",\"capabilities\":[\"session-prompt-queue-v1\"]}")));
             JSONObject run=active.getJSONArray("commands").getJSONObject(0);
             run.put("state","accepted").put("runner_id","runner").put("agent_progress",new JSONObject().put("phase","running"))
-                .put("agent_spec",new JSONObject().put("discussion",true));
+                .put("agent_spec",new JSONObject().put("discussion",true).put("profile",new JSONObject().put("model_id","Test model")));
             active.getJSONArray("tickets").getJSONObject(0).put("execution_command","run").put("routing_note","Diskussion offen").put("status","discussion_running");
             factory.reply(SNAPSHOT,200,active.toString());
             String window="GET /v1/commands/run/archive/window?conversation=true";
@@ -1989,7 +1989,21 @@ public final class AppFlowTest {
                 assertEquals(footer.getWidth(),send.getRight());
                 assertEquals("Prompt senden",send.getTooltipText());
                 assertEquals(viewport.getBottom(),composer.getTop());
-                assertSame(footer,((View)dots.getParent()).getParent());
+                var statusRow=(android.widget.LinearLayout)dots.getParent();
+                var activityRows=(android.widget.LinearLayout)statusRow.getParent();
+                assertSame(footer,activityRows.getParent());
+                assertEquals(android.widget.LinearLayout.VERTICAL,activityRows.getOrientation());
+                assertEquals(2,activityRows.getChildCount());
+                var status=(android.widget.TextView)statusRow.getChildAt(1);
+                var details=(android.widget.TextView)activityRows.getChildAt(1);
+                assertEquals(View.VISIBLE,status.getVisibility());
+                assertFalse(status.getText().toString().isEmpty());
+                assertTrue(details.getText().toString().contains("Test model"));
+                assertTrue(details.getText().toString().contains("Test runner"));
+                assertTrue(details.getTextSize()<status.getTextSize());
+                assertTrue(details.getTop()>=statusRow.getBottom());
+                assertTrue(dots.getWidth()<=FactoryStyle.dp(activity,64));
+                assertTrue("Activity must fit inside the existing send-button height",activityRows.getHeight()<=send.getHeight());
                 View frame=(View)surface.getParent();
                 assertEquals(frame.getWidth()-frame.getPaddingLeft()-frame.getPaddingRight(),scroll.getWidth());
                 ViewGroup page=(ViewGroup)scroll.getChildAt(0);
