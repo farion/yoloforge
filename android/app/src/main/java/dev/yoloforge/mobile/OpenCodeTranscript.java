@@ -329,7 +329,8 @@ final class OpenCodeTranscript {
                     if(projectedScripts&&!ProjectAutomation.scriptCommand(part).isEmpty()){flushTools();continue;}
                     addActivity(toolActivity(part,key,i));
                     String question=OpenCodeQuestion.archivedText(part);
-                    if(!question.isEmpty()&&forms.stream().noneMatch(form->form.matchesPart(part))){flushTools();markdown(question);}
+                    if(!question.isEmpty()&&OpenCodeQuestion.presentationPrompts(part).isEmpty()
+                        &&forms.stream().noneMatch(form->form.matchesPart(part))){flushTools();markdown(question);}
                 }
                 case "text" -> {
                     String body=string(part,"text");
@@ -1191,6 +1192,7 @@ final class OpenCodeTranscript {
 
     private void tool(LinearLayout target,Activity activity,int background){
         JSONObject part=activity.value();
+        if(questionTool(target,activity,background))return;
         JSONObject state=part.optJSONObject("state");
         Object rawInput=field(state,part,"input");
         JSONObject input=rawInput instanceof JSONObject object?object:null;
@@ -1241,6 +1243,82 @@ final class OpenCodeTranscript {
         line(block," ",MUTED);
         target.addView(block);
         detailsLink(target,budget,activity);
+    }
+
+    private TextView questionLine(LinearLayout target,String text,int color,boolean bold){
+        TextView view=line(target,text,color);
+        if(bold)view.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);
+        return view;
+    }
+
+    private LinearLayout questionIndent(LinearLayout target){
+        LinearLayout content=new LinearLayout(context);content.setOrientation(LinearLayout.VERTICAL);
+        content.setPaddingRelative(dp(18),0,0,0);
+        target.addView(content,new LinearLayout.LayoutParams(-1,-2));
+        return content;
+    }
+
+    private boolean questionTool(LinearLayout target,Activity activity,int background){
+        JSONObject part=activity.value();
+        List<JSONObject> prompts=OpenCodeQuestion.presentationPrompts(part);
+        if(prompts.isEmpty())return false;
+        List<List<String>> answers=OpenCodeQuestion.presentationAnswers(part,prompts.size());
+        LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
+        block.setBackgroundColor(background);insetLog(block);line(block," ",MUTED);
+        List<String> pairs=new ArrayList<>();
+        for(int i=0;i<prompts.size();i++){
+            if(i>0)line(block," ",MUTED);
+            JSONObject prompt=prompts.get(i);
+            String header=string(prompt,"header"),question=string(prompt,"question");
+            TextView title=questionLine(block,header.isEmpty()?question:header,AMBER,true);
+            OpenCodeRowActivity.set(title,i==0&&activity.running());
+            if(!header.isEmpty())questionLine(block,question,TEXT,false);
+            line(block," ",MUTED);
+            questionLine(block,context.getString(R.string.question_options),MUTED,true);
+            LinearLayout options=questionIndent(block);
+            JSONArray choices=prompt.optJSONArray("options");
+            for(int j=0;j<choices.length();j++){
+                JSONObject option=choices.optJSONObject(j);
+                String label=string(option,"label");
+                boolean selected=answers!=null&&answers.get(i).contains(label);
+                LinearLayout row=new LinearLayout(context);row.setOrientation(LinearLayout.HORIZONTAL);
+                options.addView(row,new LinearLayout.LayoutParams(-1,-2));
+                TextView marker=questionLine(row,selected?"":"•",selected?GREEN:MUTED,false);
+                if(selected){
+                    var icon=context.getDrawable(R.drawable.ic_check_circle).mutate();
+                    icon.setTint(GREEN);icon.setBounds(0,0,dp(14),dp(14));
+                    marker.setText(" ");marker.setCompoundDrawablesRelative(icon,null,null,null);
+                }
+                LinearLayout detail=questionIndent(row);
+                detail.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+                questionLine(detail,label,selected?GREEN:TEXT,true);
+                if(option.has("description"))questionLine(detail,string(option,"description"),MUTED,false);
+                detail.setPaddingRelative(dp(8),0,0,dp(6));
+            }
+            for(String key:List.of("multiple","custom"))
+                if(prompt.has(key))questionLine(options,key+": "+prompt.opt(key),MUTED,false);
+            if(answers!=null){
+                List<String> answer=answers.get(i);
+                line(block," ",MUTED);
+                questionLine(block,context.getString(R.string.question_answer),answer.isEmpty()?MUTED:GREEN,true);
+                LinearLayout reply=questionIndent(block);
+                if(answer.isEmpty())questionLine(reply,context.getString(R.string.question_no_answer),MUTED,false);
+                for(String value:answer)questionLine(reply,value,TEXT,true);
+                pairs.add("\""+question+"\"=\""+(answer.isEmpty()?"Unanswered":String.join(", ",answer))+"\"");
+            }
+        }
+        JSONObject state=part.optJSONObject("state");
+        Object raw=state==null?null:state.opt("content");
+        if(raw==null||raw==JSONObject.NULL)raw=field(state,part,"output");
+        String output=toolOutput(raw);
+        String expected="User has answered your questions: "+String.join(", ",pairs)+". You can now continue with the user's answers in mind.";
+        if(!output.isEmpty()&&(answers==null||!output.equals(expected)))questionLine(block,output,TEXT,false);
+        JSONObject metadata=state==null?null:state.optJSONObject("metadata");
+        if(metadata!=null&&metadata.optBoolean("truncated"))line(block,context.getString(R.string.open_code_tool_truncated),AMBER);
+        String error=toolValue(field(state,part,"error"));
+        if(!error.isEmpty())questionLine(block,error,RED,false);
+        line(block," ",MUTED);target.addView(block);
+        return true;
     }
 
     void scriptOutput(JSONObject part){

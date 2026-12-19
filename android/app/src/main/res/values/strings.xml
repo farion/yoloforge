@@ -37,6 +37,9 @@
     <string name="opencode_name" translatable="false">OpenCode</string>
     <string name="question_reply_title">%1$s · %2$s</string>
     <string name="question_reply_ready">Bereit</string>
+    <string name="question_options">Optionen</string>
+    <string name="question_answer">Antwort</string>
+    <string name="question_no_answer">Keine Antwort gespeichert.</string>
     <string name="question_reply_open">Offen</string>
     <string name="question_reply_optional">Optional</string>
     <string name="project_agent_steerable">Nimmt Prompts an</string>
