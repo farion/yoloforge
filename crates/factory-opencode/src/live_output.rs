@@ -58,9 +58,10 @@ impl OpenCodeClient {
 
 impl LiveOutput {
     pub async fn page(&self, client: &OpenCodeClient, session: &str) -> Result<Vec<Value>> {
+        let mut messages = client.live_archive_page(session).await?;
+        // Use the newest deltas, including those received during the HTTP read.
         let fragments = (self.endpoint == client.endpoint() && self.session == session)
             .then(|| self.state.lock().unwrap().clone());
-        let mut messages = client.live_archive_page(session).await?;
         if let Some(fragments) = fragments {
             fragments.overlay(&mut messages);
         }
@@ -273,7 +274,11 @@ impl Fragments {
             }
             let mut matching = content.iter_mut().filter(|item| item["type"] == kind);
             if let Some(last) = matching.by_ref().nth(part.count - 1) {
-                if matching.next().is_none() && last["text"] == "" {
+                // Native projections may retain an early prefix until the
+                // block ends. Extend that same prefix, never replace divergent
+                // native text or copy a fragment into another block.
+                if matching.next().is_none() && last["text"].as_str().is_some_and(|text|
+                    text.len() < part.value.len() && part.value.starts_with(text)) {
                     last["text"] = Value::String(part.value);
                 }
             }
@@ -289,6 +294,43 @@ mod tests {
 
     fn event(kind: &str, session: &str, id: &str, ordinal: u64, delta: &str) -> Value {
         json!({"type":kind,"data":{"sessionID":session,"assistantMessageID":id,"ordinal":ordinal,"delta":delta}})
+    }
+
+    #[test]
+    fn live_fragments_extend_native_prefix_without_replacing_authoritative_text() {
+        let mut state = Fragments::default();
+        for (kind, delta) in [
+            ("step.started", ""),
+            ("text.started", ""),
+            ("text.delta", "D"),
+            ("text.delta", "atenbankfreie Tests verwenden.\n\n"),
+            ("text.delta", "[Folge-Intent erstellen](yoloforge://direct/follow-up)"),
+        ] {
+            state.apply("ses_live", &event(&format!("session.{kind}"), "ses_live", "msg_a", 0, delta));
+        }
+        let text = state.text.value.clone();
+        for (native, expected) in [
+            ("", text.as_str()),
+            ("D", text.as_str()),
+            ("Datenbankfreie", text.as_str()),
+            ("Datenbankfreie Tests verwenden.\n\n[", text.as_str()),
+            ("Different native text", "Different native text"),
+            ("Datenbankfreie Tests verwenden.\n\n[Longer native text", "Datenbankfreie Tests verwenden.\n\n[Longer native text"),
+        ] {
+            let mut messages = vec![json!({"id":"msg_a","type":"assistant",
+                "content":[{"type":"text","text":native}]})];
+            state.clone().overlay(&mut messages);
+            assert_eq!(messages[0]["content"][0]["text"], expected);
+        }
+        let mut completed = vec![json!({"id":"msg_a","type":"assistant","finish":"stop",
+            "time":{"completed":12},"content":[{"type":"text","text":"D"}]})];
+        state.clone().overlay(&mut completed);
+        assert_eq!(completed[0]["content"][0]["text"], "D");
+        state.apply("ses_live", &event("session.text.ended", "ses_live", "msg_a", 0, ""));
+        let mut ended = vec![json!({"id":"msg_a","type":"assistant","content":[{"type":"text","text":"D"}]})];
+        state.overlay(&mut ended);
+        assert_eq!(ended[0]["content"][0]["text"], text);
+        assert!(ended[0]["finish"].is_null(), "streaming text must not invent completion");
     }
 
     #[test]
