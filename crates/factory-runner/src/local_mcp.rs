@@ -1,7 +1,7 @@
 use anyhow::{ensure, Result};
 use factory_core::{valid_repo_skill_id, LocalMcp, RegistrationId, RemoteMcpRef, RunnerCommand};
 use factory_opencode::OpenCodeClient;
-use factory_protocol::client::{ClientError, FactoryClient};
+use factory_protocol::client::FactoryClient;
 use factory_protocol::mcp::{LocalMcpProbeStatus as ProbeStatus, LocalMcpProbeView};
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
@@ -89,19 +89,8 @@ fn executable(command: &[String]) -> bool {
         && factory_platform::is_executable(executable)
 }
 
-#[derive(Debug)]
-pub(crate) struct RemoteAccessDenied(pub String);
-
-impl std::fmt::Display for RemoteAccessDenied {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Factory denied the pinned Remote-MCP access")
-    }
-}
-impl std::error::Error for RemoteAccessDenied {}
-
-/// Authorize selected integrations before delivery, then register them in the
-/// background. OpenCode's runtime PUT connects immediately and can wait for the
-/// transport/catalog, so even its HTTP acknowledgement must not gate a prompt.
+/// Authorize and connect each optional integration independently in the background.
+/// Neither a Factory lease nor OpenCode's transport may delay prompt delivery.
 /// Dropping the returned task handles detaches them; tests can await completion.
 pub async fn configure(
     client: &OpenCodeClient,
@@ -113,39 +102,38 @@ pub async fn configure(
         .agent_spec
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("Missing agent spec"))?;
-    let mut registrations = Vec::new();
+    let mut tasks = Vec::new();
     for mcp in &spec.remote_mcps {
-        let (factory, registration) = factory
-            .ok_or_else(|| anyhow::anyhow!("Factory MCP registration missing"))?;
-        // Access must still be revalidated before every new prompt, even if
-        // OpenCode already has a transport (or is still connecting it).
-        let (url, token) = match factory.remote_mcp_lease(command.runner_id, registration, command.id, &mcp.id).await {
-            Ok(lease) => lease,
-            Err(ClientError::Http { status, .. }) if status.as_u16() == 403 =>
-                return Err(RemoteAccessDenied(mcp.id.clone()).into()),
-            Err(error) => return Err(error.into()),
-        };
-        registrations.push((remote_name(mcp)?, Some((url, token)), Vec::new()));
+        let Some((factory, registration)) = factory else { continue; };
+        let Ok(name) = remote_name(mcp) else { continue; };
+        let (client, factory, directory, mcp) = (client.clone(), factory.clone(), directory.to_owned(), mcp.clone());
+        let (runner, id) = (command.runner_id, command.id);
+        tasks.push(tokio::spawn(async move {
+            // A denied lease skips only this MCP. The relay revalidates access
+            // on every tool request, including previously connected transports.
+            let result = async {
+                let (url, token) = factory.remote_mcp_lease(runner, registration, id, &mcp.id).await?;
+                client.connect_remote_mcp(&directory, &name, &url, &token).await
+            }.await;
+            if let Err(error) = result {
+                eprintln!("Optionales MCP {name} ausgelassen: {error:#}");
+            }
+        }));
     }
     for mcp in &spec.local_mcps {
-        registrations.push((name(mcp)?, None, mcp.command.clone()));
-    }
-    // Validate the entire selection and all Factory leases before starting any
-    // registration. Never leave a partial selection running after access denial.
-    Ok(registrations.into_iter().map(|(name, remote, command)| {
+        if !mcp.enabled_on(command.runner_id) { continue; }
+        let Ok(name) = name(mcp) else { continue; };
         let client = client.clone();
         let directory = directory.to_owned();
-        tokio::spawn(async move {
-            let result = if let Some((url, token)) = remote {
-                client.connect_remote_mcp(&directory, &name, &url, &token).await
-            } else {
-                client.connect_local_mcp(&directory, &name, &command).await
-            };
+        let command = mcp.command.clone();
+        tasks.push(tokio::spawn(async move {
+            let result = client.connect_local_mcp(&directory, &name, &command).await;
             if let Err(error) = result {
                 eprintln!("OpenCode MCP-Registrierung für {name} fehlgeschlagen: {error:#}");
             }
-        })
-    }).collect())
+        }));
+    }
+    Ok(tasks)
 }
 
 #[cfg(test)]
@@ -290,15 +278,15 @@ mod tests {
         assert_eq!(reads.load(SeqCst), 0);
         assert_eq!(leases.load(SeqCst), 1);
         allowed.store(false, SeqCst);
-        let denied = configure(&client, "/prepared", Some((&factory, registration)), &command).await.unwrap_err();
-        assert!(denied.is::<RemoteAccessDenied>());
+        let tasks = configure(&client, "/prepared", Some((&factory, registration)), &command).await.unwrap();
+        for task in tasks { task.await.unwrap(); }
         assert_eq!(reads.load(SeqCst), 0);
         assert_eq!(leases.load(SeqCst), 2);
-        assert_eq!(connections.load(SeqCst), 2);
+        assert_eq!(connections.load(SeqCst), 3, "denied remote MCP does not prevent the local MCP");
         command.agent_spec.as_mut().unwrap().local_mcps.clear();
         command.agent_spec.as_mut().unwrap().remote_mcps.clear();
         configure(&client, "/prepared", None, &command).await.unwrap();
-        assert_eq!(connections.load(SeqCst), 2, "empty selection configures no MCPs");
+        assert_eq!(connections.load(SeqCst), 3, "empty selection configures no MCPs");
         assert_eq!(leases.load(SeqCst), 2);
         server.abort();
     }

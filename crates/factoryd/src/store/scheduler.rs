@@ -1880,7 +1880,8 @@ impl Store {
                      }
                      continue;
                  }
-                let conversion_seed = super::directs::conversion_seed(&tx, t.id)?;
+                 let local_mcps = super::mcp::for_ticket(&tx, t.id, t.project_id)?;
+                 let conversion_seed = super::directs::conversion_seed(&tx, t.id)?;
                 let local_only = super::models::ticket_requires_local(&tx, &t)?;
                  let portable = if sync.is_none() && conversion_seed.is_none() && (automatic || t.requested_runner.is_some()) {
                      portable_source(&tx, p.project_id, since)?
