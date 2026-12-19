@@ -2944,9 +2944,12 @@ mod tests {
             let ink = check.galley.mesh_bounds.translate(check.pos.to_vec2());
             assert!((ink.center().x - button.center().x).abs() < 0.01);
             assert!((ink.center().y - button.center().y).abs() < 0.01);
-            assert_eq!(check.fallback_color, crate::app::PURPLE);
+            assert_eq!(check.fallback_color, Color32::WHITE);
+            assert!(check.galley.job.sections.iter().all(|section| section.format.color == Color32::WHITE));
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Rect(rect) if rect.rect == card && rect.stroke.color == check.fallback_color)));
+                egui::Shape::Rect(rect) if rect.rect == button && rect.fill == crate::app::PURPLE)));
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(rect) if rect.rect == card && rect.stroke.color == crate::app::PURPLE)));
             if page == Page::Overview {
                 let card: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-flow-task", id)))).unwrap();
                 assert!(!card.intersects(button));

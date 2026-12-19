@@ -505,7 +505,7 @@ final class FactoryStyle {
         ImageButton button=new ImageButton(context);
         button.setImageResource(resource);button.setColorFilter(android.graphics.Color.WHITE);
         button.setContentDescription(label);button.setTooltipText(label);
-        button.setBackground(hoverBackground(context,pillFill(MUTED),HOVER,10));
+        button.setBackground(hoverBackground(context,PURPLE,HOVER,10));
         button.setPadding(dp(context,12),dp(context,12),dp(context,12),dp(context,12));
         button.setScaleType(ImageView.ScaleType.FIT_CENTER);
         button.setMinimumHeight(dp(context,48));

@@ -81,6 +81,15 @@ public final class AppFlowTest {
                 params.bottomMargin=FactoryStyle.dp(context,10);
                 list.addView(card,params);
                 var action=FactoryStyle.intentCardAcceptAction(context,R.drawable.ic_check_circle,"Accept");
+                var background=android.graphics.Bitmap.createBitmap(48,48,android.graphics.Bitmap.Config.ARGB_8888);
+                action.getBackground().setBounds(0,0,48,48);
+                action.getBackground().draw(new android.graphics.Canvas(background));
+                assertEquals(FactoryStyle.PURPLE,background.getPixel(24,24));
+                background.recycle();
+                assertWhiteDrawable(action.getDrawable());
+                assertEquals(android.widget.ImageView.ScaleType.FIT_CENTER,action.getScaleType());
+                assertEquals(action.getPaddingLeft(),action.getPaddingRight());
+                assertEquals(action.getPaddingTop(),action.getPaddingBottom());
                 var opened=new java.util.concurrent.atomic.AtomicBoolean();
                 var accepted=new java.util.concurrent.atomic.AtomicBoolean();
                 card.setOnClickListener(v->opened.set(true));

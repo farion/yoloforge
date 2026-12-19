@@ -140,10 +140,10 @@ pub(crate) fn intent_card_accept_action(ui: &mut egui::Ui, icon: &str, label: &s
     let size = ui.available_size();
     let response = ui.scope(|ui| {
         ui.spacing_mut().button_padding = egui::vec2(6.0, 6.0);
-        button(ui, egui::Button::new("")
-            .min_size(size).corner_radius(10), blocked)
+        accent_button(ui, egui::Button::new("")
+            .min_size(size).corner_radius(10), blocked, crate::app::PURPLE)
     }).inner;
-    let color = crate::app::PURPLE;
+    let color = Color32::WHITE;
     let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(24.0), color);
     ui.painter().galley(response.rect.center() - glyph.mesh_bounds.center().to_vec2(), glyph, color);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
