@@ -44,10 +44,10 @@ final class ProviderUsageView {
         View gap=new View(context);row.addView(gap,new LinearLayout.LayoutParams(-1,FactoryStyle.dp(context,3)));
         row.addView(new Bar(context,remaining,ProviderUsage.remainingTimeFraction(data,now,online)),
             new LinearLayout.LayoutParams(-1,FactoryStyle.dp(context,10)));
-        String details=ProviderUsage.details(data,online,now)+(error==null?"":"\n"+error);
-        row.setTooltipText(details);row.setContentDescription(details);
+        InfoTooltip info=ProviderUsage.tooltip(data,online,now).section("Fehler",error);
+        FactoryStyle.infoTooltip(row,info);
         row.setOnClickListener(view->new android.app.AlertDialog.Builder(context)
-            .setTitle(data.optString("name")).setMessage(details).setPositiveButton("OK",null).show());
+            .setTitle(data.optString("name")).setMessage(FactoryStyle.infoText(info)).setPositiveButton("OK",null).show());
         return row;
     }
     private static final class Bar extends View {

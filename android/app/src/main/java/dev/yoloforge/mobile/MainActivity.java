@@ -1302,7 +1302,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         if(!kind.equals(entry.optString("kind")))continue;
                         String key=entry.optString("key");
                         LinearLayout row=valueTableRow(key,"secret".equals(kind)?"Gespeichert (verdeckt)":entry.optString("value"),entry.optString("description"),false);
-                        if(entry.optBoolean("shadows_factory"))row.getChildAt(0).setTooltipText(key+"\nÜberschreibt Factory-Eintrag");
+                        if(entry.optBoolean("shadows_factory"))FactoryStyle.infoTooltip(row.getChildAt(0),
+                            new InfoTooltip(key,"").section("Gültigkeit","Überschreibt Factory-Eintrag"));
                         LinearLayout actions=(LinearLayout)row.getChildAt(3);
                         iconButton(actions,R.drawable.ic_pencil_simple,"Bearbeiten",()->valueEditor(project,data,entry,kind));
                         iconButton(actions,R.drawable.ic_trash,"Löschen",()->valueDelete(project,path,key));

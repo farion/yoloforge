@@ -89,10 +89,11 @@ fn timestamp(ms: u64) -> String {
         .unwrap_or_else(||"—".into())
 }
 
-fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> String {
+fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> design::InfoTooltip {
     let mut lines=vec![row.name.clone(),provider(row).unwrap_or(&row.provider_id).to_owned()];
     if let Some(plan)=&row.plan {lines.push(format!("{}: {plan}",crate::tr!("Abo")));}
     if !online {lines.push(crate::tr!("Keine Verbindung zur Factory.").into());}
+    let mut windows = Vec::new();
     for window in &row.windows {
         let period=if window.duration_seconds>=86400 {
             format!("{} {}",window.duration_seconds as f64/86400.0,crate::tr!("Tage"))
@@ -100,24 +101,27 @@ fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> String {
             format!("{} {}",window.duration_seconds as f64/3600.0,crate::tr!("Stunden"))
         };
         let scope=window.scope.as_ref().map(|scope|format!("{scope}: ")).unwrap_or_default();
-        lines.push(format!("{scope}{period}: {:.0} % {}",window.remaining_percent,crate::tr!("verbleibend")));
+        windows.push(format!("{scope}{period}: {:.0} % {}",window.remaining_percent,crate::tr!("verbleibend")));
         if let Some(reset)=window.resets_unix_ms {
-            lines.push(format!("{}: {}",crate::tr!("Zurücksetzung"),timestamp(reset)));
+            windows.push(format!("{}: {}",crate::tr!("Zurücksetzung"),timestamp(reset)));
         }
     }
+    let mut status = Vec::new();
     if let Some(issue)=row.issue {
-        lines.push(match issue {
+        status.push(match issue {
             UsageIssue::NotReported=>crate::tr!("Dieser Provider meldet kein Restkontingent."),
             UsageIssue::AuthenticationRequired=>crate::tr!("Kontingentabfrage erfordert eine gültige Anmeldung."),
             UsageIssue::RequestFailed=>crate::tr!("Kontingentabfrage fehlgeschlagen. Wird automatisch erneut versucht."),
         }.into());
     } else if online && row.remaining_percent(now).is_none() {
-        lines.push(crate::tr!("Kontingent wird aktualisiert.").into());
+        status.push(crate::tr!("Kontingent wird aktualisiert.").into());
     }
     if let Some(checked)=row.checked_unix_ms {
-        lines.push(format!("{}: {}",crate::tr!("Aktualisiert"),timestamp(checked)));
+        status.push(format!("{}: {}",crate::tr!("Aktualisiert"),timestamp(checked)));
     }
-    lines.join("\n")
+    design::InfoTooltip::new(lines.remove(0), lines.join("\n"))
+        .section(crate::tr!("Kontingent"), windows.join("\n"))
+        .section(crate::tr!("Status"), status.join("\n"))
 }
 
 fn provider(row: &ProviderUsage) -> Option<&'static str> {
@@ -180,10 +184,9 @@ fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: 
             egui::pos2(x,bar.center().y-5.0),egui::pos2(x,bar.center().y+5.0),
         ],egui::Stroke::new(1.5,ui.visuals().text_color()));
     }
-    let mut details=tooltip(value,online,now);
-    if let Some(error)=error {details.push('\n');details.push_str(error);}
-    response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Label,true,&details));
-    response.on_hover_text(details);
+    let details=tooltip(value,online,now).section(crate::tr!("Fehler"), error.unwrap_or_default());
+    response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Label,true,details.plain_text()));
+    details.show(response);
     #[cfg(test)]
     ui.ctx().data_mut(|data|data.insert_temp(egui::Id::new(("test-provider-bar",&value.access_id)),(bar,remaining,color)));
 }
@@ -259,10 +262,10 @@ mod tests {
         assert_eq!(job.text,"Test  Claude Agent (OpenCode)");
         assert_eq!(job.sections[1].format.color,MUTED);
         assert_eq!(job.sections[1].format.font_id.size,9.0);
-        assert!(tooltip(&claude,true,100).starts_with("Test\nClaude Agent (OpenCode)\n"));
+        assert!(tooltip(&claude,true,100).plain_text().starts_with("Test\nClaude Agent (OpenCode)\n"));
         let legacy=usage("factory-test","openai","Work");
         assert_eq!(text(&legacy).text,"Work  OpenAI (ChatGPT)");
-        assert!(tooltip(&legacy,true,100).starts_with("Work\nOpenAI (ChatGPT)\n"));
+        assert!(tooltip(&legacy,true,100).plain_text().starts_with("Work\nOpenAI (ChatGPT)\n"));
         let fallback=format!("factory-openai-{}",factory_core::RequestId::new());
         assert_eq!(text(&usage(&fallback,&fallback,"Work")).text,"Work  OpenAI (ChatGPT)");
         let copilot=format!("{COPILOT_ACCESS_PREFIX}{}",factory_core::RequestId::new());
@@ -281,7 +284,7 @@ mod tests {
         }
         assert_eq!(text(&usage(CLAUDE_AGENT_ACCESS,"","claude agent")).text,"claude agent");
         assert_eq!(text(&usage("custom","custom","Mine")).text,"Mine");
-        assert!(tooltip(&usage("custom","custom","Mine"),false,100).starts_with("Mine\ncustom\n"));
+        assert!(tooltip(&usage("custom","custom","Mine"),false,100).plain_text().starts_with("Mine\ncustom\n"));
         assert_eq!(text(&usage("factory-google-invalid","","Mine")).text,"Mine");
         let mut narrow=usage(CLAUDE_AGENT_ACCESS,CLAUDE_AGENT_ACCESS,"Test");
         narrow.windows=vec![factory_protocol::provider_usage::UsageWindow {scope:None,duration_seconds:18000,
@@ -432,7 +435,7 @@ mod tests {
             });
         }
         let missing=ProviderUsage {issue:Some(UsageIssue::NotReported),..value};
-        assert!(tooltip(&missing,true,100).contains("Restkontingent") ||
-            tooltip(&missing,true,100).contains("quota"));
+        assert!(tooltip(&missing,true,100).plain_text().contains("Restkontingent") ||
+            tooltip(&missing,true,100).plain_text().contains("quota"));
     }
 }

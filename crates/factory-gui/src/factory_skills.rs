@@ -205,13 +205,9 @@ impl Catalog {
                                     ui.with_layout(
                                         egui::Layout::left_to_right(egui::Align::Center),
                                         |ui| {
-                                            ui.add(egui::Label::new(&entry.name).truncate())
-                                                .on_hover_text(format!(
-                                                    "{} · {}\n{}",
-                                                    entry.name,
-                                                    entry.reference.id,
-                                                    entry.description
-                                                ));
+                                            design::InfoTooltip::new(&entry.name, &entry.reference.id)
+                                                .section(crate::tr!("Beschreibung"), &entry.description)
+                                                .show(ui.add(egui::Label::new(&entry.name).truncate()));
                                         },
                                     );
                                 },
