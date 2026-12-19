@@ -7,6 +7,18 @@ keine Deployments aus. Ein GitHub Release veröffentlicht lediglich Artefakte.
 
 ## Factory-Release auf rs9tm
 
+### Manuelle Chats ohne Scheduler-Sync-Abhängigkeit
+
+Ein neuer Chat auf einem ausdrücklich gewählten Runner benötigt keine frische
+Sync-Quittung des automatischen Schedulers mehr. Die Factory speichert den Prompt
+mit dem festgelegten Factory-Commit; vor der Workspace-Vorbereitung lädt der
+Runner fehlende Git-Objekte direkt aus der Factory. Verbindungsfehler werden mit
+demselben Auftrag erneut versucht, bevor ein Worktree oder Modellturn startet.
+Der Download verschiebt weder persönliche Branches noch bestehende Sessions und
+meldet keine persönliche Arbeitskopie als synchronisiert. Die automatische
+Intent-Zuteilung behält ihre bisherigen Sync-Prüfungen. Factory und Runner
+gemeinsam aktualisieren; Desktop und Android verwenden denselben API-Ablauf.
+
 ### Project Engineer auf der Factory
 
 Ab Schema 130 und Capability `factory-owned-engineer-v1` arbeitet der manuelle
