@@ -667,10 +667,15 @@ impl SessionTab {
             return self.intent_integrator_runs(Some(snapshot)).into_iter().rev()
                 .filter(|c| c.state != CommandState::Pending).map(|c| c.id).collect();
         }
-        let mut commands = snapshot.commands.iter().rev().filter(|c|
+        // Historical phases can disappear from the compact snapshot before
+        // their final native archive has reached this tab. Keep their sources
+        // alive independently of that snapshot's current phase.
+        let mut sources = self.phase_commands.iter().map(|(id, c)| (*id, c)).collect::<BTreeMap<_, _>>();
+        sources.extend(snapshot.commands.iter().map(|c| (c.id, c)));
+        let mut commands = sources.into_values().filter(|c|
             c.kind == CommandKind::RunAgent && c.session_root() == self.root
                 && c.state != CommandState::Pending).collect::<Vec<_>>();
-        commands.sort_by_key(|c| std::cmp::Reverse(c.created_unix_ms));
+        commands.sort_by_key(|c| std::cmp::Reverse((c.created_unix_ms, c.id)));
         commands.into_iter().map(|c| c.id).collect()
     }
 
@@ -4427,8 +4432,29 @@ impl App {
                         match result {
                             Ok(context) => {
                                 self.intent_review_outcomes.entry(id).or_default().extend(context.review_outcomes);
+                                // Activity and execution detail refreshes read the
+                                // snapshot, not only the phase navigation cache.
+                                // A finished command cannot become active again
+                                // through a delayed context response.
+                                let phases = context.commands.into_iter().map(|command| {
+                                    let Some(snapshot) = self.snapshot.as_mut() else { return command; };
+                                    let snapshot = std::sync::Arc::make_mut(snapshot);
+                                    if let Some(current) = snapshot.commands.iter_mut().find(|c| c.id == command.id) {
+                                        if matches!(current.state, CommandState::Pending | CommandState::Accepted)
+                                            || matches!(command.state, CommandState::Succeeded | CommandState::Failed) {
+                                            *current = command;
+                                        }
+                                        current.clone()
+                                    } else {
+                                        snapshot.commands.push(command.clone());
+                                        command
+                                    }
+                                }).collect::<Vec<_>>();
+                                if let Some(snapshot) = &mut self.snapshot {
+                                    std::sync::Arc::make_mut(snapshot).commands.sort_by_key(|c| (c.created_unix_ms, c.id));
+                                }
                                 for tab in self.tabs.iter_mut().filter(|tab| tab.intent == Some(id)) {
-                                    tab.remember_phases(context.commands.iter().cloned());
+                                    tab.remember_phases(phases.iter().cloned());
                                 }
                                 if let Some(integration) = context.integration {
                                     self.intent_integrations.insert(id,std::sync::Arc::new(integration));
