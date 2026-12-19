@@ -2,6 +2,8 @@ use super::*;
 use factory_protocol::{directs::*, models::ModelSelection};
 use factory_protocol::releases as release_protocol;
 use std::collections::BTreeSet;
+mod logic;
+use logic::{next_prompt, terminal_stream_state, NextPrompt};
 
 
 // Project a title from the root turn, not from the latest prompt. The same
@@ -164,13 +166,10 @@ impl Store {
                 [prompt_command_id(body.request_id).to_string()], |r| r.get::<_, bool>(0))? {
                 return Err(StoreError::RequestConflict);
             }
-            if let Some(current) = direct.current_command_id {
+            if direct.current_command_id.is_some() {
                 let input = PromptSession { request_id: body.request_id, prompt: body.prompt.clone(),
                     images: body.images.clone(), files: body.files.clone() };
-                super::workflow_storage::insert_queued_prompt(tx, current, &input, Some(id))?;
-                advance(tx, &mut direct)?;
-                save(tx, &direct)?;
-                event(tx, "direct.prompted", id.to_string(), &direct)?;
+                queue_followup(tx, &mut direct, &input)?;
                 return Ok(direct);
             }
             let mut pinned_mcps = None;
@@ -256,6 +255,17 @@ impl Store {
             Err(StoreError::Invalid("Archiviere oder lösche den Chat über das Chat-Menü."))
         })
     }
+}
+
+/// Shared by the Direct endpoint and native-inbox admission racing a turn's
+/// seal/result. The caller's transaction also owns the immutable request receipt.
+pub(super) fn queue_followup(tx: &Transaction<'_>, direct: &mut Direct, input: &PromptSession) -> Result<()> {
+    let current = direct.current_command_id.ok_or(StoreError::WorkConflict)?;
+    super::workflow_storage::insert_queued_prompt(tx, current, input, Some(direct.id))?;
+    advance(tx, direct)?;
+    save(tx, direct)?;
+    event(tx, "direct.prompted", direct.id.to_string(), direct)?;
+    Ok(())
 }
 
 fn requested_archive_state(state: DirectState, archived: bool, release_agent: bool) -> Result<DirectState> {
@@ -645,6 +655,18 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
 /// temporarily unavailable integrations must not discard an accepted prompt.
 pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
     super::factory_engineer::migrate_queued(tx)?;
+    // Repair historical/live projections even when no new prompt is waiting.
+    // Never infer completion from an excerpt, elapsed time or attention metadata.
+    let stale = super::command_storage::select(tx,
+        "SELECT c.id FROM directs d JOIN commands c ON c.id=d.current_command_id
+         JOIN streams s ON s.id=c.stream_id
+         WHERE NOT d.deleted AND d.stream_id=c.stream_id
+             AND c.state IN ('succeeded','failed') AND s.status IN ('queued','running','waiting_input')
+             AND NOT EXISTS(SELECT 1 FROM commands live WHERE live.stream_id=s.id AND live.state IN ('pending','accepted'))",
+        [])?;
+    for command in stale {
+        reconcile_terminal_stream(tx, &command)?;
+    }
     let mut statement = tx.prepare("SELECT d.id FROM directs d JOIN commands c ON c.id=d.current_command_id
         JOIN active_projects p ON p.id=d.project_id
         WHERE NOT d.deleted AND d.state!='archived' AND NOT p.paused AND c.state IN ('succeeded','failed')
@@ -663,18 +685,17 @@ pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum NextPrompt { Wait, RetryPreparation, StartFirst, StartFollowup }
-
-fn next_prompt(kind: CommandKind, state: CommandState, retry: bool, awaiting_publication: bool) -> NextPrompt {
-    match (kind, state) {
-        (_, CommandState::Pending | CommandState::Accepted) => NextPrompt::Wait,
-        (CommandKind::PrepareWorkspace, CommandState::Succeeded) => NextPrompt::StartFirst,
-        (CommandKind::PrepareWorkspace, CommandState::Failed) if retry => NextPrompt::RetryPreparation,
-        (CommandKind::RunAgent, CommandState::Succeeded) if awaiting_publication => NextPrompt::Wait,
-        (CommandKind::RunAgent, _) => NextPrompt::StartFollowup,
-        _ => NextPrompt::Wait,
+fn reconcile_terminal_stream(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
+    let mut owner = super::work::stream(tx, command.stream_id)?;
+    let active = tx.query_row("SELECT EXISTS(SELECT 1 FROM commands
+        WHERE stream_id=$1 AND state IN ('pending','accepted'))",
+        [owner.id.to_string()], |r| r.get::<_, bool>(0))?;
+    if let Some(state) = terminal_stream_state(command, &owner, active) {
+        if !super::termination::active(tx, owner.id)? {
+            super::work::save_stream(tx, &mut owner, state)?;
+        }
     }
+    Ok(())
 }
 
 pub(super) fn advance(tx: &Transaction<'_>, direct: &mut Direct) -> Result<bool> {
@@ -683,6 +704,7 @@ pub(super) fn advance(tx: &Transaction<'_>, direct: &mut Direct) -> Result<bool>
     if tx.query_row("SELECT paused FROM active_projects WHERE id=$1",
         [direct.project_id.to_string()], |r| r.get::<_, bool>(0))? { return Ok(false); }
     let current = super::command_storage::load(tx, direct.current_command_id.ok_or(StoreError::Internal)?)?;
+    reconcile_terminal_stream(tx, &current)?;
     // At most one replacement preparation per batch. A second failed
     // preparation needs a new prompt before trying the same workspace again.
     let retry_preparation = current.kind == CommandKind::PrepareWorkspace && current.state == CommandState::Failed
@@ -882,20 +904,3 @@ fn stateless_direct_archiving_closes_manual_sessions_and_is_idempotent() {
     assert!(requested_archive_state(Archived, false, false).is_err());
 }
 
-#[test]
-fn stateless_direct_queue_only_admits_after_the_current_turn() {
-    use CommandKind::*;
-    use CommandState::*;
-    use NextPrompt::*;
-    for kind in [PrepareWorkspace, RunAgent] {
-        for state in [Pending, Accepted] {
-            assert_eq!(next_prompt(kind, state, true, false), Wait);
-        }
-    }
-    assert_eq!(next_prompt(PrepareWorkspace, Succeeded, true, false), StartFirst);
-    assert_eq!(next_prompt(PrepareWorkspace, Failed, false, false), Wait);
-    assert_eq!(next_prompt(PrepareWorkspace, Failed, true, false), RetryPreparation);
-    assert_eq!(next_prompt(RunAgent, Succeeded, false, true), Wait);
-    assert_eq!(next_prompt(RunAgent, Succeeded, false, false), StartFollowup);
-    assert_eq!(next_prompt(RunAgent, Failed, false, false), StartFollowup);
-}

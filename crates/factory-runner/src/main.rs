@@ -750,6 +750,20 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 progress.phase = AgentPhase::Running;
                 progress.summary = "Waiting to deliver a queued OpenCode prompt".into();
             }
+            if matches!(progress.phase, AgentPhase::Succeeded | AgentPhase::Failed)
+                && record.command.agent_spec.as_ref().is_some_and(|spec|
+                    factory_protocol::directs::is_manual_role(&spec.role))
+            {
+                // The native turn is finished and its inbox sealed, but snapshot
+                // and archive publication can still take several passes. Do not
+                // advertise a running/inbox-open turn during that interval.
+                let mut finalizing = progress.clone();
+                finalizing.phase = AgentPhase::Finalizing;
+                finalizing.summary = "OpenCode-Turn beendet; Snapshot und Session-Archiv werden gespeichert".into();
+                client.observe_agent(args.id, registration, record.command.id, &ObserveAgent {
+                    ownership_epoch: record.command.ownership_epoch, progress: finalizing,
+                }).await?;
+            }
             let allow_compaction = matches!(
                 progress.phase,
                 AgentPhase::Running | AgentPhase::WaitingInput
@@ -807,6 +821,13 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                             // Do not publish a completed Direct while its
                             // snapshot is missing. Retry this same native turn
                             // and expose the cause through runner health.
+                            client.observe_agent(args.id, registration, record.command.id, &ObserveAgent {
+                                ownership_epoch: record.command.ownership_epoch,
+                                progress: AgentProgress { phase: AgentPhase::Finalizing,
+                                    summary: format!("Chat-Snapshot konnte nicht gespeichert werden; automatischer Wiederholungsversuch folgt: {error:#}")
+                                        .chars().take(2048).collect(),
+                                    ..progress.clone() },
+                            }).await?;
                             return Err(error).context("Preparing Direct result");
                         }
                     }

@@ -1,4 +1,6 @@
 use super::*;
+mod logic;
+use logic::{native_inbox_open, prompt_admission, PromptAdmission};
 
 impl Store {
     /// Release a completed conversational turn only when an accepted continuation
@@ -107,13 +109,16 @@ impl Store {
             }
             validate_images(&body.images).map_err(StoreError::Invalid)?;
             validate_files(&body.files).map_err(StoreError::Invalid)?;
-            let (command, owner, ticket) = if let Some(direct) = super::workflow_storage::direct_by_root(tx, root)? {
-                super::workflow_storage::load_direct(tx, direct.id)?;
-                if direct.state == factory_protocol::directs::DirectState::Archived
-                    || tx.query_row("SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE deferred_direct_id=$1)",
-                        [direct.id.to_string()], |r| r.get::<_, bool>(0))? {
+            let mut direct = super::workflow_storage::direct_by_root(tx, root)?
+                .map(|direct| super::workflow_storage::load_direct(tx, direct.id)).transpose()?;
+            let direct_deferred = if let Some(direct) = &direct {
+                if direct.state == factory_protocol::directs::DirectState::Archived {
                     return Err(StoreError::WorkConflict);
                 }
+                tx.query_row("SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE deferred_direct_id=$1)",
+                    [direct.id.to_string()], |r| r.get::<_, bool>(0))?
+            } else { false };
+            let (command, owner, ticket) = if let Some(direct) = &direct {
                 let owner = super::work::stream(tx, direct.stream_id.ok_or(StoreError::WorkConflict)?)?;
                 let id = direct.current_command_id.ok_or(StoreError::WorkConflict)?;
                 let command = super::work::command(tx, id, owner.runner_id, owner.ownership_epoch)?;
@@ -151,9 +156,22 @@ impl Store {
             {
                 return Err(StoreError::WorkConflict);
             }
-            let native = native_inbox_open(command.state, command.agent_progress.as_ref().map(|p| p.phase),
+            let native = !direct_deferred && native_inbox_open(command.state,
+                command.agent_progress.as_ref().map(|p| p.phase),
                 supported.contains(&owner.runner_id), sealed(tx, command.id)?);
-            if !native {
+            let admission = prompt_admission(native, direct.is_some(), delivery);
+            if admission != PromptAdmission::Native {
+                // Clients choose the native endpoint from a snapshot. A seal,
+                // completion or an older deferred prompt can win that race.
+                // Queue behind the current turn instead of rejecting or reopening
+                // its sealed inbox. Active commands remain untouched.
+                if admission == PromptAdmission::DirectContinuation {
+                    let direct = direct.as_mut().expect("Direct continuation");
+                    super::directs::queue_followup(tx, direct, &body)?;
+                    return Ok(QueuedPromptReceipt { request_id: body.request_id,
+                        command_id: direct.current_command_id.ok_or(StoreError::Internal)?,
+                        root, continuation: true });
+                }
                 if delivery != PromptDelivery::Queue || !allow_continuation || !ticket.as_ref().is_some_and(|t| !t.status.is_discussion()) {
                     return Err(StoreError::WorkConflict);
                 }
@@ -346,11 +364,6 @@ impl Store {
     }
 }
 
-fn native_inbox_open(state: CommandState, phase: Option<AgentPhase>, supported: bool, sealed: bool) -> bool {
-    state == CommandState::Accepted && matches!(phase, Some(AgentPhase::Running | AgentPhase::WaitingInput))
-        && supported && !sealed
-}
-
 fn delivery_key(delivery: PromptDelivery) -> &'static str {
     match delivery {
         PromptDelivery::Queue=>"queue", PromptDelivery::Steer=>"steer",
@@ -433,16 +446,6 @@ fn stateless_waiting_turn_releases_only_an_accepted_continuation() {
             }
         }
     }
-}
-
-#[test]
-fn stateless_native_prompt_admission_respects_the_turn_boundary() {
-    assert!(native_inbox_open(CommandState::Accepted, Some(AgentPhase::Running), true, false));
-    assert!(native_inbox_open(CommandState::Accepted, Some(AgentPhase::WaitingInput), true, false));
-    assert!(!native_inbox_open(CommandState::Accepted, Some(AgentPhase::Running), true, true));
-    assert!(!native_inbox_open(CommandState::Accepted, Some(AgentPhase::Finalizing), true, false));
-    assert!(!native_inbox_open(CommandState::Succeeded, Some(AgentPhase::Running), true, false));
-    assert!(!native_inbox_open(CommandState::Accepted, Some(AgentPhase::Running), false, false));
 }
 
 fn check_poll(tx: &Transaction<'_>, runner: RunnerId, id: CommandId, epoch: u64, after: u64) -> Result<()> {
