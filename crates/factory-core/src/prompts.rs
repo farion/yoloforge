@@ -41,6 +41,22 @@ macro_rules! embedded_prompt {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn removes_only_the_final_file_line_ending() {
+        for (text, expected) in [
+            ("", ""),
+            ("\n", ""),
+            ("\r\n", ""),
+            ("ä", "ä"),
+            ("ä\n", "ä"),
+            ("ä\r\n", "ä"),
+            ("prompt \n\n", "prompt \n"),
+            ("prompt\r", "prompt\r"),
+        ] {
+            assert_eq!(super::without_file_newline(text), expected);
+        }
+    }
+
+    #[test]
     fn preserves_leading_and_interpolated_whitespace() {
         assert_eq!(
             embedded_prompt!("orchestrator/attachment-names.md", files = "{files}\n\n"),
