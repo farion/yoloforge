@@ -172,7 +172,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final android.os.Handler connectionHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean deliveryInFlight;
     private String deliveryAuthNotice;
-    private String deliveryPromptNotice;
     private long nextDeliveryAttempt;
     private int connectionWatch;
     private final Runnable connectionProbe=this::probeConnection;
@@ -2403,7 +2402,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         internetRoute=false;online=false;connecting=false;
         overviewText.clear();releaseCache.clear();
         sentSessionPrompts.clear();preparingDirectPrompts.clear();
-        deliveryAuthNotice=null;deliveryPromptNotice=null;nextDeliveryAttempt=0;
+        deliveryAuthNotice=null;nextDeliveryAttempt=0;
         onboarding(endpoint);
         toast("Von der Factory getrennt.");
     }

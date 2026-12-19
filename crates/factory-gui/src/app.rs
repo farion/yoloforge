@@ -3269,11 +3269,7 @@ impl App {
                                 }
                             }
                             if retry_draft_admission.is_none() {
-                                self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
-                                    if enqueue.is_some() {
-                                        crate::tr!("Der Entwurf wird noch abgeglichen. Bitte danach erneut einreihen.")
-                                    } else { crate::tr!("Bearbeitungsanfrage gespeichert. Die App gleicht sie automatisch ab.") }
-                                } else if enqueue.is_some() {
+                                self.write_failure_notice(error, toast_project, if enqueue.is_some() {
                                     crate::tr!("Intent konnte nicht eingereiht werden. Warte auf die Aktualisierung der Entwurfsliste und klicke erneut auf „Einreihen“.")
                                 } else {
                                     crate::tr!("Intent konnte nicht zum Bearbeiten geöffnet werden. Details stehen im Log.")
@@ -3835,8 +3831,8 @@ impl App {
                                 }
                                  if !batch_update { self.project_notice(ToastKind::Success, toast_project, crate::tr!("Projekteinstellungen gespeichert.")); }
                             }
-                              Err(error) if !batch_update && error.uncertain => self.project_notice(ToastKind::Info, toast_project, crate::tr!("Gespeicherte Anfrage wird automatisch abgeglichen.")),
-                             Err(_) if !batch_update => self.project_notice(ToastKind::Error, toast_project, crate::tr!("Projekteinstellungen konnten nicht gespeichert werden.")),
+                            Err(error) if !batch_update => self.write_failure_notice(error, toast_project,
+                                crate::tr!("Projekteinstellungen konnten nicht gespeichert werden.")),
                             Err(_) => {}
                         }
                     }
@@ -4981,6 +4977,57 @@ mod toast_tests {
 #[cfg(test)]
 mod remembered_connection_tests {
     use super::*;
+
+    #[test]
+    fn automatic_write_recovery_has_no_toast_but_rejection_does() {
+        let target = RequestId::new();
+        for (method, path) in [
+            ("POST", format!("/v1/tasks/{target}/edit")),
+            ("POST", format!("/v1/tasks/{target}/return-to-draft")),
+            ("POST", format!("/v1/tasks/{target}/action")),
+            ("POST", format!("/v1/tasks/{target}/retry")),
+            ("POST", format!("/v1/tasks/{target}/accept-solution")),
+            ("POST", format!("/v1/tasks/{target}/discussion")),
+            ("POST", format!("/v1/tasks/{target}/discussion-prompt")),
+            ("POST", format!("/v1/tasks/{target}/implementation-prompt")),
+            ("DELETE", format!("/v1/tasks/{target}")),
+            ("POST", format!("/v1/commands/{target}/manual")),
+            ("POST", format!("/v1/commands/{target}/steer-prompt")),
+            ("POST", format!("/v1/commands/{target}/prompt")),
+            ("POST", "/v1/directs".into()),
+            ("POST", format!("/v1/questions/{target}/answer")),
+            ("POST", format!("/v1/projects/{target}/pause")),
+            ("DELETE", format!("/v1/projects/{target}")),
+            ("PUT", format!("/v1/projects/{target}")),
+        ] {
+            let mut app = crate::tests::fixture();
+            let body = serde_json::json!({"request_id": RequestId::new()});
+            app.settings.pending.push(PendingWrite {
+                import_existing: false, local_copy_path: None, id: 41,
+                server: app.server.clone(), method: method.into(), path: path.clone(),
+                body: body.clone(), label: "Test".into(),
+            });
+            for _ in 0..2 {
+                app.in_flight.insert(41);
+                app.backend.emit_for_test(Event::Request(41, Err(Failure {
+                    message: "timeout".into(), uncertain: true,
+                })));
+                app.receive();
+                assert!(app.notices.is_empty(), "{method} {path}: recovery must be silent");
+                assert_eq!(app.settings.pending[0].body, body);
+                assert!(app.delivery_retry_after.contains_key(&41));
+                assert!(!app.action_errors.is_empty(), "Keep technical errors in the log");
+            }
+            app.backend.emit_for_test(Event::Request(41, Err(Failure {
+                message: "request rejected".into(), uncertain: false,
+            })));
+            app.receive();
+            assert_eq!(app.notices.len(), 1, "{method} {path}: show the actual failure");
+            assert_eq!(app.notices[0].2, ToastKind::Error);
+            assert!(app.settings.pending.is_empty());
+            assert!(!app.delivery_retry_after.contains_key(&41));
+        }
+    }
 
     #[test]
     fn remembered_local_choice_restarts_without_services_and_disconnect_stops_restoration() {
