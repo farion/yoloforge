@@ -992,9 +992,8 @@ mod tests {
         let spec = first.agent_spec.as_ref().unwrap();
         assert_eq!(spec.role, AGENT_ROLE);
         assert!(!spec.read_only);
-        assert!(spec.prompt.starts_with(AGENT_INSTRUCTIONS));
-        assert!(spec.prompt.ends_with("\n\nUser request:\nConfigure releases"));
-        assert_eq!(spec.user_prompt.as_deref(), Some("Configure releases"));
+        assert_eq!(spec.prompt, "Configure releases");
+        assert_eq!(spec.user_prompt, None);
         ack(&first);
         // A first turn rejected before workspace/session creation has no archive
         // either. The next explicit prompt must not remain pinned to that dead root.

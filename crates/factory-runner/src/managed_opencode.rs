@@ -579,6 +579,7 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str, loc
         }
     }
     content["plugins"].as_array_mut().unwrap().push(serde_json::json!(cache_plugin));
+    factory_protocol::releases::configure_engineer_agent(&mut content);
     factory_opencode::token_saving::configure(&mut content, output.parent().context("Missing configuration directory")?, Some(rtk))?;
     let content = serde_json::to_vec(&content)?;
     if fs::read(output).is_ok_and(|existing| existing == content) {

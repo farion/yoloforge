@@ -20,7 +20,20 @@ pub const CONTINUATION_NOT_SENT: &str =
 pub const SCRIPT: &str = ".factory/release.sh";
 pub const MANIFEST: &str = ".factory/release.json";
 pub const LOG_LIMIT: usize = 1024 * 1024;
+/// Historical user-message prefix, retained only for old transcripts/recovery.
 pub const AGENT_INSTRUCTIONS: &str = factory_core::embedded_prompt!("release/configure.md");
+pub const ENGINEER_AGENT: &str = "factory-project-engineer";
+pub const ENGINEER_SYSTEM_PROMPT: &str = factory_core::embedded_prompt!("release/system.md");
+
+/// A separate native agent keeps the role out of user messages and leaves
+/// Build and all other Factory roles unchanged.
+pub fn configure_engineer_agent(config: &mut Value) {
+    config["agents"][ENGINEER_AGENT] = serde_json::json!({
+        "description":"Project Engineer: Factory-Ablauf, Validate und Release",
+        "mode":"primary",
+        "system":ENGINEER_SYSTEM_PROMPT
+    });
+}
 
 /// These exact runner results are emitted only before prompt admission. They
 /// cannot be used as native predecessors and have no message archive to await.
