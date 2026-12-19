@@ -9,6 +9,7 @@ import java.util.List;
 import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Two independently constrained halves: phase selection and current status. */
+@android.annotation.SuppressLint("ViewConstructor") // Programmatic control requires the shared status view.
 final class PhaseSelectorView extends LinearLayout {
     record Entry(String title,int icon,int color,boolean selected,Runnable open,List<Entry> attempts){}
     final TextView selector;
@@ -24,7 +25,7 @@ final class PhaseSelectorView extends LinearLayout {
         selector.setPadding(dp(context,8),0,dp(context,8),0);
         selector.setBackground(interactive(context,0,4));selector.setCompoundDrawablePadding(dp(context,6));
         addView(selector,new LayoutParams(0,-2,1));
-        LinearLayout right=new LinearLayout(context);right.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
+        LinearLayout right=new LinearLayout(context);right.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         right.setPadding(dp(context,8),0,0,0);
         right.addView(status,new LayoutParams(-2,-2));
         addView(right,new LayoutParams(0,-2,1));

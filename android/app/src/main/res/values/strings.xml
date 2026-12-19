@@ -17,6 +17,7 @@
     <string name="chat_intent_saved">Intent gespeichert und eingereiht. Öffnen</string>
     <string name="chat_intent_draft_saved">Entwurf gespeichert. Öffnen</string>
     <string name="session_mcps" translatable="false">MCPs</string>
+    <string name="select_mcps">MCPs auswählen</string>
     <string name="phase_acceptance">Warten auf Abnahme</string>
     <string name="overview_missing_validation">Kein Validate-Script vorhanden.</string>
     <string name="overview_create_validation">Mit dem Project Engineer erstellen</string>

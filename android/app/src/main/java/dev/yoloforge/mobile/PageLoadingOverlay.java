@@ -11,6 +11,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 /** Blocks everything below the header while keeping only its Back action available. */
+@android.annotation.SuppressLint("ViewConstructor") // Programmatic overlay requires its owning views.
 final class PageLoadingOverlay extends FrameLayout {
     private final FrameLayout frame;
     private final View surface,header,back;

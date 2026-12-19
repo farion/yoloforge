@@ -37,11 +37,11 @@ final class ChatStartOptionsView extends LinearLayout {
         // A button opens a multi-select dialog, but uses the same native dropdown
         // surface as the single-select spinners instead of a raised action button.
         Button picker=new Button(getContext(),null,android.R.attr.spinnerStyle);
-        picker.setText("MCPs auswählen");
+        picker.setText(R.string.select_mcps);
         picker.setAllCaps(false);
         picker.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         picker.setOnClickListener(v->open.run());
-        field("MCPs",picker);
+        field(getContext().getString(R.string.session_mcps),picker);
     }
 
     private void field(String title,View control){
