@@ -4527,7 +4527,6 @@ fn overview_attention_uses_the_requested_project_even_on_an_empty_indexed_page()
 
 #[test]
 fn sidebar_shows_only_intent_drafts_and_working_agents() {
-    use crate::app::MUTED;
 
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -4609,7 +4608,7 @@ fn sidebar_shows_only_intent_drafts_and_working_agents() {
     let output = output.unwrap();
     let mut width = None;
     for (page, expected) in [
-        (Page::Tasks, &[(1, MUTED)][..]),
+        (Page::Tasks, &[(1, egui::Color32::WHITE)][..]),
         (Page::Sessions, &[][..]),
         (Page::ProjectActivity, &[][..]),
     ] {

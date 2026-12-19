@@ -886,7 +886,7 @@ mod tests {
                 anyhow::bail!("injected bulk fetch failure");
             }
             git_bulk(path, args)
-        }).unwrap_err();
+        }).err().expect("injected bulk fetch must fail");
         assert!(error.to_string().contains("injected bulk fetch failure"));
         assert_eq!(bulk_operations, ["clone", "fetch"]);
         assert!(failed_path.join(".git").is_dir());

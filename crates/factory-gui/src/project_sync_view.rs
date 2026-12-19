@@ -1164,7 +1164,9 @@ mod tests {
             assert_eq!(ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(
                 ("test-icon-button",crate::tr!("Integrator öffnen"))))),Some(button));
             assert_eq!(occurrences(&output,crate::tr!("Integrator")),0);
-            assert_eq!(occurrences(&output,egui_phosphor::regular::PLUGS_CONNECTED),1);
+            assert_eq!(output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Text(text)
+                if text.galley.text() == egui_phosphor::regular::PLUGS_CONNECTED
+                    && button.contains(text.pos))).count(),1);
             assert!(!shows(&output,crate::tr!("Zum Integrator")));
             assert_eq!(occurrences(&output, crate::tr!("Integrator öffnen")), 0);
             assert!(!output.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Text(t)

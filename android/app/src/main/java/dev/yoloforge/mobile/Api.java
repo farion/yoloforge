@@ -286,7 +286,8 @@ final class Api {
                     }catch(Exception ignored){/* Keep the original HTTP failure. */}
                 }
                 boolean projectUsage="GET".equals(method)&&path.matches("/v1/projects/[^/?]+/usage");
-                if(projectUsage||((status==400||status==409)&&"POST".equals(method)
+                if(projectUsage||("POST".equals(method)&&path.matches("/v1/directs/[^/?]+/prompt"))
+                    ||((status==400||status==409)&&"POST".equals(method)
                     &&(path.matches("/v1/commands/[^/]+/(queued|manual)-prompt")
                         ||path.matches("/v1/projects/[^/]+/releases")
                         ||ProjectEngineer.openRequest(method,path)))){
