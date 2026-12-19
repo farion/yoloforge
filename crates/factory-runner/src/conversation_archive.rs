@@ -262,7 +262,13 @@ mod tests {
         let registration = RegistrationId::new();
         {
             let _delivery = journal.claim_archive(record.command.id).unwrap();
-            let _next_turn = journal.claim(Some(record.command.stream_id), record.command.session_root()).unwrap();
+            assert!(journal.claim_command(&record.command).is_none(), "One command cannot have two writers");
+            let mut successor = record.command.clone();
+            successor.id = CommandId::new();
+            successor.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+                root_command_id: record.command.session_root(), previous_command_id: record.command.id,
+            });
+            let _next_turn = journal.claim_command(&successor).unwrap();
             assert!(deliver(&factory, &journal, &mut record, &args, registration).await.is_err());
         }
         let id = record.command.id;

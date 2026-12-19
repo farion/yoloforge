@@ -114,7 +114,12 @@ impl Journal {
     }
 
     pub(crate) fn claim_command(&self, command: &RunnerCommand) -> Option<WorkClaim<'_>> {
-        self.claim(Some(command.stream_id), command.session_root())
+        let mut claim = self.claim(Some(command.stream_id), command.session_root())?;
+        let key = WorkKey::Archive(command.id);
+        let mut active = self.work_claims.lock().unwrap();
+        if !active.insert(key) { return None; }
+        claim.keys.push(key);
+        Some(claim)
     }
 
     /// Immutable archive delivery never owns the live OpenCode session.
