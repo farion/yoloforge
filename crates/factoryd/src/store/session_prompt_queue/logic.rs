@@ -2,7 +2,10 @@ use factory_core::{AgentPhase, CommandState};
 use factory_protocol::PromptDelivery;
 
 pub(super) fn native_inbox_open(state: CommandState, phase: Option<AgentPhase>, supported: bool, sealed: bool) -> bool {
-    state == CommandState::Accepted && matches!(phase, Some(AgentPhase::Running | AgentPhase::WaitingInput))
+    // Admission does not require OpenCode to have received the initial prompt.
+    // The durable inbox is also safe while the Runner prepares the command.
+    matches!(state, CommandState::Pending | CommandState::Accepted)
+        && matches!(phase, None | Some(AgentPhase::Starting | AgentPhase::Running | AgentPhase::WaitingInput))
         && supported && !sealed
 }
 
@@ -19,7 +22,7 @@ pub(super) fn prompt_admission(native: bool, direct: bool, delivery: PromptDeliv
 #[test]
 fn stateless_direct_prompt_recovers_across_seal_completion_and_stale_client_snapshots() {
     for state in [CommandState::Pending, CommandState::Accepted, CommandState::Succeeded, CommandState::Failed] {
-        for phase in [None, Some(AgentPhase::Running), Some(AgentPhase::WaitingInput),
+        for phase in [None, Some(AgentPhase::Starting), Some(AgentPhase::Running), Some(AgentPhase::WaitingInput),
             Some(AgentPhase::Finalizing), Some(AgentPhase::Succeeded), Some(AgentPhase::Failed)] {
             for sealed in [false, true] {
                 for deferred in [false, true] {
@@ -29,7 +32,7 @@ fn stateless_direct_prompt_recovers_across_seal_completion_and_stale_client_snap
                         assert_eq!(decision, if native { PromptAdmission::Native }
                             else { PromptAdmission::DirectContinuation },
                             "state={state:?} phase={phase:?} sealed={sealed} deferred={deferred} supported={supported}");
-                        if sealed || deferred || state != CommandState::Accepted {
+                        if sealed || deferred || !matches!(state, CommandState::Pending | CommandState::Accepted) {
                             assert_eq!(decision, PromptAdmission::DirectContinuation,
                                 "Never reopen the old inbox or overtake an accepted continuation");
                         }
@@ -49,6 +52,21 @@ fn stateless_direct_prompt_recovers_across_seal_completion_and_stale_client_snap
 
 #[test]
 fn stateless_native_prompt_admission_respects_the_turn_boundary() {
+    for state in [CommandState::Pending, CommandState::Accepted] {
+        for phase in [None, Some(AgentPhase::Starting), Some(AgentPhase::Running), Some(AgentPhase::WaitingInput)] {
+            assert!(native_inbox_open(state, phase, true, false), "{state:?} {phase:?}");
+            assert!(!native_inbox_open(state, phase, false, false));
+            assert!(!native_inbox_open(state, phase, true, true));
+        }
+        for phase in [AgentPhase::Finalizing, AgentPhase::Unknown, AgentPhase::Succeeded,
+            AgentPhase::Failed, AgentPhase::Interrupted] {
+            assert!(!native_inbox_open(state, Some(phase), true, false));
+        }
+    }
+    for state in [CommandState::Succeeded, CommandState::Failed] {
+        assert!(!native_inbox_open(state, None, true, false));
+        assert!(!native_inbox_open(state, Some(AgentPhase::Starting), true, false));
+    }
     assert!(native_inbox_open(CommandState::Accepted, Some(AgentPhase::Running), true, false));
     assert!(native_inbox_open(CommandState::Accepted, Some(AgentPhase::WaitingInput), true, false));
     assert!(!native_inbox_open(CommandState::Accepted, Some(AgentPhase::Running), true, true));

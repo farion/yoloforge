@@ -316,8 +316,8 @@ final class IntentFlow {
     boolean nativePromptQueue(JSONObject command){
         String capability="session-prompt-queue-v1";
         JSONObject runner=find("runners",field(command,"runner_id")), spec=spec(command);
-        return agent(command)&&"accepted".equals(field(command,"state"))
-            &&List.of("running","waiting_input").contains(phase(command))
+        return agent(command)&&live(command)
+            &&List.of("","starting","running","waiting_input").contains(phase(command))
             &&spec!=null&&(spec.optBoolean("factory_handoff")||spec.optBoolean("manual_turn")||spec.optBoolean("discussion")||manual(root(command))
                 ||List.of("direct","release-agent").contains(role(command)))
             &&supports(capability)&&runner!=null&&contains(runner.optJSONArray("capabilities"),capability)
