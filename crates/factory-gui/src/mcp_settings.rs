@@ -2084,7 +2084,7 @@ mod tests {
         app.online = true;
         let ids = vec!["mcp-remote-id".into(), "local-id".into(), "deleted-id".into()];
         let ctx = app.backend.context().clone();
-        let mut frame = |app: &mut App| {
+        let frame = |app: &mut App| {
             let mut names = Vec::new();
             let _ = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {

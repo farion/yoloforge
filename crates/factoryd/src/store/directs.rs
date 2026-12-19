@@ -764,7 +764,7 @@ pub(super) fn advance(tx: &Transaction<'_>, direct: &mut Direct) -> Result<bool>
             [current.id.to_string()], |r| r.get::<_, bool>(0))?;
     let mut next = direct.clone();
     tx.execute_batch("SAVEPOINT direct_admit")?;
-    let result = (|| {
+    let result: Result<bool> = (|| {
         match next_prompt(current.kind, current.state, retry_preparation, awaiting_publication) {
             NextPrompt::Wait => return Ok(false),
             NextPrompt::RetryPreparation => {
