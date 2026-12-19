@@ -298,7 +298,7 @@ mod tests {
                 SessionContinuation {root_command_id,previous_command_id:root_command_id});
             let mut record = journal.receive(command).unwrap();
             record.agent = Some(serde_json::from_value(json!({
-                "workspace":{"path":crate::workspace::git_path(&workspace).unwrap(),"branch":"chat-checkout","base_commit":""},
+                "workspace":{"path":workspace,"branch":"chat-checkout","base_commit":""},
                 "endpoint":"http://test","session_attempted":true,"prompt_attempted":true,"inputs_cleaned":true,
                 "input_batches":if id==root {json!({files_digest(&files):files})} else {json!({})}
             })).unwrap());
