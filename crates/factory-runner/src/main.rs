@@ -175,6 +175,18 @@ async fn report(
         .with_context(|| health::ResultDelivery(id))
 }
 
+async fn finish_chat(client: &FactoryClient, journal: &Journal, registration: RegistrationId,
+    mut record: Record, args: &Args, progress: AgentProgress,
+) -> Result<()> {
+    anyhow::ensure!(factory_protocol::directs::is_chat(&record.command)
+        && matches!(progress.phase, AgentPhase::Succeeded | AgentPhase::Failed), "Chat turn is not complete");
+    // The native answer is the Chat result. History mirroring must run after
+    // delivery, never as a prerequisite for the answer or its action links.
+    record.result = Some(CommandOutput::Agent { agent: progress });
+    tokio::task::block_in_place(|| journal.save(&record))?;
+    report(client, journal, registration, record, args).await
+}
+
 async fn report_inner(
     client: &FactoryClient,
     journal: &Journal,
@@ -774,6 +786,12 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
             {
                 progress.phase = AgentPhase::Running;
                 progress.summary = "Waiting to deliver a queued OpenCode prompt".into();
+            }
+            if factory_protocol::directs::is_chat(&record.command)
+                && matches!(progress.phase, AgentPhase::Succeeded | AgentPhase::Failed) {
+                live_output.remove(&record.command.id);
+                finish_chat(client, journal, registration, record, args, progress).await?;
+                return Ok(true);
             }
             if matches!(progress.phase, AgentPhase::Succeeded | AgentPhase::Failed)
                 && (factory_protocol::interactive::background_archive(&record.command)
@@ -1807,15 +1825,15 @@ mod chat_tests {
             "endpoint":"http://127.0.0.1:1","session_attempted":true,"prompt_attempted":true
         })).unwrap());
         let summary = "Brief.\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)";
-        record.result = Some(CommandOutput::Agent { agent: AgentProgress {
+        let progress = AgentProgress {
             session_id:record.command.session_id(), message_id:agent_message_id(record.command.id),
             phase:AgentPhase::Succeeded, summary:summary.into(),
-        }});
+        };
         journal.save(&record).unwrap();
         let id = record.command.id;
         let mut receipt = record.command.clone();
         receipt.state = CommandState::Succeeded;
-        receipt.result = record.result.clone();
+        receipt.result = Some(CommandOutput::Agent { agent: progress.clone() });
         let received = Arc::new(Mutex::new(Vec::new()));
         let seen = received.clone();
         let unexpected = Arc::new(Mutex::new(Vec::new()));
@@ -1838,7 +1856,7 @@ mod chat_tests {
         let client = FactoryClient::new(&endpoint, "test-chat-token-0123456789abcdef01").unwrap();
         let args = Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test",
             "--opencode-registration",dir.path().join("must-not-be-read.json").to_str().unwrap()]).unwrap();
-        report(&client, &journal, RegistrationId::new(), record, &args).await.unwrap();
+        finish_chat(&client, &journal, RegistrationId::new(), record, &args, progress).await.unwrap();
         let stored = journal.record(id).unwrap().unwrap();
         assert!(stored.reported);
         assert!(!stored.archive.finished, "History mirroring is not a completion prerequisite");

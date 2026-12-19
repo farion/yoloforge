@@ -152,6 +152,27 @@ mod tests {
     use serde_json::json;
     use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst}};
 
+    #[test]
+    fn optional_mcp_runtime_grants_skip_unsupported_denied_and_invalid_entries_individually() {
+        let runner = RunnerId::new();
+        let mut spec: AgentSpec = serde_json::from_value(json!({
+            "role":factory_protocol::directs::ROLE,"prompt":"hello","profile":factory_core::ExecutionProfile::default(),
+            "local_mcps":[
+                {"id":"allowed","name":"Allowed","command":["test"],"all_runners":true,"runners":[]},
+                {"id":"denied","name":"Denied","command":["test"],"all_runners":false,"runners":[]},
+                {"id":"invalid/id","name":"Old entry","command":["test"],"all_runners":true,"runners":[]}
+            ],
+            "remote_mcps":[{"id":"remote","name":"Remote","revision":1},
+                {"id":"invalid/id","name":"Old remote","revision":1}]
+        })).unwrap();
+        let expected = vec![name(&spec.local_mcps[0]).unwrap(), remote_name(&spec.remote_mcps[0]).unwrap()];
+        assert_eq!(runtime_names(&spec, runner, true, false), expected);
+        assert!(runtime_names(&spec, runner, false, false).is_empty(), "Native OpenCode skips Factory MCPs");
+        assert!(runtime_names(&spec, runner, true, true).is_empty(), "Unsupported containment skips MCPs");
+        spec.read_only = true;
+        assert!(runtime_names(&spec, runner, true, false).is_empty(), "Skipping tools cannot broaden access");
+    }
+
     #[tokio::test]
     async fn slow_local_and_remote_registration_does_not_delay_prompt() {
         let runner = RunnerId::new();
