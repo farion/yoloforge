@@ -3,7 +3,7 @@ use factory_core::RunnerCommand;
 use factory_protocol::{InterruptSession, SESSION_INTERRUPT_CAPABILITY};
 
 /// Shared by every OpenCode session surface, before TextEdit can surrender focus.
-pub(crate) fn handle(ui: &mut egui::Ui, app: &mut App, command: Option<RunnerCommand>) {
+pub(crate) fn handle(ui: &mut egui::Ui, app: &mut App, command: Option<RunnerCommand>) -> bool {
     let key = egui::Id::new("opencode-double-escape");
     let target = command.filter(|c| app.online && app.dialog.is_none() && app.image_preview.is_none()
         && ui.is_enabled() && ui.is_visible() && !egui::Popup::is_any_open(ui.ctx())
@@ -17,35 +17,41 @@ pub(crate) fn handle(ui: &mut egui::Ui, app: &mut App, command: Option<RunnerCom
             && p.path == format!("/v1/commands/{}/interrupt", c.session_root())));
     let Some(command) = target else {
         ui.ctx().data_mut(|d| d.remove::<(factory_core::CommandId, f64)>(key));
-        return;
+        return false;
     };
-    let (escape, other, now) = ui.input(|i| (
+    let (escape, now) = ui.input(|i| (
         i.events.iter().any(|e| matches!(e, egui::Event::Key {
             key: egui::Key::Escape, pressed: true, repeat: false, modifiers, ..
         } if *modifiers == egui::Modifiers::NONE)),
-        i.pointer.any_pressed() || i.events.iter().any(|e| match e {
-            egui::Event::Text(_) | egui::Event::Paste(_) => true,
-            egui::Event::Key { key, pressed: true, .. } => *key != egui::Key::Escape,
-            _ => false,
-        }),
         i.time,
     ));
-    if other {
+    let previous = ui.ctx().data(|d| d.get_temp::<(factory_core::CommandId, f64)>(key));
+    if previous.is_some_and(|(id, time)| id != command.id || now - time >= 2.0) {
         ui.ctx().data_mut(|d| d.remove::<(factory_core::CommandId, f64)>(key));
     }
-    if !escape { return; }
+    if !escape {
+        let remaining = ui.ctx().data(|d| d.get_temp::<(factory_core::CommandId, f64)>(key))
+            .map(|(_, time)| 2.0 - (now - time));
+        if let Some(remaining) = remaining {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(remaining.max(0.0)));
+        }
+        return remaining.is_some();
+    }
     ui.input_mut(|i| { i.consume_key(egui::Modifiers::NONE, egui::Key::Escape); });
     let previous = ui.ctx().data_mut(|d| {
         let previous = d.get_temp::<(factory_core::CommandId, f64)>(key);
         d.remove::<(factory_core::CommandId, f64)>(key);
         previous
     });
-    if previous.is_some_and(|(id, time)| id == command.id && (0.0..=1.0).contains(&(now - time))) {
+    if previous.is_some_and(|(id, time)| id == command.id && (0.0..2.0).contains(&(now - time))) {
         app.write(crate::tr!("Prompt abbrechen"), "POST",
             format!("/v1/commands/{}/interrupt", command.session_root()),
             serde_json::json!(InterruptSession { request_id: factory_core::RequestId::new(), command_id: command.id }));
+        false
     } else {
         ui.ctx().data_mut(|d| d.insert_temp(key, (command.id, now)));
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
+        true
     }
 }
 
@@ -56,6 +62,7 @@ mod tests {
 
     #[test]
     fn double_escape_in_opencode_view_preserves_prompt_draft() {
+        for direct in [false, true] {
         let mut app = crate::tests::fixture();
         let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
         s.questions.clear();
@@ -63,26 +70,46 @@ mod tests {
         s.server_capabilities.push(factory_protocol::SESSION_CHAT_CAPABILITY.into());
         let root = s.commands[0].id;
         s.manual_sessions.push(root);
+        s.commands[0].state = CommandState::Accepted;
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        let chat = direct.then(|| factory_protocol::directs::Direct {
+            queue_wait: None, decision_pending: false, reference: None, release_agent: false,
+            id: factory_core::CommandId::new(), project_id: s.projects[0].id,
+            state: factory_protocol::directs::DirectState::Open, created_unix_ms: 1,
+            stream_id: Some(s.commands[0].stream_id),
+            selection: Some(factory_protocol::directs::DirectSelection {
+                runner_id: s.commands[0].runner_id, model: None, optional_mcps: None,
+            }),
+            root_command_id: Some(root), current_command_id: Some(root), preparation_failed: false,
+        });
+        if let Some(chat) = &chat {
+            s.commands[0].agent_spec.as_mut().unwrap().role = factory_protocol::directs::ROLE.into();
+            s.directs.push(chat.clone());
+        }
         let project = app.settings.project.unwrap();
-        app.open_session(project, root);
+        if let Some(chat) = &chat { app.open_direct(chat); } else { app.open_session(project, root); }
+        let draft_root = chat.as_ref().map_or(root, |chat| chat.id);
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, time, events| {
-            let _ = ctx.run(egui::RawInput {
+            ctx.run(egui::RawInput {
                 time: Some(time), events,
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
                 ..Default::default()
-            }, |ctx| app.draw_shell(ctx));
+            }, |ctx| app.draw_shell(ctx))
         };
         draw(&mut app, 0.0, vec![]);
-        app.session_prompts.get_mut(&root).expect("visible composer").draft.prompt = "Keep my draft".into();
-        draw(&mut app, 0.1, escape(false));
+        app.session_prompts.get_mut(&draft_root).expect("visible composer").draft.prompt = "Keep my draft".into();
+        let output = draw(&mut app, 0.1, escape(false));
+        let mut text = vec![];
+        for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+        assert!(text.iter().any(|t| t.contains("esc nochmal") || t.contains("press esc again")), "{text:?}");
         assert!(app.settings.pending.is_empty());
-        draw(&mut app, 0.2, escape(false));
+        draw(&mut app, 1.9, escape(false));
         assert_eq!(app.settings.pending.len(), 1);
         assert!(app.settings.pending[0].path.ends_with("/interrupt"));
-        assert_eq!(app.session_prompts[&root].draft.prompt, "Keep my draft");
+        assert_eq!(app.session_prompts[&draft_root].draft.prompt, "Keep my draft");
         assert_eq!(app.tabs[app.active_tab - 1].root, root);
+        }
     }
 
     fn escape(repeat: bool) -> Vec<egui::Event> {
@@ -95,7 +122,45 @@ mod tests {
     }
 
     #[test]
-    fn double_escape_interrupts_once_and_ignores_timeout_repeat_and_other_keys() {
+    fn hint_expires_without_input_and_next_execution_can_be_interrupted() {
+        let mut app = crate::tests::fixture();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.runners[0].capabilities.push(SESSION_INTERRUPT_CAPABILITY.into());
+        let mut command = snapshot.commands[0].clone();
+        command.state = CommandState::Accepted;
+        command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        let ctx = egui::Context::default();
+        let draw = |app: &mut App, command: &RunnerCommand, time, events| {
+            let mut hint = false;
+            let _ = ctx.run(egui::RawInput { time: Some(time), events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    hint = handle(ui, app, Some(command.clone()));
+                });
+            });
+            hint
+        };
+        assert!(draw(&mut app, &command, 0.0, escape(false)));
+        assert!(draw(&mut app, &command, 1.999, vec![]));
+        assert!(!draw(&mut app, &command, 2.0, vec![]));
+        assert!(app.settings.pending.is_empty());
+        assert!(draw(&mut app, &command, 2.1, escape(false)));
+        assert!(!draw(&mut app, &command, 3.9, escape(false)));
+        assert_eq!(app.settings.pending.len(), 1);
+        app.settings.pending.clear(); // Receipt has been applied before the next queued execution.
+        // Native queued turns reuse the same command, while a continuation may get a new ID.
+        assert!(draw(&mut app, &command, 4.0, escape(false)));
+        assert!(!draw(&mut app, &command, 5.9, escape(false)));
+        assert_eq!(app.settings.pending.len(), 1);
+        app.settings.pending.clear();
+        command.id = factory_core::CommandId::new();
+        assert!(draw(&mut app, &command, 6.0, escape(false)));
+        assert!(!draw(&mut app, &command, 7.9, escape(false)));
+        assert_eq!(app.settings.pending.len(), 1);
+        assert_eq!(app.settings.pending[0].body["command_id"], serde_json::json!(command.id));
+    }
+
+    #[test]
+    fn double_escape_interrupts_once_and_ignores_timeout_and_repeat() {
         for scenario in ["double", "factory-hosted", "timeout", "repeat", "typing", "offline", "modal", "other-run", "idle", "factory"] {
             let mut app = crate::tests::fixture();
             let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -126,7 +191,7 @@ mod tests {
             if scenario == "idle" { command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded; }
             if scenario == "factory" { command.agent_spec.as_mut().unwrap().role = "reviewer".into(); }
             draw(&mut app, &command, if scenario == "timeout" { 2.0 } else { 0.2 }, escape(scenario == "repeat"));
-            if matches!(scenario, "double" | "factory-hosted") {
+            if matches!(scenario, "double" | "factory-hosted" | "typing") {
                 assert_eq!(app.settings.pending.len(), 1);
                 assert_eq!(app.settings.pending[0].path, format!("/v1/commands/{}/interrupt", command.session_root()));
                 assert_eq!(app.settings.pending[0].body["command_id"], serde_json::json!(command.id));
