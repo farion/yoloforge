@@ -804,6 +804,11 @@ fn write_event_metadata(db: &Connection, sequence: u64, kind: &str, value: &V)
     Ok(sources)
 }
 
+fn attachment_table(table: &Table) -> bool {
+    table.name.starts_with("history_") && (table.name.ends_with("_images") || table.name.ends_with("_files"))
+        && table.columns.iter().any(|column|column.name=="data" && matches!(column.kind,Kind::Text))
+}
+
 fn load(db: &Connection, schema: &Schema, predicate: &str, ids: &[String]) -> Result<BTreeMap<String,V>> {
     let root=&TABLES[schema.start];
     let mut selected=db.prepare(&format!("SELECT version_id,{} FROM {} WHERE {predicate}",
