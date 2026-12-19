@@ -366,6 +366,21 @@ pub(crate) async fn step_with_live_output(
         || !final_result)
 }
 
+/// Publish the native tail before Git snapshots and result packaging. Replay an
+/// older pending batch first, but still sample the completed answer in this pass.
+pub(crate) async fn publish_live_tail(
+    factory: &FactoryClient, journal: &Journal, record: &mut Record,
+    args: &Args, registration: RegistrationId,
+) -> Result<()> {
+    ensure!(record.result.is_none() && streams_live_output(&record.command),
+        "Live tail must precede the command result");
+    if record.archive.pending.is_some() {
+        step(factory, journal, record, args, registration).await?;
+    }
+    step(factory, journal, record, args, registration).await?;
+    Ok(())
+}
+
 async fn require_idle(client: &OpenCodeClient, id: &str) -> Result<()> {
     ensure!(!client.active(id).await?, "Native session still active");
     for kind in ["inbox", "form", "permission"] {

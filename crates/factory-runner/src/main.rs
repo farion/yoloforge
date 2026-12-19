@@ -780,6 +780,14 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                     || record.command.agent_spec.as_ref().is_some_and(|spec|
                         factory_protocol::directs::is_manual_role(&spec.role)))
             {
+                // Deliver the completed reply (including editable-form links)
+                // before local Git snapshots or result packaging can delay it.
+                if record.command.agent_spec.as_ref().is_some_and(|spec|
+                    factory_protocol::directs::is_manual_role(&spec.role)) {
+                    if let Err(error) = archive::publish_live_tail(client, journal, &mut record, args, registration).await {
+                        eprintln!("Completed turn preview deferred for {}: {error:#}", record.command.id);
+                    }
+                }
                 // The inbox is sealed only for local turn capture. Conversational
                 // archive and bundle delivery happen after the result receipt.
                 let mut finalizing = progress.clone();

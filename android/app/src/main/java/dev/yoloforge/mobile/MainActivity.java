@@ -6870,7 +6870,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             OpenCodeTranscript renderer=null;String source=null;
             int latestAction=online&&provisional.isEmpty()&&!sending&&!awaitingRun&&direct!=null&&direct.isNull("queue_wait")
-                &&!OpenCodeWorkingDots.isWorking(flow,run,follow,pending,submittedAnswers.keySet(),false)
                 ?DirectAction.latestMessage(nativeRows.stream().map(row->row.value()).collect(java.util.stream.Collectors.toList())):-1;
             for(int i=0;i<nativeRows.size();i++){
                 var row=nativeRows.get(i);

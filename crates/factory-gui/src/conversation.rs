@@ -2416,8 +2416,9 @@ fn message_content(
             .is_none_or(|latest| latest["id"].as_str().filter(|id| !id.is_empty())
                 .map_or(latest != value, |id| value["id"] != id)) { return None; }
         let direct = app.snapshot.as_ref()?.directs.iter().find(|d| Some(d.id) == tab.direct_id)?;
+        // The latest completed native answer is authoritative. Snapshot/result
+        // processing can still report "working" after this answer is available.
         if !crate::directs::accepts_actions(direct) || direct.queue_wait.is_some()
-            || crate::directs::status(app.snapshot.as_ref()?, direct, app.online, false, false).working
         { return None; }
         Some((direct.clone(), action))
     }).flatten();
@@ -2590,6 +2591,8 @@ fn message_content(
                     if let Some((direct, (_, action, brief))) = &direct_suggestion {
                         let message = value["id"].as_str().map(str::to_owned)
                             .unwrap_or_else(|| format!("{command}/{}", entry.sequence));
+                        let height = line_height(ui);
+                        ui.add_space(height);
                         log_line(ui, LOG_INSET, |ui| crate::directs::action_link(ui, app, direct, &message, *action, brief));
                     }
                 }
