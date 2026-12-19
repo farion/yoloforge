@@ -1119,7 +1119,7 @@ impl App {
         // and Done end execution, not a pending decision or question.
         let current = crate::directs::status(s, direct, self.online, sending, ended);
         if !self.online || sending || direct.state == factory_protocol::directs::DirectState::Archived
-            || current.color == AMBER {
+            || current.color == AMBER || current.color == crate::app::PURPLE {
             return current;
         }
         // Native idle only describes the finished OpenCode turn. The Factory

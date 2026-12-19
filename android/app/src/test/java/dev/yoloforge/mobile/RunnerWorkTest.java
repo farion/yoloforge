@@ -102,7 +102,7 @@ public final class RunnerWorkTest {
         var work=observations.runnerWork("laptop",true,100100);
         assertEquals(List.of(Infrastructure.RESULT_DELIVERY_PENDING+"\n"+Infrastructure.RESULT_DELIVERY_NOTICE),work.lines());
         assertEquals(List.of("Result delivery 123: Factory nicht erreichbar"),work.deliveryFailures());
-        assertEquals(FactoryStyle.PURPLE,observations.runnerNode("laptop",true,100100).color());
+        assertEquals(FactoryStyle.AMBER,observations.runnerNode("laptop",true,100100).color());
         runner.getJSONArray("issues").put(new JSONObject().put("operation","Command 456").put("message","Workspace storage full"));
         assertEquals(FactoryStyle.RED,Infrastructure.runner(runner,true,100100).color());
         runner.getJSONArray("issues").remove(0);
