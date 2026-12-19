@@ -245,6 +245,19 @@ mod subagent_retry_tests {
             draw(&mut app);
             assert_eq!(app.notices.len(), 1, "Do not repeat the toast on each retry");
             assert_eq!(app.subagents.retry, Some((child, path)));
+            app.subagents.refresh_after = Some(std::time::Instant::now());
+            draw(&mut app);
+            let id = app.subagents.request.as_ref().unwrap().0;
+            let page = if child {
+                json!({"entries":[],"next_after":0,"latest_sequence":0,"more_newer":false})
+            } else {
+                json!({"count":0,"entries":[]})
+            };
+            app.responses.insert(id, Ok(page));
+            draw(&mut app);
+            assert!(!app.subagents.read_failed);
+            assert!(app.subagents.retry.is_none(), "Successful reads end the retry cycle");
+            assert_eq!(app.notices.len(), 1);
         }
     }
 }
