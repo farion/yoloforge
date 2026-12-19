@@ -202,6 +202,9 @@ fn model_configuration(profile: &ExecutionProfile, api: &str, claude: Option<&Pa
 fn configure(store: &Store, execution: &Execution, api: &str, claude: Option<&Path>) -> Result<()> {
     let spec=execution.command.agent_spec.as_ref().context("Merger agent missing")?;
     let mut config=model_configuration(&spec.profile,api,claude)?;
+    if is_engineer(&execution.command) {
+        factory_protocol::releases::configure_engineer_agent(&mut config);
+    }
     let parent=execution.directory.parent().context("Merger config directory missing")?;
     factory_platform::private_dir(parent)?;
     let plugin=parent.join("yoloforge-project-knowledge");
@@ -380,6 +383,9 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
                 client.set_session_model(&session,&agent.profile.provider_id,&agent.profile.model_id).await?;
             }
             if engineer { client.set_session_permissions(&session,&permissions).await?; }
+        }
+        if engineer {
+            client.set_engineer_agent(&session).await?;
         }
         if engineer && !mcp_names.is_empty() {
             for mcp in &agent.local_mcps {

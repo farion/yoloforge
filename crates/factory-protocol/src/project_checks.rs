@@ -163,13 +163,25 @@ mod tests {
     }
 
     #[test]
-    fn engineer_instructions_require_fast_integration_and_complete_release_gates_for_every_project() {
-        let instructions=crate::releases::AGENT_INSTRUCTIONS;
-        for rule in ["For every project", "TWO separate validation paths", "30 seconds",
-            "BEFORE tagging", "Do not invoke the full release validation",
-            "moving expensive coverage", "measure", "continuation turns"] {
-            assert!(instructions.contains(rule),"missing Engineer policy: {rule}");
+    fn engineer_system_prompt_is_short_and_preserves_its_responsibilities() {
+        let instructions=crate::releases::ENGINEER_SYSTEM_PROMPT;
+        assert!(instructions.split_whitespace().count() <= 500);
+        for rule in ["Factory-Tools", ".factory/validate.sh", ".factory/release.sh",
+            ".factory/release.json", "Nutzeränderungen", "Prüfabdeckung", "ausdrücklichen Nutzerauftrag"] {
+            assert!(instructions.contains(rule),"missing Engineer responsibility: {rule}");
         }
+        assert!(!instructions.contains("Factory context"));
+        assert!(!instructions.contains("FACTORY_RELEASE_REQUEST"));
+    }
+
+    #[test]
+    fn engineer_agent_configuration_does_not_change_other_agents() {
+        let mut config=serde_json::json!({"agents":{"build":{"system":"original"}},"plugins":["existing"]});
+        crate::releases::configure_engineer_agent(&mut config);
+        assert_eq!(config["agents"]["build"]["system"],"original");
+        assert_eq!(config["plugins"],serde_json::json!(["existing"]));
+        assert_eq!(config["agents"][crate::releases::ENGINEER_AGENT]["system"],
+            crate::releases::ENGINEER_SYSTEM_PROMPT);
     }
     #[test]
     fn chat_release_requests_require_an_explicit_typed_control_line() {

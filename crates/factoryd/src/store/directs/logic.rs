@@ -3,6 +3,29 @@ use factory_core::RunnerCommand;
 use factory_core::{direct_recovery::{next_prompt, terminal_stream_state, NextPrompt}, CommandKind, CommandState, StreamState, Workstream};
 use factory_protocol::directs::DirectQueueWait;
 
+pub(in crate::store) fn turn_prompt(user_prompt: &str) -> String {
+    if user_prompt.is_empty() {
+        factory_core::embedded_prompt!("shared/direct-attachments.md").into()
+    } else {
+        user_prompt.into()
+    }
+}
+
+#[test]
+fn stateless_engineer_turn_prompt_has_no_factory_wrapper() {
+    for prompt in ["Configure releases", "  Weiter\nmit Validate.  ", "Factory context is my own text"] {
+        assert_eq!(turn_prompt(prompt),prompt);
+    }
+    assert_eq!(turn_prompt(""),factory_core::embedded_prompt!("shared/direct-attachments.md"));
+    let source=include_str!("../directs.rs");
+    let enqueue=source.split("fn enqueue_turn(").nth(1).unwrap()
+        .split("pub(super) fn advance_queued").next().unwrap();
+    assert!(enqueue.contains("logic::turn_prompt(&user_prompt)"));
+    for removed in ["AGENT_INSTRUCTIONS", "Factory context", "User request:", "select_tickets_without_blobs"] {
+        assert!(!enqueue.contains(removed),"{removed} must not be sent on any turn");
+    }
+}
+
 pub(in crate::store) fn engineer_checkout(command: &RunnerCommand) -> Option<factory_protocol::releases::Checkout> {
     let spec=command.workspace_spec.as_ref()?;
     let path=spec.setup.as_ref()?.repository_path.clone();

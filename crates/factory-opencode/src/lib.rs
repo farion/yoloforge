@@ -283,6 +283,46 @@ async fn switches_model_and_checks_the_native_session_receipt() {
     server.abort();
 }
 
+#[tokio::test]
+async fn engineer_agent_switch_preserves_history_and_requires_confirmation() {
+    use axum::{http::StatusCode, routing::{get, post}, Json, Router};
+    use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicUsize, Ordering}};
+    let active=Arc::new(Mutex::new("build".to_owned()));
+    let read=active.clone();
+    let update=active.clone();
+    let ignored=Arc::new(AtomicBool::new(false));
+    let reject=ignored.clone();
+    let writes=Arc::new(AtomicUsize::new(0));
+    let count=writes.clone();
+    let session=Router::new().route("/api/session/ses_engineer",get(move || {
+        let agent=read.lock().unwrap().clone();
+        async move { Json(serde_json::json!({"data":{"id":"ses_engineer","agent":agent,
+            "metadata":{"factory_command":"original"},"title":"Existing conversation"}})) }
+    })).route("/api/session/ses_engineer/agent",post(move |Json(body):Json<serde_json::Value>| {
+        assert_eq!(body,serde_json::json!({"agent":factory_protocol::releases::ENGINEER_AGENT}));
+        count.fetch_add(1,Ordering::SeqCst);
+        if !reject.load(Ordering::SeqCst) {
+            *update.lock().unwrap()=body["agent"].as_str().unwrap().into();
+        }
+        async { StatusCode::NO_CONTENT }
+    }));
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url=format!("http://{}",listener.local_addr().unwrap());
+    let server=tokio::spawn(async move {axum::serve(listener,session).await.unwrap()});
+    let client=OpenCodeClient::from_credentials(url,"test".into()).unwrap();
+    client.set_engineer_agent("ses_engineer").await.unwrap();
+    client.set_engineer_agent("ses_engineer").await.unwrap();
+    assert_eq!(writes.load(Ordering::SeqCst),1,"already selected agents need no new switch");
+    let session=client.session("ses_engineer").await.unwrap().unwrap();
+    assert_eq!(session["metadata"]["factory_command"],"original");
+    assert_eq!(session["title"],"Existing conversation");
+    ignored.store(true,Ordering::SeqCst);
+    // A server acknowledging but not persisting a selection must not admit input.
+    *active.lock().unwrap()="build".into();
+    assert!(client.set_engineer_agent("ses_engineer").await.is_err());
+    server.abort();
+}
+
 impl OpenCodeClient {
     /// A local, user-facing entry into OpenCode's provider and MCP sign-in UI.
     pub async fn project_terminal_command(
@@ -919,6 +959,21 @@ impl OpenCodeClient {
         ensure!(updated.as_ref().is_some_and(|session|
             session["id"] == id && session.get("permissions") == Some(permissions)),
             "OpenCode did not confirm the session permissions");
+        Ok(())
+    }
+
+    /// Switch existing Engineer sessions too, without replacing their history.
+    pub async fn set_engineer_agent(&self, id: &str) -> Result<()> {
+        safe_id(id)?;
+        let session = self.session(id).await?.context("OpenCode Engineer session missing")?;
+        let agent = factory_protocol::releases::ENGINEER_AGENT;
+        if session["agent"] == agent { return Ok(()); }
+        self.request(Method::POST, &format!("/api/session/{id}/agent"),
+            Some(serde_json::json!({"agent":agent}))).await?
+            .context("OpenCode Engineer session missing while switching agent")?;
+        let updated = self.session(id).await?;
+        ensure!(updated.is_some_and(|session| session["id"] == id && session["agent"] == agent),
+            "OpenCode did not confirm the Engineer agent");
         Ok(())
     }
 
