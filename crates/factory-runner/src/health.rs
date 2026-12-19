@@ -85,6 +85,7 @@ impl Health {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyhow::Context;
 
     #[test]
     fn failed_delivery_does_not_block_dispatch_or_disappear_after_other_success() {
@@ -129,6 +130,23 @@ mod tests {
             code: Some(factory_protocol::ErrorCode::NotFound), current_revision: None,
         };
         assert!(health.deferred("Result upload", Err(error.into())).is_err());
+    }
+
+    #[test]
+    fn first_delivery_failure_is_a_pending_delivery_not_a_broken_command() {
+        let health = Health::default();
+        let id = factory_core::CommandId::new();
+        let operation = format!("Command {id}");
+        let result: anyhow::Result<()> = Err(anyhow::anyhow!("Factory nicht erreichbar"))
+            .context(ResultDelivery(id));
+        health.command(&operation, &result);
+        health.command(&operation, &result); // Outer dispatcher observes the same completion.
+        assert_eq!(health.issues().len(), 1);
+        assert_eq!(health.issues()[0].operation, format!("Result delivery {id}"));
+        health.record("Command polling and maintenance", &Ok::<_, anyhow::Error>(()));
+        assert_eq!(health.issues().len(), 1);
+        health.deferred(&format!("Result delivery {id}"), Ok(())).unwrap();
+        assert!(health.issues().is_empty());
     }
 
     #[test]
