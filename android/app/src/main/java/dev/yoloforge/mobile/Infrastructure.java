@@ -162,8 +162,8 @@ final class Infrastructure {
         for(JSONObject issue:records(runner.optJSONArray("issues"))){
             String message=field(issue,"message"),detail=field(issue,"operation")+": "+message;
             if(isResultDeliveryIssue(issue))deliveryFailures.add(detail);
-            else if(message.equals("OpenCode read transport unavailable")
-                ||message.endsWith(": OpenCode read transport unavailable"))readFailures.add(detail);
+            else if(automaticallyRetried(issue)&&(message.equals("OpenCode read transport unavailable")
+                ||message.endsWith(": OpenCode read transport unavailable")))readFailures.add(detail);
             else if(automaticallyRetried(issue))lines.add("Automatischer Wiederholungsversuch folgt. · "+detail);
             else lines.add("Fehlerhaft · "+detail);
         }
@@ -313,6 +313,7 @@ final class Infrastructure {
     }
 
     static boolean isResultDeliveryIssue(JSONObject issue){
+        if(issue.has("retrying")&&!issue.isNull("retrying")&&!issue.optBoolean("retrying"))return false;
         String operation=field(issue,"operation");
         return operation.startsWith("Result delivery ")
             ||operation.startsWith("Command ")&&field(issue,"message").startsWith(
@@ -320,8 +321,10 @@ final class Infrastructure {
     }
 
     static boolean automaticallyRetried(JSONObject issue){
+        if(issue.has("retrying")&&!issue.isNull("retrying"))return issue.optBoolean("retrying");
         String message=field(issue,"message");
-        return isResultDeliveryIssue(issue)||message.equals("OpenCode read transport unavailable")
+        return isResultDeliveryIssue(issue)||field(issue,"operation").startsWith("Command ")
+            ||message.equals("OpenCode read transport unavailable")
             ||message.endsWith(": OpenCode read transport unavailable")
             ||List.of("Original input cleanup","Agent session deletion","Direct cleanup","Input file cleanup",
                 "Session archive import","Runner maintenance").contains(field(issue,"operation"));

@@ -795,6 +795,7 @@ fn unix_ms() -> u64 {
 fn registration(app: &App, id: RegistrationId) -> Json<Registration> {
     Json(Registration {
         claude_usage: true,
+        runner_health_retrying: true,
         runner_health: true,
         resource_telemetry: true,
         claude_catalog: true,

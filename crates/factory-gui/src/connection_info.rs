@@ -152,11 +152,12 @@ enum RunnerSync { Current, Syncing, Pending, Blocked }
 
 fn runner_project_sync(app: &App, runner: &RunnerView, project: ProjectId) -> Option<RunnerSync> {
     let status = runner.project_sync_status.get(&project)?;
-    let blocked = status.repair_pending || presence_project(app, project).is_some_and(|s| s.conflicted)
+    let blocked = presence_project(app, project).is_some_and(|s| s.conflicted)
         || crate::project_sync_view::state(app, project).is_some_and(|s|
             !s.conflict.is_empty() || s.blocked.contains_key(&runner.id.to_string()));
     Some(if blocked { RunnerSync::Blocked }
         else if status.syncing { RunnerSync::Syncing }
+        else if status.repair_pending { RunnerSync::Pending }
         else if status.confirmed { RunnerSync::Current }
         else { RunnerSync::Pending })
 }
@@ -282,10 +283,12 @@ impl RunnerDetails<'_> {
             color
         } else if self.working() {
             BLUE
-        } else if self.sync == Some(RunnerSync::Blocked) || matches!(self.runner.opencode,
-            OpenCodeStatus::Unavailable | OpenCodeStatus::Unsupported { .. })
-        {
+        } else if self.sync == Some(RunnerSync::Blocked)
+            || matches!(self.runner.opencode, OpenCodeStatus::Unsupported { .. }) {
             RED
+        } else if self.runner.opencode == OpenCodeStatus::Unavailable {
+            // Health probes repeat automatically; this is not stopped recovery.
+            AMBER
         } else if self.sync == Some(RunnerSync::Pending) || self.runner.opencode == OpenCodeStatus::NotConfigured {
             AMBER
         } else {
@@ -561,6 +564,33 @@ mod tests {
     }
 
     #[test]
+    fn runner_header_never_flashes_red_during_automatic_recovery() {
+        let mut app = crate::tests::fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.commands.clear();
+        snapshot.runners[0].opencode = OpenCodeStatus::Ready { version: "1.0".into() };
+        let read = |app: &App| runners(app, None).next().unwrap().icon_color();
+        for retrying in [None, Some(true)] {
+            for operation in ["Command receive", "Command wait 123", "Command 123"] {
+                for _ in 0..10 {
+                    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues = vec![
+                        factory_protocol::RunnerIssue { operation: operation.into(),
+                            message: "Factory nicht erreichbar".into(), retrying }
+                    ];
+                    assert_eq!(read(&app), AMBER);
+                    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.clear();
+                    assert_ne!(read(&app), RED);
+                }
+            }
+        }
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].opencode = OpenCodeStatus::Unavailable;
+        assert_eq!(read(&app), AMBER);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].opencode =
+            OpenCodeStatus::Unsupported { version: "0.0".into() };
+        assert_eq!(read(&app), RED);
+    }
+
+    #[test]
     fn runner_header_delivery_wait_clears_on_fresh_presence_and_preserves_real_failures() {
         let mut app = crate::tests::fixture();
         let mut presence = DesktopPresence {
@@ -568,6 +598,7 @@ mod tests {
             runners: app.snapshot.as_ref().unwrap().runners.clone(), project_sync: None, runner_activity: None,
         };
         presence.runners[0].issues = vec![factory_protocol::RunnerIssue {
+            retrying: None,
             operation: "Result delivery 123".into(), message: "Factory nicht erreichbar".into(),
         }];
         app.backend.emit_for_test(Event::Presence(presence.clone()));
@@ -579,6 +610,7 @@ mod tests {
         assert_eq!(read(&app).0, AMBER);
         assert!(read(&app).1.contains(crate::tr!("Ergebnisübertragung ausstehend")));
         presence.runners[0].issues.push(factory_protocol::RunnerIssue {
+            retrying: Some(false),
             operation: "Command 456".into(), message: "Workspace storage full".into(),
         });
         app.backend.emit_for_test(Event::Presence(presence.clone()));

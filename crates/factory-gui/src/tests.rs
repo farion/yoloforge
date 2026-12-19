@@ -6928,7 +6928,7 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         (ConnectionState::Online, ready.clone(), CommandState::Failed, GREEN),
         (ConnectionState::Online, OpenCodeStatus::Unavailable, CommandState::Accepted, BLUE),
         (ConnectionState::Online, OpenCodeStatus::Unsupported { version: "old".into() }, CommandState::Accepted, BLUE),
-        (ConnectionState::Online, OpenCodeStatus::Unavailable, CommandState::Failed, RED),
+        (ConnectionState::Online, OpenCodeStatus::Unavailable, CommandState::Failed, AMBER),
         (ConnectionState::Online, OpenCodeStatus::Unsupported { version: "old".into() }, CommandState::Failed, RED),
         (ConnectionState::Online, OpenCodeStatus::NotConfigured, CommandState::Failed, AMBER),
         (ConnectionState::Suspect, ready, CommandState::Accepted, AMBER),
