@@ -97,6 +97,10 @@ pub(crate) async fn backfill_record(
         }
     }
     tokio::task::block_in_place(|| journal.save(&record))?;
+    if record.archive.finished && record.archive.supplement_scan_complete
+        && record.archive.blobs.iter().all(|blob| blob.offset == blob.file.bytes) {
+        tokio::task::block_in_place(|| journal.remove_conversation_archive(record.command.id))?;
+    }
     Ok(())
 }
 

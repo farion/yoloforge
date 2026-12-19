@@ -20,6 +20,16 @@ impl Journal {
         self.conversation_archive_path(id).is_file()
     }
 
+    pub(crate) fn remove_conversation_archive(&self, id: CommandId) -> Result<()> {
+        let path = self.conversation_archive_path(id);
+        match std::fs::remove_file(&path) {
+            Ok(()) => factory_platform::sync_dir(path.parent().context("Archive directory missing")?)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        Ok(())
+    }
+
     pub(crate) fn save_conversation_archive(&self, record: &Record, sessions: &[Session]) -> Result<()> {
         let destination = self.conversation_archive_path(record.command.id);
         let directory = destination.parent().context("Archive directory missing")?;
