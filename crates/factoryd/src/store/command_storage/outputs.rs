@@ -103,7 +103,8 @@ impl Fields {
                 fields.publication_blocked=publication_was_blocked(&agent.summary);
                 fields.publication_conflict=agent.summary.starts_with(PUBLICATION_CONFLICT_PREFIX);
                 fields.publication_prepared=agent.summary.starts_with(PUBLICATION_PREPARED_PREFIX);
-                fields.session_stopped=agent.summary.starts_with(SESSION_STOPPED_PREFIX);
+                fields.session_stopped=agent.summary.starts_with(SESSION_STOPPED_PREFIX)
+                    || interrupted_review_snapshot(&agent.summary);
                 fields.unsent_continuation=agent.summary.starts_with(&format!("{SESSION_STOPPED_PREFIX}\n{UNSENT_CONTINUATION_SUFFIX}"));
                 fields.workspace_identity_failed=workspace_identity_failure(&agent.summary);
                 fields.merger_uncommitted=agent.summary.starts_with(&format!("{PUBLICATION_BLOCKED_PREFIX}\nErgebnis im Arbeitsbereich erhalten. Automatische Übernahme blockiert: {MERGER_UNCOMMITTED_RESULT}\n"));
@@ -214,6 +215,22 @@ pub(super) fn read(db: &Connection,commands: &mut BTreeMap<CommandId,RunnerComma
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_interrupted_snapshot_retains_snapshot_evidence_but_enters_recovery_not_review() {
+        let report = format!("{PUBLICATION_PREPARED_PREFIX}\n{NO_GIT_CHANGES_MARKER}\n{SESSION_STOPPED_PREFIX}\nOriginal\0λ");
+        let mut output = CommandOutput::Agent { agent: AgentProgress {
+            session_id:"session".into(),message_id:"message".into(),phase:AgentPhase::Succeeded,
+            summary:report.clone(),
+        }};
+        normalize_implementation_result(&mut output);
+        let fields = Fields::from_output(&output);
+        assert_eq!(fields.agent_phase, Some("failed"));
+        assert!(fields.session_stopped, "The indexed recovery predicate must include legacy snapshots");
+        assert!(fields.publication_prepared, "Keep snapshot availability independent of execution");
+        assert!(!fields.publication_confirmed);
+        assert_eq!(fields.agent_summary.as_deref(), Some(report.as_bytes()));
+    }
 
     #[test]
     fn stateless_command_outputs_have_exact_arity_and_keep_native_nul_as_original_text_bytes() {

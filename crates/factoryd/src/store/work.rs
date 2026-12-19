@@ -567,7 +567,7 @@ impl Store {
         intent_key: &str,
     ) -> Result<RunnerCommand> {
         let workspace = source.workspace_spec.as_ref().ok_or(StoreError::Invalid("Reviewed workspace is missing"))?;
-        if source.stream_id != owner.id || source.runner_id != owner.runner_id
+        if !implementation_complete(source) || source.stream_id != owner.id || source.runner_id != owner.runner_id
             || source.ownership_epoch != owner.ownership_epoch || workspace.project_id != owner.project_id
         {
             return Err(StoreError::WorkConflict);
@@ -1286,8 +1286,12 @@ impl Store {
             &body,
             |tx| {
                 let mut value = command(tx, id, runner, body.ownership_epoch)?;
+                let mut result = body.result.clone();
+                if is_implementer(&value) {
+                    normalize_implementation_result(&mut result);
+                }
                 if matches!(value.state, CommandState::Succeeded | CommandState::Failed) {
-                    if value.result.as_ref() != Some(&body.result) {
+                    if value.result.as_ref() != Some(&result) {
                         return Err(StoreError::WorkConflict);
                     }
                     // A replayed completion is also a reconciliation point.
@@ -1316,7 +1320,7 @@ impl Store {
                     return Err(StoreError::WorkConflict);
                 }
                 super::session_prompt_queue::require_drained(tx, id)?;
-                let ok = match (&value.kind, &body.result) {
+                let ok = match (&value.kind, &result) {
                     (CommandKind::TargetGit, CommandOutput::TargetGit { git_summary, git_succeeded }) => {
                         line(git_summary, 1024)?;
                         *git_succeeded
@@ -1382,7 +1386,7 @@ impl Store {
                 } else {
                     CommandState::Failed
                 };
-                value.result = Some(body.result.clone());
+                value.result = Some(result);
                 if value.kind == CommandKind::PrepareWorkspace
                     && factory_protocol::directs::startup_step(value.agent_progress.as_ref()).is_some() {
                     value.agent_progress = None;

@@ -2634,6 +2634,89 @@ mod tests {
         }
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn interrupted_implementation_resumes_retained_workspace_once_across_runner_restarts() {
+        let directory = tempfile::tempdir().unwrap();
+        let work = directory.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        std::fs::write(work.join("partial.txt"), "retained implementation").unwrap();
+        let runner = RunnerId::new();
+        let mut original: RunnerCommand = serde_json::from_value(json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+            "ownership_epoch":1,"kind":"run_agent","state":"pending","created_unix_ms":1,
+            "agent_spec":{"role":"implementer","defer_publication":true,
+                "prompt":"Complete the feature","profile":ExecutionProfile::default()}
+        })).unwrap();
+        let mut continuation = original.clone();
+        continuation.id = CommandId::new();
+        let spec = continuation.agent_spec.as_mut().unwrap();
+        spec.prompt = INTENT_RECOVERY_PROMPT.into();
+        spec.continuation = Some(SessionContinuation {
+            root_command_id:original.id,previous_command_id:original.id,
+        });
+        let delivered = Arc::new(AtomicUsize::new(0));
+        let deliveries = delivered.clone();
+        let expected_session = original.session_id();
+        let expected_message = agent_message_id(continuation.id);
+        let app = Router::new().fallback(move |request: Request| {
+            let deliveries = deliveries.clone();
+            let expected_session = expected_session.clone();
+            let expected_message = expected_message.clone();
+            async move {
+                assert_eq!(request.method(), axum::http::Method::POST);
+                assert_eq!(request.uri().path(), format!("/api/session/{expected_session}/prompt"));
+                let body = axum::body::to_bytes(request.into_body(), 16_384).await.unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["id"], expected_message);
+                assert_eq!(body["text"], INTENT_RECOVERY_PROMPT);
+                deliveries.fetch_add(1, Ordering::SeqCst);
+                Json(json!({"data":{"id":expected_message,"payload":{"text":INTENT_RECOVERY_PROMPT}}}))
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = OpenCodeClient::from_credentials(endpoint.clone(), "test".into()).unwrap();
+        let path = directory.path().join("journal.db");
+        let journal = Journal::open(&path, "http://factory.invalid", runner).unwrap();
+        let mut previous = journal.receive(original.clone()).unwrap();
+        previous.agent = Some(serde_json::from_value(json!({
+            "workspace":{"path":work,"branch":"retained","base_commit":"a".repeat(40)},
+            "endpoint":endpoint,"session_attempted":true,"prompt_attempted":true
+        })).unwrap());
+        previous.result = Some(CommandOutput::Agent { agent:progress(&original, AgentPhase::Failed,
+            format!("{SESSION_STOPPED_PREFIX}\nPartial work retained")) });
+        previous.archive.finished = true;
+        journal.save(&previous).unwrap();
+        drop(journal);
+        let journal = Journal::open(&path, "http://factory.invalid", runner).unwrap();
+        let previous = journal.record(original.id).unwrap().unwrap();
+        original.state = CommandState::Failed;
+        original.result = previous.result.clone();
+        assert!(resumable_interrupted_implementation(&original));
+        let mut next = journal.receive(continuation.clone()).unwrap();
+        next.agent = previous.agent.clone();
+        next.agent.as_mut().unwrap().prompt_attempted = false;
+        journal.save(&next).unwrap();
+        drop(journal);
+        // Restart before admission: the continuation retains the original
+        // session/workspace and sends only the recovery prompt, not the task.
+        let journal = Journal::open(&path, "http://factory.invalid", runner).unwrap();
+        let mut next = journal.receive(continuation.clone()).unwrap();
+        admit_prepared_prompt(&client, &journal, &mut next, INTENT_RECOVERY_PROMPT).await.unwrap();
+        drop(journal);
+        // Restart after admission: its durable write-ahead receipt prevents a
+        // second send, including when a native admission response was lost.
+        let journal = Journal::open(&path, "http://factory.invalid", runner).unwrap();
+        let mut next = journal.receive(continuation).unwrap();
+        admit_prepared_prompt(&client, &journal, &mut next, INTENT_RECOVERY_PROMPT).await.unwrap();
+        assert_eq!(delivered.load(Ordering::SeqCst), 1);
+        assert_eq!(next.command.session_id(), original.session_id());
+        assert_eq!(next.agent.unwrap().workspace, previous.agent.unwrap().workspace);
+        assert_eq!(std::fs::read_to_string(work.join("partial.txt")).unwrap(), "retained implementation");
+        server.abort();
+    }
+
     #[test]
     fn mcp_registration_lease_denials_are_not_transient() {
         use factory_protocol::client::ClientError;

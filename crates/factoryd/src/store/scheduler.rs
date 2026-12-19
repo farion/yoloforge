@@ -1608,6 +1608,7 @@ impl Store {
                 // A new project head affects only new assignments. Existing
                 // commands retain their Runner and their immutable source pin.
             }
+            super::validation::recover_interrupted_snapshots(&tx, p.project_id)?;
             super::tasks::recover_stopped(&tx, p.project_id)?;
             super::validation::resume_legacy_snapshots(&tx, p.project_id)?;
             super::validation::resolve(&tx, p.project_id)?;

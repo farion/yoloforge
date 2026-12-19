@@ -3627,7 +3627,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 for(var row:result.messages()){
                     if(!row.source().equals(execution)){
                         if(renderer!=null)renderer.finish(false);execution=row.source();
-                        renderer=new OpenCodeTranscript(transcript,IntentFlow.spec(flow.find("commands",execution)),new HashSet<>(),file->{});
+                        renderer=new OpenCodeTranscript(transcript,IntentFlow.spec(flow.find("commands",execution)),new HashSet<>(),file->{})
+                            .execution(flow.find("commands",execution));
                     }
                     renderer.append(row.value(),row.value().optString("id",execution+"/"+row.sequence()));
                 }
@@ -3906,7 +3907,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     body.addView(taskRenderer.taskGroup(stepCaption,stepKey,details->{
                     details.addView(transcript,new LinearLayout.LayoutParams(-1,-2));
                     OpenCodeTranscript renderer=new OpenCodeTranscript(transcript,specs.get(source),expanded,
-                        MainActivity.this::previewArchiveImage,false,toolLinks(source),fileLinks(source));
+                        MainActivity.this::previewArchiveImage,false,toolLinks(source),fileLinks(source)).execution(command);
                     for(var row:job.getValue()){
                         String id=row.value().optString("id",source+"/"+row.sequence());
                         renderer.append(row.value(),id,List.of(),nativePage.prompts().get(id));
@@ -6821,7 +6822,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 activityStatus.setTextColor(PURPLE);
                 activityStatus.setVisibility(View.VISIBLE);
             }
-            String key=provisional+"\n"+provisional.stream().map(promptMarkers::get).collect(java.util.stream.Collectors.toList())+"\n"+array("prompt_deliveries"),
+            String key=provisional+"\n"+provisional.stream().map(promptMarkers::get).collect(java.util.stream.Collectors.toList())+"\n"+array("prompt_deliveries")
+                    +"\n"+records(array("commands")).stream().map(c->IntentFlow.field(c,"id")+":"+OpenCodeTranscript.executionFinished(c))
+                        .collect(java.util.stream.Collectors.joining(",")),
                 questionState=toolQuestions+"\n"+submittedAnswers+"\n"+manualDirectActions(direct)
                     +"\n"+toolQuestions.stream().filter(q->IntentFlow.factoryHandoff(q.row())).map(q->{
                         JSONObject command=find("commands",q.command());
@@ -6875,7 +6878,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(renderer==null||!row.source().equals(source)){
                     if(renderer!=null)renderer.finish(false);source=row.source();
                     renderer=new OpenCodeTranscript(messages,IntentFlow.spec(find("commands",source)),expandedTranscriptBlocks,
-                           MainActivity.this::previewArchiveImage,engineer,toolLinks(source),fileLinks(source));
+                           MainActivity.this::previewArchiveImage,engineer,toolLinks(source),fileLinks(source)).execution(find("commands",source));
                 }
                 List<OpenCodeQuestion> anchored=questionsAfter.getOrDefault(i,List.of());
                 renderQuestions(renderer,questionsBefore.get(i));
@@ -6999,7 +7002,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(before>0){
                 button(target,"Neueste Einträge anzeigen",()->readSubagentPage(command,child,target,0));
             }
-            OpenCodeTranscript renderer=new OpenCodeTranscript(target,null,new HashSet<>(),this::previewArchiveImage,false,toolLinks(command),fileLinks(command));
+            OpenCodeTranscript renderer=new OpenCodeTranscript(target,null,new HashSet<>(),this::previewArchiveImage,false,toolLinks(command),fileLinks(command))
+                .execution(find("commands",command));
             for(JSONObject entry:records(reply.optJSONArray("entries"))){
                 JSONObject value=entry.optJSONObject("message");
                 if(value!=null)renderer.append(value,value.optString("id",command+"/"+entry.optLong("sequence")),List.of());

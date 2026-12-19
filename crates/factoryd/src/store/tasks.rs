@@ -1122,7 +1122,7 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
         || failed.kind != CommandKind::RunAgent || failed.state != CommandState::Failed
         || owner.project_id != ticket.project_id || owner.ticket_ids.as_slice() != [ticket.id]
         || failed.requires_target_git()
-        || failed.agent_spec.as_ref().is_none_or(|s| s.read_only || !s.role.is_empty())
+        || failed.agent_spec.as_ref().is_none_or(|s| s.read_only || !matches!(s.role.as_str(), "" | "implementer"))
         || !matches!(&failed.result, Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Failed)
         || !tx.query_row("SELECT id=$1 FROM commands WHERE stream_id=$2 ORDER BY rowid DESC NULLS LAST LIMIT 1",
             params![failed.id.to_string(), owner.id.to_string()], |r| r.get::<_, bool>(0))?
@@ -1238,8 +1238,9 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         event(tx, "task.retried", id.to_string(), &serde_json::json!({"previous_command":failed.id, "fresh_session":true}))?;
         return Ok(ticket);
     }
-    if automatic && (!continue_session || !is_implementer(&failed)
-        || failed.agent_spec.as_ref().is_none_or(|spec| spec.read_only))
+    if automatic && !(resumable_interrupted_implementation(&failed)
+        || legacy_outage && continue_session && is_implementer(&failed)
+            && failed.agent_spec.as_ref().is_some_and(|spec| !spec.read_only))
     {
         return Err(StoreError::WorkConflict);
     }
