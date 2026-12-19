@@ -487,17 +487,31 @@ final class FactoryStyle {
         @Override protected void onVisibilityChanged(View view,int visibility){super.onVisibilityChanged(view,visibility);updateAnimation();}
     }
 
-    static ImageButton intentCardPillAction(Context context,int resource,String label) {
+    static ImageButton intentCardAcceptAction(Context context,int resource,String label) {
         ImageButton button=new ImageButton(context);
         button.setImageResource(resource);button.setColorFilter(android.graphics.Color.WHITE);
         button.setContentDescription(label);button.setTooltipText(label);
-        // Draw a compact pill inside a separate, finger-sized touch target.
-        int insetX=dp(context,6),insetY=dp(context,10);
-        button.setBackground(new InsetDrawable(hoverBackground(context,pillFill(MUTED),NESTED_ACTION_HOVER,6),insetX,insetY,insetX,insetY));
-        button.setPadding(dp(context,14),dp(context,14),dp(context,14),dp(context,14));
+        button.setBackground(hoverBackground(context,pillFill(MUTED),HOVER,10));
+        button.setPadding(dp(context,12),dp(context,12),dp(context,12),dp(context,12));
         button.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        button.setLayoutParams(new LinearLayout.LayoutParams(dp(context,44),dp(context,44)));
+        button.setMinimumHeight(dp(context,48));
+        button.setLayoutParams(new LinearLayout.LayoutParams(dp(context,48),-1));
         return button;
+    }
+
+    static void attachIntentCardAction(LinearLayout list,LinearLayout card,ImageButton action) {
+        Context context=list.getContext();
+        int index=list.indexOfChild(card);
+        var rowParams=card.getLayoutParams();
+        list.removeView(card);
+        LinearLayout row=new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setBaselineAligned(false);
+        row.addView(card,new LinearLayout.LayoutParams(0,-2,1));
+        var actionParams=new LinearLayout.LayoutParams(dp(context,48),-1);
+        actionParams.setMarginStart(dp(context,8));
+        row.addView(action,actionParams);
+        list.addView(row,index,rowParams);
     }
 
     private static int pillFill(int color) {

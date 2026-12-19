@@ -63,8 +63,41 @@ public final class AppFlowTest {
                 FactoryStyle.updatePhasePill(status,"Phase",phase);
                 assertWhitePill(status,phase.color,phase.icon!=0);
             }
-            assertWhiteDrawable(FactoryStyle.intentCardPillAction(context,
+            assertWhiteDrawable(FactoryStyle.intentCardAcceptAction(context,
                 R.drawable.ic_check_circle,"Accept").getDrawable());
+        });
+    }
+
+    @Test public void acceptanceActionSitsOutsideCardAtFullHeightOnPhoneAndDesktopWidths() {
+        var instrumentation=InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(()->{
+            var context=instrumentation.getTargetContext();
+            for(int width:new int[]{320,960}){
+                var list=new android.widget.LinearLayout(context);
+                list.setOrientation(android.widget.LinearLayout.VERTICAL);
+                var card=new android.widget.LinearLayout(context);
+                card.setMinimumHeight(FactoryStyle.dp(context,120));
+                var params=new android.widget.LinearLayout.LayoutParams(-1,-2);
+                params.bottomMargin=FactoryStyle.dp(context,10);
+                list.addView(card,params);
+                var action=FactoryStyle.intentCardAcceptAction(context,R.drawable.ic_check_circle,"Accept");
+                var opened=new java.util.concurrent.atomic.AtomicBoolean();
+                var accepted=new java.util.concurrent.atomic.AtomicBoolean();
+                card.setOnClickListener(v->opened.set(true));
+                action.setOnClickListener(v->accepted.set(true));
+                FactoryStyle.attachIntentCardAction(list,card,action);
+                list.measure(View.MeasureSpec.makeMeasureSpec(FactoryStyle.dp(context,width),View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+                list.layout(0,0,list.getMeasuredWidth(),list.getMeasuredHeight());
+                assertSame(card.getParent(),action.getParent());
+                assertEquals(FactoryStyle.dp(context,8),action.getLeft()-card.getRight());
+                assertEquals(FactoryStyle.dp(context,48),action.getWidth());
+                assertEquals(card.getHeight(),action.getHeight());
+                assertEquals(card.getTop(),action.getTop());
+                assertFalse(action.getBackground() instanceof android.graphics.drawable.InsetDrawable);
+                action.performClick();
+                assertTrue(accepted.get());assertFalse(opened.get());
+            }
         });
     }
 

@@ -2677,7 +2677,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         catch(Exception failure){toast("Intent-Aktion konnte nicht ausgeführt werden.");}
     }
     private ImageButton intentAcceptButton(){
-        return intentCardPillAction(this,R.drawable.ic_check_circle,IntentAction.Accept.label);
+        ImageButton button=iconButton(R.drawable.ic_check_circle,IntentAction.Accept.label,null);
+        button.setPadding(dp(10),dp(10),dp(10),dp(10));
+        button.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(44)));
+        return button;
     }
     private void bindIntentAcceptButton(ImageButton button,IntentFlow flow,JSONObject ticket){
         boolean visible=IntentFlow.permits(ticket,"accept");
@@ -3407,10 +3410,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout card=newIntentCard(statusColor);
         ImageButton action=null;
         if(IntentFlow.permits(ticket,"accept")){
-            action=intentAcceptButton();
+            action=FactoryStyle.intentCardAcceptAction(this,R.drawable.ic_check_circle,IntentAction.Accept.label);
             bindIntentAcceptButton(action,flow,ticket);
         }
-        addIntentCardHeader(card,ticketReference(ticket),flow.status(ticket),statusColor,action);
+        addIntentCardHeader(card,ticketReference(ticket),flow.status(ticket),statusColor,null);
         TextView body=addIntentCardTitle(card,"",overview);
         bindIntentTitle(body,ticket,false,card);
         TextView meta=label(this,actor+(model.isEmpty()?"":" · "+model),FLOW_META_SIZE,MUTED);truncate(meta);
@@ -3445,6 +3448,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(!overview){openIntentCard(ticket);return;}
             overviewSession=true;session(run,ticket,this::overview);
         });
+        if(action!=null)FactoryStyle.attachIntentCardAction(list,card,action);
         return card;
     }
     private String addIntentMilestones(LinearLayout card,TextView metadata,IntentState status,boolean working){

@@ -125,6 +125,27 @@ pub const FLOW_CARD_INSET: i8 = 12;
 pub(crate) const FLOW_PILL_HEIGHT: f32 = 18.0;
 pub(crate) const FLOW_PILL_RADIUS: u8 = 6;
 pub(crate) const FLOW_PILL_ACTION_SIZE: egui::Vec2 = egui::vec2(26.0, FLOW_PILL_HEIGHT);
+pub(crate) const INTENT_ACCEPT_WIDTH: f32 = 48.0;
+pub(crate) const INTENT_ACCEPT_GAP: f32 = 8.0;
+
+/// Keep the action outside the card, within the original row/lane bounds.
+pub(crate) fn intent_card_action_rects(row: egui::Rect, has_action: bool) -> (egui::Rect, Option<egui::Rect>) {
+    if !has_action { return (row, None); }
+    let action = egui::Rect::from_min_max(egui::pos2(row.right() - INTENT_ACCEPT_WIDTH, row.top()), row.max);
+    let card = egui::Rect::from_min_max(row.min, egui::pos2(action.left() - INTENT_ACCEPT_GAP, row.bottom()));
+    (card, Some(action))
+}
+
+pub(crate) fn intent_card_accept_action(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
+    let size = ui.available_size();
+    let response = ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(6.0, 6.0);
+        button(ui, egui::Button::new(RichText::new(icon).size(24.0))
+            .min_size(size).corner_radius(10), blocked)
+    }).inner;
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+}
 
 /// Tile backgrounds use 80% opacity; borders and interaction fills are separate.
 pub(crate) fn tile_fill(color: Color32) -> Color32 {
@@ -2336,7 +2357,7 @@ fn content_header_impl<const N: usize>(
     let control_step = ICON_BUTTON_SIZE + ui.spacing().item_spacing.x;
     let close_slot = usize::from(with_close);
     let controls_width = (N + close_slot) as f32 * control_step;
-    let pill_action_width = pill_action.map_or(0.0, |_| FLOW_PILL_ACTION_SIZE.x + ui.spacing().item_spacing.x);
+    let pill_action_width = pill_action.map_or(0.0, |_| ICON_BUTTON_SIZE + ui.spacing().item_spacing.x);
     let available = (width - logo_width - controls_width - pill_action_width).max(1.0);
     let status = status.map(|(text, color)| {
         (text, color, compact_status_galley(ui, text, available * 0.45))
@@ -2455,12 +2476,12 @@ fn content_header_impl<const N: usize>(
         }
     });
     let pill_action = pill_action.map(|(glyph, label, blocked)| {
-        let origin = egui::pos2(row.right() - controls_width - FLOW_PILL_ACTION_SIZE.x,
-            title_rect.center().y - FLOW_PILL_ACTION_SIZE.y / 2.0);
+        let origin = egui::pos2(row.right() - controls_width - ICON_BUTTON_SIZE,
+            row.center().y - ICON_BUTTON_SIZE / 2.0);
         let mut action_ui = ui.new_child(egui::UiBuilder::new().id_salt("title-pill-action")
             .layout(egui::Layout::top_down(egui::Align::LEFT))
-            .max_rect(egui::Rect::from_min_size(origin, FLOW_PILL_ACTION_SIZE)));
-        intent_card_pill_action(&mut action_ui, glyph, label, blocked)
+            .max_rect(egui::Rect::from_min_size(origin, egui::Vec2::splat(ICON_BUTTON_SIZE))));
+        flat_icon_button(&mut action_ui, glyph, label, blocked)
     });
     (close, extra, pill_action)
 }

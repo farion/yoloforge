@@ -708,7 +708,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             let preview_height = activity_height(ui);
             let card_heights: BTreeMap<_, _> = lanes.iter()
                 .flat_map(|lane| lane.cards.iter().take(lane.shown_count(&app.factory_flow)))
-                .map(|card| (card.ticket.id, card_height(ui, card, card_width)
+                .map(|card| (card.ticket.id, card_height(ui, card, card_width - if card.ticket.status.permits("accept") {
+                    design::INTENT_ACCEPT_WIDTH + design::INTENT_ACCEPT_GAP
+                } else { 0.0 })
                      + if runs.get(&card.ticket.id).is_some_and(|run| inline_activity(&app.factory_flow, run))
                     { preview_height } else { 0.0 }))
                 .collect();
@@ -893,17 +895,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             // Draw cards crossing lanes above the cards that make room for them.
             cards.sort_by_key(|&(crossing, _, _)| crossing);
             for (_, c, rect) in cards {
+                let (rect, action_rect) = design::intent_card_action_rects(rect, c.ticket.status.permits("accept"));
                 let accesses = app.models.factory.value.as_ref().map_or(&[][..], |settings| settings.accesses.as_slice());
                 let run = runs.get(&c.ticket.id).copied();
                 let activity = app.factory_flow.activity_lines(run.map(|r| r.id));
                 let inline = run.filter(|run| inline_activity(&app.factory_flow, run)).map(|run|
                     (intent_run_role(run), last_lines(activity.unwrap_or_default(), ACTIVITY_ROWS)));
-                let response = draw_card(ui, &s, c, accesses, rect, card_width, inline, activity, animate, clock);
-                if c.ticket.status.permits("accept") {
-                    let button_rect = Rect::from_min_size(
-                        rect.right_top() + egui::vec2(-CARD_INSET - design::FLOW_PILL_ACTION_SIZE.x, CARD_PILL_TOP),
-                        design::FLOW_PILL_ACTION_SIZE,
-                    );
+                let response = draw_card(ui, &s, c, accesses, rect, rect.width(), inline, activity, animate, clock);
+                if let Some(button_rect) = action_rect {
                     let mut action_ui = ui.new_child(egui::UiBuilder::new()
                         .id_salt(("flow-accept", c.ticket.id)).max_rect(button_rect));
                     app.intent_accept_button(&mut action_ui, &s, c.ticket);
@@ -1160,14 +1159,13 @@ fn draw_card(
     let fill = if response.hovered() || response.has_focus() { design::HOVER_FILL } else { design::tile_fill(design::FLOW_TASK_FILL) };
     ui.painter().extend(design::intent_card_shapes(rect, border_color, fill));
     let reference = &c.ticket.key;
-    let action_space = if c.ticket.status.permits("accept") { design::FLOW_PILL_ACTION_SIZE.x + 4.0 } else { 0.0 };
     design::IntentCardPill::status(
         ui,
         reference,
         &status,
         status_pill_color,
         c.status_gear_angle(animate, clock),
-        content_width - action_space,
+        content_width,
     ).paint(ui, at(CARD_INSET, CARD_PILL_TOP));
     let title = task_intent_text(c.ticket);
     ui.painter().galley(at(CARD_INSET,CARD_TITLE_TOP),card_title(ui,title.clone(),card_width),
@@ -2620,7 +2618,7 @@ mod tests {
 
     #[test]
     fn acceptance_checkmark_submits_once_from_overview_and_list_without_opening_the_intent() {
-        for page in [Page::Overview, Page::Tasks] {
+        for (page, width) in [(Page::Overview, 1360.0), (Page::Tasks, 820.0), (Page::Tasks, 1360.0)] {
             let mut app = crate::tests::fixture();
             app.settings.page = page;
             app.factory_flow.motion = false;
@@ -2631,21 +2629,26 @@ mod tests {
             let title = task_intent_text(&s.tickets[0]);
             let id = s.tickets[0].id;
             let revision = s.tickets[0].revision;
-            let size = egui::vec2(1360.0, 900.0);
+            let size = egui::vec2(width, 900.0);
             for _ in 0..2 { frame(&mut app, size, vec![]); }
             let output = frame(&mut app, size, vec![]);
             let ctx = app.backend.context().clone();
             let button: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-intent-accept", id)))).unwrap();
             let status_fill = crate::views::intent_pill_color(TicketState::WaitingAcceptance).gamma_multiply(0.45);
             let pill = output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Rect(r) if r.fill == status_fill && r.rect.top() == button.top() && r.rect.right() < button.left() => Some(r.rect),
+                egui::Shape::Rect(r) if r.fill == status_fill && r.rect.right() < button.left() => Some(r.rect),
                 _ => None,
             }).unwrap();
-            assert_eq!(button.height(), pill.height());
-            assert_eq!(button.size(), design::FLOW_PILL_ACTION_SIZE);
+            assert_eq!(button.width(), design::INTENT_ACCEPT_WIDTH);
+            assert!(button.height() > pill.height());
+            let card_key = if page == Page::Overview { "test-flow-task" } else { "test-task-card" };
+            let card: Rect = ctx.data(|d| d.get_temp(egui::Id::new((card_key, id)))).unwrap();
+            assert_eq!(button.left() - card.right(), design::INTENT_ACCEPT_GAP);
+            assert_eq!(button.top(), card.top());
+            assert_eq!(button.bottom(), card.bottom());
             if page == Page::Overview {
                 let card: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-flow-task", id)))).unwrap();
-                assert!(card.contains_rect(button));
+                assert!(!card.intersects(button));
                 assert!(card.contains_rect(pill));
                 let title = output.shapes.iter().find_map(|shape| match &shape.shape {
                     egui::Shape::Text(text) if text.galley.job.text == title && card.contains(text.pos) => Some(text.pos),
@@ -2659,7 +2662,7 @@ mod tests {
             }
             let hovered = frame(&mut app, size, vec![egui::Event::PointerMoved(button.center())]);
             assert!(hovered.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Rect(rect) if rect.rect == button && rect.fill == design::NESTED_ACTION_HOVER_FILL)));
+                egui::Shape::Rect(rect) if rect.rect == button && rect.fill == design::HOVER_FILL)));
             click(&mut app, size, button);
             click(&mut app, size, button);
             assert!(app.tabs.is_empty() && app.detail.is_none());
