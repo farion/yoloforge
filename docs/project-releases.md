@@ -53,9 +53,9 @@ mandatory ancestry checks. Every resulting candidate must pass validation before
 the base is advanced. A cache-only tooling repair can request a new attempt of
 the same commit without deleting the failed attempt.
 
-Merger timelines show validation as purple deterministic blocks: command, exact
+Merger timelines show validation as petrol deterministic blocks: command, exact
 commit, Runner, elapsed time, exit code, output and the next automatic action.
-The Project Engineer conversation is linked from the run. The same purple bar
+The Project Engineer conversation is linked from the run. The same petrol bar
 marks Factory handoffs and automated prompts in the timeline, and dispatches
 in the Intent history. It identifies a Factory order, not success; the status
 text still identifies success, failure and waiting. Direct user prompts keep

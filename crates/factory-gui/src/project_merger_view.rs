@@ -753,7 +753,7 @@ impl TimelineStep {
                 return false;
             },
             Self::ValidationHandoff(run)=>{
-                if crate::conversation::factory_order_block(ui,|ui|ui.link(format!("#{} · {}",run.integration,
+                if crate::conversation::factory_handoff_block(ui,|ui|ui.link(format!("#{} · {}",run.integration,
                     crate::tr!("Factory → Integrator: Fehlgeschlagene Validierung reparieren.")))
                     .on_hover_text(crate::tr!("Prüfprotokoll öffnen"))).inner.clicked() {
                     ui.data_mut(|d|d.insert_temp(script_dialog_id(),run.as_ref().clone()));
@@ -762,7 +762,7 @@ impl TimelineStep {
             },
             Self::Handoff(event)=>{
                 let text=handoff_label(event.reason);
-                crate::conversation::factory_order_block(ui,|ui|
+                crate::conversation::factory_handoff_block(ui,|ui|
                     ui.label(if let Some(integration)=event.integration {format!("#{integration} · {text}")} else {text.into()}));
                 return false;
             },
@@ -1166,7 +1166,7 @@ mod tests {
         assert!((command.pos.x-(header.pos.x+2.0*glyph)).abs()<1.0,"command starts at its own caption");
         assert!(child.left()>parent.left()+40.0);
         assert!(!output.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Rect(rect)
-            if rect.fill==crate::app::PURPLE && rect.rect.width()<=6.0)));
+            if rect.fill==crate::app::PETROL && rect.rect.width()<=6.0)));
     }
     fn task(id:u64,command:CommandId)->factory_protocol::project_sync::MergerTask {
         factory_protocol::project_sync::MergerTask {integration:id,source:"intent/test".into(),title:Some(format!("Task {id}")),intent_key:None,source_name:None,

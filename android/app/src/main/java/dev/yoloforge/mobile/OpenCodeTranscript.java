@@ -590,24 +590,34 @@ final class OpenCodeTranscript {
     }
 
     void factoryControl(String id,JSONObject row){
+        factoryControl(id,row,null);
+    }
+    void factoryControl(String id,JSONObject row,JSONObject command){
+        factoryControl(id,row,command,false);
+    }
+    void factoryControl(String id,JSONObject row,JSONObject command,boolean transferred){
         flushTools();
         messageKey="factory-control/"+id;blockOrdinal=0;
         LinearLayout block=new LinearLayout(context);
         block.setOrientation(LinearLayout.VERTICAL);
-        markFactoryOrder(block);
-        TextView status=line(block,context.getString(IntentFlow.factoryHandoffStatus(row)),PURPLE);
+        markFactoryHandoff(block);
+        TextView status=line(block,IntentFlow.factoryHandoffReceipt(context,row,command,transferred),PETROL);
         status.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);
         int lineHeight=status.getLineHeight();
         block.setPaddingRelative(0,lineHeight,0,lineHeight);
         String note=string(row,"orchestration_note");
-        if(!note.isEmpty())line(block,note,MUTED);
+        boolean completed=transferred&&"succeeded".equals(string(command,"state"));
+        if(!completed&&!note.isEmpty())line(block,note,MUTED);
         StringBuilder details=new StringBuilder();
         JSONObject external=row.optJSONObject("external");
         if(external!=null)handoffFields(details,context.getString(R.string.open_code_handoff_request),external.opt("payload"),0);
         if(!row.isNull("answer"))handoffFields(details,context.getString(R.string.open_code_handoff_decision),row.opt("answer"),0);
         if(details.length()>0){
             block.addView(collapsible(context.getString(R.string.open_code_details),true,messageKey+"/details",null,
-                body->line(body,details.toString(),MUTED)));
+                body->{
+                    if(completed&&!note.isEmpty())line(body,note,MUTED);
+                    line(body,details.toString(),MUTED);
+                }));
         }
         addLogBlock(block);
     }
@@ -672,7 +682,7 @@ final class OpenCodeTranscript {
         user(text,instructions,false);
     }
     private void user(String text,String instructions,boolean factoryOrder){
-        user(text,instructions,factoryOrder,factoryOrder?PURPLE:BLUE);
+        user(text,instructions,factoryOrder,factoryOrder?PETROL:BLUE);
     }
     void submittedPrompt(String text,int marker){user(text,"",false,marker);}
     void submittedPrompt(String text,int marker,java.util.function.Consumer<LinearLayout> attachments){
@@ -693,7 +703,7 @@ final class OpenCodeTranscript {
         LinearLayout content=new LinearLayout(context);content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(12),0,dp(12),0);
         block.addView(content,new LinearLayout.LayoutParams(0,-2,1));
-        if(factoryOrder)line(content,context.getString(R.string.factory_order_prompt),PURPLE);
+        if(factoryOrder)line(content,context.getString(R.string.factory_order_prompt),PETROL);
         if(!instructions.isEmpty())content.addView(collapsible("Factory Prompt",true,key,null,
             details->code(details,instructions,MUTED,false)));
         if(!text.isEmpty()){
@@ -1034,7 +1044,7 @@ final class OpenCodeTranscript {
         toggle.setTextColor(new android.content.res.ColorStateList(new int[][]{
             {android.R.attr.state_pressed},{android.R.attr.state_focused},
             {android.R.attr.state_hovered},{}
-        },new int[]{TEXT,TEXT,TEXT,MUTED}));
+        },new int[]{TEXT,TEXT,TEXT,"Factory Prompt".contentEquals(caption)?PETROL:MUTED}));
         if(factory){
             toggle.setSingleLine(true);
             toggle.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -1093,7 +1103,7 @@ final class OpenCodeTranscript {
     private void activityButton(Button toggle,CharSequence caption,boolean open,boolean plusMinus,boolean active,Integer result){
         toggle.setText(caption);toggle.setContentDescription(caption+(open?" · einklappen":" · ausklappen"));
         var caret=context.getDrawable(plusMinus?(open?R.drawable.ic_minus:R.drawable.ic_plus):R.drawable.ic_caret_down);
-        if(caret!=null){caret=caret.mutate();caret.setTint(MUTED);caret.setBounds(0,0,dp(16),dp(16));}
+        if(caret!=null){caret=caret.mutate();caret.setTint("Factory Prompt".contentEquals(caption)?PETROL:MUTED);caret.setBounds(0,0,dp(16),dp(16));}
         if(result!=null&&result!=0){
             caret=context.getDrawable(result==TASK_WAITING?R.drawable.ic_clock:result>0?R.drawable.ic_check_circle:R.drawable.ic_x).mutate();
             caret.setTint(result==TASK_WAITING?AMBER:result>0?GREEN:RED);caret.setBounds(0,0,dp(16),dp(16));

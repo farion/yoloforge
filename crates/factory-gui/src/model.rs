@@ -491,6 +491,22 @@ pub(crate) fn factory_handoff_status(q: &Question) -> &'static str {
     }
 }
 
+pub(crate) fn factory_handoff_receipt(q: &Question, command: Option<&RunnerCommand>, transferred: bool) -> String {
+    if q.answer.as_ref().is_some_and(|a| a["decision"] == "reject") {
+        return factory_handoff_status(q).into();
+    }
+    let target = command.and_then(|c| c.agent_spec.as_ref()).and_then(|spec| match spec.role.as_str() {
+        "" | "implementer" => Some("Reviewer"),
+        _ => None,
+    });
+    let Some(target) = target else { return factory_handoff_status(q).into(); };
+    match command.map(|c| c.state) {
+        Some(CommandState::Succeeded) if transferred => format!("{} {target}", crate::tr!("Übergeben an")),
+        Some(CommandState::Failed) => format!("{} {target} · {}", crate::tr!("Übergabe an"), crate::tr!("Agent-Ausführung fehlgeschlagen")),
+        _ => format!("{} {target} · {}", crate::tr!("Übergabe an"), crate::tr!("wird vorbereitet")),
+    }
+}
+
 pub(crate) fn has_saved_answer(q: &Question) -> bool {
     q.answer.as_ref().is_some_and(|answer| !answer.is_null())
 }

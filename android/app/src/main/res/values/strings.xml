@@ -125,6 +125,9 @@
     <string name="open_code_compacting">Kontext wird komprimiert …</string>
     <string name="open_code_compacted">Kontext komprimiert</string>
     <string name="open_code_handoff_requested">Übergabe an Factory angefordert</string>
+    <string name="open_code_handoff_to">Übergeben an %1$s</string>
+    <string name="open_code_handoff_preparing">Übergabe an %1$s · wird vorbereitet</string>
+    <string name="open_code_handoff_failed">Übergabe an %1$s · Agent-Ausführung fehlgeschlagen</string>
     <string name="intent_settings_update_factory">Diese Factory stellt die übrigen Intent-Settings noch nicht bereit. Aktualisiere die Factory und lade die Settings erneut.</string>
     <string name="open_code_handoff_confirming">Factory bestätigt die Übergabe an OpenCode</string>
     <string name="open_code_handoff_retrying">Factory-Übergabe wird erneut zugestellt</string>

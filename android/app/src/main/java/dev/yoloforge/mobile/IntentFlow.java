@@ -685,6 +685,26 @@ final class IntentFlow {
         };
     }
     static boolean answerQueued(JSONObject q){return !factoryHandoff(q)&&"answer_queued".equals(field(q,"state"));}
+    static boolean factoryHandoffTransferred(JSONObject command,List<JSONObject> commands){
+        String id=field(command,"id");
+        return !id.isEmpty()&&commands.stream().anyMatch(next->"reviewer".equals(role(next))
+            &&id.equals(field(spec(next),"review_source")));
+    }
+    static String factoryHandoffReceipt(android.content.Context context,JSONObject q,JSONObject command,boolean transferred){
+        JSONObject answer=child(q,"answer"),spec=spec(command);
+        if(answer!=null&&"reject".equals(field(answer,"decision")))
+            return context.getString(factoryHandoffStatus(q));
+        String target=spec==null?null:switch(field(spec,"role")){
+            case "", "implementer" -> "Reviewer";
+            default -> null;
+        };
+        if(target==null)return context.getString(factoryHandoffStatus(q));
+        return context.getString(switch(field(command,"state")){
+            case "succeeded" -> transferred?R.string.open_code_handoff_to:R.string.open_code_handoff_preparing;
+            case "failed" -> R.string.open_code_handoff_failed;
+            default -> R.string.open_code_handoff_preparing;
+        },target);
+    }
     boolean needsAnswer(JSONObject command){return !"finalizing".equals(phase(command))
         &&(questions(command).stream().anyMatch(MainActivity::questionOpen)
             ||"accepted".equals(field(command,"state"))&&"waiting_input".equals(phase(command))
