@@ -1,6 +1,7 @@
 -- One durable automatic repair per originating task/failure, not per retry ID.
 CREATE TABLE agent_repair_attempts (
-    command_id text PRIMARY KEY REFERENCES commands(id),
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    command_id text NOT NULL REFERENCES commands(id),
     ticket_id text REFERENCES tickets(id),
     release_id text REFERENCES project_releases(id),
     integration bigint REFERENCES project_integrations(sequence),
@@ -10,6 +11,7 @@ CREATE TABLE agent_repair_attempts (
 CREATE UNIQUE INDEX agent_repair_intent_once ON agent_repair_attempts(ticket_id,COALESCE(authorization_sequence,0)) WHERE ticket_id IS NOT NULL;
 CREATE UNIQUE INDEX agent_repair_release_once ON agent_repair_attempts(release_id,COALESCE(authorization_sequence,0)) WHERE release_id IS NOT NULL;
 CREATE UNIQUE INDEX agent_repair_integration_once ON agent_repair_attempts(integration,COALESCE(authorization_sequence,0)) WHERE integration IS NOT NULL;
+CREATE INDEX agent_repair_command ON agent_repair_attempts(command_id);
 ALTER TABLE project_releases ADD COLUMN failure_kind text
     CHECK(failure_kind IN ('product','infrastructure'));
 CREATE TABLE agent_policy_stops (

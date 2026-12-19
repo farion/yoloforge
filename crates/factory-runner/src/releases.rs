@@ -379,7 +379,7 @@ fn release_wslenv(command: &std::process::Command, inherited: &str) -> String {
         {
             // Only the cache is a path. Secrets and attribute strings must not
             // undergo WSL path/list conversion, even if stale flags requested it.
-            let flags = if key == "FACTORY_PROJECT_CACHE" { "pu" } else { "u" };
+            let flags = if matches!(key.as_str(),"FACTORY_PROJECT_CACHE"|"FACTORY_RELEASE_FAILURE_FILE") { "pu" } else { "u" };
             entries.push(format!("{key}/{flags}"));
         }
     }
@@ -414,6 +414,7 @@ async fn execute(client: &FactoryClient, runner: RunnerId, registration: Registr
         let _ = report(Update {
             log,
             finish: Some(Status::Failed),
+            failure: Some(FailureKind::Infrastructure),
             ..Default::default()
         })
         .await;
@@ -485,6 +486,8 @@ where
         "Checkout changed before script launch; start a new release"
     );
     let mut command = release_command(&path, file.path())?;
+    let mut failure_receipt=tempfile::NamedTempFile::new()?;
+    failure_receipt.write_all(b"infrastructure\n")?;
     ensure!(job.script_inputs.len() == job.definition.manifest.inputs.len()
         && job.definition.manifest.inputs.iter().all(|input| job.script_inputs.contains_key(&input.key)),
         "Release inputs are missing; refresh the configuration and start a new release");
@@ -506,7 +509,8 @@ where
     }
     command
         .env("FACTORY_RELEASE_ID", job.run.id.to_string())
-        .env("FACTORY_RELEASE_RUNNER_ID", job.run.runner.to_string());
+        .env("FACTORY_RELEASE_RUNNER_ID", job.run.runner.to_string())
+        .env("FACTORY_RELEASE_FAILURE_FILE",git_path(failure_receipt.path())?.as_ref());
     if let Some(cache)=cache {command.env("FACTORY_PROJECT_CACHE",git_path(cache)?.as_ref());}
     for (key, value) in &job.run.attributes {
         command.env(
@@ -556,7 +560,9 @@ where
                 if let Some(status) = status.filter(|_| output_done || finishing.is_some_and(|since| since.elapsed() > Duration::from_secs(2))) {
                     let finish = if status.success() { Status::Succeeded } else { Status::Failed };
                     log.push_str(&format!("\n{status}\n"));
-                    report(Update { log, finish: Some(finish), ..Default::default() }).await?;
+                    let failure=(finish==Status::Failed).then(||FailureKind::from_receipt(
+                        &std::fs::read_to_string(failure_receipt.path()).unwrap_or_default()));
+                    report(Update { log, finish: Some(finish), failure, ..Default::default() }).await?;
                     return Ok(());
                 }
                 match report(Update { log: std::mem::take(&mut log), ..Default::default() }).await? {
