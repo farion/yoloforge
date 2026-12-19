@@ -38,6 +38,7 @@
     <string name="question_reply_open">Offen</string>
     <string name="question_reply_optional">Optional</string>
     <string name="project_agent_steerable">Nimmt Prompts an</string>
+    <string name="prompt_transfer_retry">Prompt-Übertragung fehlgeschlagen: %1$s. Die Anfrage wird automatisch abgeglichen; Text und Anhänge bleiben gespeichert.</string>
     <string name="project_agent_direct_description">Zeigt die arbeitenden Chats dieses Projekts.</string>
     <string name="project_agent_loading">Wird geladen …</string>
     <string name="project_agent_load_failed">Agenten konnten nicht geladen werden.</string>
