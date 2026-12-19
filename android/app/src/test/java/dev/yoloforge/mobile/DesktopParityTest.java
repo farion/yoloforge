@@ -8,13 +8,16 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class DesktopParityTest {
-    @Test public void resourceMemorySeparatesOwnProcessAndChildrenWithoutInventingLegacyValues() throws Exception {
+    @Test public void resourceMemoryShowsOnlyTotalIncludingChildrenInMib() throws Exception {
         JSONObject usage=new JSONObject().put("process_memory_bytes",358L*1024*1024)
             .put("own_process_memory_bytes",98L*1024*1024);
-        assertEquals(java.util.List.of("CPU — · Host —","RAM 98 MiB (358 MiB)","Host-RAM: — / —"),
+        assertEquals(java.util.List.of("CPU — · Host —","RAM 358 MiB","Host-RAM: — / —"),
             Infrastructure.resourceFacts(java.util.List.of(),usage,true));
         usage.remove("own_process_memory_bytes");
-        assertEquals(java.util.List.of("CPU — · Host —","RAM — (358 MiB)","Host-RAM: — / —"),
+        assertEquals(java.util.List.of("CPU — · Host —","RAM 358 MiB","Host-RAM: — / —"),
+            Infrastructure.resourceFacts(java.util.List.of(),usage,true));
+        usage.put("process_memory_bytes",1536L*1024*1024);
+        assertEquals(java.util.List.of("CPU — · Host —","RAM 1536 MiB","Host-RAM: — / —"),
             Infrastructure.resourceFacts(java.util.List.of(),usage,true));
         assertEquals(java.util.List.of("RAM: Stand veraltet"),
             Infrastructure.resourceFacts(java.util.List.of(),usage,false));
@@ -28,7 +31,7 @@ public final class DesktopParityTest {
         JSONObject presence=new JSONObject().put("runners",new JSONArray()).put("server_resources",usage);
         JSONObject merged=Infrastructure.withPresence(old,presence);
         var server=Infrastructure.nodes(merged,java.util.List.of(),"","Online",0,true,false,1000).get(0);
-        assertTrue(server.facts().contains("RAM 98 MiB (358 MiB)"));
+        assertTrue(server.facts().contains("RAM 358 MiB"));
         assertEquals(999,old.getJSONObject("server_resources").getLong("process_memory_bytes"));
         presence.remove("server_resources");
         assertFalse(Infrastructure.withPresence(old,presence).has("server_resources"));

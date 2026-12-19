@@ -392,7 +392,7 @@ final class Infrastructure {
         long own=usage.isNull("own_process_memory_bytes")?-1:usage.optLong("own_process_memory_bytes",-1);
         if(total<0||own>total){result.add("RAM: nicht verfügbar");return result;}
         result.add("CPU "+cpuText(usage,"process_cpu_percent")+" · Host "+cpuText(usage,"host_cpu_percent"));
-        result.add("RAM "+(own<0?"—":memoryText(own))+" ("+memoryText(total)+")");
+        result.add(String.format(java.util.Locale.ROOT,"RAM %.0f MiB",total/(1024.0*1024)));
         result.add("Host-RAM: "+memoryValue(usage,"host_memory_used_bytes")+" / "+
             memoryValue(usage,"host_memory_total_bytes"));
         return result;

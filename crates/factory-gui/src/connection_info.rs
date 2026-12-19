@@ -540,7 +540,7 @@ mod tests {
             let info = ComponentTooltip {
                 name: "Test Runner".into(), status: "Online".into(), status_color: GREEN,
                 version: "v1.2.3".into(), sync: "Sync aktuell".into(),
-                resources: vec!["CPU 12 % · Host 30 %".into(), "RAM 98 MiB (358 MiB)".into()],
+                resources: vec!["CPU 12 % · Host 30 %".into(), "RAM 358 MiB".into()],
                 activity: "Reviewer".into(), notes: "Example notice".into(),
             };
             let draw = |ctx: &egui::Context| {
@@ -581,7 +581,7 @@ mod tests {
                 previous = body;
             }
             assert_eq!(info.plain_text(),
-                "Test Runner\nOnline\nv1.2.3\n\nSync aktuell\n\nCPU 12 % · Host 30 %\nRAM 98 MiB (358 MiB)\n\nReviewer\n\nExample notice");
+                "Test Runner\nOnline\nv1.2.3\n\nSync aktuell\n\nCPU 12 % · Host 30 %\nRAM 358 MiB\n\nReviewer\n\nExample notice");
         }
     }
 

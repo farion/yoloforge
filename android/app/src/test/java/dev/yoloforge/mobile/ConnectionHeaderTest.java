@@ -24,7 +24,7 @@ public class ConnectionHeaderTest {
         assertEquals("",info.component().activity());
         assertEquals("",info.component().sync());
         assertEquals("",info.component().notes());
-        assertEquals(java.util.List.of("CPU 12 % · Host 30 %","RAM 98 MiB (358 MiB)","Host-RAM: 6.0 GiB / 16.0 GiB"),
+        assertEquals(java.util.List.of("CPU 12 % · Host 30 %","RAM 358 MiB","Host-RAM: 6.0 GiB / 16.0 GiB"),
             info.component().resources());
         assertEquals(info.component().resources(),items.get(0).info().component().resources());
         assertFalse(info.plainText().contains("Aktion"));

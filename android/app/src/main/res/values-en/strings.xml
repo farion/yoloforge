@@ -1,5 +1,5 @@
 <resources>
-    <string name="infrastructure_ram_tooltip">RAM: before parentheses, resident memory (RSS) of the service process alone; in parentheses, the sum including child processes (e.g. OpenCode). Shared pages may be counted multiple times in the sum. — means the peer does not yet report the individual value. Both values come from the same observation, sampled every 5 seconds. These are not container limits.</string>
+    <string name="infrastructure_ram_tooltip">RAM: total resident memory (RSS) of the service process including child processes (e.g. OpenCode), in MiB. Shared pages may be counted multiple times in the sum. Sampled every 5 seconds. These are not container limits.</string>
     <string name="content_loading">Loading content …</string>
     <string name="select_mcps">Select MCPs</string>
     <string name="engineer_clear_title">Clear Engineer history</string>

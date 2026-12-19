@@ -20,7 +20,7 @@ public class ConnectionHeaderViewTest {
             var context=instrumentation.getTargetContext();
             var info=new InfoTooltip("Runner","v1.2.3",java.util.List.of(),
                 new InfoTooltip.Component("Online",FactoryStyle.GREEN,"Sync aktuell",
-                    java.util.List.of("CPU 12 % · Host 30 %","RAM 98 MiB (358 MiB)"),"Reviewer","Example notice"));
+                    java.util.List.of("CPU 12 % · Host 30 %","RAM 358 MiB"),"Reviewer","Example notice"));
             for(int width:new int[]{240,360}){
                 var content=FactoryStyle.componentTooltipContent(context,info);
                 int pixels=FactoryStyle.dp(context,width);
