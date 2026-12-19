@@ -6797,7 +6797,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 // Archived IDs have already been removed from sentSessionPrompts.
                 var status=flow.directActivity(direct,run,online,sending,ended,
                     queuedFollowup?null:ConversationHistory.currentTurnOutcome(lastMessages,command));
-                status=IntentFlow.pendingDirectPrompt(status,queuedFollowup);
                 if(online&&!sending&&IntentFlow.directOpen(direct)){
                     // The write receipt precedes the scoped snapshot. Don't flash idle between the two.
                     if((preparing!=null&&direct.isNull("current_command_id"))||awaitingRun&&run==null)

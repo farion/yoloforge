@@ -108,7 +108,7 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
                         return crate::tab_activity::interactive_status(state);
                     }
                 }
-                activity(crate::tr!("Prompt wartet auf den aktuellen Turn"), AMBER, false)
+                activity(crate::tr!("In Warteschlange"), AMBER, false)
             },
             DirectQueueWait::Retry(detail) => activity(crate::tr!("Automatischer Wiederholungsversuch: {reason}", reason = detail), RED, false),
         };
@@ -131,8 +131,7 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
     }
     if direct.preparation_failed { return failed(); }
     if let Some(state)=s.session_states.get(&command.id) {
-        if matches!(state,factory_protocol::interactive::InteractiveState::Preparing
-            |factory_protocol::interactive::InteractiveState::Delivering) {
+        if matches!(state,factory_protocol::interactive::InteractiveState::Preparing) {
             if let Some(label)=startup_label(command) { return activity(label,BLUE,true); }
         }
         return crate::tab_activity::interactive_status(state);
@@ -170,6 +169,9 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
         return active(crate::tr!("Warte auf Runner"));
     }
     if command.state == CommandState::Accepted {
+        if let Some(wait) = factory_protocol::interactive::prompt_wait(command.agent_progress.as_ref()) {
+            return crate::tab_activity::interactive_status(&wait);
+        }
         if let Some(label) = startup_label(command) {
             return activity(label, BLUE, true);
         }
@@ -183,7 +185,7 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
         (CommandState::Accepted, Some(AgentPhase::Succeeded)) => idle(),
         (CommandState::Accepted, _) if label == crate::tr!("Braucht Antwort") => input(),
         (CommandState::Accepted, _) if !prompt_received(command) => active(crate::tr!("Warte auf Runner-Rückmeldung")),
-        (CommandState::Accepted, _) => active(crate::tr!("Überlege …")),
+        (CommandState::Accepted, _) => active(crate::tr!("Arbeitet")),
         (CommandState::Failed, _) => failed(),
     }
 }
@@ -1149,7 +1151,7 @@ mod tests {
         for (wait,label,color) in [
             (DirectQueueWait::Publication,crate::tr!("Wartet auf Git-Übernahme").to_owned(),AMBER),
             (DirectQueueWait::Admission,crate::tr!("Wartet auf Startprüfung der Prompt-Queue").to_owned(),AMBER),
-            (DirectQueueWait::CurrentTurn,crate::tr!("Prompt wartet auf den aktuellen Turn").to_owned(),AMBER),
+            (DirectQueueWait::CurrentTurn,crate::tr!("In Warteschlange").to_owned(),AMBER),
             (DirectQueueWait::Paused,crate::tr!("Projekt pausiert").to_owned(),AMBER),
             (DirectQueueWait::Retry("Git fetch failed".into()),
                 crate::tr!("Automatischer Wiederholungsversuch: {reason}",reason="Git fetch failed"),RED),
@@ -1199,6 +1201,9 @@ mod tests {
                 let language=if crate::tr!("Leerlauf")=="Idle" {"en"} else {"de"};
                 assert_eq!(active.label.as_deref(),fixture[language].as_str());
                 assert_eq!(active.working,fixture["working"].as_bool().unwrap());
+                if let Some(color)=fixture["color"].as_str() {
+                    assert_eq!(active.color,if color=="amber" {AMBER} else {BLUE});
+                }
             }
         }
         }

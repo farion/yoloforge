@@ -18,6 +18,18 @@ pub enum InteractiveState {
     Idle,
 }
 
+/// Prompt receipt observations are waits, not active session preparation.
+pub fn prompt_wait(progress: Option<&AgentProgress>) -> Option<InteractiveState> {
+    let progress = progress.filter(|p| p.phase == AgentPhase::Starting)?;
+    match progress.summary.as_str() {
+        directs::PROMPT_QUEUED_WAIT => Some(InteractiveState::WaitingTurn),
+        directs::PROMPT_DELIVERY_WAIT | directs::PROMPT_HISTORY_WAIT => Some(InteractiveState::Delivering),
+        _ if directs::startup_step(Some(progress)).is_some_and(|(step, _)| step == "send") =>
+            Some(InteractiveState::Delivering),
+        _ => None,
+    }
+}
+
 /// Conversational results release the native session after a durable local
 /// capture. Delivery of that capture is background work, not prompt admission.
 /// Factory controllers and automatic review/integration retain their gates.
@@ -60,6 +72,7 @@ pub fn state(command: &RunnerCommand, queued: bool, questions: bool) -> Interact
     }
     if questions { return NeedsInput; }
     if command.state == CommandState::Pending { return Preparing; }
+    if let Some(wait) = prompt_wait(command.agent_progress.as_ref()) { return wait; }
     if let Some((step,_))=directs::startup_step(command.agent_progress.as_ref()) {
         return if step=="send" {Delivering} else {Preparing};
     }
@@ -103,6 +116,29 @@ pub fn project(snapshot: &Snapshot) -> std::collections::BTreeMap<CommandId, Int
         }
         (command.id, current)
     }).collect()
+}
+
+#[test]
+fn prompt_receipts_transition_from_delivery_to_queue_to_work_for_all_roles() {
+    for role in [directs::ROLE, releases::AGENT_ROLE, "implementer"] {
+        let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+            "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,
+            "agent_spec":{"role":role,"prompt":"continue","profile":ExecutionProfile::default()}
+        })).unwrap();
+        for (phase, summary, expected) in [
+            (AgentPhase::Starting, "direct-start:send:", InteractiveState::Delivering),
+            (AgentPhase::Starting, directs::PROMPT_DELIVERY_WAIT, InteractiveState::Delivering),
+            (AgentPhase::Starting, directs::PROMPT_QUEUED_WAIT, InteractiveState::WaitingTurn),
+            (AgentPhase::Running, "OpenCode execution active", InteractiveState::Working),
+            (AgentPhase::Starting, directs::PROMPT_HISTORY_WAIT, InteractiveState::Delivering),
+        ] {
+            command.agent_progress = Some(AgentProgress {session_id:command.session_id(),
+                message_id:agent_message_id(command.id),phase,summary:summary.into()});
+            assert_eq!(state(&command,false,false), expected, "{role}: {summary}");
+            assert_eq!(state(&command,false,true), InteractiveState::NeedsInput);
+        }
+    }
 }
 
 #[test]

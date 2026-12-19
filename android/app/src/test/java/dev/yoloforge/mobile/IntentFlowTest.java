@@ -62,7 +62,7 @@ public final class IntentFlowTest {
             String label=switch(kind){
                 case "publication" -> "Wartet auf Git-Übernahme";
                 case "admission" -> "Wartet auf Startprüfung der Prompt-Queue";
-                case "current_turn" -> "Prompt wartet auf den aktuellen Turn";
+                case "current_turn" -> "In Warteschlange";
                 case "paused" -> "Projekt pausiert";
                 default -> "Automatischer Wiederholungsversuch: Git fetch failed";
             };
@@ -104,6 +104,37 @@ public final class IntentFlowTest {
                 assertEquals("needs_input".equals(state.getString("kind")),"Eingabe nötig".equals(active.label()));
                 assertEquals(fixture.getString("de"),active.label());
                 assertEquals(fixture.getBoolean("working"),active.working());
+                if(fixture.has("color"))assertEquals(
+                    "amber".equals(fixture.getString("color"))?FactoryStyle.AMBER:FactoryStyle.BLUE,active.color());
+            }
+        }
+    }
+
+    @Test public void promptReceiptTransitionsUseWaitingColorsEvenWithStartingSummaries() throws Exception {
+        JSONObject direct=new JSONObject().put("state","open").put("current_command_id","turn");
+        JSONObject run=new JSONObject().put("id","turn").put("state","accepted").put("kind","run_agent");
+        JSONObject states=new JSONObject();
+        JSONObject snapshot=new JSONObject().put("session_states",states);
+        IntentFlow flow=new IntentFlow(snapshot);
+        for(String role:List.of("direct","release-agent","implementer")){
+            run.put("agent_spec",new JSONObject().put("role",role));
+            String[][] transitions={
+                {"starting","direct-start:send:","delivering","Wartet auf Zustellung"},
+                {"starting","Wartet auf Zustellung","delivering","Wartet auf Zustellung"},
+                {"starting","In Warteschlange","waiting_turn","In Warteschlange"},
+                {"running","OpenCode execution active","working","Arbeitet"}
+            };
+            for(String[] transition:transitions){
+                run.put("agent_progress",new JSONObject().put("phase",transition[0]).put("summary",transition[1]));
+                boolean working="working".equals(transition[2]);
+                for(boolean indexed:List.of(false,true)){
+                    states.remove("turn");
+                    if(indexed)states.put("turn",new JSONObject().put("kind",transition[2]));
+                    var activity=flow.directActivity(direct,run,true,false,false);
+                    assertEquals(transition[3],activity.label());
+                    assertEquals(working,activity.working());
+                    assertEquals(working?FactoryStyle.BLUE:FactoryStyle.AMBER,activity.color());
+                }
             }
         }
     }
@@ -585,12 +616,9 @@ public final class IntentFlowTest {
         assertFalse(ConversationHistory.currentTurnEnded(List.of(idle),"other"));
         assertFalse(ConversationHistory.currentTurnEnded(List.of(prompt,idle),"run"));
         var active=flow.directActivity(direct,run,true,false,false);
-        assertEquals(new IntentFlow.DirectActivity("Überlege …",true),active);
+        assertEquals(new IntentFlow.DirectActivity("Arbeitet",true),active);
         assertEquals(FactoryStyle.BLUE,active.color());
         assertTrue(IntentFlow.directPromptReceived(run));
-        assertEquals(new IntentFlow.DirectActivity("Sende Prompt an OpenCode",true),
-            IntentFlow.pendingDirectPrompt(active,true));
-        assertEquals(active,IntentFlow.pendingDirectPrompt(active,false));
         assertEquals(new IntentFlow.DirectActivity("Leerlauf",false),
             flow.directActivity(direct,run,true,false,ConversationHistory.currentTurnEnded(List.of(idle),"run")));
         run.getJSONObject("agent_progress").put("phase","unknown");
@@ -598,7 +626,6 @@ public final class IntentFlowTest {
         run.getJSONObject("agent_progress").put("phase","waiting_input");
         var input=flow.directActivity(direct,run,true,false,true);
         assertEquals(new IntentFlow.DirectActivity("Eingabe nötig",false),input);
-        assertEquals(input,IntentFlow.pendingDirectPrompt(input,true));
         flow=new IntentFlow(new JSONObject().put("questions",new JSONArray().put(new JSONObject()
             .put("id","old-question").put("command_id","run").put("state","answered"))));
         assertEquals(input,flow.directActivity(direct,run,true,false,true));
