@@ -311,13 +311,31 @@ fn prepare(job: &Job) -> Result<(PathBuf, String, bool, tempfile::NamedTempFile)
         "Release attribute values changed"
     );
     let script = git_blob(&path, &job.definition.script)?;
+    let file = release_script(&path, &script)?;
+    let dirty = !git(&path, &["status", "--porcelain", "-z"])?.is_empty();
+    Ok((path, commit, dirty, file))
+}
+
+fn release_script(checkout: &Path, script: &str) -> Result<tempfile::NamedTempFile> {
+    // Keep the script outside the checkout (including its clean-tree checks),
+    // but on the same filesystem so Bash can open it with a relative path.
+    let parent = checkout.parent().context("Release checkout has no parent directory")?;
     let mut file = tempfile::Builder::new()
         .prefix("factory-release-")
         .suffix(".sh")
-        .tempfile()?;
+        .tempfile_in(parent)?;
     file.write_all(script.as_bytes())?;
-    let dirty = !git(&path, &["status", "--porcelain", "-z"])?.is_empty();
-    Ok((path, commit, dirty, file))
+    Ok(file)
+}
+
+fn release_command(checkout: &Path, file: &Path) -> Result<Command> {
+    let parent = checkout.parent().context("Release checkout has no parent directory")?;
+    let relative = Path::new("..").join(file.strip_prefix(parent)?);
+    // A native Windows C:/... path is not a Bash path (notably under WSL).
+    // Relative arguments work with both Git Bash and WSL without translation.
+    let mut command = Command::from(factory_platform::background_command("bash"));
+    command.arg("--").arg(git_path(&relative)?.as_ref()).current_dir(checkout);
+    Ok(command)
 }
 
 async fn execute(client: &FactoryClient, runner: RunnerId, registration: RegistrationId, job: Job,cache_root:&Path) {
@@ -411,14 +429,11 @@ where
         current == (path.clone(), commit),
         "Checkout changed before script launch; start a new release"
     );
-    let mut command = Command::from(factory_platform::background_command("bash"));
+    let mut command = release_command(&path, file.path())?;
     ensure!(job.script_inputs.len() == job.definition.manifest.inputs.len()
         && job.definition.manifest.inputs.iter().all(|input| job.script_inputs.contains_key(&input.key)),
         "Release inputs are missing; refresh the configuration and start a new release");
     command
-        .arg("--")
-        .arg(git_path(file.path())?.as_ref())
-        .current_dir(&path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -545,6 +560,55 @@ async fn copy_output(mut pipe: impl AsyncRead + Unpin, tx: mpsc::Sender<String>)
     }
     if !tail.is_empty() {
         let _ = tx.send(String::from_utf8_lossy(&tail).into_owned()).await;
+    }
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn release_bash_uses_relative_script_and_preserves_failures() {
+        let directory = tempfile::tempdir().unwrap();
+        let checkout = directory.path().join("checkout with spaces and 'quotes'");
+        std::fs::create_dir(&checkout).unwrap();
+        std::fs::write(checkout.join("checkout-marker"), "fixture").unwrap();
+        for code in [0, 7] {
+            let file = release_script(&checkout, &format!(
+                "test -f checkout-marker || exit 99\n\
+                 printf 'release fixture\\n'\nprintf 'diagnostic\\n' >&2\nexit {code}\n"
+            )).unwrap();
+            assert_eq!(std::fs::read_dir(&checkout).unwrap().count(), 1,
+                "Release script must not dirty the checkout");
+            let script_path = file.path().to_owned();
+            let mut command = release_command(&checkout, &script_path).unwrap();
+            let expected = format!("../{}", script_path.file_name().unwrap().to_str().unwrap());
+            assert_eq!(command.as_std().get_args().collect::<Vec<_>>(),
+                vec![std::ffi::OsStr::new("--"), std::ffi::OsStr::new(&expected)]);
+            assert_eq!(command.as_std().get_current_dir(), Some(checkout.as_path()));
+            let output = command.stdin(Stdio::null()).output().await.unwrap();
+            assert_eq!(output.status.code(), Some(code), "Bash stderr: {}",
+                String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, b"release fixture\n");
+            assert_eq!(output.stderr, b"diagnostic\n");
+            drop(file);
+            assert!(!script_path.exists(), "Temporary release script must be removed");
+        }
+    }
+
+    #[tokio::test]
+    async fn release_bash_missing_script_fails_without_executing_checkout_script() {
+        let directory = tempfile::tempdir().unwrap();
+        let checkout = directory.path().join("checkout");
+        std::fs::create_dir(&checkout).unwrap();
+        let file = release_script(&checkout, "exit 0\n").unwrap();
+        let script_path = file.path().to_owned();
+        std::fs::write(checkout.join(script_path.file_name().unwrap()), "exit 0\n").unwrap();
+        drop(file);
+        let output = release_command(&checkout, &script_path).unwrap()
+            .stdin(Stdio::null()).output().await.unwrap();
+        assert!(!output.status.success());
+        assert!(!output.stderr.is_empty());
     }
 }
 
