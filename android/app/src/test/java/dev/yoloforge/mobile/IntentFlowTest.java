@@ -628,6 +628,32 @@ public final class IntentFlowTest {
         assertEquals("Leerlauf",flow.directActivity(direct,run,true,false,true).label());
     }
 
+    @Test public void directDecisionUpdatesMenuAndListWithoutOpeningTheChat() throws Exception {
+        var direct=new JSONObject().put("state","open").put("project_id","demo")
+            .put("current_command_id","turn");
+        var run=new JSONObject().put("id","turn").put("state","succeeded");
+        var snapshot=new JSONObject().put("directs",new JSONArray().put(direct))
+            .put("commands",new JSONArray().put(run))
+            .put("session_states",new JSONObject().put("turn",new JSONObject().put("kind","idle")));
+        var flow=new IntentFlow(snapshot);
+        for(boolean pending:new boolean[]{false,true,false,true,false}){
+            direct.put("decision_pending",pending);
+            for(boolean ended:new boolean[]{false,true}){
+                var row=flow.directActivity(direct,run,true,false,ended);
+                assertEquals(pending?"Eingabe nötig":"Leerlauf",row.label());
+                assertFalse(row.working());
+            }
+            assertEquals(pending?IntentFlow.DirectsAttention.NEEDS_INPUT:IntentFlow.DirectsAttention.IDLE,
+                flow.directsAttention("demo",true,null));
+            snapshot.put("server_capabilities",new JSONArray().put("indexed-desktop-reads-v1"));
+            var navigation=new JSONObject().put("project_id","demo")
+                .put("directs_attention",pending?"needs_input":"idle");
+            assertEquals(pending?IntentFlow.DirectsAttention.NEEDS_INPUT:IntentFlow.DirectsAttention.IDLE,
+                flow.directsAttention("demo",true,navigation));
+            snapshot.remove("server_capabilities");
+        }
+    }
+
     @Test public void legacyDirectsIndicatorKeepsWorkVisibleWithIdleChatsAndQuestions() throws Exception {
         var running=new JSONObject("{\"id\":\"running\",\"project_id\":\"demo\",\"state\":\"open\",\"current_command_id\":\"loading\"}");
         var idle=new JSONObject("{\"id\":\"idle\",\"project_id\":\"demo\",\"state\":\"open\"}");
