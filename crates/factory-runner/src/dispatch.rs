@@ -33,15 +33,15 @@ impl Scope {
     }
 
     fn blocker(&self, other: &Self) -> Option<policy::Blocker> {
-        // Existing-checkout Chats have no Factory workspace plan and do not
-        // participate in Factory Git/worktree reservations. Treating their
-        // absent plan as an unknown worktree starves them behind unrelated
-        // work forever. Native session/stream ordering still applies.
-        if independent_sessions(&self.command, &other.command)
-            && self.command.stream_id != other.command.stream_id
-            && (factory_protocol::directs::uses_checkout(&self.command)
-                || factory_protocol::directs::uses_checkout(&other.command)) {
-            return None;
+        // Chats never enter Factory Git/worktree admission. Their only shared
+        // execution resource is the native session/stream, including while
+        // binding its existing directory before the first prompt.
+        if factory_protocol::directs::uses_checkout(&self.command)
+            || factory_protocol::directs::uses_checkout(&other.command) {
+            return if !independent_sessions(&self.command, &other.command)
+                || self.command.stream_id == other.command.stream_id {
+                Some(policy::Blocker::Session)
+            } else { None };
         }
         // Recovery without an execution journal only observes/reports; it
         // never opens a worktree or sends a prompt. Its missing Git binding
@@ -306,7 +306,9 @@ mod tests {
         assert_eq!(factory.blocker(&chat), None);
 
         factory.command.stream_id = chat.command.stream_id;
-        assert!(chat.blocker(&factory).is_some(), "Preparation and prompt of one Chat stay ordered");
+        assert_eq!(chat.blocker(&factory), Some(policy::Blocker::Session),
+            "One Chat waits only for its session, never a worktree release");
+        assert_eq!(factory.blocker(&chat), Some(policy::Blocker::Session));
         factory.command.stream_id = StreamId::new();
         chat.command.kind = CommandKind::RunAgent;
         factory.command.kind = CommandKind::RunAgent;
