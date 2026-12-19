@@ -24,6 +24,8 @@ pub(crate) async fn step(factory: &FactoryClient, journal: &Journal, args: &Args
     let roots: BTreeSet<_> = job.commands.iter().map(|item| item.root).collect();
     let Some(_claims) = roots.into_iter().map(|root| journal.claim(None, root)).collect::<Option<Vec<_>>>()
         else { return Ok(()); };
+    let Some(_archive_claims) = job.commands.iter().map(|item| journal.claim_archive(item.id)).collect::<Option<Vec<_>>>()
+        else { return Ok(()); };
     let request = job.request_id;
     let result = discard(journal, args, job).await;
     let report = match result {
