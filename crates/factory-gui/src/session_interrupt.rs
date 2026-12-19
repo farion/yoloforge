@@ -106,12 +106,17 @@ mod tests {
         if batched {
             draw(&mut app, 0.1, [escape(false), escape(false)].concat());
         } else {
-            let output = draw(&mut app, 0.1, escape(false));
+            let events = escape(false);
+            let output = draw(&mut app, 0.1, vec![events[0].clone()]);
+            draw(&mut app, 0.11, vec![events[1].clone()]);
             let mut text = vec![];
             for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
             assert!(text.iter().any(|t| t.contains("esc nochmal") || t.contains("press esc again")), "{text:?}");
             assert!(app.settings.pending.is_empty());
-            draw(&mut app, 1.9, escape(false));
+            draw(&mut app, 0.2, vec![]);
+            draw(&mut app, 0.3, vec![]);
+            draw(&mut app, 1.9, vec![events[0].clone()]);
+            draw(&mut app, 1.91, vec![events[1].clone()]);
         }
         assert_eq!(app.settings.pending.len(), 1);
         assert!(app.settings.pending[0].path.ends_with("/interrupt"));

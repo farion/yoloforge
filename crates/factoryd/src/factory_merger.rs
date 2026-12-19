@@ -460,13 +460,18 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),None).map_err(store_error)?;
         return Ok(());
     }
-    if factory_protocol::session_interruptible(command) {
+    // A failed native delivery reports Unknown. Keep retrying its durable
+    // interruption instead of gating recovery on the presentation phase.
+    if factory_core::factory_agent_name(&agent.role).is_none() {
         let native = observed.as_ref().context("Native session missing for interrupt")?;
         ensure!(native["id"] == session && native["metadata"]["factory_command"] == command.session_root().to_string(),
             "Session interrupt identity differs");
-        let active = client.active(&session).await?;
-        if store.take_factory_session_interrupt(command).map_err(store_error)? {
-            if active { client.interrupt_turn(&session).await?; }
+        let busy = native.pointer("/time/busy").and_then(serde_json::Value::as_f64);
+        if let Some((request, pinned)) = store.pin_factory_session_interrupt(command, busy).map_err(store_error)? {
+            if let Some(pinned) = pinned { client.interrupt_turn_if_current(&session, pinned).await?; }
+            store.poll_session_interrupt(command.runner_id, command.id, factory_protocol::SessionInterruptPoll {
+                ownership_epoch: command.ownership_epoch, settled: Some(request),
+            }).map_err(store_error)?;
             return Ok(());
         }
     }

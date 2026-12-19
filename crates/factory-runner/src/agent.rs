@@ -1034,11 +1034,9 @@ async fn advance(
         if let Some((factory, registration)) = factory {
             let poll = factory_protocol::SessionInterruptPoll { ownership_epoch: command.ownership_epoch, settled: None };
             if let Some(request) = factory.poll_session_interrupt(command.runner_id, registration, command.id, &poll).await? {
-                let active = client.active(&session_id).await?;
-                if tokio::task::block_in_place(|| journal.begin_session_interrupt(command.id, request))?
-                    && active
-                {
-                    client.interrupt_turn(&session_id).await?;
+                let busy = session.pointer("/time/busy").and_then(serde_json::Value::as_f64);
+                if let Some(pinned) = tokio::task::block_in_place(|| journal.pin_session_interrupt(command.id, request, busy))? {
+                    client.interrupt_turn_if_current(&session_id, pinned).await?;
                 }
                 factory.poll_session_interrupt(command.runner_id, registration, command.id,
                     &factory_protocol::SessionInterruptPoll { settled: Some(request), ..poll }).await?;

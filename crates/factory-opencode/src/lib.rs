@@ -194,6 +194,70 @@ async fn session_escape_interrupt_stops_without_resuming_pending_input() {
 }
 
 #[tokio::test]
+async fn session_escape_interrupt_retries_failed_delivery_but_never_a_later_turn() {
+    use axum::{http::StatusCode, routing::{get, post}, Json, Router};
+    use std::sync::{Arc, Mutex};
+    // The failed response must not consume the user's interruption. A lost
+    // successful response, an idle turn and a new turn must not cause replays.
+    let state = Arc::new(Mutex::new((100.0, true, 0)));
+    let native = state.clone();
+    let active = state.clone();
+    let calls = state.clone();
+    let router = Router::new()
+        .route("/api/session/ses_test", get(move || {
+            let busy = native.lock().unwrap().0;
+            async move { Json(serde_json::json!({"data":{"id":"ses_test","time":{"busy":busy}}})) }
+        }))
+        .route("/api/session/active", get(move || {
+            let active = active.lock().unwrap().1;
+            async move { Json(serde_json::json!({"data":if active {
+                serde_json::json!({"ses_test":{}})
+            } else { serde_json::json!({}) }})) }
+        }))
+        .route("/api/session/ses_test/interrupt", post(move || {
+            let mut state = calls.lock().unwrap();
+            state.2 += 1;
+            let status = if state.2 == 1 { StatusCode::SERVICE_UNAVAILABLE } else {
+                state.1 = false;
+                StatusCode::OK
+            };
+            async move { (status, Json(serde_json::json!({"data":{"interrupted":true}}))) }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = OpenCodeClient::from_credentials(format!("http://{}", listener.local_addr().unwrap()), "test".into()).unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    assert!(client.interrupt_turn_if_current("ses_test", 100.0).await.is_err());
+    client.interrupt_turn_if_current("ses_test", 100.0).await.unwrap();
+    assert_eq!(state.lock().unwrap().2, 2);
+    // Simulate retry after losing the delivery/settlement acknowledgement.
+    client.interrupt_turn_if_current("ses_test", 100.0).await.unwrap();
+    *state.lock().unwrap() = (200.0, true, 2);
+    client.interrupt_turn_if_current("ses_test", 100.0).await.unwrap();
+    assert_eq!(state.lock().unwrap().2, 2, "An old ESC may not stop a later native turn");
+    client.interrupt_turn_if_current("ses_test", 200.0).await.unwrap();
+    assert_eq!(state.lock().unwrap().2, 3, "A new ESC can stop the new turn");
+    server.abort();
+}
+
+#[tokio::test]
+async fn session_escape_interrupt_requires_a_native_receipt() {
+    use axum::{routing::post, Json, Router};
+    for router in [
+        Router::new(),
+        Router::new().route("/api/session/ses_test/interrupt", post(|| async {
+            Json(serde_json::json!({"data":{}}))
+        })),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = OpenCodeClient::from_credentials(format!("http://{}", listener.local_addr().unwrap()), "test".into()).unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        assert!(client.interrupt_turn("ses_test").await.is_err(),
+            "A missing endpoint or malformed receipt must not silently settle ESC");
+        server.abort();
+    }
+}
+
+#[tokio::test]
 async fn claude_catalog_uses_the_registered_opencode_server() {
     use axum::{http::{HeaderMap, StatusCode}, routing::get, Json, Router};
     let server = Router::new().route("/api/model", get(|headers: HeaderMap| async move {
@@ -701,7 +765,26 @@ impl OpenCodeClient {
     /// Stop the running turn without automatically resuming pending input.
     /// Explicit interrupt-and-resume delivery uses `interrupt_and_resume` instead.
     pub async fn interrupt_turn(&self, session: &str) -> Result<()> {
-        self.interrupt(session).await
+        safe_id(session)?;
+        let value = self.request(Method::POST,
+            &format!("/api/session/{session}/interrupt?resume=false"), None).await?
+            .context("Native interruption endpoint is unavailable")?;
+        ensure!(value["interrupted"].as_bool().or_else(|| value["data"]["interrupted"].as_bool()).is_some(),
+            "Invalid native interruption response");
+        Ok(())
+    }
+
+    /// A retry must stop only the turn pinned before the first delivery attempt.
+    /// In particular, a lost response is not permission to stop a newer turn.
+    pub async fn interrupt_turn_if_current(&self, session: &str, busy: f64) -> Result<()> {
+        let current = self.session(session).await?.context("OpenCode interrupt session missing")?;
+        ensure!(current["id"] == session, "OpenCode interrupt session identity differs");
+        if current.pointer("/time/busy").and_then(serde_json::Value::as_f64) == Some(busy)
+            && self.active(session).await?
+        {
+            self.interrupt_turn(session).await?;
+        }
+        Ok(())
     }
     pub async fn question_detail(
         &self,

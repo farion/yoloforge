@@ -4,7 +4,7 @@ use factory_protocol::input_purges::{InputPurgeCommand, InputPurgeJob};
 const SERVER: &str = "http://factory.invalid";
 
 #[test]
-fn session_interrupt_attempt_survives_restart_without_replay() {
+fn session_interrupt_turn_fence_survives_restart_and_retry() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("journal.db");
     let runner = RunnerId::new();
@@ -12,12 +12,17 @@ fn session_interrupt_attempt_survives_restart_without_replay() {
     let command = command(runner);
     journal.receive(command.clone()).unwrap();
     let request = RequestId::new();
-    assert!(journal.begin_session_interrupt(command.id, request).unwrap());
-    assert!(!journal.begin_session_interrupt(command.id, request).unwrap());
+    assert_eq!(journal.pin_session_interrupt(command.id, request, Some(100.0)).unwrap(), Some(100.0));
+    assert_eq!(journal.pin_session_interrupt(command.id, request, Some(200.0)).unwrap(), Some(100.0));
     drop(journal);
     let journal = Journal::open(&path, SERVER, runner).unwrap();
-    assert!(!journal.begin_session_interrupt(command.id, request).unwrap());
-    assert!(journal.begin_session_interrupt(command.id, RequestId::new()).unwrap());
+    assert_eq!(journal.pin_session_interrupt(command.id, request, None).unwrap(), Some(100.0));
+    assert_eq!(journal.pin_session_interrupt(command.id, request, Some(300.0)).unwrap(), Some(100.0));
+    assert_eq!(journal.pin_session_interrupt(command.id, RequestId::new(), Some(300.0)).unwrap(), Some(300.0));
+    let idle = RequestId::new();
+    assert_eq!(journal.pin_session_interrupt(command.id, idle, None).unwrap(), None);
+    assert_eq!(journal.pin_session_interrupt(command.id, idle, Some(400.0)).unwrap(), None,
+        "An ESC observed at idle must not stop a later turn");
 }
 
 fn command(runner_id: RunnerId) -> RunnerCommand {
