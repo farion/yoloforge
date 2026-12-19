@@ -6986,9 +6986,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(report)toast("Subagent-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch.");
             connectionHandler.postDelayed(retry,8000);return;
         }
-        readRelease(path,render,ignored->{
-            if(report)toast("Subagent-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch.");
-            connectionHandler.postDelayed(retry,8000);
+        if(report)contentLoading("Subagent-Verlauf wird geladen.");
+        worker.execute(()->{
+            try{
+                JSONObject data=api().request("GET",path,null);
+                ui(()->{if(generation==started){loading(false);render.accept(data);}});
+            }catch(Exception failure){
+                android.util.Log.w("YoloForge","Subagent history read failed",failure);
+                ui(()->{if(generation==started){
+                    loading(false);
+                    if(report)toast("Subagent-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch.");
+                    connectionHandler.postDelayed(retry,8000);
+                }});
+            }
         });
     }
     private void setManual(String root,boolean manual){try{
