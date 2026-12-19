@@ -3437,7 +3437,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         TextView body=addIntentCardTitle(card,"",overview);
         bindIntentTitle(body,ticket,false,card);
         TextView meta=label(this,actor+(model.isEmpty()?"":" · "+model),FLOW_META_SIZE,MUTED);truncate(meta);
-        boolean inlinePreview=preview&&run!=null;
+        JSONObject activityRun=flow.overviewActivityRun(ticket);
+        boolean inlinePreview=preview&&activityRun!=null;
         if(!overview||inlinePreview){meta.setPadding(0,dp(4),0,0);card.addView(meta);}
         if(!overview)addIntentListPreview(card,intentPrompt(ticket));
         TextView footerText=overview?(inlinePreview?null:meta):intentListFooterText(ticket);
@@ -3446,7 +3447,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             previewPanel.setVisibility(View.GONE);
             LinearLayout.LayoutParams previewParams=new LinearLayout.LayoutParams(-1,-2);
             previewParams.topMargin=dp(8);card.addView(previewPanel,previewParams);
-            TextView agent=label(this,IntentFlow.runRole(run),12,MUTED);
+            TextView agent=label(this,IntentFlow.runRole(activityRun),12,MUTED);
             previewPanel.addView(agent,new LinearLayout.LayoutParams(-1,-2));
             LinearLayout trail=new LinearLayout(this);trail.setOrientation(LinearLayout.VERTICAL);
             trail.setPadding(dp(6),dp(6),dp(6),dp(6));trail.setBackground(fill(this,android.graphics.Color.BLACK,5));
@@ -3458,7 +3459,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 line.setLines(1);line.setHorizontallyScrolling(true);line.setEllipsize(null);
                 trail.addView(line,new LinearLayout.LayoutParams(-1,-2));lines.add(line);
             }
-            loadOverviewText(flow,run,new OverviewTarget(previewPanel,lines));
+            loadOverviewText(flow,activityRun,new OverviewTarget(previewPanel,lines));
         }
         String milestones=addIntentMilestones(card,footerText,IntentFlow.state(ticket),flow.milestoneWorking(ticket));
         String promptPreview=detailPreview(intentPrompt(ticket));
