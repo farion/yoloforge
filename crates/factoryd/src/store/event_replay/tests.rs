@@ -65,8 +65,8 @@ fn stateless_engineer_open_receipt_and_events_replay_exactly() {
         direct.queue_wait = waits[stage].clone();
         if stage > 0 {
             direct.stream_id = Some(StreamId::new());
-            direct.root_command_id = Some(CommandId::new());
-            direct.current_command_id = direct.root_command_id;
+            direct.root_command_id = (stage > 1).then(CommandId::new);
+            direct.current_command_id = Some(CommandId::new());
             direct.selection = Some(DirectSelection {
                 runner_id: RunnerId::new(),
                 model: (stage > 1).then(|| factory_protocol::models::ModelSelection {
@@ -104,6 +104,27 @@ fn stateless_engineer_open_receipt_and_events_replay_exactly() {
 }
 
 #[test]
+fn stateless_direct_queue_wait_history_migration_matches_typed_cells() {
+    let migration = include_str!("../../../postgres/144_direct_queue_wait_history.sql");
+    let schema = find("Direct").unwrap();
+    let columns = TABLES[schema.start].columns.iter()
+        .filter(|column| column.path.first() == Some(&"queue_wait")).collect::<Vec<_>>();
+    assert_eq!(columns.len(), 3);
+    for column in columns {
+        for (name, ty) in cells(column) {
+            assert!(migration.contains(&format!("ADD COLUMN IF NOT EXISTS {name} {ty}")),
+                "Direct queue history storage needs {name} {ty}");
+        }
+    }
+    let startup = include_str!("../../store.rs");
+    assert!(startup.contains("if version == 143"));
+    assert!(startup.contains("144_direct_queue_wait_history.sql"));
+    assert!(include_str!("../event_replay.rs").contains("144_direct_queue_wait_history.sql"));
+    // Historical observations are not backfilled from mutable current state.
+    assert!(!migration.contains("UPDATE "));
+}
+
+#[test]
 fn stateless_direct_creation_and_attention_replay_exactly() {
     use factory_protocol::directs::{Direct, DirectState};
     let migration = include_str!("../../../postgres/137_direct_decision_history.sql");
@@ -128,6 +149,14 @@ fn stateless_direct_creation_and_attention_replay_exactly() {
     let mut legacy = current.clone();
     legacy.as_object_mut().unwrap().remove("decision_pending");
     for original in [legacy, current.clone(), {
+        let mut nullable = current.clone();
+        nullable["queue_wait"] = V::Null;
+        nullable
+    }, {
+        let mut queued = current.clone();
+        queued["queue_wait"] = json!({"kind":"current_turn"});
+        queued
+    }, {
         let mut pending = current;
         pending["decision_pending"] = json!(true);
         pending
