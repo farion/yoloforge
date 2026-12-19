@@ -48,7 +48,11 @@ pub(crate) fn backfill_candidate(journal: &Journal) -> Result<Option<Record>> {
 pub(crate) async fn backfill(factory: &FactoryClient, journal: &Journal, args: &Args,
     registration: RegistrationId) -> Result<()> {
     if let Some(record) = backfill_candidate(journal)? {
-        let Some(_claim) = journal.claim_command(&record.command) else { return Ok(()); };
+        let claim = if journal.has_conversation_archive(record.command.id)
+            || factory_protocol::interactive::background_archive(&record.command) && record.archive.finished {
+            journal.claim_archive(record.command.id)
+        } else { journal.claim_command(&record.command) };
+        let Some(_claim) = claim else { return Ok(()); };
         backfill_record(factory, journal, args, registration, record).await?;
     }
     Ok(())
@@ -66,7 +70,9 @@ pub(crate) async fn backfill_record(
         return Ok(());
     }
     let outcome = match crate::setup::effective(args, &record.command) {
-        Ok(effective) => match step(factory, journal, &mut record, &effective, registration).await {
+        Ok(effective) => match if journal.has_conversation_archive(record.command.id) {
+            crate::conversation_archive::deliver(factory, journal, &mut record, &effective, registration).await
+        } else { step(factory, journal, &mut record, &effective, registration).await } {
             Ok(done) => archive_decision(journal, &mut record, &effective).await.map(|_| done),
             Err(error) => Err(error),
         },
@@ -443,7 +449,7 @@ async fn archive_children(factory: &FactoryClient, client: &OpenCodeClient, reco
     Ok(ordered)
 }
 
-fn publication_message(command: CommandId, notice: &PublicationNotice) -> serde_json::Value {
+pub(crate) fn publication_message(command: CommandId, notice: &PublicationNotice) -> serde_json::Value {
     serde_json::json!({
         "id": format!("factory_publication_{command}"),
         "type": PUBLICATION_ARCHIVE_TYPE,
@@ -451,7 +457,7 @@ fn publication_message(command: CommandId, notice: &PublicationNotice) -> serde_
         "publication": notice,
     })
 }
-async fn upload(
+pub(crate) async fn upload(
     factory: &FactoryClient,
     journal: &Journal,
     record: &mut Record,

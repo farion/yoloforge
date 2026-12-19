@@ -945,7 +945,8 @@ impl Store {
                 let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND final_scan_complete)",[previous.to_string()],|r|r.get(0))?;
                 let queued_discussion_reply = manual_turn && parent.state == CommandState::Succeeded
                     && parent.agent_spec.as_ref().is_some_and(|spec| spec.discussion);
-                if !archived && !queued_discussion_reply && !deferred && !factory_engineer {
+                if !archived && !queued_discussion_reply && !deferred && !factory_engineer
+                    && !factory_protocol::interactive::background_archive(&parent) {
                     return Err(StoreError::WorkConflict);
                 }
                 Some(SessionContinuation {

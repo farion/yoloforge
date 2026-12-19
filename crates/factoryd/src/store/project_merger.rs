@@ -74,12 +74,22 @@ fn stateless_integrator_cleanup_clears_projection_without_changing_intent_logs()
     assert_eq!(view.validations.iter().map(|r|r.state.as_str()).collect::<Vec<_>>(), ["queued", "running"]);
 }
 
+const MERGER_WORKTREE_BUSY: &str = "SELECT EXISTS(SELECT 1 FROM project_mergers m
+    JOIN commands c ON c.id=m.command_id
+    WHERE m.project_id=$1 AND c.state IN ('pending','accepted'))";
+
+#[test]
+fn stateless_merger_serializes_only_its_shared_worktree() {
+    assert!(MERGER_WORKTREE_BUSY.contains("c.id=m.command_id"));
+    for unrelated in ["command_agents", "role", "streams", "processing_token"] {
+        assert!(!MERGER_WORKTREE_BUSY.contains(unrelated), "{unrelated}");
+    }
+}
+
 pub(super) fn prepared(db: &Transaction<'_>, project: ProjectId) -> Result<Option<(Workstream,RunnerCommand)>> {
     // Only the command using this shared agent worktree can occupy it.
     // Snapshot uploads and bare-repository merges have independent storage.
-    let active: bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_mergers m
-        JOIN commands c ON c.id=m.command_id
-        WHERE m.project_id=$1 AND c.state IN ('pending','accepted'))",
+    let active: bool=db.query_row(MERGER_WORKTREE_BUSY,
         [project.to_string()],|r|r.get(0))?;
     if active {return Ok(None);}
     if let Some((stream,prepare))=db.query_row("SELECT stream_id,prepare_id FROM project_mergers WHERE project_id=$1",

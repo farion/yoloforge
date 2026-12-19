@@ -214,6 +214,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn publication_backoff_never_reserves_an_execution_lane_or_worktree() {
+        let project=ProjectId::new();
+        let upload=scope(project,"worktrees/upload");
+        let next=scope(project,"worktrees/next");
+        let mut lanes=Lanes::default();
+        lanes.publication_retry_after.insert(upload.command.id,
+            std::time::Instant::now()+Duration::from_secs(15));
+        assert!(lanes.is_empty());
+        assert!(lanes.blocker(&next).is_none());
+        lanes.retain(&[upload.command]);
+        assert_eq!(lanes.publication_retry_after.len(),1);
+        lanes.retain(&[]);
+        assert!(lanes.publication_retry_after.is_empty());
+    }
+
+    #[test]
     fn wait_reports_keep_native_identity_and_distinguish_turn_and_workspace_dependencies() {
         let scope=scope(ProjectId::new(),"worktrees/intent");
         for reason in [policy::Blocker::Session,policy::Blocker::Preparation,

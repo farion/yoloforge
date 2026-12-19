@@ -417,7 +417,11 @@ impl Store {
                 Err(StoreError::WorkConflict)
             };
         }
-        if c.state != CommandState::Accepted {
+        // Direct snapshots are captured locally before the conversational
+        // result; their immutable bundle may arrive after a later turn starts.
+        // Checkpoint operations still require the normal accepted lifecycle.
+        if c.state != CommandState::Accepted
+            && !(snapshot.is_some() && matches!(c.state, CommandState::Succeeded | CommandState::Failed)) {
             return Err(StoreError::WorkConflict);
         }
         // Existing matching bytes are a read-only receipt replay even after

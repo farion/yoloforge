@@ -209,13 +209,12 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                 "Der automatische Merger-Reparaturversuch ist beendet. Git-Fehler im Runner-Log prüfen; weitere Reparatur bewusst starten.")?;
             continue;
         }
-        let checkout_overlap = summary.contains(LOCAL_PUBLICATION_OVERLAP);
         // Migrate previously parked checkouts back into automatic recovery.
         if ticket.status == TicketState::IntegrationCheckoutBlocked {
             super::delivery::clear(tx, ticket.id, "integration")?;
         }
-        let note = if central_conflict { INTEGRATION_WAITING_NOTE } else { INTEGRATION_RETRY_NOTE };
-        let state=if central_conflict {TicketState::IntegrationQueued} else {TicketState::IntegrationRetry};
+        let note = INTEGRATION_RETRY_NOTE;
+        let state=TicketState::IntegrationRetry;
         if ticket.status != state {
             ticket.status = state;
             ticket.routing_note = note.into();
@@ -223,10 +222,13 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         }
         if !super::delivery::ready(tx, ticket.id, "integration")? { continue; }
         super::delivery::defer(tx, ticket.id, "integration")?;
-        let merge = central_conflict || !summary.lines().take(2).any(|line| line.contains(LOCAL_PUBLICATION_CLEAN_PREVIEW))
-            && (summary.starts_with(PUBLICATION_CONFLICT_PREFIX)
-                || reviewed_merger(&latest)
-                 || (checkout_overlap && !summary.contains("Git output exceeds inspection limit")));
+        // Compatibility with completed delivery commands from older runners
+        // and local-checkout publication. New runners retain technical failures
+        // in the original command. Only the recorded conflict outcome may
+        // authorize a content-resolution turn, never arbitrary diagnostic text.
+        let merge=tx.query_row("SELECT COALESCE(publication_conflict,false)
+            FROM command_results WHERE command_id=$1",
+            [latest.id.to_string()],|r|r.get::<_,bool>(0)).optional()?.unwrap_or(false);
         if merge && !super::agent_policy::available(tx,super::agent_policy::Repair::Intent(ticket.id))? {
             ticket.status=TicketState::MergerExhausted;
             ticket.routing_note=MERGER_ATTEMPTS_EXHAUSTED_NOTE.into();
@@ -235,26 +237,15 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
             continue;
         }
         let (model, prompt) = if merge {
-            if central_conflict && tx.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
-                JOIN command_agents a ON a.command_id=c.id WHERE s.project_id=$1 AND c.state IN ('pending','accepted')
-                AND a.role=$2)",
-                params![owner.project_id.to_string(),MERGER_ROLE], |r| r.get::<_, bool>(0))? { continue; }
             let model = match super::models::role_selection(tx, owner.project_id, MERGER_ROLE) {
                 Ok(model) => model,
                 Err(StoreError::Invalid(_)) => continue,
                 Err(error) => return Err(error),
             };
-            if central_conflict && model.is_none() {
-                super::desktop::require_intent_attention(tx, &ticket,
-                    "Git-Konflikt. In den Projekteinstellungen ein Merger-Modell auswählen; der gespeicherte Commit bleibt in Sync sichtbar.")?;
-                continue;
-            }
             // Retry in the same worktree, against a newly pinned target.
             let diagnosis: String = summary.split("\n\nAgentenergebnis:").next().unwrap_or("")
                 .chars().filter(|c| !c.is_control() || *c == '\n').take(2048).collect();
-            let pin = integration.as_ref().and_then(|row| row.base.as_deref())
-                .map_or_else(String::new, |base| format!("{INTEGRATION_BASE_PREFIX}{base}\n"));
-            (model, format!("{MERGE_PARENT_PREFIX}{}\n{pin}{MERGER_RECOVERY_PROMPT_MARKER}\n{REVIEWED_MERGER_POLICY}\n{}",
+            (model, format!("{MERGE_PARENT_PREFIX}{}\n{MERGER_RECOVERY_PROMPT_MARKER}\n{REVIEWED_MERGER_POLICY}\n{}",
                 approval.id, embedded_prompt!("merger/retry-reviewed-delivery.md", diagnosis = diagnosis)))
         } else {
             (None, format!("{DIRECT_MERGE_PREFIX}{}", source.id))
@@ -293,8 +284,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                     params![next.id.to_string(), ticket.id.to_string(), latest.id.to_string()])?;
                 ticket.execution_command = Some(next.id);
                 ticket.status = TicketState::IntegrationQueued;
-                ticket.routing_note = if central_conflict { INTEGRATION_WAITING_NOTE }
-                else if merge { "Merger gleicht den geprüften Stand mit dem Zielbranch ab." }
+                ticket.routing_note = if merge { "Merger gleicht den geprüften Stand mit dem Zielbranch ab." }
                     else { "Übernahme des geprüften Stands eingereiht." }.into();
                 super::scheduler::save_ticket(tx, &mut ticket)?;
                 event(tx, "publication.retry_queued", ticket.id.to_string(), &serde_json::json!({
