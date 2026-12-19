@@ -1,6 +1,7 @@
 package dev.yoloforge.mobile;
 
 import android.view.View;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -39,9 +40,14 @@ public class ConnectionHeaderViewTest {
                     assertTrue(card.getHeight()>=FactoryStyle.dp(context,48));
                     assertEquals(4,card.getChildCount());
                     assertEquals(items.get(i).hint(),card.getContentDescription());
-                    assertEquals(items.get(i).name(),((TextView)card.getChildAt(1)).getText().toString());
-                    assertEquals("1.2.3",((TextView)card.getChildAt(2)).getText().toString());
-                    assertEquals(ProjectSync.Status.CURRENT.label,((TextView)card.getChildAt(3)).getText().toString());
+                    assertTrue(card.getChildAt(0) instanceof ImageView);
+                    View syncBar=card.getChildAt(1);
+                    assertFalse(syncBar instanceof TextView);
+                    assertEquals(FactoryStyle.dp(context,16),syncBar.getWidth());
+                    assertEquals(FactoryStyle.dp(context,4),syncBar.getHeight());
+                    assertNotNull(syncBar.getBackground());
+                    assertEquals(items.get(i).name(),((TextView)card.getChildAt(2)).getText().toString());
+                    assertEquals("1.2.3",((TextView)card.getChildAt(3)).getText().toString());
                     for(int line=1;line<4;line++)
                         assertTrue(card.getChildAt(line-1).getBottom()<=card.getChildAt(line).getTop());
                 }
@@ -57,6 +63,29 @@ public class ConnectionHeaderViewTest {
             assertEquals(offset,header.getScrollX());
             ((LinearLayout)header.getChildAt(0)).getChildAt(0).performClick();
             assertEquals("new:runner:0",opened.get());
+        });
+    }
+
+    @Test public void syncBarUsesStatusColorAndReservesSpaceWithoutProject(){
+        var instrumentation=InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(()->{
+            var context=instrumentation.getTargetContext();
+            var header=new ConnectionHeaderView(context);
+            for(ProjectSync.Status status:ProjectSync.Status.values()){
+                header.render(java.util.List.of(new ConnectionHeader.Item("factory","Factory","1.2.3",
+                    R.drawable.ic_factory,FactoryStyle.GREEN,status,"Factory · "+status.label)),key->{});
+                var card=(LinearLayout)((LinearLayout)header.getChildAt(0)).getChildAt(0);
+                var bar=card.getChildAt(1);
+                var background=(android.graphics.drawable.GradientDrawable)bar.getBackground();
+                assertEquals(status.color(),background.getColor().getDefaultColor());
+                assertTrue(card.getContentDescription().toString().contains(status.label));
+            }
+            header.render(java.util.List.of(new ConnectionHeader.Item("factory","Factory","1.2.3",
+                R.drawable.ic_factory,FactoryStyle.GREEN,null,"Factory")),key->{});
+            var card=(LinearLayout)((LinearLayout)header.getChildAt(0)).getChildAt(0);
+            assertEquals(4,card.getChildCount());
+            assertNull(card.getChildAt(1).getBackground());
+            assertEquals("Factory",((TextView)card.getChildAt(2)).getText().toString());
         });
     }
 }

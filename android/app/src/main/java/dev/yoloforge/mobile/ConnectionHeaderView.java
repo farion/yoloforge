@@ -3,6 +3,7 @@ package dev.yoloforge.mobile;
 import android.content.Context;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -52,8 +53,14 @@ final class ConnectionHeaderView extends HorizontalScrollView {
             card.setOnClickListener(v->openAction.accept(item.key()));
             ImageView icon=new ImageView(context);icon.setImageResource(item.icon());icon.setColorFilter(item.color());
             card.addView(icon,new LinearLayout.LayoutParams(dp(context,16),dp(context,16)));
-            String[] lines={item.name(),item.detail(),item.sync()==null?"":item.sync().label};
-            int[] colors={item.color(),MUTED,item.sync()==null?MUTED:item.sync().color()};
+            View syncBar=new View(context);
+            if(item.sync()!=null)syncBar.setBackground(fill(context,item.sync().color(),2));
+            syncBar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams syncParams=new LinearLayout.LayoutParams(dp(context,16),dp(context,4));
+            syncParams.topMargin=dp(context,2);syncParams.bottomMargin=dp(context,2);
+            card.addView(syncBar,syncParams);
+            String[] lines={item.name(),item.detail()};
+            int[] colors={item.color(),MUTED};
             for(int i=0;i<lines.length;i++){
                 TextView text=label(context,lines[i],i==0?10:9,colors[i]);
                 text.setSingleLine(true);text.setEllipsize(TextUtils.TruncateAt.END);
