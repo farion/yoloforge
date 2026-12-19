@@ -189,10 +189,10 @@ fn retryable(error: &ClientError) -> bool {
 }
 
 pub(crate) fn registration_lost(error: &ClientError) -> bool {
+    // Missing commands and missing routes do not invalidate the heartbeat lease.
+    // The client normalizes legacy heartbeat responses at that endpoint only.
     matches!(error, ClientError::Http {
         code: Some(ErrorCode::RegistrationExpired), ..
-    } | ClientError::Http {
-        status: reqwest::StatusCode::NOT_FOUND, code: None, ..
     })
 }
 
@@ -440,8 +440,7 @@ mod tests {
         ));
         assert!(registration_lost(&error));
 
-        // A rolling restart/proxy can return a bare 404 on any runner route.
-        // The work loop must reacquire a lease instead of terminating the process.
+        // A bare 404 from the heartbeat endpoint still renews its own lease.
         let replacement = self::registration();
         drop(lease);
         let mut lease = server.lease(&replacement);
