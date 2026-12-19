@@ -55,7 +55,14 @@ pub async fn prepare(
     startup: &crate::startup::Updates,
 ) -> CommandOutput {
     if factory_protocol::directs::uses_checkout(&record.command) {
-        return match workspace::chat_workspace(j, &record.command) {
+        let existing = (|| {
+            let workspace = workspace::chat_workspace(j, &record.command)?;
+            if args.managed_opencode.is_some() {
+                crate::managed_opencode::validate_workspace(Path::new(&workspace.path))?;
+            }
+            Ok::<_, anyhow::Error>(workspace)
+        })();
+        return match existing {
             Ok(workspace) => CommandOutput::Workspace { workspace },
             Err(error) => CommandOutput::WorkspaceError {
                 workspace_error: error.to_string().chars().take(240).collect(),

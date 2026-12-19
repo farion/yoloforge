@@ -286,28 +286,10 @@ fn finish_preview(tx: &Transaction<'_>, direct: &Direct) -> Result<DirectFinishP
     let proposal = tx.query_row("SELECT action,title,summary FROM direct_finish_proposals WHERE direct_id=$1
         AND action IN ('intent_with_changes','intent_without_changes')",
         [direct.id.to_string()], |r|Ok(DirectFinishProposal {action:r.get(0)?,title:r.get(1)?,summary:r.get(2)?})).optional()?;
-    let mut preview = DirectFinishPreview { ready, source:direct.current_command_id, changes:None, can_adopt:false,
-        can_convert_with_changes:false, proposal };
-    if ready {
-        preview.changes = match preview.source {
-            None => Some(NO_GIT_CHANGES_MARKER.into()),
-            Some(id) => {
-                let command = super::command_storage::load(tx,id)?;
-                if command.kind == CommandKind::PrepareWorkspace && direct.root_command_id.is_none() {
-                    Some(NO_GIT_CHANGES_MARKER.into())
-                } else if let Some(CommandOutput::Agent { agent }) = &command.result {
-                    if command.state != CommandState::Succeeded { return Ok(preview); }
-                    agent.summary.strip_prefix(PUBLICATION_PREPARED_PREFIX).and_then(|s|s.strip_prefix('\n')).map(str::to_owned)
-                } else { None }
-            }
-        };
-        let has_changes = preview.changes.as_deref().is_some_and(|s|s != NO_GIT_CHANGES_MARKER && !s.is_empty());
-        if let Some(id) = preview.source.filter(|_|has_changes) {
-            preview.can_convert_with_changes = tx.query_row("SELECT EXISTS(SELECT 1 FROM direct_snapshot_bundles WHERE command_id=$1)",
-                [id.to_string()], |r|r.get(0))?;
-        }
-    }
-    Ok(preview)
+    // A follow-up carries only its brief. Old snapshot records remain readable
+    // for historical Intents, but are never offered for a new Chat conversion.
+    Ok(DirectFinishPreview { ready, source:direct.current_command_id, changes:None, can_adopt:false,
+        can_convert_with_changes:false, proposal })
 }
 
 pub(super) fn stage_follow_up_proposal(tx: &Transaction<'_>, command: &RunnerCommand, q: &Question) -> Result<()> {
@@ -333,17 +315,13 @@ pub(super) fn validate_conversion(tx: &Transaction<'_>, direct_id: CommandId, pr
     if direct.project_id != project_id || direct.release_agent || direct.state == DirectState::Archived {
         return Err(StoreError::WorkConflict);
     }
-    if with_changes {
-        let preview = finish_preview(tx, &direct)?;
-        if !preview.ready || preview.source != source || !preview.can_convert_with_changes {
-            return Err(StoreError::WorkConflict);
-        }
-    }
+    logic::validate_follow_up(with_changes).map_err(StoreError::Invalid)?;
     if busy(tx, &direct)? {
         return Err(StoreError::Invalid("Warte, bis der laufende OpenCode-Turn beendet ist."));
     }
     requested_archive_state(direct.state, true, direct.release_agent)?;
-    Ok((direct, source.filter(|_| with_changes)))
+    let _ = source;
+    Ok((direct, None))
 }
 
 pub(super) fn finish_conversion(tx: &Transaction<'_>, mut direct: Direct, ticket: &Ticket, snapshot: Option<CommandId>) -> Result<()> {

@@ -451,8 +451,11 @@ einen Chat an und öffnet seinen Tab. Bis zum
 ersten Prompt sind Runner, Modell und MCPs wählbar. Der Runner braucht eine
 Projektzuordnung und eine aktualisierte, verwaltete OpenCode-Installation.
 
-Ein Chat benutzt einen eigenen Arbeitsbereich und erzeugt für seine Prompts
-keine Intents. Berechtigungen werden direkt im Tab entschieden.
+Ein Chat arbeitet direkt im vorhandenen Projekt-Checkout des gewählten Runners
+und erzeugt für seine Prompts keine Intents und keine Worktrees. Die Factory
+führt dafür keine Git-Befehle aus: kein Fetch, Branchwechsel, Snapshot, Commit,
+Checkpoint, Review oder Ergebnis-Publish. Der Agent darf Git nur auf ausdrücklichen
+Nutzerauftrag verwenden. Berechtigungen werden direkt im Tab entschieden.
 Bei größerem Umsetzungsbedarf bietet der Agent **Folge-Intent erstellen …** unter
 seiner Antwort an. Der Link öffnet das normale Intent-Formular mit dem Briefing
 aus dieser Antwort. Aktionslinks stehen nur unter der letzten abgeschlossenen
@@ -466,7 +469,10 @@ anlegen** öffnet das Release-Formular des Projekts mit dessen Standardwerten;
 erst die Bestätigung startet das Release. Kleinere Konfigurationsänderungen,
 Dokumentation und Spezifikationen bleiben im Chat möglich. Größere
 Implementierungen und Releases führt der Agent im Chat nicht selbst aus.
-Es werden keine Git-Änderungen zum Folge-Intent übernommen. Sobald die Factory
+Es werden keine Git-Änderungen zum Folge-Intent übernommen. Der Chatabschluss
+wartet weder auf Git noch auf das Kopieren der vollständigen Session-Historie;
+OpenCode hält den nativen Verlauf, die Oberflächen lesen ihre Verlaufskopie
+unabhängig im Hintergrund. Sobald die Factory
 den Intent eingereiht oder als Entwurf gespeichert hat, archiviert sie den Chat
 automatisch. Sein Verlauf und Arbeitsstand bleiben erhalten. Orchestrator und
 Supervisor werten den Chat selbst nicht aus.

@@ -3,6 +3,11 @@ use factory_core::RunnerCommand;
 use factory_core::{direct_recovery::{next_prompt, terminal_stream_state, NextPrompt}, CommandKind, CommandState, StreamState, Workstream};
 use factory_protocol::directs::DirectQueueWait;
 
+pub(in crate::store) fn validate_follow_up(with_changes: bool) -> Result<(), &'static str> {
+    if with_changes { Err("Ein Folge-Intent übernimmt nur den Auftragstext, keinen Git-Snapshot aus dem Chat.") }
+    else { Ok(()) }
+}
+
 pub(in crate::store) fn chat_workspace(project: &factory_core::Project,
     runner: factory_core::RunnerId) -> Option<factory_core::WorkspaceSpec> {
     let checkout = super::super::releases::checkout(project, runner)?;

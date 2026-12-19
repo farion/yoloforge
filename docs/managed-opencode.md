@@ -249,6 +249,14 @@ stehen direkt als Briefing in der Antwort mit dem Link
 Vorschlagslauf. Das Inline-Erstellungstool wird nicht mehr registriert.
 Erst das Absenden des Formulars speichert den Intent.
 
+Manuelle Chats sind von der Implementierungsübergabe getrennt: Sie arbeiten im
+vorhandenen Checkout und bereiten keine Git-Snapshots, Reviews, Checkpoints,
+Worktrees oder Veröffentlichungen vor. Git-Befehle des Agenten benötigen einen
+ausdrücklichen Nutzerauftrag. Folge-Intents übernehmen nur das Briefing.
+Der native Turn-Abschluss wartet nicht auf Git oder einen vollständigen
+Historienexport. Die letzte Antwort wird unmittelbar gelesen; die vollständige
+Verlaufskopie für Desktop und Android wird unabhängig im Hintergrund ergänzt.
+
 Zusätzlicher zustandsloser Plugin-Test (Node.js ≥ 18):
 
 ```sh

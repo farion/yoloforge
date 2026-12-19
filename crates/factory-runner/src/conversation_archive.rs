@@ -163,9 +163,7 @@ pub(crate) async fn deliver(factory: &FactoryClient, journal: &Journal, record: 
         tokio::task::block_in_place(|| journal.save(record))?;
     }
     if record.archive.pending.as_ref().is_some_and(|batch| batch.final_scan_complete) {
-        // Only the explicit snapshot consumer depends on remote Git delivery.
-        // The native conversation has already been released.
-        crate::upload_result_bundle(factory, registration, record).await?;
+        // Only transcript/media mirrors remain here; Chats have no Git bundle.
         children(factory, record, &sessions, registration).await?;
     }
     archive::upload(factory, journal, record, registration).await?;
