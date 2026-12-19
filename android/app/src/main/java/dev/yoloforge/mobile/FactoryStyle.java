@@ -197,13 +197,26 @@ final class FactoryStyle {
     }
 
     static void updateAgentNavigationIcon(ImageView icon,boolean working) {
+        if(!(icon.getTag() instanceof Boolean)){
+            icon.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+                @Override public void onViewAttachedToWindow(View view){
+                    // Legacy View animations can remain assigned after cancellation.
+                    // Start a fresh fade when the icon returns to a window.
+                    icon.clearAnimation();
+                    updateAgentNavigationIcon(icon,Boolean.TRUE.equals(icon.getTag()));
+                }
+                @Override public void onViewDetachedFromWindow(View view){
+                    icon.clearAnimation();
+                }
+            });
+        }
         if(!Boolean.valueOf(working).equals(icon.getTag())){
             icon.clearAnimation();
             icon.setColorFilter(working?BLUE:TEXT);
             icon.setTag(working);
         }
-        // A detached/re-attached view can lose its animation without a status change.
-        if(working&&icon.getAnimation()==null)pulseWorkIcon(icon);
+        var animation=icon.getAnimation();
+        if(working&&(animation==null||animation.hasEnded()))pulseWorkIcon(icon);
     }
 
     private static Drawable hoverBackground(Context context,int color,int hoverColor,int radius) {

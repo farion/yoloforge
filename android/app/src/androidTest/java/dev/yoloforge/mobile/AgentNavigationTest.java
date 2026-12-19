@@ -17,7 +17,7 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public final class AgentNavigationTest {
-    private static int iconColor(ImageView icon){
+    static int iconColor(ImageView icon){
         // Android's public ColorFilter API exposes rendering, not its stored color.
         // Test the applied tint without relying on hidden framework getters.
         Paint paint=new Paint();
@@ -76,6 +76,14 @@ public final class AgentNavigationTest {
                 FactoryStyle.updateAgentNavigationIcon(icon,true);
                 assertNotNull(icon.getAnimation());
                 assertNotSame(pulse,icon.getAnimation());
+                Animation restarted=icon.getAnimation();
+                restarted.setStartTime(0);
+                restarted.getTransformation(0,new Transformation());
+                restarted.cancel();
+                assertTrue(restarted.hasEnded());
+                FactoryStyle.updateAgentNavigationIcon(icon,true);
+                assertNotSame(restarted,icon.getAnimation());
+                assertFalse(icon.getAnimation().hasEnded());
             }else assertNull(icon.getAnimation());
             FactoryStyle.updateAgentNavigationIcon(icon,false);
             assertNull(icon.getAnimation());
