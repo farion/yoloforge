@@ -2213,16 +2213,14 @@ impl TaskDialog {
             let response = egui::ComboBox::from_id_salt(("intent-runner", self.id))
                  .width(Self::RUNNER_CHOICE_WIDTH).truncate().selected_text(text).show_ui(ui, |ui| {
                     ui.set_min_width(180.0);
-                    egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
-                        for (id, name) in std::iter::once((None, "Auto Runner"))
-                            .chain(runners.iter().map(|r| (Some(r.id),r.name.as_str()))) {
-                            if design::navigation_row(ui, name, selected == id, None).clicked() {
-                                self.draft.requested_runner = id;
-                                self.dirty = true;
-                                ui.close();
-                            }
+                    for (id, name) in std::iter::once((None, "Auto Runner"))
+                        .chain(runners.iter().map(|r| (Some(r.id),r.name.as_str()))) {
+                        if design::navigation_row(ui, name, selected == id, None).clicked() {
+                            self.draft.requested_runner = id;
+                            self.dirty = true;
+                            ui.close();
                         }
-                    });
+                    }
                 }).response.on_hover_text(crate::tr!("Runner wählen: {}", text))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             #[cfg(test)]
