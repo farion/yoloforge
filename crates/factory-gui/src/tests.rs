@@ -13811,7 +13811,14 @@ fn opencode_long_factory_prompt_keeps_manual_scroll_position() {
     snapshot.tickets[0].execution_command = Some(root);
     let ticket = snapshot.tickets[0].id;
     app.view_intent_run(ticket, Some(root));
-    let prompt = (0..220).map(|n| format!("Reviewer instruction {n}: Review the current intent and supplied evidence.\n")).collect::<String>();
+    let source = include_str!("../../factoryd/src/store/validation.rs");
+    let instructions = source.split("You are the YoloForge Reviewer.").nth(1).unwrap()
+        .split("Evidence:").next().unwrap();
+    let prompt = format!("You are the YoloForge Reviewer.{instructions}\nEvidence:\n{}",
+        serde_json::to_string_pretty(&json!({"latest_implementer_report": {
+            "text": "Implemented the current intent.\n".repeat(220),
+            "snapshot_diff": "diff --git a/file.rs b/file.rs\n+fn example() {}\n".repeat(80)
+        }})).unwrap());
     app.tabs[0].archives.insert(root, vec![
         Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
             message: json!({"id":"review-prompt","type":"user","text":prompt}) }),
