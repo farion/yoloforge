@@ -158,7 +158,7 @@ pub(crate) fn interactive_status(state: &factory_protocol::interactive::Interact
         WaitingTurn=>(crate::tr!("Prompt wartet auf den aktuellen Turn"),AMBER,false),
         Working=>(crate::tr!("Überlege …"),BLUE,true),
         NeedsInput=>(crate::tr!("Eingabe nötig"),PURPLE,false),
-        Finalizing=>(crate::tr!("Git-/Factory-Verarbeitung läuft"),BLUE,true),
+        Finalizing=>(crate::tr!("Turn wird abgeschlossen"),BLUE,true),
         Recovering=>(crate::tr!("Session wird wiederhergestellt"),BLUE,true),
         Paused=>(crate::tr!("Projekt pausiert"),AMBER,false),
         Retry(detail)=>return crate::directs::activity(
