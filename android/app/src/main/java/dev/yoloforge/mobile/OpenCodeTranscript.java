@@ -495,14 +495,16 @@ final class OpenCodeTranscript {
     private void failure(Object error,int title){
         flushTools();
         JSONObject fields=error instanceof JSONObject object?object:null;
+        // Same exact interruption contract as OpenCode's native UI and desktop.
+        boolean interrupted="Step interrupted".equals(string(fields,"message"));
         String detail=string(fields,"message");
         if(detail.isBlank())detail=string(IntentFlow.child(fields,"data"),"message");
         if(error instanceof String text)detail=text;
         if(detail.isBlank())detail=context.getString(R.string.open_code_execution_failed);
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
-        block.setBackgroundColor(FAILURE_BACKGROUND);
-        String heading=context.getString(title);
-        line(block,heading,RED);
+        block.setBackgroundColor(interrupted?CELL:FAILURE_BACKGROUND);
+        String heading=context.getString(interrupted?R.string.open_code_turn_interrupted:title);
+        line(block,heading,interrupted?MUTED:RED);
         line(block,detail,TEXT);
         diagnostics(block,"error",heading,fields,null,error);
         addLogBlock(block);

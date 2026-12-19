@@ -179,8 +179,16 @@ pub(super) fn retry(ui: &mut egui::Ui, value: &Value, attempt: u64, detail: &str
 }
 
 pub(super) fn failure(ui: &mut egui::Ui, error: &Value, id: &str, heading: &str) {
-    transcript_block(ui, FACTORY_FAILURE_BACKGROUND, |ui| {
-        ui.label(RichText::new(heading).monospace().color(RED));
+    // OpenCode records an intentional step interruption in `error` too.
+    // Match its native UI contract exactly; transport/provider failures remain errors.
+    let interrupted = error["message"].as_str() == Some("Step interrupted");
+    let (heading, color, background) = if interrupted {
+        (crate::tr!("Turn unterbrochen"), MUTED, TOOL_BACKGROUND)
+    } else {
+        (heading, RED, FACTORY_FAILURE_BACKGROUND)
+    };
+    transcript_block(ui, background, |ui| {
+        ui.label(RichText::new(heading).monospace().color(color));
         read_text(ui, &design_error_line(error), true);
         diagnostics(ui, id, heading, error, None, error);
     });
@@ -392,6 +400,34 @@ mod tests {
             assert_eq!(text.iter().any(|t| t.galley.text() == detail), styled);
             assert_eq!(text.iter().any(|t| t.galley.text().contains("msg_retry")), !styled);
             assert_eq!(text.iter().any(|t| t.galley.text() == crate::tr!("OpenCode-Details")), styled);
+        }
+    }
+
+    #[test]
+    fn intentional_step_interruption_is_not_a_model_or_turn_failure() {
+        let mut app = crate::tests::fixture();
+        let command = CommandId::new();
+        for interrupted in [true, false] {
+            let detail = if interrupted {"Step interrupted"} else {"Connection interrupted: ECONNRESET"};
+            let error = json!({"message":detail,"type":"provider.transport","status":200});
+            for value in [
+                json!({"type":"assistant","id":"msg_interrupt","content":[],"error":error}),
+                json!({"type":"idle","id":"idle_interrupt","time":{"created":1},
+                    "outcome":if interrupted {"interrupted"} else {"failed"},"error":error}),
+                json!({"type":"assistant","id":"msg_marker","content":[{"type":"text","text":"Reply"}],
+                    "_factory_turn_marker":{"type":"idle","id":"idle_marker","time":{"created":1},
+                        "outcome":if interrupted {"interrupted"} else {"failed"},"error":error}}),
+            ] {
+                let entry = ArchivedMessage {sequence:1,sample_revision:1,captured_unix_ms:1,message:value};
+                let text = painted(|ui| {message(ui,&mut app,command,&entry,false);},egui::vec2(820.0,720.0));
+                let has = |label: &str, color| text.iter().any(|t| t.galley.text() == label
+                    && t.galley.job.sections.iter().all(|section|section.format.color == color));
+                assert_eq!(has(crate::tr!("Turn unterbrochen"),MUTED),interrupted);
+                assert_eq!(has(crate::tr!("Modellanfrage fehlgeschlagen"),RED)
+                    || has(crate::tr!("Turn fehlgeschlagen"),RED),!interrupted);
+                assert!(text.iter().any(|t|t.galley.text().contains(detail)));
+                assert!(text.iter().any(|t|t.galley.text() == crate::tr!("OpenCode-Details")));
+            }
         }
     }
 

@@ -62,6 +62,40 @@ public final class OpenCodeRetryTest {
         assertFalse(fields.contains("\"error\":"));
     }
 
+    @Test public void intentionalStepInterruptionIsNotAModelOrTurnFailure() throws Exception {
+        var instrumentation=InstrumentationRegistry.getInstrumentation();
+        for(boolean interrupted:new boolean[]{true,false}){
+            String detail=interrupted?"Step interrupted":"Connection interrupted: ECONNRESET";
+            var error=new JSONObject().put("message",detail).put("type","provider.transport").put("status",200);
+            var marker=new JSONObject().put("type","idle").put("id","idle_interrupt")
+                .put("time",new JSONObject().put("created",1)).put("outcome",interrupted?"interrupted":"failed").put("error",error);
+            for(var message:new JSONObject[]{
+                new JSONObject().put("type","assistant").put("id","msg_interrupt").put("error",error),
+                marker,
+                new JSONObject().put("type","assistant").put("id","msg_marker").put("_factory_turn_marker",marker)
+            }){
+                instrumentation.runOnMainSync(()->{
+                    var context=instrumentation.getTargetContext();
+                    var transcript=new LinearLayout(context);
+                    new OpenCodeTranscript(transcript).append(message);
+                    var modelFailure=findText(transcript,context.getString(R.string.open_code_model_request_failed));
+                    var turnFailure=findText(transcript,context.getString(R.string.open_code_turn_failed));
+                    if(interrupted){
+                        assertNull(modelFailure);assertNull(turnFailure);
+                        assertEquals(FactoryStyle.MUTED,findText(transcript,
+                            context.getString(R.string.open_code_turn_interrupted)).getCurrentTextColor());
+                    }else{
+                        assertNotNull(modelFailure!=null?modelFailure:turnFailure);
+                        assertEquals(FactoryStyle.RED,(modelFailure!=null?modelFailure:turnFailure).getCurrentTextColor());
+                    }
+                    assertNotNull(findText(transcript,detail));
+                    ((Button)findText(transcript,context.getString(R.string.open_code_details))).performClick();
+                    assertDetailsLink(transcript);
+                });
+            }
+        }
+    }
+
     private static void assertDetailsLink(View transcript){
         TextView link=findText(transcript,transcript.getContext().getString(R.string.open_code_open_technical_details));
         assertNotNull(link);

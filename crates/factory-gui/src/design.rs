@@ -719,7 +719,6 @@ fn compact_status_galley(
 }
 
 /// Small, bounded status pill; full status remains available on hover.
-#[cfg(test)]
 pub fn compact_status_pill(
     ui: &mut egui::Ui,
     text: &str,
