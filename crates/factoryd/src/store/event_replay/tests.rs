@@ -56,7 +56,13 @@ fn stateless_engineer_open_receipt_and_events_replay_exactly() {
         created_unix_ms: 123, stream_id: None, selection: None,
         root_command_id: None, current_command_id: None, preparation_failed: false,
     };
-    for stage in 0..4 {
+    let waits = [None, Some(factory_protocol::directs::DirectQueueWait::CurrentTurn),
+        Some(factory_protocol::directs::DirectQueueWait::Admission),
+        Some(factory_protocol::directs::DirectQueueWait::Publication),
+        Some(factory_protocol::directs::DirectQueueWait::Paused),
+        Some(factory_protocol::directs::DirectQueueWait::Retry("Git fetch failed: 原始\0".into()))];
+    for stage in 0..waits.len() {
+        direct.queue_wait = waits[stage].clone();
         if stage > 0 {
             direct.stream_id = Some(StreamId::new());
             direct.root_command_id = Some(CommandId::new());
