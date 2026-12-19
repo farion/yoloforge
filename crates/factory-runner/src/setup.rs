@@ -56,7 +56,7 @@ pub async fn prepare(
 ) -> CommandOutput {
     if factory_protocol::directs::uses_checkout(&record.command) {
         let existing = (|| {
-            let workspace = workspace::chat_workspace(j, &record.command)?;
+            let workspace = workspace::chat_workspace(&record.command)?;
             if args.managed_opencode.is_some() {
                 crate::managed_opencode::validate_workspace(Path::new(&workspace.path))?;
             }
@@ -227,15 +227,22 @@ mod tests {
         next.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
             root_command_id:record.command.id, previous_command_id:record.command.id,
         });
-        next.workspace_spec.as_mut().unwrap().setup.as_mut().unwrap().repository_path = "/must-not-relocate-session".into();
-        // A changed project binding cannot move an existing conversation, and
-        // pending transcript mirroring does not require another Git preparation.
+        let current_checkout = dir.path().join("current-checkout");
+        fs::create_dir(&current_checkout).unwrap();
+        next.workspace_spec.as_mut().unwrap().setup.as_mut().unwrap().repository_path = current_checkout.to_str().unwrap().into();
+        // Continuations use current project configuration, never a predecessor's
+        // directory, Git branch or workspace plan.
         fs::write(checkout.join(".git"), "user explicitly changed the branch").unwrap();
-        assert_eq!(workspace::chat_workspace(&journal, &next).unwrap(), workspace);
+        let current = workspace::chat_workspace(&next).unwrap();
+        assert_eq!(Path::new(&current.path).canonicalize().unwrap(), current_checkout.canonicalize().unwrap());
+        assert_eq!(current.branch, factory_protocol::directs::CHECKOUT_WORKSPACE);
+        assert!(current.base_commit.is_empty());
+        next.workspace_spec.as_mut().unwrap().branch = "factory/old-chat".into();
+        assert!(workspace::chat_workspace(&next).is_err(), "Chat cannot fall back to a Factory workspace");
         assert!(!record.archive.finished);
         assert!(!journal.has_conversation_archive(record.command.id));
         fs::remove_dir_all(&checkout).unwrap();
-        assert!(workspace::chat_workspace(&journal, &record.command).is_err(), "Missing directory is not recreated");
+        assert!(workspace::chat_workspace(&record.command).is_err(), "Missing directory is not recreated");
         assert!(!root.exists());
     }
 

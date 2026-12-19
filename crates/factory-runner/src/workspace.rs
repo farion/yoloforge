@@ -845,26 +845,13 @@ pub(crate) fn repository(
 
 /// Bind only the existing directory. No Git probing, branch checks, fetch,
 /// worktree creation, index manipulation or cleanup belongs to a Chat.
-pub(crate) fn chat_workspace(journal: &Journal, command: &RunnerCommand) -> Result<Workspace> {
+pub(crate) fn chat_workspace(command: &RunnerCommand) -> Result<Workspace> {
     let spec = command.workspace_spec.as_ref().context("Chat checkout configuration missing")?;
-    let prior = command.agent_spec.as_ref().and_then(|s| s.continuation.as_ref())
-        .map(|c| journal.record(c.previous_command_id)).transpose()?.flatten()
-        .and_then(|r| r.agent.map(|a| a.workspace));
-    let mut workspace = if let Some(prior) = prior {
-        // Existing sessions stay in their original directory, including old
-        // sessions that were incorrectly started in a Factory worktree.
-        prior
-    } else if factory_protocol::directs::uses_checkout(command) {
-        Workspace {
-            path: spec.setup.as_ref().context("Chat checkout missing")?.repository_path.clone(),
-            branch: spec.branch.clone(),
-            base_commit: String::new(),
-        }
-    } else {
-        let plan: Plan = journal.workspace_plan(&key(command))?
-            .context("Existing Chat directory missing")?;
-        ensure!(plan.ready, "Existing Chat directory preparation is incomplete");
-        Workspace { path: git_path(&plan.path)?.into_owned(), branch: plan.spec.branch, base_commit: plan.commit }
+    ensure!(factory_protocol::directs::uses_checkout(command), "Chat requires the configured project checkout");
+    let mut workspace = Workspace {
+        path: spec.setup.as_ref().context("Chat checkout missing")?.repository_path.clone(),
+        branch: spec.branch.clone(),
+        base_commit: String::new(),
     };
     let path = Path::new(&workspace.path);
     ensure!(path.is_absolute() && path.is_dir(), "Chat requires an existing absolute checkout directory");
