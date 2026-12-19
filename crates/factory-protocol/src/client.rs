@@ -2242,7 +2242,15 @@ impl FactoryClient {
                 .send()
                 .await,
         )
-        .await;
+        .await.map_err(|error| match error {
+            // Legacy heartbeat endpoints may omit the structured lease error.
+            // Keep this compatibility local: a bare 404 from a command, bundle
+            // or event route must never restart registration and cancel sync.
+            ClientError::Http { status: StatusCode::NOT_FOUND, code: None, current_revision } =>
+                ClientError::Http { status: StatusCode::NOT_FOUND,
+                    code: Some(ErrorCode::RegistrationExpired), current_revision },
+            error => error,
+        });
         if result.is_ok() { self.record_ping(started); }
         result
     }
