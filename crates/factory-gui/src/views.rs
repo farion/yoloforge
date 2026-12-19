@@ -1062,7 +1062,7 @@ impl App {
         self.direct_current_activity(s, direct, Some(index))
     }
 
-    fn direct_current_activity(&self, s: &Snapshot, direct: &factory_protocol::directs::Direct, index: Option<usize>) -> design::SessionTabStatus {
+    pub(crate) fn direct_current_activity(&self, s: &Snapshot, direct: &factory_protocol::directs::Direct, index: Option<usize>) -> design::SessionTabStatus {
         let mut status = self.direct_current_activity_status(s, direct, index);
         if status.label.as_deref() == Some(crate::tr!("Überlege …")) && index.is_some_and(|index| {
             let tab = &self.tabs[index];
@@ -1080,10 +1080,18 @@ impl App {
         let ended = index.is_some_and(|index| direct.current_command_id.and_then(|id|
             s.commands.iter().find(|c| c.id == id)).is_some_and(|c| self.session_turn_has_ended(index, c, true)));
         let sending = index.is_some_and(|index| self.tab_prompt_pending(index));
+        // Resolve user attention through the same Direct status as navigation
+        // and unopened list rows before consulting the native tab cache. Idle
+        // and Done end execution, not a pending decision or question.
+        let current = crate::directs::status(s, direct, self.online, sending, ended);
+        if !self.online || sending || direct.state == factory_protocol::directs::DirectState::Archived
+            || current.color == AMBER {
+            return current;
+        }
         // Native idle only describes the finished OpenCode turn. The Factory
         // may still be capturing Git or admitting an accepted follow-up.
         if direct.queue_wait.is_some() || direct.current_command_id.is_some_and(|id| s.session_states.contains_key(&id)) {
-            return crate::directs::status(s,direct,self.online,sending,ended);
+            return current;
         }
         if self.online && !sending && direct.state != factory_protocol::directs::DirectState::Archived {
             if ended && index.and_then(|index| direct.current_command_id
@@ -1095,7 +1103,7 @@ impl App {
             // A terminal event for the current prompt supersedes a delayed
             // Runner/status response. Queued follow-ups are excluded above.
             if ended {
-                return crate::directs::status(s, direct, self.online, sending, true);
+                return current;
             }
             if let Some(session) = index.and_then(|index| crate::tab_activity::session(self, index)) {
                 use factory_protocol::desktop_reads::TabSessionStatus::*;
@@ -1116,7 +1124,7 @@ impl App {
                 };
             }
         }
-        crate::directs::status(s, direct, self.online, sending, ended)
+        current
     }
 
     fn header_tab_status(&self, index: usize) -> design::SessionTabStatus {

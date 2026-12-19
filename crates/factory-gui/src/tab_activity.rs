@@ -358,6 +358,73 @@ mod tests {
     }
 
     #[test]
+    fn direct_decision_updates_menu_list_and_tab_without_opening_or_reloading() {
+        use factory_protocol::directs::{Direct, DirectState};
+        use std::sync::Arc;
+        let mut app = crate::tests::fixture();
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        s.server_capabilities.retain(|cap| cap != factory_protocol::desktop_reads::CAPABILITY);
+        let command = &mut s.commands[0];
+        command.state = CommandState::Succeeded;
+        command.agent_progress.as_mut().unwrap().phase = factory_core::AgentPhase::Succeeded;
+        let direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(),
+            project_id: s.projects[0].id, state: DirectState::Open, reference: None,
+            stream_id: Some(command.stream_id), root_command_id: Some(command.id),
+            current_command_id: Some(command.id), created_unix_ms: 1, selection: None,
+            preparation_failed: false, release_agent: false };
+        s.directs.push(direct.clone());
+        let check_menu = |s: &factory_protocol::Snapshot, pending: bool| {
+            assert_eq!(crate::directs::navigation_indicator(s, direct.project_id, true, None).is_some(), pending);
+            let mut indexed = s.clone();
+            indexed.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
+            let counts = factory_protocol::desktop_reads::NavigationCounts {
+                project_id: direct.project_id,
+                directs_attention: Some(if pending { factory_protocol::desktop_reads::DirectsAttention::NeedsInput }
+                    else { factory_protocol::desktop_reads::DirectsAttention::Idle }),
+                ..Default::default()
+            };
+            let menu = crate::directs::navigation_indicator(&indexed, direct.project_id, true, Some(&counts));
+            assert_eq!(menu.is_some(), pending);
+            if pending {
+                assert!(matches!(menu, Some(crate::design::RowIndicator::Status(_, AMBER, _))));
+            }
+        };
+
+        // The list uses the same decision even before any tab/archive exists.
+        for pending in [false, true, false, true] {
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].decision_pending = pending;
+            let s = app.snapshot.as_deref().unwrap();
+            let row = app.direct_current_activity(s, &s.directs[0], None);
+            assert_eq!(row.color, if pending { AMBER } else { MUTED });
+            assert!(!row.working);
+            check_menu(s, pending);
+            assert!(app.tabs.is_empty());
+        }
+
+        app.open_direct(&direct);
+        let request = ready_read(&mut app);
+        let key = target(&app, &app.tabs[0], server(&app));
+        // A delayed native execution status must never dismiss user attention.
+        for session in [TabSessionStatus::Idle, TabSessionStatus::Done, TabSessionStatus::Working] {
+            receive(&mut app, request, vec![(key, TabStatus { intent_status: None,
+                awaiting_title: false, session })]);
+            for pending in [true, false, true] {
+                Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].decision_pending = pending;
+                let s = app.snapshot.as_deref().unwrap();
+                let row = app.direct_current_activity(s, &s.directs[0], Some(0));
+                assert_eq!(row.color == AMBER, pending);
+                assert_eq!(icon(&app, 0).1 == AMBER, pending);
+                check_menu(s, pending);
+                if pending {
+                    assert_eq!(row.label.as_deref(), Some(crate::tr!("Eingabe nötig")));
+                    assert!(!row.working);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
         use factory_core::{AgentPhase, CommandState};
         use factory_protocol::directs::{Direct, DirectState};
