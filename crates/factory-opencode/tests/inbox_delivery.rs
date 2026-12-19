@@ -42,6 +42,9 @@ async fn staged_chat_delivery_and_restart_recovery_obey_native_transitions() {
                     n.item = Some(json!({"id":body["id"],"type":"user","delivery":body["delivery"],"payload":payload}));
                 }
                 assert_eq!(n.item.as_ref().unwrap()["payload"]["text"], body["text"]);
+                for (field, value) in n.item.as_ref().unwrap()["payload"].as_object().unwrap() {
+                    assert_eq!(&body[field], value, "Wake must preserve native payload fields");
+                }
                 if body["resume"] != false { n.wakes += 1; }
                 Json(json!({"data":n.item}))
             }))
@@ -69,7 +72,12 @@ async fn staged_chat_delivery_and_restart_recovery_obey_native_transitions() {
             let mut n = native.lock().unwrap();
             assert_eq!(n.item.as_ref().unwrap()["delivery"], "queue", "Staging must permit queue -> steer");
             assert_eq!(n.wakes, 0, "Cancellation must remain possible before execution");
-            if scenario == "legacy_steer" { n.item.as_mut().unwrap()["delivery"] = json!("steer"); }
+            if scenario == "legacy_steer" {
+                let item = n.item.as_mut().unwrap();
+                item["delivery"] = json!("steer");
+                item["payload"]["files"] = json!([{"uri":"data:text/plain;base64,dGVzdA==","name":"note.txt"}]);
+                item["payload"]["metadata"] = json!({"custom":"preserved"});
+            }
             if scenario == "consumed" { n.item = None; }
         }
         let result = client.steer_inbox_prompt("ses_chat", "msg_chat").await;
