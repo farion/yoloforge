@@ -402,7 +402,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(result){refreshProjectSync();refreshProviderUsage();}
                 if(changed){
                     String notice=result?(restored?"Wieder mit Factory verbunden.":"Verbindung zur Factory hergestellt.")
-                            :"Factory nicht erreichbar.";
+                            :"Verbindung zur Factory unterbrochen. Die App verbindet sich automatisch erneut.";
                     toast(notice);
                     if(liveConversation!=null)liveConversation.connectionChanged();
                     if(result&&snapshot!=null&&connectionView!=null)loadConnectionAccess();
@@ -5991,7 +5991,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                             boolean report=manual||!failed;
                             failed=true;viewport.showLoading(false);
                             renderMessages();
-                            if(report)toast("OpenCode-Verlauf konnte nicht geladen werden.");
+                            if(report)toast("OpenCode-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch. Der bisherige Verlauf bleibt erhalten.");
                         }
                         if(!loadingOlder&&(manual||firstEntries))scrollToEnd();
                         if(children!=null||!archiveCommand.equals(subagentCommand))showSubagents(archiveCommand,children);
@@ -6919,7 +6919,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(which<=children.size()){
                 JSONObject child=children.get(which-1);
                 subagentHistory(command,child.optString("session_id"),child.optString("title"),list,main);
-            }else readRelease("/v1/commands/"+command+"/subagents?after="+next, page->chooseSubagent(command,page,main,childSelected));
+            }else readSubagentData("/v1/commands/"+command+"/subagents?after="+next, page->chooseSubagent(command,page,main,childSelected),true);
         }).setOnCancelListener(dialog->{if(childSelected)main.run();}).show();
     }
 
@@ -6956,12 +6956,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout footer=column();footer.setGravity(Gravity.END);surface.addView(footer);
         Button picker=FactoryStyle.button(this,"+ "+list.optInt("count")+" Subagents",false);
         picker.setTextColor(MUTED);footer.addView(picker);
-        picker.setOnClickListener(v->readRelease("/v1/commands/"+command+"/subagents",page->chooseSubagent(command,page,main,true)));
+        picker.setOnClickListener(v->readSubagentData("/v1/commands/"+command+"/subagents",page->chooseSubagent(command,page,main,true),true));
     }
 
     private void readSubagentPage(String command,String child,LinearLayout target,long before){
         String path="/v1/commands/"+command+"/subagents/"+child+(before>0?"?before="+before:"");
-        readRelease(path,reply->{
+        readSubagentData(path,reply->{
             target.removeAllViews();
             long next=reply.optLong("next_before");
             if(next>0&&(before==0||next<before))button(target,"Ältere Einträge laden …",()->readSubagentPage(command,child,target,next));
@@ -6983,6 +6983,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(previewableImage(file))archiveThumbnail(target,descriptor);
                 }catch(JSONException invalid){android.util.Log.w("YoloForge","Invalid subagent attachment metadata",invalid);}
             }
+        },true);
+    }
+    private void readSubagentData(String path,java.util.function.Consumer<JSONObject> render,boolean report){
+        int started=generation;
+        Runnable retry=()->{
+            if(generation==started&&!isDestroyed())readSubagentData(path,render,false);
+        };
+        if(!online){
+            if(report)toast("Subagent-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch.");
+            connectionHandler.postDelayed(retry,8000);return;
+        }
+        readRelease(path,render,ignored->{
+            if(report)toast("Subagent-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch.");
+            connectionHandler.postDelayed(retry,8000);
         });
     }
     private void setManual(String root,boolean manual){try{

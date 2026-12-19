@@ -5218,7 +5218,10 @@
   "Merger-Verlauf": ["Integrator-Verlauf", "Integrator history"],
   "Neueste Einträge anzeigen": ["Neueste Einträge anzeigen", "Show newest entries"],
   "Anhang speichern: {}": ["Anhang speichern: {}", "Save attachment: {}"],
-  "Subagent-Verlauf konnte nicht geladen werden.": ["Subagent-Verlauf konnte nicht geladen werden.", "Could not load subagent history."],
+  "Subagent-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch.": ["Subagent-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch.", "Subagent history is temporarily unavailable. The app will retry automatically."],
+  "Verbindung zur Factory unterbrochen. Die App verbindet sich automatisch erneut.": ["Verbindung zur Factory unterbrochen. Die App verbindet sich automatisch erneut.", "Connection to the Factory lost. The app will reconnect automatically."],
+  "OpenCode-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch. Der bisherige Verlauf bleibt erhalten.": ["OpenCode-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch. Der bisherige Verlauf bleibt erhalten.", "OpenCode history is temporarily unavailable. The app will retry automatically. Existing history is preserved."],
+  "Ältere OpenCode-Einträge konnten nicht geladen werden. Bitte „Ältere Einträge laden“ erneut wählen. Der bisherige Verlauf bleibt erhalten.": ["Ältere OpenCode-Einträge konnten nicht geladen werden. Bitte „Ältere Einträge laden“ erneut wählen. Der bisherige Verlauf bleibt erhalten.", "Could not load older OpenCode entries. Please select “Load older entries” again. Existing history is preserved."],
   "Ältere OpenCode-Einträge konnten nicht geladen werden.": ["Ältere OpenCode-Einträge konnten nicht geladen werden.", "Could not load older OpenCode entries."],
   "Änderungen werden gerade gespeichert.": ["Änderungen werden gerade gespeichert.", "Changes are being saved."]
 }
