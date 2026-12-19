@@ -356,6 +356,10 @@ Große Bundle-Uploads besitzen nun vor dem Body-Einlesen ein gemeinsames
 Admission-Budget. Ein beschäftigter Upload-Pfad antwortet mit HTTP 503 und
 `Retry-After`, ohne einen weiteren vollständigen Body zu sammeln. Der
 Datenbankworker behält das Budget auch bei einem Client-Abbruch bis zum Ende.
+Empfangene Chunks werden direkt in einen begrenzten Puffer kopiert und danach
+freigegeben; eine Liste geteilter HTTP-Frames darf deren größere
+Empfangsallokationen nicht bis zum Upload-Ende festhalten. Nur ein Stillstand
+von 30 Sekunden beendet einen Upload, nicht dessen gesamte Übertragungsdauer.
 
 Schema 145 speichert historische Bild-/Datei-Wire-Bytes einmal mit Fremdschlüsseln.
 Bestehende Historie wird nach dem Start automatisch einzeln im Hintergrund

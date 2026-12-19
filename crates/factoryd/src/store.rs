@@ -604,6 +604,7 @@ impl Store {
             version=145;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
+        tx.normalized_history.set(true);
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
         // and zero legacy document columns anywhere in PostgreSQL.
         let json_columns: u64 = tx.query_row(

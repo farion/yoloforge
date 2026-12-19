@@ -116,15 +116,12 @@ fn context_for_prompt(tx: &Transaction<'_>, root: CommandId, reopen: bool) -> Re
 }
 
 pub(super) fn idle(tx: &Connection, cmd: &RunnerCommand) -> Result<bool> {
-    // Even a proven unsent manual continuation waits for its empty final
-    // archive receipt. A follow-up may be accepted as deferred, never replayed
-    // into the native session before that receipt.
+    // A terminal conversational receipt follows a durable local capture.
+    // Remote archive delivery must not hold the next native turn hostage.
     Ok(
         !matches!(cmd.state, CommandState::Pending | CommandState::Accepted)
             && tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1
-             AND final_scan_complete)
-            AND NOT EXISTS(SELECT 1 FROM questions WHERE command_id=$1
+                "SELECT NOT EXISTS(SELECT 1 FROM questions WHERE command_id=$1
             AND state IN ('pending','answer_queued','rejected'))",
                 [cmd.id.to_string()],
                 |r| r.get::<_, bool>(0),

@@ -34,7 +34,9 @@ DECLARE relation record; referenced boolean; released bytea;
 BEGIN
     released := OLD.data_digest;
     IF released IS NULL THEN RETURN NULL; END IF;
-    IF TG_OP='UPDATE' AND NEW.data_digest IS NOT DISTINCT FROM released THEN RETURN NULL; END IF;
+    IF TG_OP='UPDATE' THEN
+        IF NEW.data_digest IS NOT DISTINCT FROM released THEN RETURN NULL; END IF;
+    END IF;
     FOR relation IN SELECT table_name FROM information_schema.columns
         WHERE table_schema=TG_TABLE_SCHEMA AND column_name='data_digest'
           AND table_name ~ '^history_.*_(images|files)$'
@@ -49,13 +51,27 @@ BEGIN
 END $$;
 
 DO $$
-DECLARE relation record;
+DECLARE relation record; invariant record;
 BEGIN
     FOR relation IN SELECT table_name FROM information_schema.columns
         WHERE table_schema=current_schema() AND column_name='data_value'
           AND data_type='bytea' AND table_name ~ '^history_.*_(images|files)$'
         ORDER BY table_name
     LOOP
+        -- Replace the two generated inline-value presence checks. Keeping them
+        -- would reject every normalized row with data_present=true.
+        FOR invariant IN
+            SELECT c.conname FROM pg_constraint c
+            JOIN pg_attribute value_column ON value_column.attrelid=c.conrelid
+                AND value_column.attname='data_value'
+            JOIN pg_attribute presence_column ON presence_column.attrelid=c.conrelid
+                AND presence_column.attname='data_present'
+            WHERE c.conrelid=format('%I.%I',current_schema(),relation.table_name)::regclass
+                AND c.contype='c' AND cardinality(c.conkey)=2
+                AND c.conkey @> ARRAY[value_column.attnum,presence_column.attnum]::smallint[]
+        LOOP
+            EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I',relation.table_name,invariant.conname);
+        END LOOP;
         EXECUTE format('ALTER TABLE %I ADD COLUMN data_digest bytea
             REFERENCES history_attachment_blobs(digest)',relation.table_name);
         EXECUTE format('CREATE INDEX %I ON %I(data_digest)',
