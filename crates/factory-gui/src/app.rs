@@ -1842,7 +1842,7 @@ impl App {
         }
         if self.online {
             egui::Popup::close_all(self.backend.context());
-            self.project_notice(ToastKind::Warning, None, crate::tr!("Verbindung zur Factory unterbrochen."));
+            self.project_notice(ToastKind::Warning, None, crate::tr!("Verbindung zur Factory unterbrochen. Die App verbindet sich automatisch erneut."));
         } else if self.error.is_none() || (!self.backend.is_connected() && self.connecting) {
             self.notice_error(crate::tr!("Verbindung zur Factory fehlgeschlagen."));
         }
@@ -4102,9 +4102,9 @@ impl App {
                         }
                     }
                     if let Some((project, older)) = failed_history {
-                        self.project_notice(ToastKind::Error, Some(project),
-                            if older { crate::tr!("Ältere OpenCode-Einträge konnten nicht geladen werden.") }
-                            else { crate::tr!("OpenCode-Verlauf konnte nicht geladen werden. Die App versucht es erneut.") });
+                        self.project_notice(ToastKind::Warning, Some(project),
+                            if older { crate::tr!("Ältere OpenCode-Einträge konnten nicht geladen werden. Bitte „Ältere Einträge laden“ erneut wählen. Der bisherige Verlauf bleibt erhalten.") }
+                            else { crate::tr!("OpenCode-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch. Der bisherige Verlauf bleibt erhalten.") });
                     }
                 }
                 Event::QuestionImage(server, question, result) if server == self.server => {
