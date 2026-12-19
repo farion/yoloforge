@@ -4888,7 +4888,7 @@ fn agent_navigation_opens_engineer_and_integrator_without_switching_the_page() {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 750.0))),
         events, ..Default::default()
     }, |ctx| app.draw_shell(ctx));
-    let _ = draw(&mut app, vec![]);
+    let frame = draw(&mut app, vec![]);
     let agents: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-project-navigation", Page::ProjectActivity)))).unwrap();
     let sync: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-project-navigation", Page::Synchronization)))).unwrap();
     assert!(agents.top() > sync.bottom());
@@ -4899,9 +4899,14 @@ fn agent_navigation_opens_engineer_and_integrator_without_switching_the_page() {
         && rect.top() == buttons[0].top() && rect.size() == buttons[0].size()
         && sidebar.contains_rect(*rect)));
     assert!(buttons.windows(2).all(|pair| pair[0].right() < pair[1].left()));
-    assert!((buttons[0].left() - agents.left()).abs() < 1.0);
+    let label_left = frame.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.job.text == Page::ProjectActivity.title() => Some(text.pos.x),
+        _ => None,
+    }).expect("Agent navigation label is painted");
+    assert!((buttons[0].left() - label_left).abs() < 1.0);
     assert!((buttons[4].right() - agents.right()).abs() < 1.0);
-    assert!(buttons[0].width() > 40.0);
+    assert!(buttons[0].width() < agents.width() / 5.0);
+    assert_eq!(buttons[0].height(), 32.0);
     let engineer: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-agent-navigation", "Engineer")))).unwrap();
     let integrator: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-agent-navigation", "Integrator")))).unwrap();
     assert_eq!(engineer.size(), integrator.size());
