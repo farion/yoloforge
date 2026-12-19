@@ -6072,7 +6072,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(orchestrator){updateOlderLink();renderPassive();}
                     else if(result!=null)applyHistory(result);else{updateOlderLink();renderMessages();}
                     restoreTranscriptAnchor(anchor);
-                    if(foreground&&(!orchestrator&&result==null||before>0&&olderLog==null))toast("Ältere Einträge konnten nicht geladen werden.");
+                    if(foreground&&(!orchestrator&&result==null||before>0&&olderLog==null))toast("Ältere Einträge konnten nicht geladen werden. Bitte „Ältere Einträge laden“ erneut wählen. Der bisherige Verlauf bleibt erhalten.");
                     finish();
                 });
             });
