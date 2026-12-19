@@ -814,12 +814,15 @@ fn load(db: &Connection, schema: &Schema, predicate: &str, ids: &[String]) -> Re
     let versions=owners.keys().map(ToString::to_string).collect::<Vec<_>>();
     let mut groups=Vec::new();
     for table in &TABLES[schema.start..schema.end] {
+        let shared_attachment=db.normalized_history.get() && attachment_table(table);
         let mut columns=vec!["h.version_id".into()];
         for n in 0..table.depth {columns.push(format!("ordinal_{n}"));}
         if table.named {columns.push("member_key".into());}
         for col in table.columns {
             for (name,ty) in cells(col) {
-                let expression=if name.ends_with("_value") && col.source.is_some() {
+                let expression=if shared_attachment && name=="data_value" {
+                    "attachment.content".to_owned()
+                } else if name.ends_with("_value") && col.source.is_some() {
                     let source=col.source.unwrap();
                     let original=if source=="reason" || ty!="bytea" {format!("e.{source}")} else {
                         format!("convert_to(e.{source},'UTF8')")
@@ -831,7 +834,9 @@ fn load(db: &Connection, schema: &Schema, predicate: &str, ids: &[String]) -> Re
         }
         let mut order=vec!["version_id".into()];
         for n in 0..table.depth {order.push(format!("ordinal_{n}"));}
-        let join=if table.parent.is_none() {" LEFT JOIN events e ON e.sequence=h.event_sequence"}else{""};
+        let join=if table.parent.is_none() {" LEFT JOIN events e ON e.sequence=h.event_sequence"}
+            else if shared_attachment {" LEFT JOIN history_attachment_blobs attachment ON attachment.digest=h.data_digest"}
+            else{""};
         let mut stmt=db.prepare(&format!("SELECT {} FROM {} h{join} WHERE h.version_id=ANY($1::bigint[]) ORDER BY {}",
             columns.join(","),table.name,order.join(",")))?;
         let rows=stmt.query_map([versions.clone()],|r| {

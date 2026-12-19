@@ -239,6 +239,9 @@ arrays!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
 type Job = Box<dyn FnOnce(&mut Client) + Send>;
 mod statement_cache;
 pub struct Connection {
+    // Startup migration readers use the old layout until schema 145 commits.
+    // Pooled runtime connections always see the normalized historical layout.
+    pub(crate) normalized_history: std::cell::Cell<bool>,
     sender: mpsc::Sender<Job>,
     statements: std::cell::RefCell<statement_cache::StatementCache<postgres::Statement>>,
     in_transaction: std::cell::Cell<bool>,
@@ -360,6 +363,7 @@ impl Connection {
             .map_err(|_| Error::Closed)?;
         receive.recv().map_err(|_| Error::Closed)??;
         Ok(Self {
+            normalized_history: std::cell::Cell::new(false),
             sender,
             statements: Default::default(),
             in_transaction: std::cell::Cell::new(false),
