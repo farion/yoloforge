@@ -21,7 +21,7 @@ impl OpenCodeClient {
     pub async fn reconcile_staged_prompt(&self, session: &str, message: &str,
         prompt: &str, images: &[factory_core::PromptImage], files: &[factory_core::PromptFile],
         materialized: bool) -> Result<bool> {
-        self.reconcile_prompt(session,message,prompt,images,files,false,materialized,false).await
+        self.reconcile_prompt(session,message,prompt,images,files,true,materialized,false).await
     }
 
     async fn reconcile_prompt(&self, session: &str, message: &str,

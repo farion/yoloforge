@@ -1187,7 +1187,7 @@ impl OpenCodeClient {
     /// this exact item after checking for cancellation.
     pub async fn stage_materialized_prompt(&self, session: &str, id: &str, text: &str,
         images: &[factory_core::PromptImage], files: &[factory_core::PromptFile]) -> Result<()> {
-        self.submit_prompt(session, id, text, images, files, false, true, false).await
+        self.submit_prompt(session, id, text, images, files, true, true, false).await
     }
 
     async fn submit_prompt(
@@ -1264,8 +1264,47 @@ impl OpenCodeClient {
         safe_id(session)?;
         safe_id(id)?;
         ensure!(matches!(delivery, "queue" | "steer"), "Invalid inbox delivery");
-        Ok(self.request(Method::PATCH, &format!("/api/session/{session}/inbox/{id}"),
-            Some(serde_json::json!({"delivery":delivery}))).await?.is_some())
+        let inbox = self.session_items(session, "inbox").await?;
+        let item = inbox.as_array().context("Invalid OpenCode inbox")?.iter().find(|item| item["id"] == id);
+        let Some(item) = item else { return Ok(false) };
+        if item["delivery"] == delivery {
+            return self.resume_existing_inbox_prompt(session, id, delivery, item).await;
+        }
+        // Native PATCH is a transition, not an idempotent setter: repeating
+        // steer -> steer (or queue -> queue) returns 409 in OpenCode 2.4.1.
+        let response = self.client.patch(format!("{}/api/session/{session}/inbox/{id}",
+            self.registration.url.trim_end_matches('/')))
+            .basic_auth("opencode", Some(&self.registration.password))
+            .json(&serde_json::json!({"delivery":delivery})).send().await?;
+        if response.status().is_success() { return Ok(true); }
+        if matches!(response.status(), StatusCode::CONFLICT | StatusCode::NOT_FOUND) {
+            // Execution or another delivery pass can consume/change this item
+            // between GET and PATCH. Reconcile only this identity, never replay it.
+            let inbox = self.session_items(session, "inbox").await?;
+            let item = inbox.as_array().context("Invalid OpenCode inbox")?.iter().find(|item| item["id"] == id);
+            let Some(item) = item else { return Ok(false) };
+            if item["delivery"] == delivery {
+                return self.resume_existing_inbox_prompt(session, id, delivery, item).await;
+            }
+        }
+        anyhow::bail!("OpenCode inbox delivery HTTP {}", response.status().as_u16())
+    }
+
+    async fn resume_existing_inbox_prompt(&self, session: &str, id: &str, delivery: &str,
+        item: &serde_json::Value) -> Result<bool> {
+        if delivery == "queue" { return Ok(true); }
+        ensure!(item["type"] == "user", "Only user prompts support idempotent inbox wake");
+        // Native prompt admission reconciles the SAME ID and wakes execution.
+        // Keep the entire original payload, including native attachments.
+        let mut body = item["payload"].clone();
+        ensure!(body.is_object(), "Invalid OpenCode inbox payload");
+        body["id"] = serde_json::json!(id);
+        body["delivery"] = serde_json::json!(delivery);
+        body["resume"] = serde_json::json!(true);
+        let receipt = self.request(Method::POST, &format!("/api/session/{session}/prompt"), Some(body)).await?;
+        ensure!(receipt.as_ref().is_some_and(|value| value["data"]["id"] == id
+            && value["data"]["payload"] == item["payload"]), "OpenCode inbox wake receipt differs");
+        Ok(true)
     }
 
     /// Native interruption preserves changes and resumes only steering/control input.
