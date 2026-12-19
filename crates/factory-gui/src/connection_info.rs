@@ -363,18 +363,18 @@ impl ComponentTooltip {
     fn plain_text(&self) -> String {
         let mut text = [&self.name, &self.status, &self.version].into_iter()
             .filter(|text| !text.is_empty()).cloned().collect::<Vec<_>>().join("\n");
-        for (title, body) in self.sections() {
-            if !body.is_empty() { text.push_str(&format!("\n\n{title}\n{body}")); }
+        for body in self.sections() {
+            if !body.is_empty() { text.push_str(&format!("\n\n{body}")); }
         }
         text
     }
 
-    fn sections(&self) -> [(&'static str, String); 4] {
+    fn sections(&self) -> [String; 4] {
         [
-            (crate::tr!("Sync"), self.sync.clone()),
-            (crate::tr!("Ressourcen"), self.resources.join("\n")),
-            (crate::tr!("Aktivität"), self.activity.clone()),
-            (crate::tr!("Hinweise"), self.notes.clone()),
+            self.sync.clone(),
+            self.resources.join("\n"),
+            self.activity.clone(),
+            self.notes.clone(),
         ]
     }
 
@@ -388,14 +388,9 @@ impl ComponentTooltip {
         if !self.version.is_empty() {
             ui.add(egui::Label::new(egui::RichText::new(&self.version).small().color(MUTED)).wrap());
         }
-        for (title, body) in self.sections() {
+        for body in self.sections() {
             if body.is_empty() { continue; }
-            ui.scope(|ui| {
-                ui.style_mut().override_font_id = Some(egui::FontId::new(
-                    egui::TextStyle::Body.resolve(ui.style()).size,
-                    egui::FontFamily::Name("factory-bold".into())));
-                design::tooltip_section(ui, title);
-            });
+            ui.add_space(8.0);
             ui.add(egui::Label::new(body).wrap());
         }
     }
@@ -538,7 +533,7 @@ mod tests {
     }
 
     #[test]
-    fn component_tooltip_layout_separates_sync_resources_activity_and_notes_with_bold_headings() {
+    fn component_tooltip_layout_keeps_only_component_name_bold_without_section_headings() {
         for width in [280.0, 900.0] {
             let ctx = egui::Context::default();
             crate::app::configure_style(&ctx);
@@ -572,18 +567,21 @@ mod tests {
             assert!(version.galley.job.sections.iter().all(|s| s.format.color == MUTED));
             assert!(version.galley.job.sections[0].format.font_id.size < title.galley.job.sections[0].format.font_id.size);
             let mut previous = version;
-            for (heading, body) in info.sections() {
-                let heading = find(heading);
+            assert!(title.galley.job.sections.iter().all(|s| s.format.font_id.family
+                == egui::FontFamily::Name("factory-bold".into())));
+            for heading in [crate::tr!("Sync"), crate::tr!("Ressourcen"), crate::tr!("Aktivität"), crate::tr!("Hinweise")] {
+                assert!(!text.iter().any(|t| t.galley.text() == heading));
+                assert!(!info.plain_text().lines().any(|line| line == heading));
+            }
+            for body in info.sections() {
                 let body = find(&body);
-                assert!(heading.pos.y >= previous.pos.y + previous.galley.size().y + 8.0);
-                assert!(body.pos.y >= heading.pos.y + heading.galley.size().y);
-                assert!(heading.galley.job.sections.iter().all(|s| s.format.font_id.family
-                    == title.galley.job.sections[0].format.font_id.family));
-                assert_ne!(heading.galley.job.sections[0].format.font_id.family,
-                    body.galley.job.sections[0].format.font_id.family);
+                assert!(body.pos.y >= previous.pos.y + previous.galley.size().y + 8.0);
+                assert!(body.galley.job.sections.iter().all(|s| s.format.font_id.family
+                    != title.galley.job.sections[0].format.font_id.family));
                 previous = body;
             }
-            assert!(info.plain_text().contains("\n\nSync\nSync aktuell\n\n"));
+            assert_eq!(info.plain_text(),
+                "Test Runner\nOnline\nv1.2.3\n\nSync aktuell\n\nCPU 12 % · Host 30 %\nRAM 98 MiB (358 MiB)\n\nReviewer\n\nExample notice");
         }
     }
 
@@ -602,7 +600,8 @@ mod tests {
         });
         for shape in output.shapes {
             if let egui::Shape::Text(text) = shape.shape {
-                assert!(!info.sections().iter().any(|(heading, _)| text.galley.text() == *heading));
+                assert!(![crate::tr!("Sync"), crate::tr!("Ressourcen"), crate::tr!("Aktivität"), crate::tr!("Hinweise")]
+                    .contains(&text.galley.text()));
             }
         }
     }
