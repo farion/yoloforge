@@ -264,6 +264,62 @@ mod tests {
     }
 
     #[test]
+    fn new_chat_skips_checkout_history_and_continuation_restores_only_its_session_files() {
+        use crate::journal::Journal;
+        use factory_core::*;
+        use serde_json::json;
+        let state = tempfile::tempdir().unwrap();
+        let checkout = tempfile::tempdir().unwrap();
+        let workspace = checkout.path().canonicalize().unwrap();
+        let runner = RunnerId::new();
+        let path = state.path().join("journal.db");
+        let journal = Journal::open(&path, "http://test", runner).unwrap();
+        let files = vec![PromptFile::from_bytes("note.txt".into(), b"original").unwrap()];
+        let root = CommandId::new();
+        let stream = StreamId::new();
+        let old_root = CommandId::new();
+        let mut records = Vec::new();
+        // Include another native session in the SAME stream as well as a
+        // separate chat in the same checkout. Neither belongs to this history.
+        for (id, owner, continuation, has_files) in [
+            (old_root, stream, None, true),
+            (CommandId::new(), StreamId::new(), None, true),
+            (root, stream, None, false),
+            (CommandId::new(), stream, Some(root), true),
+            (CommandId::new(), stream, Some(root), false),
+        ] {
+            let mut command: RunnerCommand = serde_json::from_value(json!({
+                "id":id,"stream_id":owner,"runner_id":runner,"ownership_epoch":1,
+                "kind":"run_agent","state":"pending","created_unix_ms":1,
+                "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"hello",
+                    "profile":ExecutionProfile::default(),"files":if has_files {files.clone()} else {vec![]}}
+            })).unwrap();
+            command.agent_spec.as_mut().unwrap().continuation = continuation.map(|root_command_id|
+                SessionContinuation {root_command_id,previous_command_id:root_command_id});
+            let mut record = journal.receive(command).unwrap();
+            record.agent = Some(serde_json::from_value(json!({
+                "workspace":{"path":crate::workspace::git_path(&workspace).unwrap(),"branch":"chat-checkout","base_commit":""},
+                "endpoint":"http://test","session_attempted":true,"prompt_attempted":true,"inputs_cleaned":true,
+                "input_batches":if id==root {json!({files_digest(&files):files})} else {json!({})}
+            })).unwrap());
+            journal.save(&record).unwrap();
+            records.push(record);
+        }
+        // The text-only initial prompt has no inherited files. It must not
+        // restore older sessions even when they use the same stream/checkout.
+        restore_for_command(&journal, &workspace, &records[1].command.clone_with_new_id_for_test()).unwrap();
+        assert!(!workspace.join(ROOT).exists());
+        drop(journal);
+        let journal = Journal::open(&path, "http://test", runner).unwrap();
+        restore_for_command(&journal, &workspace, &records[3].command).unwrap();
+        for (index, record) in records.iter().enumerate() {
+            let restored = matches!(index, 2 | 3);
+            assert_eq!(workspace.join(ROOT).join(record.command.id.to_string()).exists(), restored);
+            assert_eq!(journal.record(record.command.id).unwrap().unwrap().agent.unwrap().inputs_cleaned, !restored);
+        }
+    }
+
+    #[test]
     fn exact_bytes_stable_paths_duplicate_names_and_no_git_changes() {
         let dir = workspace();
         let command = CommandId::new();
