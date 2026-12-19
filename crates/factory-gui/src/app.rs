@@ -1718,6 +1718,14 @@ impl App {
         self.project_notice(ToastKind::Success, None, message);
     }
 
+    fn write_failure_notice(&mut self, error: &Failure, project: Option<ProjectId>, message: impl Into<String>) {
+        // A request awaiting automatic recovery is not a user-facing failure.
+        // Keep its technical details in the log while the saved request retries.
+        if !error.uncertain {
+            self.project_notice(ToastKind::Error, project, message);
+        }
+    }
+
     pub(crate) fn project_notice(&mut self, kind: ToastKind, project: Option<ProjectId>, message: impl Into<String>) {
         self.push_toast(kind, self.toast_logo(project), message.into());
     }
@@ -3298,9 +3306,7 @@ impl App {
                             }
                         }
                         if let Err(error) = &result {
-                             self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
-                                crate::tr!("Änderung der Projektpause gespeichert. Die App gleicht sie automatisch ab.").into()
-                            } else { error.message.clone() });
+                            self.write_failure_notice(error, toast_project, error.message.clone());
                         }
                     }
                     let mut task_notice = None;
@@ -3328,7 +3334,7 @@ impl App {
                             }
                         }
                         if let Err(error) = &result {
-                            self.project_notice(ToastKind::Error, toast_project,
+                            self.write_failure_notice(error, toast_project,
                                 crate::tr!("Zurück zum Entwurf konnte nicht angefordert werden. Details stehen im Log."));
                             self.action_errors.push((crate::overview::now_ms(), format!("{}: {}", request.label, error.message)));
                         }
@@ -3360,9 +3366,8 @@ impl App {
                             }
                         }
                         if let Err(error) = &result {
-                            self.project_notice(if error.uncertain { ToastKind::Warning } else { ToastKind::Error }, toast_project,
-                                 if error.uncertain { crate::tr!("Gespeicherte Anfrage wird automatisch abgeglichen.") }
-                                else { crate::tr!("Aktion konnte nicht eingereiht werden. Öffne das Menü erneut. Details stehen im Log.") });
+                            self.write_failure_notice(error, toast_project,
+                                crate::tr!("Aktion konnte nicht eingereiht werden. Öffne das Menü erneut. Details stehen im Log."));
                             self.action_errors.push((crate::overview::now_ms(), format!("{}: {}", request.label, error.message)));
                         }
                     }
@@ -3402,7 +3407,7 @@ impl App {
                             }
                         }
                         if let Err(error) = &result {
-                             self.project_notice(ToastKind::Error, toast_project, if accept {
+                             self.write_failure_notice(error, toast_project, if accept {
                                  crate::tr!("Lösung konnte nicht angenommen werden. Details stehen im Log.")
                              } else { crate::tr!("Intent konnte nicht erneut eingereiht werden. Details stehen im Log.") });
                             self.action_errors.push((crate::overview::now_ms(), format!("{}: {}", request.label, error.message)));
@@ -3432,11 +3437,8 @@ impl App {
                             }
                         }
                         if let Err(error) = &result {
-                             self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
-                                crate::tr!("Die App gleicht die Zustellung automatisch ab.")
-                            } else {
-                                crate::tr!("Projekt konnte nicht gelöscht werden. Bitte den aktuellen Projektstand prüfen.")
-                            });
+                            self.write_failure_notice(error, toast_project,
+                                crate::tr!("Projekt konnte nicht gelöscht werden. Bitte den aktuellen Projektstand prüfen."));
                             self.action_errors.push((crate::overview::now_ms(), format!("{}: {}", request.label, error.message)));
                         }
                     }
@@ -3490,9 +3492,8 @@ impl App {
                         }
                         if let Err(error) = &result {
                             if !error.uncertain || !self.delivery_retry_after.contains_key(&id) {
-                                self.project_notice(ToastKind::Error, toast_project,
-                                    if error.uncertain { crate::tr!("Die App gleicht die Zustellung automatisch ab.") }
-                                    else if implementation { crate::tr!("Folgeprompt konnte nicht eingereiht werden. Der Entwurf bleibt erhalten.") }
+                                self.write_failure_notice(error, toast_project,
+                                    if implementation { crate::tr!("Folgeprompt konnte nicht eingereiht werden. Der Entwurf bleibt erhalten.") }
                                     else { crate::tr!("Diskussionsprompt konnte nicht gesendet werden. Der Entwurf bleibt erhalten.") });
                                 self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                                 if self.action_errors.len() > 50 { self.action_errors.remove(0); }
@@ -3534,9 +3535,8 @@ impl App {
                                 }
                             }
                         } else if let Err(error) = &result {
-                            self.project_notice(ToastKind::Error, toast_project,
-                                if error.uncertain { crate::tr!("Die App gleicht die Zustellung automatisch ab.") }
-                                else { crate::tr!("Diskussionsaktion abgelehnt. Prüfe, ob die laufende Antwort abgeschlossen ist.") });
+                            self.write_failure_notice(error, toast_project,
+                                crate::tr!("Diskussionsaktion abgelehnt. Prüfe, ob die laufende Antwort abgeschlossen ist."));
                         }
                     }
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
@@ -3555,11 +3555,8 @@ impl App {
                         }
                         if let Err(error) = &result {
                             if !error.uncertain || !self.delivery_retry_after.contains_key(&id) {
-                                self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
-                                    crate::tr!("Die App gleicht die Zustellung automatisch ab.")
-                                } else {
-                                    crate::tr!("Jetzt senden war nicht möglich. Die normale Zustellung bleibt unverändert.")
-                                });
+                                self.write_failure_notice(error, toast_project,
+                                    crate::tr!("Jetzt senden war nicht möglich. Die normale Zustellung bleibt unverändert."));
                                 self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                                 if self.action_errors.len() > 50 { self.action_errors.remove(0); }
                             }
@@ -3641,9 +3638,8 @@ impl App {
                         }
                         if let Err(error) = &result {
                             if !is_prompt {
-                                self.project_notice(ToastKind::Error, toast_project,
-                                if error.uncertain { crate::tr!("Die App gleicht die Zustellung automatisch ab.") }
-                                else { crate::tr!("Die Session-Steuerung konnte nicht gewechselt werden.") });
+                                self.write_failure_notice(error, toast_project,
+                                    crate::tr!("Die Session-Steuerung konnte nicht gewechselt werden."));
                                 self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                             }
                         }
@@ -3739,11 +3735,7 @@ impl App {
                                 }
                             }
                             Err(error) if session_prompt_target(&request).is_none() => {
-                                if error.uncertain {
-                                    self.notice(crate::tr!("Die App gleicht die Zustellung automatisch ab."));
-                                } else {
-                                    self.notice_error(error.message.clone());
-                                }
+                                self.write_failure_notice(error, toast_project, error.message.clone());
                                 self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                             }
                             Err(_) => {}
@@ -3785,12 +3777,8 @@ impl App {
                             self.action_errors.push((crate::overview::now_ms(), format!("Session-Prompt ({} · {}): {}", request.server, request.path, error.message)));
                             if self.action_errors.len() > 50 { self.action_errors.remove(0); }
                             if !error.uncertain || !self.delivery_retry_after.contains_key(&id) {
-                                self.project_notice(if error.uncertain { ToastKind::Warning } else { ToastKind::Error }, toast_project,
-                                    if error.uncertain {
-                                        crate::tr!("Prompt-Übertragung fehlgeschlagen: {}. Die Anfrage wird automatisch abgeglichen; Text und Anhänge bleiben gespeichert.", error.message)
-                                    } else {
-                                        crate::tr!("Session-Prompt nicht gesendet: {}", error.message)
-                                    });
+                                self.write_failure_notice(error, toast_project,
+                                    crate::tr!("Session-Prompt nicht gesendet: {}", error.message));
                             }
                         }
                     }
@@ -3815,10 +3803,9 @@ impl App {
                             if let Err(error) = &result {
                                 self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                                 if self.action_errors.len() > 50 { self.action_errors.remove(0); }
+                                self.write_failure_notice(error, toast_project,
+                                    crate::tr!("Der Intent konnte nicht gelöscht werden."));
                             }
-                            self.notice(if result.as_ref().is_err_and(|error| error.uncertain) {
-                                crate::tr!("Die App gleicht die Zustellung automatisch ab.")
-                            } else { crate::tr!("Der Intent konnte nicht gelöscht werden.") });
                         }
                     }
                     let project_update = self.settings.pending.iter().any(|r| r.id == id
@@ -3827,11 +3814,8 @@ impl App {
                         if self.settings.pending.iter().any(|r| r.id == id
                             && r.method == "POST" && r.path.starts_with("/v1/questions/") && r.path.ends_with("/answer"))
                         {
-                             self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
-                                 crate::tr!("Antwort gespeichert. Die App gleicht sie automatisch ab.")
-                            } else {
-                                crate::tr!("Antwort konnte nicht abgegeben werden. Der Entwurf bleibt erhalten.")
-                            });
+                            self.write_failure_notice(error, toast_project,
+                                crate::tr!("Antwort konnte nicht abgegeben werden. Der Entwurf bleibt erhalten."));
                             self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                             if self.action_errors.len() > 50 { self.action_errors.remove(0); }
                         }
@@ -3955,7 +3939,7 @@ impl App {
                                     if !error.uncertain { task.sync_request = None; }
                                 }
                                 self.action_errors.push((crate::overview::now_ms(), crate::tr!("Offline-Aufgabe ({}): {}", local.project_name, error.message)));
-                                 self.project_notice(ToastKind::Error, toast_project, crate::tr!("Offline-Aufgabe konnte noch nicht übertragen werden. Sie bleibt lokal erhalten."));
+                                 self.write_failure_notice(error, toast_project, crate::tr!("Offline-Aufgabe konnte noch nicht übertragen werden. Sie bleibt lokal erhalten."));
                             }
                         }
                         self.settings_dirty = true;
@@ -3971,11 +3955,8 @@ impl App {
                             self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                             if self.action_errors.len() > 50 { self.action_errors.remove(0); }
                             if !error.uncertain || first_failure {
-                                self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
-                                    crate::tr!("Bestätigung fehlt. Die Anfrage wird erneut geprüft; bitte nicht nochmals absenden.")
-                                } else {
-                                    crate::tr!("Intent konnte nicht gespeichert werden. Dein Entwurf bleibt erhalten. Details stehen im Log.")
-                                });
+                                self.write_failure_notice(error, toast_project,
+                                    crate::tr!("Intent konnte nicht gespeichert werden. Dein Entwurf bleibt erhalten. Details stehen im Log."));
                             }
                         }
                         if error.uncertain {

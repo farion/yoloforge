@@ -7613,8 +7613,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 toast("Verbinde dich mit der Factory der gespeicherten Anfrage: "+pending.getString("base"));return;
             }
         }catch(Exception ignored){}
-        toast(online?"Der vorherige Auftrag wird automatisch abgeglichen."
-            :"Der Auftrag bleibt gespeichert. Stelle die Verbindung zur Factory wieder her.");
+        if(!online)toast("Der Auftrag bleibt gespeichert. Stelle die Verbindung zur Factory wieder her.");
     }
     private boolean clearSentDraft(String key,JSONObject content,JSONObject attachments,String... fields)throws Exception{
         synchronized(Vault.class){
@@ -7681,13 +7680,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                          refresh();
                       }
                      if(liveConversation!=null&&path.startsWith("/v1/questions/"))liveConversation.answerRejected(path);
-                }else if(sessionPromptPath(path)){
-                    if(!requestId.equals(deliveryPromptNotice)){
-                        deliveryPromptNotice=requestId;
-                        toast(getString(R.string.prompt_transfer_retry,failure.getMessage()));
-                    }
-                }else if(!reconcile){
-                    deliveryNotice();
                 }
             });
             return;

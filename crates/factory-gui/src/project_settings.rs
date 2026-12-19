@@ -482,7 +482,6 @@ impl ProjectSettings {
                 }
             }
             Err(error) if error.uncertain => {
-                app.project_notice(crate::app::ToastKind::Info, self.project, crate::tr!("Die App gleicht die Zustellung automatisch ab."));
                 batch.retry_needed = true;
                 self.batch = Some(batch);
                 self.store_batch(app, project);

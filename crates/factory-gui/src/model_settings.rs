@@ -1685,7 +1685,6 @@ fn settled_save(
         .is_some_and(|r| r.as_ref().is_err_and(|e| e.uncertain))
     {
         app.responses.remove(&id);
-        app.project_notice(crate::app::ToastKind::Info, None, crate::tr!("Die App gleicht die Zustellung automatisch ab."));
         return None;
     }
     app.responses.remove(&id)
