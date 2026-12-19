@@ -199,7 +199,7 @@ mod tests {
             "--workspace-root",root.to_str().unwrap()]).unwrap();
         let output = prepare(&journal, &mut record, &args, &crate::startup::Updates::default()).await;
         let CommandOutput::Workspace { workspace } = output else { panic!("{output:?}"); };
-        assert_eq!(Path::new(&workspace.path), checkout.canonicalize().unwrap());
+        assert_eq!(Path::new(&workspace.path).canonicalize().unwrap(), checkout.canonicalize().unwrap());
         assert!(workspace.base_commit.is_empty(), "Chat does not inspect or pin HEAD");
         assert!(!root.exists());
         assert!(!workspace::has_plan(&journal, &record.command).unwrap(), "Chat creates no worktree plan");
