@@ -63,7 +63,7 @@ final class ProviderUsageView {
             paint.setColor(remaining==null?0xff656b76:0xff343b48);
             canvas.drawRoundRect(0,top,getWidth(),bottom,radius,radius,paint);
             if(remaining!=null&&remaining>0){
-                paint.setColor(remaining<=5?FactoryStyle.RED:remaining<=20?FactoryStyle.AMBER:FactoryStyle.GREEN);
+                paint.setColor(ProviderUsage.barColor(remaining,timeRemaining));
                 canvas.drawRoundRect(0,top,getWidth()*remaining.floatValue()/100f,bottom,radius,radius,paint);
             }
             if(timeRemaining!=null){

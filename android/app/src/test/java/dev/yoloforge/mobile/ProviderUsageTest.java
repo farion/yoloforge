@@ -6,6 +6,22 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProviderUsageTest {
+    @Test public void quotaColorUsesPercentagePointDeficitLikeDesktop(){
+        double[][] cases={{50.01,0.5},{50,0.5},{49.99,0.5},{30,0.5},{10,0.5},
+            {9.99,0.5},{60,1},{59.99,1},{5,0.04},{0,0.2}};
+        int[] colors={FactoryStyle.GREEN,FactoryStyle.GREEN,ProviderUsage.ORANGE,
+            ProviderUsage.ORANGE,ProviderUsage.ORANGE,FactoryStyle.RED,ProviderUsage.ORANGE,
+            FactoryStyle.RED,FactoryStyle.GREEN,ProviderUsage.ORANGE};
+        for(int i=0;i<cases.length;i++){
+            assertEquals(colors[i],ProviderUsage.barColor(cases[i][0],cases[i][1]));
+        }
+        assertEquals(FactoryStyle.MUTED,ProviderUsage.barColor(null,0.5));
+        assertEquals(FactoryStyle.RED,ProviderUsage.barColor(0.0,null));
+        assertEquals(FactoryStyle.RED,ProviderUsage.barColor(5.0,null));
+        assertEquals(FactoryStyle.AMBER,ProviderUsage.barColor(20.0,null));
+        assertEquals(FactoryStyle.GREEN,ProviderUsage.barColor(20.01,null));
+    }
+
     private JSONObject usage(String access,String provider,String name)throws Exception{
         return new JSONObject().put("access_id",access).put("provider_id",provider).put("name",name);
     }

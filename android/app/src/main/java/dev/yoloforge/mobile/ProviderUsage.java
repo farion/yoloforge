@@ -8,6 +8,18 @@ import java.util.Locale;
 
 /** Only provider-reported quotas. Never estimate from local token counters. */
 final class ProviderUsage {
+    static final int ORANGE=0xfff49136;
+
+    static int barColor(Double remaining,Double timeRemaining){
+        if(remaining==null)return FactoryStyle.MUTED;
+        if(timeRemaining!=null){
+            double deficit=timeRemaining*100-remaining;
+            return deficit>40?FactoryStyle.RED:deficit>0?ORANGE:FactoryStyle.GREEN;
+        }
+        // Keep absolute quota warnings when the provider supplies no reset time.
+        return remaining<=5?FactoryStyle.RED:remaining<=20?FactoryStyle.AMBER:FactoryStyle.GREEN;
+    }
+
     interface Reader {Object read(String path)throws Exception;}
     record Read(JSONArray rows,String error){}
 

@@ -2,6 +2,19 @@ use crate::{app::{App, AMBER, GREEN, MUTED, RED}, design};
 use factory_protocol::provider_usage::{ProviderUsage, UsageIssue};
 use std::time::{Duration, Instant};
 
+const ORANGE: egui::Color32 = egui::Color32::from_rgb(244, 145, 54);
+
+fn bar_color(remaining: Option<f64>, time_remaining: Option<f64>) -> egui::Color32 {
+    let Some(percent)=remaining else {return MUTED;};
+    if let Some(time)=time_remaining {
+        let deficit=time*100.0-percent;
+        if deficit>40.0 {RED} else if deficit>0.0 {ORANGE} else {GREEN}
+    } else {
+        // Keep absolute quota warnings when the provider supplies no reset time.
+        if percent<=5.0 {RED} else if percent<=20.0 {AMBER} else {GREEN}
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     scope: Option<(u64,factory_core::BootId)>,
@@ -121,6 +134,7 @@ fn reset_countdown(value: &ProviderUsage, online: bool, now: u64) -> Option<Stri
 
 fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: Option<&str>) {
     let remaining=online.then(||value.remaining_percent(now)).flatten();
+    let time_remaining=online.then(||value.remaining_time_fraction(now)).flatten();
     let width=(ui.available_width()-28.0).max(0.0);
     // No icon: start at the navigation's leading content edge, not its label column.
     let label=remaining.map_or_else(||"—".into(),|percent|format!("{percent:.0} %"));
@@ -154,18 +168,13 @@ fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: 
     }
     ui.painter().galley(egui::pos2(rect.right()-right.size().x,rect.top()+4.0),right,MUTED);
     let bar=egui::Rect::from_min_size(egui::pos2(rect.left(),rect.top()+bar_top),egui::vec2(rect.width(),4.0));
-    let color=match remaining {
-        None=>MUTED,
-        Some(percent) if percent<=5.0=>RED,
-        Some(percent) if percent<=20.0=>AMBER,
-        _=>GREEN,
-    };
+    let color=bar_color(remaining,time_remaining);
     ui.painter().rect_filled(bar,2,if remaining.is_some() {design::SEPARATOR_COLOR} else {MUTED.gamma_multiply(0.45)});
     if let Some(percent)=remaining {
         let fill=egui::Rect::from_min_size(bar.min,egui::vec2(bar.width()*percent as f32/100.0,bar.height()));
         ui.painter().rect_filled(fill,2,color);
     }
-    if let Some(time_remaining)=online.then(||value.remaining_time_fraction(now)).flatten() {
+    if let Some(time_remaining)=time_remaining {
         let x=bar.left()+bar.width()*time_remaining as f32;
         ui.painter().line_segment([
             egui::pos2(x,bar.center().y-5.0),egui::pos2(x,bar.center().y+5.0),
@@ -204,6 +213,22 @@ pub(crate) fn menu(ui: &mut egui::Ui, app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quota_color_compares_remaining_time_using_percentage_points() {
+        for (remaining,time,color) in [
+            (50.01,0.5,GREEN),(50.0,0.5,GREEN),(49.99,0.5,ORANGE),
+            (30.0,0.5,ORANGE),(10.0,0.5,ORANGE),(9.99,0.5,RED),
+            (60.0,1.0,ORANGE),(59.99,1.0,RED),(5.0,0.04,GREEN),
+            (0.0,0.2,ORANGE),
+        ] {
+            assert_eq!(bar_color(Some(remaining),Some(time)),color);
+        }
+        assert_eq!(bar_color(None,Some(0.5)),MUTED);
+        for (remaining,color) in [(0.0,RED),(5.0,RED),(20.0,AMBER),(20.01,GREEN)] {
+            assert_eq!(bar_color(Some(remaining),None),color);
+        }
+    }
+
     #[test]
     fn row_names_the_provider_behind_the_access() {
         use factory_protocol::models::{CLAUDE_AGENT_ACCESS, COPILOT_ACCESS_PREFIX, KeyModelProvider};
