@@ -14,6 +14,11 @@ Desktop und Android teilen die Statusnamen, Farben und Tooltip-Beschreibungen.
 Der konkrete Runner-Wiederanlaufschritt wird als typisierte Aktion übertragen;
 Diagnosetexte bestimmen keinen Intent-Status.
 
+Seit Schema 146 gibt es keine manuelle Pause/Fortsetzen-Aktion für einzelne Intents.
+Der Scheduler löst bestehende manuelle Pausen automatisch auf; eingefrorene Container
+werden vom zuständigen Runner aufgetaut. Projektpausen, interne Stopps bei Löschung
+und technische Fehlerbehandlung bleiben erhalten.
+
 Seit Schema 97 bleiben technisch abgeschlossene Intents in `Wartet auf Abnahme`,
 bis ein Benutzer den Intent abnimmt. `accepted` erscheint als `Abgeschlossen` im Archiv.
 Die Abnahme verändert weder das Git-Ergebnis noch die bisherige Session.
@@ -28,7 +33,7 @@ Es werden ausschließlich die unten aufgeführten Statuskennungen akzeptiert.
 Lokale Änderungen werden ausschließlich
 nach ausdrücklichem Einreichen zur Factory übertragen.
 
-Erforderliches koordiniertes Update: Factory/API (Schema 135, typed-intent-state-v4),
+Erforderliches koordiniertes Update: Factory/API (Schema 146, typed-intent-state-v4),
 Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich
 abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 
@@ -147,10 +152,10 @@ ist sein Icon lila und animiert nicht.
 | `validation_compacting` | Context wird komprimiert | Compacting context | Validierung | working |
 | `validation_compaction_reconciling` | Compaction wird abgeglichen | Reconciling compaction | Validierung | technical |
 | `execution_pausing` | Pausieren | Pausing | Implementer | working |
-| `execution_paused` | Pausiert | Paused | Implementer | user |
+| `execution_paused` | Wartet auf automatische Fortsetzung | Waiting for automatic resumption | Implementer | technical |
 | `execution_resuming` | Fortsetzen | Resuming | Implementer | working |
 | `validation_pausing` | Pausieren | Pausing | Validierung | working |
-| `validation_paused` | Pausiert | Paused | Validierung | user |
+| `validation_paused` | Wartet auf automatische Fortsetzung | Waiting for automatic resumption | Validierung | technical |
 | `validation_resuming` | Fortsetzen | Resuming | Validierung | working |
 | `execution_control_failure` | Session-Steuerungsfehler | Session control error | Implementer | error |
 | `validation_control_failure` | Session-Steuerungsfehler | Session control error | Validierung | error |

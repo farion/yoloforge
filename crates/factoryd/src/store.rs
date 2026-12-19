@@ -29,7 +29,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 145;
+pub const SCHEMA_VERSION: u32 = 146;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -602,6 +602,14 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/145_history_attachment_blobs.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=145")?;
             version=145;
+        }
+        if version == 145 {
+            // Former manual Intent pauses now wait for automatic release, not
+            // user input. Refresh the relational attention predicate as well.
+            intent_state::install_contract(&tx)
+                .map_err(|error|anyhow::anyhow!("Automatic Intent pause release contract migration failed: {error:?}"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=146")?;
+            version=146;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         tx.normalized_history.set(true);

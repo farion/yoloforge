@@ -453,7 +453,7 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn stateless_pause_and_compaction_operations_preserve_phase_color_and_resume_permissions() {
+    fn stateless_internal_pause_and_compaction_operations_never_offer_manual_resume() {
         for review in [false,true] {
             let column=if review {TicketState::Validating.overview()} else {TicketState::InProgress.overview()};
             for pause in [PauseState::Requested,PauseState::InterruptUnverified,PauseState::ResumeRequested] {
@@ -465,9 +465,9 @@ mod tests {
             for pause in [PauseState::Frozen,PauseState::HeldBeforeExecution,PauseState::SessionInterrupted] {
                 let state=pause_operation(pause,review).unwrap();
                 assert_eq!(state.overview(),column);
-                assert_eq!(state.pill_status(),"user");
-                assert!(state.requires_attention());
-                assert!(state.permits("resume"));
+                assert_eq!(state.pill_status(),"technical");
+                assert!(!state.requires_attention());
+                assert!(!state.permits("resume"));
             }
             assert!(pause_operation(PauseState::Released,review).is_none());
             for (compaction,pill) in [(CompactionState::Requested,"technical"),

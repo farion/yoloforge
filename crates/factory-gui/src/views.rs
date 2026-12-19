@@ -2650,24 +2650,6 @@ impl App {
                                 self.edit_task(id);
                             }
                         }
-                        if let Some(command)=factory_protocol::intent_resume_command(&ticket,&snapshot.commands) {
-                            if let Some(stream)=snapshot.streams.iter().find(|stream|stream.id==command.stream_id
-                                && stream.runner_id==command.runner_id && stream.ownership_epoch==command.ownership_epoch) {
-                                if design::button(ui,egui::Button::new(crate::tr!("Fortsetzen")),design::offline(self.online)).clicked() {
-                                    self.write(crate::tr!("Fortsetzen"),"POST",format!("/v1/streams/{}/control",stream.id),
-                                        json!(SetControl {request_id:RequestId::new(),expected_revision:stream.revision,action:ControlAction::Resume}));
-                                }
-                            }
-                        }
-                        if let Some(command)=factory_protocol::intent_pause_command(&ticket,&snapshot.commands) {
-                            if let Some(stream)=snapshot.streams.iter().find(|stream|stream.id==command.stream_id
-                                && stream.runner_id==command.runner_id && stream.ownership_epoch==command.ownership_epoch) {
-                                if design::button(ui,egui::Button::new(crate::tr!("Pausieren")),design::offline(self.online)).clicked() {
-                                    self.write(crate::tr!("Pausieren"),"POST",format!("/v1/streams/{}/control",stream.id),
-                                        json!(SetControl {request_id:RequestId::new(),expected_revision:stream.revision,action:ControlAction::Pause}));
-                                }
-                            }
-                        }
                         if intent_has_blocker(&ticket) && !problems.iter().any(|(problem, _)| !problem.reason.trim().is_empty()) {
                             let detail = intent_blocker_detail(&snapshot, &ticket).or_else(||
                                 (ticket.status != TicketState::RecoveryQueued
@@ -4714,7 +4696,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn intent_pause_and_resume_actions_fit_the_first_frame_in_both_languages() {
+    fn intent_details_never_offer_manual_pause_or_resume_in_either_language() {
         fn text_rect(shape:&egui::Shape,text:&str)->Option<egui::Rect> {
             match shape {
                 egui::Shape::Text(shape) if shape.galley.text()==text=>
@@ -4725,7 +4707,7 @@ mod tests {
         }
         for language in [crate::i18n::Language::German,crate::i18n::Language::English] {
             for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,900.0)] {
-                for (state,resume) in [(TicketState::InProgress,false),(TicketState::ExecutionPaused,true)] {
+                for state in [TicketState::InProgress,TicketState::ExecutionPaused,TicketState::ValidationPaused] {
                     let mut app=crate::tests::fixture();
                     crate::i18n::set_language(language);
                     let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -4738,10 +4720,10 @@ mod tests {
                         screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
                         ..Default::default()
                     },|ctx| {egui::CentralPanel::default().show(ctx,|ui|app.session_tab(ui));});
-                    let label=if resume {crate::tr!("Fortsetzen")} else {crate::tr!("Pausieren")};
-                    let rect=frame.shapes.iter().find_map(|shape|text_rect(&shape.shape,label))
-                        .unwrap_or_else(||panic!("Missing {label} at {size:?}"));
-                    assert!(egui::Rect::from_min_size(egui::Pos2::ZERO,size).contains_rect(rect),"{rect:?}");
+                    for label in ["Fortsetzen","Pausieren","Resume","Pause"] {
+                        assert!(frame.shapes.iter().all(|shape|text_rect(&shape.shape,label).is_none()),
+                            "Unexpected {label} at {size:?}");
+                    }
                 }
             }
         }

@@ -53,7 +53,7 @@ def outputs():
         if key.startswith("progress_"):
             assert set(value.split(",")) <= {row[1] for row in rows}, key
     allowed = {"edit", "cancel", "prompt", "retry", "validate", "reopen", "enqueue",
-               "answer", "implement", "close", "reconcile", "handoff", "approve", "accept", "manual", "implementation_prompt", "resume"}
+               "answer", "implement", "close", "reconcile", "handoff", "approve", "accept", "manual", "implementation_prompt"}
     for row in rows:
         parent = next(candidate for candidate in rows if candidate[1] == row[2])
         assert parent[1] == parent[2]
@@ -138,6 +138,10 @@ def outputs():
               "Desktop und Android teilen die Statusnamen, Farben und Tooltip-Beschreibungen.",
               "Der konkrete Runner-Wiederanlaufschritt wird als typisierte Aktion übertragen;",
              "Diagnosetexte bestimmen keinen Intent-Status.", "",
+             "Seit Schema 146 gibt es keine manuelle Pause/Fortsetzen-Aktion für einzelne Intents.",
+             "Der Scheduler löst bestehende manuelle Pausen automatisch auf; eingefrorene Container",
+             "werden vom zuständigen Runner aufgetaut. Projektpausen, interne Stopps bei Löschung",
+             "und technische Fehlerbehandlung bleiben erhalten.", "",
              "Seit Schema 97 bleiben technisch abgeschlossene Intents in `Wartet auf Abnahme`,",
             "bis ein Benutzer den Intent abnimmt. `accepted` erscheint als `Abgeschlossen` im Archiv.",
             "Die Abnahme verändert weder das Git-Ergebnis noch die bisherige Session.",
@@ -150,7 +154,7 @@ def outputs():
              "Es werden ausschließlich die unten aufgeführten Statuskennungen akzeptiert.",
              "Lokale Änderungen werden ausschließlich",
             "nach ausdrücklichem Einreichen zur Factory übertragen.", "",
-               "Erforderliches koordiniertes Update: Factory/API (Schema 135, typed-intent-state-v4),",
+               "Erforderliches koordiniertes Update: Factory/API (Schema 146, typed-intent-state-v4),",
            "Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich",
            "abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.", "",
             "Pill-Status (einschließlich Rahmen und Statusicons): ready = grün, working = blau,",

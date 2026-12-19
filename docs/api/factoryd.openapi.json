@@ -34916,11 +34916,10 @@
             "code": "execution_paused",
             "overview": "Implementer",
             "labels": {
-              "de": "Pausiert",
-              "en": "Paused"
+              "de": "Wartet auf automatische Fortsetzung",
+              "en": "Waiting for automatic resumption"
             },
             "actions": [
-              "resume",
               "cancel"
             ]
           },
@@ -34950,11 +34949,10 @@
             "code": "validation_paused",
             "overview": "Validation",
             "labels": {
-              "de": "Pausiert",
-              "en": "Paused"
+              "de": "Wartet auf automatische Fortsetzung",
+              "en": "Waiting for automatic resumption"
             },
             "actions": [
-              "resume",
               "cancel"
             ]
           },

@@ -202,6 +202,60 @@ fn interrupted_resume_matches(command:Option<CommandId>,active:Option<&RunnerCom
         && active.kind==CommandKind::RunAgent && active.state==CommandState::Accepted)
 }
 
+// controls are created only by the manual stream API or by intent deletion.
+// Include Reviewer streams as well as implementation streams; deletion and
+// termination retain their independent stop protocol.
+const INTENT_STREAM_SQL: &str = "SELECT EXISTS(
+    SELECT 1 FROM stream_tickets WHERE stream_id=$1
+    UNION ALL
+    SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
+        WHERE c.stream_id=$1 AND a.review_of IS NOT NULL)";
+
+fn automatic_release_state(control:&StreamControl,active:Option<&RunnerCommand>,internal_stop:bool)->Option<PauseState> {
+    if internal_stop {return None;}
+    match control.state {
+        PauseState::HeldBeforeExecution=>Some(PauseState::Released),
+        PauseState::SessionInterrupted if interrupted_resume_matches(control.command_id,active)=>
+            Some(PauseState::Released),
+        PauseState::Frozen if control.proof.as_ref().is_some_and(|p|p.frozen)
+            && active.is_some_and(|c|Some(c.id)==control.command_id
+                && c.kind==CommandKind::RunAgent && c.state==CommandState::Accepted)=>
+            Some(PauseState::ResumeRequested),
+        // Let the owning Runner finish an in-flight stop or report its concrete
+        // control error before changing the requested operation.
+        _=>None,
+    }
+}
+
+pub(super) fn release_manual_intent_pauses(tx:&Transaction<'_>)->Result<()> {
+    for mut control in query(tx,"WHERE state IN ('held_before_execution','session_interrupted','frozen')
+        AND (EXISTS(SELECT 1 FROM stream_tickets st WHERE st.stream_id=controls.stream_id)
+            OR EXISTS(SELECT 1 FROM command_agents a JOIN commands c ON c.id=a.command_id
+                WHERE c.stream_id=controls.stream_id AND a.review_of IS NOT NULL))",[])? {
+        let internal_stop=super::termination::active(tx,control.stream_id)?
+            || control.command_id.map(|id|super::tasks::deletion_stop_requested(tx,id)).transpose()?.unwrap_or(false);
+        let active=super::command_storage::select(tx,
+            "SELECT id FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted') LIMIT 1",
+            [control.stream_id.to_string()])?.pop();
+        let Some(state)=automatic_release_state(&control,active.as_ref(),internal_stop) else {continue;};
+        control.action=ControlAction::Resume;
+        control.request_id=RequestId::new();
+        control.retry=None;
+        control.state=state;
+        control.summary=if state==PauseState::ResumeRequested {
+            "Former manual Intent pause released automatically; awaiting owning Runner thaw"
+        } else {
+            "Former manual Intent pause released automatically; same session continues"
+        }.into();
+        save(tx,&control)?;
+        let mut owner=super::work::stream(tx,control.stream_id)?;
+        let status=active.as_ref().map_or(control.previous_status,|c|
+            if c.state==CommandState::Pending {StreamState::Queued} else {StreamState::Running});
+        super::work::save_stream(tx,&mut owner,status)?;
+    }
+    Ok(())
+}
+
 impl Store {
     /// Explicit operator retry of the same uncertain freezer transition. Never
     /// adopts a new runtime or releases the command's reservation by itself.
@@ -230,6 +284,9 @@ impl Store {
     pub fn set_control(&self, id: StreamId, body: SetControl) -> Result<StreamControl> {
         self.mutate(body.request_id,&format!("stream.control/{id}"),&body,|tx| {
             if super::termination::active(tx,id)? {return Err(StoreError::WorkConflict);}
+            if tx.query_row(INTENT_STREAM_SQL,[id.to_string()],|row|row.get::<_,bool>(0))? {
+                return Err(StoreError::Invalid("Manual Intent pause and resume are not supported"));
+            }
             let mut owner=super::work::stream(tx,id)?;
             if owner.revision!=body.expected_revision {return Err(StoreError::RevisionConflict(owner.revision));}
             let previous=load(tx,id)?;
@@ -424,6 +481,40 @@ mod relational_tests {
             stream_id:StreamId::new(),request_id:RequestId::new(),command_id:Some(CommandId::new()),
             state:PauseState::ResumeRequested,summary:"Awaiting thaw verification — keep reservation".into(),
             previous_status:StreamState::WaitingInput,
+        }
+    }
+
+    #[test]
+    fn stateless_former_manual_pauses_release_without_replacing_the_execution() {
+        let mut control=example();
+        let active:RunnerCommand=serde_json::from_value(serde_json::json!({
+            "id":control.command_id.unwrap(),"stream_id":control.stream_id,"runner_id":RunnerId::new(),
+            "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1
+        })).unwrap();
+        control.action=ControlAction::Pause;
+        control.state=PauseState::HeldBeforeExecution;
+        assert_eq!(automatic_release_state(&control,None,false),Some(PauseState::Released));
+        assert_eq!(automatic_release_state(&control,None,true),None);
+        control.state=PauseState::SessionInterrupted;
+        assert_eq!(automatic_release_state(&control,Some(&active),false),Some(PauseState::Released));
+        assert_eq!(automatic_release_state(&control,None,false),Some(PauseState::Released));
+        assert_eq!(automatic_release_state(&control,Some(&active),true),None);
+        control.state=PauseState::Frozen;
+        assert_eq!(automatic_release_state(&control,Some(&active),false),None);
+        control.proof.as_mut().unwrap().frozen=true;
+        assert_eq!(automatic_release_state(&control,Some(&active),false),Some(PauseState::ResumeRequested));
+        assert_eq!(automatic_release_state(&control,Some(&active),true),None);
+        assert_eq!(automatic_release_state(&control,None,false),None);
+        let mut unrelated=active.clone();
+        unrelated.id=CommandId::new();
+        assert_eq!(automatic_release_state(&control,Some(&unrelated),false),None);
+        control.state=PauseState::SessionInterrupted;
+        assert_eq!(automatic_release_state(&control,Some(&unrelated),false),None);
+        for state in [PauseState::Requested,PauseState::InterruptUnverified,
+            PauseState::ResumeRequested,PauseState::Released] {
+            control.state=state;
+            assert_eq!(automatic_release_state(&control,Some(&active),false),None,
+                "Do not replace an in-flight stop, thaw or concrete control error");
         }
     }
 

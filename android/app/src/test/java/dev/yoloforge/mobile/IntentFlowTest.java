@@ -108,36 +108,12 @@ public final class IntentFlowTest {
         }
     }
 
-    @Test public void pauseAndResumeUseTheIntentsOwnStreamAndCurrentReviewSource() throws Exception {
-        JSONObject worker=new JSONObject().put("id","worker").put("stream_id","work").put("runner_id","runner")
-            .put("ownership_epoch",1).put("state","accepted").put("kind","run_agent").put("created_unix_ms",1);
-        JSONObject reviewer=new JSONObject().put("id","reviewer").put("stream_id","review").put("runner_id","runner")
-            .put("ownership_epoch",1).put("state","accepted").put("kind","run_agent").put("created_unix_ms",2)
-            .put("agent_spec",new JSONObject().put("review_of","intent").put("review_source","worker"));
-        JSONObject unrelated=new JSONObject(reviewer.toString()).put("id","unrelated").put("created_unix_ms",3)
-            .put("agent_spec",new JSONObject().put("review_of","intent").put("review_source","another-worker"));
-        JSONObject work=new JSONObject().put("id","work").put("runner_id","runner").put("ownership_epoch",1);
-        JSONObject review=new JSONObject().put("id","review").put("runner_id","runner").put("ownership_epoch",1);
-        IntentFlow flow=new IntentFlow(new JSONObject().put("commands",new JSONArray().put(worker).put(reviewer).put(unrelated))
-            .put("streams",new JSONArray().put(work).put(review)));
-        JSONObject ticket=new JSONObject().put("id","intent").put("execution_command","worker").put("status","execution_paused");
-        assertEquals("work",flow.resumeStream(ticket).getString("id"));
-        assertNull(flow.pauseStream(ticket));
-        ticket.put("status","in_progress");
-        assertEquals("work",flow.pauseStream(ticket).getString("id"));
-        assertNull(flow.resumeStream(ticket));
-        ticket.put("status","execution_resuming");
-        assertNull(flow.pauseStream(ticket));
-        assertNull(flow.resumeStream(ticket));
-        ticket.put("status","validation_paused");
-        assertEquals("review",flow.resumeStream(ticket).getString("id"));
-        review.put("ownership_epoch",2);
-        assertNull(flow.resumeStream(ticket));
-        review.put("ownership_epoch",1);
-        ticket.put("status","validating");
-        assertEquals("review",flow.pauseStream(ticket).getString("id"));
-        ticket.put("execution_command","missing");
-        assertNull(flow.pauseStream(ticket));
+    @Test public void legacyPausedIntentsWaitForAutomaticReleaseWithoutManualActions() {
+        for(IntentState state:List.of(IntentState.ExecutionPaused,IntentState.ValidationPaused)){
+            assertFalse(state.permits("resume"));
+            assertFalse(state.permits("pause"));
+            assertEquals("technical",state.pillStatus());
+        }
     }
 
     @Test public void actualFailuresAreRedAndTheirTooltipKeepsTheConcreteCause() throws Exception {
