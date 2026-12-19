@@ -2637,8 +2637,8 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     let (text, markers) = render(&mut app, vec![]);
     assert_eq!(markers, [crate::conversation::PENDING_PROMPT_MARKER]);
     assert!(!text.iter().any(|line| line == crate::tr!("Die App gleicht die Zustellung automatisch ab.")));
-    assert_eq!(app.notices.len(), notices + 1);
-    assert!(app.notices.last().unwrap().0.contains("Network timeout"));
+    assert_eq!(app.notices.len(), notices, "Automatic delivery recovery must not produce an error toast");
+    assert!(app.action_errors.last().unwrap().1.contains("Network timeout"));
     assert_eq!(app.settings.pending[0].body,original_body);
     assert_eq!(app.session_prompts[&root].draft.prompt,prompt);
     assert_eq!(app.session_prompts[&root].draft.files[0].name,"note.txt");
@@ -2646,7 +2646,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
         message: "Network timeout again".into(), uncertain: true,
     })));
     app.receive();
-    assert_eq!(app.notices.len(), notices + 1, "Delivery retries must not repeat the toast");
+    assert_eq!(app.notices.len(), notices, "Delivery retries stay in the log, not in error toasts");
     assert_eq!(app.settings.pending.len(), 1);
     app.backend.emit_for_test(Event::Request(request, Ok(json!(turn))));
     app.receive();
@@ -2654,7 +2654,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     assert_eq!(markers, [crate::conversation::PENDING_PROMPT_MARKER]);
     assert!(text.iter().any(|line| line == prompt), "{text:?}");
     assert!(app.session_prompts[&root].draft.prompt.is_empty());
-    assert_eq!(app.notices.len(), notices + 1);
+    assert_eq!(app.notices.len(), notices);
 
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.iter_mut()
         .find(|cmd| cmd.id == command).unwrap().state = CommandState::Succeeded;
@@ -2684,7 +2684,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     assert!(app.submitted_session_prompts(0).is_empty());
     assert_eq!(markers, [BLUE]);
     assert!(!text.iter().any(|line| line == crate::tr!("Fehlgeschlagen")));
-    assert_eq!(app.notices.len(), notices + 2);
+    assert_eq!(app.notices.len(), notices + 1, "Only a definitive rejection produces an error toast");
     assert_eq!(app.notices.last().unwrap().0, crate::tr!("Session-Prompt nicht gesendet: {}", "Request rejected"));
     assert!(app.action_errors.last().unwrap().1.contains("Request rejected"));
     assert_eq!(app.session_prompts[&root].draft.prompt, "Nicht angenommener Prompt");
@@ -7699,8 +7699,9 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
             let mut text = vec![];
             for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
             assert!(!text.iter().any(|t| t == crate::tr!("Gespeicherte Anfrage wird automatisch abgeglichen.")));
-            assert_eq!(app.notices.len(), 1);
-            assert_eq!(app.notices[0].2, crate::app::ToastKind::Error);
+            assert!(app.notices.is_empty(), "Saved submissions recover automatically without an error toast");
+            assert!(app.action_errors.last().unwrap().1.contains("Keine Bestätigung"));
+            assert_eq!(app.settings.pending.len(), 1);
             app.notices.clear();
             assert!(matches!(&dialog, Dialog::Task(task) if task.draft.prompt == "Erste Aufgabe\n"));
         }
