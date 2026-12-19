@@ -30,6 +30,11 @@
 
 - Android App und Desktop GUI müssen funktional immer auf dem gleichen Stand sein und abgesehen von anderer Darstellung in der UI prinzipiell gleich funktionieren. Ausnahme sind die Factory-Einstellungen, diese existieren nur in der Desktopo GUI.
 
+## Performance
+
+- Requests zum Laden von Ansichten dürfen grundsätzlich keine zusätzlichen Statusabfragen auslösen.
+- Frontend-Requests dürfen keine umfangreichen Berechnungen oder Live-Abfragen an externe Systeme auslösen oder darauf warten. Solche Arbeiten müssen unabhängig vom Request im Hintergrund erfolgen; Ansichten greifen auf bereits verfügbare Daten zu, damit Antwortzeiten kurz und vorhersehbar bleiben.
+
 ## Test und Deployment
 
 - Vor jedem Push `python3 scripts/preflight.py --commit <zu-pushender-commit>` ausführen. Fehler reparieren und den neuen Commit erneut prüfen; keine Hooks mit `--no-verify` umgehen. Für den aktuellen Arbeitsstand: `python3 scripts/preflight.py`. Lokal und in CI laufen dieselben datenbankfreien Logiktests über dieses Skript. Keine Testdatenbanken oder Factory-Dienste starten, auch nicht in CI. Geschäftsentscheidungen aus Datenbankzugriffen herauslösen und direkt testen. Plattform-Builds und Release-Paketprüfungen bleiben zusätzlich in CI.
