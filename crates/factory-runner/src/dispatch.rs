@@ -25,7 +25,7 @@ impl Scope {
         self.command.kind == CommandKind::RunAgent && !self.command.requires_target_git()
     }
 
-    fn chat(&self) -> bool {
+    fn reports_startup(&self) -> bool {
         !self.command.requires_target_git() && (self.command.agent_spec.as_ref()
             .is_some_and(|s| s.role == factory_protocol::directs::ROLE)
             || self.command.kind == CommandKind::PrepareWorkspace
@@ -55,7 +55,7 @@ impl Scope {
         if factory_protocol::directs::is_chat(&self.command)
             || factory_protocol::directs::uses_checkout(&self.command) { return None; }
         Some(policy::Access {
-            parallel: self.chat() || self.isolated_agent(),
+            parallel: self.reports_startup() || self.isolated_agent(),
             preparation: self.command.kind == CommandKind::PrepareWorkspace,
             agent: self.isolated_agent(),
             target_git: self.command.requires_target_git(),
@@ -160,7 +160,7 @@ impl Lanes {
             observation_only: journal.record(command.id)?.is_some_and(|r| r.recovery_required) };
         if let Some(reason) = self.blocker(&scope) {
             let detail = reason.detail();
-            if scope.chat() && command.state == CommandState::Pending {
+            if scope.reports_startup() && command.state == CommandState::Pending {
                 let progress = factory_protocol::directs::startup_progress(command, "runner_wait", detail);
                 if command.agent_progress.as_ref() != Some(&progress) {
                     startup::Updates::new(client, registration, command).show("runner_wait", detail);
@@ -413,7 +413,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn workspace_wait_clears_after_preparation_and_next_poll_can_start_chat() {
+    async fn factory_workspace_wait_clears_after_preparation_and_next_poll_can_start_agent() {
         let project = ProjectId::new();
         let chat = scope(project, "worktrees/chat");
         let mut preparation = scope(project, "worktrees/chat");
