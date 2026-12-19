@@ -43,8 +43,8 @@ pub const FLOW_HEADER_BUSY_LOW: Color32 = Color32::from_rgb(25, 39, 58);
 pub const FLOW_HEADER_BUSY_HIGH: Color32 = Color32::from_rgb(32, 55, 83);
 pub const FLOW_TASK_FILL: Color32 = Color32::from_rgb(32, 51, 75);
 pub(crate) const FLOW_ACTION_FILL: Color32 = Color32::from_rgb(36, 77, 121);
-pub(crate) const FLOW_ACTION_TEXT: Color32 = Color32::from_rgb(173, 216, 255);
-pub const FLOW_STATUS_TEXT: Color32 = Color32::from_rgb(235, 243, 255);
+pub(crate) const FLOW_ACTION_TEXT: Color32 = Color32::WHITE;
+pub const FLOW_STATUS_TEXT: Color32 = Color32::WHITE;
 
 /// Status semantics only; identity pills, log levels and OpenCode content are independent.
 pub fn status_icon(color: Color32) -> &'static str {
@@ -78,7 +78,6 @@ fn paint_status_contents(
     rect: egui::Rect,
     label_inset: f32,
     label: std::sync::Arc<egui::Galley>,
-    label_color: Color32,
     icon: Option<(f32, Color32, f32, &'static str)>,
 ) {
     let ppp = painter.ctx().pixels_per_point();
@@ -92,7 +91,7 @@ fn paint_status_contents(
         let ink_y = label.mesh_bounds.center().y;
         let origin = snap(egui::pos2(rect.left() + label_inset, center_y - ink_y));
         center_y = origin.y + ink_y;
-        painter.galley(origin, label, label_color);
+        painter.galley(origin, label, Color32::WHITE);
     }
     if let Some((inset, color, angle, glyph)) = icon {
         let angle = if color == crate::app::BLUE { angle } else { 0.0 };
@@ -406,7 +405,7 @@ impl IntentCardPill {
         let rect = egui::Rect::from_min_size(pos, egui::vec2(self.width, FLOW_PILL_HEIGHT));
         ui.painter().rect_filled(rect, FLOW_PILL_RADIUS, self.color.gamma_multiply(0.45));
         paint_status_contents(&ui.painter().with_clip_rect(rect), rect,
-            if self.icon.is_some() { 21.0 } else { 6.0 }, self.galley, FLOW_STATUS_TEXT,
+            if self.icon.is_some() { 21.0 } else { 6.0 }, self.galley,
             self.icon.map(|glyph| (12.0, self.color, self.gear_angle.unwrap_or(0.0), glyph)));
     }
 }
@@ -533,7 +532,7 @@ pub(crate) fn status_badge(ui: &mut egui::Ui, text: String, color: Color32, anim
     let insets = label_inset + f32::from(BADGE_PADDING.right);
     let available = ui.available_width();
     let label = ui.painter().layout_job(elided_text_job(
-        text, egui::TextStyle::Body.resolve(ui.style()), color, (available - insets).max(1.0), 1,
+        text, egui::TextStyle::Body.resolve(ui.style()), Color32::WHITE, (available - insets).max(1.0), 1,
     ));
     let size = egui::vec2((label.size().x + insets).min(available),
         label.size().y.max(STATUS_ICON_SIZE) + BADGE_PADDING.sum().y);
@@ -543,7 +542,7 @@ pub(crate) fn status_badge(ui: &mut egui::Ui, text: String, color: Color32, anim
     if ui.is_rect_visible(rect) {
         ui.painter().rect_filled(rect, 6, color.gamma_multiply(0.15));
         let angle = gear_angle(ui, animate && color == crate::app::BLUE);
-        paint_status_contents(&ui.painter().with_clip_rect(rect), rect, label_inset, label, color,
+        paint_status_contents(&ui.painter().with_clip_rect(rect), rect, label_inset, label,
             Some((left + STATUS_ICON_SIZE / 2.0, color, angle, glyph)));
     }
 }
@@ -591,7 +590,7 @@ pub fn ticket_pill(ui: &mut egui::Ui, key: &str) -> egui::Response {
         badge_frame(Color32::from_rgb(42, 47, 56))
             .show(ui, |ui| {
                 ui.add(
-                    egui::Label::new(RichText::new(key).color(Color32::from_rgb(196, 202, 213)))
+                    egui::Label::new(RichText::new(key).color(Color32::WHITE))
                         .extend(),
                 );
             })
@@ -670,13 +669,12 @@ const COMPACT_STATUS_FONT_SIZE: f32 = 11.0;
 fn compact_status_galley(
     ui: &egui::Ui,
     text: &str,
-    color: Color32,
     max_width: f32,
 ) -> std::sync::Arc<egui::Galley> {
     ui.painter().layout_job(elided_text_job(
         text.to_owned(),
         egui::FontId::proportional(COMPACT_STATUS_FONT_SIZE),
-        color,
+        Color32::WHITE,
         (max_width - COMPACT_STATUS_PADDING.sum().x - STATUS_ICON_WIDTH).max(1.0),
         1,
     ))
@@ -690,7 +688,7 @@ pub fn compact_status_pill(
     color: Color32,
     max_width: f32,
 ) -> egui::Response {
-    let galley = compact_status_galley(ui, text, color, max_width);
+    let galley = compact_status_galley(ui, text, max_width);
     show_compact_status_pill(ui, text, color, galley)
 }
 
@@ -706,7 +704,7 @@ fn show_compact_status_pill(
         ui.painter().rect_filled(rect, 6, color.gamma_multiply(0.15));
         let left = f32::from(COMPACT_STATUS_PADDING.left);
         let angle = gear_angle(ui, color == crate::app::BLUE);
-        paint_status_contents(ui.painter(), rect, left + STATUS_ICON_WIDTH, galley, color,
+        paint_status_contents(ui.painter(), rect, left + STATUS_ICON_WIDTH, galley,
             Some((left + STATUS_ICON_SIZE / 2.0, color, angle, labeled_status_icon(text, color))));
     }
     response.on_hover_text(text)
@@ -1933,7 +1931,7 @@ fn navigation_row_content(
         crate::app::MUTED
     };
     let badges: Vec<_> = counts.iter().copied().filter(|(n, _)| *n > 0).map(|(n, color)| {
-        let text = ui.painter().layout_no_wrap(n.to_string(), egui::FontId::proportional(14.0), color);
+        let text = ui.painter().layout_no_wrap(n.to_string(), egui::FontId::proportional(14.0), Color32::WHITE);
         let size = egui::vec2((text.size().x + 14.0).max(BADGE_MIN_WIDTH), 22.0);
         (text, size, color)
     }).collect();
@@ -1975,7 +1973,7 @@ fn navigation_row_content(
         let center = egui::pos2(right - size.x / 2.0, rect.center().y);
         let pill = egui::Rect::from_center_size(center, size);
         ui.painter().rect_filled(pill, 11, color.gamma_multiply(0.18));
-        ui.painter().galley(center - text.mesh_bounds.center().to_vec2(), text, color);
+        ui.painter().galley(center - text.mesh_bounds.center().to_vec2(), text, Color32::WHITE);
         right -= size.x + 6.0;
     }
     if let Some((angle, color, _)) = activity {
@@ -2014,7 +2012,7 @@ pub fn session_choice(
     let pill = status.map(|(text, color)| {
         let galley =
             ui.painter()
-                .layout_no_wrap(text.to_string(), egui::FontId::proportional(11.5), color);
+                .layout_no_wrap(text.to_string(), egui::FontId::proportional(11.5), Color32::WHITE);
         let size = galley.size() + egui::vec2(32.0, 8.0);
         (galley, size, color, labeled_status_icon(text, color))
     });
@@ -2086,7 +2084,7 @@ pub fn session_choice(
             (size.y / 2.0).round() as u8,
             color.gamma_multiply(0.18),
         );
-        paint_status_contents(ui.painter(), pill_rect, 24.0, galley, color, Some((14.0, color, 0.0, glyph)));
+        paint_status_contents(ui.painter(), pill_rect, 24.0, galley, Some((14.0, color, 0.0, glyph)));
         pill_rect
     });
     #[cfg(test)]
@@ -2341,7 +2339,7 @@ fn content_header_impl<const N: usize>(
     let pill_action_width = pill_action.map_or(0.0, |_| FLOW_PILL_ACTION_SIZE.x + ui.spacing().item_spacing.x);
     let available = (width - logo_width - controls_width - pill_action_width).max(1.0);
     let status = status.map(|(text, color)| {
-        (text, color, compact_status_galley(ui, text, color, available * 0.45))
+        (text, color, compact_status_galley(ui, text, available * 0.45))
     });
     let status_width = status.as_ref().map_or(0.0, |(_, _, galley)| {
         compact_status_size(galley).x + 10.0
@@ -2922,6 +2920,9 @@ mod tests {
                 ("In Bearbeitung", crate::app::BLUE),
                 ("Review", crate::app::BLUE),
                 ("Wartet auf Rückfrage", crate::app::AMBER),
+                ("Wartet auf Runner", crate::app::PURPLE),
+                ("Fehlgeschlagen", crate::app::RED),
+                ("Abgebrochen", crate::app::MUTED),
             ].into_iter().enumerate() {
                 for variant in ["standard", "compact", "card", "picker"] {
                     let mut input = egui::RawInput { time: Some(frame as f64 * 0.31), ..Default::default() };
@@ -2954,21 +2955,73 @@ mod tests {
                     let pill = mesh_bounds(&|s| matches!(s, egui::Shape::Rect(r) if r.fill == fill));
                     let displayed = if variant == "card" { flow_status_text(label) } else { label };
                     let text = mesh_bounds(&|s| matches!(s, egui::Shape::Text(t) if t.galley.text() == displayed));
-                    let icon = mesh_bounds(&|s| matches!(s, egui::Shape::Text(t) if t.galley.text() == status_icon(color)));
-                    let icon_shape = output.shapes.iter().find_map(|s| match &s.shape {
-                        egui::Shape::Text(t) if t.galley.text() == status_icon(color) => Some(t),
-                        _ => None,
-                    }).unwrap();
-                    assert_eq!(icon_shape.fallback_color, Color32::WHITE);
-                    for row in &icon_shape.galley.rows {
-                        assert!(row.visuals.mesh.vertices.iter().all(|v| v.color == Color32::WHITE),
-                            "{variant} ({label}): pill icon must be white");
+                    for shape in &output.shapes {
+                        if let egui::Shape::Text(t) = &shape.shape {
+                            if t.galley.text() == displayed || t.galley.text() == status_icon(color) {
+                                assert_eq!(t.fallback_color, Color32::WHITE);
+                                for row in &t.galley.rows {
+                                    assert!(row.visuals.mesh.vertices.iter().all(|v| v.color == Color32::WHITE),
+                                        "{variant} ({label}): pill text and icon must be white");
+                                }
+                            }
+                        }
                     }
+                    assert!(pill.contains_rect(text));
+                    if variant == "card" && color == crate::app::MUTED {
+                        continue; // Neutral card pills deliberately have no icon.
+                    }
+                    let icon = mesh_bounds(&|s| matches!(s, egui::Shape::Text(t) if t.galley.text() == status_icon(color)));
                     assert!(pill.contains_rect(text) && pill.contains_rect(icon) && icon.right() < text.left());
                     assert!((text.center().y - pill.center().y).abs() * ppp <= 0.51,
                         "{variant} ({label}, {scale}×): label {text:?} off center in {pill:?}");
                     assert!((icon.center().y - text.center().y).abs() * ppp < 0.01,
                         "{variant} ({label}, {scale}×): icon {icon:?} off the label axis {text:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn identity_token_count_and_action_pills_keep_white_contents_and_existing_fills() {
+        let ctx = egui::Context::default();
+        crate::app::configure_style(&ctx);
+        for color in [crate::app::GREEN, crate::app::BLUE, crate::app::PURPLE,
+            crate::app::AMBER, crate::app::RED, crate::app::MUTED] {
+            for variant in ["badge", "ticket", "token", "card-token", "count", "action"] {
+                let output = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        match variant {
+                            "badge" => crate::app::badge(ui, "Badge", color),
+                            "ticket" => { ticket_pill(ui, "INT-1"); }
+                            "token" => token_pill(ui, Some("1.234 Tks")),
+                            "card-token" => IntentCardPill::tokens(ui, Some(1234)).unwrap().show(ui),
+                            "count" => { navigation_row_content(ui, None, "", false, &[(7, color)],
+                                None, None, LIST_ROW_HEIGHT, 0.0); }
+                            "action" => { intent_card_pill_action(ui, ACCEPTANCE_ICON, "Accept", None); }
+                            _ => unreachable!(),
+                        }
+                    });
+                });
+                let expected_fill = match variant {
+                    "ticket" => Color32::from_rgb(42, 47, 56),
+                    "card-token" => crate::app::MUTED.gamma_multiply(0.45),
+                    "token" => crate::app::MUTED.gamma_multiply(0.15),
+                    "count" => color.gamma_multiply(0.18),
+                    "action" => FLOW_ACTION_FILL,
+                    _ => color.gamma_multiply(0.15),
+                };
+                assert!(output.shapes.iter().any(|s| matches!(&s.shape,
+                    egui::Shape::Rect(r) if r.fill == expected_fill)), "{variant}: background changed");
+                let contents: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if !t.galley.text().is_empty() => Some(t),
+                    _ => None,
+                }).collect();
+                assert!(!contents.is_empty(), "{variant}: missing contents");
+                for text in contents {
+                    for row in &text.galley.rows {
+                        assert!(row.visuals.mesh.vertices.iter().all(|v| v.color == Color32::WHITE),
+                            "{variant}: pill contents must be white");
+                    }
                 }
             }
         }

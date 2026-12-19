@@ -482,7 +482,7 @@ final class FactoryStyle {
 
     static ImageButton intentCardPillAction(Context context,int resource,String label) {
         ImageButton button=new ImageButton(context);
-        button.setImageResource(resource);button.setColorFilter(MUTED);
+        button.setImageResource(resource);button.setColorFilter(android.graphics.Color.WHITE);
         button.setContentDescription(label);button.setTooltipText(label);
         // Draw a compact pill inside a separate, finger-sized touch target.
         int insetX=dp(context,6),insetY=dp(context,10);
