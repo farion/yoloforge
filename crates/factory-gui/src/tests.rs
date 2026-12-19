@@ -13816,17 +13816,15 @@ fn opencode_long_factory_prompt_keeps_manual_scroll_position() {
     snapshot.tickets[0].execution_command = Some(root);
     let ticket = snapshot.tickets[0].id;
     app.view_intent_run(ticket, Some(root));
-    let source = include_str!("../../factoryd/src/store/validation.rs");
-    let instructions = source.split("You are the YoloForge Reviewer.").nth(1).unwrap()
-        .split("Evidence:").next().unwrap();
-    let prompt = format!("You are the YoloForge Reviewer.{instructions}\nEvidence:\n{}",
+    let prompt = format!("You are the YoloForge Reviewer.\n{}\nEvidence:\n{}",
+        "Review the current intent against the supplied report and snapshot.\n".repeat(90),
         serde_json::to_string_pretty(&json!({"latest_implementer_report": {
             "text": "Implemented the current intent.\n".repeat(220),
             "snapshot_diff": "diff --git a/file.rs b/file.rs\n+fn example() {}\n".repeat(80)
         }})).unwrap());
     app.tabs[0].archives.insert(root, vec![
         Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
-            message: json!({"id":"review-prompt","type":"user","text":prompt}) }),
+            message: json!({"id":agent_message_id(root),"type":"user","text":prompt}) }),
         Arc::new(ArchivedMessage { sequence: 2, sample_revision: 1, captured_unix_ms: 2,
             message: json!({"id":"review-answer","type":"assistant","text":"Approved"}) }),
     ]);
@@ -13836,11 +13834,21 @@ fn opencode_long_factory_prompt_keeps_manual_scroll_position() {
         events, ..Default::default()
     }, |ctx| app.draw_shell(ctx));
     for _ in 0..5 { let _ = draw(&mut app, vec![]); }
+    let header = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-native-factory-prompt"))).unwrap();
+    let _ = draw(&mut app, click_events(header.center()));
+    for _ in 0..40 { let _ = draw(&mut app, vec![]); }
     let (id, pane) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+    assert!(!app.tabs[0].follow, "opening a prompt must stop following the transcript tail");
+    let opened_offset = egui::scroll_area::State::load(&ctx, id).unwrap().offset.y;
+    for _ in 0..5 {
+        let _ = draw(&mut app, vec![]);
+        assert!((egui::scroll_area::State::load(&ctx, id).unwrap().offset.y - opened_offset).abs() < 1.0,
+            "opening the prompt must not alternate between the transcript start and end");
+    }
     let _ = draw(&mut app, vec![
         egui::Event::PointerMoved(pane.center()),
         egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, 900.0), modifiers: egui::Modifiers::NONE },
+            delta: egui::vec2(0.0, -900.0), modifiers: egui::Modifiers::NONE },
     ]);
     for _ in 0..40 { let _ = draw(&mut app, vec![]); }
     let offset = egui::scroll_area::State::load(&ctx, id).unwrap().offset.y;
@@ -13849,6 +13857,19 @@ fn opencode_long_factory_prompt_keeps_manual_scroll_position() {
         let _ = draw(&mut app, vec![]);
         let current = egui::scroll_area::State::load(&ctx, id).unwrap().offset.y;
         assert!((current - offset).abs() < 1.0, "reading position jumped: {offset} -> {current}");
+    }
+    // Read through the entire prompt in both directions, crossing virtual rows.
+    for direction in [1.0, -1.0] {
+        for _ in 0..12 {
+            let before = egui::scroll_area::State::load(&ctx, id).unwrap().offset.y;
+            let _ = draw(&mut app, vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, direction * 300.0),
+                modifiers: egui::Modifiers::NONE,
+            }]);
+            for _ in 0..40 { let _ = draw(&mut app, vec![]); }
+            let after = egui::scroll_area::State::load(&ctx, id).unwrap().offset.y;
+            assert!((before - after) * direction >= -1.0, "scroll reversed: {before} -> {after}");
+        }
     }
 }
 

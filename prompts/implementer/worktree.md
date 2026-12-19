@@ -1,5 +1,4 @@
-{prompt}
-{profile}
+{prompt}{profile}
 
 Arbeite ausschließlich im zugewiesenen Worktree. Erhalte vorhandene Nutzeränderungen.
 Kein Push, Merge, Branchwechsel oder Deployment. {git}

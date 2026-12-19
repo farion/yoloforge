@@ -399,6 +399,7 @@ impl Backend {
         }
         let sender = self.sender();
         let mut scope = self.desktop_scope.subscribe();
+        let local_sync_wakeup = self.local_sync_wakeup.clone();
         self.connection = Some(self.runtime.spawn(async move {
             let mut cursor = None;
             let mut feed: Option<AbortTask> = None;
@@ -537,16 +538,21 @@ impl Backend {
                         if feed.as_ref().is_none_or(|t| t.0.is_finished()) {
                             let client = client.clone(); let dirty = dirty_tx.clone(); let mut after = snapshot.event_cursor;
                             let presence_changed = presence_tx.clone();
+                            let local_sync_wakeup = local_sync_wakeup.clone();
                             let selection=scope.clone();
                             feed = Some(AbortTask(tokio::spawn(async move {
                                 let mut reconnecting = false;
                                 loop {
                                     if let Ok(mut stream) = client.desktop_event_stream(after).await {
+                                        // Reconcile checkouts on connection/reconnection, then
+                                        // use this same feed instead of a second sync endpoint.
+                                        local_sync_wakeup.notify_one();
                                         // Presence and other transient state may have changed
                                         // while disconnected even without a durable event.
                                         if reconnecting { dirty.send_modify(|v| *v = v.wrapping_add(1)); }
                                         while let Ok(Some(e)) = stream.next().await {
                                             after = e.sequence;
+                                            wake_local_sync(&local_sync_wakeup, &e);
                                             if e.kind == "command.updated" {
                                                 presence_changed.send_modify(|v| *v = v.wrapping_add(1));
                                             }
@@ -871,7 +877,6 @@ impl Backend {
             let name=std::env::var("COMPUTERNAME").or_else(|_|std::env::var("HOSTNAME"))
                 .unwrap_or_else(|_|"Desktop".into()).chars().take(80).collect::<String>();
             let result: anyhow::Result<()> = async {
-                let mut cursor=client.sync_event(None,None).await?;
                 let wake=changed.clone();
                 let mut watcher=factory_platform::file_changes::FileChanges::new(move ||wake.notify_one())?;
                 loop {
@@ -890,10 +895,7 @@ impl Backend {
                         let _=perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),&serde_json::json!(&report)).await;
                         sender.send(Event::LocalTarget(copy.project,report));
                     }
-                    tokio::select! {
-                        _ = changed.notified() => {},
-                        next = client.wait_sync_event(cursor,None) => { cursor=next?; },
-                    }
+                    changed.notified().await;
                 }
             }.await;
             if let Err(error)=result {
@@ -1793,6 +1795,12 @@ mod indexed_reads_tests {
     }
 }
 
+fn wake_local_sync(wakeup: &tokio::sync::Notify, event: &FactoryEvent) {
+    if event.kind == "project.sync" {
+        wakeup.notify_one();
+    }
+}
+
 fn desktop_event_relevant(query: &factory_protocol::desktop_reads::ViewQuery,event: &FactoryEvent) -> bool {
     if event.kind.starts_with("project.") || event.payload.is_null() { return true; }
     if let (Some(project),Some(owner))=(query.project,event.payload["project_id"].as_str()) {
@@ -2194,6 +2202,71 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
 #[cfg(test)]
 mod local_sync_tests {
     use super::*;
+
+    #[test]
+    fn local_sync_starts_and_resumes_without_a_separate_sync_events_route() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let project = ProjectId::new();
+        let directory = tempfile::tempdir().unwrap();
+        let copy = crate::persistence::LocalCopy {
+            import_existing: false, server: server.clone(), project,
+            path: directory.path().join("checkout").to_str().unwrap().into(),
+        };
+        let worker = std::thread::spawn(move || {
+            for _ in 0..2 {
+                for method in ["GET", "PUT"] {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    let mut request = Vec::new();
+                    let mut buffer = [0; 4096];
+                    while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                        let count = stream.read(&mut buffer).unwrap();
+                        assert!(count > 0);
+                        request.extend_from_slice(&buffer[..count]);
+                    }
+                    let header = String::from_utf8_lossy(&request);
+                    let endpoint = if method == "GET" { "local-sync" } else { "local-targets" };
+                    assert!(header.starts_with(&format!("{method} /v1/projects/{project}/{endpoint} HTTP/1.1\r\n")), "{header}");
+                    let body = if method == "GET" {
+                        r#"{"head":null,"branch":"main","conflicted":false}"#
+                    } else { "null" };
+                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                }
+            }
+        });
+        let mut backend = Backend::new(egui::Context::default());
+        backend.client = Some(FactoryClient::new_desktop(&server,
+            "desktop-sync-test-token-at-least-32-bytes", RequestId::new()).unwrap());
+        backend.configure_local_copies(&server, &[copy]);
+        for iteration in 0..2 {
+            if iteration > 0 {
+                wake_local_sync(&backend.local_sync_wakeup, &FactoryEvent {
+                    sequence: 1, kind: "project.sync".into(), aggregate_id: project.to_string(),
+                    created_unix_ms: 0, payload: Value::Null,
+                });
+            }
+            let event = backend.rx.recv_timeout(Duration::from_secs(5)).unwrap().event;
+            assert!(matches!(event, Event::LocalTarget(id, report)
+                if id == project && report.phase == project_sync::TargetPhase::Waiting));
+        }
+        worker.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn local_sync_ignores_unrelated_events_and_coalesces_sync_events() {
+        let wakeup = tokio::sync::Notify::new();
+        let mut event = FactoryEvent { sequence: 1, kind: "command.updated".into(),
+            aggregate_id: CommandId::new().to_string(), created_unix_ms: 0, payload: Value::Null };
+        wake_local_sync(&wakeup, &event);
+        assert!(tokio::time::timeout(Duration::from_millis(10), wakeup.notified()).await.is_err());
+        event.kind = "project.sync".into();
+        wake_local_sync(&wakeup, &event);
+        wake_local_sync(&wakeup, &event);
+        tokio::time::timeout(Duration::from_secs(1), wakeup.notified()).await.unwrap();
+        assert!(tokio::time::timeout(Duration::from_millis(10), wakeup.notified()).await.is_err());
+    }
 
     #[tokio::test]
     async fn new_project_copy_waits_for_the_first_factory_commit_without_an_error() {
