@@ -138,16 +138,11 @@ final class FactoryStyle {
         LinearLayout.LayoutParams pillParams=new LinearLayout.LayoutParams(-2,-2);pillParams.leftMargin=dp(context,8);
         heading.addView(status,pillParams);content.addView(heading);
         if(!info.description().isEmpty())content.addView(label(context,info.description(),11,MUTED));
-        if(!component.sync().isEmpty())content.addView(label(context,component.sync(),13,TEXT));
-        for(String line:component.resources())content.addView(label(context,line,11,TEXT));
-        if(!component.activity().isEmpty()){
-            TextView activity=label(context,"Aktivität",13,TEXT);activity.setTypeface(null,android.graphics.Typeface.BOLD);
-            activity.setPadding(0,dp(context,8),0,0);content.addView(activity);
-            content.addView(label(context,component.activity(),13,TEXT));
-        }
-        if(!component.notes().isEmpty()){
-            TextView notes=label(context,component.notes(),11,MUTED);
-            notes.setPadding(0,dp(context,6),0,0);content.addView(notes);
+        for(var section:info.componentSections()){
+            TextView sectionTitle=label(context,section.title(),13,TEXT);
+            sectionTitle.setTypeface(null,android.graphics.Typeface.BOLD);
+            sectionTitle.setPadding(0,dp(context,8),0,0);content.addView(sectionTitle);
+            content.addView(label(context,section.body(),13,TEXT));
         }
         return content;
     }

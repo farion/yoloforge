@@ -14,7 +14,7 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class ConnectionHeaderViewTest {
-    @Test public void componentTooltipPlacesPillBesideBoldNameThenMutedVersionAndUnheadedSync(){
+    @Test public void componentTooltipSeparatesSyncResourcesActivityAndNotesWithBoldHeadings(){
         var instrumentation=InstrumentationRegistry.getInstrumentation();
         instrumentation.runOnMainSync(()->{
             var context=instrumentation.getTargetContext();
@@ -39,9 +39,17 @@ public class ConnectionHeaderViewTest {
                 assertEquals(FactoryStyle.MUTED,version.getCurrentTextColor());
                 assertTrue(version.getTextSize()<name.getTextSize());
                 assertTrue(version.getTop()>=heading.getBottom());
-                assertEquals("Sync aktuell",((TextView)content.getChildAt(2)).getText().toString());
-                assertEquals("CPU 12 % · Host 30 %",((TextView)content.getChildAt(3)).getText().toString());
-                assertEquals(FactoryStyle.MUTED,((TextView)content.getChildAt(content.getChildCount()-1)).getCurrentTextColor());
+                int index=2;
+                for(var section:info.componentSections()){
+                    var sectionTitle=(TextView)content.getChildAt(index++);
+                    var body=(TextView)content.getChildAt(index++);
+                    assertEquals(section.title(),sectionTitle.getText().toString());
+                    assertTrue(sectionTitle.getTypeface().isBold());
+                    assertEquals(FactoryStyle.dp(context,8),sectionTitle.getPaddingTop());
+                    assertEquals(section.body(),body.getText().toString());
+                    assertTrue(body.getTop()>=sectionTitle.getBottom());
+                }
+                assertEquals(index,content.getChildCount());
             }
         });
     }
