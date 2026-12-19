@@ -561,6 +561,10 @@ mod tests {
         git(&source, &["bundle", "create", git_path(&bundle_path).unwrap().as_ref(),
             &format!("refs/factory/commits/{oid}")]).unwrap();
         let bytes = fs::read(&bundle_path).unwrap();
+        git(&source, &["commit", "--allow-empty", "-m", "newer personal head"]).unwrap();
+        let personal_head = tip(&source, "HEAD");
+        fs::write(source.join("base"), "personal changes\n").unwrap();
+        fs::write(source.join("untracked"), "keep me\n").unwrap();
         let project = ProjectId::new();
         let command = workspace_command(project, &oid);
         let requests = Arc::new(AtomicUsize::new(0));
@@ -602,7 +606,9 @@ mod tests {
         let CommandOutput::Workspace { workspace } = output else {panic!("Preparation failed: {output:?}")};
         assert_eq!(workspace.base_commit, oid);
         assert_eq!(tip(Path::new(&workspace.path), "HEAD"), Some(oid));
-        assert_eq!(fs::read(source.join("base")).unwrap(), b"base\n");
+        assert_eq!(tip(&source, "HEAD"), personal_head);
+        assert_eq!(fs::read(source.join("base")).unwrap(), b"personal changes\n");
+        assert_eq!(fs::read(source.join("untracked")).unwrap(), b"keep me\n");
         server.abort();
     }
 
