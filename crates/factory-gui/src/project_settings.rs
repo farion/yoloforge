@@ -713,7 +713,7 @@ impl ProjectSettings {
                                          }
                                      } else { ui.colored_label(crate::app::RED,error.message); }
                                  }
-                                 None=>{ui.spinner();ui.label(crate::tr!("Wird geladen …"));}
+                                 None=>{crate::skeleton::show(ui, crate::skeleton::Kind::Form);}
                              }
                         });
                         if self.selected != ProjectSection::Devices {

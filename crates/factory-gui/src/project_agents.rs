@@ -398,6 +398,10 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let Some(project) = app.settings.project else { return; };
     refresh(app, ui, project);
     if let Some(error) = &app.agents.error { ui.label(error); }
+    if app.online && app.agents.data.is_none() && app.agents.error.is_none() {
+        crate::skeleton::show(ui, crate::skeleton::Kind::Overview);
+        return;
+    }
     let mut open = None;
     egui::ScrollArea::vertical().show(ui, |ui| {
         let columns = if ui.available_width() >= 700.0 { 3 } else if ui.available_width() >= 420.0 { 2 } else { 1 };

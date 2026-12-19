@@ -20,12 +20,20 @@ final class PageLoadingOverlay extends FrameLayout {
     private final android.view.ViewTreeObserver.OnPreDrawListener availability=this::enforceHeader;
 
     PageLoadingOverlay(FrameLayout frame,View surface,View header,View back){
+        this(frame,surface,header,back,null);
+    }
+
+    PageLoadingOverlay(FrameLayout frame,View surface,View header,View back,ContentSkeleton.Kind kind){
         super(frame.getContext());
         this.frame=frame;this.surface=surface;this.header=header;this.back=back;
         disable(header,back);
-        setBackgroundColor(0x99000000);setClickable(true);
-        ProgressBar spinner=new ProgressBar(getContext());spinner.setContentDescription("Wird geladen");
-        addView(spinner,new LayoutParams(FactoryStyle.dp(getContext(),40),FactoryStyle.dp(getContext(),40),Gravity.CENTER));
+        setBackgroundColor(kind==null?0x99000000:FactoryStyle.PANEL);setClickable(true);
+        if(kind==null){
+            ProgressBar spinner=new ProgressBar(getContext());spinner.setContentDescription(getContext().getString(R.string.content_loading));
+            addView(spinner,new LayoutParams(FactoryStyle.dp(getContext(),40),FactoryStyle.dp(getContext(),40),Gravity.CENTER));
+        }else{
+            addView(new ContentSkeleton(getContext(),kind),new LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT));
+        }
         frame.addView(this,new LayoutParams(0,0));
         surface.addOnLayoutChangeListener(bounds);
         header.getViewTreeObserver().addOnPreDrawListener(availability);

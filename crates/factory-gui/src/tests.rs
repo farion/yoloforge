@@ -4996,6 +4996,7 @@ fn agent_session_actions_are_in_the_top_right_header() {
 fn agents_dashboard_wraps_into_fewer_columns_at_narrow_widths() {
     let mut app = fixture();
     app.set_page(Page::ProjectActivity);
+    crate::project_agents::set_test_data(&mut app, Default::default());
     let project = app.settings.project;
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, width, events| {

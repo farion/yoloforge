@@ -688,6 +688,10 @@ fn claude_offline_runner_keeps_its_catalog_visible() {
 }
 
 pub fn show_factory(ui: &mut egui::Ui, app: &mut App, defaults_bottom: Option<f32>) {
+    if app.online && app.models.factory.value.is_none() && app.models.factory.request.is_some() {
+        crate::skeleton::show(ui, crate::skeleton::Kind::Form);
+        return;
+    }
     let mut pane = std::mem::take(&mut app.models.pane);
     pane.show(ui, app, defaults_bottom);
     app.models.pane = pane;

@@ -1,4 +1,5 @@
 {
+  "Sync-Status konnte nicht geladen werden. Der Abruf wird wiederholt.": ["Sync-Status konnte nicht geladen werden. Der Abruf wird wiederholt.", "Could not load sync status. Retrying automatically."],
   "Integrator arbeitet": ["Integrator arbeitet", "Integrator working"],
   "Integrator wartet": ["Integrator wartet", "Integrator waiting"],
   "Git-Projektabgleich läuft": ["Git-Projektabgleich läuft", "Git project synchronization running"],

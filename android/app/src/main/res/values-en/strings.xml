@@ -1,4 +1,5 @@
 <resources>
+    <string name="content_loading">Loading content …</string>
     <string name="select_mcps">Select MCPs</string>
     <string name="engineer_clear_title">Clear Engineer history</string>
     <string name="engineer_clear_action">Clear</string>

@@ -601,14 +601,8 @@ fn lanes<'a>(s: &'a Snapshot, _state: &FlowState, project: Option<ProjectId>) ->
 }
 
 pub(crate) fn show_loading(ui: &mut egui::Ui) {
-    let bounds = ui.available_rect_before_wrap();
-    ui.vertical_centered(|ui| {
-        let size = 32.0;
-        let height = size + ui.spacing().item_spacing.y + ui.text_style_height(&egui::TextStyle::Body);
-        ui.add_space(((bounds.height() - height) / 2.0).max(0.0));
-        ui.add(egui::Spinner::new().size(size));
-        ui.label(crate::tr!("Wird geladen …"));
-    });
+    ui.colored_label(MUTED, crate::tr!("Wird geladen …"));
+    crate::skeleton::show(ui, crate::skeleton::Kind::Overview);
 }
 
 fn missing_validation(app: &App, project: ProjectId) -> bool {

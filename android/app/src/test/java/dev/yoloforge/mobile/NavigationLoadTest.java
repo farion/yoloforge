@@ -13,6 +13,24 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class NavigationLoadTest {
+    @Test public void delayedResponseCannotRenderAfterSelectionChanged(){
+        NavigationLoad old=new NavigationLoad(),current=new NavigationLoad();
+        List<Runnable> replies=new ArrayList<>();
+        List<String> rendered=new ArrayList<>();
+        old.start(Runnable::run,()->replies.add(NavigationLoad.delivery(()->rendered.add("old"))));
+        old.cancel(Runnable::run);
+        current.start(Runnable::run,()->replies.add(NavigationLoad.delivery(()->rendered.add("current"))));
+        replies.get(1).run();replies.get(0).run();
+        assertEquals(List.of("current"),rendered);
+    }
+
+    @Test public void navigationCancellationDoesNotDropActionDelivery(){
+        List<String> rendered=new ArrayList<>();
+        Runnable action=NavigationLoad.delivery(()->rendered.add("saved"));
+        NavigationLoad read=new NavigationLoad();
+        read.cancel(Runnable::run);action.run();
+        assertEquals(List.of("saved"),rendered);
+    }
     private static final class Connection extends HttpURLConnection {
         boolean disconnected;
         Connection()throws Exception{super(new URL("http://localhost/"));}

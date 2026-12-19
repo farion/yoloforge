@@ -3,7 +3,8 @@ package dev.yoloforge.mobile;
 import android.animation.ValueAnimator;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.PorterDuffColorFilter;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.drawable.Drawable;
 import android.view.animation.Animation;
 import android.view.animation.Transformation;
@@ -16,6 +17,20 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public final class AgentNavigationTest {
+    private static int iconColor(ImageView icon){
+        // Android's public ColorFilter API exposes rendering, not its stored color.
+        // Test the applied tint without relying on hidden framework getters.
+        Paint paint=new Paint();
+        paint.setColor(Color.WHITE);
+        assertNotNull(icon.getColorFilter());
+        paint.setColorFilter(icon.getColorFilter());
+        Bitmap bitmap=Bitmap.createBitmap(1,1,Bitmap.Config.ARGB_8888);
+        new Canvas(bitmap).drawRect(0,0,1,1,paint);
+        int color=bitmap.getPixel(0,0);
+        bitmap.recycle();
+        return color;
+    }
+
     private static int centerColor(Drawable background,int... state){
         background.setState(state);
         background.setBounds(0,0,40,40);
@@ -40,9 +55,9 @@ public final class AgentNavigationTest {
             ImageView icon=new ImageView(instrumentation.getTargetContext());
             FactoryStyle.updateAgentNavigationIcon(icon,false);
             assertNull(icon.getAnimation());
-            assertEquals(FactoryStyle.TEXT,((PorterDuffColorFilter)icon.getColorFilter()).getColor());
+            assertEquals(FactoryStyle.TEXT,iconColor(icon));
             FactoryStyle.updateAgentNavigationIcon(icon,true);
-            assertEquals(FactoryStyle.BLUE,((PorterDuffColorFilter)icon.getColorFilter()).getColor());
+            assertEquals(FactoryStyle.BLUE,iconColor(icon));
             if(ValueAnimator.areAnimatorsEnabled()){
                 Animation pulse=icon.getAnimation();
                 assertNotNull(pulse);
@@ -64,7 +79,7 @@ public final class AgentNavigationTest {
             }else assertNull(icon.getAnimation());
             FactoryStyle.updateAgentNavigationIcon(icon,false);
             assertNull(icon.getAnimation());
-            assertEquals(FactoryStyle.TEXT,((PorterDuffColorFilter)icon.getColorFilter()).getColor());
+            assertEquals(FactoryStyle.TEXT,iconColor(icon));
         });
     }
 }
