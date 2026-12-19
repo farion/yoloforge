@@ -426,6 +426,74 @@ fn task_advanced_toggle_hides_choices_and_second_divider_by_default() {
 }
 
 #[test]
+fn dropdowns_use_available_height_and_scroll_only_on_overflow() {
+    let app = fixture();
+    let ctx = app.backend.context().clone();
+    for (height, count) in [(420.0, 4), (900.0, 8), (420.0, 30)] {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, height));
+        let id = egui::Id::new(("dropdown-height", count));
+        let mut selected = None;
+        let mut render = |events, open| {
+            let mut rows = vec![];
+            let mut button = egui::Rect::NOTHING;
+            let mut popup = id;
+            ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.add_space(height - 70.0);
+                    let response = egui::ComboBox::from_id_salt(id)
+                        .width(240.0).selected_text("Auswahl")
+                        .show_ui(ui, |ui| {
+                            for index in 0..count {
+                                let row = design::navigation_row(ui, &format!("Option {index}"), selected == Some(index), None);
+                                rows.push((row.rect, ui.clip_rect()));
+                                if row.clicked() {
+                                    selected = Some(index);
+                                    ui.close();
+                                }
+                            }
+                        }).response;
+                    button = response.rect;
+                    popup = response.id.with("popup");
+                    if open { egui::Popup::open_id(ctx, popup); }
+                });
+            });
+            (rows, button, popup)
+        };
+        let _ = render(vec![], true);
+        // Popup sizing and placement settle over subsequent frames.
+        for _ in 0..4 { let _ = render(vec![], false); }
+        let (rows, button, popup) = render(vec![], false);
+        assert_eq!(rows.len(), count);
+        let popup_rect = ctx.memory(|m| m.area_rect(popup)).unwrap();
+        assert!(screen.contains_rect(popup_rect), "{popup_rect:?} outside {screen:?}");
+        if count <= 8 {
+            assert!(popup_rect.bottom() <= button.top(), "Menu should open above the button");
+            for (row, clip) in &rows {
+                assert!(clip.contains_rect(*row), "Fitting option clipped: {row:?}, clip {clip:?}");
+            }
+            let _ = render(click_events(rows.last().unwrap().0.center()), false);
+        } else {
+            let (last, clip) = rows.last().unwrap();
+            assert!(!clip.contains_rect(*last), "Overflow must remain scrollable");
+            let events = vec![
+                egui::Event::PointerMoved(popup_rect.center()),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -300.0),
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ];
+            let _ = render(events, false);
+            let (scrolled, _, _) = render(vec![], false);
+            assert!(scrolled[0].0.top() < rows[0].0.top(), "Overflow should scroll with the wheel");
+        }
+        drop(render);
+        if count <= 8 { assert_eq!(selected, Some(count - 1)); }
+        egui::Popup::close_id(&ctx, popup);
+    }
+}
+
+#[test]
 fn checkboxes_have_a_global_comfortable_gap_before_their_labels() {
     let app = fixture();
     let ctx = app.backend.context().clone();
@@ -2613,7 +2681,8 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     assert_eq!(markers, [crate::conversation::PENDING_PROMPT_MARKER]);
     assert!(!text.iter().any(|line| line == crate::tr!("Die App gleicht die Zustellung automatisch ab.")));
     assert_eq!(app.notices.len(), notices, "Automatic delivery recovery must not show an error toast");
-    assert!(app.gui_log.iter().any(|(_, _, message)| message == "Network timeout"));
+    assert!(app.gui_log.iter().any(|(_, severity, message)|
+        *severity == crate::diagnostics::Severity::Warn && message == "Network timeout"));
     assert!(app.delivery_waiting(request));
     assert_eq!(app.settings.pending[0].id, request);
     assert_eq!(app.settings.pending[0].body,original_body);
@@ -7639,6 +7708,7 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
             assert!(submission.get("runner_selection").is_none());
         }
         let request_id = request.id;
+        let original_body = request.body.clone();
         for _ in 0..2 {
             assert!(!draw(&mut dialog, &mut app, vec![]).0);
         }
@@ -7684,7 +7754,8 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
             for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
             assert!(!text.iter().any(|t| t == crate::tr!("Gespeicherte Anfrage wird automatisch abgeglichen.")));
             assert!(app.notices.is_empty(), "Automatic delivery recovery must not show an error toast");
-            assert!(app.gui_log.iter().any(|(_, _, message)| message == "Keine Bestätigung"));
+            assert!(app.gui_log.iter().any(|(_, severity, message)|
+                *severity == crate::diagnostics::Severity::Warn && message == "Keine Bestätigung"));
             assert!(app.delivery_waiting(request_id));
             assert_eq!(app.settings.pending.len(), 1);
             assert_eq!(app.settings.pending[0].id, request_id);
