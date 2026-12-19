@@ -6,8 +6,27 @@ use factory_protocol::RunnerIssue;
 #[derive(Clone, Default)]
 pub(crate) struct Health(Arc<Mutex<BTreeMap<String, String>>>);
 
+/// Reporting starts only after the result has been persisted in the journal.
+/// Keep its retry separate from execution failures, including the first attempt.
+#[derive(Debug)]
+pub(crate) struct ResultDelivery(pub factory_core::CommandId);
+
+impl std::fmt::Display for ResultDelivery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Result delivery {}", self.0)
+    }
+}
+impl std::error::Error for ResultDelivery {}
+
 impl Health {
     pub(crate) fn command<T>(&self, operation: &str, result: &anyhow::Result<T>) {
+        if let Err(error) = result {
+            if let Some(delivery) = error.downcast_ref::<ResultDelivery>() {
+                self.record(&delivery.to_string(), result);
+                self.record(&format!("Command {}", delivery.0), &Ok::<_, anyhow::Error>(()));
+                return;
+            }
+        }
         // Contention for a session slot is normal scheduling, not a fault.
         if matches!(result, Err(error) if matches!(error.downcast_ref::<factory_protocol::client::ClientError>(),
             Some(factory_protocol::client::ClientError::Http {

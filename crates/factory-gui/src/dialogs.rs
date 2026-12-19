@@ -220,9 +220,18 @@ impl RunnerEditor {
                     if self.lookup.is_some() { ui.spinner(); }
                     else { ui.label(self.workspace.as_deref().unwrap_or(crate::tr!("Nicht gemeldet"))); }
                 });
-                ui.label(&self.metadata);
                 let runner = app.header_presence.as_ref().and_then(|presence| presence.runners.iter().find(|r| r.id == self.id))
                     .or_else(|| app.snapshot.as_ref().and_then(|snapshot| snapshot.runners.iter().find(|r| r.id == self.id)));
+                if let Some((_, metadata)) = crate::connection_info::runner_identity(app, self.id) {
+                    ui.label(metadata);
+                    if let Some(runner) = runner {
+                        ui.label(crate::tr!("Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}",
+                            runner.id, runner.location, runner.version, crate::model::timestamp(runner.last_seen_unix_ms),
+                            runner.opencode, "", ""));
+                    }
+                } else {
+                    ui.label(&self.metadata);
+                }
                 if let Some(error) = runner.and_then(|runner| runner.resources.as_ref())
                     .and_then(|resources| resources.workspace_error.as_deref()) {
                     ui.colored_label(RED, crate::tr!("Arbeitsbereich nicht verfügbar"));

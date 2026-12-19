@@ -166,6 +166,18 @@ async fn report(
     client: &FactoryClient,
     journal: &Journal,
     registration: RegistrationId,
+    record: Record,
+    args: &Args,
+) -> Result<()> {
+    let id = record.command.id;
+    report_inner(client, journal, registration, record, args).await
+        .with_context(|| health::ResultDelivery(id))
+}
+
+async fn report_inner(
+    client: &FactoryClient,
+    journal: &Journal,
+    registration: RegistrationId,
     mut record: Record,
     args: &Args,
 ) -> Result<()> {
