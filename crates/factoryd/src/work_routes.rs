@@ -438,8 +438,6 @@ pub(super) async fn pending_commands(
             .any(|c| c == TASK_FILES_CAPABILITY);
         let repo_skills = guard.entries[&id].input.capabilities.iter().any(|c| c == REPO_SKILLS_CAPABILITY);
         let factory_skills = guard.entries[&id].input.capabilities.iter().any(|c| c == skills::FACTORY_SKILLS_CAPABILITY);
-        let local_mcp = guard.entries[&id].input.capabilities.iter().any(|c| c == mcp::LOCAL_MCP_CAPABILITY);
-        let remote_mcp = guard.entries[&id].input.capabilities.iter().any(|c| c == mcp::REMOTE_MCP_CAPABILITY);
         let target_git = guard.entries[&id].input.capabilities.iter().any(|c| c == TARGET_GIT_CAPABILITY);
         let directs = guard.entries[&id].input.capabilities.iter().any(|c| c == factory_protocol::directs::CAPABILITY);
         let merger = guard.entries[&id].input.capabilities.iter().any(|c| c == MERGER_CAPABILITY);
@@ -466,8 +464,6 @@ pub(super) async fn pending_commands(
                     .retain(|c| files || c.agent_spec.as_ref().is_none_or(|s| s.files.is_empty()));
                 commands.retain(|c| repo_skills || c.agent_spec.as_ref().is_none_or(|s| s.repo_skills.is_none()));
                 commands.retain(|c| factory_skills || c.agent_spec.as_ref().is_none_or(|s| s.factory_skills.is_empty()));
-                commands.retain(|c| local_mcp || c.agent_spec.as_ref().is_none_or(|s| s.local_mcps.is_empty()));
-                commands.retain(|c| remote_mcp || c.agent_spec.as_ref().is_none_or(|s| s.remote_mcps.is_empty()));
                 commands.retain(|c| {
                     setup || c.workspace_spec.as_ref().is_none_or(|s| s.setup.is_none())
                 });
