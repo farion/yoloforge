@@ -2230,7 +2230,7 @@ pub fn show_display_row(
 
 /// Project painted transcript text instead of maintaining a second set of
 /// Markdown, tool, and message formatting rules for the Overview.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct PreviewLine {
     pub job: egui::text::LayoutJob,
     pub active: bool,

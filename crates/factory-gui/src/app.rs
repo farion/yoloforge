@@ -4002,6 +4002,8 @@ impl App {
                         self.discussion_implementation_requests.remove(&id);
                         self.settings_dirty = true;
                     }
+                    self.factory_flow.accept_result(id, result.as_ref().err().map(|error| error.message.as_str()),
+                        result.as_ref().is_err_and(|error| error.uncertain));
                     self.responses.insert(id, result);
                     if let Some(ticket) = retry_draft_admission {
                         self.enqueue_draft(ticket);

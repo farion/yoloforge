@@ -114,6 +114,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private boolean[] overviewExpanded=new boolean[OVERVIEW_STAGES.length];
     private ScrollView[] overviewScrolls;
     private OverviewMotion overviewMotion;
+    private final OverviewDismissals overviewDismissals=new OverviewDismissals();
+    private String overviewCloseKey(String id){return (activeApi==null?activeApiBase:activeApi.base)+":"+id;}
+    private void animateOverviewUpdate(){
+        if(section!=Section.OVERVIEW||!"Overview".equals(screenTitle)||overviewMotion==null)return;
+        rememberOverviewScroll();
+        overview(false,overviewMotion.capture());
+    }
     private final java.util.concurrent.ExecutorService previewWorker=Executors.newFixedThreadPool(2);
     private final OverviewPreviewCache<List<OpenCodeTranscript.PreviewLine>> overviewText=new OverviewPreviewCache<>();
     private final Set<String> overviewReading=new HashSet<>();
@@ -2668,9 +2675,22 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return blocked==null?flow.actionBlocker(ticket,action):blocked;
     }
     private void sendIntentAction(JSONObject ticket,IntentAction action){
-        try{intentAction("POST","/v1/tasks/"+ticket.getString("id")+"/action",new JSONObject()
-            .put("expected_revision",ticket.getLong("revision")).put("action",action.code));}
-        catch(Exception failure){toast("Intent-Aktion konnte nicht ausgeführt werden.");}
+        if(intentActionBlocker(new IntentFlow(snapshot),ticket,action)!=null||!compatibleIntentSnapshot(false))return;
+        String key=overviewCloseKey(ticket.optString("id"));
+        try{
+            JSONObject body=newRequest().put("expected_revision",ticket.getLong("revision")).put("action",action.code);
+            if(action==IntentAction.Accept){
+                overviewDismissals.begin(key);
+                animateOverviewUpdate();
+            }
+            write("POST","/v1/tasks/"+ticket.getString("id")+"/action",body);
+        }catch(Exception failure){
+            if(action==IntentAction.Accept){
+                overviewDismissals.failed(key,failure.getMessage()==null?"Intent-Aktion konnte nicht ausgeführt werden.":failure.getMessage());
+                animateOverviewUpdate();
+            }
+            toast("Intent-Aktion konnte nicht ausgeführt werden.");
+        }
     }
     private ImageButton intentAcceptButton(){
         return intentCardPillAction(this,R.drawable.ic_check_circle,IntentAction.Accept.label);
@@ -3341,6 +3361,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         for(String title:OVERVIEW_STAGES)lanes.add(new ArrayList<>());
         for(JSONObject t:records(array("tickets"))){
             if(!Objects.equals(projectId,t.optString("project_id")))continue;
+            if(overviewDismissals.hidden(overviewCloseKey(t.optString("id"))))continue;
             int stage=flow.stage(t);
             if(stage>=0)lanes.get(stage).add(t);
         }
@@ -3357,7 +3378,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             column.setCards(lane.size(),overviewExpanded[i],
                 index->{
                     JSONObject ticket=lane.get(index);
-                    motion.add(ticket.optString("id"),stage,intentCard(column.cards,flow,ticket,overviewPreview));
+                     motion.add(ticket.optString("id"),stage,intentCard(column.cards,flow,ticket,overviewPreview));
+                    if(overviewDismissals.takeReturn(overviewCloseKey(ticket.optString("id"))))motion.enter(ticket.optString("id"));
                 },()->{
                     overviewExpanded[stage]=!overviewExpanded[stage];
                     renderStages(columns,motion);
@@ -3407,6 +3429,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             bindIntentAcceptButton(action,flow,ticket);
         }
         addIntentCardHeader(card,ticketReference(ticket),flow.status(ticket),statusColor,action);
+        String closeError=overviewDismissals.error(overviewCloseKey(ticket.optString("id")));
+        if(overview&&closeError!=null)card.addView(label(this,closeError,12,RED));
         TextView body=addIntentCardTitle(card,"",overview);
         bindIntentTitle(body,ticket,false,card);
         TextView meta=label(this,actor+(model.isEmpty()?"":" · "+model),FLOW_META_SIZE,MUTED);truncate(meta);
@@ -7626,7 +7650,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 :ProjectSync.targetRemoval(method,path)?"Die Registrierung der lokalen Kopie wird gerade entfernt."
                 :"DELETE".equals(method)?"Das Projekt wird gerade gelöscht.":"Die Projekteinstellungen werden gerade gespeichert.";
             retry(reason);
-        }else retry(sessionPromptPath(path)||liveConversation!=null&&path.startsWith("/v1/questions/")
+        }else retry("accept".equals(body.optString("action"))||sessionPromptPath(path)||liveConversation!=null&&path.startsWith("/v1/questions/")
             ?null:"Der gespeicherte Auftrag wird gerade übermittelt.");
     }
     private void deliveryNotice(){
@@ -7677,6 +7701,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String requestId=pending.getJSONObject("body").getString("request_id");
             ui(()->{
                 try{if(!client.base.equals(api().base))return;}catch(Exception ignored){return;}
+                if(path.startsWith("/v1/tasks/")&&path.endsWith("/action")
+                    &&"accept".equals(pending.optJSONObject("body").optString("action"))){
+                    String key=client.base+":"+path.split("/")[3];
+                    overviewDismissals.failed(key,failure.getMessage()==null?"Intent-Aktion konnte nicht ausgeführt werden.":failure.getMessage());
+                    animateOverviewUpdate();
+                }
                 if(generation==started&&reason!=null)message("");
                 if(failure instanceof IntentFlow.IncompatibleServer){
                     reportReadFailure(failure,"");
@@ -7706,6 +7736,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }
             });
             return;
+        }
+        if(path.startsWith("/v1/tasks/")&&path.endsWith("/action")
+            &&"accept".equals(pending.optJSONObject("body").optString("action"))){
+            ui(()->{
+                try{if(!client.base.equals(api().base))return;}catch(Exception ignored){return;}
+                String key=client.base+":"+path.split("/")[3];
+                overviewDismissals.succeeded(key);
+                animateOverviewUpdate();markSnapshotDirty();
+            });
         }
         if(agentCleanup){
             ui(()->{if(generation==started){
