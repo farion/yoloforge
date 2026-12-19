@@ -13801,6 +13801,47 @@ fn opening_opencode_activity_reveals_its_end_without_jumping_to_the_latest_messa
 }
 
 #[test]
+fn opencode_long_factory_prompt_keeps_manual_scroll_position() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let root = snapshot.commands[0].id;
+    snapshot.commands[0].state = CommandState::Succeeded;
+    snapshot.commands[0].agent_spec.as_mut().unwrap().profile.role = "reviewer".into();
+    snapshot.tickets[0].execution_command = Some(root);
+    let ticket = snapshot.tickets[0].id;
+    app.view_intent_run(ticket, Some(root));
+    app.tabs[0].follow = false;
+    let prompt = (0..220).map(|n| format!("Reviewer instruction {n}: Review the current intent and supplied evidence.\n")).collect::<String>();
+    app.tabs[0].archives.insert(root, vec![
+        Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+            message: json!({"id":"review-prompt","type":"user","text":prompt}) }),
+        Arc::new(ArchivedMessage { sequence: 2, sample_revision: 1, captured_unix_ms: 2,
+            message: json!({"id":"review-answer","type":"assistant","text":"Approved"}) }),
+    ]);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    for _ in 0..5 { let _ = draw(&mut app, vec![]); }
+    let (id, pane) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+    let _ = draw(&mut app, vec![
+        egui::Event::PointerMoved(pane.center()),
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -900.0), modifiers: egui::Modifiers::NONE },
+    ]);
+    for _ in 0..40 { let _ = draw(&mut app, vec![]); }
+    let offset = egui::scroll_area::State::load(&ctx, id).unwrap().offset.y;
+    assert!(offset > 500.0, "long prompt must scroll down, got {offset}");
+    for _ in 0..20 {
+        let _ = draw(&mut app, vec![]);
+        let current = egui::scroll_area::State::load(&ctx, id).unwrap().offset.y;
+        assert!((current - offset).abs() < 1.0, "reading position jumped: {offset} -> {current}");
+    }
+}
+
+#[test]
 fn opencode_transcript_wraps_long_lines_inside_the_intent_tab() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
