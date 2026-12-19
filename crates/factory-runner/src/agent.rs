@@ -1082,6 +1082,8 @@ async fn advance(
             if args.managed_opencode.is_some() && mcp_change {
                 if !guarded { prepend_mcp_denials(&mut permissions, &scope); }
                 scoped_mcp_update = true;
+            } else if legacy_chat_permissions(spec, observed, permissions.as_ref()) {
+                client.set_session_permissions(&session_id, permissions.as_ref().context("Chat permissions missing")?).await?;
             } else if args.managed_opencode.is_some() && (continuation_permission_upgrade(spec, &skill_names, &mcp_names, observed)
                 || spec.read_only && spec.continuation.is_some() && legacy_read_only.as_ref() == observed) {
                 client.set_session_permissions(&session_id, permissions.as_ref().context("Managed permissions missing")?).await?;
@@ -1945,6 +1947,16 @@ fn mcp_permission_change(old: &[String], new: &[String], observed: Option<&serde
     old != new && split(old,observed).zip(split(new,desired)).is_some_and(|(old,new)| old == new)
 }
 
+fn legacy_chat_permissions(spec: &AgentSpec, observed: Option<&serde_json::Value>, desired: Option<&serde_json::Value>) -> bool {
+    if spec.role != factory_protocol::directs::ROLE || spec.continuation.is_none() || spec.read_only { return false; }
+    let Some(mut legacy) = desired.and_then(|rules| rules.as_array()).cloned() else { return false; };
+    let Some(position) = legacy.iter().position(|rule| rule["action"] == factory_protocol::directs::INTENT_APPROVAL) else { return false; };
+    // Older Chat sessions denied the native question tool. Recognize only that
+    // exact generated ruleset; retain every other tool and MCP boundary.
+    legacy.insert(position, serde_json::json!({"action":"question","resource":"*","effect":"deny"}));
+    observed == Some(&serde_json::Value::Array(legacy))
+}
+
 fn continuation_permission_upgrade(
     spec: &AgentSpec,
     skills: &[String],
@@ -2600,6 +2612,26 @@ mod tests {
         assert_eq!(std::fs::read_to_string(checkout.join(".git")).unwrap(), "No Git access allowed");
         assert_eq!(std::fs::read_to_string(checkout.join("dirty.txt")).unwrap(), "existing changes");
         server.abort();
+    }
+
+    #[test]
+    fn existing_chat_question_permissions_upgrade_only_the_exact_generated_legacy_rules() {
+        let mut spec: AgentSpec = serde_json::from_value(json!({
+            "role":factory_protocol::directs::ROLE,"prompt":"continue","profile":ExecutionProfile::default(),
+            "continuation":{"root_command_id":CommandId::new(),"previous_command_id":CommandId::new()}
+        })).unwrap();
+        let desired = json!([
+            {"action":factory_protocol::directs::INTENT_APPROVAL,"resource":"*","effect":"ask"},
+            {"action":factory_protocol::directs::PROPOSE_FINISH,"resource":"*","effect":"ask"}
+        ]);
+        let mut legacy = desired.clone();
+        legacy.as_array_mut().unwrap().insert(0, json!({"action":"question","resource":"*","effect":"deny"}));
+        assert!(legacy_chat_permissions(&spec, Some(&legacy), Some(&desired)));
+        legacy.as_array_mut().unwrap().push(json!({"action":"shell","resource":"*","effect":"deny"}));
+        assert!(!legacy_chat_permissions(&spec, Some(&legacy), Some(&desired)), "Do not replace native user permissions");
+        legacy.as_array_mut().unwrap().pop();
+        spec.continuation = None;
+        assert!(!legacy_chat_permissions(&spec, Some(&legacy), Some(&desired)));
     }
 
     #[derive(Clone)]

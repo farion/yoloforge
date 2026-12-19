@@ -480,7 +480,7 @@ Chats und der Projekt-Engineer belegen keine Factory-Scheduler-Slots. Sobald
 OpenCode den Prompt angenommen hat, ist er blau markiert. Während des Turns
 steht **Überlege …** mit laufender Animation. Antwortfragmente, Zwischentexte
 und Tool-Aufrufe erscheinen bereits während der Bearbeitung, auf Desktop und
-Android. Danach steht **Eingabe nötig** in Gelb.
+Android. Danach steht **Eingabe nötig** in Lila.
 Solange ein Folgeprompt noch auf seine native Verlaufsnachricht wartet, bleibt
 sein Marker grau und der Status lautet **Sende Prompt an OpenCode** statt
 **Überlege …**. Meldet der aktuelle Serverstatus bereits laufende Bearbeitung,
@@ -488,9 +488,11 @@ wird auch der Prompt blau, selbst wenn der lokale Startstatus noch älter ist.
 Auch im Implementer-Tab erscheinen zugestellte Folgeprompts, Antwortfragmente
 und laufende Tool-Aufrufe schon während des Turns, auf Desktop und Android.
 
-Nach der Workspace-Vorbereitung legt der Runner für einen neuen Chat die
-OpenCode-Session an und stellt den ersten Prompt im selben Durchlauf zu, sofern
-kein Stopp, keine Pause und keine Startprüfung die Zustellung verhindert.
+Ein neuer Chat startet direkt eine eigene neue OpenCode-Session im vorhandenen
+Projekt-Checkout. Es gibt keine Workspace-Vorbereitung und keine Worktree- oder
+Session-Freigabe durch andere Aufträge. Andere Sessions beeinflussen den Start
+nicht. Der Runner stellt den ersten Prompt nach dem Anlegen der Session im
+selben Durchlauf zu, sofern kein Stopp oder keine Pause für diesen Chat vorliegt.
 
 Das Tab-X schließt nur die Ansicht. Der Chat bleibt für weitere Prompts
 verfügbar, solange er nicht archiviert oder gelöscht ist. Archivierte Chats
