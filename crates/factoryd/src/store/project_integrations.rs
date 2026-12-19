@@ -551,19 +551,24 @@ impl Store {
                 FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
                 JOIN project_sync s ON s.project_id=i.project_id
                 WHERE i.status='proposed' AND NOT p.paused
+                AND i.retry_after_ms<=$1
                 AND s.head IS NOT NULL AND (i.base_oid IS DISTINCT FROM s.head OR ({validated}))
                 AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=i.project_id)
                 ORDER BY i.sequence LIMIT 16"))?
-                .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?
+                .query_map([crate::unix_ms()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?
                 .collect::<pg::Result<Vec<_>>>()?;
             rows
         };
         for (project,sequence,base,resolution) in rows {
             if let Err(error)=self.approve_resolution(project.parse().map_err(|_|StoreError::Internal)?,sequence,
-                wire::ApproveResolution {base,resolution}) {
+                wire::ApproveResolution {base:base.clone(),resolution:resolution.clone()}) {
                 // One broken proposal must not suppress the queue and other
                 // projects' validated results on every scheduler tick.
                 eprintln!("Projektfreigabe {project}/{sequence}: {error:?}");
+                let db=self.0.get().map_err(|_|StoreError::Internal)?;
+                db.execute("UPDATE project_integrations SET retry_after_ms=$1
+                    WHERE sequence=$2 AND status='proposed' AND base_oid=$3 AND resolution_oid=$4",
+                    params![crate::unix_ms().saturating_add(PROCESSING_RETRY_MS),sequence,base,resolution])?;
             }
         }
         Ok(())
