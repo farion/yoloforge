@@ -113,6 +113,20 @@ mod tests {
     }
 
     #[test]
+    fn delivery_recovery_clears_its_command_failure_but_not_another_failure() {
+        let health = Health::default();
+        health.command("Command 123", &Err::<(), _>(anyhow::anyhow!("Factory nicht erreichbar")));
+        health.deferred("Result delivery 123", Err(anyhow::anyhow!("Factory nicht erreichbar"))).unwrap();
+        health.record("Command polling and maintenance", &Ok::<_, anyhow::Error>(()));
+        assert_eq!(health.issues().len(), 2);
+        health.command("Command 456", &Err::<(), _>(anyhow::anyhow!("Workspace storage full")));
+        health.deferred("Result delivery 123", Ok(())).unwrap();
+        assert_eq!(health.issues(), vec![RunnerIssue {
+            operation: "Command 456".into(), message: "Workspace storage full".into(),
+        }]);
+    }
+
+    #[test]
     fn delivery_completed_by_another_path_clears_its_error() {
         let health = Health::default();
         let id = factory_core::CommandId::new();

@@ -550,7 +550,10 @@ mod tests {
     #[test]
     fn runner_header_delivery_wait_clears_on_fresh_presence_and_preserves_real_failures() {
         let mut app = crate::tests::fixture();
-        let mut presence = crate::tests::presence(app.snapshot.as_ref().unwrap());
+        let mut presence = DesktopPresence {
+            runner_work: None, server_resources: None, instances: vec![], clients: vec![],
+            runners: app.snapshot.as_ref().unwrap().runners.clone(), project_sync: None, runner_activity: None,
+        };
         presence.runners[0].issues = vec![factory_protocol::RunnerIssue {
             operation: "Result delivery 123".into(), message: "Factory nicht erreichbar".into(),
         }];

@@ -85,6 +85,35 @@ public final class RunnerWorkTest {
             "Command polling and maintenance: Reading session: OpenCode read transport unavailable"),work.readFailures());
     }
 
+    @Test public void deliveryWaitIsPurpleAndClearsWithFreshPresenceWithoutHidingOtherFailures()throws Exception{
+        var runner=new JSONObject("""
+            {"id":"laptop","connection":"online","last_seen_unix_ms":100000,
+             "opencode":{"status":"ready"},"issues":[
+               {"operation":"Result delivery 123","message":"Factory nicht erreichbar"}]}
+            """);
+        var snapshot=new JSONObject().put("runners",new org.json.JSONArray().put(runner))
+            .put("runner_work",new JSONObject());
+        var observations=new Infrastructure.Observations();
+        observations.open("factory",snapshot);
+        var node=Infrastructure.runner(runner,true,100100);
+        assertEquals(Infrastructure.RESULT_DELIVERY_PENDING,node.status());
+        assertEquals(FactoryStyle.PURPLE,node.color());
+        assertEquals(FactoryStyle.PURPLE,node.linkColor());
+        var work=observations.runnerWork("laptop",true,100100);
+        assertEquals(List.of(Infrastructure.RESULT_DELIVERY_PENDING+"\n"+Infrastructure.RESULT_DELIVERY_NOTICE),work.lines());
+        assertEquals(List.of("Result delivery 123: Factory nicht erreichbar"),work.deliveryFailures());
+        runner.getJSONArray("issues").put(new JSONObject().put("operation","Command 456").put("message","Workspace storage full"));
+        assertEquals(FactoryStyle.RED,Infrastructure.runner(runner,true,100100).color());
+        runner.getJSONArray("issues").remove(0);
+        assertEquals(FactoryStyle.RED,Infrastructure.runner(runner,true,100100).color());
+        runner.put("issues",new org.json.JSONArray());
+        observations.update("factory",snapshot,null);
+        assertEquals("Online",Infrastructure.runner(runner,true,100100).status());
+        assertEquals(FactoryStyle.GREEN,Infrastructure.runner(runner,true,100100).color());
+        assertEquals(List.of("Keine laufenden Tätigkeiten."),observations.runnerWork("laptop",true,100100).lines());
+        assertTrue(observations.runnerWork("laptop",true,100100).deliveryFailures().isEmpty());
+    }
+
     @Test public void showsGlobalWorkForOnlyTheSelectedRunnerAndClearsItOnRefresh()throws Exception{
         var navigation=new JSONObject("{\"commands\":[]}");
         var presence=new JSONObject("""
