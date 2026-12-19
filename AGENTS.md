@@ -8,9 +8,17 @@
 
 - Ein Status muss sagen, was gerade passiert, worauf gewartet wird oder welcher konkrete Fehler den nächsten Schritt verhindert. Interne Unklarheit darf nicht als angebliche Aufgabe an den Nutzer weitergereicht werden.
 
-## Git
+## Chats und Intents
 
-- Chats arbeiten direkt im vorhandenen Projekt-Checkout. Kein automatischer Git-Aufruf, Fetch, Branchwechsel, Worktree, Snapshot, Commit, Checkpoint, Review oder Ergebnis-Publish im Chat-Lebenszyklus. Git im Chat nur auf ausdrücklichen Nutzerauftrag. Folge-Intents übernehmen ausschließlich den Auftragstext, keinen automatisch erzeugten Git-Arbeitsstand. Der Chatabschluss darf weder von Git noch von einem vollständigen Historienexport abhängen.
+- Chats sind direkte Unterhaltungen mit dem Agenten, keine Factory-Umsetzungsaufträge. Sie arbeiten im vorhandenen Projekt-Checkout mit dessen aktuellem Branch und vorhandenen Änderungen. Direkte Dateiänderungen bleiben dort; sie lösen keinen automatischen Factory-Workflow aus.
+
+- Kein automatischer Git-Aufruf, Fetch, Branchwechsel, Worktree, Snapshot, Commit, Checkpoint, Review oder Ergebnis-Publish im Chat-Lebenszyklus. Git im Chat nur auf ausdrücklichen Nutzerauftrag. Der Chatabschluss und die Anzeige der Antwort samt Aktionslinks dürfen weder von Git noch von einem vollständigen Historienexport abhängen.
+
+- Intents sind explizite Umsetzungsaufträge im Factory-Workflow. Arbeitsbereichsvorbereitung, Git-Verarbeitung, Review und Integration gehören ausschließlich in die dafür vorgesehenen Intent-/Factory-Abläufe, soweit der jeweilige Auftrag diese erfordert. Diese Abläufe dürfen nicht auf Chats übertragen werden.
+
+- Ein Folge-Intent aus einem Chat übernimmt ausschließlich den Auftragstext, keinen automatisch erzeugten Git-Arbeitsstand. Der Link öffnet das bearbeitbare Intent-Formular; erst die ausdrückliche Bestätigung speichert den Entwurf oder reiht den Intent ein. Ein Chat wird nicht allein durch eine Antwort oder Dateiänderung zum Intent.
+
+## Git
 
 - In YoloForge ist es nie ein Problem wenn Dateien geändert worden sind. Diese Situation darf nie einen Git Commit o.Ä. blockieren. Es gibt immer einen Weg zu mergen. Einzig valide Ausrede warum etwas nicht gemerged werden kann ist wenn nachweislich die Festplatte brennt.
 
