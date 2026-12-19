@@ -1272,8 +1272,8 @@ async fn advance(
             }
         };
         if !mcp_names.is_empty() {
-            // Register only once all other submission prerequisites are met.
-            // Do not inspect or wait for the MCP transports OpenCode starts.
+            // Authorize only once all other submission prerequisites are met.
+            // Runtime registration (including its HTTP reply) runs detached.
             startup.show("harness", "");
             // Preserve the exact prepared message before any registration write.
             record.agent.as_mut().unwrap().input_prompt = Some(prompt.clone());
@@ -1695,13 +1695,12 @@ fn mcp_registration_wait(record: &mut Record, now: u64) -> Option<AgentProgress>
     execution.recovery = Some(factory_protocol::AgentRecoveryAction::McpProblem);
     Some(progress(&record.command, AgentPhase::Starting,
         record.command.agent_progress.as_ref().map(|p| p.summary.as_str())
-            .unwrap_or("MCP-Registrierung wartet auf automatische Wiederholung; Nachricht bleibt gespeichert")))
+            .unwrap_or("Factory-MCP-Zugriffsprüfung wartet auf automatische Wiederholung; Nachricht bleibt gespeichert")))
 }
 
 fn retryable_registration(error: &anyhow::Error) -> bool {
-    if factory_opencode::retryable_mcp_registration(error) { return true; }
-    // Remote leases can fail before the OpenCode PUT. Keep permission denials
-    // distinct and revalidate the lease on every subsequent registration attempt.
+    // Only Factory authorization can hold delivery. OpenCode registration and
+    // transport errors run in the background and never enter this retry path.
     matches!(error.downcast_ref::<factory_protocol::client::ClientError>(),
         Some(factory_protocol::client::ClientError::Http { status, .. })
             if status.is_server_error() || matches!(status.as_u16(), 408 | 429))
@@ -1734,7 +1733,7 @@ async fn register_prompt_mcps(client: &OpenCodeClient, journal: &Journal, record
 async fn admit_prepared_prompt(client: &OpenCodeClient, journal: &Journal, record: &mut Record, prompt: &str) -> Result<()> {
     let execution = record.agent.as_mut().context("Agent journal missing")?;
     if execution.prompt_attempted { return Ok(()); }
-    ensure!(execution.mcp_retry_after_ms == 0, "MCP-Registrierung wartet noch auf Wiederholung");
+    ensure!(execution.mcp_retry_after_ms == 0, "Factory-MCP-Zugriffsprüfung wartet noch auf Wiederholung");
     execution.input_prompt = Some(prompt.to_owned());
     execution.prompt_attempted = true;
     execution.recovery = Some(factory_protocol::AgentRecoveryAction::DeliverPrompt);
@@ -1752,7 +1751,7 @@ fn defer_mcp_registration(record: &mut Record, now: u64, error: &anyhow::Error) 
     execution.mcp_retry_after_ms = now.saturating_add(MCP_REGISTRATION_BACKOFF_MS);
     execution.recovery = Some(factory_protocol::AgentRecoveryAction::McpProblem);
     let retry = progress(&record.command, AgentPhase::Starting, format!(
-        "MCP-Registrierung fehlgeschlagen: {error:#}. Automatische Wiederholung mit 5 Sekunden Backoff; Nachricht bleibt gespeichert."));
+        "Factory-MCP-Zugriffsprüfung fehlgeschlagen: {error:#}. Automatische Wiederholung mit 5 Sekunden Backoff; Nachricht bleibt gespeichert."));
     record.command.agent_progress = Some(retry.clone());
     retry
 }
@@ -2548,10 +2547,13 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn mcp_registration_resumes_saved_continuation_and_admits_exactly_once() {
+    async fn slow_or_failed_mcp_registration_does_not_hold_continuation_delivery() {
         for lose_receipt in [false, true] {
             let registrations = Arc::new(AtomicUsize::new(0));
             let deliveries = Arc::new(AtomicUsize::new(0));
+            let registering = Arc::new(tokio::sync::Notify::new());
+            let delivered = Arc::new(tokio::sync::Notify::new());
+            let finished = Arc::new(tokio::sync::Notify::new());
             let runner = RunnerId::new();
             let command: RunnerCommand = serde_json::from_value(json!({
                 "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
@@ -2564,21 +2566,29 @@ mod tests {
             let prepared = "Weiter mit der Nutzernachricht\nBereitgestellte Anhänge";
             let app = Router::new().fallback({
                 let (registrations, deliveries) = (registrations.clone(), deliveries.clone());
+                let (registering, delivered, finished) = (registering.clone(), delivered.clone(), finished.clone());
                 move |request: Request| {
                     let (registrations, deliveries, expected_id) =
                         (registrations.clone(), deliveries.clone(), expected_id.clone());
+                    let (registering, delivered, finished) = (registering.clone(), delivered.clone(), finished.clone());
                     async move {
                         if request.uri().path().starts_with("/api/experimental/mcp/") {
-                            return if registrations.fetch_add(1, Ordering::SeqCst) == 0 {
-                                axum::http::StatusCode::SERVICE_UNAVAILABLE
-                            } else { axum::http::StatusCode::NO_CONTENT }.into_response();
+                            registrations.fetch_add(1, Ordering::SeqCst);
+                            registering.notify_one();
+                            delivered.notified().await;
+                            finished.notify_one();
+                            return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
                         }
                         assert!(request.uri().path().ends_with("/prompt"));
+                        // Force the runtime PUT to remain in flight until the
+                        // exact prepared prompt reaches the admission endpoint.
+                        registering.notified().await;
                         let body = axum::body::to_bytes(request.into_body(), 16_384).await.unwrap();
                         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
                         assert_eq!(body["id"], expected_id);
                         assert_eq!(body["text"], prepared);
                         assert_eq!(deliveries.fetch_add(1, Ordering::SeqCst), 0);
+                        delivered.notify_one();
                         if lose_receipt { axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response() }
                         else { Json(json!({"data":{"id":expected_id,"payload":{"text":prepared}}})).into_response() }
                     }
@@ -2597,36 +2607,20 @@ mod tests {
                 "endpoint":endpoint,"session_attempted":true,"prompt_attempted":false,"input_prompt":prepared
             })).unwrap());
             journal.save(&record).unwrap();
-            let retry = register_prompt_mcps(&client, &journal, &mut record, None).await.unwrap().unwrap();
-            assert_eq!(retry.phase, AgentPhase::Starting, "A continuation must not fail before delivery");
-            assert!(retry.summary.contains("503"));
-            assert!(retry.summary.contains("5 Sekunden"));
-            assert!(record.agent.as_ref().unwrap().mcp_retry_after_ms > registration_now_ms());
-            assert!(!record.agent.as_ref().unwrap().prompt_attempted);
-            drop(journal);
-            let journal = Journal::open(&path, "http://localhost:7432", runner).unwrap();
-            let mut record = journal.receive(command.clone()).unwrap();
-            assert_eq!(record.agent.as_ref().unwrap().input_prompt.as_deref(), Some(prepared));
-            assert_eq!(record.command.agent_progress.as_ref().unwrap().summary, retry.summary);
-            for _ in 0..3 {
-                assert!(register_prompt_mcps(&client, &journal, &mut record, None).await.unwrap().is_some());
-            }
-            assert_eq!(registrations.load(Ordering::SeqCst), 1, "Restart must respect the saved backoff");
-            assert_eq!(deliveries.load(Ordering::SeqCst), 0);
-            // Advance the durable deadline without a sleeping test or infrastructure.
-            record.agent.as_mut().unwrap().mcp_retry_after_ms = 1;
-            journal.save(&record).unwrap();
-            assert!(register_prompt_mcps(&client, &journal, &mut record, None).await.unwrap().is_none());
+            let result = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                assert!(register_prompt_mcps(&client, &journal, &mut record, None).await.unwrap().is_none());
+                admit_prepared_prompt(&client, &journal, &mut record, prepared).await
+            }).await.expect("MCP runtime registration must not delay prompt admission");
             assert_eq!(record.agent.as_ref().unwrap().mcp_retry_after_ms, 0);
-            let result = admit_prepared_prompt(&client, &journal, &mut record, prepared).await;
             assert_eq!(result.is_err(), lose_receipt);
+            tokio::time::timeout(std::time::Duration::from_secs(2), finished.notified()).await.unwrap();
             drop(journal);
             let journal = Journal::open(&path, "http://localhost:7432", runner).unwrap();
             let mut record = journal.receive(command).unwrap();
             assert!(record.agent.as_ref().unwrap().prompt_attempted);
             register_prompt_mcps(&client, &journal, &mut record, None).await.unwrap();
             admit_prepared_prompt(&client, &journal, &mut record, prepared).await.unwrap();
-            assert_eq!(registrations.load(Ordering::SeqCst), 2);
+            assert_eq!(registrations.load(Ordering::SeqCst), 1, "No registration retry after a failed PUT");
             assert_eq!(deliveries.load(Ordering::SeqCst), 1, "Lost receipts must reconcile, not duplicate delivery");
             server.abort();
         }

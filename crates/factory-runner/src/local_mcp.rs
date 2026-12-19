@@ -99,18 +99,21 @@ impl std::fmt::Display for RemoteAccessDenied {
 }
 impl std::error::Error for RemoteAccessDenied {}
 
-/// Register selected integrations, never gate a prompt on transport readiness.
-/// OpenCode owns connection setup, failures and background retries.
+/// Authorize selected integrations before delivery, then register them in the
+/// background. OpenCode's runtime PUT connects immediately and can wait for the
+/// transport/catalog, so even its HTTP acknowledgement must not gate a prompt.
+/// Dropping the returned task handles detaches them; tests can await completion.
 pub async fn configure(
     client: &OpenCodeClient,
     directory: &str,
     factory: Option<(&FactoryClient, RegistrationId)>,
     command: &RunnerCommand,
-) -> Result<()> {
+) -> Result<Vec<tokio::task::JoinHandle<()>>> {
     let spec = command
         .agent_spec
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("Missing agent spec"))?;
+    let mut registrations = Vec::new();
     for mcp in &spec.remote_mcps {
         let (factory, registration) = factory
             .ok_or_else(|| anyhow::anyhow!("Factory MCP registration missing"))?;
@@ -122,12 +125,27 @@ pub async fn configure(
                 return Err(RemoteAccessDenied(mcp.id.clone()).into()),
             Err(error) => return Err(error.into()),
         };
-        client.connect_remote_mcp(directory, &remote_name(mcp)?, &url, &token).await?;
+        registrations.push((remote_name(mcp)?, Some((url, token)), Vec::new()));
     }
     for mcp in &spec.local_mcps {
-        client.connect_local_mcp(directory, &name(mcp)?, &mcp.command).await?;
+        registrations.push((name(mcp)?, None, mcp.command.clone()));
     }
-    Ok(())
+    // Validate the entire selection and all Factory leases before starting any
+    // registration. Never leave a partial selection running after access denial.
+    Ok(registrations.into_iter().map(|(name, remote, command)| {
+        let client = client.clone();
+        let directory = directory.to_owned();
+        tokio::spawn(async move {
+            let result = if let Some((url, token)) = remote {
+                client.connect_remote_mcp(&directory, &name, &url, &token).await
+            } else {
+                client.connect_local_mcp(&directory, &name, &command).await
+            };
+            if let Err(error) = result {
+                eprintln!("OpenCode MCP-Registrierung für {name} fehlgeschlagen: {error:#}");
+            }
+        })
+    }).collect())
 }
 
 #[cfg(test)]
@@ -139,23 +157,29 @@ mod tests {
     use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst}};
 
     #[tokio::test]
-    async fn remote_registration_does_not_wait_for_pending_or_failed_connections() {
+    async fn slow_local_and_remote_registration_does_not_delay_prompt() {
         let runner = RunnerId::new();
         let id = CommandId::new();
         let command: RunnerCommand = serde_json::from_value(json!({
             "id":id,"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,
             "kind":"run_agent","state":"accepted","created_unix_ms":1,
             "agent_spec":{"profile":{"provider_id":"test","model_id":"test","toolchain":"","start_command":"","test_command":""},
-                "prompt":"test","remote_mcps":[{"id":"github","name":"GitHub","revision":2}]}
+                "prompt":"test","remote_mcps":[{"id":"github","name":"GitHub","revision":2}],
+                "local_mcps":[{"id":"local","name":"Local","command":["missing-program"],
+                    "all_runners":true,"runners":[]}]}
         })).unwrap();
+        let local = name(&command.agent_spec.as_ref().unwrap().local_mcps[0]).unwrap();
         let name = remote_name(&command.agent_spec.as_ref().unwrap().remote_mcps[0]).unwrap();
         let reads = Arc::new(AtomicUsize::new(0));
         let connections = Arc::new(AtomicUsize::new(0));
         let submitted = Arc::new(AtomicBool::new(false));
+        let (release, waiting) = tokio::sync::watch::channel(false);
         let app = Router::new().fallback({
             let (name, reads, connections, submitted) = (name.clone(), reads.clone(), connections.clone(), submitted.clone());
             move |request: Request| {
                 let (name, reads, connections, submitted) = (name.clone(), reads.clone(), connections.clone(), submitted.clone());
+                let local = local.clone();
+                let mut waiting = waiting.clone();
                 async move {
                     match request.uri().path() {
                         "/api/mcp" => {
@@ -166,12 +190,15 @@ mod tests {
                         path if path.ends_with("/mcp/github") => Json(json!({
                             "path":format!("/mcp-runtime/{runner}/{id}/github"),"token":"a".repeat(64)
                         })).into_response(),
-                        path if path == format!("/api/experimental/mcp/{name}") => {
+                        path if path == format!("/api/experimental/mcp/{name}")
+                            || path == format!("/api/experimental/mcp/{local}") => {
                             connections.fetch_add(1, SeqCst);
-                            axum::http::StatusCode::NO_CONTENT.into_response()
+                            // Unlike a status read, the registration request
+                            // itself can wait on OpenCode's MCP handshake.
+                            waiting.wait_for(|released| *released).await.unwrap();
+                            axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response()
                         }
                         "/api/session/ses_test/prompt" => {
-                            assert_eq!(connections.load(SeqCst), 1);
                             submitted.store(true, SeqCst);
                             Json(json!({"data":{"id":"msg_test","payload":{"text":"test"}}})).into_response()
                         }
@@ -185,11 +212,15 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let client = OpenCodeClient::from_credentials(url.clone(), "test".into()).unwrap();
         let factory = FactoryClient::new(&url, &"a".repeat(32)).unwrap();
-        tokio::time::timeout(Duration::from_secs(2), async {
-            configure(&client, "C:/prepared", Some((&factory, RegistrationId::new())), &command).await.unwrap();
+        let tasks = tokio::time::timeout(Duration::from_secs(2), async {
+            let tasks = configure(&client, "C:/prepared", Some((&factory, RegistrationId::new())), &command).await.unwrap();
             client.prompt("ses_test", "msg_test", "test").await.unwrap();
+            tasks
         }).await.unwrap();
-        assert_eq!(connections.load(SeqCst), 1);
+        assert!(submitted.load(SeqCst));
+        release.send(true).unwrap();
+        for task in tasks { task.await.unwrap(); }
+        assert_eq!(connections.load(SeqCst), 2);
         assert_eq!(reads.load(SeqCst), 0);
         assert!(submitted.load(SeqCst));
         server.abort();
@@ -253,7 +284,8 @@ mod tests {
         let client = OpenCodeClient::from_credentials(url.clone(), "test".into()).unwrap();
         let factory = FactoryClient::new(&url, &"a".repeat(32)).unwrap();
         let registration = RegistrationId::new();
-        configure(&client, "/prepared", Some((&factory, registration)), &command).await.unwrap();
+        let tasks = configure(&client, "/prepared", Some((&factory, registration)), &command).await.unwrap();
+        for task in tasks { task.await.unwrap(); }
         assert_eq!(connections.load(SeqCst), 2, "only the selected local and remote MCP");
         assert_eq!(reads.load(SeqCst), 0);
         assert_eq!(leases.load(SeqCst), 1);

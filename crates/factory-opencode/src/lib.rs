@@ -39,12 +39,13 @@ pub use interactive::{interactive_turn, InteractiveTurn};
 mod live_output;
 pub use live_output::LiveOutput;
 
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 struct ServiceRegistration {
     url: String,
     password: String,
 }
 
+#[derive(Clone)]
 pub struct OpenCodeClient {
     client: Client,
     registration: ServiceRegistration,
