@@ -37416,6 +37416,9 @@
       "protocol.Registration": {
         "type": "object",
         "properties": {
+          "runner_health_retrying": {
+            "type": "boolean"
+          },
           "runner_health": {
             "type": "boolean"
           },
@@ -37903,6 +37906,16 @@
           },
           "message": {
             "type": "string"
+          },
+          "retrying": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

@@ -4,7 +4,7 @@ use factory_protocol::RunnerIssue;
 /// Shared by the work loop and its independent heartbeat. Success clears only
 /// the same operation: unrelated successful work cannot hide a failed upload.
 #[derive(Clone, Default)]
-pub(crate) struct Health(Arc<Mutex<BTreeMap<String, String>>>);
+pub(crate) struct Health(Arc<Mutex<BTreeMap<String, (String, bool)>>>);
 
 /// Reporting starts only after the result has been persisted in the journal.
 /// Keep its retry separate from execution failures, including the first attempt.
@@ -22,7 +22,7 @@ impl Health {
     pub(crate) fn command<T>(&self, operation: &str, result: &anyhow::Result<T>) {
         if let Err(error) = result {
             if let Some(delivery) = error.downcast_ref::<ResultDelivery>() {
-                self.record(&delivery.to_string(), result);
+                self.record_state(&delivery.to_string(), result, true);
                 self.record(&format!("Command {}", delivery.0), &Ok::<_, anyhow::Error>(()));
                 return;
             }
@@ -34,7 +34,9 @@ impl Health {
             }))) {
             return;
         }
-        self.record(operation, result);
+        // All callers retain journaled work and schedule the next attempt.
+        // Command execution failures returned as completed outputs are separate.
+        self.record_state(operation, result, true);
     }
 
     pub(crate) fn retain_deliveries(&self, pending: &[factory_core::CommandId]) {
@@ -45,12 +47,16 @@ impl Health {
     }
 
     pub(crate) fn issues(&self) -> Vec<RunnerIssue> {
-        self.0.lock().unwrap().iter().take(64).map(|(operation, message)| RunnerIssue {
-            operation: operation.clone(), message: message.clone(),
+        self.0.lock().unwrap().iter().take(64).map(|(operation, (message, retrying))| RunnerIssue {
+            operation: operation.clone(), message: message.clone(), retrying: Some(*retrying),
         }).collect()
     }
 
     pub(crate) fn record<T>(&self, operation: &str, result: &anyhow::Result<T>) {
+        self.record_state(operation, result, false);
+    }
+
+    fn record_state<T>(&self, operation: &str, result: &anyhow::Result<T>, retrying: bool) {
         let mut issues = self.0.lock().unwrap();
         if let Err(error) = result {
             // Bound UTF-8 bytes, not characters, to match the protocol limit.
@@ -59,7 +65,7 @@ impl Health {
             let mut end = message.len().min(if truncated { 4093 } else { 4096 });
             while !message.is_char_boundary(end) { end -= 1; }
             let message = if truncated { format!("{}…", &message[..end]) } else { message };
-            issues.insert(operation.to_owned(), message);
+            issues.insert(operation.to_owned(), (message, retrying));
         } else {
             issues.remove(operation);
             if let Some(id) = operation.strip_prefix("Result delivery ") {
@@ -71,7 +77,7 @@ impl Health {
     /// Keep a failed old delivery retryable without starving new commands.
     /// A lost registration still requires lease renewal by the outer loop.
     pub(crate) fn deferred(&self, operation: &str, result: anyhow::Result<()>) -> anyhow::Result<()> {
-        self.record(operation, &result);
+        self.record_state(operation, &result, true);
         if let Err(error) = result {
             if error.downcast_ref().is_some_and(super::heartbeat::registration_lost) {
                 return Err(error);
@@ -94,6 +100,27 @@ mod tests {
         health.record("Command processing", &Ok::<_, anyhow::Error>(()));
         assert_eq!(health.issues()[0].message, "Factory HTTP 500: database constraint");
         health.deferred("Result upload 123", Ok(())).unwrap();
+        assert!(health.issues().is_empty());
+    }
+
+    #[test]
+    fn retries_never_become_faults_regardless_of_operation_message_or_attempt_count() {
+        let health = Health::default();
+        for _ in 0..100 {
+            for operation in ["Command receive", "Command wait 123", "Command 123"] {
+                health.command(operation, &Err::<(), _>(anyhow::anyhow!("Factory nicht erreichbar")));
+            }
+            health.deferred("New maintenance operation", Err(anyhow::anyhow!("Different error"))).unwrap();
+            assert!(health.issues().iter().all(|issue| issue.retrying == Some(true)
+                && issue.automatically_retried()));
+        }
+        health.record("Workspace storage", &Err::<(), _>(anyhow::anyhow!("Disk full")));
+        assert!(health.issues().iter().any(|issue| !issue.automatically_retried()));
+        health.record("Workspace storage", &Ok::<_, anyhow::Error>(()));
+        for operation in ["Command receive", "Command wait 123", "Command 123"] {
+            health.command(operation, &Ok::<_, anyhow::Error>(()));
+        }
+        health.deferred("New maintenance operation", Ok(())).unwrap();
         assert!(health.issues().is_empty());
     }
 
@@ -159,7 +186,7 @@ mod tests {
         health.command("Command 456", &Err::<(), _>(anyhow::anyhow!("Workspace storage full")));
         health.deferred("Result delivery 123", Ok(())).unwrap();
         assert_eq!(health.issues(), vec![RunnerIssue {
-            operation: "Command 456".into(), message: "Workspace storage full".into(),
+            operation: "Command 456".into(), message: "Workspace storage full".into(), retrying: Some(true),
         }]);
     }
 

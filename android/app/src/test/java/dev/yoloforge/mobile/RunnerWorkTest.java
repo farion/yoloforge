@@ -103,7 +103,7 @@ public final class RunnerWorkTest {
         assertEquals(List.of(Infrastructure.RESULT_DELIVERY_PENDING+"\n"+Infrastructure.RESULT_DELIVERY_NOTICE),work.lines());
         assertEquals(List.of("Result delivery 123: Factory nicht erreichbar"),work.deliveryFailures());
         assertEquals(FactoryStyle.AMBER,observations.runnerNode("laptop",true,100100).color());
-        runner.getJSONArray("issues").put(new JSONObject().put("operation","Command 456").put("message","Workspace storage full"));
+        runner.getJSONArray("issues").put(new JSONObject().put("operation","Command 456").put("message","Workspace storage full").put("retrying",false));
         assertEquals(FactoryStyle.RED,Infrastructure.runner(runner,true,100100).color());
         runner.getJSONArray("issues").remove(0);
         assertEquals(FactoryStyle.RED,Infrastructure.runner(runner,true,100100).color());
@@ -116,7 +116,7 @@ public final class RunnerWorkTest {
         assertTrue(observations.runnerWork("laptop",true,100100).deliveryFailures().isEmpty());
     }
 
-    @Test public void legacyDeliveryAndAutomaticRetriesAreYellowButOtherCommandsStayRed()throws Exception{
+    @Test public void legacyDeliveryAndAutomaticRetriesAreYellowButStoppedRecoveryStaysRed()throws Exception{
         var runner=new JSONObject("""
             {"id":"windows","connection":"online","last_seen_unix_ms":100000,"issues":[
               {"operation":"Result delivery 123","message":"Factory nicht erreichbar"},
@@ -132,14 +132,40 @@ public final class RunnerWorkTest {
         runner.getJSONArray("issues").remove(0);
         assertEquals(FactoryStyle.AMBER,Infrastructure.runner(runner,true,100100).color());
         for(String operation:List.of("Original input cleanup","Agent session deletion","Direct cleanup",
-            "Input file cleanup","Session archive import","Runner maintenance","Command 789")){
-            String message=operation.equals("Command 789")?"Reading session: OpenCode read transport unavailable":"HTTP 503";
+            "Input file cleanup","Session archive import","Runner maintenance","Command 789",
+            "Command receive","Command wait 123")){
+            String message="Factory nicht erreichbar";
             runner.put("issues",new org.json.JSONArray().put(new JSONObject().put("operation",operation).put("message",message)));
             assertEquals(operation,FactoryStyle.AMBER,Infrastructure.runner(runner,true,100100).color());
             assertFalse(Infrastructure.runnerWork(snapshot,"windows",true,100100).lines().get(0).startsWith("Fehlerhaft"));
         }
-        runner.getJSONArray("issues").put(new JSONObject().put("operation","Command 456").put("message","Workspace storage full"));
+        runner.getJSONArray("issues").put(new JSONObject().put("operation","Command 456").put("message","Workspace storage full").put("retrying",false));
         assertEquals(FactoryStyle.RED,Infrastructure.runner(runner,true,100100).color());
+    }
+
+    @Test public void retryRecoveryCyclesNeverFlashRedAndExplicitStoppedRecoveryIsRed()throws Exception{
+        var runner=new JSONObject("""
+            {"id":"laptop","connection":"online","last_seen_unix_ms":100000,"opencode":{"status":"ready"}}
+            """);
+        for(String operation:List.of("Command receive","Command wait 123","Command 123","New retry operation",
+            "Result delivery 123")){
+            var issue=new JSONObject().put("operation",operation).put("message","Factory nicht erreichbar");
+            if(operation.equals("New retry operation"))issue.put("retrying",true);
+            for(int attempt=0;attempt<100;attempt++){
+                runner.put("issues",new org.json.JSONArray().put(issue));
+                assertEquals(FactoryStyle.AMBER,Infrastructure.runner(runner,true,100100).color());
+                assertEquals(FactoryStyle.AMBER,Infrastructure.runner(runner,true,100100).linkColor());
+                runner.put("issues",new org.json.JSONArray());
+                assertEquals(FactoryStyle.GREEN,Infrastructure.runner(runner,true,100100).color());
+            }
+            issue.put("retrying",false);
+            runner.put("issues",new org.json.JSONArray().put(issue));
+            assertEquals(FactoryStyle.RED,Infrastructure.runner(runner,true,100100).color());
+            assertFalse(Infrastructure.isResultDeliveryIssue(issue));
+            var snapshot=new JSONObject().put("runners",new org.json.JSONArray().put(runner))
+                .put("runner_work",new JSONObject());
+            assertTrue(Infrastructure.runnerWork(snapshot,"laptop",true,100100).lines().get(0).startsWith("Fehlerhaft"));
+        }
     }
 
     @Test public void showsGlobalWorkForOnlyTheSelectedRunnerAndClearsItOnRefresh()throws Exception{
