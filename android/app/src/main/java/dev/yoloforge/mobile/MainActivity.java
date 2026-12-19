@@ -2693,7 +2693,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
     private ImageButton intentAcceptButton(){
-        return intentCardPillAction(this,R.drawable.ic_check_circle,IntentAction.Accept.label);
+        ImageButton button=iconButton(R.drawable.ic_check_circle,IntentAction.Accept.label,null);
+        button.setPadding(dp(10),dp(10),dp(10),dp(10));
+        button.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(44)));
+        return button;
     }
     private void bindIntentAcceptButton(ImageButton button,IntentFlow flow,JSONObject ticket){
         boolean visible=IntentFlow.permits(ticket,"accept");
@@ -3425,10 +3428,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout card=newIntentCard(statusColor);
         ImageButton action=null;
         if(IntentFlow.permits(ticket,"accept")){
-            action=intentAcceptButton();
+            action=FactoryStyle.intentCardAcceptAction(this,R.drawable.ic_check_circle,IntentAction.Accept.label);
             bindIntentAcceptButton(action,flow,ticket);
         }
-        addIntentCardHeader(card,ticketReference(ticket),flow.status(ticket),statusColor,action);
+        addIntentCardHeader(card,ticketReference(ticket),flow.status(ticket),statusColor,null);
         String closeError=overviewDismissals.error(overviewCloseKey(ticket.optString("id")));
         if(overview&&closeError!=null)card.addView(label(this,closeError,12,RED));
         TextView body=addIntentCardTitle(card,"",overview);
@@ -3465,6 +3468,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(!overview){openIntentCard(ticket);return;}
             overviewSession=true;session(run,ticket,this::overview);
         });
+        if(action!=null)return FactoryStyle.attachIntentCardAction(list,card,action);
         return card;
     }
     private String addIntentMilestones(LinearLayout card,TextView metadata,IntentState status,boolean working){

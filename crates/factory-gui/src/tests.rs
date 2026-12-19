@@ -8432,8 +8432,8 @@ fn acceptance_checkmark_sits_between_status_and_menu_in_opencode() {
         let accept_id = egui::Id::new(("test-intent-accept", id));
         let accept = rect(accept_id);
         assert!(pill.right() < accept.left() && accept.right() < more.left());
-        assert!((pill.center().y - accept.center().y).abs() <= 1.0);
-        assert_eq!(accept.size(), crate::design::FLOW_PILL_ACTION_SIZE);
+        assert!((more.center().y - accept.center().y).abs() <= 1.0);
+        assert_eq!(accept.size(), egui::Vec2::splat(crate::design::ICON_BUTTON_SIZE));
 
         let _ = draw(&mut app, click_events(more.center()));
         let menu = draw(&mut app, vec![]);
