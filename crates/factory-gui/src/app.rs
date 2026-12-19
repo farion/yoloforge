@@ -81,6 +81,13 @@ mod indexed_context_tests {
         let source = snapshot.commands[0].clone();
         let intent = snapshot.tickets[0].clone();
         app.view_intent_run(intent.id, Some(source.id));
+        let ctx = app.backend.context().clone();
+        let working = |app: &mut App| {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx));
+            ctx.data(|data| data.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-opencode-working")))
+                .expect("The session composer must show its activity indicator").1
+        };
+        assert!(working(&mut app));
         let refresh = |command| Event::IntentPhaseRefresh(intent.id, Ok(Box::new(desktop_reads::IntentContext {
             intent: desktop_reads::IntentRow::from_ticket(&intent), commands: vec![command],
             streams: vec![], questions: vec![], next_before: None, problem: None, runner_offline: false,
@@ -93,6 +100,7 @@ mod indexed_context_tests {
         app.receive();
         assert_eq!(viewed_execution(app.snapshot.as_ref().unwrap(), source.session_root(), Some(source.id))
             .unwrap().state, CommandState::Succeeded);
+        assert!(!working(&mut app), "The terminal execution must stop the composer animation");
         // A delayed active response must not revive an immutable terminal run.
         app.backend.emit_for_test(refresh(source.clone()));
         app.receive();
