@@ -157,31 +157,19 @@ pub(super) fn resolve(db: &Connection, id: ProjectId, optional: &[String]) -> Re
 }
 
 fn selected_ids(grants: &ProjectLocalMcps, optional: &[String]) -> Result<Vec<String>> {
-    let allowed = optional.iter().collect::<BTreeSet<_>>();
-    if allowed.len() != optional.len()
-        || allowed.iter().any(|id| !grants.optional.contains(id) && !grants.required.contains(id))
-    {
-        return Err(StoreError::Invalid(
-            "Nicht freigegebener MCP in der Aufgabenauswahl",
-        ));
-    }
-    // A formerly optional MCP may now be required. Include it once, rather
-    // than rejecting a still-authorized selection from an older client/draft.
+    // Historical required entries are defaults, never execution requirements.
+    // Stale or unauthorized selections are skipped without granting access.
     let mut wanted = grants.required.clone();
-    wanted.extend(optional.iter().cloned());
+    wanted.extend(optional.iter().filter(|id|
+        grants.optional.contains(id) || grants.required.contains(id)).cloned());
     wanted.sort_unstable();
     wanted.dedup();
     Ok(wanted)
 }
 
-fn reconcile_optional(grants: &ProjectLocalMcps, requested: &[String], previous: &[String]) -> Result<Vec<String>> {
-    // Only persisted selections may lose a revoked grant automatically. A new
-    // request for an unrelated MCP must still fail validation.
-    let current = requested.iter().filter(|id|
-        grants.optional.contains(id) || grants.required.contains(id) || !previous.contains(id)
-    ).cloned().collect::<Vec<_>>();
-    selected_ids(grants, &current)?;
-    Ok(current.into_iter().filter(|id| grants.optional.contains(id)).collect())
+fn reconcile_optional(grants: &ProjectLocalMcps, requested: &[String], _previous: &[String]) -> Result<Vec<String>> {
+    Ok(requested.iter().filter(|id| grants.optional.contains(id))
+        .cloned().collect::<BTreeSet<_>>().into_iter().collect())
 }
 
 pub(super) fn submission_optional(
@@ -370,19 +358,17 @@ mod stateless_mcp_selection {
     }
 
     #[test]
-    fn unrelated_requested_mcp_stays_forbidden() {
+    fn unauthorized_mcp_is_skipped_without_blocking_the_request() {
         let previous = ids(&["revoked"]);
-        assert!(matches!(reconcile_optional(&grants(), &ids(&["foreign"]), &previous),
-            Err(StoreError::Invalid(_))));
-        assert!(matches!(selected_ids(&grants(), &ids(&["foreign"])),
-            Err(StoreError::Invalid(_))));
+        assert!(reconcile_optional(&grants(), &ids(&["foreign"]), &previous).unwrap().is_empty());
+        assert_eq!(selected_ids(&grants(), &ids(&["foreign", "local"])).unwrap(), ids(&["local", "required"]));
     }
 
     #[test]
-    fn duplicate_authorized_selections_stay_invalid() {
+    fn duplicate_selections_do_not_block_execution() {
         for id in ["required", "local"] {
-            assert!(matches!(reconcile_optional(&grants(), &ids(&[id, id]), &[]),
-                Err(StoreError::Invalid(_))));
+            let selected = selected_ids(&grants(), &ids(&[id, id])).unwrap();
+            assert_eq!(selected.iter().filter(|value| value.as_str() == id).count(),1);
         }
     }
 
