@@ -24,7 +24,7 @@ pub enum InteractiveState {
 pub fn background_archive(command: &RunnerCommand) -> bool {
     command.kind == CommandKind::RunAgent && !command.requires_target_git()
         && command.agent_spec.as_ref().is_some_and(|spec|
-            spec.role == directs::ROLE || spec.manual_turn || spec.discussion)
+            spec.role == directs::ROLE || is_implementer(command) && (spec.manual_turn || spec.discussion))
 }
 
 #[test]
@@ -40,6 +40,7 @@ fn conversational_archive_delivery_is_not_a_native_turn_gate() {
         spec.role = role.into();
         assert!(!background_archive(&command), "{role}: automatic work retains its publication gate");
     }
+    command.agent_spec.as_mut().unwrap().role = "implementer".into();
     command.agent_spec.as_mut().unwrap().discussion = true;
     assert!(background_archive(&command));
     command.agent_spec.as_mut().unwrap().discussion = false;
