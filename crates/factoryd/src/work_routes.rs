@@ -322,8 +322,8 @@ pub(super) async fn runner_access<'a>(
     let guard = app.registry.read().await;
     let Some(entry) = guard.entries.get(&id) else {
         return Err(Box::new(error(
-            StatusCode::NOT_FOUND,
-            ErrorCode::NotFound,
+            StatusCode::CONFLICT,
+            ErrorCode::RegistrationExpired,
             "Runner must register",
         )));
     };

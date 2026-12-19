@@ -153,10 +153,22 @@ mod tests {
     fn registration_loss_is_not_swallowed() {
         let health = Health::default();
         let error = factory_protocol::client::ClientError::Http {
+            status: reqwest::StatusCode::CONFLICT,
+            code: Some(factory_protocol::ErrorCode::RegistrationExpired), current_revision: None,
+        };
+        assert!(health.deferred("Result upload", Err(error.into())).is_err());
+    }
+
+    #[test]
+    fn missing_result_resource_does_not_restart_registration_or_cancel_project_sync() {
+        let health = Health::default();
+        let error = factory_protocol::client::ClientError::Http {
             status: reqwest::StatusCode::NOT_FOUND,
             code: Some(factory_protocol::ErrorCode::NotFound), current_revision: None,
         };
-        assert!(health.deferred("Result upload", Err(error.into())).is_err());
+        health.deferred("Result delivery", Err(error.into())).unwrap();
+        assert_eq!(health.issues().len(), 1);
+        assert_eq!(health.issues()[0].operation, "Result delivery");
     }
 
     #[test]

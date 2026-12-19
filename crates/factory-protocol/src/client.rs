@@ -94,6 +94,32 @@ impl fmt::Display for ClientError {
 }
 impl std::error::Error for ClientError {}
 
+fn runner_error_code(path: &str, error: ApiError) -> ErrorCode {
+    // Older factories used the resource-not-found code for an absent runner
+    // lease. Preserve that wire compatibility without treating missing commands
+    // or routes as registration loss.
+    if path.starts_with("/v1/runners/") && error.code == ErrorCode::NotFound
+        && error.message == "Runner must register" {
+        ErrorCode::RegistrationExpired
+    } else {
+        error.code
+    }
+}
+
+#[test]
+fn missing_runner_lease_is_distinct_from_missing_commands_and_routes() {
+    let path = "/v1/runners/runner/commands/command/result";
+    let error = |message: &str| ApiError {
+        code: ErrorCode::NotFound, message: message.into(),
+        request_id: RequestId::new(), current_revision: None,
+    };
+    assert_eq!(runner_error_code(path, error("Runner must register")), ErrorCode::RegistrationExpired);
+    for message in ["Command not found", "Route not found"] {
+        assert_eq!(runner_error_code(path, error(message)), ErrorCode::NotFound);
+    }
+    assert_eq!(runner_error_code("/v1/projects/project", error("Runner must register")), ErrorCode::NotFound);
+}
+
 #[tokio::test]
 async fn management_timeout_is_not_reported_as_an_unreachable_factory() {
     // Keep an HTTP connection open without answering; no Factory service or DB.
@@ -2053,9 +2079,10 @@ impl FactoryClient {
                 // Paths identify the denied operation without exposing credentials or payloads.
                 eprintln!("Factory access denied: {} (HTTP 403)", response.url().path());
             }
+            let path = response.url().path().to_owned();
             let error = response.json::<ApiError>().await.ok();
             let current_revision = error.as_ref().and_then(|e| e.current_revision);
-            let code = error.map(|e| e.code);
+            let code = error.map(|e| runner_error_code(&path, e));
             return Err(ClientError::Http {
                 status,
                 code,

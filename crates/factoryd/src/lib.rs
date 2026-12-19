@@ -1099,8 +1099,8 @@ async fn heartbeat(
     let mut registry = app.registry.write().await;
     let Some(entry) = registry.entries.get_mut(&id) else {
         return error(
-            StatusCode::NOT_FOUND,
-            ErrorCode::NotFound,
+            StatusCode::CONFLICT,
+            ErrorCode::RegistrationExpired,
             "Runner must register",
         );
     };

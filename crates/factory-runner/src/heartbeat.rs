@@ -190,7 +190,7 @@ fn retryable(error: &ClientError) -> bool {
 
 pub(crate) fn registration_lost(error: &ClientError) -> bool {
     matches!(error, ClientError::Http {
-        code: Some(ErrorCode::NotFound | ErrorCode::RegistrationExpired), ..
+        code: Some(ErrorCode::RegistrationExpired), ..
     } | ClientError::Http {
         status: reqwest::StatusCode::NOT_FOUND, code: None, ..
     })
