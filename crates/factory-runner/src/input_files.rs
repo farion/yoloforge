@@ -298,7 +298,7 @@ mod tests {
                 SessionContinuation {root_command_id,previous_command_id:root_command_id});
             let mut record = journal.receive(command).unwrap();
             record.agent = Some(serde_json::from_value(json!({
-                "workspace":{"path":crate::workspace::git_path(&workspace).unwrap(),"branch":"chat-checkout","base_commit":""},
+                "workspace":{"path":workspace,"branch":"chat-checkout","base_commit":""},
                 "endpoint":"http://test","session_attempted":true,"prompt_attempted":true,"inputs_cleaned":true,
                 "input_batches":if id==root {json!({files_digest(&files):files})} else {json!({})}
             })).unwrap());
@@ -307,7 +307,11 @@ mod tests {
         }
         // The text-only initial prompt has no inherited files. It must not
         // restore older sessions even when they use the same stream/checkout.
-        restore_for_command(&journal, &workspace, &records[1].command.clone_with_new_id_for_test()).unwrap();
+        let mut fresh = records[0].command.clone();
+        fresh.id = CommandId::new();
+        fresh.agent_spec.as_mut().unwrap().files.clear();
+        journal.receive(fresh.clone()).unwrap();
+        restore_for_command(&journal, &workspace, &fresh).unwrap();
         assert!(!workspace.join(ROOT).exists());
         drop(journal);
         let journal = Journal::open(&path, "http://test", runner).unwrap();
