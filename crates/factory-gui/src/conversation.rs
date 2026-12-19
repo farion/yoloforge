@@ -2196,9 +2196,8 @@ pub fn show_display_row(
     match row {
         DisplayRow::Original(TranscriptRow::Message(command, entry)) => {
             let row_id = row.anchor_key(versions);
-            ui.push_id(row_id, |ui| {
-                message_content(ui, app, *command, entry, versions, None, true, preview);
-            });
+            return ui.push_id(row_id, |ui|
+                message_content(ui, app, *command, entry, versions, None, true, preview).changed()).inner;
         }
         DisplayRow::Original(TranscriptRow::Question(q)) => {
             ui.push_id(("question", q.id), |ui| question(ui, q, (!preview).then_some(app)));
@@ -2225,9 +2224,8 @@ pub fn show_display_row(
             return clicked;
         },
         DisplayRow::MessageSlice(command, entry, range, tail) => {
-            ui.push_id(("slice", message_identity(entry), range.start), |ui| {
-                message_content(ui, app, *command, entry, false, Some(range.clone()), *tail, preview);
-            });
+            return ui.push_id(("slice", message_identity(entry), range.start), |ui|
+                message_content(ui, app, *command, entry, false, Some(range.clone()), *tail, preview).changed()).inner;
         }
         DisplayRow::Activity(items) => return activity_group(ui, items).clicked(),
     }
@@ -2488,7 +2486,8 @@ fn message_content(
     let content = parts(value);
     let mut target = None;
     let mut local = |link: &str| target = Some(link.to_owned());
-    let response = frame
+    let mut resized = false;
+    let mut response = frame
         .show(ui, |ui| {
             ui.set_min_width((width - 2.0 * inset as f32).max(1.0));
             transcript_style(ui);
@@ -2501,7 +2500,7 @@ fn message_content(
             }
             if user {
                 if let Some(text) = value["text"].as_str() {
-                    native_blocks::prompt(ui,&mut app.markdown_cache,text,agent_spec,owner.is_some(),&mut local);
+                    resized |= native_blocks::prompt(ui,&mut app.markdown_cache,text,agent_spec,owner.is_some(),&mut local);
                 }
             }
             let log_inset = if user { 0 } else { LOG_INSET };
@@ -2525,7 +2524,7 @@ fn message_content(
                 ui.push_id(("content", index), |ui| match part {
                     Part::Text(text) if !user || value["text"].as_str() != Some(text) => {
                         if user {
-                            native_blocks::prompt(ui,&mut app.markdown_cache,text,agent_spec,owner.is_some(),&mut local);
+                            resized |= native_blocks::prompt(ui,&mut app.markdown_cache,text,agent_spec,owner.is_some(),&mut local);
                         } else if let Some((first, decision)) = &decision {
                             if index == *first {
                                 log_line(ui, LOG_INSET, |ui| show_reviewer_decision(ui, decision));
@@ -2624,6 +2623,7 @@ fn message_content(
             copy_block(ui, &response, || texts().collect::<Vec<_>>().join("\n"));
         }
     }
+    if resized { response.mark_changed(); }
     response
 }
 
