@@ -397,7 +397,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(started==generation&&connectionHeader!=null&&notificationSnapshot!=null)
                     connectionHeaderSnapshot=notificationSnapshot;
                 boolean changed=result!=online;
-                boolean restored=result&&wasConnected;
                 internetRoute=viaInternet;setOnline(result,!result,reason);
                 if(result){refreshProjectSync();refreshProviderUsage();}
                 if(changed){
