@@ -403,7 +403,7 @@ impl IntentCardPill {
 
     pub(crate) fn paint(self, ui: &egui::Ui, pos: egui::Pos2) {
         let rect = egui::Rect::from_min_size(pos, egui::vec2(self.width, FLOW_PILL_HEIGHT));
-        ui.painter().rect_filled(rect, FLOW_PILL_RADIUS, self.color.gamma_multiply(0.45));
+        ui.painter().rect_filled(rect, FLOW_PILL_RADIUS, pill_fill(self.color));
         paint_status_contents(&ui.painter().with_clip_rect(rect), rect,
             if self.icon.is_some() { 21.0 } else { 6.0 }, self.galley,
             self.icon.map(|glyph| (12.0, self.color, self.gear_angle.unwrap_or(0.0), glyph)));
@@ -518,6 +518,15 @@ pub fn question_heading(ui: &mut egui::Ui, text: &str) {
 
 const BADGE_PADDING: egui::Margin = egui::Margin::symmetric(9, 4);
 
+/// Match the light card pills, independent of the surface underneath.
+pub(crate) fn pill_fill(color: Color32) -> Color32 {
+    let blend = |foreground: u8, background: u8| {
+        ((u16::from(foreground) * 45 + u16::from(background) * 55) / 100) as u8
+    };
+    Color32::from_rgb(blend(color.r(), FLOW_TASK_FILL.r()),
+        blend(color.g(), FLOW_TASK_FILL.g()), blend(color.b(), FLOW_TASK_FILL.b()))
+}
+
 pub fn badge_frame(fill: Color32) -> egui::Frame {
     egui::Frame::new()
         .fill(fill)
@@ -540,7 +549,7 @@ pub(crate) fn status_badge(ui: &mut egui::Ui, text: String, color: Color32, anim
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), label.text()));
     if label.elided { response.on_hover_text(label.text()); }
     if ui.is_rect_visible(rect) {
-        ui.painter().rect_filled(rect, 6, color.gamma_multiply(0.15));
+        ui.painter().rect_filled(rect, 6, pill_fill(color));
         let angle = gear_angle(ui, animate && color == crate::app::BLUE);
         paint_status_contents(&ui.painter().with_clip_rect(rect), rect, label_inset, label,
             Some((left + STATUS_ICON_SIZE / 2.0, color, angle, glyph)));
@@ -701,7 +710,7 @@ fn show_compact_status_pill(
     let (rect, response) = ui.allocate_exact_size(compact_status_size(&galley), egui::Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), text));
     if ui.is_rect_visible(rect) {
-        ui.painter().rect_filled(rect, 6, color.gamma_multiply(0.15));
+        ui.painter().rect_filled(rect, 6, pill_fill(color));
         let left = f32::from(COMPACT_STATUS_PADDING.left);
         let angle = gear_angle(ui, color == crate::app::BLUE);
         paint_status_contents(ui.painter(), rect, left + STATUS_ICON_WIDTH, galley,
@@ -1972,7 +1981,7 @@ fn navigation_row_content(
     for (text, size, color) in badges.into_iter().rev() {
         let center = egui::pos2(right - size.x / 2.0, rect.center().y);
         let pill = egui::Rect::from_center_size(center, size);
-        ui.painter().rect_filled(pill, 11, color.gamma_multiply(0.18));
+        ui.painter().rect_filled(pill, 11, pill_fill(color));
         ui.painter().galley(center - text.mesh_bounds.center().to_vec2(), text, Color32::WHITE);
         right -= size.x + 6.0;
     }
@@ -2082,7 +2091,7 @@ pub fn session_choice(
         ui.painter().rect_filled(
             pill_rect,
             (size.y / 2.0).round() as u8,
-            color.gamma_multiply(0.18),
+            pill_fill(color),
         );
         paint_status_contents(ui.painter(), pill_rect, 24.0, galley, Some((14.0, color, 0.0, glyph)));
         pill_rect
@@ -2870,6 +2879,43 @@ mod tests {
 
     use super::*;
     #[test]
+    fn status_pills_use_the_same_opaque_light_fill_on_every_surface() {
+        let ctx = egui::Context::default();
+        crate::app::configure_style(&ctx);
+        for (color, rgb) in [
+            (crate::app::GREEN, [59, 119, 102]),
+            (crate::app::BLUE, [41, 90, 145]),
+            (crate::app::PURPLE, [98, 92, 147]),
+            (crate::app::AMBER, [127, 113, 79]),
+            (crate::app::RED, [129, 80, 89]),
+            (crate::app::MUTED, [95, 109, 127]),
+        ] {
+            let expected = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+            assert_eq!(pill_fill(color), expected);
+            for surface in [Color32::BLACK, FLOW_TASK_FILL, HOVER_FILL] {
+                for variant in ["standard", "compact", "card", "picker", "badge", "header"] {
+                    let output = ctx.run(egui::RawInput::default(), |ctx| {
+                        egui::CentralPanel::default().frame(egui::Frame::new().fill(surface)).show(ctx, |ui| {
+                            match variant {
+                                "standard" => status_badge(ui, "Status".into(), color, false),
+                                "compact" => { compact_status_pill(ui, "Status", color, 220.0); }
+                                "card" => IntentCardPill::status(ui, "INT-1", "Status", color, None, 220.0).show(ui),
+                                "picker" => { session_choice(ui, "Session", Some(("Status", color)), false); }
+                                "badge" => crate::app::badge(ui, "Status", color),
+                                "header" => { content_header(ui, "Session", [], Some(("Status", color)), None, true, false); }
+                                _ => unreachable!(),
+                            }
+                        });
+                    });
+                    assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                        egui::Shape::Rect(rect) if rect.fill == expected)),
+                        "{variant}: {color:?} on {surface:?} must use the shared opaque fill");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn compact_status_pill_centers_visible_text_and_icons_in_header_and_sidebar() {
         let ctx = egui::Context::default();
         crate::app::configure_style(&ctx);
@@ -2894,7 +2940,7 @@ mod tests {
                 });
             });
             let pill = output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Rect(r) if r.fill == color.gamma_multiply(0.15) => Some(r.rect),
+                egui::Shape::Rect(r) if r.fill == pill_fill(color) => Some(r.rect),
                 _ => None,
             }).expect("status pill background");
             for glyphs in [label, status_icon(color)] {
@@ -2951,7 +2997,7 @@ mod tests {
                         };
                         mesh.calc_bounds()
                     };
-                    let fill = color.gamma_multiply(match variant { "card" => 0.45, "picker" => 0.18, _ => 0.15 });
+                    let fill = pill_fill(color);
                     let pill = mesh_bounds(&|s| matches!(s, egui::Shape::Rect(r) if r.fill == fill));
                     let displayed = if variant == "card" { flow_status_text(label) } else { label };
                     let text = mesh_bounds(&|s| matches!(s, egui::Shape::Text(t) if t.galley.text() == displayed));
@@ -2982,7 +3028,7 @@ mod tests {
     }
 
     #[test]
-    fn identity_token_count_and_action_pills_keep_white_contents_and_existing_fills() {
+    fn identity_token_count_and_action_pills_keep_white_contents_and_shared_fills() {
         let ctx = egui::Context::default();
         crate::app::configure_style(&ctx);
         for color in [crate::app::GREEN, crate::app::BLUE, crate::app::PURPLE,
@@ -3004,11 +3050,10 @@ mod tests {
                 });
                 let expected_fill = match variant {
                     "ticket" => Color32::from_rgb(42, 47, 56),
-                    "card-token" => crate::app::MUTED.gamma_multiply(0.45),
-                    "token" => crate::app::MUTED.gamma_multiply(0.15),
-                    "count" => color.gamma_multiply(0.18),
+                    "card-token" | "token" => pill_fill(crate::app::MUTED),
+                    "count" => pill_fill(color),
                     "action" => FLOW_ACTION_FILL,
-                    _ => color.gamma_multiply(0.15),
+                    _ => pill_fill(color),
                 };
                 assert!(output.shapes.iter().any(|s| matches!(&s.shape,
                     egui::Shape::Rect(r) if r.fill == expected_fill)), "{variant}: background changed");
@@ -3380,7 +3425,7 @@ mod tests {
         ] {
             let row = rects[index];
             let pill = output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::epaint::Shape::Rect(rect) if rect.fill == color.gamma_multiply(0.18) => Some(rect.rect),
+                egui::epaint::Shape::Rect(rect) if rect.fill == pill_fill(color) => Some(rect.rect),
                 _ => None,
             }).expect("Count has a tinted pill background");
             assert!(row.contains_rect(pill));

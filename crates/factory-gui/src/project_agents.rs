@@ -358,7 +358,7 @@ fn agent_card_pill_sits_below_the_title_and_icon_only_pulses_for_work() {
         let title = text("Implementer");
         let keyboard = text(icons::KEYBOARD);
         let pill = frame.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect) if rect.fill == BLUE.gamma_multiply(0.45) => Some(rect.rect),
+            egui::Shape::Rect(rect) if rect.fill == crate::design::pill_fill(BLUE) => Some(rect.rect),
             _ => None,
         }).unwrap();
         let icon_center = icon.pos + icon.galley.mesh_bounds.center().to_vec2();

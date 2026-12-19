@@ -2637,8 +2637,10 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     let (text, markers) = render(&mut app, vec![]);
     assert_eq!(markers, [crate::conversation::PENDING_PROMPT_MARKER]);
     assert!(!text.iter().any(|line| line == crate::tr!("Die App gleicht die Zustellung automatisch ab.")));
-    assert_eq!(app.notices.len(), notices + 1);
-    assert!(app.notices.last().unwrap().0.contains("Network timeout"));
+    assert_eq!(app.notices.len(), notices, "Automatic delivery recovery must not show an error toast");
+    assert!(app.gui_log.iter().any(|(_, _, message)| message == "Network timeout"));
+    assert!(app.delivery_waiting(request));
+    assert_eq!(app.settings.pending[0].id, request);
     assert_eq!(app.settings.pending[0].body,original_body);
     assert_eq!(app.session_prompts[&root].draft.prompt,prompt);
     assert_eq!(app.session_prompts[&root].draft.files[0].name,"note.txt");
@@ -2646,15 +2648,19 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
         message: "Network timeout again".into(), uncertain: true,
     })));
     app.receive();
-    assert_eq!(app.notices.len(), notices + 1, "Delivery retries must not repeat the toast");
+    assert_eq!(app.notices.len(), notices, "Delivery retries must remain silent");
     assert_eq!(app.settings.pending.len(), 1);
+    assert_eq!(app.settings.pending[0].id, request);
+    assert_eq!(app.settings.pending[0].body, original_body);
+    assert!(app.delivery_waiting(request));
     app.backend.emit_for_test(Event::Request(request, Ok(json!(turn))));
     app.receive();
     let (text, markers) = render(&mut app, vec![]);
     assert_eq!(markers, [crate::conversation::PENDING_PROMPT_MARKER]);
     assert!(text.iter().any(|line| line == prompt), "{text:?}");
     assert!(app.session_prompts[&root].draft.prompt.is_empty());
-    assert_eq!(app.notices.len(), notices + 1);
+    assert_eq!(app.notices.len(), notices);
+    assert!(!app.delivery_waiting(request));
 
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.iter_mut()
         .find(|cmd| cmd.id == command).unwrap().state = CommandState::Succeeded;
@@ -2684,7 +2690,8 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     assert!(app.submitted_session_prompts(0).is_empty());
     assert_eq!(markers, [BLUE]);
     assert!(!text.iter().any(|line| line == crate::tr!("Fehlgeschlagen")));
-    assert_eq!(app.notices.len(), notices + 2);
+    assert_eq!(app.notices.len(), notices + 1);
+    assert_eq!(app.notices.last().unwrap().2, crate::app::ToastKind::Error);
     assert_eq!(app.notices.last().unwrap().0, crate::tr!("Session-Prompt nicht gesendet: {}", "Request rejected"));
     assert!(app.action_errors.last().unwrap().1.contains("Request rejected"));
     assert_eq!(app.session_prompts[&root].draft.prompt, "Nicht angenommener Prompt");
@@ -5476,7 +5483,7 @@ fn intent_and_session_lists_show_neutral_observed_token_badges() {
     let muted = crate::app::MUTED;
     for (page, labels, foreground, background) in [
         // Token pills on Intent cards use high-contrast text over a neutral fill.
-        (Page::Tasks, &["1.234 Tks"][..], crate::design::FLOW_STATUS_TEXT, muted.gamma_multiply(0.45)),
+        (Page::Tasks, &["1.234 Tks"][..], crate::design::FLOW_STATUS_TEXT, crate::design::pill_fill(muted)),
     ] {
         app.set_page(page);
         let _ = draw(&mut app);
@@ -6051,7 +6058,7 @@ fn ticket_numbers_use_overview_pills_are_searchable_and_never_change_the_prompt(
             _ => None,
         }).expect("Expected a visible pill background")
     };
-    let ticket_rect = pill_rect(crate::views::intent_pill_color(original.status).gamma_multiply(0.45));
+    let ticket_rect = pill_rect(crate::design::pill_fill(crate::views::intent_pill_color(original.status)));
     assert!(ticket_rect.contains(number.pos));
     let title=ctx.data_mut(|d|d.get_temp::<egui::Rect>(
         egui::Id::new(("test-task-row-title",original.id)),
@@ -7689,6 +7696,7 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
             modifiers: egui::Modifiers::NONE,
         }]).0);
         if stays_open {
+            let original_body = app.settings.pending.iter().find(|r| r.id == request_id).unwrap().body.clone();
             app.backend.emit_for_test(crate::backend::Event::Request(
                 request_id,
                 Err(crate::backend::Failure { message: "Keine Bestätigung".into(), uncertain: true }),
@@ -7699,9 +7707,12 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
             let mut text = vec![];
             for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
             assert!(!text.iter().any(|t| t == crate::tr!("Gespeicherte Anfrage wird automatisch abgeglichen.")));
-            assert_eq!(app.notices.len(), 1);
-            assert_eq!(app.notices[0].2, crate::app::ToastKind::Error);
-            app.notices.clear();
+            assert!(app.notices.is_empty(), "Automatic delivery recovery must not show an error toast");
+            assert!(app.gui_log.iter().any(|(_, _, message)| message == "Keine Bestätigung"));
+            assert!(app.delivery_waiting(request_id));
+            assert_eq!(app.settings.pending.len(), 1);
+            assert_eq!(app.settings.pending[0].id, request_id);
+            assert_eq!(app.settings.pending[0].body, original_body);
             assert!(matches!(&dialog, Dialog::Task(task) if task.draft.prompt == "Erste Aufgabe\n"));
         }
         let (response, queued_notice) = if action == "queue" {
@@ -7719,6 +7730,7 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
         let (closed, output) = draw(&mut dialog, &mut app, vec![]);
         assert_eq!(closed, !stays_open);
         assert!(app.settings.pending.is_empty());
+        assert!(!app.delivery_waiting(request_id));
         assert_eq!(app.notices.len(), 1);
         assert_eq!(app.notices[0].0, if draft { crate::tr!("Entwurf gespeichert.") } else { queued_notice });
         let mut text = vec![];

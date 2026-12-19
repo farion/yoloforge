@@ -70,8 +70,8 @@ public final class AppFlowTest {
 
     private static void assertWhitePill(TextView pill,int color,boolean hasIcon) {
         assertEquals(android.graphics.Color.WHITE,pill.getCurrentTextColor());
-        int expectedFill=0xff000000|(((color>>16&255)*28+27*72)/100<<16)
-            |(((color>>8&255)*28+31*72)/100<<8)|((color&255)*28+39*72)/100;
+        int expectedFill=0xff000000|(((color>>16&255)*45+32*55)/100<<16)
+            |(((color>>8&255)*45+51*55)/100<<8)|((color&255)*45+75*55)/100;
         assertEquals(expectedFill,((android.graphics.drawable.GradientDrawable)pill.getBackground())
             .getColor().getDefaultColor());
         var icon=pill.getCompoundDrawablesRelative()[0];
