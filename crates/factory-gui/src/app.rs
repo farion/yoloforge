@@ -669,7 +669,8 @@ pub struct App {
     opening_indexed_intent: Option<(TicketId, Option<CommandId>, bool)>,
     pub(crate) session_context_next: BTreeMap<CommandId,u64>,
     pub(crate) session_context_loading: BTreeSet<CommandId>,
-    session_context_loaded: BTreeSet<CommandId>,
+    pub(crate) session_context_errors: BTreeMap<CommandId, String>,
+    pub(crate) session_context_loaded: BTreeSet<CommandId>,
     pub(crate) opening_archived_intent: Option<(u64, TicketId, ProjectId, u64)>,
     pub task_loading: BTreeMap<TicketId, u64>,
     pub task_errors: BTreeMap<TicketId, (Revision, String)>,
@@ -865,6 +866,7 @@ impl App {
             opening_indexed_intent: None,
             session_context_next: BTreeMap::new(),
             session_context_loading: BTreeSet::new(),
+            session_context_errors: BTreeMap::new(),
             session_context_loaded: BTreeSet::new(),
             opening_archived_intent: None,
             task_loading: BTreeMap::new(),
@@ -1063,6 +1065,7 @@ impl App {
         self.opening_indexed_intent=None;
         self.session_context_next.clear();
         self.session_context_loading.clear();
+        self.session_context_errors.clear();
         self.session_context_loaded.clear();
         self.opening_archived_intent = None;
         self.confirmed_intent_deletions.clear();
@@ -4373,6 +4376,7 @@ impl App {
                     self.session_context_loading.remove(&root);
                     match result {
                         Ok(context) => {
+                            self.session_context_errors.remove(&root);
                             if let Some(tab)=self.tabs.iter_mut().find(|tab|tab.root==root) {
                                 tab.question_details_failed=false;
                                 for question in &context.questions {
@@ -4408,6 +4412,7 @@ impl App {
                             }
                         }
                         Err(error) => {
+                            self.session_context_errors.insert(root, error.clone());
                              self.record_gui_log(Severity::Error, format!("Session context {root}: {error}"));
                             self.notice_error(crate::tr!("Archivierter Intent konnte nicht geöffnet werden."));
                         }

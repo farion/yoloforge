@@ -28,6 +28,23 @@ import org.json.JSONObject;
 /** Real Rust-server acceptance supplied by scripts/smoke-android.py; no model calls. */
 @RunWith(AndroidJUnit4.class)
 public final class AppFlowTest {
+    @Test public void conversationStartsWithSkeletonInsteadOfPromptInvitation(){
+        var instrumentation=InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(()->{
+            var viewport=new ConversationViewport(instrumentation.getTargetContext());
+            View loading=viewport.getChildAt(1);
+            assertTrue(loading instanceof ContentSkeleton);
+            assertEquals(View.VISIBLE,loading.getVisibility());
+            assertEquals(View.GONE,viewport.startPanel.getVisibility());
+            viewport.showLoading(false);
+            viewport.showPromptHint(true);
+            assertEquals(View.VISIBLE,viewport.startPanel.getVisibility());
+            viewport.showLoading(true);
+            assertEquals(View.VISIBLE,loading.getVisibility());
+            assertEquals(View.GONE,viewport.startPanel.getVisibility());
+        });
+    }
+
     @Test public void pillsKeepWhiteTextAndIconsForEveryStatusColor() {
         var instrumentation=InstrumentationRegistry.getInstrumentation();
         var context=instrumentation.getTargetContext();
@@ -2156,6 +2173,8 @@ public final class AppFlowTest {
             try(var gate=factory.hold("GET /v1/commands/run/excerpt",200,"{\"messages\":[]}")){
                 click("Testsession");
                 gate.await();assertFalse(controlExists("Ältere Einträge laden..."));
+                assertFalse(controlExists("Starte mit prompten ..."));
+                assertTrue(controlExists(InstrumentationRegistry.getInstrumentation().getTargetContext().getString(R.string.content_loading)));
             }
             assertEquals(0,factory.count(ARCHIVE+"0"));
             waitLabel("Starte mit prompten ...");assertFalse(controlExists("Weitere Nachrichten laden"));
