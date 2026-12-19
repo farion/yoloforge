@@ -4798,7 +4798,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         for(String line:work.lines()){
             boolean readFailure=line.equals(Infrastructure.OPENCODE_READ_NOTICE);
             boolean deliveryPending=line.startsWith(Infrastructure.RESULT_DELIVERY_PENDING+"\n");
-            TextView view=label(this,line,15,deliveryPending?AMBER:readFailure||line.startsWith("Fehlerhaft · ")?RED:TEXT);
+            TextView view=label(this,line,15,deliveryPending||readFailure||line.startsWith("Automatischer Wiederholungsversuch folgt.")?AMBER:line.startsWith("Fehlerhaft · ")?RED:TEXT);
             view.setTextIsSelectable(true);view.setPadding(0,dp(5),0,dp(5));runnerWorkView.addView(view);
             if(readFailure||deliveryPending){
                 Button toggle=FactoryStyle.button(this,"Technische Details",false);

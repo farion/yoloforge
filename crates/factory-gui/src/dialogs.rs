@@ -247,9 +247,19 @@ impl RunnerEditor {
                 let (read_failures, other): (Vec<&RunnerIssue>, Vec<&RunnerIssue>) = issues.into_iter()
                     .partition(|issue| crate::infrastructure::is_opencode_read_transport_issue(issue));
                 if !read_failures.is_empty() {
-                    ui.colored_label(RED, crate::infrastructure::opencode_read_notice());
+                    ui.colored_label(AMBER, crate::infrastructure::opencode_read_notice());
                     ui.collapsing(crate::tr!("Technische Details"), |ui| {
                         for issue in read_failures {
+                            ui.label(format!("{}: {}", issue.operation, issue.message));
+                        }
+                    });
+                }
+                let (retries, other): (Vec<_>, Vec<_>) = other.into_iter()
+                    .partition(|issue| issue.automatically_retried());
+                if !retries.is_empty() {
+                    ui.colored_label(AMBER, crate::tr!("Automatischer Wiederholungsversuch folgt."));
+                    ui.collapsing(crate::tr!("Technische Details"), |ui| {
+                        for issue in retries {
                             ui.label(format!("{}: {}", issue.operation, issue.message));
                         }
                     });
@@ -260,7 +270,6 @@ impl RunnerEditor {
                         ui.label(egui::RichText::new(&issue.operation).strong());
                         ui.add(egui::Label::new(egui::RichText::new(&issue.message).color(RED)).wrap());
                     }
-                    ui.label(crate::tr!("Automatischer Wiederholungsversuch folgt."));
                 }
                 ui.separator();
                 ui.label(egui::RichText::new(crate::tr!("Laufende Tätigkeiten")).strong());

@@ -164,7 +164,8 @@ final class Infrastructure {
             if(isResultDeliveryIssue(issue))deliveryFailures.add(detail);
             else if(message.equals("OpenCode read transport unavailable")
                 ||message.endsWith(": OpenCode read transport unavailable"))readFailures.add(detail);
-            else lines.add("Fehlerhaft · "+detail+"\nAutomatischer Wiederholungsversuch folgt.");
+            else if(automaticallyRetried(issue))lines.add("Automatischer Wiederholungsversuch folgt. · "+detail);
+            else lines.add("Fehlerhaft · "+detail);
         }
         if(!deliveryFailures.isEmpty())lines.add(0,RESULT_DELIVERY_PENDING+"\n"+RESULT_DELIVERY_NOTICE);
         if(!readFailures.isEmpty())lines.add(0,OPENCODE_READ_NOTICE);
@@ -312,7 +313,18 @@ final class Infrastructure {
     }
 
     static boolean isResultDeliveryIssue(JSONObject issue){
-        return field(issue,"operation").startsWith("Result delivery ");
+        String operation=field(issue,"operation");
+        return operation.startsWith("Result delivery ")
+            ||operation.startsWith("Command ")&&field(issue,"message").startsWith(
+                "Uploading snapshot bundle for command "+operation.substring("Command ".length())+": ");
+    }
+
+    static boolean automaticallyRetried(JSONObject issue){
+        String message=field(issue,"message");
+        return isResultDeliveryIssue(issue)||message.equals("OpenCode read transport unavailable")
+            ||message.endsWith(": OpenCode read transport unavailable")
+            ||List.of("Original input cleanup","Agent session deletion","Direct cleanup","Input file cleanup",
+                "Session archive import","Runner maintenance").contains(field(issue,"operation"));
     }
 
     private static Node runner(JSONObject runner,Activity activity,boolean online,long now){
@@ -324,10 +336,11 @@ final class Infrastructure {
         String workspaceError=field(runner.optJSONObject("resources"),"workspace_error");
         boolean storageBlocked=fresh&&!workspaceError.isEmpty();
         var issues=records(runner.optJSONArray("issues"));
-        boolean faulty=fresh&&issues.stream().anyMatch(issue->!isResultDeliveryIssue(issue));
+        boolean faulty=fresh&&issues.stream().anyMatch(issue->!automaticallyRetried(issue));
         boolean deliveryPending=fresh&&issues.stream().anyMatch(Infrastructure::isResultDeliveryIssue);
-        int color=!online?MUTED:storageBlocked||faulty?RED:deliveryPending?AMBER:fresh?GREEN:unreachable?RED:AMBER;
-        String status=!online?"Stand veraltet":storageBlocked?"Arbeitsbereich nicht verfügbar":faulty?"Fehlerhaft":deliveryPending?RESULT_DELIVERY_PENDING:fresh?"Online":unreachable?"Nicht erreichbar":"Wartet auf Runner-Rückmeldung";
+        boolean retryPending=fresh&&issues.stream().anyMatch(Infrastructure::automaticallyRetried);
+        int color=!online?MUTED:storageBlocked||faulty?RED:retryPending?AMBER:fresh?GREEN:unreachable?RED:AMBER;
+        String status=!online?"Stand veraltet":storageBlocked?"Arbeitsbereich nicht verfügbar":faulty?"Fehlerhaft":deliveryPending?RESULT_DELIVERY_PENDING:retryPending?"Automatischer Wiederholungsversuch folgt.":fresh?"Online":unreachable?"Nicht erreichbar":"Wartet auf Runner-Rückmeldung";
         JSONObject opencode=runner.optJSONObject("opencode");
         String runtimeVersion=field(opencode,"version");
         String runtime=switch(field(opencode,"status")){
