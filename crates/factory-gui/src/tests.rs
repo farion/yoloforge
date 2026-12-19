@@ -985,7 +985,7 @@ fn native_image_drop_and_clipboard_target_work_in_an_open_session() {
 
 #[test]
 fn toasts_use_pill_colors_and_the_originating_project_logo() {
-    use crate::app::{ToastKind, AMBER, BLUE, GREEN, RED};
+    use crate::app::{ToastKind, AMBER, BLUE, GREEN, PURPLE, RED};
     fn has_stroke(shape: &egui::Shape, color: egui::Color32) -> bool {
         match shape {
             egui::Shape::Rect(rect) => rect.stroke.color == color,
@@ -1006,7 +1006,8 @@ fn toasts_use_pill_colors_and_the_originating_project_logo() {
     let ctx = app.backend.context().clone();
     for (index, (title, kind, color)) in [
         ("Hinweis", ToastKind::Info, BLUE),
-        ("Antwort erforderlich", ToastKind::Warning, AMBER),
+        ("Antwort erforderlich", ToastKind::Action, PURPLE),
+        ("Warnung", ToastKind::Warning, AMBER),
         ("Aufgabe abgeschlossen", ToastKind::Success, GREEN),
         ("Aufgabe fehlgeschlagen", ToastKind::Error, RED),
     ].into_iter().enumerate() {
@@ -1057,7 +1058,7 @@ fn pending_delivery_does_not_repeat_question_toasts_and_recovery_opens_in_intent
         app.receive();
     }
     assert_eq!(app.notices.len(), 1);
-    assert_eq!(app.notices[0].2, ToastKind::Warning);
+    assert_eq!(app.notices[0].2, ToastKind::Action);
     let ctx = app.backend.context().clone();
     app.navigate(Target::IntentProblem(project, ticket));
     let active = &app.tabs[app.active_tab - 1];
@@ -1216,7 +1217,7 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     };
     let input = crate::model::intent_status_label(TicketState::DiscussionNeedsReply);
     let running = TicketState::DiscussionRunning.label_de();
-    assert_eq!(crate::views::pill_status_color(input), crate::app::AMBER);
+    assert_eq!(crate::views::pill_status_color(input), crate::app::PURPLE);
     assert_eq!(visible_routing_note(&s.tickets[0]), None);
 
     let question = s.questions.pop().unwrap();
@@ -4154,8 +4155,8 @@ fn draft_editor_hides_history_and_reports_revision_conflicts_without_a_compariso
 }
 
 #[test]
-fn intent_history_colors_queued_mergers_blue_and_incompatible_runners_yellow() {
-    use crate::app::{AMBER, BLUE};
+fn intent_history_colors_queued_mergers_and_runner_warnings_yellow() {
+    use crate::app::AMBER;
 
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -4206,11 +4207,11 @@ fn intent_history_colors_queued_mergers_blue_and_incompatible_runners_yellow() {
     check_color(&mut app, crate::tr!("Runner unterstützt Merger nicht"), AMBER);
     Arc::make_mut(app.snapshot.as_mut().unwrap()).runners.iter_mut()
         .find(|r| r.id == runner).unwrap().capabilities.push(MERGER_CAPABILITY.into());
-    check_color(&mut app, crate::tr!("Merger eingereiht"), BLUE);
+    check_color(&mut app, crate::tr!("Merger eingereiht"), AMBER);
 
     // The history event still uses the queue color after its command is gone.
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.clear();
-    check_color(&mut app, crate::tr!("Merger eingereiht"), BLUE);
+    check_color(&mut app, crate::tr!("Merger eingereiht"), AMBER);
 }
 
 #[test]
@@ -4250,7 +4251,7 @@ fn overview_navigation_requires_a_project_and_sits_below_intents() {
 }
 
 #[test]
-fn overview_navigation_gear_rotates_blue_during_work_and_purple_while_waiting() {
+fn overview_navigation_gear_rotates_blue_during_work_and_yellow_while_waiting() {
     let mut app = fixture();
     // The canonical Intent state, not a stale native progress phase, drives the menu.
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ImplementationNeedsReply;
@@ -4305,8 +4306,8 @@ fn overview_navigation_gear_rotates_blue_during_work_and_purple_while_waiting() 
     let (waiting_row, waiting) = draw(&mut app, 1.0);
     let (_, waiting_later) = draw(&mut app, 1.1);
     assert_eq!(waiting_row, idle_row);
-    assert_eq!(waiting.unwrap().1, crate::app::PURPLE);
-    assert_eq!(waiting_later.unwrap().1, crate::app::PURPLE);
+    assert_eq!(waiting.unwrap().1, crate::app::AMBER);
+    assert_eq!(waiting_later.unwrap().1, crate::app::AMBER);
     assert!(waiting_later.unwrap().0 > waiting.unwrap().0);
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::TargetMainConfirmed;
@@ -4351,7 +4352,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
         }).collect::<Vec<_>>()
     };
 
-    assert_eq!(status_icons(draw(&mut app, vec![])), [(QUESTION.to_owned(), AMBER)]);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(QUESTION.to_owned(), PURPLE)]);
 
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let mut other = s.tickets[0].clone();
@@ -4359,7 +4360,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     other.execution_command = None;
     other.status = TicketState::Backlog;
     s.tickets.push(other);
-    assert_eq!(status_icons(draw(&mut app, vec![])), [(QUESTION.to_owned(), AMBER)]);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(QUESTION.to_owned(), PURPLE)]);
 
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::HandoffBlocked;
     assert_eq!(status_icons(draw(&mut app, vec![])), [(WARNING_CIRCLE.to_owned(), RED)]);
@@ -4371,7 +4372,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     }
     s.tickets[0].status = TicketState::ImplementationQueued;
     s.commands[0].state = CommandState::Pending;
-    assert_eq!(status_icons(draw(&mut app, vec![])), [(GEAR_SIX.to_owned(), PURPLE)]);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(GEAR_SIX.to_owned(), AMBER)]);
 
     // A finished proposal still awaits the user's explicit decision.
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -4391,7 +4392,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     }
     assert!(!labels.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
     assert!(labels.iter().any(|label| label == crate::model::intent_status_label(TicketState::DiscussionNeedsDecision)));
-    assert_eq!(status_icons(output), [(QUESTION.to_owned(), AMBER)]);
+    assert_eq!(status_icons(output), [(QUESTION.to_owned(), PURPLE)]);
     let row = overview_row();
     assert_hover_tooltip(&ctx, egui::pos2(row.right() - 26.0, row.center().y),
         crate::tr!("Antwort oder Entscheidung erforderlich"), |events| draw(&mut app, events));
@@ -4404,7 +4405,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     queued.status = TicketState::Backlog;
     queued.routing_note.clear();
     s.tickets.push(queued);
-    assert_eq!(status_icons(draw(&mut app, vec![])), [(QUESTION.to_owned(), AMBER)]);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(QUESTION.to_owned(), PURPLE)]);
 
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::HandoffBlocked;
     assert_eq!(status_icons(draw(&mut app, vec![])), [(WARNING_CIRCLE.to_owned(), RED)]);
@@ -4415,12 +4416,12 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     command.state = CommandState::Pending;
     command.agent_progress = None;
     s.tickets[0].status = TicketState::DiscussionQueued;
-    assert_eq!(status_icons(draw(&mut app, vec![])), [(GEAR_SIX.to_owned(), PURPLE)]);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(GEAR_SIX.to_owned(), AMBER)]);
 }
 
 #[test]
 fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
-    use crate::app::{AMBER,BLUE,MUTED};
+    use crate::app::{BLUE,MUTED};
     use factory_protocol::desktop_reads::DirectsAttention;
     for size in [egui::vec2(820.0,560.0),egui::vec2(1360.0,900.0)] {
         let mut app=fixture();
@@ -4466,7 +4467,7 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
                 d.get_temp::<egui::Rect>(egui::Id::new(("test-navigation-action", crate::tr!("+ Chat")))).unwrap(),
             ));
             let glyph = if attention == DirectsAttention::NeedsInput { egui_phosphor::regular::QUESTION } else { egui_phosphor::regular::GEAR_SIX };
-            let color = if needs_input { AMBER } else { BLUE };
+            let color = if needs_input { crate::app::PURPLE } else { BLUE };
             let indicator_angle = |output: &egui::FullOutput| output.shapes.iter().find_map(|shape| match &shape.shape {
                 egui::Shape::Text(text)
                     if text.galley.job.text == glyph && row.contains_rect(text.visual_bounding_rect())
@@ -6474,7 +6475,7 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     assert!(!header_text.iter().any(|text| text.galley.job.text == status && text.pos.y < session.0.bottom()));
     let question = header_text.iter().find(|text| text.galley.job.text == egui_phosphor::regular::QUESTION
         && session.0.contains(text.pos)).unwrap();
-    assert_eq!(question.galley.job.sections[0].format.color, crate::app::AMBER);
+    assert_eq!(question.galley.job.sections[0].format.color, crate::app::PURPLE);
     let tab_title = header_text.iter().find(|text| text.galley.job.text.starts_with("YOLO-123:") && text.pos.y < session.0.bottom()).unwrap();
     assert!(question.pos.x + question.galley.size().x < tab_title.pos.x);
     assert!(!header_text.iter().any(|text| text.galley.job.text == "Ansicht und Archiv"));
@@ -6858,7 +6859,7 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         assert_eq!(rect(egui::Id::new(("test-header-runner", local_id))), local);
     }
 
-    for (blocked, expected) in [(false, GREEN), (true, crate::app::PURPLE)] {
+    for (blocked, expected) in [(false, GREEN), (true, AMBER)] {
         let runner = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0];
         runner.connection = ConnectionState::Online;
         runner.project_sync_status.insert(project, project_sync::ProjectStatus {
@@ -8682,9 +8683,9 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Unreachable;
         let waiting = draw(&mut app, 0.43, vec![]);
         assert!(gear(&waiting, header).is_none());
-        assert!(icon(&waiting, "Implementer", CLOCK, crate::app::PURPLE));
+        assert!(icon(&waiting, "Implementer", CLOCK, crate::app::AMBER));
         let status = app.top_tab_status(app.active_tab - 1);
-        assert_eq!((status.glyph, status.color, status.working), (CLOCK, crate::app::PURPLE, false));
+        assert_eq!((status.glyph, status.color, status.working), (CLOCK, crate::app::AMBER, false));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Online;
 
         let _ = draw(&mut app, 0.45, click_events(rect("Discussion").center()));
@@ -8702,7 +8703,7 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         app.intent_review_outcomes.get_mut(&intent).unwrap().insert(review_id, ReviewOutcome::NotApproved);
         let blocked = draw(&mut app, 0.8, vec![]);
         assert!(moon(&blocked, "Integrator"));
-        assert!(icon(&blocked, "Implementer", QUESTION, crate::app::AMBER));
+        assert!(icon(&blocked, "Implementer", QUESTION, crate::app::PURPLE));
         assert!(icon(&blocked, "Reviewer", X, crate::app::RED));
         assert!(gear(&blocked, rect("Implementer")).is_none());
 
@@ -8715,7 +8716,7 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         for role in ["Implementer", "Integrator"] {
             assert!(icon(&finished, role, CHECK, crate::app::GREEN));
         }
-        assert!(icon(&finished, "Reviewer", CLOCK, crate::app::PURPLE));
+        assert!(icon(&finished, "Reviewer", CLOCK, crate::app::AMBER));
 
         Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::IntegrationQueued;
         let integration = serde_json::from_value(json!({
@@ -8726,10 +8727,10 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         let _ = draw(&mut app, 1.1, click_events(rect("Integrator").center()));
         let queued = draw(&mut app, 1.2, vec![]);
         assert!(selected(&queued, "Integrator"));
-        assert!(icon(&queued, "Integrator", CLOCK, crate::app::PURPLE));
+        assert!(icon(&queued, "Integrator", CLOCK, crate::app::AMBER));
         assert!(queued.shapes.iter().any(|s| matches!(&s.shape,
             egui::Shape::Text(t) if t.galley.job.text == CLOCK && header.contains(t.pos)
-                && t.galley.job.sections[0].format.color == crate::app::PURPLE)));
+                && t.galley.job.sections[0].format.color == crate::app::AMBER)));
 
         // A delayed progress poll must not leave the Integrator blue while
         // Overview and the Intent header already await acceptance.
@@ -8738,11 +8739,11 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         progress.status = factory_protocol::project_sync::IntegrationStatus::Proposed;
         progress.working = true;
         let acceptance = draw(&mut app, 1.3, vec![]);
-        assert!(icon(&acceptance, "Integrator", crate::design::ACCEPTANCE_ICON, crate::app::AMBER));
+        assert!(icon(&acceptance, "Integrator", crate::design::ACCEPTANCE_ICON, crate::app::PURPLE));
         assert!(gear(&acceptance, rect("Integrator")).is_none());
         let status = app.top_tab_status(app.active_tab - 1);
         assert_eq!((status.glyph, status.color, status.working),
-            (crate::design::ACCEPTANCE_ICON, crate::app::AMBER, false));
+            (crate::design::ACCEPTANCE_ICON, crate::app::PURPLE, false));
     }
 }
 
@@ -11394,7 +11395,7 @@ fn queued_intent_explains_an_unavailable_assigned_runner_even_with_another_onlin
         runner_ids: vec![RunnerId::new()], max_parallel: 6,
     }];
     assert_eq!(task_status(&s, &ticket), TicketState::WaitingRunner.label_de());
-    assert_eq!(crate::views::status_color(task_status(&s, &ticket)), crate::app::GREEN);
+    assert_eq!(crate::views::status_color(task_status(&s, &ticket)), crate::app::AMBER);
     s.tickets[0] = ticket.clone();
     assert!(crate::views::project_navigation_badges(&s, ticket.project_id, Page::Tasks).0.is_empty());
     assert_eq!(task_runner_blocker(&s, &ticket),
@@ -13061,7 +13062,7 @@ fn opencode_question_answers_show_pending_delivery_and_permissions_without_hidde
         });
         let label = if state == QuestionState::Unknown { crate::tr!("Antwort gespeichert") } else { question_status(state) };
         if matches!(state, QuestionState::Answered | QuestionState::Unknown | QuestionState::Pending) {
-            let color = if state == QuestionState::Pending { crate::app::AMBER } else { crate::app::MUTED };
+            let color = if state == QuestionState::Pending { crate::app::PURPLE } else { crate::app::MUTED };
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
                 if text.galley.job.text == label && text.galley.job.sections[0].format.color == color)));
         }

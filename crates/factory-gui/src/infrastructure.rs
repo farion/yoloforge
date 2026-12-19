@@ -55,7 +55,7 @@ pub(crate) fn runner_issue_status(issues: &[RunnerIssue]) -> Option<(&'static st
     if issues.iter().any(|issue| !is_result_delivery_issue(issue)) {
         Some((crate::tr!("Fehlerhaft"), RED))
     } else if !issues.is_empty() {
-        Some((crate::tr!("Ergebnisübertragung ausstehend"), crate::app::PURPLE))
+        Some((crate::tr!("Ergebnisübertragung ausstehend"), AMBER))
     } else {
         None
     }
@@ -142,9 +142,9 @@ pub(crate) fn runner_sync(status: Option<factory_protocol::project_sync::RunnerS
     } else if status.syncing {
         (crate::tr!("{} · Sync läuft", behind), BLUE)
     } else if status.blocked > 0 {
-        (crate::tr!("{} · Sync blockiert", behind), crate::app::PURPLE)
+        (crate::tr!("{} · Sync blockiert", behind), AMBER)
     } else {
-        (behind, crate::app::PURPLE)
+        (behind, AMBER)
     }
 }
 
@@ -239,11 +239,11 @@ impl Activity {
     }
     fn color(&self) -> Color32 {
         if self.waiting > 0 {
-            AMBER
+            crate::app::PURPLE
         } else if self.running > 0 {
             BLUE
         } else if self.queued > 0 {
-            crate::app::PURPLE
+            AMBER
         } else {
             GREEN
         }
@@ -1245,7 +1245,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_delivery_is_purple_and_clears_after_recovery_without_hiding_other_errors() {
+    fn pending_delivery_is_yellow_and_clears_after_recovery_without_hiding_other_errors() {
         let mut app = live_fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let id = snapshot.runners[0].id;
@@ -1258,7 +1258,7 @@ mod tests {
                 .find(|node| node.id == runner_key(id)).unwrap().clone()
         };
         let node = read(&app);
-        assert_eq!(node.color, crate::app::PURPLE);
+        assert_eq!(node.color, AMBER);
         assert_eq!(node.status, crate::tr!("Ergebnisübertragung ausstehend"));
         assert!(node.service.as_ref().unwrap().contains(result_delivery_notice()));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.push(RunnerIssue {

@@ -27,7 +27,7 @@ public final class IntentFlowTest {
                 var result=flow.directActivity(direct,run,true,false,ended);
                 assertEquals(label,result.label());
                 assertFalse(result.working());
-                assertEquals("retry".equals(kind)?FactoryStyle.RED:FactoryStyle.PURPLE,result.color());
+                assertEquals("retry".equals(kind)?FactoryStyle.RED:FactoryStyle.AMBER,result.color());
             }
         }
         direct.remove("queue_wait");
@@ -113,7 +113,7 @@ public final class IntentFlowTest {
         JSONObject completed=new JSONObject().put("status","waiting_acceptance")
             .put("routing_note","Alter Fehler darf die Abnahme nicht erklären.");
         assertEquals(IntentState.WaitingAcceptance.explanation(true),flow.statusDescription(completed));
-        assertEquals(AMBER,IntentFlow.intentColor(completed));
+        assertEquals(PURPLE,IntentFlow.intentColor(completed));
     }
 
     @Test public void runnerChangeIsAllowedOnlyBeforeExecutionAndSessionOwnership() {
@@ -233,7 +233,7 @@ public final class IntentFlowTest {
             IntentState.ValidationQueued};
         int[] input={0,1,2,3,4,4,-1,-1,-1};
         for(int i=0;i<states.length;i++)for(int step=0;step<5;step++){
-            int expected=step==input[i]?AMBER:step<states[i].completedMilestones?GREEN:0xff808080;
+            int expected=step==input[i]?PURPLE:step<states[i].completedMilestones?GREEN:0xff808080;
             assertEquals(states[i].code,expected,IntentFlow.milestoneStatus(states[i],false,step).color);
         }
         assertEquals(IntentFlow.MilestoneStatus.INPUT,
@@ -390,11 +390,11 @@ public final class IntentFlowTest {
         assertEquals("Factory führt den Git Merge aus",ProjectAutomation.intentIntegrationStatus(integration));
     }
 
-    @Test public void waitingPhaseIconsUseTheSamePurpleClock() {
+    @Test public void waitingPhaseIconsUseTheSameYellowClock() {
         for(var status:List.of(IntentFlow.PhaseStatus.QUEUED,IntentFlow.PhaseStatus.WAITING_RUNNER,
             IntentFlow.PhaseStatus.WAITING_REVIEW,IntentFlow.PhaseStatus.WAITING_INTEGRATION)){
             assertEquals(R.drawable.ic_clock,status.icon);
-            assertEquals(FactoryStyle.PURPLE,status.color);
+            assertEquals(FactoryStyle.AMBER,status.color);
         }
     }
 
@@ -450,7 +450,7 @@ public final class IntentFlowTest {
         for(String intentState:List.of("target_main_confirmed","waiting_acceptance")){
             ticket.put("status",intentState);
             assertEquals(IntentFlow.PhaseStatus.ACCEPTANCE,status.apply(3));
-            assertEquals(FactoryStyle.AMBER,status.apply(3).color);
+            assertEquals(FactoryStyle.PURPLE,status.apply(3).color);
             assertEquals(R.drawable.ic_check_circle,status.apply(3).icon);
         }
         ticket.put("status","accepted");
@@ -533,7 +533,7 @@ public final class IntentFlowTest {
             run.getJSONObject("agent_progress").put("summary","direct-start:runner_wait:"+detail);
             var waiting=flow.directActivity(direct,run,true,false,false);
             assertEquals(new IntentFlow.DirectActivity(detail,false),waiting);
-            assertEquals(FactoryStyle.PURPLE,waiting.color());
+            assertEquals(FactoryStyle.AMBER,waiting.color());
         }
         run.put("state","accepted").getJSONObject("agent_progress").put("summary","direct-start:mcp_wait:GitHub");
         assertEquals(new IntentFlow.DirectActivity("Warte auf MCP: GitHub",true),flow.directActivity(direct,run,true,false,false));
@@ -560,7 +560,7 @@ public final class IntentFlowTest {
         flow=new IntentFlow(new JSONObject().put("questions",new JSONArray().put(new JSONObject()
             .put("id","old-question").put("command_id","run").put("state","answered"))));
         assertEquals(input,flow.directActivity(direct,run,true,false,true));
-        assertEquals(FactoryStyle.AMBER,input.color());
+        assertEquals(FactoryStyle.PURPLE,input.color());
         direct.put("release_agent",true);
         run.getJSONObject("agent_progress").put("phase","starting");
         assertTrue(flow.directActivity(direct,run,true,false,false).working());
@@ -610,7 +610,7 @@ public final class IntentFlowTest {
         assertEquals(IntentFlow.DirectsAttention.NEEDS_INPUT,flow.directsAttention("demo",true,navigation));
         navigation.put("directs_attention","working_needs_input");
         assertEquals(IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT,flow.directsAttention("demo",true,navigation));
-        assertEquals(FactoryStyle.AMBER,IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT.color);
+        assertEquals(FactoryStyle.PURPLE,IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT.color);
         assertEquals(R.drawable.ic_gear_six,IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT.icon);
         assertEquals(FactoryStyle.BLUE,IntentFlow.DirectsAttention.IDLE.color);
         assertEquals(0,IntentFlow.DirectsAttention.IDLE.icon);
@@ -677,7 +677,7 @@ public final class IntentFlowTest {
         var navigation=new JSONObject().put("project_id","demo").put("working_agents",0).put("activity_working",0);
         var attention=new IntentFlow(snapshot).directsAttention("demo",true,navigation);
         assertEquals(IntentFlow.DirectsAttention.NEEDS_INPUT,attention);
-        assertEquals(FactoryStyle.AMBER,attention.color);
+        assertEquals(FactoryStyle.PURPLE,attention.color);
         assertEquals(R.drawable.ic_question,attention.icon);
         assertNotEquals(0,attention.icon);
         assertEquals(IntentFlow.DirectsAttention.NEEDS_INPUT,
@@ -1033,8 +1033,8 @@ public final class IntentFlowTest {
                 case "inactive" -> MUTED;
                 case "ready" -> GREEN;
                 case "working" -> BLUE;
-                case "technical" -> PURPLE;
-                case "user" -> AMBER;
+                case "technical" -> AMBER;
+                case "user" -> PURPLE;
                 case "error" -> RED;
                 default -> throw new AssertionError("Unsupported shared tone: "+state.tone());
             };
@@ -1048,7 +1048,7 @@ public final class IntentFlowTest {
             assertEquals(state.label(true),flow.status(ticket));
             assertEquals(state.code,expected,flow.conversationColor(null,ticket));
         }
-        assertEquals(AMBER,IntentFlow.intentColor(new JSONObject().put("status","implementation_needs_reply")));
+        assertEquals(PURPLE,IntentFlow.intentColor(new JSONObject().put("status","implementation_needs_reply")));
         assertEquals(GREEN,IntentFlow.intentColor(new JSONObject().put("status","discussion_closed")));
         // Historical executions retain their separate technical status palette.
         JSONObject completedRun=new JSONObject().put("id","historical").put("state","succeeded");
@@ -1059,19 +1059,28 @@ public final class IntentFlowTest {
         assertEquals(GREEN,IntentFlow.pillColor("Bereit"));
         assertEquals(GREEN,IntentFlow.pillColor("Abgeschlossen"));
         assertEquals(BLUE,IntentFlow.pillColor("In Bearbeitung"));
-        assertEquals(PURPLE,IntentFlow.pillColor("Wartet auf Runner"));
-        assertEquals(AMBER,IntentFlow.pillColor("Wartet auf Abnahme"));
+        assertEquals(AMBER,IntentFlow.pillColor("Wartet auf Runner"));
+        assertEquals(PURPLE,IntentFlow.pillColor("Wartet auf Abnahme"));
         assertEquals(RED,IntentFlow.pillColor("Fehlgeschlagen"));
         assertEquals(MUTED,IntentFlow.pillColor("Runner offline"));
         assertEquals(MUTED,IntentFlow.pillColor("Abgebrochen"));
         assertEquals(AMBER,IntentFlow.color("Runner offline"));
-        int[] colors={GREEN,BLUE,PURPLE,AMBER,RED,MUTED};
+        assertEquals(0xfff4be54,AMBER);
+        assertEquals(0xffb48feb,PURPLE);
+        assertEquals(PURPLE,IntentFlow.color("Antwort erforderlich"));
+        assertEquals(PURPLE,IntentFlow.color("Wartet auf Abnahme"));
+        assertEquals(PURPLE,IntentFlow.color("Wartet auf Eingabe"));
+        assertEquals(PURPLE,IntentFlow.pillColor("Wartet auf Eingabe"));
+        assertEquals(PURPLE,IntentFlow.pillColor("Eingabe nötig"));
+        assertEquals(AMBER,IntentFlow.color("Wartet auf Runner"));
+        assertEquals(AMBER,IntentFlow.color("Antwort gespeichert – wartet auf OpenCode"));
+        int[] colors={GREEN,BLUE,AMBER,PURPLE,RED,MUTED};
         int[] icons={R.drawable.ic_check_circle,R.drawable.ic_gear_six,R.drawable.ic_clock,
             R.drawable.ic_question,R.drawable.ic_warning_circle,R.drawable.ic_minus};
         for(int i=0;i<colors.length;i++)assertEquals(icons[i],statusIcon(colors[i]));
-        assertEquals(R.drawable.ic_check_circle,labeledStatusIcon("Wartet auf Abnahme",AMBER));
-        assertEquals(R.drawable.ic_check_circle,labeledStatusIcon("Waiting for acceptance",AMBER));
-        assertEquals(R.drawable.ic_question,labeledStatusIcon("Braucht Antwort",AMBER));
+        assertEquals(R.drawable.ic_check_circle,labeledStatusIcon("Wartet auf Abnahme",PURPLE));
+        assertEquals(R.drawable.ic_check_circle,labeledStatusIcon("Waiting for acceptance",PURPLE));
+        assertEquals(R.drawable.ic_question,labeledStatusIcon("Braucht Antwort",PURPLE));
     }
 
     @Test public void projectChooserPlaceholderHasNoOverviewAttention() throws Exception {
@@ -1093,12 +1102,12 @@ public final class IntentFlowTest {
         IntentFlow flow=new IntentFlow(snapshot);
         assertNull(flow.overviewAttention(null));
         assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
-        assertEquals(PURPLE,flow.overviewAttention("demo").color);
+        assertEquals(AMBER,flow.overviewAttention("demo").color);
         ticket.put("status","waiting_acceptance");
         for(String status:new String[]{"waiting_runner","recovery_queued","integration_queued"}){
             other.put("status",status);
             assertEquals(IntentFlow.OverviewAttention.WAITING,flow.overviewAttention("demo"));
-            assertEquals(PURPLE,flow.overviewAttention("demo").color);
+            assertEquals(AMBER,flow.overviewAttention("demo").color);
         }
         other.put("status","target_main_confirmed");
         assertEquals(R.drawable.ic_check_circle,flow.overviewAttention("demo").icon());
@@ -1124,7 +1133,7 @@ public final class IntentFlowTest {
         assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
         navigation.put("overview_attention","waiting");
         assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
-        assertEquals(PURPLE,flow.overviewAttention("demo").color);
+        assertEquals(AMBER,flow.overviewAttention("demo").color);
 
         snapshot.put("tickets",new JSONArray());
         snapshot.put("_project_picker",new JSONObject()
@@ -1140,7 +1149,7 @@ public final class IntentFlowTest {
         JSONObject command=new JSONObject().put("state","accepted")
             .put("agent_progress",new JSONObject().put("phase","unknown"));
         assertEquals("Automatische Wiederherstellung",IntentFlow.activityStatus(command));
-        assertEquals(PURPLE,IntentFlow.activityColor(command));
+        assertEquals(AMBER,IntentFlow.activityColor(command));
         assertFalse(IntentFlow.activityFinished(command));
         command.getJSONObject("agent_progress").put("phase","running");
         assertEquals(BLUE,IntentFlow.activityColor(command));

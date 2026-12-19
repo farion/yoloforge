@@ -124,7 +124,7 @@ public class ProjectSyncTest {
         ProjectSync sync=ProjectSync.fromStatus(response,"p",true);
         assertEquals(ProjectSync.Status.LOCAL_BEHIND,sync.summary);
         assertEquals("Lokale Kopie nicht synchron",sync.summary.label);
-        assertEquals(FactoryStyle.PURPLE,sync.summary.color());
+        assertEquals(FactoryStyle.AMBER,sync.summary.color());
         copies.put("waiting",0);
         assertEquals(ProjectSync.Status.LOCAL_CHANGES,ProjectSync.fromStatus(response,"p",true).summary);
     }

@@ -154,12 +154,12 @@ def outputs():
            "Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich",
            "abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.", "",
             "Pill-Status (einschließlich Rahmen und Statusicons): ready = grün, working = blau,",
-            "technical = lila, user = gelb, error = rot, inactive = grau.",
+             "technical = gelb, user = lila, error = rot, inactive = grau.",
              "UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.", "",
              "Die Intent-Kachel zeigt fünf Meilensteine: Eingereiht, Implementiert, Gereviewed,",
              "Integriert und Abgenommen. Ist nach dem Review keine Git-Übernahme nötig, gilt",
               "die Integrationsstufe als erledigt. Wartet ein Meilenstein auf eine Nutzeraktion,",
-              "ist sein Icon gelb und animiert nicht.", "",
+               "ist sein Icon lila und animiert nicht.", "",
             "| Kennung | Deutsch | English | Overview | Pill-Status |",
             "| --- | --- | --- | --- | --- |"]
     for code, variant, parent, column, de, en, actions in rows:
@@ -183,7 +183,7 @@ final class CheckIntentStates {
         if (!queued.de.equals("Wartet auf Integration")
                 || !queued.en.equals("Waiting for integration")
                 || !queued.pillStatus().equals("technical"))
-            throw new AssertionError("Integration queue must retain waiting labels and purple status");
+            throw new AssertionError("Integration queue must retain waiting labels and yellow status");
         for(IntentState state:IntentState.values()) {
             if(IntentState.parse(state.code)!=state) throw new AssertionError();
             output.println(String.join("\\t",state.code,state.name(),state.lifecycle,

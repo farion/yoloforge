@@ -1082,7 +1082,7 @@ pub(crate) fn question_with_composer(ui: &mut egui::Ui, question: &Question, app
             let color = match question.state {
                 QuestionState::Answered | QuestionState::Unknown => MUTED,
                 QuestionState::AnswerQueued => BLUE,
-                QuestionState::Pending => AMBER,
+                QuestionState::Pending => PURPLE,
                 QuestionState::Rejected => RED,
             };
             ui.label(RichText::new(status).monospace().color(color));

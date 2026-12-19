@@ -311,8 +311,8 @@ impl SyncBar {
             Self::Current => GREEN,
             Self::Syncing => pulse_color(ctx, BLUE),
             Self::Failed => RED,
-            Self::Action => AMBER,
-            Self::Technical => crate::app::PURPLE,
+            Self::Action => crate::app::PURPLE,
+            Self::Technical => AMBER,
         }
     }
 }
@@ -576,7 +576,7 @@ mod tests {
             let details = runners(app, app.settings.project).next().unwrap();
             (details.icon_color(), details.tooltip())
         };
-        assert_eq!(read(&app).0, crate::app::PURPLE);
+        assert_eq!(read(&app).0, AMBER);
         assert!(read(&app).1.contains(crate::tr!("Ergebnisübertragung ausstehend")));
         presence.runners[0].issues.push(factory_protocol::RunnerIssue {
             operation: "Command 456".into(), message: "Workspace storage full".into(),
@@ -587,7 +587,7 @@ mod tests {
         presence.runners[0].issues.clear();
         app.backend.emit_for_test(Event::Presence(presence));
         app.receive();
-        assert_ne!(read(&app).0, crate::app::PURPLE);
+        assert_ne!(read(&app).0, AMBER);
         assert!(!read(&app).1.contains(crate::tr!("Ergebnisübertragung ausstehend")));
     }
 

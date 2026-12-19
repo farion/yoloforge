@@ -352,14 +352,14 @@ den neutralen Stationsköpfen ab. Sie tragen Phosphor-Icon, blaue Ticket-ID-Pill
 Titel und farbig gefüllte Status-Pill. Das Projekt ergibt sich aus der Ticket-ID;
 sein vollständiger Name bleibt im Tooltip verfügbar. Die ID-Farbe kennzeichnet die
 Aufgabe, nicht ihren Status: Entwürfe sind violett markiert, eingereihte/aktive
-Aufgaben blau, Rückfragen und Wartezustände gelb, Fehler rot und Erfolge grün.
+Aufgaben blau, Rückfragen und erforderliche Nutzeraktionen lila, Wartezustände gelb, Fehler rot und Erfolge grün.
 Der Spaltenkopf zählt alle Intents dieser Station im ausgewählten Projekt.
 Auf dem Desktop sind pro Station zunächst bis zu drei Karten sichtbar; der
 Stapel klappt alle übrigen Karten der Station auf. Auf Android lässt sich jede
 Station vertikal scrollen. Die Overview hat keine Seitenschalter. Rückfragen,
 Fehler und aktive Intents stehen vor gewöhnlichen Warteschlangeneinträgen.
 
-Rückfragen bleiben an ihrer Ausführungsstation mit gelbem Rückfrage-Icon und
+Rückfragen bleiben an ihrer Ausführungsstation mit lila Rückfrage-Icon und
 pulsierendem Rand; Fehler bleiben sichtbar. Technisch abgeschlossene Intents
 bleiben ohne Zeitlimit unter „Warten auf Abnahme“. Das Häkchen oben rechts auf
 der Kachel, in der Intent-Liste und direkt rechts neben der Status-Pill im

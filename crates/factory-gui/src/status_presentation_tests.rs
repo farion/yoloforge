@@ -54,8 +54,8 @@ fn all_intent_pills_use_the_shared_six_status_palette_in_both_languages() {
         let expected = match state.pill_status() {
             "ready" => GREEN,
             "working" => BLUE,
-            "technical" => PURPLE,
-            "user" => AMBER,
+            "technical" => AMBER,
+            "user" => PURPLE,
             "error" => RED,
             "inactive" => MUTED,
             value => panic!("Invalid status {value}"),
@@ -69,8 +69,8 @@ fn all_intent_pills_use_the_shared_six_status_palette_in_both_languages() {
     assert_eq!(used.len(),6);
     for (state,color) in [
         (TicketState::Ready,GREEN),(TicketState::Accepted,GREEN),
-        (TicketState::InProgress,BLUE),(TicketState::WaitingRunner,PURPLE),
-        (TicketState::WaitingAcceptance,AMBER),(TicketState::MergerExhausted,AMBER),
+        (TicketState::InProgress,BLUE),(TicketState::WaitingRunner,AMBER),
+        (TicketState::WaitingAcceptance,PURPLE),(TicketState::MergerExhausted,PURPLE),
         (TicketState::ExecutionModelMissing,RED),(TicketState::Cancelled,MUTED),
     ] {
         assert_eq!(views::intent_pill_color(state),color);
@@ -81,20 +81,20 @@ fn all_intent_pills_use_the_shared_six_status_palette_in_both_languages() {
 fn every_pill_status_has_one_distinct_phosphor_icon() {
     use egui_phosphor::regular as icons;
     for (color,icon) in [(GREEN,icons::CHECK_CIRCLE),(BLUE,icons::GEAR_SIX),
-        (PURPLE,icons::CLOCK),(AMBER,icons::QUESTION),(RED,icons::WARNING_CIRCLE),(MUTED,icons::MINUS)] {
+        (AMBER,icons::CLOCK),(PURPLE,icons::QUESTION),(RED,icons::WARNING_CIRCLE),(MUTED,icons::MINUS)] {
         assert_eq!(design::status_icon(color),icon);
     }
 }
 
 #[test]
-fn acceptance_uses_an_amber_checkmark_in_both_languages() {
+fn acceptance_uses_a_purple_checkmark_in_both_languages() {
     for (state, icon) in [
         (TicketState::WaitingAcceptance, design::ACCEPTANCE_ICON),
         (TicketState::TargetMainConfirmed, design::ACCEPTANCE_ICON),
         (TicketState::ImplementationNeedsReply, egui_phosphor::regular::QUESTION),
     ] {
         for label in [state.label_de(), state.label_en()] {
-            assert_eq!(design::labeled_status_icon(label, AMBER), icon, "{label}");
+            assert_eq!(design::labeled_status_icon(label, PURPLE), icon, "{label}");
         }
     }
 }
@@ -103,7 +103,16 @@ fn acceptance_uses_an_amber_checkmark_in_both_languages() {
 fn technical_pills_do_not_recolor_logs_or_native_opencode_statuses() {
     assert_eq!(views::pill_status_color(crate::tr!("In Bearbeitung")),BLUE);
     assert_eq!(views::status_color(crate::tr!("In Bearbeitung")),GREEN);
-    assert_eq!(views::pill_status_color(crate::tr!("Wartet auf Runner")),PURPLE);
+    assert_eq!(views::pill_status_color(crate::tr!("Wartet auf Runner")),AMBER);
+    assert_eq!(views::status_color(crate::tr!("Wartet auf Runner")),AMBER);
+    assert_eq!(views::status_color(crate::tr!("Antwort erforderlich")),PURPLE);
+    for label in [crate::tr!("Wartet auf Eingabe"),crate::tr!("Eingabe nötig")] {
+        assert_eq!(views::pill_status_color(label),PURPLE);
+        assert_eq!(views::status_color(label),PURPLE);
+    }
+    assert_eq!(design::history_color(factory_protocol::TaskHistoryLevel::Warning, BLUE),AMBER);
+    assert_eq!(AMBER,egui::Color32::from_rgb(244,190,84));
+    assert_eq!(PURPLE,egui::Color32::from_rgb(180,143,235));
     assert_eq!(views::pill_status_color(crate::tr!("Runner offline")),MUTED);
     assert_eq!(views::pill_status_color(crate::tr!("Abgebrochen")),MUTED);
 }
@@ -117,10 +126,10 @@ fn automatic_project_activity_never_uses_an_open_user_action_status() {
     spec.role="orchestrator".into();
     spec.read_only=true;
     for (state,phase,color) in [
-        (CommandState::Pending,AgentPhase::Starting,PURPLE),
+        (CommandState::Pending,AgentPhase::Starting,AMBER),
         (CommandState::Accepted,AgentPhase::Running,BLUE),
-        (CommandState::Accepted,AgentPhase::Unknown,PURPLE),
-        (CommandState::Accepted,AgentPhase::WaitingInput,PURPLE),
+        (CommandState::Accepted,AgentPhase::Unknown,AMBER),
+        (CommandState::Accepted,AgentPhase::WaitingInput,AMBER),
         (CommandState::Succeeded,AgentPhase::Succeeded,GREEN),
         (CommandState::Failed,AgentPhase::Failed,MUTED),
         (CommandState::Failed,AgentPhase::Interrupted,MUTED),
@@ -130,7 +139,7 @@ fn automatic_project_activity_never_uses_an_open_user_action_status() {
         let (label,actual)=views::project_activity_pill(&command);
         assert_eq!(actual,color);
         assert_ne!(label,crate::tr!("Offen"));
-        assert_ne!(actual,AMBER);
+        assert_ne!(actual,PURPLE);
         assert_eq!(crate::model::session_archived_for_page(app.snapshot.as_ref().unwrap(),
             &command,crate::model::Page::Orchestrator,0,&Default::default()),
             matches!(state,CommandState::Succeeded|CommandState::Failed));

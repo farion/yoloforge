@@ -143,9 +143,9 @@ pub(crate) fn response(app: &mut App, id: u64, result: &Result<serde_json::Value
 fn status(data: &ProjectAgents, role: &str) -> (&'static str, egui::Color32) {
     match data.sessions.iter().find(|s| s.role == role).map(|s| s.state.as_str()) {
         Some("accepted") => (crate::tr!("In Arbeit"), BLUE),
-        Some("waiting_input") => (crate::tr!("Wartet auf Eingabe"), AMBER),
+        Some("waiting_input") => (crate::tr!("Wartet auf Eingabe"), PURPLE),
         Some("finalizing") => (crate::tr!("Wird abgeschlossen"), BLUE),
-        Some("pending") => (crate::tr!("Wartet auf Start"), PURPLE),
+        Some("pending") => (crate::tr!("Wartet auf Start"), AMBER),
         Some("failed") => (crate::tr!("Letzter Lauf fehlgeschlagen"), RED),
         Some(_) => (crate::tr!("Bereit"), GREEN),
         None => (crate::tr!("Noch keine Session"), MUTED),

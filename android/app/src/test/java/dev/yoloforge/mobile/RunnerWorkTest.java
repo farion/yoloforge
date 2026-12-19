@@ -85,7 +85,7 @@ public final class RunnerWorkTest {
             "Command polling and maintenance: Reading session: OpenCode read transport unavailable"),work.readFailures());
     }
 
-    @Test public void deliveryWaitIsPurpleAndClearsWithFreshPresenceWithoutHidingOtherFailures()throws Exception{
+    @Test public void deliveryWaitIsYellowAndClearsWithFreshPresenceWithoutHidingOtherFailures()throws Exception{
         var runner=new JSONObject("""
             {"id":"laptop","connection":"online","last_seen_unix_ms":100000,
              "opencode":{"status":"ready"},"issues":[
@@ -97,8 +97,8 @@ public final class RunnerWorkTest {
         observations.open("factory",snapshot);
         var node=Infrastructure.runner(runner,true,100100);
         assertEquals(Infrastructure.RESULT_DELIVERY_PENDING,node.status());
-        assertEquals(FactoryStyle.PURPLE,node.color());
-        assertEquals(FactoryStyle.PURPLE,node.linkColor());
+        assertEquals(FactoryStyle.AMBER,node.color());
+        assertEquals(FactoryStyle.AMBER,node.linkColor());
         var work=observations.runnerWork("laptop",true,100100);
         assertEquals(List.of(Infrastructure.RESULT_DELIVERY_PENDING+"\n"+Infrastructure.RESULT_DELIVERY_NOTICE),work.lines());
         assertEquals(List.of("Result delivery 123: Factory nicht erreichbar"),work.deliveryFailures());

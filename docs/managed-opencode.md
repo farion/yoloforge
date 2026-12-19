@@ -23,7 +23,7 @@ Der validierte Zustand wird über die bestehenden relationalen
 `command_progress`-Phasen projiziert: `waiting_input` für Handlungsbedarf und
 `succeeded` für abgeschlossene Idle-Turns. Eine zweite Statusdatenbank entfällt.
 Servernavigation, Desktop und Android verwenden diese Entscheidung; ein natives
-Stop-Ereignis allein löst keinen gelben Hinweis aus. Offene strukturierte
+Stop-Ereignis allein löst keinen lila Handlungshinweis aus. Offene strukturierte
 Fragen/Freigaben haben Vorrang. Idle-Chats erscheinen grau und ohne Menühinweis.
 
 ## Nativer Modellverkehr

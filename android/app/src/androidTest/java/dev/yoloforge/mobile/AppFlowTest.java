@@ -706,9 +706,9 @@ public final class AppFlowTest {
             tickets.put(new JSONObject("{\"id\":\"archive\",\"key\":\"DEMO-2\",\"project_id\":\"demo\",\"status\":\"cancelled\",\"intent_title\":\"Testarchiv\"}"));
             factory.reply(SNAPSHOT,200,sample.toString());
             selectDemo();click("Overview");
-            assertIntentPill("Testintent","DEMO-1: Eingereiht",FactoryStyle.PURPLE);
+            assertIntentPill("Testintent","DEMO-1: Eingereiht",FactoryStyle.AMBER);
             click("Navigation öffnen");click("Intents");
-            assertIntentPill("Testintent","DEMO-1: Eingereiht",FactoryStyle.PURPLE);
+            assertIntentPill("Testintent","DEMO-1: Eingereiht",FactoryStyle.AMBER);
             click("Entwurf (1)");
             assertIntentPill("Automatischer Draft-Titel","Entwurf",FactoryStyle.MUTED);
             assertFalse(controlExists("Bearbeiten"));

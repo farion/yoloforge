@@ -236,7 +236,7 @@ impl RunnerEditor {
                 let (deliveries, issues): (Vec<_>, Vec<_>) = issues.iter()
                     .partition(|issue| crate::infrastructure::is_result_delivery_issue(issue));
                 if !deliveries.is_empty() {
-                    ui.colored_label(crate::app::PURPLE, crate::tr!("Ergebnisübertragung ausstehend"));
+                    ui.colored_label(AMBER, crate::tr!("Ergebnisübertragung ausstehend"));
                     ui.label(crate::infrastructure::result_delivery_notice());
                     egui::CollapsingHeader::new(crate::tr!("Technische Details")).id_salt("result-delivery").show(ui, |ui| {
                         for issue in deliveries {
