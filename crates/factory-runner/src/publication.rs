@@ -704,6 +704,25 @@ pub(crate) fn is_approved_publication(command: &RunnerCommand) -> bool {
     direct_merge_source(command).is_some()
 }
 
+/// Infrastructure failures leave this exact command and snapshot unfinished.
+/// The runner retries it from its journal; no successful agent result, new
+/// approval command or model turn is manufactured for a failed upload.
+pub(crate) fn complete_approved_submission(
+    record: &mut Record, result: Result<Option<factory_protocol::project_sync::Integration>>,
+) -> Result<()> {
+    let summary = match result {
+        Ok(Some(_)) => INTEGRATION_WAITING_NOTE.into(),
+        Ok(None) => format!("{PUBLICATION_CONFIRMED_PREFIX}\nGeprüfter Snapshot auf dem Zielbranch bestätigt."),
+        Err(error) if error.is::<PublicationConflict>() => format!("{PUBLICATION_CONFLICT_PREFIX}\n{error}"),
+        Err(error) => return Err(error.context("Snapshot-Übertragung wartet; derselbe Auftrag und freigegebene Snapshot bleiben erhalten")),
+    };
+    record.result = Some(CommandOutput::Agent { agent: AgentProgress {
+        session_id: record.command.session_id(), message_id: agent_message_id(record.command.id),
+        phase: AgentPhase::Succeeded, summary,
+    } });
+    Ok(())
+}
+
 pub(crate) fn prepare_for_review(j: &Journal, r: &Record, args: &Args, summary: &str) -> Result<Option<PathBuf>> {
     workspace::with_snapshot_git_budget(|| publish_or_prepare(j, r, args, summary, true))
 }
@@ -1605,6 +1624,49 @@ mod tests {
             work,
             target,
         }
+    }
+
+    #[test]
+    fn approved_submission_transport_retries_preserve_identity_across_runner_restart() {
+        let directory=tempfile::tempdir().unwrap();
+        let path=directory.path().join("journal.sqlite3");
+        let runner=RunnerId::new();
+        let command:RunnerCommand=serde_json::from_value(serde_json::json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+            "ownership_epoch":1,"kind":"run_agent","state":"pending","created_unix_ms":1,
+            "agent_spec":{"role":"merger","prompt":format!("{DIRECT_MERGE_PREFIX}{}",CommandId::new()),
+                "profile":ExecutionProfile::default()}
+        })).unwrap();
+        let id=command.id;
+        let journal=Journal::open(&path,"http://factory.invalid",runner).unwrap();
+        let record=journal.receive(command).unwrap();
+        let original=serde_json::to_value(&record).unwrap();
+        drop(journal);
+        for attempt in 0..12 {
+            let journal=Journal::open(&path,"http://factory.invalid",runner).unwrap();
+            let mut record=journal.record(id).unwrap().unwrap();
+            let error=match attempt%3 {
+                0=>factory_protocol::client::ClientError::Transport,
+                1=>factory_protocol::client::ClientError::RequestTimeout,
+                _=>factory_protocol::client::ClientError::InvalidResponse,
+            };
+            assert!(complete_approved_submission(&mut record,Err(error.into())).is_err());
+            assert_eq!(serde_json::to_value(&record).unwrap(),original);
+            assert!(record.agent.is_none(), "Technical delivery must never start a model");
+            journal.save(&record).unwrap();
+        }
+        let journal=Journal::open(&path,"http://factory.invalid",runner).unwrap();
+        let mut record=journal.record(id).unwrap().unwrap();
+        let receipt=serde_json::from_value(serde_json::json!({
+            "sequence":1,"source":"intent/source","oid":"a".repeat(40),"status":"queued"
+        })).unwrap();
+        complete_approved_submission(&mut record,Ok(Some(receipt))).unwrap();
+        journal.save(&record).unwrap();
+        let restored=journal.record(id).unwrap().unwrap();
+        assert_eq!(restored.command.id,id);
+        assert!(restored.agent.is_none());
+        assert!(matches!(restored.result,Some(CommandOutput::Agent {agent})
+            if agent.summary==INTEGRATION_WAITING_NOTE));
     }
 
     #[tokio::test(flavor = "multi_thread")]

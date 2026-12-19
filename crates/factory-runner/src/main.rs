@@ -590,18 +590,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 },
                 other => other,
             };
-            let summary = match result {
-                Ok(Some(_)) => INTEGRATION_WAITING_NOTE.into(),
-                Ok(None) => format!("{PUBLICATION_CONFIRMED_PREFIX}\nGeprüfter Snapshot auf dem Zielbranch bestätigt."),
-                Err(error) if error.is::<publication::PublicationConflict>() => format!("{PUBLICATION_CONFLICT_PREFIX}\n{error}"),
-                Err(error) => format!("{PUBLICATION_BLOCKED_PREFIX}\nGeprüfter Snapshot erhalten; Übernahme blockiert: {error}"),
-            };
-            record.result = Some(CommandOutput::Agent { agent: AgentProgress {
-                session_id: record.command.session_id(),
-                message_id: agent_message_id(record.command.id),
-                phase: AgentPhase::Succeeded,
-                summary,
-            } });
+            publication::complete_approved_submission(&mut record, result)?;
             tokio::task::block_in_place(|| journal.save(&record))?;
             report(client, journal, registration, record, args).await?;
             return Ok(true);
