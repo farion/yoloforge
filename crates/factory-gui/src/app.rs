@@ -1721,7 +1721,9 @@ impl App {
     fn write_failure_notice(&mut self, error: &Failure, project: Option<ProjectId>, message: impl Into<String>) {
         // A request awaiting automatic recovery is not a user-facing failure.
         // Keep its technical details in the log while the saved request retries.
-        if !error.uncertain {
+        if error.uncertain {
+            self.record_gui_log(Severity::Warn, error.message.clone());
+        } else {
             self.project_notice(ToastKind::Error, project, message);
         }
     }
@@ -2040,7 +2042,6 @@ impl App {
                 .iter()
                 .find(|p| p.server == self.server && p.path == path);
             if pending.is_some_and(|p| p.body["keep_queued"].as_bool().unwrap_or(false) != keep_queued) {
-                self.notice(crate::tr!("Bearbeitungsanfrage gespeichert. Die App gleicht sie automatisch ab."));
                 return;
             }
             let request = if let Some(request) = pending.map(|p| p.id) {
@@ -4998,7 +4999,7 @@ mod remembered_connection_tests {
             ("POST", format!("/v1/questions/{target}/answer")),
             ("POST", format!("/v1/projects/{target}/pause")),
             ("DELETE", format!("/v1/projects/{target}")),
-            ("PUT", format!("/v1/projects/{target}")),
+            ("PATCH", format!("/v1/projects/{target}")),
         ] {
             let mut app = crate::tests::fixture();
             let body = serde_json::json!({"request_id": RequestId::new()});
@@ -5016,7 +5017,6 @@ mod remembered_connection_tests {
                 assert!(app.notices.is_empty(), "{method} {path}: recovery must be silent");
                 assert_eq!(app.settings.pending[0].body, body);
                 assert!(app.delivery_retry_after.contains_key(&41));
-                assert!(!app.action_errors.is_empty(), "Keep technical errors in the log");
             }
             app.backend.emit_for_test(Event::Request(41, Err(Failure {
                 message: "request rejected".into(), uncertain: false,

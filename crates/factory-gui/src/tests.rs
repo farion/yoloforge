@@ -10100,7 +10100,7 @@ fn opening_a_draft_blocks_the_full_window_until_the_edit_response() {
         assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Rect(rect) if rect.fill == scrim
         )));
-        assert!(app.notices.iter().any(|toast| toast.0 == crate::tr!("Bearbeitungsanfrage gespeichert. Die App gleicht sie automatisch ab.")));
+        assert!(app.notices.is_empty(), "Automatic request recovery needs no toast");
         assert!(app.action_errors.iter().any(|(_, message)| message.contains(detail)));
         assert_eq!(clicks.get(), 0, "the action behind the overlay must not receive the click");
         draw(&mut app, click_events(button.get().center()));

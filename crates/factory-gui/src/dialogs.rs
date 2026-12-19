@@ -2374,11 +2374,10 @@ impl TaskDialog {
                         app.enqueue_draft(self.draft.ticket.unwrap());
                         return true;
                     }
-                    app.project_notice(crate::app::ToastKind::Error, project, if uncertain {
-                        crate::tr!("Anfrage zum Einreihen gespeichert. Die App gleicht sie automatisch ab.")
-                    } else {
-                        crate::tr!("Intent konnte nicht eingereiht werden. Der Entwurf bleibt erhalten. Details stehen im Log.")
-                    });
+                    if !uncertain {
+                        app.project_notice(crate::app::ToastKind::Error, project,
+                            crate::tr!("Intent konnte nicht eingereiht werden. Der Entwurf bleibt erhalten. Details stehen im Log."));
+                    }
                 }
                 return true;
             }
