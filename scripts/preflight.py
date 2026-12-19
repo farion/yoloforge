@@ -209,8 +209,40 @@ def failure_excerpt(lines):
     return text.rstrip()
 
 
+def product_test_failure(command, lines):
+    """Only concrete assertion failures authorize automatic product repair.
+
+    Missing tools, clone/network errors, timeouts and compiler/environment errors
+    do not become product defects merely because a gate returned nonzero.
+    """
+    text = "".join(lines)
+    if command[:2] == ["cargo", "test"]:
+        return "test result: FAILED." in text and "assertion" in text
+    if command and Path(command[0]).name.startswith("python"):
+        return bool(re.search(r"^FAILED \(failures=[1-9]\d*\)\s*$", text, re.M))
+    if command[:2] == ["node", "--test"]:
+        return bool(re.search(r"(?:#|ℹ) fail [1-9]\d*", text)) and (
+            "ERR_ASSERTION" in text or "AssertionError" in text)
+    return False
+
+
+def report_product_failure(env):
+    # This is an explicit machine receipt supplied by the Release runner.
+    # Never create a key/file or infer authorization from a diagnostic sentence.
+    path = env.get("FACTORY_RELEASE_FAILURE_FILE")
+    if not path or not Path(path).is_absolute():
+        return
+    fd = os.open(path, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "w") as file:
+        file.write("product\n")
+        file.truncate()
+        file.flush()
+        os.fsync(file.fileno())
+
+
 def run_checks(source, scopes, target, env):
     failed = []
+    product_failures = []
     for android, command in checks(scopes, target):
         label = shlex.join(command)
         print(f"\nPREFLIGHT: {label}", flush=True)
@@ -241,10 +273,13 @@ def run_checks(source, scopes, target, env):
             print(diagnostic, end="", flush=True)
         if code:
             failed.append((label, code, failure_excerpt(lines)))
+            product_failures.append(product_test_failure(command, lines))
     if failed:
         print("\nPREFLIGHT FAILED:", flush=True)
         for label, code, excerpt in failed:
             print(f"\n  {label}\n  exit status: {code}\n{excerpt}", flush=True)
+        if all(product_failures):
+            report_product_failure(env)
         return 1
     print("\nPREFLIGHT PASSED (shared database-free checks; release packaging is separate).", flush=True)
     return 0
