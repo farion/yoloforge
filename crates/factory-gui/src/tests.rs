@@ -13807,7 +13807,7 @@ fn opencode_long_factory_prompt_keeps_manual_scroll_position() {
     snapshot.questions.clear();
     let root = snapshot.commands[0].id;
     snapshot.commands[0].state = CommandState::Succeeded;
-    snapshot.commands[0].agent_spec.as_mut().unwrap().profile.role = "reviewer".into();
+    snapshot.commands[0].agent_spec.as_mut().unwrap().role = "reviewer".into();
     snapshot.tickets[0].execution_command = Some(root);
     let ticket = snapshot.tickets[0].id;
     app.view_intent_run(ticket, Some(root));
