@@ -665,7 +665,7 @@
   "Prompt wartet auf den aktuellen Turn": ["Prompt wartet auf den aktuellen Turn", "Prompt waiting for the current turn"],
   "Session wird vorbereitet": ["Session wird vorbereitet", "Preparing session"],
   "Session wird wiederhergestellt": ["Session wird wiederhergestellt", "Recovering session"],
-  "Git-/Factory-Verarbeitung läuft": ["Git-/Factory-Verarbeitung läuft", "Git/Factory processing"],
+  "Turn wird abgeschlossen": ["Turn wird abgeschlossen", "Finalizing turn"],
   "Wartet auf Startprüfung der Prompt-Queue": ["Wartet auf Startprüfung der Prompt-Queue", "Waiting for prompt queue admission"],
   "Automatischer Wiederholungsversuch: {reason}": ["Automatischer Wiederholungsversuch: {reason}", "Automatic retry: {reason}"],
   "Laufende Tätigkeiten": ["Laufende Tätigkeiten", "Running activities"],

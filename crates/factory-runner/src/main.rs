@@ -186,7 +186,16 @@ async fn report_inner(
     let args = &effective;
     let conversational = factory_protocol::interactive::background_archive(&record.command);
     if conversational {
-        conversation_archive::capture(journal, &mut record, args).await?;
+        if let Err(error) = conversation_archive::capture(journal, &mut record, args).await {
+            let summary = format!("Lokaler Chat-Verlauf konnte nicht gespeichert werden; automatischer Wiederholungsversuch folgt: {error:#}")
+                .chars().take(2048).collect();
+            client.observe_agent(record.command.runner_id, registration, record.command.id, &ObserveAgent {
+                ownership_epoch: record.command.ownership_epoch,
+                progress: AgentProgress { session_id: record.command.session_id(),
+                    message_id: agent_message_id(record.command.id), phase: AgentPhase::Unknown, summary },
+            }).await?;
+            return Err(error).context("Capturing local conversational archive");
+        }
     } else {
         upload_result_bundle(client, registration, &record).await?;
     }
@@ -767,15 +776,17 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 progress.summary = "Waiting to deliver a queued OpenCode prompt".into();
             }
             if matches!(progress.phase, AgentPhase::Succeeded | AgentPhase::Failed)
-                && record.command.agent_spec.as_ref().is_some_and(|spec|
-                    factory_protocol::directs::is_manual_role(&spec.role))
+                && (factory_protocol::interactive::background_archive(&record.command)
+                    || record.command.agent_spec.as_ref().is_some_and(|spec|
+                        factory_protocol::directs::is_manual_role(&spec.role)))
             {
-                // The native turn is finished and its inbox sealed, but snapshot
-                // and archive publication can still take several passes. Do not
-                // advertise a running/inbox-open turn during that interval.
+                // The inbox is sealed only for local turn capture. Conversational
+                // archive and bundle delivery happen after the result receipt.
                 let mut finalizing = progress.clone();
                 finalizing.phase = AgentPhase::Finalizing;
-                finalizing.summary = "OpenCode-Turn beendet; Snapshot und Session-Archiv werden gespeichert".into();
+                finalizing.summary = if factory_protocol::interactive::background_archive(&record.command) {
+                    "OpenCode-Turn beendet; Verlauf und Arbeitsstand werden lokal gesichert"
+                } else { "OpenCode-Turn beendet; Snapshot und Session-Archiv werden gespeichert" }.into();
                 client.observe_agent(args.id, registration, record.command.id, &ObserveAgent {
                     ownership_epoch: record.command.ownership_epoch, progress: finalizing,
                 }).await?;
