@@ -97,6 +97,30 @@ final class FactoryStyle {
         if(android.os.Build.VERSION.SDK_INT>=30)view.setStateDescription(reason);
     }
 
+    static CharSequence infoText(InfoTooltip info){
+        var text=new android.text.SpannableStringBuilder();
+        appendInfoHeading(text,info.title());
+        if(!info.description().isEmpty())text.append("\n").append(info.description());
+        for(var section:info.sections()){
+            text.append("\n\n");
+            appendInfoHeading(text,section.title());
+            text.append("\n").append(section.body());
+        }
+        return text;
+    }
+
+    private static void appendInfoHeading(android.text.SpannableStringBuilder text,String heading){
+        int start=text.length();
+        text.append(heading);
+        text.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+            start,text.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    static void infoTooltip(View view,InfoTooltip info){
+        view.setTooltipText(infoText(info));
+        view.setContentDescription(info.plainText());
+    }
+
     /** Native tooltips cannot color their text; use an accessible status popup. */
     static void statusTooltip(View view,String detail,int color){
         view.setTooltipText(null);

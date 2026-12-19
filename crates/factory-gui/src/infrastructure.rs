@@ -838,9 +838,10 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
                 ui.painter().circle_filled(center, 13.0, Color32::from_rgb(21, 25, 32));
                 ui.painter().text(center, egui::Align2::CENTER_CENTER, compatibility.icon(),
                     FontId::proportional(19.0), compatibility.color());
-                let badge = ui.interact(Rect::from_center_size(center, Vec2::splat(26.0)),
-                    ui.id().with(("compatibility-edge", from, to)), Sense::hover())
-                    .on_hover_text(format!("{} / {}: {}\n{}", source.title, destination.title, compatibility.label, compatibility.detail));
+                let badge = crate::design::InfoTooltip::new(format!("{} / {}", source.title, destination.title), "")
+                    .section(crate::tr!("Kompatibilität"), format!("{}\n{}", compatibility.label, compatibility.detail))
+                    .show(ui.interact(Rect::from_center_size(center, Vec2::splat(26.0)),
+                        ui.id().with(("compatibility-edge", from, to)), Sense::hover()));
                 badge.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true,
                     format!("{} / {}: {}",source.title,destination.title,compatibility.label)));
                 #[cfg(test)]
@@ -1002,35 +1003,44 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             let label = ui.painter().layout_job(crate::design::elided_text_job(
                 compatibility.label.into(), FontId::proportional(13.0), compatibility.color(), rect.width()-52.0, 1));
             ui.painter().galley(rect.left_top() + Vec2::new(36.0,123.0-label.size().y*0.5),label,compatibility.color());
-            let badge = ui.interact(Rect::from_min_size(rect.left_top()+Vec2::new(12.0,111.0),
-                Vec2::new(rect.width()-24.0,24.0)),ui.id().with(("compatibility",&node.id)),Sense::hover())
-                .on_hover_text(&compatibility.detail);
+            let badge = crate::design::InfoTooltip::new(compatibility.label, &compatibility.detail)
+                .show(ui.interact(Rect::from_min_size(rect.left_top()+Vec2::new(12.0,111.0),
+                    Vec2::new(rect.width()-24.0,24.0)),ui.id().with(("compatibility",&node.id)),Sense::hover()));
             badge.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label,true,
                 format!("{}: {}",compatibility.label,compatibility.detail)));
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-infrastructure-compatibility",&node.id)),badge.rect));
         }
-        response.clone().on_hover_ui(|ui| {
-            ui.set_max_width(480.0);
-            ui.strong(&node.title);
+        // A disabled action still needs its own explanation, not the card's overview.
+        let action_hovered = managed_runner.is_some() && ui.input(|input|
+            input.pointer.hover_pos().is_some_and(|position|
+                restart_rect.contains(position)
+                    || Rect::from_center_size(rect.right_top(), Vec2::splat(26.0)).contains(position)));
+        if !action_hovered { response.clone().on_hover_ui(|ui| {
+            crate::design::tooltip_title(ui, &node.title);
             ui.monospace(&node.version);
+            crate::design::tooltip_section(ui, crate::tr!("Status"));
             ui.colored_label(node.color, &node.status);
             if let Some((sync, color)) = &node.sync {
+                crate::design::tooltip_section(ui, crate::tr!("Sync"));
                 ui.colored_label(*color, sync);
                 ui.label(crate::tr!("Vergleicht die bestätigten Git-Projektstände des Runners mit der Factory."));
             }
             if let Some(compatibility) = node.compatibility.as_ref().filter(|c| !c.detail.is_empty()) {
+                crate::design::tooltip_section(ui, crate::tr!("Kompatibilität"));
                 if compatibility.state != CompatibilityState::Unknown {
                     ui.colored_label(compatibility.color(),compatibility.label);
                 }
                 ui.add(egui::Label::new(&compatibility.detail).wrap());
             }
+            crate::design::tooltip_section(ui, crate::tr!("Details"));
             ui.add(egui::Label::new(&node.detail).wrap());
             if let Some(resources) = &node.resources {
+                crate::design::tooltip_section(ui, crate::tr!("Ressourcen"));
                 for line in &resources.lines { if !line.is_empty() { ui.label(line); } }
                 ui.add(egui::Label::new(&resources.detail).wrap());
             }
-        });
+        }); }
         response.widget_info(|| {
             egui::WidgetInfo::labeled(
                 egui::WidgetType::Label,

@@ -235,7 +235,7 @@ impl RunnerDetails<'_> {
         }
     }
 
-    fn tooltip(&self) -> String {
+    fn tooltip(&self) -> design::InfoTooltip {
         let sync = match self.sync {
             Some(RunnerSync::Current) if self.online() => crate::tr!("Sync aktuell"),
             Some(RunnerSync::Current) => crate::tr!("Sync zuletzt aktuell"),
@@ -259,16 +259,14 @@ impl RunnerDetails<'_> {
         } else {
             crate::tr!("Aktivität: {}", activity)
         };
-        let mut tooltip = format!("{}\n{details}", self.metadata());
-        for line in crate::infrastructure::runner_issue_lines(&self.runner.issues) {
-            tooltip.push('\n');
-            tooltip.push_str(&line);
-        }
+        let mut issues: Vec<_> = crate::infrastructure::runner_issue_lines(&self.runner.issues).collect();
         if let Some(issue) = self.opencode_issue() {
-            tooltip.push('\n');
-            tooltip.push_str(issue);
+            issues.push(issue.to_owned());
         }
-        tooltip
+        design::InfoTooltip::new(&self.runner.name,
+            format!("{} · {}", version_text(Some(&self.runner.version), None), self.connection_label()))
+            .section(crate::tr!("Status"), details)
+            .section(crate::tr!("Hinweise"), issues.join("\n"))
     }
 
     fn icon_color(&self) -> Color32 {
@@ -328,7 +326,7 @@ pub(crate) struct HeaderItem {
     sync: Option<SyncBar>,
     name: Arc<Galley>,
     detail: Arc<Galley>,
-    tooltip: String,
+    tooltip: design::InfoTooltip,
 }
 
 pub(crate) fn header_runners(ui: &egui::Ui, app: &App, project: Option<ProjectId>) -> Vec<(RunnerId, HeaderItem)> {
@@ -382,8 +380,9 @@ pub(crate) fn header_factory(ui: &egui::Ui, app: &App, project: Option<ProjectId
     let title = crate::tr!("Verbindungsübersicht");
     let detail_color = if app.online { MUTED } else { color };
     let overview = if detail == status { status.to_owned() } else { format!("{detail}\n{status}") };
-    let tooltip = if project.is_some() && app.online { format!("Factory\n{overview}\n{sync_text}\n{title}") }
-        else { format!("Factory\n{overview}\n{title}") };
+    let tooltip = design::InfoTooltip::new("Factory", overview)
+        .section(crate::tr!("Sync"), if project.is_some() && app.online { sync_text } else { "" })
+        .section(crate::tr!("Aktion"), title);
     HeaderItem::new(ui, icons::FACTORY, color, project.map(|_| sync), "Factory", (&detail, detail_color), width, tooltip)
 }
 
@@ -392,7 +391,7 @@ pub(crate) fn header_personal(ui: &egui::Ui, app: &App, project: &Project, width
     let (sync, status) = crate::project_sync_view::personal_status(app, project.id);
     let scope = &project.name;
     HeaderItem::new(ui, icons::HARD_DRIVE, MUTED, Some(sync), name, (scope, MUTED), width,
-        format!("{name}\n{scope}\n{status}"))
+        design::InfoTooltip::new(name, scope).section(crate::tr!("Status"), status))
 }
 
 #[cfg(test)]
@@ -543,7 +542,7 @@ mod tests {
                     assert!(!idle.pulse_icon);
                     if active {
                         assert_eq!(assigned.icon_color, BLUE);
-                        assert!(assigned.tooltip.contains(crate::tr!("Release läuft")));
+                        assert!(assigned.tooltip.plain_text().contains(crate::tr!("Release läuft")));
                     }
                 });
             });
@@ -605,7 +604,7 @@ mod tests {
         app.receive();
         let read = |app: &App| {
             let details = runners(app, app.settings.project).next().unwrap();
-            (details.icon_color(), details.tooltip())
+            (details.icon_color(), details.tooltip().plain_text())
         };
         assert_eq!(read(&app).0, AMBER);
         assert!(read(&app).1.contains(crate::tr!("Ergebnisübertragung ausstehend")));
@@ -637,7 +636,7 @@ mod tests {
 
         let read = |app: &App| {
             let details = runners(app, app.settings.project).next().unwrap();
-            (details.working(), details.icon_color(), details.tooltip())
+            (details.working(), details.icon_color(), details.tooltip().plain_text())
         };
         let (working, color, _) = read(&app);
         assert!(working);
@@ -738,7 +737,7 @@ impl HeaderItem {
     }
 
     fn new(ui: &egui::Ui, icon: &'static str, icon_color: Color32, sync: Option<SyncBar>,
-        name: &str, (detail, detail_color): (&str, Color32), width: f32, tooltip: String) -> Self {
+        name: &str, (detail, detail_color): (&str, Color32), width: f32, tooltip: design::InfoTooltip) -> Self {
         let text_width = (width - Self::MIN_WIDTH).max(0.0);
         Self { icon, icon_color, pulse_icon: false, detail_color, sync, tooltip,
             name: Self::line(ui, name.into(), 12.0, ui.visuals().text_color(), text_width),
@@ -778,8 +777,8 @@ impl HeaderItem {
         let text_painter = ui.painter().with_clip_rect(rect);
         text_painter.galley(egui::pos2(x, y), self.name.clone(), ui.visuals().text_color());
         text_painter.galley(egui::pos2(x, y + self.name.size().y), self.detail.clone(), self.detail_color);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &self.tooltip));
-        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&self.tooltip)
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, self.tooltip.plain_text()));
+        self.tooltip.show(response.on_hover_cursor(egui::CursorIcon::PointingHand))
     }
 }
 

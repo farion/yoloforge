@@ -49,7 +49,7 @@ final class ConnectionHeaderView extends HorizontalScrollView {
             card.setMinimumHeight(dp(context,64));
             card.setBackground(interactive(context,0x00000000,4));
             card.setTag(item.key());
-            card.setContentDescription(item.hint());card.setTooltipText(item.hint());
+            infoTooltip(card,item.info());
             card.setOnClickListener(v->openAction.accept(item.key()));
             ImageView icon=new ImageView(context);icon.setImageResource(item.icon());icon.setColorFilter(item.color());
             card.addView(icon,new LinearLayout.LayoutParams(dp(context,16),dp(context,16)));

@@ -6950,9 +6950,18 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         assert_eq!(text(&output, cloud, |s| s == label).galley.job.sections[0].format.color, MUTED);
     }
     let mut time = 0.1;
-    assert_hover_tooltip(&ctx, local.center(), &format!(
-        "{full_name}\nv0.2.11 · Online\nSync: Sync läuft\nAktivität: Sync läuft · 1 wartet auf Antwort"
-    ), |events| { time += 0.1; draw(&mut app, wide, time, events) });
+    let mut hovered = None;
+    assert_hover_tooltip(&ctx, local.center(), full_name, |events| {
+        time += 0.1;
+        let output = draw(&mut app, wide, time, events);
+        hovered = Some(output.clone());
+        output
+    });
+    for expected in ["v0.2.11 · Online", "Status",
+        "Sync: Sync läuft\nAktivität: Sync läuft · 1 wartet auf Antwort"] {
+        assert!(hovered.as_ref().unwrap().shapes.iter().any(|shape|
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == expected)));
+    }
     let bar = |output: &egui::FullOutput, slot: egui::Rect| output.shapes.iter().find_map(|s| match &s.shape {
         egui::Shape::Rect(r) if slot.contains_rect(r.rect) && r.rect.size() == egui::vec2(16.0, 4.0) => Some(r.fill),
         _ => None,
@@ -8357,8 +8366,19 @@ fn waiting_intent_tab_reuses_the_assigned_session_without_closing_a_dialog() {
     // Let egui settle the shell panels before using the tab rect for hit testing.
     for _ in 0..3 { let _ = draw(&mut app, vec![]); }
     assert_eq!(crate::project_agents::log_role(&app, 0), Some("orchestrator"));
-    assert!(rect("Integrator").is_none());
-    assert!(rect("Implementer").is_none());
+    // Missing phases remain visible as disabled placeholders.
+    for role in ["Discussion", "Implementer", "Reviewer", "Integrator"] {
+        let button = rect(role).expect("Phase placeholder must remain visible");
+        assert_eq!(ctx.data(|d| d.get_temp::<bool>(
+            egui::Id::new(("test-session-role-enabled", role)))), Some(false), "{role}");
+        let before = (app.tabs[0].phase_log, app.tabs[0].selected_execution, app.tabs[0].root);
+        let _ = draw(&mut app, click_events(button.center()));
+        assert_eq!((app.tabs[0].phase_log, app.tabs[0].selected_execution, app.tabs[0].root), before,
+            "Clicking disabled {role} must preserve the current view");
+        assert!(app.tabs[0].awaiting_session);
+        assert_eq!(app.tabs.len(), 1);
+        assert!(app.dialog.is_none());
+    }
     assert!(rect("Intent").unwrap().right() <= rect("Orchestrator").unwrap().left());
 
     app.tabs[0].intent_settings.value = Some(None);

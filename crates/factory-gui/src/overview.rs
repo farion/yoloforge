@@ -1370,6 +1370,8 @@ fn draw_card(
     let response = response.on_hover_ui(|ui| {
         let width = (ui.ctx().content_rect().width() - 24.0).clamp(64.0, 440.0);
         ui.set_width(width);
+        design::tooltip_title(ui, if reference.is_empty() { crate::tr!("Intent") } else { reference });
+        design::tooltip_section(ui, crate::tr!("Status"));
         design::IntentCardPill::status(ui, reference, &status, status_pill_color, None, width).show(ui);
         ui.add(egui::Label::new(egui::RichText::new(
             intent_status_description(s,c.ticket)).color(status_pill_color)).wrap());
@@ -1378,7 +1380,9 @@ fn draw_card(
         }
         let prompt = task_intent_source(c.ticket);
         let prompt = if prompt.trim().is_empty() { c.ticket.title.as_str() } else { prompt };
+        design::tooltip_section(ui, crate::tr!("Prompt"));
         design::task_prompt_preview(ui, prompt, TOOLTIP_ROWS);
+        design::tooltip_section(ui, crate::tr!("Ausführung"));
         ui.horizontal(|ui| {
             let runner_width = ui.available_width() * 0.5;
             let font = egui::TextStyle::Body.resolve(ui.style());
@@ -1392,6 +1396,7 @@ fn draw_card(
             )));
         });
         if let Some(activity) = tooltip_activity {
+            design::tooltip_section(ui, crate::tr!("Letzte Aktivität"));
             tooltip_log(ui, activity);
         }
     });
@@ -2948,8 +2953,13 @@ mod tests {
             assert!(check.galley.job.sections.iter().all(|section| section.format.color == Color32::WHITE));
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
                 egui::Shape::Rect(rect) if rect.rect == button && rect.fill == crate::app::PURPLE)));
+            // Cards use a subdued status border; only the action has full intensity.
+            let border = crate::app::PURPLE.gamma_multiply(0.8);
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Rect(rect) if rect.rect == card && rect.stroke.color == crate::app::PURPLE)));
+                egui::Shape::Rect(rect) if rect.rect == card && rect.stroke.color == border)));
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(rect) if card.contains_rect(rect.rect)
+                    && rect.rect.width() == 3.0 && rect.fill == border)));
             if page == Page::Overview {
                 let card: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-flow-task", id)))).unwrap();
                 assert!(!card.intersects(button));
