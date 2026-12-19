@@ -3,6 +3,24 @@ use factory_core::RunnerCommand;
 use factory_core::{direct_recovery::{next_prompt, terminal_stream_state, NextPrompt}, CommandKind, CommandState, StreamState, Workstream};
 use factory_protocol::directs::DirectQueueWait;
 
+pub(in crate::store) fn chat_workspace(project: &factory_core::Project,
+    runner: factory_core::RunnerId) -> Option<factory_core::WorkspaceSpec> {
+    let checkout = super::super::releases::checkout(project, runner)?;
+    Some(factory_core::WorkspaceSpec {
+        project_id: project.id,
+        branch: factory_protocol::directs::CHECKOUT_WORKSPACE.into(),
+        base_branch: project.base_branch.clone(),
+        checkpoint: None,
+        target_git: None,
+        setup: Some(factory_core::ProjectSetup {
+            runner_id: runner, repository_source: String::new(),
+            repository_path: checkout.path,
+            service_registration: project.runner_bindings.get(&runner)?.service_registration.clone(),
+            harness: None,
+        }),
+    })
+}
+
 pub(in crate::store) fn turn_prompt(user_prompt: &str) -> String {
     if user_prompt.is_empty() {
         factory_core::embedded_prompt!("shared/direct-attachments.md").into()

@@ -628,6 +628,7 @@ impl Store {
         intent_key: Option<&str>,
     ) -> Result<RunnerCommand> {
         let direct = factory_protocol::directs::is_manual_role(role);
+        let chat = role == factory_protocol::directs::ROLE;
         let release_agent = role == factory_protocol::releases::AGENT_ROLE;
         let project_merger=role==MERGER_ROLE && tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM project_mergers WHERE stream_id=$1)",[id.to_string()],|r|r.get::<_,bool>(0))?;
@@ -645,7 +646,7 @@ impl Store {
         if super::draft_resets::retired(tx, owner.id)? {
             return Err(StoreError::WorkConflict);
         }
-        if !factory_engineer { super::tasks::require_no_publication_recovery(tx, owner.project_id)?; }
+        if !factory_engineer && !chat { super::tasks::require_no_publication_recovery(tx, owner.project_id)?; }
         if !direct && tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM directs WHERE stream_id=$1)",
             [id.to_string()], |row| row.get::<_, bool>(0),
@@ -659,7 +660,7 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         if body.kind == CommandKind::RunAgent {
-            if previous.is_some() && !project_merger && published_worktree(tx, id)? {
+            if previous.is_some() && !project_merger && !chat && published_worktree(tx, id)? {
                 return Err(StoreError::Invalid("Start a new session from the target branch after publication"));
             }
             if !supervised && !publication && role != MERGER_ROLE && super::validation::awaiting(tx, id)? {
@@ -705,13 +706,17 @@ impl Store {
         // A persistent native Engineer stays in its original checkout even if
         // project Runner bindings are removed. A new session still uses current
         // configuration; a continuation must not relocate the native context.
-        let engineer_workspace=if release_agent && previous.is_some() && reviewed_workspace.is_none() {
+        let engineer_workspace=if direct && previous.is_some() && reviewed_workspace.is_none() {
             previous.map(|id|super::command_storage::load(tx,id)).transpose()?
                 .and_then(|command|command.workspace_spec)
         } else {None};
         let reviewed_workspace=reviewed_workspace.or(engineer_workspace.as_ref());
         let mut workspace_spec = if let Some(workspace) = reviewed_workspace {
             Some(workspace.clone())
+        } else if chat {
+            let project = super::relational::load_project(tx, owner.project_id)?;
+            Some(super::directs::logic::chat_workspace(&project, owner.runner_id)
+                .ok_or(StoreError::Invalid("Chat benötigt einen vorhandenen Projekt-Checkout auf dem gewählten Runner."))?)
         } else if matches!(
             body.kind,
             CommandKind::PrepareWorkspace

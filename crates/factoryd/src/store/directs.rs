@@ -606,9 +606,9 @@ fn validate_chat_runner(project: &Project, runner: RunnerId, engineer: bool, sup
     if !supports_chats {
         return Err(StoreError::Invalid("Runner does not support chats"));
     }
-    // Ordinary chats use the synchronized project snapshot prepared by
-    // enqueue_in. Checkout-location metadata is not a Runner allowlist.
-    // Only the Engineer works directly in an existing target-branch checkout.
+    if !engineer && logic::chat_workspace(project, runner).is_none() {
+        return Err(StoreError::Invalid("Chat benötigt einen vorhandenen Projekt-Checkout auf dem gewählten Runner."));
+    }
     if engineer && super::releases::checkout(project, runner).is_none() {
         return Err(StoreError::Invalid("Runner requires an existing target-branch checkout"));
     }
@@ -993,7 +993,7 @@ fn validate_intent(intent: &DirectIntent) -> Result<()> {
 }
 
 #[test]
-fn stateless_chat_runner_selection_does_not_require_a_checkout_binding() {
+fn stateless_chat_runner_selection_requires_its_existing_checkout_without_changing_it() {
     let source = RunnerId::new();
     let server = RunnerId::new();
     let mut project: Project = serde_json::from_value(serde_json::json!({
@@ -1002,12 +1002,13 @@ fn stateless_chat_runner_selection_does_not_require_a_checkout_binding() {
         "runner_bindings":{source.to_string():{"repository_path":"/laptop/project","service_registration":""}}
     })).unwrap();
     let before = serde_json::to_value(&project).unwrap();
-    assert!(validate_chat_runner(&project, server, false, true).is_ok());
+    assert!(validate_chat_runner(&project, source, false, true).is_ok());
+    assert!(validate_chat_runner(&project, server, false, true).is_err());
     assert!(validate_chat_runner(&project, server, false, false).is_err());
     assert!(validate_chat_runner(&project, server, true, true).is_err());
     assert_eq!(serde_json::to_value(&project).unwrap(), before, "selection must not rewrite the source anchor");
     project.runner_bindings.clear();
-    assert!(validate_chat_runner(&project, server, false, true).is_ok());
+    assert!(validate_chat_runner(&project, server, false, true).is_err());
     assert!(validate_chat_runner(&project, server, true, true).is_err());
 }
 
