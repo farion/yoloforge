@@ -192,7 +192,9 @@ pub(crate) struct SubagentView {
     list: Option<factory_protocol::subagents::SubagentPage>,
     selected: Option<String>,
     page: Option<factory_protocol::subagents::SubagentWindow>,
-    request: Option<(u64, bool)>,
+    request: Option<(u64, bool, String)>,
+    retry: Option<(bool, String)>,
+    read_failed: bool,
     refresh_after: Option<std::time::Instant>,
     keyboard_row: usize,
 }
@@ -203,8 +205,8 @@ impl App {
         let id = self.next_request;
         self.next_request += 1;
         self.in_flight.insert(id);
-        self.backend.request(id, "GET".into(), path, serde_json::Value::Null);
-        view.request = Some((id, child));
+        self.backend.request(id, "GET".into(), path.clone(), serde_json::Value::Null);
+        view.request = Some((id, child, path));
     }
 
     fn session_subagents(&mut self, ui: &mut egui::Ui, index: usize, height: f32) -> bool {
@@ -215,15 +217,30 @@ impl App {
         let owner = (self.server.to_string(), command);
         let mut view = std::mem::take(&mut self.subagents);
         // Keep at most one page per read type, and never apply a response to a different command.
-        if let Some((id, child)) = view.request {
+        if let Some((id, child, path)) = view.request.clone() {
             if let Some(result) = self.responses.remove(&id) {
                 view.request = None;
                 if view.owner.as_ref() == Some(&owner) {
+                    let result = result.and_then(|value| {
+                        if child {
+                            serde_json::from_value(value).map(|page| view.page = Some(page))
+                        } else {
+                            serde_json::from_value(value).map(|list| view.list = Some(list))
+                        }.map_err(|error| error.to_string())
+                    });
                     match result {
-                        Ok(value) if child => view.page = serde_json::from_value(value).ok(),
-                        Ok(value) => view.list = serde_json::from_value(value).ok(),
-                        Err(_) => self.project_notice(crate::app::ToastKind::Error, Some(self.tabs[index].project),
-                            crate::tr!("Subagent-Verlauf konnte nicht geladen werden.")),
+                        Ok(()) => { view.read_failed = false; view.retry = None; }
+                        Err(error) => {
+                            view.retry = Some((child, path));
+                            view.refresh_after = Some(std::time::Instant::now() + std::time::Duration::from_secs(8));
+                            self.action_errors.push((crate::overview::now_ms(), error));
+                            if self.action_errors.len() > 50 { self.action_errors.remove(0); }
+                            if !view.read_failed {
+                                self.project_notice(crate::app::ToastKind::Warning, Some(self.tabs[index].project),
+                                    crate::tr!("Subagent-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch."));
+                            }
+                            view.read_failed = true;
+                        }
                     }
                 }
             }
@@ -234,7 +251,12 @@ impl App {
         }
         let path = format!("/v1/commands/{command}/subagents");
         let now = std::time::Instant::now();
-        if view.request.is_none() && view.list.as_ref().is_none_or(|page| page.count == 0)
+        if view.request.is_none() && self.online && view.refresh_after.is_none_or(|t| t <= now) {
+            if let Some((child, path)) = view.retry.take() {
+                self.subagent_read(&mut view, child, path);
+            }
+        }
+        if view.request.is_none() && view.retry.is_none() && view.list.as_ref().is_none_or(|page| page.count == 0)
             && view.refresh_after.is_none_or(|t| t <= now) && self.online {
             view.refresh_after = Some(now + std::time::Duration::from_secs(8));
             self.subagent_read(&mut view, false, path.clone());
@@ -307,6 +329,8 @@ impl App {
             });
             if let Some(url) = list_page { self.subagent_read(&mut view, false, url); }
             if let Some(selection) = next.filter(|_| view.request.is_none()) {
+                view.retry = None;
+                view.read_failed = false;
                 view.page = None;
                 view.selected = selection;
                 if let Some(child) = view.selected.clone() {
