@@ -5241,7 +5241,7 @@ mod remembered_connection_tests {
             (Severity::Error, crate::tr!("Verbindung zur Factory fehlgeschlagen.")),
             (Severity::Info, "Factory connection established."),
             (Severity::Warn, "Factory connection lost: network down"),
-            (Severity::Warn, crate::tr!("Verbindung zur Factory unterbrochen.")),
+            (Severity::Warn, crate::tr!("Verbindung zur Factory unterbrochen. Die App verbindet sich automatisch erneut.")),
             (Severity::Info, "Connecting to the Factory…"),
             (Severity::Info, crate::tr!("Wieder mit der Factory verbunden.")),
             (Severity::Info, crate::tr!("Verbindung zur Factory getrennt.")),

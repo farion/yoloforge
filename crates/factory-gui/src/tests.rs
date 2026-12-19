@@ -3859,7 +3859,8 @@ fn connection_changes_toast_once_and_preserve_cached_data() {
     assert!(app.snapshot.is_some());
     assert_eq!(app.instances.len(), 1);
     assert_eq!(app.notices.len(), 1);
-    assert_eq!(app.notices[0].0, "Verbindung zur Factory unterbrochen.");
+    assert_eq!(app.notices[0].0, "Verbindung zur Factory unterbrochen. Die App verbindet sich automatisch erneut.");
+    assert_eq!(app.notices[0].3, crate::app::ToastKind::Warning);
     assert_eq!(app.error.as_deref(), Some("Serverfehler zwei"));
 
     let ctx = app.backend.context().clone();
@@ -6438,6 +6439,8 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     let anchor = row_y("Antwort 39");
     app.backend.emit_for_test(Event::Archive(root, older, ArchiveRead::Older(Some(39)), Err("HTTP failure".into())));
     app.receive();
+    assert!(app.notices.iter().any(|toast| toast.0.contains("Bitte „Ältere Einträge laden“ erneut wählen")
+        && toast.3 == crate::app::ToastKind::Warning));
     assert!(draw(&mut app, size, vec![]).0.contains(&load));
     assert_eq!(row_y("Antwort 39"), anchor);
     let older = app.next_request;
@@ -6461,7 +6464,8 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
 
     app.backend.emit_for_test(Event::Archive(root, refresh, ArchiveRead::Newer(70), Err("HTTP failure".into())));
     app.receive();
-    assert!(app.notices.iter().any(|toast| toast.0 == "OpenCode-Verlauf konnte nicht geladen werden. Die App versucht es erneut."));
+    assert!(app.notices.iter().any(|toast| toast.0 == "OpenCode-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch. Der bisherige Verlauf bleibt erhalten."
+        && toast.3 == crate::app::ToastKind::Warning));
     let (text, failed_pane, failed_offset) = draw(&mut app, size, vec![]);
     assert_eq!((failed_pane, failed_offset), (pane, offset));
     assert!(!text.iter().any(|s| s.contains("HTTP failure")));
