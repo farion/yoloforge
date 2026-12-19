@@ -73,7 +73,7 @@ BEGIN
                 (data_value IS NOT NULL OR data_digest IS NOT NULL)=COALESCE(data_present,false))',
             relation.table_name);
         EXECUTE format('CREATE TRIGGER history_attachment_collect
-            AFTER DELETE OR UPDATE OF data_digest ON %I
+            AFTER DELETE OR UPDATE ON %I
             FOR EACH ROW EXECUTE FUNCTION factory_history_attachment_collect()',relation.table_name);
     END LOOP;
 END $$;
