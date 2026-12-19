@@ -584,6 +584,8 @@ pub fn router_with_shutdown(
                 )),
         )
         .route("/v1/commands/{id}/checkpoint", get(checkpoint_routes::read))
+        .route("/v1/runners/{runner}/commands/{command}/checkpoint-bundle/receipt",
+            get(checkpoint_routes::receipt))
         .route(
             "/v1/runners/{runner}/commands/{command}/checkpoint",
             get(checkpoint_routes::runner_read),

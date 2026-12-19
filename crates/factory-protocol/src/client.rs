@@ -3,6 +3,7 @@ use anyhow::{ensure, Context, Result};
 use reqwest::{header, Client, StatusCode, Url};
 use std::{env, fmt, time::Duration};
 mod live;
+mod snapshot_upload;
 pub use live::EventFeed;
 
 async fn changed_sync_cursor<F, W>(after: RequestId, mut read: F) -> Result<RequestId, ClientError>
@@ -55,6 +56,7 @@ pub struct FactoryClient {
     bundles: Client,
     base: String,
     ping_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    snapshot_uploads: snapshot_upload::Uploads,
 }
 
 #[derive(Debug)]
@@ -103,6 +105,7 @@ async fn management_timeout_is_not_reported_as_an_unreachable_factory() {
         bundles: Client::new(),
         base: format!("http://{}", listener.local_addr().unwrap()),
         ping_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
+        snapshot_uploads: Default::default(),
     };
     let failure = client.management_request_detailed(
         "GET", "/v1/tasks/test/agent-log/orchestrator", &serde_json::Value::Null,
@@ -1020,23 +1023,14 @@ impl FactoryClient {
         id: CommandId,
         epoch: u64,
         bytes: Vec<u8>,
-    ) -> Result<BundleReceipt, ClientError> {
+    ) -> anyhow::Result<BundleReceipt> {
         self.upload_snapshot_bundle(runner, registration, id, epoch, None, bytes).await
     }
     pub async fn upload_snapshot_bundle(
         &self, runner: RunnerId, registration: RegistrationId, id: CommandId, epoch: u64,
         snapshot: Option<&str>, bytes: Vec<u8>,
-    ) -> Result<BundleReceipt, ClientError> {
-        let query = self.http.post(format!("{}/v1/runners/{runner}/commands/{id}/checkpoint-bundle", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).query(&[("epoch", epoch)]);
-        let query = if let Some(snapshot) = snapshot { query.query(&[("snapshot", snapshot)]) } else { query };
-        Self::decode(
-            query
-                .body(bytes)
-                .send()
-                .await,
-        )
-        .await
+    ) -> anyhow::Result<BundleReceipt> {
+        self.deliver_snapshot(runner, registration, id, epoch, snapshot, bytes).await
     }
     pub async fn download_checkpoint_bundle(
         &self,
@@ -2040,6 +2034,7 @@ impl FactoryClient {
             bundles: builder().connect_timeout(Duration::from_secs(5)).build()?,
             base: url.trim_end_matches('/').to_owned(),
             ping_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
+            snapshot_uploads: Default::default(),
         })
     }
 

@@ -3,15 +3,29 @@ async fn collect_bundle(
     body: axum::body::Body,
     budget: Arc<tokio::sync::Semaphore>,
     limit: usize,
+    owner: Option<(RunnerId,CommandId)>,
 ) -> Result<(axum::body::Bytes,tokio::sync::OwnedSemaphorePermit),Response> {
-    collect_bundle_with_idle(body,budget,limit,std::time::Duration::from_secs(30)).await
+    collect_bundle_with_limits(body,budget,limit,std::time::Duration::from_secs(30),
+        std::time::Duration::from_secs(300),owner).await
 }
 
+#[cfg(test)]
 async fn collect_bundle_with_idle(
     body: axum::body::Body,
     budget: Arc<tokio::sync::Semaphore>,
     limit: usize,
     idle: std::time::Duration,
+) -> Result<(axum::body::Bytes,tokio::sync::OwnedSemaphorePermit),Response> {
+    collect_bundle_with_limits(body,budget,limit,idle,std::time::Duration::from_secs(300),None).await
+}
+
+async fn collect_bundle_with_limits(
+    body: axum::body::Body,
+    budget: Arc<tokio::sync::Semaphore>,
+    limit: usize,
+    idle: std::time::Duration,
+    total: std::time::Duration,
+    owner: Option<(RunnerId,CommandId)>,
 ) -> Result<(axum::body::Bytes,tokio::sync::OwnedSemaphorePermit),Response> {
     use futures_util::StreamExt;
     let permit=budget.try_acquire_owned().map_err(|_| {
@@ -27,16 +41,33 @@ async fn collect_bundle_with_idle(
     // Collecting a BufList of zero-copy HTTP frames pins each frame's much
     // larger shared receive allocation. Copy each chunk into one bounded buffer
     // and release its receive allocation immediately; freeze needs no final copy.
+    eprintln!("snapshot_upload phase=receiving owner={owner:?}");
+    let deadline=tokio::time::Instant::now()+total;
     let mut stream=body.into_data_stream();
     let mut bytes=bytes::BytesMut::new();
     loop {
-        let chunk=match tokio::time::timeout(idle,stream.next()).await {
+        let next=tokio::time::timeout_at(deadline, tokio::time::timeout(idle,stream.next())).await;
+        let next=match next {
+            Ok(next) => next,
+            Err(_) => {
+                eprintln!("snapshot_upload phase=transfer_timeout owner={owner:?} bytes={}",bytes.len());
+                return Err(error(StatusCode::REQUEST_TIMEOUT,ErrorCode::InvalidRequest,
+                    "Snapshot upload exceeded the 300-second transfer limit; retry this upload"));
+            },
+        };
+        let chunk=match next {
             Ok(Some(Ok(chunk))) => chunk,
             Ok(None) => break,
-            Ok(Some(Err(_))) => return Err(error(StatusCode::BAD_REQUEST,ErrorCode::InvalidRequest,
-                "Snapshot upload connection failed; retry this upload")),
-            Err(_) => return Err(error(StatusCode::REQUEST_TIMEOUT,ErrorCode::InvalidRequest,
-                "Snapshot upload made no progress for 30 seconds; retry this upload")),
+            Ok(Some(Err(cause))) => {
+                eprintln!("snapshot_upload phase=receive_failed owner={owner:?} bytes={} cause={cause:?}",bytes.len());
+                return Err(error(StatusCode::BAD_REQUEST,ErrorCode::InvalidRequest,
+                    &format!("Snapshot upload connection failed: {cause}; retry this upload")));
+            },
+            Err(_) => {
+                eprintln!("snapshot_upload phase=idle_timeout owner={owner:?} bytes={}",bytes.len());
+                return Err(error(StatusCode::REQUEST_TIMEOUT,ErrorCode::InvalidRequest,
+                    "Snapshot upload made no progress for 30 seconds; retry this upload"));
+            },
         };
         if chunk.len()>limit.saturating_sub(bytes.len()) {
             return Err(error(StatusCode::PAYLOAD_TOO_LARGE,ErrorCode::InvalidRequest,
@@ -54,6 +85,23 @@ pub(super) async fn read(State(app): State<App>, Path(id): Path<CommandId>) -> R
 pub(super) struct Epoch {
     epoch: u64,
     snapshot: Option<String>,
+}
+pub(super) async fn receipt(
+    State(app): State<App>,
+    Path((runner, id)): Path<(RunnerId, CommandId)>,
+    headers: HeaderMap,
+    Query(query): Query<Epoch>,
+) -> Response {
+    let guard = match work_routes::runner_access(&app, runner, &headers).await {
+        Ok(guard) => guard,
+        Err(error) => return *error,
+    };
+    if !guard.entries[&runner].input.capabilities.iter().any(|capability| capability == CHECKPOINT_CAPABILITY) {
+        return error(StatusCode::CONFLICT,ErrorCode::WorkConflict,"Runner lacks checkpoint capability");
+    }
+    drop(guard);
+    db_call(RequestId::new(), move ||
+        app.store.snapshot_bundle_receipt(runner, id, query.epoch, query.snapshot.as_deref())).await
 }
 pub(super) async fn handoff(
     State(app): State<App>,
@@ -96,15 +144,21 @@ pub(super) async fn upload(
     // Never collect many 64-MiB bodies behind the serialized PostgreSQL writer.
     // Rejected uploads are retried by the runner with their existing identity.
     let (bytes,permit) = match collect_bundle(request.into_body(),
-        app.bundle_uploads.clone(),CHECKPOINT_BUNDLE_LIMIT).await {
+        app.bundle_uploads.clone(),CHECKPOINT_BUNDLE_LIMIT,Some((runner,id))).await {
         Ok(upload) => upload,
         Err(response) => return response,
     };
     let store = app.store.clone();
+    eprintln!("snapshot_upload phase=database_queued runner={runner} command={id} bytes={}",bytes.len());
     db_call(RequestId::new(), move || {
         // The worker owns admission even if the HTTP client disconnects.
         let _permit = permit;
-        store.upload_snapshot_bytes(runner, id, query.epoch, query.snapshot.as_deref(), bytes)
+        let started=std::time::Instant::now();
+        eprintln!("snapshot_upload phase=database_started runner={runner} command={id}");
+        let result=store.upload_snapshot_bytes(runner, id, query.epoch, query.snapshot.as_deref(), bytes);
+        eprintln!("snapshot_upload phase=database_finished runner={runner} command={id} elapsed_ms={} result={result:?}",
+            started.elapsed().as_millis());
+        result
     })
     .await
 }
@@ -116,18 +170,18 @@ mod tests {
     #[tokio::test]
     async fn stateless_bundle_budget_rejects_before_reading_and_releases_after_drop() {
         let budget=Arc::new(tokio::sync::Semaphore::new(1));
-        let (bytes,permit)=collect_bundle(axum::body::Body::from("first"),budget.clone(),64).await.unwrap();
+        let (bytes,permit)=collect_bundle(axum::body::Body::from("first"),budget.clone(),64,None).await.unwrap();
         assert_eq!(&bytes[..],b"first");
         let unread=futures_util::stream::poll_fn(|_| -> std::task::Poll<Option<Result<axum::body::Bytes,std::io::Error>>> {
             panic!("Busy uploads must not read or allocate their body")
         });
-        let response=collect_bundle(axum::body::Body::from_stream(unread),budget.clone(),64).await.unwrap_err();
+        let response=collect_bundle(axum::body::Body::from_stream(unread),budget.clone(),64,None).await.unwrap_err();
         assert_eq!(response.status(),StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(response.headers()[axum::http::header::RETRY_AFTER],"2");
         drop(permit);
-        let (_,permit)=collect_bundle(axum::body::Body::from("retry"),budget.clone(),64).await.unwrap();
+        let (_,permit)=collect_bundle(axum::body::Body::from("retry"),budget.clone(),64,None).await.unwrap();
         drop(permit);
-        let response=collect_bundle(axum::body::Body::from("too large"),budget.clone(),4).await.unwrap_err();
+        let response=collect_bundle(axum::body::Body::from("too large"),budget.clone(),4,None).await.unwrap_err();
         assert_eq!(response.status(),StatusCode::PAYLOAD_TOO_LARGE);
         assert_eq!(budget.available_permits(),1);
     }
@@ -135,7 +189,7 @@ mod tests {
     #[tokio::test]
     async fn stateless_cancelled_bundle_client_cannot_admit_another_running_database_upload() {
         let budget=Arc::new(tokio::sync::Semaphore::new(1));
-        let (_,permit)=collect_bundle(axum::body::Body::empty(),budget.clone(),64).await.unwrap();
+        let (_,permit)=collect_bundle(axum::body::Body::empty(),budget.clone(),64,None).await.unwrap();
         let (release,wait)=std::sync::mpsc::channel();
         let worker=tokio::task::spawn_blocking(move || {
             let _permit=permit;
@@ -154,13 +208,46 @@ mod tests {
         let chunks=[Ok::<_,std::io::Error>(axum::body::Bytes::from_static(b"\0first")),
             Ok(axum::body::Bytes::from_static(b"second\xff"))];
         let body=axum::body::Body::from_stream(futures_util::stream::iter(chunks));
-        let (bytes,permit)=collect_bundle(body,budget.clone(),13).await.unwrap();
+        let (bytes,permit)=collect_bundle(body,budget.clone(),13,None).await.unwrap();
         assert_eq!(&bytes[..],b"\0firstsecond\xff");
         drop(permit);
         let stalled=futures_util::stream::pending::<Result<axum::body::Bytes,std::io::Error>>();
         let response=collect_bundle_with_idle(axum::body::Body::from_stream(stalled),budget.clone(),
             64,std::time::Duration::ZERO).await.unwrap_err();
         assert_eq!(response.status(),StatusCode::REQUEST_TIMEOUT);
+        assert_eq!(budget.available_permits(),1);
+    }
+
+    #[tokio::test]
+    async fn stateless_bundle_trickling_and_aborted_uploads_automatically_readmit_retry() {
+        let budget=Arc::new(tokio::sync::Semaphore::new(1));
+        let trickle=futures_util::stream::unfold((),|()|async {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            Some((Ok::<_,std::io::Error>(axum::body::Bytes::from_static(b"x")),()))
+        });
+        let response=collect_bundle_with_limits(axum::body::Body::from_stream(trickle),
+            budget.clone(),64,std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(25),None).await.unwrap_err();
+        assert_eq!(response.status(),StatusCode::REQUEST_TIMEOUT);
+        assert_eq!(budget.available_permits(),1);
+        let (entered,wait)=tokio::sync::oneshot::channel();
+        let mut entered=Some(entered);
+        let stalled=futures_util::stream::poll_fn(move |_| {
+            if let Some(entered)=entered.take() {let _=entered.send(());}
+            std::task::Poll::Pending::<Option<Result<axum::body::Bytes,std::io::Error>>>
+        });
+        let worker=tokio::spawn(collect_bundle(axum::body::Body::from_stream(stalled),budget.clone(),64,None));
+        wait.await.unwrap();
+        assert_eq!(budget.available_permits(),0);
+        worker.abort();
+        assert!(worker.await.unwrap_err().is_cancelled());
+        let (_,permit)=collect_bundle(axum::body::Body::from("original journal bytes"),
+            budget.clone(),64,None).await.unwrap();
+        drop(permit);
+        let failed=futures_util::stream::iter([Err::<axum::body::Bytes,_>(
+            std::io::Error::new(std::io::ErrorKind::ConnectionReset,"peer reset fixture"))]);
+        let response=collect_bundle(axum::body::Body::from_stream(failed),budget.clone(),64,None).await.unwrap_err();
+        assert_eq!(response.status(),StatusCode::BAD_REQUEST);
         assert_eq!(budget.available_permits(),1);
     }
 
@@ -185,7 +272,7 @@ mod tests {
             Ok::<_,std::io::Error>(bytes.slice(..1024))
         });
         let (bytes,_permit)=collect_bundle(axum::body::Body::from_stream(chunks),
-            Arc::new(tokio::sync::Semaphore::new(1)),32*1024).await.unwrap();
+            Arc::new(tokio::sync::Semaphore::new(1)),32*1024,None).await.unwrap();
         assert_eq!(live.load(Ordering::SeqCst),0);
         for (index,chunk) in bytes.chunks_exact(1024).enumerate() {
             assert!(chunk.iter().all(|value|usize::from(*value)==index));

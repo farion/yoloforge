@@ -308,6 +308,7 @@ async fn upload_result_bundle(client: &FactoryClient, registration: Registration
         _ => None,
     };
     if let Some((checkpoint, snapshot)) = bundle {
+        client.snapshot_delivery_ready(record.command.runner_id, record.command.id)?;
         let bytes = tokio::task::block_in_place(|| checkpoint::bundle_bytes(checkpoint))?;
         let receipt = client
             .upload_snapshot_bundle(
