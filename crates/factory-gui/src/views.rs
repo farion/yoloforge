@@ -1549,30 +1549,45 @@ impl App {
                              analysis_gear_angle(ui, self.online && self.factory_flow.animations_enabled())
                         } else { 0.0 });
                         let draft = t.status == TicketState::Draft;
-                        let card = design::intent_list_card(ui, border, true, |ui| {
-                            let status = task_display_status(&s, t);
-                             let tokens = if draft { None } else { task_tokens(&s, t) };
-                             let (_title, _pills) = design::intent_list_header(ui, &task_intent_text(t), tokens,
-                                  t.status.permits("accept"),
-                                 |ui, width| design::IntentCardPill::status(ui, &t.key, status, color, gear_angle, width),
-                                  |ui| self.intent_accept_button(ui, &s, t));
-                             #[cfg(test)]
-                             ui.ctx().data_mut(|d| {
-                                 d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect);
-                                 if let Some(pills) = _pills {
-                                     d.insert_temp(egui::Id::new(("test-task-row-pills", t.id)), pills.rect);
-                                 }
-                             });
-                            let _preview = design::intent_list_preview(ui, task_intent_source(t), 3);
-                            #[cfg(test)]
-                            if let Some(preview) = _preview {
-                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-prompt", t.id)), preview.rect));
-                            }
-                            let attachments = self.desktop_attachments.get(&t.id).copied()
-                                .unwrap_or(t.images.len() + t.files.len());
-                            intent_list_metadata(ui, attachments, t.created_unix_ms,
-                                 crate::overview::intent_milestones(&s, t), self.online && self.factory_flow.animations_enabled());
-                        });
+                        let has_accept = t.status.permits("accept");
+                        let width = ui.available_width() - if has_accept {
+                            design::INTENT_ACCEPT_WIDTH + design::INTENT_ACCEPT_GAP
+                        } else { 0.0 };
+                        let card = ui.scope(|ui| {
+                            ui.set_width(width);
+                            design::intent_list_card(ui, border, true, |ui| {
+                                let status = task_display_status(&s, t);
+                                let tokens = if draft { None } else { task_tokens(&s, t) };
+                                let (_title, _pills) = design::intent_list_header(ui, &task_intent_text(t), tokens, false,
+                                    |ui, width| design::IntentCardPill::status(ui, &t.key, status, color, gear_angle, width),
+                                    |_| {});
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect);
+                                    if let Some(pills) = _pills {
+                                        d.insert_temp(egui::Id::new(("test-task-row-pills", t.id)), pills.rect);
+                                    }
+                                });
+                                let _preview = design::intent_list_preview(ui, task_intent_source(t), 3);
+                                #[cfg(test)]
+                                if let Some(preview) = _preview {
+                                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-prompt", t.id)), preview.rect));
+                                }
+                                let attachments = self.desktop_attachments.get(&t.id).copied()
+                                    .unwrap_or(t.images.len() + t.files.len());
+                                intent_list_metadata(ui, attachments, t.created_unix_ms,
+                                    crate::overview::intent_milestones(&s, t), self.online && self.factory_flow.animations_enabled());
+                            })
+                        }).inner;
+                        if has_accept {
+                            let rect = egui::Rect::from_min_size(
+                                card.rect.right_top() + egui::vec2(design::INTENT_ACCEPT_GAP, 0.0),
+                                egui::vec2(design::INTENT_ACCEPT_WIDTH, card.rect.height()));
+                            let mut action_ui = ui.new_child(egui::UiBuilder::new()
+                                .id_salt(("list-accept", t.id)).max_rect(rect));
+                            self.intent_accept_button(&mut action_ui, &s, t);
+                            ui.expand_to_include_rect(rect);
+                        }
                         #[cfg(test)]
                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-card", t.id)), card.rect));
                         if card.clicked() {
@@ -3143,7 +3158,7 @@ impl App {
 
     pub(crate) fn intent_accept_button(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket) {
         if let Some((glyph, label, blocked)) = self.intent_accept_control(snapshot, ticket) {
-            let response = design::intent_card_pill_action(ui, glyph, label, blocked);
+            let response = design::intent_card_accept_action(ui, glyph, label, blocked);
             self.handle_intent_accept(ui, ticket, response);
         }
     }
