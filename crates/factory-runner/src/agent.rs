@@ -2493,6 +2493,115 @@ mod tests {
         assert!(!continuation_permission_upgrade(&spec, &[], &[], None));
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn new_chat_creates_its_own_session_and_delivers_without_preparation_or_factory_metadata() {
+        use clap::Parser;
+        use std::sync::Mutex;
+        let dir = tempfile::tempdir().unwrap();
+        let checkout = dir.path().join("checkout");
+        std::fs::create_dir(&checkout).unwrap();
+        std::fs::write(checkout.join(".git"), "No Git access allowed").unwrap();
+        std::fs::write(checkout.join("dirty.txt"), "existing changes").unwrap();
+        let runner = RunnerId::new();
+        let command: RunnerCommand = serde_json::from_value(json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+            "ownership_epoch":1,"kind":"run_agent","state":"pending","created_unix_ms":1,
+            "workspace_spec":{"project_id":ProjectId::new(),"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
+                "base_branch":"not-the-current-branch","setup":{"runner_id":runner,"repository_source":"",
+                    "repository_path":checkout,"service_registration":""}},
+            "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"hello",
+                "profile":{"provider_id":"openai","model_id":"test","toolchain":"","start_command":"","test_command":""},
+                "local_mcps":[{"id":"not-allowed","name":"Optional","command":["missing"],"all_runners":false,"runners":[]}],
+                "remote_mcps":[{"id":"invalid/id","name":"Historical MCP","revision":1}]}
+        })).unwrap();
+        let session_id = command.session_id();
+        let message_id = agent_message_id(command.id);
+        let session = Arc::new(Mutex::new(None::<serde_json::Value>));
+        let prompts = Arc::new(AtomicUsize::new(0));
+        let unexpected = Arc::new(Mutex::new(Vec::new()));
+        let app = Router::new().fallback({
+            let (session, prompts, unexpected) = (session.clone(), prompts.clone(), unexpected.clone());
+            let (session_id, message_id) = (session_id.clone(), message_id.clone());
+            move |request: Request| {
+                let (session, prompts, unexpected) = (session.clone(), prompts.clone(), unexpected.clone());
+                let (session_id, message_id) = (session_id.clone(), message_id.clone());
+                async move {
+                    let path = request.uri().path().to_owned();
+                    if request.method() == axum::http::Method::POST {
+                        let body = axum::body::to_bytes(request.into_body(), 16_384).await.unwrap();
+                        let mut body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                        if path == "/api/session" {
+                            assert_eq!(body["id"], session_id);
+                            assert!(session.lock().unwrap().is_none(), "Exactly one new session");
+                            assert!(!body["permissions"].as_array().unwrap().iter().any(|rule|
+                                rule["action"] == "question" && rule["effect"] == "deny"));
+                            body["outcome"] = json!("succeeded");
+                            *session.lock().unwrap() = Some(body);
+                            return Json(json!({"data":{"id":session_id}})).into_response();
+                        }
+                        assert_eq!(path, format!("/api/session/{session_id}/prompt"));
+                        assert_eq!(body["id"], message_id, "Never send a synthetic Factory repair prompt");
+                        assert_eq!(body["text"], "hello");
+                        assert_eq!(prompts.fetch_add(1, Ordering::SeqCst), 0);
+                        return Json(json!({"data":{"id":message_id,"payload":{"text":"hello"}}})).into_response();
+                    }
+                    if path == "/api/info" { return Json(json!({"version":"2.0.27"})).into_response(); }
+                    if path == "/api/session/active" {
+                        // Another session remains busy throughout this test.
+                        return Json(json!({"data":{"ses_unrelated_busy":{}}})).into_response();
+                    }
+                    if path == format!("/api/session/{session_id}") {
+                        return match session.lock().unwrap().clone() {
+                            Some(value) => Json(json!({"data":value})).into_response(),
+                            None => axum::http::StatusCode::NOT_FOUND.into_response(),
+                        };
+                    }
+                    if ["form", "permission", "inbox"].iter().any(|kind| path == format!("/api/session/{session_id}/{kind}")) {
+                        return Json(json!({"data":[]})).into_response();
+                    }
+                    if path == format!("/api/session/{session_id}/message/{message_id}") {
+                        return Json(json!({"data":{"id":message_id,"type":"user","text":"hello","time":{"created":10}}})).into_response();
+                    }
+                    if path == format!("/api/session/{session_id}/message") {
+                        assert_eq!(request.uri().query(), Some("type=assistant&order=desc&limit=1"), "No full-history export");
+                        return Json(json!({"data":[{"id":"msg_answer","type":"assistant","finish":"stop",
+                            "time":{"created":20,"completed":21},"content":[{"type":"text","text":"Hello back"}]}]})).into_response();
+                    }
+                    unexpected.lock().unwrap().push(path);
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let registration = dir.path().join("native.json");
+        std::fs::write(&registration, serde_json::to_vec(&json!({"url":endpoint,"password":"test"})).unwrap()).unwrap();
+        let journal = Journal::open(&dir.path().join("journal"), "http://127.0.0.1:1", runner).unwrap();
+        let mut record = journal.receive(command).unwrap();
+        let args = Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test",
+            "--opencode-registration",registration.to_str().unwrap()]).unwrap();
+        let mut checked = None;
+        let startup = crate::startup::Updates::default();
+        let mut observed = Vec::new();
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            for _ in 0..3 {
+                observed.push(step_with_startup(&journal, &mut record, &args, None, &startup, &mut checked).await.unwrap());
+            }
+        }).await.expect("A new Chat cannot wait for another session, Factory preparation or MCPs");
+        assert_eq!(observed[0].summary, SESSION_CREATED_WITHOUT_PROMPT);
+        assert_eq!(observed[1].phase, AgentPhase::Running);
+        assert_eq!(observed[2].phase, AgentPhase::Succeeded);
+        assert_eq!(observed[2].summary, "Hello back");
+        assert_eq!(prompts.load(Ordering::SeqCst), 1);
+        assert!(unexpected.lock().unwrap().is_empty(), "Only this session's native endpoints may be requested");
+        assert!(!crate::workspace::has_plan(&journal, &record.command).unwrap());
+        assert!(record.checkpoint.is_none());
+        assert_eq!(std::fs::read_to_string(checkout.join(".git")).unwrap(), "No Git access allowed");
+        assert_eq!(std::fs::read_to_string(checkout.join("dirty.txt")).unwrap(), "existing changes");
+        server.abort();
+    }
+
     #[derive(Clone)]
     struct Fake {
         command: RunnerCommand,
