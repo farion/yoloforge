@@ -1394,7 +1394,9 @@ pub(crate) fn execution_outcome(
         CommandState::Succeeded => (crate::tr!("Abgeschlossen"), GREEN),
     };
     // The result and the transcript arrive separately. Use the confirmed answer
-    // until the same completed assistant text is available in the archive.
+    // until the same assistant text is available in the archive. The command
+    // result already confirms success; a delayed native finish projection must
+    // not cause the exact same answer to be painted a second time.
     let failure = command_publication_blocked(command) || command.state == CommandState::Failed || progress.is_some_and(|p|
         matches!(p.phase, AgentPhase::Failed | AgentPhase::Interrupted));
     let fallback = progress.filter(|p| failure || (command.state == CommandState::Succeeded && p.phase == AgentPhase::Succeeded))
@@ -1423,7 +1425,7 @@ pub(crate) fn execution_outcome(
                     || message["error"]["message"].as_str() == Some(summary.as_ref()));
             }
             if message["type"].as_str().or(message["role"].as_str()) != Some("assistant")
-                || message["finish"] != "stop" || !message["error"].is_null()
+                || !message["error"].is_null()
             {
                 return false;
             }
