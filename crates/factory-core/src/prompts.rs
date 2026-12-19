@@ -4,7 +4,7 @@
 #[doc(hidden)]
 pub const fn without_file_newline(text: &str) -> &str {
     if matches!(text.as_bytes().last(), Some(b'\n')) {
-        let end = if text.as_bytes().len() >= 2 && text.as_bytes()[text.len() - 2] == b'\r' {
+        let end = if text.len() >= 2 && text.as_bytes()[text.len() - 2] == b'\r' {
             text.len() - 2
         } else {
             text.len() - 1

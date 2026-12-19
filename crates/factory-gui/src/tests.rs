@@ -437,7 +437,7 @@ fn dropdowns_use_available_height_and_scroll_only_on_overflow() {
             let mut rows = vec![];
             let mut button = egui::Rect::NOTHING;
             let mut popup = id;
-            ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
+            let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     ui.add_space(height - 70.0);
                     let response = egui::ComboBox::from_id_salt(id)
