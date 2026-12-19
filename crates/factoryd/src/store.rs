@@ -29,7 +29,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 146;
+pub const SCHEMA_VERSION: u32 = 147;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -610,6 +610,11 @@ impl Store {
                 .map_err(|error|anyhow::anyhow!("Automatic Intent pause release contract migration failed: {error:?}"))?;
             tx.execute_batch("UPDATE factory_schema SET version=146")?;
             version=146;
+        }
+        if version == 146 {
+            tx.execute_batch(include_str!("../postgres/147_session_interrupt_turn.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=147")?;
+            version=147;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         tx.normalized_history.set(true);

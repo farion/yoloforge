@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const SCHEMA_VERSION: u32 = 31;
+pub(crate) const SCHEMA_VERSION: u32 = 32;
 
 mod storage;
 mod checkpoints;
@@ -95,11 +95,13 @@ impl Journal {
         self.writes.lock().map_err(|_| anyhow::anyhow!("Runner journal writer panicked"))
     }
 
-    /// Write ahead: a lost response must never interrupt a subsequent native turn.
-    pub(crate) fn begin_session_interrupt(&self, command: CommandId, request: RequestId) -> Result<bool> {
+    /// Pin before dispatch, but keep failed delivery retryable for this turn only.
+    pub(crate) fn pin_session_interrupt(&self, command: CommandId, request: RequestId, busy: Option<f64>) -> Result<Option<f64>> {
         self.write(|tx| {
-            Ok(tx.execute("INSERT OR IGNORE INTO session_interrupt_attempts(request_id,command_id) VALUES(?1,?2)",
-                params![request.to_string(), command.to_string()])? == 1)
+            tx.execute("INSERT OR IGNORE INTO session_interrupt_attempts(request_id,command_id,turn_busy) VALUES(?1,?2,?3)",
+                params![request.to_string(), command.to_string(), busy])?;
+            Ok(tx.query_row("SELECT turn_busy FROM session_interrupt_attempts WHERE request_id=?1 AND command_id=?2",
+                params![request.to_string(), command.to_string()], |row| row.get(0))?)
         })
     }
 
@@ -269,6 +271,11 @@ impl Journal {
                 request_id TEXT PRIMARY KEY,
                 command_id TEXT NOT NULL REFERENCES commands(id) ON DELETE CASCADE);
                 PRAGMA user_version=31")?;
+        }
+        if version < 32 {
+            // Legacy attempts have no turn fence and must never be replayed.
+            tx.execute_batch("ALTER TABLE session_interrupt_attempts ADD COLUMN turn_busy REAL;
+                PRAGMA user_version=32")?;
         }
         let json_artifacts: i64 = tx.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE sql IS NOT NULL AND sql LIKE '%json_%'",

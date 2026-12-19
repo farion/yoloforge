@@ -28,19 +28,28 @@ impl Store {
         Ok(settle)
     }
 
-    /// Factory-hosted sessions have no remote Runner journal. Consume the same
-    /// durable request locally before making the non-idempotent native call.
-    pub fn take_factory_session_interrupt(&self, command: &RunnerCommand) -> Result<bool> {
+    /// Factory-hosted sessions use the durable outbox as their turn fence.
+    /// Settlement follows native delivery, never precedes it.
+    pub fn pin_factory_session_interrupt(&self, command: &RunnerCommand, busy: Option<f64>) -> Result<Option<(RequestId, Option<f64>)>> {
         let actor = super::factory_merger::actor();
         if command.runner_id != actor { return Err(StoreError::WorkConflict); }
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction()?;
         check_poll(&tx, actor, command.id, command.ownership_epoch, 0)?;
-        let taken = tx.execute("UPDATE session_interrupts SET settled=TRUE WHERE request_id=(
-            SELECT request_id FROM session_interrupts WHERE command_id=$1 AND NOT settled ORDER BY request_id LIMIT 1)",
-            [command.id.to_string()])? != 0;
+        let pending: Option<(String, bool, Option<f64>)> = tx.query_row(
+            "SELECT request_id,turn_pinned,turn_busy FROM session_interrupts
+             WHERE command_id=$1 AND NOT settled ORDER BY request_id LIMIT 1 FOR UPDATE",
+            [command.id.to_string()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
+        let pinned = if let Some((request, pinned, turn)) = pending {
+            let turn = if pinned { turn } else { busy };
+            if !pinned {
+                tx.execute("UPDATE session_interrupts SET turn_pinned=TRUE,turn_busy=$2 WHERE request_id=$1",
+                    params![request, turn])?;
+            }
+            Some((request.parse().map_err(|_| StoreError::Internal)?, turn))
+        } else { None };
         tx.commit()?;
-        Ok(taken)
+        Ok(pinned)
     }
 
     pub fn interrupt_session(&self, root: CommandId, body: InterruptSession, supported: &[RunnerId]) -> Result<InterruptSession> {
