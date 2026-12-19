@@ -17,6 +17,7 @@ async fn runner_resource_telemetry_is_live_optional_and_registration_fenced() {
         captured_unix_ms: 0, host_cpu_percent: Some(79.0),
         host_memory_used_bytes: 100, host_memory_total_bytes: 200,
         process_cpu_percent: Some(125.0), process_memory_bytes: 42,
+        own_process_memory_bytes: Some(12),
     };
     let mut heartbeat = Heartbeat {
         issues: None,
@@ -33,6 +34,7 @@ async fn runner_resource_telemetry_is_live_optional_and_registration_fenced() {
     };
     let first = read().await;
     assert_eq!(first.process_memory_bytes, 42);
+    assert_eq!(first.own_process_memory_bytes, Some(12));
     assert_eq!(first.logical_cpus, Some(12));
     assert!(first.captured_unix_ms > 0, "Freshness uses the server clock");
     heartbeat.resources.as_mut().unwrap().host_memory_used_bytes = 201;

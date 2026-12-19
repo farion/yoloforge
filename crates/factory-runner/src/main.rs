@@ -790,14 +790,14 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 // Chats end with the native turn. They have no artifact,
                 // snapshot or full-history capture to finalize.
                 if !factory_protocol::directs::is_chat(&record.command) {
-                let mut finalizing = progress.clone();
-                finalizing.phase = AgentPhase::Finalizing;
-                finalizing.summary = if factory_protocol::interactive::background_archive(&record.command) {
-                    "OpenCode-Turn beendet; Verlauf und Arbeitsstand werden lokal gesichert"
-                } else { "OpenCode-Turn beendet; Snapshot und Session-Archiv werden gespeichert" }.into();
-                client.observe_agent(args.id, registration, record.command.id, &ObserveAgent {
-                    ownership_epoch: record.command.ownership_epoch, progress: finalizing,
-                }).await?;
+                    let mut finalizing = progress.clone();
+                    finalizing.phase = AgentPhase::Finalizing;
+                    finalizing.summary = if factory_protocol::interactive::background_archive(&record.command) {
+                        "OpenCode-Turn beendet; Verlauf und Arbeitsstand werden lokal gesichert"
+                    } else { "OpenCode-Turn beendet; Snapshot und Session-Archiv werden gespeichert" }.into();
+                    client.observe_agent(args.id, registration, record.command.id, &ObserveAgent {
+                        ownership_epoch: record.command.ownership_epoch, progress: finalizing,
+                    }).await?;
                 }
             }
             let allow_compaction = matches!(

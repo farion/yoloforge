@@ -213,6 +213,24 @@ mod tests {
         assert_eq!(fs::read_to_string(checkout.join(".git")).unwrap(), "do not inspect or rewrite this Git state");
         assert_eq!(fs::read_to_string(checkout.join("dirty.txt")).unwrap(), "uncommitted work");
         assert_eq!(fs::read_to_string(checkout.join("opencode.json")).unwrap(), "{}");
+        record.agent = Some(serde_json::from_value(json!({
+            "workspace":workspace,"endpoint":"http://127.0.0.1:1",
+            "session_attempted":true,"prompt_attempted":true
+        })).unwrap());
+        record.reported = true;
+        journal.save(&record).unwrap();
+        let mut next = record.command.clone();
+        next.id = CommandId::new();
+        next.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+            root_command_id:record.command.id, previous_command_id:record.command.id,
+        });
+        next.workspace_spec.as_mut().unwrap().setup.as_mut().unwrap().repository_path = "/must-not-relocate-session".into();
+        // A changed project binding cannot move an existing conversation, and
+        // pending transcript mirroring does not require another Git preparation.
+        fs::write(checkout.join(".git"), "user explicitly changed the branch").unwrap();
+        assert_eq!(workspace::chat_workspace(&journal, &next).unwrap(), workspace);
+        assert!(!record.archive.finished);
+        assert!(!journal.has_conversation_archive(record.command.id));
         fs::remove_dir_all(&checkout).unwrap();
         assert!(workspace::chat_workspace(&journal, &record.command).is_err(), "Missing directory is not recreated");
         assert!(!root.exists());

@@ -121,10 +121,11 @@ fn resource_display(usage: Option<&factory_core::resources::ResourceUsage>, onli
     ResourceDisplay {
         lines: [
             format!("CPU {} · Host {}", cpu(usage.process_cpu_percent), cpu(usage.host_cpu_percent)),
-            format!("RAM {}", memory_text(usage.process_memory_bytes)),
+            format!("RAM {} ({})", usage.own_process_memory_bytes.map_or_else(||"—".into(),memory_text),
+                memory_text(usage.process_memory_bytes)),
             crate::tr!("Host-RAM: {} / {}", memory_text(usage.host_memory_used_bytes), memory_text(usage.host_memory_total_bytes)),
         ],
-        detail: crate::tr!("Dienst inklusive Kindprozessen. Dienst-CPU: 100 % entspricht einem CPU-Kern; Host-CPU: 100 % entspricht allen Kernen. RAM des Dienstes ist die Summe des residenten Speichers; gemeinsam genutzte Seiten können mehrfach enthalten sein. Host-RAM ist der Arbeitsspeicher des Betriebssystems, kein Containerlimit. Messung alle 5 Sekunden.\nLetzte Messung: {}",
+        detail: crate::tr!("RAM: vor der Klammer der residente Speicher (RSS) des Dienstprozesses allein, in Klammern die Summe inklusive Kindprozessen (z. B. OpenCode). Gemeinsam genutzte Seiten können in der Summe mehrfach enthalten sein. — bedeutet, dass die Gegenstelle den Einzelwert noch nicht meldet. Dienst-CPU: 100 % entspricht einem CPU-Kern; Host-CPU: 100 % entspricht allen Kernen. Host-RAM ist der Arbeitsspeicher des gesamten Betriebssystems, kein Containerlimit. Beide RAM-Werte stammen aus derselben Messung, alle 5 Sekunden.\nLetzte Messung: {}",
             timestamp(usage.captured_unix_ms)),
         color: if usage.host_cpu_percent.is_some_and(|cpu| cpu >= 85.0) { AMBER } else { MUTED },
     }
@@ -1114,6 +1115,7 @@ mod tests {
             host_memory_used_bytes: 6 * 1024 * 1024 * 1024,
             host_memory_total_bytes: 16 * 1024 * 1024 * 1024,
             process_cpu_percent: Some(125.0), process_memory_bytes: 256 * 1024 * 1024,
+            own_process_memory_bytes: Some(98 * 1024 * 1024),
         }
     }
 
@@ -1122,7 +1124,7 @@ mod tests {
         let usage = resource_sample();
         let display = resource_display(Some(&usage), true);
         assert_eq!(display.lines[0], "CPU 125 % · Host 79 %");
-        assert_eq!(display.lines[1], "RAM 256 MiB");
+        assert_eq!(display.lines[1], "RAM 98 MiB (256 MiB)");
         assert_eq!(display.lines[2], crate::tr!("Host-RAM: {} / {}", "6.0 GiB", "16.0 GiB"));
         let missing = resource_display(None, true);
         assert_eq!(missing.lines[0], crate::tr!("CPU / RAM: nicht verfügbar"));
@@ -1133,6 +1135,8 @@ mod tests {
         initial.process_cpu_percent = None;
         initial.host_cpu_percent = None;
         assert_eq!(resource_display(Some(&initial), true).lines[0], "CPU — · Host —");
+        initial.own_process_memory_bytes=None;
+        assert_eq!(resource_display(Some(&initial), true).lines[1], "RAM — (256 MiB)");
     }
 
     #[test]

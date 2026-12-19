@@ -62,6 +62,7 @@ fn sample() {
             refresh_kind());
         let parents = system.processes().iter().map(|(pid, process)| (*pid, process.parent())).collect::<Vec<_>>();
         let selected = descendants(Pid::from_u32(std::process::id()), &parents);
+        let own_memory = system.process(Pid::from_u32(std::process::id())).map(|process| process.memory());
         let mut cpu = 0.0;
         let mut memory = 0u64;
         for pid in selected {
@@ -79,6 +80,7 @@ fn sample() {
             logical_cpus: std::thread::available_parallelism().ok().and_then(|n| n.get().try_into().ok()),
             process_cpu_percent: primed.then_some(cpu),
             process_memory_bytes: memory,
+            own_process_memory_bytes: own_memory,
         };
         if usage.valid() {
             if let Some(cache) = LATEST.get() {

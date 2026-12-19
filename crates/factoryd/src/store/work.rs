@@ -1361,6 +1361,10 @@ impl Store {
                         matches!(status, OpenCodeStatus::Ready { .. })
                     }
                     (CommandKind::PrepareWorkspace, CommandOutput::Workspace { workspace }) => {
+                        if value.workspace_spec.as_ref().and_then(|s| s.checkpoint.as_ref())
+                            .is_some_and(|c| c.commit != workspace.base_commit) {
+                            return Err(StoreError::WorkConflict);
+                        }
                         if !valid_workspace_result(&value, workspace) {
                             return Err(StoreError::Invalid("Invalid workspace result"));
                         }
