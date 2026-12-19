@@ -60,6 +60,11 @@ final class Infrastructure {
         RunnerWork runnerWork(String id,boolean online,long now){
             return Infrastructure.runnerWork(latest,id,online,now);
         }
+        Node runnerNode(String id,boolean online,long now){
+            return latest==null?null:records(latest.optJSONArray("runners")).stream()
+                .filter(r->id.equals(field(r,"id"))).findFirst()
+                .map(r->Infrastructure.runner(r,online,now)).orElse(null);
+        }
     }
 
     static List<JSONObject> readClients(Api client)throws Exception{

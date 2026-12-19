@@ -260,7 +260,7 @@ fn ping_text(ping_ms: Option<u64>) -> String {
     ping_ms.map_or_else(|| crate::tr!("Ping unbekannt").into(),
         |ping| crate::tr!("Ping {} ms", ping))
 }
-fn address_with_ping(ip: Option<std::net::IpAddr>, ping_ms: Option<u64>) -> String {
+pub(crate) fn address_with_ping(ip: Option<std::net::IpAddr>, ping_ms: Option<u64>) -> String {
     let address = ip.map_or_else(|| crate::tr!("IP unbekannt").into(), |ip| ip.to_string());
     format!("{address} · {}", ping_text(ping_ms))
 }

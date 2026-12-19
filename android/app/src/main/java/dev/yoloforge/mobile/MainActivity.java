@@ -157,6 +157,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final Infrastructure.Observations infrastructureObservations=new Infrastructure.Observations();
     private String runnerDetailsId;
     private LinearLayout runnerWorkView;
+    private TextView runnerDetailsStatus;
     private Infrastructure.RunnerWork displayedRunnerWork;
     private volatile ComponentLog componentLog=new ComponentLog();
     private static final int CREATE_LOG_DOCUMENT=17;
@@ -549,7 +550,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!"Verbinden".equals(title)){openTicket=null;openRun=null;openDirect=null;releaseDetail=null;}
         overviewTargets.clear();
         infrastructureView=null;
-        runnerWorkView=null;runnerDetailsId=null;displayedRunnerWork=null;
+        runnerWorkView=null;runnerDetailsId=null;displayedRunnerWork=null;runnerDetailsStatus=null;
         connectionView=null;
         logView=null;logLoading=false;
         inlineDrafts.forEach(Runnable::run);inlineDrafts.clear();
@@ -4679,6 +4680,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void renderRunnerWork(){
         if(runnerWorkView==null)return;
+        Infrastructure.Node node=infrastructureObservations.runnerNode(runnerDetailsId,online,System.currentTimeMillis());
+        if(runnerDetailsStatus!=null&&node!=null){
+            runnerDetailsStatus.setText(node.status());runnerDetailsStatus.setTextColor(node.color());
+        }
         Infrastructure.RunnerWork work=infrastructureObservations.runnerWork(runnerDetailsId,online,System.currentTimeMillis());
         if(work.equals(displayedRunnerWork))return;
         displayedRunnerWork=work;
@@ -4725,7 +4730,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(node.kind()==Infrastructure.Kind.SERVER){showLog();return;}
         if(node.kind()==Infrastructure.Kind.THIS_DEVICE){appSettings();return;}
         screen(node.kind()==Infrastructure.Kind.RUNNER?"Runner":"Client",back);
-        sectionLabel(page,node.title());text(node.status());
+        sectionLabel(page,node.title());
+        if(node.kind()==Infrastructure.Kind.RUNNER){
+            runnerDetailsStatus=label(this,node.status(),15,node.color());page.addView(runnerDetailsStatus);
+        }else text(node.status());
         List<String> facts=node.facts();
         int factCount=node.kind()==Infrastructure.Kind.RUNNER?facts.size()-1:facts.size(); // Activity is shown live below.
         for(int i=0;i<factCount;i++)text(facts.get(i));

@@ -225,6 +225,7 @@ impl RunnerEditor {
                 if let Some((_, metadata)) = crate::connection_info::runner_identity(app, self.id) {
                     ui.label(metadata);
                     if let Some(runner) = runner {
+                        ui.label(crate::infrastructure::address_with_ping(runner.ip, runner.ping_ms));
                         ui.label(crate::tr!("Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}",
                             runner.id, runner.location, runner.version, crate::model::timestamp(runner.last_seen_unix_ms),
                             runner.opencode, "", ""));
@@ -249,7 +250,7 @@ impl RunnerEditor {
                         }
                     });
                 }
-                let (read_failures, other): (Vec<_>, Vec<_>) = issues.iter()
+                let (read_failures, other): (Vec<&RunnerIssue>, Vec<&RunnerIssue>) = issues.into_iter()
                     .partition(|issue| crate::infrastructure::is_opencode_read_transport_issue(issue));
                 if !read_failures.is_empty() {
                     ui.colored_label(RED, crate::infrastructure::opencode_read_notice());
