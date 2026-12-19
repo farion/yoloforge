@@ -3,6 +3,8 @@ use anyhow::{ensure, Result};
 use std::{fs, path::Path};
 mod git_paths;
 pub use git_paths::git_path;
+mod bash;
+pub use bash::background_bash;
 pub mod runner_control;
 pub mod resources;
 #[cfg(windows)]
