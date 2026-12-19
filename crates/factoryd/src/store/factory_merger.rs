@@ -427,7 +427,9 @@ impl Store {
         super::work::save_command(&db,&command,if succeeded {"succeeded"} else {"failed"})?;
         let mut owner=super::work::stream(&db,command.stream_id)?;
         super::work::save_stream(&db,&mut owner,if succeeded {StreamState::Completed} else {StreamState::Blocked})?;
-        db.execute("UPDATE factory_merger_executions SET blocker=NULL,retry_after_ms=0 WHERE command_id=$1",
+        // Final archival traverses every message again, including revisions of
+        // assistant steps that were first observed while still streaming.
+        db.execute("UPDATE factory_merger_executions SET blocker=NULL,retry_after_ms=0,archive_cursor=NULL WHERE command_id=$1",
             [id.to_string()])?;
         let project=owner.project_id.to_string();
         integration_observed(&db,&project,id)?;

@@ -30,12 +30,24 @@ fn advance_maintenance_base(directory: &Path, branch: &str, base: &str,
     Ok(())
 }
 
+async fn execution_archive_page(client: &OpenCodeClient, session: &str, cursor: Option<&str>,
+    complete: bool) -> Result<(Vec<serde_json::Value>,Option<String>)> {
+    if complete {
+        client.archive_page(session,cursor).await
+    } else {
+        // A pagination cursor advances over identities, not message revisions.
+        // Re-read the live tail so text, tool states and completion metadata
+        // already seen on an earlier page continue to update.
+        Ok((client.live_archive_page(session).await?,None))
+    }
+}
+
 async fn archive_execution(store: &Store, client: &OpenCodeClient, execution: &Execution,
     complete: bool, blocker: Option<&str>) -> Result<()> {
     if execution.archive_complete {return Ok(());}
     let command=&execution.command;
     let session=command.session_id();
-    let (messages,next)=client.archive_page(&session,execution.archive_cursor.as_deref()).await?;
+    let (messages,next)=execution_archive_page(client,&session,execution.archive_cursor.as_deref(),complete).await?;
     store.report_archive(command.runner_id,command.id,ReportArchive {
         ownership_epoch:command.ownership_epoch,
         batch:ArchiveBatch {session_id:session,revision:execution.archive_revision+1,
@@ -43,7 +55,7 @@ async fn archive_execution(store: &Store, client: &OpenCodeClient, execution: &E
             messages,final_scan_complete:complete && next.is_none()},
     }).map_err(store_error)?;
     store.factory_merger_receipt(command.id,true,
-        next.as_deref().or(execution.archive_cursor.as_deref()),blocker).map_err(store_error)?;
+        next.as_deref(),blocker).map_err(store_error)?;
     Ok(())
 }
 
