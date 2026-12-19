@@ -613,7 +613,10 @@ impl App {
                                        }
                                    }).inner;
                                   let row = design::disabled_tooltip(row, blocked);
-                                 let row = if hint.is_empty() { row } else { row.on_hover_text(hint) };
+                                  let row = if hint.is_empty() { row } else {
+                                      design::InfoTooltip::new(page.title(), "")
+                                          .section(crate::tr!("Status"), hint).show(row)
+                                  };
                                   #[cfg(test)]
                                   ui.ctx().data_mut(|d| {
                                        d.insert_temp(egui::Id::new(("test-project-navigation", page)), row.rect);

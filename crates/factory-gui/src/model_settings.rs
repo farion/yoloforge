@@ -1296,8 +1296,9 @@ impl FactoryPane {
                             },
                             None => self.claude_options.error.clone().unwrap_or_else(|| crate::tr!("Lokale Runner werden geladen …").to_owned()),
                         };
-                        ui.add(egui::Label::new(egui::RichText::new(&label).color(MUTED)).truncate())
-                            .on_hover_text(format!("{}\n{}", label, access.models.join(", ")));
+                        design::InfoTooltip::new(&access.name, &label)
+                            .section(crate::tr!("Models"), access.models.join(", "))
+                            .show(ui.add(egui::Label::new(egui::RichText::new(&label).color(MUTED)).truncate()));
                      } else { match status.value.as_ref().map(|status| status.state.as_str()) {
                          Some("checking") => {ui.colored_label(MUTED,crate::tr!("Wird geprüft …"));}
                         Some("local_only") => { ui.colored_label(MUTED, crate::tr!("Nur lokale Runner")); }

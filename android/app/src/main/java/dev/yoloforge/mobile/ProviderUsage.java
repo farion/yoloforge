@@ -131,22 +131,28 @@ final class ProviderUsage {
         return name+"  "+provider;
     }
     static String details(JSONObject row,boolean online,long now){
+        return tooltip(row,online,now).plainText();
+    }
+    static InfoTooltip tooltip(JSONObject row,boolean online,long now){
         String provider=providerLabel(row);
-        StringBuilder text=new StringBuilder(row.optString("name")).append("\n")
-            .append(provider==null?row.optString("provider_id"):provider);
+        StringBuilder text=new StringBuilder(provider==null?row.optString("provider_id"):provider);
         if(!row.isNull("plan"))text.append("\nAbo: ").append(row.optString("plan"));
         if(!online)text.append("\nKeine Verbindung zur Factory.");
+        InfoTooltip info=new InfoTooltip(row.optString("name"),text.toString());
+        text.setLength(0);
         JSONArray windows=row.optJSONArray("windows");
         if(windows!=null)for(int i=0;i<windows.length();i++){
             JSONObject window=windows.optJSONObject(i);if(window==null)continue;
             double seconds=window.optDouble("duration_seconds");
-            text.append("\n");
+            if(text.length()>0)text.append("\n");
             if(!window.isNull("scope"))text.append(window.optString("scope")).append(": ");
             text.append(String.format(Locale.getDefault(),"%.1f %s: %.0f %% verbleibend",
                 seconds/(seconds>=86400?86400:3600),seconds>=86400?"Tage":"Stunden",
                 window.optDouble("remaining_percent")));
             if(!window.isNull("resets_unix_ms"))text.append("\nZurücksetzung: ").append(time(window.optLong("resets_unix_ms")));
         }
+        info=info.section("Kontingent",text.toString());
+        text.setLength(0);
         switch(row.optString("issue","")){
             case "not_reported" -> text.append("\nDieser Provider meldet kein Restkontingent.");
             case "authentication_required" -> text.append("\nKontingentabfrage erfordert eine gültige Anmeldung.");
@@ -154,6 +160,6 @@ final class ProviderUsage {
             default -> {if(online&&remaining(row,now,true)==null)text.append("\nKontingent wird aktualisiert.");}
         }
         if(!row.isNull("checked_unix_ms"))text.append("\nAktualisiert: ").append(time(row.optLong("checked_unix_ms")));
-        return text.toString();
+        return info.section("Status",text.toString().stripLeading());
     }
 }

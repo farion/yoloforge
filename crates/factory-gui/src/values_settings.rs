@@ -534,10 +534,10 @@ fn values_row(
             if heading { rich = rich.strong(); }
             else if index == 0 { rich = rich.monospace(); }
             let response = ui.add(egui::Label::new(rich).truncate().halign(egui::Align::LEFT));
-            let tooltip = if index == 0 && shadows_factory {
-                format!("{text}\n{}", crate::tr!("Überschreibt Factory-Eintrag"))
-            } else { text.to_owned() };
-            response.on_hover_text(tooltip);
+            if index == 0 && shadows_factory {
+                design::InfoTooltip::new(text, "")
+                    .section(crate::tr!("Gültigkeit"), crate::tr!("Überschreibt Factory-Eintrag")).show(response);
+            } else { response.on_hover_text(text); }
         });
         left += width + padding;
     }

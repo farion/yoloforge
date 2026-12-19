@@ -2,6 +2,8 @@
 use egui::{self, Color32, RichText, emath::GuiRounding as _};
 
 mod action_state;
+mod info_tooltip;
+pub(crate) use info_tooltip::{InfoTooltip, tooltip_section, tooltip_title};
 pub use action_state::{
     action_scope, action_tooltip, action_widget, button, disabled_tooltip, incompatible, no_project,
     offline, pending, picking, saving,
@@ -379,8 +381,9 @@ pub(crate) fn intent_list_footer(ui: &mut egui::Ui, text: String, milestones: In
     ui.painter().galley(row.left_center() - egui::vec2(0.0, text.size().y / 2.0), text, crate::app::MUTED);
     milestones.paint(ui, rect, animate);
     let summary = milestones.summary();
-    ui.interact(rect, ui.id().with("intent-milestones"), egui::Sense::hover())
-        .on_hover_text(&summary)
+    InfoTooltip::new(crate::tr!("Intent-Fortschritt"), "")
+        .section(crate::tr!("Phasen"), summary.replace(" · ", "\n"))
+        .show(ui.interact(rect, ui.id().with("intent-milestones"), egui::Sense::hover()))
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &summary));
 }
 
@@ -1567,9 +1570,7 @@ fn attachment_tile_mode(
     ));
     child.set_clip_rect(rect.shrink(4.0).intersect(ui.clip_rect()));
     let content = preview(&mut child);
-    response
-        .union(content)
-        .on_hover_text(format!("{name}\n{detail}"));
+    InfoTooltip::new(name, "").section(crate::tr!("Datei"), detail).show(response.union(content));
     if !removable {
         return false;
     }
@@ -3197,17 +3198,18 @@ mod tests {
                     )
                     .shapes;
             }
-            fn has_metadata(shape: &egui::epaint::Shape) -> bool {
+            fn has_text(shape: &egui::epaint::Shape, expected: &str) -> bool {
                 match shape {
                     egui::epaint::Shape::Text(text) => {
-                        text.galley.job.text.contains("notizen.txt")
-                            && text.galley.job.text.contains("28 KiB")
+                        text.galley.job.text.contains(expected)
                     }
-                    egui::epaint::Shape::Vec(shapes) => shapes.iter().any(has_metadata),
+                    egui::epaint::Shape::Vec(shapes) => shapes.iter().any(|shape| has_text(shape, expected)),
                     _ => false,
                 }
             }
-            assert_eq!(shapes.iter().any(|s| has_metadata(&s.shape)), hovered);
+            for expected in ["notizen.txt", "Datei", "28 KiB"] {
+                assert_eq!(shapes.iter().any(|s| has_text(&s.shape, expected)), hovered, "{expected}");
+            }
         }
     }
     #[test]
