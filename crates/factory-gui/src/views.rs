@@ -199,6 +199,56 @@ pub(crate) struct SubagentView {
     keyboard_row: usize,
 }
 
+#[cfg(test)]
+mod subagent_retry_tests {
+    use super::*;
+
+    #[test]
+    fn subagent_reads_retry_the_exact_page_without_repeated_error_toasts() {
+        for child in [false, true] {
+            let mut app = crate::tests::fixture();
+            let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.server_capabilities.push(factory_protocol::subagents::CAPABILITY.into());
+            let command = snapshot.commands[0].id;
+            let project = snapshot.projects[0].id;
+            app.open_session(project, command);
+            let ctx = app.backend.context().clone();
+            let draw = |app: &mut App| {
+                let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        app.session_subagents(ui, 0, 400.0);
+                    });
+                });
+            };
+            let path = if child {
+                format!("/v1/commands/{command}/subagents/child?before=42")
+            } else {
+                format!("/v1/commands/{command}/subagents?after=child")
+            };
+            app.subagents.owner = Some((app.server.to_string(), command));
+            app.subagents.request = Some((900, child, path.clone()));
+            app.responses.insert(900, Err(crate::backend::Failure { message: "timeout".into(), uncertain: true }));
+            draw(&mut app);
+            assert_eq!(app.subagents.retry, Some((child, path.clone())));
+            assert!(app.subagents.request.is_none(), "Retries must wait, not run every frame");
+            assert_eq!(app.notices.len(), 1);
+            assert_eq!(app.notices[0].2, crate::app::ToastKind::Warning);
+            app.subagents.refresh_after = Some(std::time::Instant::now());
+            app.online = false;
+            draw(&mut app);
+            assert!(app.subagents.request.is_none(), "Wait for connectivity");
+            app.online = true;
+            draw(&mut app);
+            let (id, actual_child, actual_path) = app.subagents.request.clone().unwrap();
+            assert_eq!((actual_child, actual_path), (child, path.clone()));
+            app.responses.insert(id, Err(crate::backend::Failure { message: "timeout again".into(), uncertain: true }));
+            draw(&mut app);
+            assert_eq!(app.notices.len(), 1, "Do not repeat the toast on each retry");
+            assert_eq!(app.subagents.retry, Some((child, path)));
+        }
+    }
+}
+
 impl App {
     fn subagent_read(&mut self, view: &mut SubagentView, child: bool, path: String) {
         if view.request.is_some() || !self.online { return; }
