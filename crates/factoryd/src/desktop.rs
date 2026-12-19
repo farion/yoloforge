@@ -314,6 +314,7 @@ mod client_tests {
         let app = App {
             releases: Default::default(),
             snapshot_work: Default::default(),
+            bundle_uploads: Arc::new(tokio::sync::Semaphore::new(1)),
             file_previews: Default::default(),
             runner_diagnostics: Default::default(),
             registry: Arc::default(),
