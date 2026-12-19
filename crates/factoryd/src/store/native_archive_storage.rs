@@ -21,11 +21,6 @@ fn put(value:&mut serde_json::Value,path:&[&str],item:serde_json::Value) {
     if !value.is_object() {*value=serde_json::json!({});}
     put(value.as_object_mut().unwrap().entry(path[0]).or_insert(serde_json::Value::Null),&path[1..],item);
 }
-fn hex(bytes:&[u8])->String {
-    use std::fmt::Write;
-    let mut out=String::with_capacity(bytes.len()*2);
-    for b in bytes {write!(out,"{b:02x}").expect("String write");} out
-}
 fn cells(column:&ArchiveColumn)->Vec<(String,&'static str)> {
     let n=column.name;
     let mut out=vec![(format!("{n}_state"),"smallint")];
@@ -43,16 +38,16 @@ fn encode(column:&ArchiveColumn,value:Option<&serde_json::Value>)->Vec<Option<St
     if value.is_null() {out[0]=Some("1".into());return out;}
     out[0]=Some("2".into());
     match column.kind {
-        K::Text=>out[1]=Some(hex(value.as_str().unwrap().as_bytes())),
+        K::Text=>out[1]=Some(value.as_str().unwrap().to_owned()),
         K::ObjectText if value.is_string()=>{
-            out[0]=Some("3".into());out[1]=Some(hex(value.as_str().unwrap().as_bytes()));
+            out[0]=Some("3".into());out[1]=Some(value.as_str().unwrap().to_owned());
         }
         K::Bool=>out[1]=Some(value.as_bool().unwrap().to_string()),
         K::ObjectNumber if value.is_object()=>{},
         K::Number|K::NumberText|K::ObjectNumber=>{
             if matches!(column.kind,K::ObjectNumber) {out[0]=Some("3".into());}
             let base=if matches!(column.kind,K::NumberText) {2} else {1};
-            if let Some(text)=value.as_str() {out[1]=Some(hex(text.as_bytes()));}
+            if let Some(text)=value.as_str() {out[1]=Some(text.to_owned());}
             else if let Some(n)=value.as_i64() {out[base]=Some(n.to_string());}
             else if let Some(n)=value.as_u64() {out[base+1]=Some(n.to_string());}
             else {
@@ -119,13 +114,14 @@ fn save_batch(tx:&Transaction<'_>,messages:&[(u64,&serde_json::Value)])->Result<
             for column in table.columns {values.extend(encode(column,at(row.value,column.path)));}
             for (array,value) in arrays.iter_mut().zip(values) {array.push(value);}
         }
-        let selects=types.iter().enumerate().map(|(i,ty)|if *ty=="bytea" {
-            format!("decode(c{i},'hex')")
-        } else {format!("c{i}::{ty}")}).collect::<Vec<_>>().join(",");
-        let args=(1..=names.len()).map(|i|format!("${i}::text[]")).collect::<Vec<_>>().join(",");
+        let selects=types.iter().enumerate().map(|(i,ty)|format!("c{i}::{ty}")).collect::<Vec<_>>().join(",");
+        let args=types.iter().enumerate().map(|(i,ty)|format!("${}::{}[]",i+1,if *ty=="bytea" {"bytea"}else{"text"}))
+            .collect::<Vec<_>>().join(",");
         let aliases=(0..names.len()).map(|i|format!("c{i}")).collect::<Vec<_>>().join(",");
         tx.execute(&format!("INSERT INTO {}({}) SELECT {selects} FROM unnest({args}) AS a({aliases})",
-            table.name,names.join(",")),arrays.iter().map(pg::ToValue::to_value).collect::<Vec<_>>())?;
+            table.name,names.join(",")),arrays.iter().zip(&types).map(|(array,ty)|if *ty=="bytea" {
+                pg::bytea_array(array.iter().map(|v|v.as_deref().map(str::as_bytes)))
+            } else {pg::ToValue::to_value(array)}).collect::<Vec<_>>())?;
     }
     Ok(())
 }
