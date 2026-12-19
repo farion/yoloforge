@@ -7760,7 +7760,6 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
             modifiers: egui::Modifiers::NONE,
         }]).0);
         if stays_open {
-            let original_body = app.settings.pending.iter().find(|r| r.id == request_id).unwrap().body.clone();
             app.backend.emit_for_test(crate::backend::Event::Request(
                 request_id,
                 Err(crate::backend::Failure { message: "Keine Bestätigung".into(), uncertain: true }),

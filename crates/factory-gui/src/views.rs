@@ -2940,13 +2940,13 @@ impl App {
                         _ => role,
                     };
                     let id = ui.make_persistent_id(("intent-stage-tab", ticket.id, role));
-                    let (button, _) = ui.add_enabled_ui(false, |ui|
+                    let (_button, _) = ui.add_enabled_ui(false, |ui|
                         design::run_tab(ui, id, title, false, design::RunTabStatus::Idle, false,
                             self.factory_flow.animations_enabled())).inner;
                     #[cfg(test)]
                     ui.data_mut(|data| {
-                        data.insert_temp(egui::Id::new(("test-session-role", role)), button.rect);
-                        data.insert_temp(egui::Id::new(("test-session-role-enabled", role)), button.enabled());
+                        data.insert_temp(egui::Id::new(("test-session-role", role)), _button.rect);
+                        data.insert_temp(egui::Id::new(("test-session-role-enabled", role)), _button.enabled());
                     });
                     continue;
                 };

@@ -182,7 +182,7 @@ fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: 
         let x=bar.left()+bar.width()*time_remaining as f32;
         ui.painter().line_segment([
             egui::pos2(x,bar.center().y-5.0),egui::pos2(x,bar.center().y+5.0),
-        ],egui::Stroke::new(1.5,ui.visuals().text_color()));
+        ],egui::Stroke::new(1.5_f32,ui.visuals().text_color()));
     }
     let details=tooltip(value,online,now).section(crate::tr!("Fehler"), error.unwrap_or_default());
     response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Label,true,details.plain_text()));
