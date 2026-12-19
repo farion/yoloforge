@@ -6,6 +6,40 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ConnectionHeaderTest {
+    @Test public void componentTooltipsSeparateStatusVersionSyncResourcesAndOnlyRealActivity() throws Exception {
+        JSONObject usage=new JSONObject().put("process_memory_bytes",358L*1024*1024)
+            .put("own_process_memory_bytes",98L*1024*1024).put("process_cpu_percent",12).put("host_cpu_percent",30)
+            .put("host_memory_used_bytes",6L*1024*1024*1024).put("host_memory_total_bytes",16L*1024*1024*1024);
+        JSONObject runner=new JSONObject().put("id","r").put("name","Runner").put("version","2.3")
+            .put("connection","online").put("last_seen_unix_ms",1000).put("resources",usage)
+            .put("opencode",new JSONObject().put("status","ready"));
+        JSONObject presence=new JSONObject().put("server_version","1.2").put("server_resources",usage)
+            .put("runners",new JSONArray().put(runner)).put("runner_activity",new JSONObject());
+        var sync=new ProjectSync(null,null,false);
+        var items=ConnectionHeader.items(presence,presence,sync,null,true,"Online",FactoryStyle.GREEN,1000);
+        var info=items.get(1).info();
+        assertEquals("2.3",info.description());
+        assertEquals("Online",info.component().status());
+        assertEquals(FactoryStyle.GREEN,info.component().color());
+        assertEquals("",info.component().activity());
+        assertEquals("",info.component().sync());
+        assertEquals("",info.component().notes());
+        assertEquals(java.util.List.of("CPU 12 % · Host 30 %","RAM 98 MiB (358 MiB)","Host-RAM: 6.0 GiB / 16.0 GiB"),
+            info.component().resources());
+        assertEquals(info.component().resources(),items.get(0).info().component().resources());
+        assertFalse(info.plainText().contains("Aktion"));
+        assertFalse(info.plainText().contains("Leerlauf"));
+        runner.put("release_running",true);
+        assertEquals("Release läuft",ConnectionHeader.items(presence,presence,sync,null,true,
+            "Online",FactoryStyle.GREEN,1000).get(1).info().component().activity());
+        var offline=ConnectionHeader.items(presence,presence,sync,null,false,"Verbinde...",FactoryStyle.BLUE,1000);
+        assertEquals(FactoryStyle.BLUE,offline.get(0).info().component().color());
+        assertEquals("1.2",offline.get(0).info().description());
+        assertEquals("Offline",offline.get(1).info().component().status());
+        assertEquals(FactoryStyle.MUTED,offline.get(1).info().component().color());
+        assertEquals(java.util.List.of("RAM: Stand veraltet"),offline.get(1).info().component().resources());
+    }
+
     @Test public void showsFactoryAndEveryRunnerWithoutLocalCopies() throws Exception {
         JSONArray runners=new JSONArray();
         for(int i=0;i<12;i++)runners.put(new JSONObject().put("id","r"+i).put("name","Runner "+i)

@@ -23,7 +23,11 @@ final class Infrastructure {
     }
     enum Kind { SERVER, THIS_DEVICE, CLIENT, RUNNER }
     record Node(Kind kind,String title,int icon,String status,int color,int linkColor,
-                List<String> facts,long observed,boolean working,String runnerId) {
+                List<String> facts,long observed,boolean working,String runnerId,String activity) {
+        Node(Kind kind,String title,int icon,String status,int color,int linkColor,
+             List<String> facts,long observed,boolean working,String runnerId){
+            this(kind,title,icon,status,color,linkColor,facts,observed,working,runnerId,"");
+        }
         Node(Kind kind,String title,int icon,String status,int color,int linkColor,
              List<String> facts,long observed,boolean working){
             this(kind,title,icon,status,color,linkColor,facts,observed,working,"");
@@ -31,7 +35,7 @@ final class Infrastructure {
         boolean sameDisplay(Node other){
             return kind==other.kind&&title.equals(other.title)&&icon==other.icon&&status.equals(other.status)
                 &&color==other.color&&linkColor==other.linkColor&&facts.equals(other.facts)&&working==other.working
-                &&runnerId.equals(other.runnerId);
+                 &&runnerId.equals(other.runnerId)&&activity.equals(other.activity);
         }
     }
 
@@ -268,7 +272,8 @@ final class Infrastructure {
         result.add(new Node(Kind.SERVER,"Factory-Server",R.drawable.ic_hard_drives,connection,connectionColor,connectionColor,
             resourceFacts(List.of(base,version(field(snapshot,"server_version"),protocol),
                 compatibility(protocol,Api.PROTOCOL_VERSION,online),total.text()),
-                snapshot.optJSONObject("server_resources"),online),0,false));
+                snapshot.optJSONObject("server_resources"),online),0,false,"",
+                online&&total.hasCommands()?total.text():""));
         JSONObject self=null;
         for(JSONObject client:clients){
             if(field(client,"id").endsWith(":"+Api.CLIENT_ID)){self=client;break;}
@@ -364,15 +369,19 @@ final class Infrastructure {
         boolean releasing=runner.optBoolean("release_running"),syncing=syncing(runner);
         List<String> work=new ArrayList<>();
         if(releasing)work.add("Release läuft");
-        if(syncing)work.add("Sync läuft");
-        if(work.isEmpty()||activity!=null&&activity.hasCommands())work.add(activity==null?"Leerlauf":activity.text());
-        String workText=String.join(" · ",work)+(fresh?"":" (letzter Stand)");
+        if(activity!=null&&activity.hasCommands())work.add(activity.text());
+        String headerActivity=String.join(" · ",work);
+        if(!headerActivity.isEmpty()&&!fresh)headerActivity+=" (letzter Stand)";
+        List<String> infrastructureWork=new ArrayList<>(work);
+        if(syncing)infrastructureWork.add("Sync läuft");
+        if(infrastructureWork.isEmpty())infrastructureWork.add("Leerlauf");
+        String workText=String.join(" · ",infrastructureWork)+(fresh?"":" (letzter Stand)");
         return new Node(Kind.RUNNER,runner.optString("name","Runner"),R.drawable.ic_cpu,status,color,
              fresh&&!faulty&&!storageBlocked&&!deliveryPending&&"unsupported".equals(field(opencode,"status"))?AMBER:color,
             resourceFacts(List.of(address(runner,fresh),location,version(field(runner,"version"),-1),
                 storageBlocked?workspaceError:"OpenCode: "+(fresh?runtime:"Stand veraltet")+(runtimeVersion.isEmpty()?"":" · "+runtimeVersion),
                      workText),runner.optJSONObject("resources"),fresh),
-                observed,fresh&&(releasing||syncing||activity!=null&&activity.active>0),field(runner,"id"));
+                 observed,fresh&&(releasing||syncing||activity!=null&&activity.active>0),field(runner,"id"),headerActivity);
     }
 
     static List<String> resourceFacts(List<String> facts,JSONObject usage,boolean online){
@@ -382,8 +391,19 @@ final class Infrastructure {
         long total=usage.optLong("process_memory_bytes",-1);
         long own=usage.isNull("own_process_memory_bytes")?-1:usage.optLong("own_process_memory_bytes",-1);
         if(total<0||own>total){result.add("RAM: nicht verfügbar");return result;}
+        result.add("CPU "+cpuText(usage,"process_cpu_percent")+" · Host "+cpuText(usage,"host_cpu_percent"));
         result.add("RAM "+(own<0?"—":memoryText(own))+" ("+memoryText(total)+")");
+        result.add("Host-RAM: "+memoryValue(usage,"host_memory_used_bytes")+" / "+
+            memoryValue(usage,"host_memory_total_bytes"));
         return result;
+    }
+
+    private static String cpuText(JSONObject usage,String field){
+        return usage.isNull(field)?"—":String.format(java.util.Locale.ROOT,"%.0f %%",usage.optDouble(field));
+    }
+
+    private static String memoryValue(JSONObject usage,String field){
+        return usage.isNull(field)?"—":memoryText(usage.optLong(field));
     }
 
     private static String memoryText(long bytes){
