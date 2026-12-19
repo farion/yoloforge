@@ -415,7 +415,13 @@ impl Store {
             body.request_id,
             &format!("stream.enqueue/{id}"),
             &body,
-            |tx| Self::enqueue_in(tx, id, &body, None, false),
+            |tx| {
+                let command=Self::enqueue_in(tx,id,&body,None,false)?;
+                if command.kind==CommandKind::RunAgent {
+                    event(tx,"agent.user_requested",command.id.to_string(),&())?;
+                }
+                Ok(command)
+            },
         )
     }
 
@@ -429,7 +435,7 @@ impl Store {
                 if previous.agent_spec.as_ref().is_some_and(|s|factory_agent_name(&s.role).is_some()) {
                     return Err(StoreError::Invalid("Factory agents do not accept direct prompts"));
                 }
-                Self::enqueue_in(
+                let command=Self::enqueue_in(
                     tx,
                     id,
                     &EnqueueCommand {
@@ -440,7 +446,9 @@ impl Store {
                     },
                     Some(body.previous_command_id),
                     false,
-                )
+                )?;
+                event(tx,"agent.user_requested",command.id.to_string(),&())?;
+                Ok(command)
             },
         )
     }

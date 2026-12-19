@@ -751,7 +751,7 @@ fn evaluate(
         // A missing/invalid routing answer is not permission for an endless
         // diagnostic loop. The already submitted task can use a fresh worker;
         // title-only work keeps the user's existing title until another edit.
-        if e.resolved && (title_only || e.decision.is_none()) {
+        if e.resolved {
             if title_only {return Ok(Route::Pending);}
             e.decision=Some(Decision::New {reason:"Routing fehlgeschlagen; ursprünglicher Intent startet in einer neuen Session.".into()});
             save(tx,t.id,e)?;

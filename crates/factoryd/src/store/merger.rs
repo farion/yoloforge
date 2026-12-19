@@ -200,7 +200,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
             continue;
         }
         if failed_merger_attempts(tx, latest.stream_id, source.id)? >= 1
-            || !super::agent_policy::available(tx,super::agent_policy::Repair::Intent(ticket.id))? {
+            && !super::agent_policy::available(tx,super::agent_policy::Repair::Intent(ticket.id))? {
             ticket.status = TicketState::MergerExhausted;
             ticket.routing_note = MERGER_ATTEMPTS_EXHAUSTED_NOTE.into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
@@ -226,7 +226,14 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         let merge = central_conflict || !summary.lines().take(2).any(|line| line.contains(LOCAL_PUBLICATION_CLEAN_PREVIEW))
             && (summary.starts_with(PUBLICATION_CONFLICT_PREFIX)
                 || reviewed_merger(&latest)
-                || (checkout_overlap && !summary.contains("Git output exceeds inspection limit")));
+                 || (checkout_overlap && !summary.contains("Git output exceeds inspection limit")));
+        if merge && !super::agent_policy::available(tx,super::agent_policy::Repair::Intent(ticket.id))? {
+            ticket.status=TicketState::MergerExhausted;
+            ticket.routing_note=MERGER_ATTEMPTS_EXHAUSTED_NOTE.into();
+            super::scheduler::save_ticket(tx,&mut ticket)?;
+            super::desktop::require_intent_attention(tx,&ticket,&ticket.routing_note)?;
+            continue;
+        }
         let (model, prompt) = if merge {
             if central_conflict && tx.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
                 JOIN command_agents a ON a.command_id=c.id WHERE s.project_id=$1 AND c.state IN ('pending','accepted')
@@ -525,10 +532,11 @@ impl Store {
             if tickets.is_empty() {
                 continue;
             }
-            if tickets.iter().any(|ticket|
-                !super::agent_policy::available(&tx,super::agent_policy::Repair::Intent(ticket.id)).unwrap_or(false)) {
-                continue;
+            let mut allowed=true;
+            for ticket in &tickets {
+                if !super::agent_policy::available(&tx,super::agent_policy::Repair::Intent(ticket.id))? {allowed=false;break;}
             }
+            if !allowed {continue;}
             let model = match super::models::role_selection(&tx, owner.project_id, MERGER_ROLE) {
                 Ok(Some(model)) => model,
                 Ok(None) | Err(StoreError::Invalid(_)) => continue,

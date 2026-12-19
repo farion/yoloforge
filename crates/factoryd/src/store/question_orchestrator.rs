@@ -220,6 +220,12 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         }
     }
     for q in questions {
+        let target=command(tx,q.command_id)?;
+        // Fixed auxiliary postprocessing and question evaluators must never
+        // recursively launch other model jobs through their own questions.
+        if !target.agent_spec.as_ref().is_some_and(|spec|super::agent_policy::question_source(&spec.role)) {
+            continue;
+        }
         let previous = evals.remove(&q.id.to_string());
         if super::agent_handoff::is_request(&q.external) { continue; }
         if q.orchestration_note == "human: automatic question evaluation timed out" {
@@ -294,7 +300,6 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         if q.state != QuestionState::Pending {
             continue;
         }
-        let target = command(tx, q.command_id)?;
         if target.state != CommandState::Accepted
             || target
                 .agent_progress

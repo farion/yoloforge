@@ -44214,6 +44214,14 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/releases.rs"
       },
+      "protocol.releases.FailureKind": {
+        "type": "string",
+        "enum": [
+          "product",
+          "infrastructure"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/releases.rs"
+      },
       "protocol.releases.FailureNotice": {
         "type": "object",
         "properties": {
@@ -44390,6 +44398,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/protocol.releases.Status"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.releases.FailureKind"
               },
               {
                 "type": "null"

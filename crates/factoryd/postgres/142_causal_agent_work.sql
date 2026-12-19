@@ -22,7 +22,15 @@ CREATE TABLE agent_policy_stops (
 -- Existing attempts consume the allowance too; deployment is not a retry.
 INSERT INTO agent_repair_attempts(command_id,ticket_id)
 SELECT DISTINCT ON (e.ticket_id) e.controller_id,e.ticket_id
-FROM workspace_recoveries e ORDER BY e.ticket_id,e.controller_id
+FROM workspace_recoveries e JOIN commands c ON c.id=e.controller_id
+ORDER BY e.ticket_id,(c.state IN ('pending','accepted')) DESC,c.rowid DESC
+ON CONFLICT DO NOTHING;
+INSERT INTO agent_repair_attempts(command_id,ticket_id)
+SELECT DISTINCT ON (linked.ticket_id) c.id,linked.ticket_id
+FROM commands c JOIN command_agents a ON a.command_id=c.id
+JOIN stream_tickets linked ON linked.stream_id=c.stream_id
+WHERE a.role='merger' AND a.merge_parent IS NOT NULL AND NOT a.direct_merge_prompt
+ORDER BY linked.ticket_id,c.rowid
 ON CONFLICT DO NOTHING;
 INSERT INTO agent_repair_attempts(command_id,release_id)
 SELECT q.command_id,q.release_id FROM project_engineer_requests q
@@ -37,5 +45,6 @@ SELECT DISTINCT ON (i.sequence) c.id,i.sequence FROM commands c
 JOIN command_agents a ON a.command_id=c.id
 JOIN project_integrations i ON i.sequence=substring(convert_from(a.prompt_utf8,'UTF8')
     FROM '^factory_personal_merge=([0-9]+) ')::bigint
+WHERE a.role='merger'
 ORDER BY i.sequence,c.rowid
 ON CONFLICT DO NOTHING;
