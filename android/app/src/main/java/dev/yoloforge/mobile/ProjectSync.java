@@ -156,7 +156,12 @@ final class ProjectSync {
         if(head.isEmpty()||conflict)return "Kein Factory-Referenzstand";
         if(head.equals(commit))return "Aktuell";
         JSONObject distance=head.equals(field(comparison,"head"))?child(child(comparison,"distances"),commit):null;
-        if(distance==null)return "Git-Abstand nicht verfügbar";
+        if(distance==null){
+            String observation=head.equals(field(comparison,"head"))?field(child(comparison,"observations"),commit):"";
+            if("failed".equals(observation))return "Git-Vergleich fehlgeschlagen; automatische Wiederholung folgt";
+            if("running".equals(observation))return "Git-Abstand wird berechnet";
+            return "Git-Vergleich wartet auf Hintergrundverarbeitung";
+        }
         long ahead=distance.optLong("ahead"),behind=distance.optLong("behind");
         if(ahead==0)return behind==1?"1 Commit zurück":behind+" Commits zurück";
         return behind==0?"Voraus: "+ahead:"Abgezweigt: +"+ahead+" / −"+behind;

@@ -418,7 +418,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(observedReleases!=null&&Objects.equals(releaseProject,projectId)){
                         JSONObject old=releaseCache.put(endpoint+overviewPath,observedReleases);
                         renderReleaseMenu(observedReleases);
-                         if(changed||releaseOverviewFailed||old==null||!old.toString().equals(observedReleases.toString()))renderReleases(observedReleases,false);
+                         if(releaseHistoryBefore==null&&(changed||releaseOverviewFailed||old==null||!old.toString().equals(observedReleases.toString())))renderReleases(observedReleases,false);
                      }else if(result&&overviewPath!=null&&releaseList!=null&&Objects.equals(releaseProject,projectId)&&!releaseOverviewFailed){
                          renderReleases(releaseCache.get(endpoint+overviewPath),true);
                     }
@@ -3603,7 +3603,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         ConversationHistory.Page nativePage=new ConversationHistory.Page(List.of(),false,false);
         String nativeRoot="";
         boolean older;
-        long before,focusIntegration,clearedThrough;
+        long before,tasksBefore,focusIntegration,clearedThrough;
         boolean reading;
         String renderedPage,root="";
         MergerTimeline(String project,long focusIntegration,LinearLayout timeline,TextView status,Button retryMerger){
@@ -3640,11 +3640,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(mergerTimeline!=this||!foreground||reading)return;
             if(!online){retryMerger.setEnabled(false);notice("Keine Verbindung zur Factory. Der Abruf wird nach der Wiederverbindung fortgesetzt.");schedule(3000);return;}
             long cursor=before;
+            long taskCursor=tasksBefore;
             boolean readOlder=older;older=false;
             reading=true;
             background(()->{try{
                     JSONObject body=new JSONObject().put("timeline",true);
                     if(cursor>0)body.put("git_before",cursor);
+                    if(taskCursor>0)body.put("tasks_before",taskCursor);
                     Api client=api();
                     JSONObject view=client.request("POST","/v1/projects/"+project+"/merger/open",body);
                     JSONObject agents=null;
@@ -3672,7 +3674,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         if(!root.equals(nativeRoot)){nativeRoot=root;nativePage=new ConversationHistory.Page(List.of(),false,false);specs.clear();}
                         if(loaded!=null)nativePage=loaded;
                         specs.putAll(promptSpecs);
-                        complete(cursor,view,null);
+                         if(taskCursor!=tasksBefore){reading=false;schedule(0);return;}
+                         complete(cursor,view,null);
                         if(error!=null)notice(status.getVisibility()==View.VISIBLE?status.getText()+"\n"+error:error);
                     });
                 }catch(Exception failure){
@@ -3745,6 +3748,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(before>0)button(timeline,"Neueste Factory-Schritte",()->page(0));
             long next=view.optLong("git_next_before");
             if(next>0)button(timeline,"Ältere Factory-Schritte",()->page(next));
+            if(tasksBefore>0)button(timeline,"Neueste Integrationen",()->{tasksBefore=0;schedule(0);});
+            long taskNext=view.optLong("tasks_next_before");
+            if(taskNext>0)button(timeline,"Ältere Integrationen",()->{tasksBefore=taskNext;schedule(0);});
             if(nativePage.hasOlder())button(timeline,"Ältere OpenCode-Einträge laden …",()->{older=true;schedule(0);});
             if(!status.getText().toString().isEmpty()){
                 LinearLayout item=column();timeline.addView(item);
@@ -4077,6 +4083,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
     private void openValidation(JSONObject run){
+        loadValidationLog(run.optString("project"),run.optString("id"));
+    }
+    private void showValidation(JSONObject run){
         if(validationOutput!=null)validationOutput.dialog.dismiss();
         validationOutput=new ValidationOutput(run);
         validationOutput.dialog.show();
@@ -4086,9 +4095,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         final TextView state,log;
         final ScrollView scroll;
         final String id;
+        final String project;
         String rendered="";
+        String output="";
+        boolean loading=false;
+        long sampled=0;
         ValidationOutput(JSONObject run){
             id=run.optString("id");
+            project=run.optString("project");
+            sampled=android.os.SystemClock.elapsedRealtime();
             LinearLayout header=new LinearLayout(MainActivity.this);header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(24),dp(12),dp(8),0);
             header.addView(label(MainActivity.this,"Integrationsvalidierung #"+run.optLong("integration"),20,TEXT),new LinearLayout.LayoutParams(0,-2,1));
             LinearLayout content=column();content.setPadding(dp(12),dp(8),dp(12),dp(12));
@@ -4108,7 +4123,26 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         void update(JSONObject run){
             String status=run.optString("state");
-            String text=ProjectAutomation.details(run);
+            if(!run.optString("log").isEmpty())output=run.optString("log");
+            String text;
+            try{text=ProjectAutomation.details(new JSONObject(run.toString()).put("log",output));}
+            catch(Exception failure){text=ProjectAutomation.details(run);}
+            if(!loading&&online&&android.os.SystemClock.elapsedRealtime()-sampled>=3000){
+                loading=true;sampled=android.os.SystemClock.elapsedRealtime();
+                try{
+                    Api client=api();
+                    background(()->{
+                        try{
+                            JSONArray rows=client.array("/v1/projects/"+project+"/validations?run="+id);
+                            ui(()->{
+                                loading=false;
+                                if(validationOutput!=this)return;
+                                for(JSONObject detail:records(rows))if(id.equals(detail.optString("id"))){update(detail);return;}
+                            });
+                        }catch(Exception failure){ui(()->loading=false);}
+                    });
+                }catch(Exception failure){loading=false;}
+            }
             boolean follow=!scroll.canScrollVertically(1)&&("running".equals(status)||ProjectAutomation.status("running").contentEquals(state.getText()));
             state.setText(ProjectAutomation.status(status));
             OpenCodeRowActivity.set(log,"running".equals(status));
@@ -4194,7 +4228,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 try{
                     for(JSONObject result:records(client.array("/v1/projects/"+project+"/validations?run="+run))){
                         if(!run.equals(result.optString("id")))continue;
-                        ui(()->{if(generation==started)openValidation(result);});return;
+                        ui(()->{if(generation==started)showValidation(result);});return;
                     }
                     ui(()->{if(generation==started)toast(getString(R.string.validation_log_read_failed));});
                 }catch(Exception failure){
@@ -4239,7 +4273,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ()->openProjectEngineer(project));
         actionAvailability(engineer,online?null:"Keine Verbindung zur Factory.","Project Engineer");
     }
+    private String releaseHistoryBefore;
     private void releases(){
+        releaseHistoryBefore=null;
         if(showEmptyProjectPage())return;
         section=Section.RELEASES;
         LinearLayout header=sectionScreen("Releases",true,find("projects",projectId));
@@ -4329,7 +4365,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             card.setContentDescription(title);
             finishIntentCard(list,card,body,false,()->openRelease(release.optString("id"),release));
         }
+        if(releaseHistoryBefore!=null)button(list,"Neueste Releases",()->{
+            releaseHistoryBefore=null;
+            readRelease(releasesPath(project),page->{if(releaseHistoryBefore==null)renderReleaseHistory(page);});
+        });
+        String before=data.optString("next_before","");
+        if(!before.isEmpty()&&!data.isNull("next_before"))button(list,"Ältere Releases",()->{
+            releaseHistoryBefore=before;
+            readRelease(releasesPath(project)+"?before="+before,page->{
+                if(Objects.equals(releaseHistoryBefore,before))renderReleaseHistory(page);
+            });
+        });
     }
+    private void renderReleaseHistory(JSONObject data){renderReleases(data,false);}
     private void releaseEditor(String project,JSONObject definition,List<JSONObject> runners){
         releaseEditor(project,definition,runners,this::releases);
     }

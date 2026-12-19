@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Database/service-free architecture contracts for Factory UI read paths."""
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def source(path):
+    return (ROOT / path).read_text()
+
+
+def function(path, name):
+    text = source(path)
+    start = re.search(r"\bfn " + re.escape(name) + r"\b", text).start()
+    # Erase strings/comments before balancing Rust bodies, retaining offsets.
+    masked = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/',
+                    lambda match: " " * len(match[0]), text, flags=re.S)
+    opening = masked.index("{", start)
+    depth = 1
+    for index in range(opening + 1, len(masked)):
+        depth += (masked[index] == "{") - (masked[index] == "}")
+        if depth == 0:
+            return text[start:index + 1]
+    raise AssertionError(f"Unclosed function {path}:{name}")
+
+
+class ReadBoundaries(unittest.TestCase):
+    def test_runner_poll_only_reads(self):
+        body = function("crates/factoryd/src/store/project_sync.rs", "sync_projects")
+        self.assertIn("self.0.read()", body)
+        for forbidden in ("self.0.get()", ".transaction(", "sync_repo(", "git(", "save(", "append_event(", "mark_managed("):
+            self.assertNotIn(forbidden, body)
+
+    def test_integrator_poll_only_reads(self):
+        body = function("crates/factoryd/src/store/project_merger.rs", "open_project_merger")
+        self.assertIn("read_transaction()", body)
+        for forbidden in ("self.0.get()", ".transaction(", "prepared(", "wake_scheduler(", ".execute"):
+            self.assertNotIn(forbidden, body)
+        maintenance = function("crates/factoryd/src/store/project_merger.rs", "prepare_project_merger_step")
+        self.assertIn("prepared(", maintenance)
+        self.assertIn("prepare_project_merger_step()", source("crates/factoryd/src/main.rs"))
+
+    def test_release_gets_do_not_expire(self):
+        for name in ("overview", "detail"):
+            self.assertNotIn("expire_releases", function("crates/factoryd/src/releases.rs", name))
+        self.assertIn("Stage::Releases => store.expire_releases()", source("crates/factoryd/src/main.rs"))
+
+    def test_navigation_does_not_load_native_layouts_per_chat(self):
+        body = function("crates/factoryd/src/store/directs.rs", "completed_decisions")
+        self.assertEqual(body.count(".prepare("), 1)
+        for forbidden in ("archive_messages_by_sequences", "load_layout", "pending_turn_decision"):
+            self.assertNotIn(forbidden, body)
+        self.assertIn("DECISION_FACTS_SQL", body)
+
+    def test_overview_and_comparison_use_observations(self):
+        body = function("crates/factoryd/src/store/desktop_reads.rs", "desktop_view_with_online")
+        self.assertNotIn("validation_script(", body)
+        self.assertIn("observed_script(", body)
+        self.assertIn("delivery_metadata(", body)
+        body = function("crates/factoryd/src/store/project_sync.rs", "sync_comparison")
+        self.assertNotIn("commit_distance(", body)
+        self.assertIn("observed_distance(", body)
+
+    def test_byte_retry_does_not_repeat_database_work(self):
+        body = function("crates/factoryd/src/lib.rs", "indexed_desktop_response")
+        self.assertEqual(body.count(".desktop_view_with_online("), 1)
+        self.assertLess(body.index(".desktop_view_with_online("), body.index("loop {"))
+        self.assertIn("shrink_intent_page(", body)
+
+    def test_statement_executes_bound_handle(self):
+        body = source("crates/factoryd/src/database.rs").split("impl Statement<'_>", 1)[1]
+        self.assertIn("client.query(&handle, &refs)", body)
+        self.assertNotIn(".rows(&self.sql", body)
+        self.assertNotIn("sql: String", body.split("pub struct Rows", 1)[0])
+
+    def test_both_clients_opt_into_continuation_metadata_contract(self):
+        self.assertIn("PAGE_CONTEXT_CAPABILITY", source("crates/factory-gui/src/backend.rs"))
+        self.assertIn('request.overview_page_only', source("crates/factory-gui/src/backend.rs"))
+        self.assertIn('request.put("overview_page_only",true)', source("android/app/src/main/java/dev/yoloforge/mobile/Api.java"))
+
+    def test_provider_inventory_is_not_in_status_request(self):
+        body = function("crates/factoryd/src/model_gateway/usage.rs", "provider_usage")
+        self.assertNotIn("self.entries()", body)
+        self.assertIn("tokio::spawn", body)
+        body = function("crates/factoryd/src/model_gateway.rs", "status")
+        self.assertIn("observed_access_status", body)
+        self.assertNotIn("gateway.access_status(", body)
+
+    def test_integrator_history_is_bounded_and_ownership_is_relational(self):
+        body = function("crates/factoryd/src/store/project_merger.rs", "view")
+        self.assertIn("LIMIT 33", body)
+        self.assertIn("i.sequence>$2", body)
+        self.assertIn("integration_merger_commands", body)
+        self.assertIn("progress_for_integrations", body)
+        self.assertNotIn("prompt_utf8", body)
+        self.assertNotIn("integration_progress(db", body)
+        self.assertIn("runs_metadata", body)
+        migration = source("crates/factoryd/postgres/143_integration_merger_ownership.sql")
+        self.assertIn("UNIQUE(command_id)", migration)
+        self.assertEqual(migration.count("REFERENCES "), 2)
+
+    def test_release_history_is_bounded_and_does_not_transfer_logs(self):
+        body = function("crates/factoryd/src/store/releases.rs", "release_overview_page")
+        self.assertIn("release_metadata", body)
+        self.assertIn("LIMIT 33", body)
+        self.assertNotIn("reported_tag", body)
+        self.assertIn("runs_metadata", body)
+
+    def test_observed_tokens_transfer_aggregates_not_native_history(self):
+        text = source("crates/factoryd/src/store/usage.rs")
+        body = function("crates/factoryd/src/store/usage.rs", "observed_token_totals")
+        self.assertIn("OBSERVED_TOTALS_SQL", body)
+        sql = text.split('const OBSERVED_TOTALS_SQL: &str = "', 1)[1].split('";', 1)[0]
+        self.assertIn("JOIN command_agents a ON a.continuation_root=r.root", sql)
+        self.assertIn("GROUP BY o.root,t.id", sql)
+        self.assertIn("LEAST(SUM(", sql)
+        self.assertNotIn("ORDER BY root NULLS FIRST,created", sql)
+
+    def test_list_inputs_are_bounded_before_transfer(self):
+        body = function("crates/factoryd/src/store/session_prompt_queue.rs", "delivery_projection")
+        self.assertIn("DISTINCT ON (q.command_id)", body)
+        self.assertIn("CASE WHEN $2 THEN q.prompt_utf8 ELSE ''::bytea END", body)
+        self.assertIn("sequence=ANY($1::text[]::bigint[])", body)
+        self.assertNotIn("WHERE sequence=$1", body)
+        text = source("crates/factoryd/src/store/desktop_reads.rs")
+        columns = text.split('const QUESTION_META_COLS: &str = "', 1)[1].split('";', 1)[0]
+        self.assertIn("left(q.orchestration_note,161)", columns)
+        self.assertIn("321) AS first_question", columns)
+
+
+if __name__ == "__main__":
+    unittest.main()

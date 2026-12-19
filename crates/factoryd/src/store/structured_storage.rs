@@ -537,15 +537,15 @@ pub(super) fn list_questions_metadata(db: &Connection, sql: &str, values: impl p
             answer: None,
             answer_request: r.get::<_, Option<String>>("answer_request")?
                 .map(|s| s.parse().map_err(|_| pg::Error::Conversion)).transpose()?,
-            orchestration_note: note.chars().take(160).collect(),
+            orchestration_note: metadata_preview(&note,160),
             external: ExternalQuestion {
                 external_id: r.get("external_id")?,
                 kind: read_question_kind(&r.get::<_, String>("kind")?)?,
                 payload: serde_json::json!({
                     "_factory_metadata_only": true,
                     "questions": [{
-                        "header": header.chars().take(160).collect::<String>(),
-                        "question": question.chars().take(320).collect::<String>(),
+                        "header": metadata_preview(&header,160),
+                        "question": metadata_preview(&question,320),
                     }]
                 }),
             },
@@ -553,6 +553,23 @@ pub(super) fn list_questions_metadata(db: &Connection, sql: &str, values: impl p
     })?.collect::<pg::Result<Vec<_>>>()?;
     attach_created_intents(db, &mut items)?;
     Ok(items)
+}
+
+fn metadata_preview(text:&str,limit:usize) -> String {
+    let mut chars=text.chars();
+    let prefix=chars.by_ref().take(limit).collect::<String>();
+    if chars.next().is_none() {return prefix;}
+    prefix.chars().take(limit.saturating_sub(1)).chain(std::iter::once('…')).collect()
+}
+
+#[test]
+fn stateless_question_metadata_bounds_unicode_without_changing_originals() {
+    let original="🔧".repeat(321);
+    let preview=metadata_preview(&original,320);
+    assert_eq!(preview.chars().count(),320);
+    assert!(preview.ends_with('…'));
+    assert_eq!(metadata_preview("short",320),"short");
+    assert_eq!(original.chars().count(),321);
 }
 
 pub(super) fn attach_question_receipt_times(db: &Connection, questions: &mut [Question]) -> Result<()> {

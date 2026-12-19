@@ -436,43 +436,91 @@ pub(super) fn list(db: &Connection, project: Option<ProjectId>) -> Result<Vec<Di
 /// Project attention from existing command/archived-message facts, not a second
 /// mutable flag. Restrict reads to the selected current, completed turns.
 pub(super) fn completed_decisions(db: &Connection, ids: &[String]) -> Result<BTreeSet<String>> {
+    let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Decisions);
     let mut pending = BTreeSet::new();
     if ids.is_empty() { return Ok(pending); }
-    let mut stmt = db.prepare("SELECT c.id,progress.summary_utf8 FROM commands c
-        JOIN command_progress progress ON progress.command_id=c.id
-        WHERE c.id=ANY($1::text[]) AND (c.state='succeeded'
-            OR c.state='accepted' AND progress.phase IN ('finalizing','succeeded'))")?;
-    let turns = stmt.query_map([ids.to_vec()], |r| Ok((
-        r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?.collect::<pg::Result<Vec<_>>>()?;
-    for (id, summary) in turns {
-        let summary = String::from_utf8(summary).map_err(|_| StoreError::Internal)?;
-        if suggestion(&summary).is_some() { pending.insert(id); continue; }
-        let mut stmt = db.prepare("WITH latest AS (
-            SELECT DISTINCT ON (message_id) message_id,sequence FROM archive_messages
-            WHERE command_id=$1 AND child_session_id IS NULL
-            ORDER BY message_id,sequence DESC), headers AS (
-            SELECT l.sequence,l.message_id,n.type_utf8,
-                COALESCE(n.time_created_signed::numeric,n.time_created_unsigned,n.time_created_real::numeric,0) AS created
-            FROM latest l JOIN archive_native n ON n.sequence=l.sequence), boundary AS (
-            SELECT created,message_id FROM headers WHERE type_utf8=convert_to('user','UTF8')
-                AND left(message_id,19)<>'msg_factory_signal_'
-            ORDER BY created DESC,message_id DESC LIMIT 1)
-            SELECT h.sequence FROM headers h WHERE h.type_utf8=convert_to('assistant','UTF8')
-                AND NOT EXISTS(SELECT 1 FROM boundary b
-                    WHERE (h.created,h.message_id)<=(b.created,b.message_id))
-            ORDER BY h.created,h.message_id")?;
-        let seqs = stmt.query_map([id.clone()], |r| r.get::<_, u64>(0))?
-            .collect::<pg::Result<Vec<_>>>()?;
-        let mut messages = super::structured_storage::archive_messages_by_sequences(db, &seqs)?
-            .into_values().collect::<Vec<_>>();
-        messages.sort_by(|a,b| {
-            a.pointer("/time/created").and_then(|v| v.as_f64()).unwrap_or(0.)
-                .total_cmp(&b.pointer("/time/created").and_then(|v| v.as_f64()).unwrap_or(0.))
-                .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
-        });
-        if pending_turn_decision(&messages, &summary) { pending.insert(id); }
+    let mut stmt = db.prepare(DECISION_FACTS_SQL)?;
+    let rows = stmt.query_map([ids.to_vec()], |r| Ok((
+        r.get::<_, String>(0)?, r.get::<_, Option<Vec<u8>>>(1)?,
+        r.get::<_, bool>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, bool>(4)?)))?;
+    for row in rows {
+        let (id, summary, stopped, text, needs_input) = row?;
+        let summary = summary.map(String::from_utf8).transpose().map_err(|_| StoreError::Internal)?;
+        if summary.as_deref().is_some_and(|text| suggestion(text).is_some())
+            || factory_protocol::directs::assistant_decision(stopped, text.as_deref().unwrap_or(""), needs_input) {
+            pending.insert(id);
+        }
     }
     Ok(pending)
+}
+
+// One set-based query for every selected chat. Only assistant text needed for
+// Markdown offers and the two signal scalars are read, never tool outputs,
+// attachments, native layouts, reasoning or complete native messages.
+const DECISION_FACTS_SQL: &str = "WITH turns AS MATERIALIZED (
+    SELECT c.id,p.message_id,p.summary_utf8 FROM commands c
+    JOIN command_progress p ON p.command_id=c.id
+    WHERE c.id=ANY($1::text[]) AND (c.state='succeeded'
+        OR c.state='accepted' AND p.phase IN ('finalizing','succeeded'))
+), latest AS MATERIALIZED (
+    SELECT DISTINCT ON (m.command_id,m.message_id) m.command_id,m.message_id,m.sequence
+    FROM turns t JOIN archive_messages m ON m.command_id=t.id
+    WHERE m.child_session_id IS NULL
+    ORDER BY m.command_id,m.message_id,m.sequence DESC
+), headers AS MATERIALIZED (
+    SELECT l.*,n.type_utf8,n.finish_utf8,
+        COALESCE(n.time_created_signed::numeric,n.time_created_unsigned,n.time_created_real::numeric,0) AS created
+    FROM latest l JOIN archive_native n ON n.sequence=l.sequence
+), boundary AS (
+    SELECT DISTINCT ON (command_id) command_id,created,message_id FROM headers
+    WHERE type_utf8=convert_to('user','UTF8') AND left(message_id,19)<>'msg_factory_signal_'
+    ORDER BY command_id,created DESC,message_id DESC
+), assistants AS (
+    SELECT h.* FROM headers h LEFT JOIN boundary b USING(command_id)
+    WHERE h.type_utf8=convert_to('assistant','UTF8')
+        AND (b.command_id IS NULL OR (h.created,h.message_id)>(b.created,b.message_id))
+)
+SELECT t.id,
+    CASE WHEN (anchor.command_id IS NULL AND b.command_id IS NULL
+        OR anchor.command_id IS NOT NULL AND (b.command_id IS NULL
+            OR (anchor.created,anchor.message_id)>(b.created,b.message_id)))
+        AND position(convert_to('yoloforge://direct/','UTF8') in t.summary_utf8)>0
+        THEN t.summary_utf8 END,false,NULL::text,false
+FROM turns t LEFT JOIN boundary b ON b.command_id=t.id
+LEFT JOIN headers anchor ON anchor.command_id=t.id AND anchor.message_id=t.message_id
+UNION ALL SELECT t.id,NULL::bytea,
+    COALESCE(h.finish_utf8=convert_to('stop','UTF8'),false),
+    CASE WHEN h.finish_utf8=convert_to('stop','UTF8') AND EXISTS (
+        SELECT 1 FROM archive_native_content candidate WHERE candidate.sequence=h.sequence
+            AND candidate.type_utf8=convert_to('text','UTF8')
+            AND position(convert_to('yoloforge://direct/','UTF8') in candidate.text_utf8)>0) THEN (
+        SELECT string_agg(convert_from(part.text_utf8,'UTF8'), E'\\n' ORDER BY part.position_0)
+        FROM archive_native_content part WHERE part.sequence=h.sequence
+            AND part.type_utf8=convert_to('text','UTF8')) END,
+    EXISTS(SELECT 1 FROM archive_native_content part
+        JOIN archive_native_content_tool_payload state ON state.sequence=part.sequence AND state.position_0=part.position_0
+            AND state.parent_signed IS NULL AND state.key_utf8=convert_to('state','UTF8')
+        JOIN archive_native_content_tool_payload status ON status.sequence=state.sequence AND status.position_0=state.position_0
+            AND status.parent_signed=state.position_1 AND status.key_utf8=convert_to('status','UTF8')
+            AND status.text_utf8=convert_to('completed','UTF8')
+        JOIN archive_native_content_tool_payload input ON input.sequence=state.sequence AND input.position_0=state.position_0
+            AND input.parent_signed=state.position_1 AND input.key_utf8=convert_to('input','UTF8')
+        JOIN archive_native_content_tool_payload attention ON attention.sequence=input.sequence AND attention.position_0=input.position_0
+            AND attention.parent_signed=input.position_1 AND attention.key_utf8=convert_to('status','UTF8')
+            AND attention.text_utf8=convert_to('needs_input','UTF8')
+        WHERE part.sequence=h.sequence AND part.type_utf8=convert_to('tool','UTF8')
+            AND part.name_utf8=convert_to('factory_turn_signal','UTF8'))
+FROM turns t JOIN assistants h ON h.command_id=t.id";
+
+#[test]
+fn stateless_navigation_decisions_do_not_reconstruct_or_query_each_chat() {
+    assert!(DECISION_FACTS_SQL.contains("c.id=ANY($1::text[])"));
+    assert!(DECISION_FACTS_SQL.contains("m.child_session_id IS NULL"));
+    assert!(DECISION_FACTS_SQL.contains("msg_factory_signal_"));
+    assert!(DECISION_FACTS_SQL.contains("anchor.message_id=t.message_id"));
+    for detail in ["load_layout", "archive_messages_by_sequences", "output_utf8", "reasoning"] {
+        assert!(!DECISION_FACTS_SQL.contains(detail));
+    }
 }
 
 fn project(tx: &Transaction<'_>, id: ProjectId) -> Result<Project> {

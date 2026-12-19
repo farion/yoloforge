@@ -767,18 +767,16 @@ pub(super) fn git(repo: &Path, args: &[&str]) -> Result<(bool, String)> {
     git_env(repo, args, &[])
 }
 
-fn commit_distance(repo: &Path, copy: &str, head: &str) -> Option<wire::CommitDistance> {
+pub(super) fn commit_distance(repo: &Path, copy: &str, head: &str) -> Option<wire::CommitDistance> {
     if !valid_git_oid(copy) || !valid_git_oid(head) || copy.len() != head.len()
         || !repo.join("HEAD").is_file() || repo.join("shallow").exists() { return None; }
-    let output = git_command(repo).args(["--no-replace-objects", "rev-list", "--left-right", "--count",
-        &format!("{copy}...{head}"), "--"]).output().ok()?;
-    if !output.status.success() { return None; }
-    let text = std::str::from_utf8(&output.stdout).ok()?;
+    let text = super::read_observations::git_output(repo, &["--no-replace-objects", "rev-list", "--left-right", "--count",
+        &format!("{copy}...{head}"), "--"])?;
     let (ahead, behind) = text.trim().split_once('\t')?;
     Some(wire::CommitDistance { ahead: ahead.parse().ok()?, behind: behind.parse().ok()? })
 }
 
-fn git_command(repo: &Path) -> Command {
+pub(super) fn git_command(repo: &Path) -> Command {
     let mut command = Command::new("git");
     for (key, _) in std::env::vars_os().filter(|(k,_)| k.to_string_lossy().starts_with("GIT_")) {
         command.env_remove(key);
@@ -1134,47 +1132,30 @@ impl Store {
 
     pub(crate) fn sync_comparison<'a>(&self, id: ProjectId, head: &str,
         commits: impl IntoIterator<Item = &'a str>) -> wire::CommitComparison {
-        let repo = self.2.join(id.to_string());
-        let distances = commits.into_iter().filter(|oid| *oid != head)
-            .collect::<std::collections::BTreeSet<_>>().into_iter()
-            .filter_map(|oid| commit_distance(&repo, oid, head).map(|distance| (oid.to_owned(), distance)))
+        let commits = commits.into_iter().filter(|oid| *oid != head)
+            .collect::<std::collections::BTreeSet<_>>();
+        let observations = commits.iter().map(|oid|
+            ((*oid).to_owned(),self.distance_observation(id,head,oid))).collect();
+        let distances = commits.into_iter()
+            .filter_map(|oid| self.observed_distance(id, head, oid).map(|distance| (oid.to_owned(), distance)))
             .collect();
-        wire::CommitComparison { head: head.into(), distances }
+        wire::CommitComparison { head: head.into(), distances, observations }
     }
 
     pub(crate) fn sync_projects(&self, runner: RunnerId) -> Result<Vec<wire::Project>> {
-        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
-        let db = connection.transaction()?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let projects=super::relational::query_projects(&db,"WHERE NOT p.deleted AND (
-            EXISTS(SELECT 1 FROM project_setups s WHERE s.project_id=p.id)
+            EXISTS(SELECT 1 FROM project_setups s WHERE s.project_id=p.id AND s.runner_id=$1)
             OR p.repository='factory:managed' OR p.repository LIKE 'https://%'
-             OR p.repository LIKE 'ssh://%' OR p.repository LIKE 'git@%') ORDER BY p.rowid",[])?;
+             OR p.repository LIKE 'ssh://%' OR p.repository LIKE 'git@%'
+             OR EXISTS(SELECT 1 FROM project_runner_bindings b WHERE b.project_id=p.id AND b.runner_id=$1)
+             OR EXISTS(SELECT 1 FROM project_mirrors m WHERE m.project_id=p.id AND m.runner_id=$1)) ORDER BY p.rowid",
+             [runner.to_string()])?;
         let mut current_states=super::project_sync_storage::query(&db,"WHERE p.project_id=ANY($1::text[])",
             [projects.iter().map(|project|project.id.to_string()).collect::<Vec<_>>()])?;
-        let now = super::super::unix_ms();
         let mut result = Vec::new();
         for p in projects {
-            let existing = current_states.remove(&p.id);
-            let mut s = existing.clone().unwrap_or_default();
-            if !s.conflict.is_empty()
-                || s.head.is_none() && s.bootstrap_ms != 0 && now >= s.bootstrap_ms.saturating_add(5_000) {
-                if let Some(oid) = s.observed.values().next() {
-                    evaluate_bootstrap(&self.sync_repo(p.id, oid)?, &p, &mut s, now)?;
-                    if existing.as_ref() != Some(&s) {
-                        s.revision=s.revision.checked_add(1).ok_or(StoreError::Internal)?;
-                    }
-                }
-            }
-            if existing.is_none_or(|before| before.revision != s.revision) {
-                save(&db, p.id, &s)?;
-                append_event(&db, "project.sync", &p.id.to_string(), &s.revision)?;
-            }
-            if let Some(head) = s.head.as_deref().filter(|_| s.conflict.is_empty() && p.repository != "factory:managed") {
-                let repo = self.2.join(p.id.to_string());
-                if repo.is_dir() && git(&repo, &["cat-file", "-e", &format!("{head}^{{commit}}")])?.0 {
-                    mark_managed(&db, p.clone(), &s)?;
-                }
-            }
+            let s = current_states.remove(&p.id).unwrap_or_default();
             let mut spec = sources(&p, runner, s);
             if spec.initialize {
                 let preparing: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
@@ -1186,8 +1167,47 @@ impl Store {
             }
             result.push(spec);
         }
-        db.commit()?;
         Ok(result)
+    }
+
+    /// Automatic bootstrap/recovery, never called by runner polling. Compute
+    /// against a read snapshot, then recheck both inputs in a short transaction.
+    pub fn refresh_project_sync_step(&self) -> Result<()> {
+        let after=self.4.lock().map_err(|_|StoreError::Internal)?.sync_after.clone();
+        let input = {
+            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let projects=super::relational::query_projects(&db,"WHERE NOT p.deleted
+                AND ($1::text IS NULL OR p.id>$1) AND (
+                    EXISTS(SELECT 1 FROM project_setups s WHERE s.project_id=p.id)
+                    OR p.repository='factory:managed' OR p.repository LIKE 'https://%'
+                    OR p.repository LIKE 'ssh://%' OR p.repository LIKE 'git@%')
+                ORDER BY p.id LIMIT 1",[after])?;
+            projects.into_iter().map(|p|Ok((state(&db,p.id)?,p))).collect::<Result<Vec<_>>>()?
+        };
+        self.4.lock().map_err(|_|StoreError::Internal)?.sync_after=input.last().map(|(_,p)|p.id.to_string());
+        for (before,p) in input {
+            let mut next=before.clone().unwrap_or_default();
+            if !next.conflict.is_empty() || next.head.is_none() && next.bootstrap_ms!=0 {
+                evaluate_bootstrap(&self.2.join(p.id.to_string()),&p,&mut next,crate::unix_ms())?;
+            }
+            let managed = next.head.as_deref().filter(|_|next.conflict.is_empty() && p.repository!="factory:managed")
+                .is_some_and(|head|super::read_observations::git_output(&self.2.join(p.id.to_string()),
+                    &["cat-file","-e",&format!("{head}^{{commit}}")]).is_some());
+            if before.as_ref()==Some(&next) && !managed {continue;}
+            let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+            let db=connection.transaction()?;
+            if project(&db,p.id)?.revision!=p.revision || state(&db,p.id)?!=before {
+                continue; // An intervening action wins; the periodic worker retries.
+            }
+            if before.as_ref()!=Some(&next) {
+                next.revision=next.revision.checked_add(1).ok_or(StoreError::Internal)?;
+                save(&db,p.id,&next)?;
+                append_event(&db,"project.sync",&p.id.to_string(),&next.revision)?;
+            }
+            if managed {mark_managed(&db,p,&next)?;}
+            db.commit()?;
+        }
+        Ok(())
     }
 
     pub(crate) fn sync_offer(&self, runner: RunnerId, id: ProjectId, input: wire::Input, bundle: Option<&Path>) -> Result<wire::State> {
@@ -1211,7 +1231,7 @@ impl Store {
         }
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let p = project(&db, id)?;
-        let s = state(&db, id)?.ok_or(StoreError::NotFound)?;
+        let s = state(&db, id)?.unwrap_or_default();
         let key = source_key(&sources(&p, runner, s.clone()))?;
         let previous = s.observed.get(&key).cloned();
         let repo = self.sync_repo(id, &input.oid)?;
@@ -1228,7 +1248,7 @@ impl Store {
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = connection.transaction()?;
         let current = project(&db, id)?;
-        let mut s = state(&db, id)?.ok_or(StoreError::NotFound)?;
+        let mut s = state(&db, id)?.unwrap_or_default();
         if p.repository != current.repository || p.base_branch != current.base_branch
             || source_key(&sources(&current, runner, s.clone()))? != key {
             return Err(StoreError::WorkConflict);

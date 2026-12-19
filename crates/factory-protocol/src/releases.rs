@@ -241,8 +241,10 @@ pub struct Detail {
     pub log: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Overview {
+    #[serde(default)]
+    pub next_before: Option<RequestId>,
     #[serde(default)]
     pub handoffs: Vec<crate::project_checks::Handoff>,
     #[serde(default)]

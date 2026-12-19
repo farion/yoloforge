@@ -32,7 +32,8 @@ fn refresh(app:&mut App,project:ProjectId) {
     tab.merger_reading=true;
     tab.merger_poll=Instant::now();
     let before=tab.merger_git_before;
-    app.backend.project_merger(project,requests(app,project),before);
+    let tasks_before=tab.merger_tasks_before;
+    app.backend.project_merger_tasks(project,requests(app,project),before,tasks_before);
 }
 
 pub(crate) fn refresh_after_cleanup(app: &mut App) {
@@ -40,6 +41,7 @@ pub(crate) fn refresh_after_cleanup(app: &mut App) {
     for project in projects {
         if let Some(tab) = app.tabs.iter_mut().find(|tab|tab.merger && tab.project==project) {
             tab.merger_git_before = None;
+            tab.merger_tasks_before=None;
         }
         refresh(app, project);
     }
@@ -132,6 +134,8 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
                     tab.merger_prompt_request=old.merger_prompt_request;
                     tab.merger_sent_prompt=old.merger_sent_prompt.take();
                     tab.merger_git_before=old.merger_git_before;
+                    tab.merger_tasks_before=old.merger_tasks_before;
+                    tab.merger_tasks_next=old.merger_tasks_next;
                     tab.merger_cleared_through_ms=old.merger_cleared_through_ms;
                     tab.merger_preparing=old.merger_preparing;
                     tab.merger_blocker=old.merger_blocker.take();
@@ -147,7 +151,8 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
                 app.tabs[index].awaiting_session=false;
                 app.backend.session_context(root,None);
             }
-            if app.tabs[index].merger_git_before==view.git_before {
+            if app.tabs[index].merger_git_before==view.git_before && app.tabs[index].merger_tasks_before==view.tasks_before {
+                app.tabs[index].merger_tasks_next=view.tasks_next_before;
                 for git in view.git_operations {
                     if !app.tabs[index].merger_git.iter().any(|g|g.sequence==git.sequence) {app.tabs[index].merger_git.push(std::sync::Arc::new(git));}
                 }
@@ -624,9 +629,12 @@ pub(crate) fn page_controls(ui: &mut egui::Ui, app: &mut App, index: usize) {
     }
     let project=tab.project;
     let (older,newest)=(tab.merger_git_next,tab.merger_git_before.is_some());
-    if older.is_none() && !newest {return;}
+    let task_older=tab.merger_tasks_next;
+    let task_newest=tab.merger_tasks_before.is_some();
+    if older.is_none() && !newest && task_older.is_none() && !task_newest {return;}
     let blocked=design::offline(app.online);
     let mut page=None;
+    let mut tasks_page=None;
     ui.horizontal_wrapped(|ui| {
         if let Some(before)=older {
             if design::button(ui,egui::Button::new(crate::tr!("Ältere Factory-Schritte")),blocked).clicked() {
@@ -636,10 +644,23 @@ pub(crate) fn page_controls(ui: &mut egui::Ui, app: &mut App, index: usize) {
         if newest && design::button(ui,egui::Button::new(crate::tr!("Neueste Factory-Schritte")),blocked).clicked() {
             page=Some(None);
         }
+        if let Some(before)=task_older {
+            if design::button(ui,egui::Button::new(crate::tr!("Ältere Integrationen")),blocked).clicked() {
+                tasks_page=Some(Some(before));
+            }
+        }
+        if task_newest && design::button(ui,egui::Button::new(crate::tr!("Neueste Integrationen")),blocked).clicked() {
+            tasks_page=Some(None);
+        }
     });
     if let Some(before)=page {
         app.tabs[index].merger_git_before=before;
         app.tabs[index].merger_git_next=None;
+        refresh(app,project);
+    }
+    if let Some(before)=tasks_page {
+        app.tabs[index].merger_tasks_before=before;
+        app.tabs[index].merger_tasks_next=None;
         refresh(app,project);
     }
 }
@@ -870,6 +891,21 @@ pub(crate) fn load_git_log(ctx:&egui::Context,app:&mut App) {
 pub(crate) fn load_intent_validation_log(ctx:&egui::Context,app:&mut App) {
     let selected=egui::Id::new("intent-validation-log-selected");
     let pending=egui::Id::new("intent-validation-log-pending");
+    let sampled=egui::Id::new("validation-detail-sampled");
+    if ctx.data(|d|d.get_temp::<(u64,RequestId,String)>(pending)).is_none() {
+        if let Some(run)=ctx.data(|d|d.get_temp::<factory_protocol::project_checks::Run>(script_dialog_id())) {
+            let last=ctx.data(|d|d.get_temp::<(RequestId,std::time::Instant)>(sampled));
+            let due=last.is_none_or(|(id,at)|id!=run.id || at.elapsed().as_secs()>=3);
+            if due && app.online {
+                let id=app.next_request;app.next_request+=1;
+                app.backend.request(id,"GET".into(),format!("/v1/projects/{}/validations?run={}",run.project,run.id),serde_json::Value::Null);
+                ctx.data_mut(|d| {
+                    d.insert_temp(pending,(id,run.id,app.server.clone()));
+                    d.insert_temp(sampled,(run.id,std::time::Instant::now()));
+                });
+            }
+        }
+    }
     if let Some(run)=ctx.data_mut(|d|d.remove_temp::<RequestId>(selected)) {
         if let Some(tab)=app.active_tab.checked_sub(1).and_then(|i|app.tabs.get(i)) {
             if app.online {
@@ -906,7 +942,8 @@ pub(crate) fn show_script_dialog(ctx:&egui::Context,app:&App) {
     } else {
         app.releases.overviews.get(&cached.project)?.validations.iter().find(|r|r.id==cached.id)
     });
-    let run=observed.unwrap_or(&cached);
+    let mut run=observed.unwrap_or(&cached).clone();
+    if run.log.is_empty() {run.log=cached.log.clone();}
     let state=validation_status(&run.state);
     let size=crate::design::dialog_content_size(ctx.content_rect().size());
     let modal=egui::Modal::new(script_dialog_id().with(run.id))

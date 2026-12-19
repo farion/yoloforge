@@ -43,6 +43,15 @@ struct Inner {
     copilot_test_upstream: Option<String>,
     pending: tokio::sync::Mutex<BTreeMap<String, PendingAuth>>,
     usage_cache: tokio::sync::Mutex<BTreeMap<String, usage::Cached>>,
+    usage_view: tokio::sync::Mutex<usage::UsageView>,
+    status_observations: tokio::sync::Mutex<BTreeMap<(String,Option<String>), StatusObservation>>,
+}
+
+struct StatusObservation {
+    state: &'static str,
+    checked: Option<u64>,
+    sampled: Option<std::time::Instant>,
+    loading: bool,
 }
 
 impl Gateway {
@@ -91,6 +100,8 @@ impl Gateway {
             copilot_test_upstream: None,
             pending: Default::default(),
             usage_cache: Default::default(),
+            usage_view: Default::default(),
+            status_observations: Default::default(),
         })))
     }
 
@@ -276,6 +287,38 @@ impl Gateway {
         } else {
             "unavailable"
         }
+    }
+
+    /// UI status never waits for the credential inventory or provider RPC.
+    /// Cache only the resulting state, never the inventory or authorization data.
+    async fn observed_access_status(&self, store: Store, alias: String) -> Value {
+        let binding=self.binding(store.clone(),alias.clone()).await;
+        let key=(alias.clone(),binding);
+        let mut cache=self.0.status_observations.lock().await;
+        cache.retain(|(name,id),_|name!=&alias || id==&key.1);
+        let entry=cache.entry(key.clone()).or_insert(StatusObservation {
+            state:"checking",checked:None,sampled:None,loading:false,
+        });
+        if !entry.loading && entry.sampled.is_none_or(|sampled|sampled.elapsed()>=Duration::from_secs(30)) {
+            entry.loading=true;
+            let gateway=self.clone();
+            tokio::spawn(async move {
+                let started=std::time::Instant::now();
+                let state=tokio::time::timeout(Duration::from_secs(15),gateway.access_status(store,alias))
+                    .await.unwrap_or("unavailable");
+                if crate::read_diagnostics::enabled() {
+                    eprintln!("factory_read_work operation=provider_status duration_us={} succeeded={}",
+                        started.elapsed().as_micros(),matches!(state,"ready"|"local_only"|"not_connected"));
+                }
+                if let Some(entry)=gateway.0.status_observations.lock().await.get_mut(&key) {
+                    entry.state=state;
+                    entry.checked=Some(crate::unix_ms());
+                    entry.sampled=Some(std::time::Instant::now());
+                    entry.loading=false;
+                }
+            });
+        }
+        json!({"state":entry.state,"checked_unix_ms":entry.checked,"refreshing":entry.loading})
     }
 
     fn oauth(&self, alias: &str, suffix: &str) -> reqwest::RequestBuilder {
@@ -968,7 +1011,7 @@ pub(super) async fn status(
             "Factory model gateway not configured",
         );
     };
-    private_json(json!({"state": gateway.access_status(app.store, alias).await}))
+    private_json(gateway.observed_access_status(app.store, alias).await)
 }
 
 #[derive(Deserialize)]
@@ -1601,6 +1644,8 @@ mod tests {
             copilot_test_upstream: None,
             pending: Default::default(),
             usage_cache: Default::default(),
+            usage_view: Default::default(),
+            status_observations: Default::default(),
         }));
         let (factory, server) = serve(crate::router_with_model_gateway(
             admin,

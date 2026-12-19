@@ -356,6 +356,14 @@
             }
           },
           {
+            "name": "overview_page_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "independent_sync_status",
             "in": "query",
             "required": false,
@@ -13195,6 +13203,14 @@
               ],
               "default": "1"
             }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/core.RequestId"
+            }
           }
         ],
         "responses": {
@@ -13562,6 +13578,14 @@
           },
           {
             "name": "run",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/core.RequestId"
+            }
+          },
+          {
+            "name": "before",
             "in": "query",
             "required": false,
             "schema": {
@@ -40001,6 +40025,16 @@
               }
             ]
           },
+          "validation_script_observation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.project_sync.ObservationStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "has_logo": {
             "type": "boolean"
           },
@@ -40275,6 +40309,9 @@
       "protocol.desktop_reads.ViewQuery": {
         "type": "object",
         "properties": {
+          "overview_page_only": {
+            "type": "boolean"
+          },
           "independent_sync_status": {
             "type": "boolean"
           },
@@ -42658,6 +42695,12 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/protocol.project_sync.CommitDistance"
             }
+          },
+          "observations": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/protocol.project_sync.ObservationStatus"
+            }
           }
         },
         "required": [
@@ -43478,6 +43521,17 @@
       "protocol.project_sync.MergerQuery": {
         "type": "object",
         "properties": {
+          "tasks_before": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "requests": {
             "type": "array",
             "items": {
@@ -43573,6 +43627,28 @@
       "protocol.project_sync.MergerView": {
         "type": "object",
         "properties": {
+          "tasks_before": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tasks_next_before": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cleared_through_ms": {
             "anyOf": [
               {
@@ -43689,6 +43765,16 @@
         },
         "required": [
           "preparing"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.ObservationStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "running",
+          "ready",
+          "failed"
         ],
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
       },

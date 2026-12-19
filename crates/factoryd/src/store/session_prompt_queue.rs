@@ -411,19 +411,47 @@ fn stateless_prompt_delivery_actions_and_observations_preserve_custody() {
 }
 
 pub(super) fn delivery_states(db: &Connection, commands: Option<&[String]>) -> Result<Vec<PromptDeliveryState>> {
-    let mut statement=db.prepare("SELECT q.sequence,q.command_id,q.request_id,d.operation_id,
-        d.requested,d.actual,d.pending,d.error,q.prompt_utf8,d.interrupt_dispatched FROM session_prompt_deliveries d
+    delivery_projection(db, commands, true)
+}
+
+/// List/status callers need action state, not the queued input or terminal history.
+/// The explicit session delivery endpoint retains the complete content.
+pub(super) fn delivery_metadata(db: &Connection, commands: &[String]) -> Result<Vec<PromptDeliveryState>> {
+    delivery_projection(db, Some(commands), false)
+}
+
+fn delivery_projection(db: &Connection, commands: Option<&[String]>, detail: bool) -> Result<Vec<PromptDeliveryState>> {
+    if commands.is_some_and(|ids| ids.is_empty()) { return Ok(vec![]); }
+    let distinct=if detail {""} else {"DISTINCT ON (q.command_id)"};
+    let order=if detail {"q.sequence"} else {"q.command_id,q.sequence DESC"};
+    let mut statement=db.prepare(&format!("SELECT {distinct} q.sequence,q.command_id,q.request_id,d.operation_id,
+        d.requested,d.actual,d.pending,
+        CASE WHEN $2 OR char_length(d.error)<=320 THEN d.error ELSE left(d.error,319)||'…' END,
+        CASE WHEN $2 THEN q.prompt_utf8 ELSE ''::bytea END,
+        d.interrupt_dispatched FROM session_prompt_deliveries d
         JOIN session_prompt_queue q ON q.sequence=d.sequence
-        WHERE ($1::text[] IS NULL OR q.command_id=ANY($1::text[])) ORDER BY q.sequence")?;
-    let rows=statement.query_map([commands.map(|ids|ids.to_vec())],|r|Ok((
+        WHERE ($1::text[] IS NULL OR q.command_id=ANY($1::text[]))
+            AND ($2 OR d.pending OR d.actual IN ('queue','steer','interrupt'))
+        ORDER BY {order}"))?;
+    let rows=statement.query_map(params![commands.map(|ids|ids.to_vec()),detail],|r|Ok((
         r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,
-        r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,bool>(6)?,r.get::<_,Option<String>>(7)?,r.get::<_,Vec<u8>>(8)?,r.get::<_,bool>(9)?)))?;
-    rows.map(|row|{
-        let(sequence,command,prompt,operation,requested,actual,pending,error,text,interrupt_dispatched)=row?;
-        let mut names=db.prepare("SELECT name FROM session_prompt_queue_attachments WHERE sequence=$1 ORDER BY kind,position")?;
-        let attachments=names.query_map([sequence],|r|r.get::<_,String>(0))?.collect::<pg::Result<Vec<_>>>()?;
+        r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,bool>(6)?,r.get::<_,Option<String>>(7)?,r.get::<_,Vec<u8>>(8)?,r.get::<_,bool>(9)?)))?
+        .collect::<pg::Result<Vec<_>>>()?;
+    let mut attachments=std::collections::BTreeMap::<u64,Vec<String>>::new();
+    if detail && !rows.is_empty() {
+        let sequences=rows.iter().map(|row|row.0.to_string()).collect::<Vec<_>>();
+        let mut names=db.prepare("SELECT sequence,name FROM session_prompt_queue_attachments
+            WHERE sequence=ANY($1::text[]::bigint[]) ORDER BY sequence,kind,position")?;
+        for row in names.query_map([sequences],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))? {
+            let (sequence,name)=row?;
+            attachments.entry(sequence).or_default().push(name);
+        }
+    }
+    rows.into_iter().map(|row|{
+        let(sequence,command,prompt,operation,requested,actual,pending,error,text,interrupt_dispatched)=row;
         Ok(PromptDeliveryState {sequence,
-            prompt:String::from_utf8(text).map_err(|_|StoreError::Internal)?,attachments,
+            prompt:String::from_utf8(text).map_err(|_|StoreError::Internal)?,
+            attachments:attachments.remove(&sequence).unwrap_or_default(),
             command_id:command.parse().map_err(|_|StoreError::Internal)?,
             prompt_request_id:prompt.parse().map_err(|_|StoreError::Internal)?,
             operation_id:operation.parse().map_err(|_|StoreError::Internal)?,

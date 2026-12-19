@@ -34,6 +34,7 @@ POSTGRES_RUNNER_TESTS = (
 def source_checks(verify_java=False):
     python = sys.executable
     return [
+        [python, "scripts/test-read-boundaries.py"],
         [python, "docs/api/generate.py", "--check"],
         [python, "-m", "unittest", "discover", "-s", "docs/api", "-p", "test_*.py"],
         [python, "scripts/generate-intent-states.py", "--check",

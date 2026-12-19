@@ -259,9 +259,23 @@ fn load_release_attributes(db: &Connection, ids: Vec<String>) -> Result<BTreeMap
 }
 
 pub(super) fn query_releases(db: &Connection, predicate: &str, values: impl pg::Params) -> Result<Vec<(Release, String, bool)>> {
+    release_projection(db,predicate,values,true)
+}
+
+pub(super) fn release_metadata(db: &Connection, predicate: &str, values: impl pg::Params) -> Result<Vec<Release>> {
+    Ok(release_projection(db,predicate,values,false)?.into_iter().map(|(release,_,_)|release).collect())
+}
+
+fn release_projection(db: &Connection, predicate: &str, values: impl pg::Params, detail: bool) -> Result<Vec<(Release, String, bool)>> {
+    // Exact announcement contract, including matching RESUME_TAG and CRLF.
+    // Evaluate only the bounded selected page; never transfer log bodies to Rust.
+    let tag=if detail {"NULL::text"} else {
+        r"substring(log from '(?n)^Release (v[0-9]+\.[0-9]+\.[0-9]+): Bei einem Fehler nach dem Tag dasselbe Release mit RESUME_TAG=\1 wiederholen\.\r?$')"
+    };
+    let log=if detail {"log"} else {"''::text AS log"};
     let mut stmt = db.prepare(&format!(
         "SELECT id,project_id,runner_id,status,started_ms::text AS started_ms,script,
-            checkout_commit,checkout_dirty,log,active<>0 AS is_active,cancelled<>0 AS is_cancelled
+            checkout_commit,checkout_dirty,{log},{tag} AS tag,active<>0 AS is_active,cancelled<>0 AS is_cancelled
          FROM project_releases {predicate}"
     ))?;
     let mut items = stmt.query_map(values, |row| {
@@ -279,7 +293,7 @@ pub(super) fn query_releases(db: &Connection, predicate: &str, values: impl pg::
                 script: row.get("script")?,
                 checkout_commit: row.get("checkout_commit")?,
                 checkout_dirty: row.get("checkout_dirty")?,
-                tag: None,
+                tag: row.get("tag")?,
                 attributes: BTreeMap::new(),
             },
             row.get::<_, String>("log")?,

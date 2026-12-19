@@ -372,19 +372,42 @@ pub fn pending_turn_decision(messages: &[serde_json::Value], completed_answer: &
             let Some(parts) = message["content"].as_array() else { continue; };
             let text = parts.iter().filter(|p| p["type"] == "text")
                 .filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n");
-            pending |= message["finish"] == "stop" && suggestion(&text).is_some();
-            pending |= parts.iter().any(|p| p["type"] == "tool"
+            let needs_input = parts.iter().any(|p| p["type"] == "tool"
                 && p["name"] == "factory_turn_signal" && p["state"]["status"] == "completed"
                 && p["state"]["input"]["status"] == "needs_input");
+            pending |= assistant_decision(message["finish"] == "stop", &text, needs_input);
         }
     }
     pending || suggestion(completed_answer).is_some()
+}
+
+/// Minimal facts shared by native rendering and relational navigation reads.
+/// Completion/idle never clears a previous decision; only a genuine user turn does.
+pub fn assistant_decision(stopped: bool, text: &str, needs_input: bool) -> bool {
+    needs_input || stopped && suggestion(text).is_some()
 }
 
 #[cfg(test)]
 mod decision_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn minimal_assistant_facts_match_native_decision_semantics() {
+        for text in ["Fertig.","Bereit.\n\n[Release anlegen](yoloforge://direct/release)",
+            "Weiter.\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)",
+            "```md\nWeiter.\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)"] {
+            for stopped in [false,true] {
+                for needs_input in [false,true] {
+                    let mut native=answer(text);
+                    native["finish"]=json!(if stopped {"stop"} else {"tool-calls"});
+                    native["content"].as_array_mut().unwrap().extend(signal(if needs_input {"needs_input"} else {"idle"})["content"]
+                        .as_array().unwrap().iter().cloned());
+                    assert_eq!(assistant_decision(stopped,text,needs_input),pending_turn_decision(&[native],""));
+                }
+            }
+        }
+    }
 
     fn answer(text: &str) -> serde_json::Value {
         json!({"type":"assistant","finish":"stop","content":[{"type":"text","text":text}]})

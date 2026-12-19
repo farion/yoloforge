@@ -71,22 +71,43 @@ pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool,
 
 pub(super) fn integration_progress(db: &Connection, project: ProjectId, paused: bool, blocker: Option<&str>, sequence: Option<u64>)
     -> Result<Option<wire::MergerIntegrationProgress>> {
+    Ok(progress_items(db,project,paused,blocker,sequence,None)?.into_iter().next())
+}
+
+pub(super) fn progress_for_integrations(db: &Connection, project: ProjectId, paused: bool, ids: &[u64])
+    -> Result<std::collections::BTreeMap<u64,wire::MergerIntegrationProgress>> {
+    if ids.is_empty() {return Ok(Default::default());}
+    Ok(progress_items(db,project,paused,None,None,Some(ids))?.into_iter().map(|item|(item.integration,item)).collect())
+}
+
+fn progress_items(db: &Connection, project: ProjectId, paused: bool, blocker: Option<&str>, sequence: Option<u64>, selected: Option<&[u64]>)
+    -> Result<Vec<wire::MergerIntegrationProgress>> {
     let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
     // Prefer actual work over queued entries. If nothing runs, show the head
     // of the queue, not the newest submission behind it.
-    let item=db.query_row(&format!("WITH candidates AS (
-         SELECT * FROM project_integrations WHERE project_id=$1 AND ($3::bigint IS NULL OR sequence=$3) AND status<>'integrated'
+    let limit=if selected.is_some() {""} else {"LIMIT 1"};
+    let items=db.prepare(&format!("WITH candidates AS (
+         SELECT * FROM project_integrations WHERE project_id=$1 AND ($3::bigint IS NULL OR sequence=$3)
+            AND ($4::text[] IS NULL OR sequence=ANY($4::text[]::bigint[])) AND status<>'integrated'
          UNION ALL (SELECT * FROM project_integrations WHERE project_id=$1 AND status='integrated'
+              AND $4::text[] IS NULL
              AND ($3::bigint IS NULL OR sequence=$3)
             ORDER BY sequence DESC LIMIT 1))
         SELECT {fields},activity.working,i.processing_failed,
         EXISTS(SELECT 1 FROM project_sync s WHERE s.project_id=i.project_id AND s.head IS NOT NULL)
             AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=i.project_id),
-        ({PERSONAL_RETRYABLE}),p.base_branch,v.state,COALESCE(ce.blocker,pe.blocker)
+         ({PERSONAL_RETRYABLE}),p.base_branch,
+         COALESCE(v.state,CASE WHEN cached.state='succeeded' THEN 'succeeded' END),COALESCE(ce.blocker,pe.blocker)
         FROM candidates i JOIN projects p ON p.id=i.project_id
         LEFT JOIN LATERAL (SELECT state FROM project_validation_runs
             WHERE integration=i.sequence AND commit_oid=i.resolution_oid AND i.status='proposed'
-            ORDER BY sequence DESC LIMIT 1) v ON true
+             ORDER BY sequence DESC LIMIT 1) v ON true
+         LEFT JOIN LATERAL (SELECT checked_run.state FROM project_integrations checked
+             JOIN project_validation_runs checked_run ON checked_run.integration=checked.sequence
+             WHERE checked.project_id=i.project_id AND i.status='proposed' AND v.state IS NULL
+                AND checked_run.commit_oid=COALESCE(i.result_oid,i.resolution_oid,i.oid)
+                AND checked_run.state IN ('succeeded','failed','script_error')
+             ORDER BY checked_run.sequence DESC LIMIT 1) cached ON true
         LEFT JOIN commands mc ON mc.id=i.merger_command
         LEFT JOIN commands mp ON mp.id=i.merger_prepare
         LEFT JOIN factory_merger_executions ce ON ce.command_id=mc.id
@@ -97,8 +118,9 @@ pub(super) fn integration_progress(db: &Connection, project: ProjectId, paused: 
             WHEN 'conflict' THEN (mc.state='accepted' AND ce.command_id IS NOT NULL AND ce.blocker IS NULL)
                 OR (mp.state='accepted' AND pe.command_id IS NOT NULL AND pe.blocker IS NULL)
             ELSE false END,false) AS working) activity
-        ORDER BY activity.working DESC, (i.status='integrated'), i.sequence ASC LIMIT 1"),
-         params![project.to_string(),crate::unix_ms(),sequence], |row| {
+         ORDER BY activity.working DESC, (i.status='integrated'), i.sequence ASC {limit}"))?
+          .query_map(params![project.to_string(),crate::unix_ms(),sequence,
+              selected.map(|ids|ids.iter().map(ToString::to_string).collect::<Vec<_>>())], |row| {
             let item=decode(row)?;
             let working:bool=row.get(8)?;
             let failed:bool=row.get(9)?;
@@ -118,25 +140,23 @@ pub(super) fn integration_progress(db: &Connection, project: ProjectId, paused: 
                 commit:Some(item.result.or(item.resolution).unwrap_or(item.oid)),validation_state:row.get(13)?,
                 branch:row.get(12)?,target_confirmed:item.target_confirmed,working,
                 blocker:reason.map(str::to_owned),delivery_reason:item.delivery_reason})
-        }).optional()?;
-    let mut item=item;
-    if let Some(item)=item.as_mut().filter(|item|item.status==Status::Conflict && !item.working && item.blocker.is_none()) {
+        })?.collect::<pg::Result<Vec<_>>>()?;
+    let mut items=items;
+    if items.iter().any(|item|item.status==Status::Conflict && !item.working && item.blocker.is_none()) {
         let available=models::role_selection(db,project,MERGER_ROLE).and_then(|selection| {
             if let Some(model)=&selection {models::require_available(db,model)?;}
             Ok(selection.is_some())
         });
         match available {
             Ok(true)=>{},
-            Ok(false)|Err(StoreError::Invalid(_))=>item.blocker=Some("model_missing".into()),
+            Ok(false)|Err(StoreError::Invalid(_))=>for item in items.iter_mut()
+                .filter(|item|item.status==Status::Conflict && !item.working && item.blocker.is_none()) {
+                item.blocker=Some("model_missing".into());
+            },
             Err(error)=>return Err(error),
         }
     }
-    if let Some(item)=item.as_mut().filter(|item|item.status==Status::Proposed && item.validation_state.is_none()) {
-        if super::project_checks::succeeded(db,item.integration,item.commit.as_deref().ok_or(StoreError::Internal)?)? {
-            item.validation_state=Some("succeeded".into());
-        }
-    }
-    Ok(item)
+    Ok(items)
 }
 
 fn base(db: &Connection, project: ProjectId) -> Result<String> {
@@ -649,7 +669,7 @@ impl Store {
                 your result: {}. Resolve the script integration conflict without weakening validation or tests.",
                 repairs.join(", "))};
             db.execute_batch("SAVEPOINT start_project_merger")?;
-            match super::project_merger::enqueue(&db,id,format!("{PERSONAL_MERGER_PREFIX}{sequence} {pinned} {oid}\n\n{}",
+            match super::project_merger::enqueue_integration(&db,id,sequence,format!("{PERSONAL_MERGER_PREFIX}{sequence} {pinned} {oid}\n\n{}",
                 format!("{}{validation}{script_repairs}",embedded_prompt!("merger/project-integration.md",base=pinned,source=oid)))) {
                 Ok(command)=>{
                     if let Some(command)=&command {super::agent_policy::claim(&db,cause,command.id)?;}
