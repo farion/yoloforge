@@ -5185,6 +5185,7 @@
   "Ältere Einträge werden gerade geladen.": ["Ältere Einträge werden gerade geladen.", "Older entries are loading."],
   "Ältere Einträge laden...": ["Ältere Einträge laden...", "Load older entries..."],
   "Weitere laden": ["Weitere laden", "Load more"],
+  "[ausgeführt]": ["[ausgeführt]", "[executed]"],
   "Folge-Intent erstellen …": ["Folge-Intent erstellen …", "Create follow-up Intent …"],
   "Release anlegen": ["Release anlegen", "Create release"],
   "Sende zuerst einen Prompt in dieser Session.": ["Sende zuerst einen Prompt in dieser Session.", "Send a prompt in this session first."],

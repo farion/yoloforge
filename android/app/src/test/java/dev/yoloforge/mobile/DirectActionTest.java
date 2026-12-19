@@ -10,6 +10,19 @@ public final class DirectActionTest {
     private static final String INTENT="[Folge-Intent erstellen](yoloforge://direct/follow-up)";
     private static final String RELEASE="[Release anlegen](yoloforge://direct/release)";
 
+    @Test public void unavailableActionsAreRemovedAndOnlyLatestReplyCanOfferOne() throws Exception {
+        String text="Weiter.\n\n"+INTENT;
+        JSONObject answer=new JSONObject().put("type","assistant").put("finish","stop").put("text",text);
+        JSONObject user=new JSONObject().put("type","user").put("text","Weiter");
+        JSONObject idle=new JSONObject().put("type","idle");
+        assertEquals("Weiter.",DirectAction.visible(text,null));
+        assertEquals(0,DirectAction.latestMessage(java.util.List.of(answer,idle)));
+        assertEquals(-1,DirectAction.latestMessage(java.util.List.of(answer,user,idle)));
+        assertEquals(-1,DirectAction.latestMessage(java.util.List.of(answer,new JSONObject()
+            .put("type","assistant").put("text","Noch am Arbeiten"))));
+        assertEquals(2,DirectAction.latestMessage(java.util.List.of(answer,user,answer,idle)));
+    }
+
     @Test public void opensOnlyTheExactTerminalActionAndKeepsTheBrief(){
         String brief="Suche verbessern\n\nErgebnisliste nach Datum sortieren.";
         DirectAction intent=DirectAction.parse(brief+"\n\n"+INTENT);

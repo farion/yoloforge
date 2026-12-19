@@ -455,7 +455,11 @@ Ein Chat benutzt einen eigenen Arbeitsbereich und erzeugt für seine Prompts
 keine Intents. Berechtigungen werden direkt im Tab entschieden.
 Bei größerem Umsetzungsbedarf bietet der Agent **Folge-Intent erstellen …** unter
 seiner Antwort an. Der Link öffnet das normale Intent-Formular mit dem Briefing
-aus dieser Antwort. Dieselbe Aktion im Session-Menü verwendet den letzten
+aus dieser Antwort. Aktionslinks stehen nur unter der letzten abgeschlossenen
+Antwort. Ein Klick deaktiviert den Link auf diesem Gerät dauerhaft mit
+**[ausgeführt]**; ein weiterer Prompt oder die Archivierung entfernt ihn.
+Interne Aktionslinks öffnen niemals den Browser.
+Dieselbe Aktion im Session-Menü verwendet den letzten
 verfügbaren Vorschlag oder lässt einen neuen aus dem Verlauf formulieren.
 Dort lässt er sich bearbeiten, als Entwurf speichern oder einreihen. **Release
 anlegen** öffnet das Release-Formular des Projekts mit dessen Standardwerten;

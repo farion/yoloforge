@@ -77,7 +77,7 @@ impl<'a> Cell<'a> {
                 }
                 Event::End(TagEnd::Link) => {
                     if let Some((start, url)) = link.take() {
-                        links.push((start..chars, url));
+                        if !url.starts_with("yoloforge:") { links.push((start..chars, url)); }
                     }
                     continue;
                 }
