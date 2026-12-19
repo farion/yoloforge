@@ -8,6 +8,25 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public final class OpenCodeTranscriptTest {
+    @Test public void executionCompletionStopsActivityWithoutNativeHistoryMarkers() throws Exception {
+        assertFalse(OpenCodeTranscript.executionFinished(null));
+        for(String state:new String[]{"pending","accepted","succeeded","failed"}){
+            for(String phase:new String[]{"starting","running","waiting_input","finalizing","succeeded","failed","interrupted"}){
+                JSONObject command=new JSONObject().put("state",state)
+                    .put("agent_progress",new JSONObject().put("phase",phase));
+                boolean ended=java.util.List.of("succeeded","failed").contains(state)
+                    ||java.util.List.of("succeeded","failed","interrupted").contains(phase);
+                assertEquals(state+"/"+phase,ended,OpenCodeTranscript.executionFinished(command));
+                var turn=new OpenCodeTranscript.ActivityTurn();
+                if(OpenCodeTranscript.executionFinished(command))turn.complete();
+                var nativeTool=new JSONObject("{\"type\":\"tool\",\"state\":{\"status\":\"running\"}}");
+                var activity=new OpenCodeTranscript.Activity("tool",nativeTool,"",null,"partial",null,turn);
+                assertEquals(!ended,activity.running());
+                assertEquals("running",nativeTool.getJSONObject("state").getString("status"));
+            }
+        }
+    }
+
     @Test public void sharedTurnOutcomesMatchDesktopWithoutLosingUnknownContent() throws Exception {
         try(var stream=getClass().getResourceAsStream("/opencode-turn-outcomes.json")){
             assertNotNull("Shared desktop/Android fixtures",stream);

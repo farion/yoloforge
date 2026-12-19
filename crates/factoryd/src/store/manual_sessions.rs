@@ -194,7 +194,7 @@ pub(super) fn advance_recovered_implementations(tx: &Transaction<'_>) -> Result<
 }
 
 fn recovery_ready_for_review(command: &RunnerCommand) -> bool {
-    command.state==CommandState::Succeeded
+    implementation_complete(command)
         && matches!(&command.result,Some(CommandOutput::Agent{agent})
             if agent.summary.lines().next()==Some(PUBLICATION_PREPARED_PREFIX))
 }

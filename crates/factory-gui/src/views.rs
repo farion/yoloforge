@@ -366,7 +366,7 @@ impl App {
                                 if let Some(cursor) = page.history.next_before {
                                     if ui.button(crate::tr!("Ältere Einträge laden...")).clicked() { older = Some(cursor); }
                                 }
-                                for row in conversation::display_rows(&rows, false) {
+                                for row in conversation::display_rows_with_execution(&rows, false, self.snapshot.as_deref()) {
                                     conversation::show_display_row(ui, self, &row, false, true);
                                 }
                                 for asset in &page.files {
@@ -3895,7 +3895,7 @@ impl App {
             .auto_shrink([false, false])
             .animated(!history_prepended && !jump_to_end && !selecting && !activity_layout)
             .stick_to_bottom(follow && !selecting);
-        let display_rows = conversation::display_rows(&rows, show_versions);
+        let display_rows = conversation::display_rows_with_execution(&rows, show_versions, self.snapshot.as_deref());
         let anchor_id = ui.make_persistent_id(("session-history-anchor", root));
         let prior_anchor = if history_prepended && !jump_to_end {
             ui.data(|data| data.get_temp::<Option<(egui::Id, f32)>>(anchor_id)).flatten()

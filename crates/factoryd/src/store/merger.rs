@@ -39,7 +39,7 @@ pub(super) fn reviewed_source(tx: &Connection, command: &RunnerCommand) -> Resul
               AND e.command_id=$3))",
         params![source.to_string(), command.stream_id.to_string(), approval.id.to_string()],
     )?.pop();
-    Ok(approved.map(|s| (approval, s)))
+    Ok(approved.filter(implementation_complete).map(|s| (approval, s)))
 }
 
 fn failed_merger_attempts(tx: &Connection, stream: StreamId, source: CommandId) -> Result<u32> {

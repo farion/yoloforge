@@ -94,6 +94,9 @@ fn previous_implementation(j: &Journal, record: &Record, managed: bool) -> Resul
 }
 
 fn source_plan(j: &Journal, record: &Record, source: CommandId) -> Result<Plan> {
+    let execution = j.record(source)?.context("Original implementation record unavailable")?;
+    ensure!(!session_stopped_without_result(&execution.result),
+        "Interrupted implementation must resume before integration");
     let plan: Plan = load(j, source)?.context("Original publication snapshot unavailable on this runner")?;
     ensure!(!plan.published && plan.stream == record.command.stream_id && plan.epoch == record.command.ownership_epoch,
         "Merger source no longer belongs to this execution");
@@ -1559,6 +1562,31 @@ pub(crate) fn verify_integrated_snapshot(record: &Record, snapshot: &str) -> Res
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn interrupted_snapshot_is_never_an_integration_source_even_after_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("journal");
+        let runner = RunnerId::new();
+        let command: RunnerCommand = serde_json::from_value(serde_json::json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+            "ownership_epoch":1,"kind":"run_agent","state":"pending","created_unix_ms":1,
+            "agent_spec":{"role":"implementer","prompt":"Finish feature","profile":ExecutionProfile::default()}
+        })).unwrap();
+        let journal = Journal::open(&path, "http://factory.invalid", runner).unwrap();
+        let mut source = journal.receive(command.clone()).unwrap();
+        source.result = Some(CommandOutput::Agent { agent: AgentProgress {
+            session_id:command.session_id(),message_id:agent_message_id(command.id),
+            phase:AgentPhase::Succeeded,
+            summary:format!("{PUBLICATION_PREPARED_PREFIX}\n{SESSION_STOPPED_PREFIX}\nPartial work"),
+        }});
+        journal.save(&source).unwrap();
+        drop(journal);
+        let journal = Journal::open(&path, "http://factory.invalid", runner).unwrap();
+        let error = source_plan(&journal, &source, command.id).unwrap_err();
+        assert!(error.to_string().contains("Interrupted implementation must resume"),
+            "Reject the intermediate execution before reading or publishing a snapshot: {error:#}");
+    }
 
     #[test]
     fn intent_prefix_preserves_the_message_and_is_not_duplicated() {

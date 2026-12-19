@@ -2657,7 +2657,7 @@ fn reviewer_requeues_the_same_intent_and_session_ahead_of_new_work() {
 }
 
 #[test]
-fn reviewer_requeues_interrupted_implementation_on_the_same_worktree() {
+fn interrupted_snapshot_resumes_before_review_on_the_same_worktree() {
     reviewer_requeues_remaining_work(true);
 }
 
@@ -2700,6 +2700,30 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     assert_eq!(s.desktop_snapshot().unwrap().intent_session_activity[&intent.id], "Implementer response");
     assert!(s.snapshot().unwrap().intent_session_activity.is_empty());
     let current = |s: &Store, id| s.snapshot().unwrap().tickets.into_iter().find(|t| t.id == id).unwrap();
+    if interrupted {
+        assert_eq!(current(&s, intent.id).status, TicketState::RecoveryQueued);
+        let failed = s.snapshot().unwrap().commands.into_iter().find(|c| c.id == first.id).unwrap();
+        assert_eq!(failed.state, CommandState::Failed, "A snapshot must not turn an interruption into success");
+        assert!(resumable_interrupted_implementation(&failed));
+        s.scheduler_tick().unwrap();
+        assert!(!s.pending(runner).unwrap().iter().any(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")));
+        final_archive(&s, &first);
+        factoryd::database::Connection::open_test(&path).unwrap().execute(
+            "UPDATE commands SET created_ms=1 WHERE id=$1", [first.id.to_string()]).unwrap();
+        drop(s);
+        let s = Store::open_test(&path).unwrap();
+        s.scheduler_tick().unwrap();
+        let resumed = s.pending(runner).unwrap().into_iter()
+            .find(|c| is_intent_recovery(c)).expect("Automatically continue after restart");
+        assert_eq!(resumed.workspace_spec, first.workspace_spec);
+        assert_eq!(resumed.session_id(), first.session_id());
+        assert_eq!(resumed.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
+        assert_eq!(current(&s, intent.id).execution_command, Some(resumed.id));
+        assert!(!implementation_complete(&resumed));
+        agent_reply(&s, &resumed, &format!("{PUBLICATION_PREPARED_PREFIX}\nAll steps implemented and tested."));
+        assert_eq!(current(&s, intent.id).status, TicketState::ValidationQueued);
+        return;
+    }
     assert_eq!(current(&s, intent.id).status, TicketState::ValidationQueued);
     let owner = s.snapshot().unwrap().streams.into_iter().find(|w| w.id == first.stream_id).unwrap();
     s.scheduler_tick().unwrap();
@@ -2717,7 +2741,8 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     assert!(spec.prompt.contains("Verlange keine vorsorglichen Prüfungen oder Wiederholungen erfolgreicher Tests"));
     assert!(spec.prompt.contains("Fehlende oder gekürzte Ausschnitte rechtfertigen keine Nacharbeit"));
     assert!(spec.prompt.contains(&format!("\"runner_reports_unchanged_git_tree\":{}", !interrupted)));
-    assert!(spec.prompt.contains(&format!("\"implementer_stopped_without_final_response\":{interrupted}")));
+    assert!(!spec.prompt.contains("implementer_stopped_without_final_response"),
+        "Interrupted executions are recovered before Review, not offered as review evidence");
     assert!(!s.desktop_snapshot().unwrap().intent_session_activity.contains_key(&intent.id));
     agent_reply(&s, &review, r#"{"action":"rework","problem":"Steps two and three are missing.","evidence":"The Implementer reports only step one complete.","followup":"Implement steps two and three."}"#);
     final_archive(&s, &review);
@@ -2745,9 +2770,6 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     assert_eq!(rework.workspace_spec, first.workspace_spec);
     assert_eq!(rework.session_id(), first.session_id());
     assert_eq!(rework.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
-    if interrupted {
-        assert!(rework.agent_spec.as_ref().unwrap().prompt.contains("Original intent:"));
-    }
     assert!(rework.agent_spec.as_ref().unwrap().prompt.contains("Implement steps two and three."));
     assert!(rework.agent_spec.as_ref().unwrap().prompt.contains("call the question tool"));
     assert_eq!(current(&s, intent.id).execution_command, Some(rework.id));

@@ -464,7 +464,59 @@ pub fn is_intent_recovery(command: &RunnerCommand) -> bool {
 
 pub fn session_stopped_without_result(result: &Option<CommandOutput>) -> bool {
     matches!(result, Some(CommandOutput::Agent { agent })
-        if agent.phase == AgentPhase::Failed && agent.summary.starts_with(SESSION_STOPPED_PREFIX))
+        if agent.summary.starts_with(SESSION_STOPPED_PREFIX) && agent.phase == AgentPhase::Failed
+            || interrupted_review_snapshot(&agent.summary))
+}
+
+/// Compatibility for older Runners which mislabeled an interrupted snapshot as
+/// success. Snapshot availability says nothing about implementation completion.
+pub fn interrupted_review_snapshot(summary: &str) -> bool {
+    let mut lines = summary.lines();
+    lines.next() == Some(PUBLICATION_PREPARED_PREFIX)
+        && lines.find(|line| *line != NO_GIT_CHANGES_MARKER) == Some(SESSION_STOPPED_PREFIX)
+}
+
+pub fn implementation_complete(command: &RunnerCommand) -> bool {
+    command.state == CommandState::Succeeded
+        && matches!(&command.result, Some(CommandOutput::Agent { agent })
+            if agent_execution_succeeded(agent))
+}
+
+pub fn agent_execution_succeeded(agent: &AgentProgress) -> bool {
+    agent.phase == AgentPhase::Succeeded
+        && !agent.summary.starts_with(SESSION_STOPPED_PREFIX)
+        && !interrupted_review_snapshot(&agent.summary)
+}
+
+pub fn resumable_interrupted_implementation(command: &RunnerCommand) -> bool {
+    command.state == CommandState::Failed && is_implementer(command)
+        && !command.requires_target_git()
+        && command.agent_spec.as_ref().is_some_and(|spec| !spec.read_only)
+        && session_stopped_without_result(&command.result)
+}
+
+#[cfg(test)]
+mod implementation_completion_tests;
+
+/// Repair only the obsolete snapshot-as-success representation, preserving the
+/// full original report and every native history entry.
+pub fn normalize_implementation_result(result: &mut CommandOutput) {
+    if let CommandOutput::Agent { agent } = result {
+        if matches!(agent.phase, AgentPhase::Succeeded | AgentPhase::Failed | AgentPhase::Interrupted)
+            && (interrupted_review_snapshot(&agent.summary)
+                || agent.phase == AgentPhase::Succeeded && agent.summary.starts_with(SESSION_STOPPED_PREFIX)) {
+            agent.phase = AgentPhase::Failed;
+        }
+    }
+}
+
+/// Execution settlement is independent of archive markers and publication.
+/// A terminal observation ends native tool activity even while its snapshot or
+/// result delivery is still being finalized.
+pub fn agent_execution_finished(command: &RunnerCommand) -> bool {
+    matches!(command.state, CommandState::Succeeded | CommandState::Failed)
+        || command.agent_progress.as_ref().is_some_and(|agent|
+            matches!(agent.phase, AgentPhase::Succeeded | AgentPhase::Failed | AgentPhase::Interrupted))
 }
 pub const MERGER_ROLE: &str = "merger";
 /// A Factory-owned role is not a user prompt target. Wire role names are stable.
