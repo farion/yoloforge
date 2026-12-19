@@ -28,8 +28,8 @@ pub const PROMPT_QUEUE_CAPABILITY: &str = "direct-prompt-queue-v1";
 /// Presentation-only observations in the command stream. They never grant a start.
 pub const STARTUP_PREFIX: &str = "direct-start:";
 pub const SESSION_CREATED_WITHOUT_PROMPT: &str = "Session created; prompt not submitted yet";
-pub const PROMPT_DELIVERY_WAIT: &str = "Prompt wartet auf Zustellung durch OpenCode";
-pub const PROMPT_QUEUED_WAIT: &str = "Prompt wartet in der OpenCode-Warteschlange";
+pub const PROMPT_DELIVERY_WAIT: &str = "Wartet auf Zustellung";
+pub const PROMPT_QUEUED_WAIT: &str = "In Warteschlange";
 pub const PROMPT_HISTORY_WAIT: &str = "Wartet auf den Prompt im OpenCode-Verlauf";
 pub fn startup_step(progress: Option<&AgentProgress>) -> Option<(&str, &str)> {
     let progress = progress.filter(|p| p.phase == AgentPhase::Starting)?;

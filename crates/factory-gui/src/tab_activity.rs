@@ -154,9 +154,9 @@ pub(crate) fn interactive_status(state: &factory_protocol::interactive::Interact
     use factory_protocol::interactive::InteractiveState::*;
     let (label,color,working)=match state {
         Preparing=>(crate::tr!("Session wird vorbereitet"),BLUE,true),
-        Delivering=>(crate::tr!("Sende Prompt an OpenCode"),BLUE,true),
-        WaitingTurn=>(crate::tr!("Prompt wartet auf den aktuellen Turn"),AMBER,false),
-        Working=>(crate::tr!("Überlege …"),BLUE,true),
+        Delivering=>(crate::tr!("Wartet auf Zustellung"),AMBER,false),
+        WaitingTurn=>(crate::tr!("In Warteschlange"),AMBER,false),
+        Working=>(crate::tr!("Arbeitet"),BLUE,true),
         NeedsInput=>(crate::tr!("Eingabe nötig"),PURPLE,false),
         Finalizing=>(crate::tr!("Turn wird abgeschlossen"),BLUE,true),
         Recovering=>(crate::tr!("Session wird wiederhergestellt"),BLUE,true),
@@ -173,6 +173,41 @@ pub(crate) fn interactive_status(state: &factory_protocol::interactive::Interact
 mod tests {
     use super::*;
     use factory_core::{CommandId, TicketState};
+
+    #[test]
+    fn prompt_waits_and_work_have_short_labels_and_matching_colors() {
+        use factory_core::{AgentPhase, AgentProgress, CommandState};
+        use factory_protocol::{directs, interactive};
+        let app = crate::tests::fixture();
+        let mut snapshot = app.snapshot.as_deref().unwrap().clone();
+        snapshot.questions.clear();
+        let command = &mut snapshot.commands[0];
+        command.state = CommandState::Accepted;
+        command.agent_spec.as_mut().unwrap().role = directs::ROLE.into();
+        let direct = directs::Direct { queue_wait: None, decision_pending: false,
+            id: CommandId::new(), project_id: snapshot.projects[0].id,
+            state: directs::DirectState::Open, stream_id: Some(command.stream_id), created_unix_ms: 1,
+            root_command_id: Some(command.id), current_command_id: Some(command.id), reference: None,
+            selection: None, preparation_failed: false, release_agent: false };
+        for (phase, summary, label, color, working) in [
+            (AgentPhase::Starting, "direct-start:send:", crate::tr!("Wartet auf Zustellung"), AMBER, false),
+            (AgentPhase::Starting, directs::PROMPT_DELIVERY_WAIT, crate::tr!("Wartet auf Zustellung"), AMBER, false),
+            (AgentPhase::Starting, directs::PROMPT_QUEUED_WAIT, crate::tr!("In Warteschlange"), AMBER, false),
+            (AgentPhase::Running, "OpenCode execution active", crate::tr!("Arbeitet"), BLUE, true),
+        ] {
+            let command = &mut snapshot.commands[0];
+            command.agent_progress = Some(AgentProgress { session_id: command.session_id(),
+                message_id: factory_core::agent_message_id(command.id), phase, summary: summary.into() });
+            let state = interactive::state(command, false, false);
+            for indexed in [false, true] {
+                snapshot.session_states.clear();
+                if indexed { snapshot.session_states.insert(snapshot.commands[0].id, state.clone()); }
+                let status = crate::directs::status(&snapshot, &direct, true, false, false);
+                assert_eq!((status.label.as_deref(), status.color, status.working), (Some(label), color, working));
+                assert_eq!(status.glyph, crate::design::labeled_status_icon(label, color));
+            }
+        }
+    }
 
     fn ready_read(app: &mut App) -> u64 {
         std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
@@ -320,7 +355,7 @@ mod tests {
         let request = ready_read(&mut app);
         let key = target(&app, &app.tabs[0], server(&app));
         for (session, label, working, color) in [
-            (TabSessionStatus::Working, crate::tr!("Überlege …"), true, BLUE),
+            (TabSessionStatus::Working, crate::tr!("Arbeitet"), true, BLUE),
             (TabSessionStatus::Queued, crate::tr!("Warte auf Runner"), true, BLUE),
             (TabSessionStatus::NeedsAnswer, crate::tr!("Eingabe nötig"), false, PURPLE),
             (TabSessionStatus::Idle, crate::tr!("Leerlauf"), false, MUTED),
@@ -515,22 +550,22 @@ mod tests {
         receive(&mut app, request, vec![(active, TabStatus {
             intent_status: None, awaiting_title: false, session: TabSessionStatus::Working,
         })]);
-        check(&mut app, crate::tr!("Überlege …"), true);
+        check(&mut app, crate::tr!("Arbeitet"), true);
         assert_eq!(app.submitted_session_prompts(0)[&1].1, BLUE);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress = running;
-        check(&mut app, crate::tr!("Überlege …"), true);
+        check(&mut app, crate::tr!("Arbeitet"), true);
         assert_eq!(app.submitted_session_prompts(0)[&1].1, BLUE);
         let mut queued = crate::conversation::SubmittedPrompt::new("Nächster Prompt", std::iter::empty());
         queued.native_message_id = Some("msg_factory_queue_test".into());
         app.queued_session_prompts.insert((root, 2), (None, Some(root), queued));
-        check(&mut app, crate::tr!("Sende Prompt an OpenCode"), true);
+        check(&mut app, crate::tr!("Arbeitet"), true);
         assert_eq!(app.submitted_session_prompts(0)[&2].1, crate::conversation::PENDING_PROMPT_MARKER);
         app.tabs[0].message_positions.insert("msg_factory_queue_test".into(), 1);
-        check(&mut app, crate::tr!("Überlege …"), true);
+        check(&mut app, crate::tr!("Arbeitet"), true);
         app.queued_session_prompts.remove(&(root, 2));
         app.tab_activity.statuses.clear();
         let list = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false);
-        assert_eq!((list.label.as_deref(), list.color, list.working), (Some(crate::tr!("Überlege …")), BLUE, true));
+        assert_eq!((list.label.as_deref(), list.color, list.working), (Some(crate::tr!("Arbeitet")), BLUE, true));
         let message = |sequence, message| Arc::new(factory_core::ArchivedMessage {
             sequence, message, captured_unix_ms: sequence, sample_revision: 1,
         });
@@ -556,7 +591,7 @@ mod tests {
             direct.project_id, true, None).is_some());
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         app.tabs[0].archives.get_mut(&root).unwrap().push(message(2, json!({"type":"user","id":factory_core::agent_message_id(root),"text":"Nächster Prompt"})));
-        check(&mut app, crate::tr!("Überlege …"), true);
+        check(&mut app, crate::tr!("Arbeitet"), true);
         assert!(app.submitted_session_prompts(0).is_empty());
         app.tabs[0].archives.clear();
         let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];

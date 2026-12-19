@@ -1,0 +1,27 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling factoryd v0.2.103 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/aed1fc7e4d9a450eb68e4c2a46d3661c/crates/factoryd)
+    Finished `test` profile [unoptimized] target(s) in 18.39s
+     Running unittests src/main.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/cf115f9998725a37417121298e32751784411fb96f77ac542cc6fffd245541a9/debug/deps/factoryd-69f0565f062de149)
+
+running 15 tests
+test factory_merger::tests::a_previous_turns_idle_receipt_cannot_finish_a_new_merger_prompt ... ok
+test factory_merger::tests::engineer_native_input_identity_includes_attachments ... ok
+test factory_merger::tests::accepted_engineer_with_inactive_native_turn_releases_followup_without_reexecution ... ok
+test factory_merger::tests::engineer_release_requests_come_from_full_assistant_text_not_tool_output ... ok
+test factory_merger::tests::merger_configuration_uses_the_existing_factory_key_without_persisting_credentials ... ok
+test factory_merger::tests::merger_uses_direct_native_providers_for_every_supported_access ... ok
+test factory_merger::tests::missing_unadmitted_prompts_retry_automatically_but_active_or_admitted_turns_do_not ... ok
+test factory_merger::tests::factory_reuses_one_native_service_without_runner_processes_or_sidecars ... ok
+test factory_merger::tests::prompt_queue_and_active_execution_project_distinct_wait_and_work_states ... ok
+test factory_merger::tests::stateless_completed_merger_publishes_without_waiting_for_archive_pages ... ok
+test factory_merger::tests::engineer_archive_refreshes_live_revisions_and_walks_final_history ... ok
+test factory_merger::tests::native_delivery_recovers_lost_receipts_without_duplicate_turns_or_failed_read_replays ... ok
+test factory_merger::tests::engineer_uses_one_persistent_repository_and_preserves_dirty_work_without_sync_gates ... ok
+test factory_merger::tests::workspace_preparation_creates_private_parents_and_preserves_existing_work ... ok
+test factory_merger::tests::maintenance_advances_stale_clean_base_but_preserves_dirty_and_diverged_work ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.04s
+

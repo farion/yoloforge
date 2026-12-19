@@ -383,8 +383,10 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         if !may_send_initial(execution.prompt_admitted,active) {
             store.factory_merger_receipt(command.id,execution.prompt_admitted,
                 execution.archive_cursor.as_deref(),Some("prompt_unconfirmed")).map_err(store_error)?;
-            store.factory_merger_progress(command.id,AgentPhase::Unknown,
-                "OpenCode bearbeitet noch einen Turn; die Zustellung wird automatisch erneut geprüft, ohne einen zweiten Turn zu starten.").map_err(store_error)?;
+            store.factory_merger_progress(command.id,
+                if execution.prompt_admitted {AgentPhase::Running} else {AgentPhase::Starting},
+                if execution.prompt_admitted {"Arbeitet"} else {factory_protocol::directs::PROMPT_DELIVERY_WAIT})
+                .map_err(store_error)?;
             return Ok(());
         }
         if let Some(observed) = observed.as_ref() {
@@ -443,6 +445,8 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         if !deliver_missing_input(client,&session,&message,&agent.prompt,false,&agent.images,&agent.files).await? {
             store.factory_merger_receipt(command.id,false,execution.archive_cursor.as_deref(),
                 Some("prompt_unconfirmed")).map_err(store_error)?;
+            store.factory_merger_progress(command.id,AgentPhase::Starting,
+                factory_protocol::directs::PROMPT_DELIVERY_WAIT).map_err(store_error)?;
             return Ok(());
         }
         store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),None).map_err(store_error)?;
@@ -480,11 +484,6 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         if execution.settlement_ready {
             store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),None).map_err(store_error)?;
         }
-        store.factory_merger_progress(command.id,if waiting {AgentPhase::WaitingInput} else {AgentPhase::Starting},
-            if waiting {"OpenCode wartet auf eine Antwort."} else {
-                "Angenommener Prompt wird automatisch in derselben OpenCode-Session fortgesetzt."
-            }).map_err(store_error)?;
-        return Ok(());
     }
     let target=store.factory_merger_latest_prompt(command.id).map_err(store_error)?
         .map_or_else(||message.clone(),queued_prompt_message_id);
@@ -507,21 +506,9 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     // A native completed turn and the exact Git ancestry/cleanliness checks
     // authorize publication. Copying old session pages is not a Git gate.
     if !finished || waiting {
-        let phase=match turn {
-            _ if waiting => AgentPhase::WaitingInput,
-            InteractiveTurn::NeedsInput=>AgentPhase::WaitingInput,
-            InteractiveTurn::Working=>AgentPhase::Running,
-            InteractiveTurn::Delivering=>AgentPhase::Starting,
-            _=>AgentPhase::Finalizing,
-        };
+        let (phase,summary)=interactive_progress(turn,waiting);
         archive_execution(store,client,execution,false,None).await?;
-        store.factory_merger_progress(command.id,phase,
-            match phase {
-                AgentPhase::Running=>"OpenCode verarbeitet den Auftrag.",
-                AgentPhase::WaitingInput=>"OpenCode wartet auf eine Antwort.",
-                AgentPhase::Starting=>"Prompt wartet auf Zustellung durch OpenCode.",
-                _=>"Die Factory gleicht das native Turn-Ergebnis automatisch ab.",
-            }).map_err(store_error)?;
+        store.factory_merger_progress(command.id,phase,summary).map_err(store_error)?;
         return Ok(());
     }
     let success=turn==InteractiveTurn::Succeeded;
@@ -589,6 +576,17 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         summary:if success {MERGER_HANDOFF_SUMMARY.into()} else {"Integrator fehlgeschlagen; Arbeitsstand und Verlauf bleiben erhalten.".into()},
     }},result.as_deref()).map_err(store_error)?;
     Ok(())
+}
+
+fn interactive_progress(turn: factory_opencode::InteractiveTurn, waiting: bool) -> (AgentPhase, &'static str) {
+    use factory_opencode::InteractiveTurn;
+    match turn {
+        _ if waiting => (AgentPhase::WaitingInput, "OpenCode wartet auf eine Antwort."),
+        InteractiveTurn::NeedsInput => (AgentPhase::WaitingInput, "OpenCode wartet auf eine Antwort."),
+        InteractiveTurn::Working => (AgentPhase::Running, "Arbeitet"),
+        InteractiveTurn::Delivering => (AgentPhase::Starting, factory_protocol::directs::PROMPT_QUEUED_WAIT),
+        _ => (AgentPhase::Finalizing, "Die Factory gleicht das native Turn-Ergebnis automatisch ab."),
+    }
 }
 
 fn capture_engineer(store: &Store, execution: &Execution) -> Result<()> {
@@ -776,6 +774,27 @@ mod tests {
         assert!(production.contains("client.observe_interactive_turn"));
         assert!(production.contains("client.resume_interactive_inbox"));
         assert!(!production.contains("stalled && !engineer"));
+    }
+
+    #[test]
+    fn prompt_queue_and_active_execution_project_distinct_wait_and_work_states() {
+        use factory_opencode::InteractiveTurn;
+        use factory_protocol::interactive::{self, InteractiveState};
+        let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+            "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1
+        })).unwrap();
+        for (turn, expected, label) in [
+            (InteractiveTurn::Delivering, InteractiveState::WaitingTurn, "In Warteschlange"),
+            (InteractiveTurn::Working, InteractiveState::Working, "Arbeitet"),
+        ] {
+            let (phase, summary) = interactive_progress(turn, false);
+            assert_eq!(summary, label);
+            command.agent_progress = Some(AgentProgress {session_id:command.session_id(),
+                message_id:agent_message_id(command.id),phase,summary:summary.into()});
+            assert_eq!(interactive::state(&command,false,false), expected);
+            assert_eq!(interactive_progress(turn,true).0, AgentPhase::WaitingInput);
+        }
     }
 
     #[test]
