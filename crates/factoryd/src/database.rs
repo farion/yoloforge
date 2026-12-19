@@ -184,8 +184,10 @@ macro_rules! arrays {
 arrays!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
 
 type Job = Box<dyn FnOnce(&mut Client) + Send>;
+mod statement_cache;
 pub struct Connection {
     sender: mpsc::Sender<Job>,
+    statements: std::cell::RefCell<statement_cache::StatementCache<postgres::Statement>>,
     in_transaction: std::cell::Cell<bool>,
     url: String,
     broken: std::cell::Cell<bool>,
@@ -306,6 +308,7 @@ impl Connection {
         receive.recv().map_err(|_| Error::Closed)??;
         Ok(Self {
             sender,
+            statements: Default::default(),
             in_transaction: std::cell::Cell::new(false),
             url,
             broken: std::cell::Cell::new(false),
@@ -330,6 +333,13 @@ impl Connection {
     }
     pub fn execute_batch(&self, sql: &str) -> Result<()> {
         let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
+        // Keep read-lease transaction boundaries and pool health checks warm.
+        // Other batches may change schema/search_path or invalidate handles;
+        // invalidate conservatively, including when that batch later fails.
+        if !matches!(sql.trim(), "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
+            | "COMMIT" | "ROLLBACK" | "SELECT 1") {
+            self.statements.borrow_mut().clear();
+        }
         let sql = sql.to_owned();
         self.call(move |client| Ok(client.batch_execute(&sql)?))
     }
@@ -379,23 +389,7 @@ impl Connection {
         })
     }
     fn rows(&self, sql: &str, params: impl Params) -> Result<Vec<Row>> {
-        let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
-        #[cfg(test)]
-        self.statement_counts.set((self.statement_counts.get().0+1,self.statement_counts.get().1));
-        let sql = sql.to_owned();
-        let values = params.values();
-        let standalone_write = !self.in_transaction.get()
-            && matches!(
-                sql.split_whitespace().next(),
-                Some("INSERT" | "UPDATE" | "DELETE")
-            );
-        self.call(move |client| {
-            let refs: Vec<&(dyn postgres::types::ToSql + Sync)> =
-                values.iter().map(|v| v as _).collect();
-            serialized(client, standalone_write, |client| {
-                Ok(client.query(&sql, &refs)?.into_iter().map(Row).collect())
-            })
-        })
+        self.prepare(sql)?.rows(params)
     }
     pub fn query_row<T>(
         &self,
@@ -407,11 +401,19 @@ impl Connection {
         map(rows.first().ok_or(Error::MissingRow)?)
     }
     pub fn prepare<'a>(&'a self, sql: &str) -> Result<Statement<'a>> {
-        let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Prepare);
-        #[cfg(test)]
-        self.statement_counts.set((self.statement_counts.get().0,self.statement_counts.get().1+1));
-        let query = sql.to_owned();
-        let handle = self.call(move |client| Ok(client.prepare(&query)?))?;
+        let cached = self.statements.borrow_mut().get(sql);
+        let handle = match cached {
+            Some(handle) => handle,
+            None => {
+                let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Prepare);
+                #[cfg(test)]
+                self.statement_counts.set((self.statement_counts.get().0,self.statement_counts.get().1+1));
+                let query = sql.to_owned();
+                let handle = self.call(move |client| Ok(client.prepare(&query)?))?;
+                self.statements.borrow_mut().insert(sql, handle.clone());
+                handle
+            }
+        };
         Ok(Statement {
             connection: self,
             handle,

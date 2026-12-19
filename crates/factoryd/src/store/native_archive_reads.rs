@@ -47,6 +47,16 @@ fn attachment_predicate()->String {
 /// Expand only SELECT callers which actually need native headers. PostgreSQL
 /// prunes unused scalar columns; attachment scans appear only in purge queries.
 pub(super) fn query(sql:&str)->String {
+    query_relation(sql, "archive_messages")
+}
+
+/// Token aggregation first selects latest versions using only the indexed
+/// archive envelope. Expand native scalars only at its bounded sequence lookup.
+pub(super) fn selected_headers(sql: &str) -> String {
+    query_relation(sql, "archive_headers")
+}
+
+fn query_relation(sql: &str, relation: &str) -> String {
     let token_names=["tokens_input","tokens_output","tokens_reasoning","tokens_cache_read","tokens_cache_write"];
     let valid=token_names.iter().map(|n|format!("{} BETWEEN 0 AND 18446744073709551615",integer(n))).collect::<Vec<_>>().join(" AND ");
     let tokens=token_names.iter().map(|n|format!("{} AS {n}",integer(n))).collect::<Vec<_>>().join(",");
@@ -64,7 +74,7 @@ pub(super) fn query(sql:&str)->String {
           AND n.location_directory_utf8 IS DISTINCT FROM n.previous_location_directory_utf8) AS location_switched,
         ({attachments}) AS has_inline_attachment
         FROM archive_messages h JOIN archive_native n ON n.sequence=h.sequence)");
-    sql.replace("archive_messages",&source)
+    sql.replace(relation,&source)
 }
 
 #[cfg(test)]
@@ -83,6 +93,18 @@ mod tests {
         }
         assert!(sql.contains("BETWEEN 0 AND 18446744073709551615"));
         assert!(sql.contains("JOIN archive_native n ON n.sequence=h.sequence"));
+    }
+
+    #[test]
+    fn stateless_selected_headers_leave_envelope_selection_native_free() {
+        let sql=selected_headers("WITH latest AS (
+            SELECT MAX(sequence) FROM archive_messages GROUP BY command_id,message_id)
+            SELECT tokens_input FROM archive_headers WHERE sequence=$1");
+        let (envelopes, scalars)=sql.split_once("SELECT tokens_input").unwrap();
+        assert!(envelopes.contains("FROM archive_messages"));
+        assert!(!envelopes.contains("archive_native"));
+        assert!(scalars.contains("JOIN archive_native n ON n.sequence=h.sequence"));
+        assert!(!sql.contains("archive_headers"));
     }
 }
 

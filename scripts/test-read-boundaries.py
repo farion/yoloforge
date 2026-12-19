@@ -80,6 +80,28 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn('request.overview_page_only', source("crates/factory-gui/src/backend.rs"))
         self.assertIn('request.put("overview_page_only",true)', source("android/app/src/main/java/dev/yoloforge/mobile/Api.java"))
 
+    def test_overview_page_membership_is_independent_of_optional_counts(self):
+        body = function("crates/factoryd/src/store/desktop_reads.rs", "intent_list_selected")
+        self.assertIn("intent_list_membership(project,&query,overview)", body)
+        self.assertLess(body.index("intent_list_membership("), body.index("if let Some(counts)"))
+        self.assertNotIn("visible_overview_column().is_none()", body)
+        view = function("crates/factoryd/src/store/desktop_reads.rs", "desktop_view_with_online")
+        self.assertIn('query.view=="overview",overview_counts.as_mut()', view)
+        membership = function("crates/factoryd/src/store/desktop_reads.rs", "intent_list_membership")
+        self.assertIn("if overview", membership)
+        self.assertNotIn("overview_counts", membership)
+
+    def test_warm_statement_handles_are_connection_local_and_queries_use_them(self):
+        text = source("crates/factoryd/src/database.rs")
+        self.assertIn("RefCell<statement_cache::StatementCache<postgres::Statement>>", text)
+        prepare = function("crates/factoryd/src/database.rs", "prepare")
+        self.assertLess(prepare.index(".get(sql)"), prepare.index("client.prepare("))
+        self.assertIn(".insert(sql, handle.clone())", prepare)
+        self.assertIn("self.prepare(sql)?.rows(params)",
+                      function("crates/factoryd/src/database.rs", "rows"))
+        self.assertIn("self.statements.borrow_mut().clear()",
+                      function("crates/factoryd/src/database.rs", "execute_batch"))
+
     def test_provider_inventory_is_not_in_status_request(self):
         body = function("crates/factoryd/src/model_gateway/usage.rs", "provider_usage")
         self.assertNotIn("self.entries()", body)

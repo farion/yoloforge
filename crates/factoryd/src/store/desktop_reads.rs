@@ -145,6 +145,49 @@ fn intent_rows_sql(selected: &str) -> String {
             SELECT regexp_replace(COALESCE(t.prompt,t.description), '^[[:space:]]*(\\n|$)', '', 'gn') AS preview
         ) text ORDER BY t.created_ms DESC,t.id DESC")
 }
+
+/// Page membership must not depend on whether this request also needs totals.
+/// Otherwise context-only continuation pages walk hidden historical Intents.
+fn intent_list_membership(project: Option<ProjectId>, query: &IntentQuery, overview: bool)
+    -> (String, Vec<pg::Value>) {
+    use crate::database::ToValue;
+    let mut filter = format!("FROM tickets t JOIN active_projects p ON p.id=t.project_id
+        WHERE {} AND {BUCKET_SQL}=$2
+        AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+        if project.is_some() {"t.project_id=$1"} else {"$1::text IS NULL"});
+    let mut values = vec![project.map(|id|id.to_string()).to_value(),query.bucket.as_str().to_value()];
+    if query.bucket==Bucket::Draft { filter.push_str(" AND t.draft"); }
+    if !query.q.trim().is_empty() {
+        values.push(query.q.to_value());
+        filter.push_str(&format!(" AND ({SEARCH_SQL}) @@ websearch_to_tsquery('simple',${})",values.len()));
+    }
+    if overview {
+        let hidden = TicketState::ALL.iter().filter(|state| state.visible_overview_column().is_none())
+            .map(|state| state.code().to_owned()).collect::<Vec<_>>();
+        values.push(hidden.to_value());
+        filter.push_str(&format!(" AND t.status <> ALL(${}::text[])",values.len()));
+    }
+    (filter, values)
+}
+
+#[test]
+fn stateless_overview_continuation_keeps_head_membership_without_recounting() {
+    let project=ProjectId::new();
+    for selected in [None, Some(project)] {
+        for search in ["", "search terms"] {
+            let head=IntentQuery {bucket:Bucket::Active,q:search.into(),before_time:None,before_id:None};
+            let continuation=IntentQuery {before_time:Some(123),before_id:Some(TicketId::new()),..head.clone()};
+            let (head_sql,head_values)=intent_list_membership(selected,&head,true);
+            let (page_sql,page_values)=intent_list_membership(selected,&continuation,true);
+            assert_eq!(head_sql,page_sql);
+            assert_eq!(format!("{head_values:?}"),format!("{page_values:?}"));
+            assert!(page_sql.contains("AND t.status <> ALL("));
+            let (tasks_sql,_)=intent_list_membership(selected,&continuation,false);
+            assert!(!tasks_sql.contains("t.status <> ALL("),
+                "Historical entries remain reachable in the Intent list");
+        }
+    }
+}
 const QUESTION_META_COLS: &str = "q.id,q.command_id,q.session_id,q.revision::text AS revision,
     q.state,q.answer_request,left(q.orchestration_note,161) AS orchestration_note,q.external_id,q.kind,
     (SELECT left(factory_native_text(header),161) FROM question_legacy_items WHERE question_id=q.id AND question_position=0) AS first_header,
@@ -266,7 +309,8 @@ impl Store {
             {
                 let page = self.intent_list_selected(project,IntentQuery { bucket:query.bucket,q:query.q.clone(),
                     before_time:query.before_key,before_id:query.before_id.as_ref()
-                         .map(|id|id.parse().map_err(|_|StoreError::Invalid("Invalid intent cursor"))).transpose()? },limit,query.reverse,overview_counts.as_mut())?;
+                          .map(|id|id.parse().map_err(|_|StoreError::Invalid("Invalid intent cursor"))).transpose()? },limit,query.reverse,
+                          query.view=="overview",overview_counts.as_mut())?;
                 let edge = page.next.map(|c|PageCursor {sort_key:c.created_unix_ms,id:c.id.to_string()});
                 let anchor = |row: &IntentRow| PageCursor {sort_key:row.created_unix_ms,id:row.id.to_string()};
                 if query.reverse {
@@ -602,10 +646,10 @@ impl Store {
     }
 
     pub fn intent_list(&self, project: ProjectId, query: IntentQuery) -> Result<IntentPage> {
-        self.intent_list_selected(Some(project),query,PAGE_SIZE,false,None)
+        self.intent_list_selected(Some(project),query,PAGE_SIZE,false,false,None)
     }
 
-    fn intent_list_selected(&self, project: Option<ProjectId>, query: IntentQuery,limit: usize,reverse: bool,
+    fn intent_list_selected(&self, project: Option<ProjectId>, query: IntentQuery,limit: usize,reverse: bool,overview: bool,
         overview_counts: Option<&mut OverviewCounts>) -> Result<IntentPage> {
         validate_query(&query)?;
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -617,26 +661,11 @@ impl Store {
         }
         // Separate query shapes keep the keyset index usable for the common
         // no-search case; there is no OFFSET and no optional-filter OR.
-        let mut filter = format!("FROM tickets t JOIN active_projects p ON p.id=t.project_id
-             WHERE {} AND {BUCKET_SQL}=$2
-            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-             if project.is_some() {"t.project_id=$1"} else {"$1::text IS NULL"});
         use crate::database::ToValue;
-        let mut values = vec![project.map(|id|id.to_string()).to_value(),query.bucket.as_str().to_value()];
-        if query.bucket==Bucket::Draft {
-            filter.push_str(" AND t.draft");
-        }
-        if !query.q.trim().is_empty() {
-            values.push(query.q.to_value());
-            filter.push_str(&format!(" AND ({SEARCH_SQL}) @@ websearch_to_tsquery('simple',${})", values.len()));
-        }
+        let (filter,mut values)=intent_list_membership(project,&query,overview);
         if let Some(counts) = overview_counts {
             use factory_core::IntentOverviewColumn::*;
             // Use the same membership predicate for the page and its totals.
-            let hidden = TicketState::ALL.iter().filter(|state| state.visible_overview_column().is_none())
-                .map(|state| state.code().to_owned()).collect::<Vec<_>>();
-            values.push(hidden.to_value());
-            filter.push_str(&format!(" AND t.status <> ALL(${}::text[])", values.len()));
             let mut statement = tx.prepare(&format!("SELECT t.status,count(*) {filter} GROUP BY t.status"))?;
             for row in statement.query_map(values.clone(), |row| Ok((row.get::<_, String>(0)?, row.get::<_, usize>(1)?)))? {
                 let (status, count) = row?;
