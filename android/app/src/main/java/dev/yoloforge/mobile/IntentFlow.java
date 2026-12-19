@@ -482,6 +482,7 @@ final class IntentFlow {
     }
     record PhaseTab(RunPhase phase,List<RunChoice> attempts){
         RunChoice shown(JSONObject current){
+            if(attempts.isEmpty())return null;
             for(RunChoice attempt:attempts)if(attempt.matches(current))return attempt;
             for(int i=attempts.size()-1;i>=0;i--)if(phase.primary(attempts.get(i).run()))return attempts.get(i);
             return attempts.get(attempts.size()-1);
@@ -517,7 +518,10 @@ final class IntentFlow {
         RunPhase phase=RunPhase.of(run);
         JSONObject current=run;
         return phaseTabs(ticket).stream().filter(tab->tab.phase()==phase).findFirst()
-            .map(tab->phaseStatus(ticket,tab,tab.shown(current).run(),online,turnEnded))
+            .map(tab->{
+                RunChoice shown=tab.shown(current);
+                return phaseStatus(ticket,tab,shown==null?null:shown.run(),online,turnEnded);
+            })
             .orElse(PhaseStatus.IDLE);
     }
     PhaseStatus phaseStatus(JSONObject ticket,PhaseTab tab,JSONObject shown,boolean online,java.util.function.Predicate<JSONObject> turnEnded){
@@ -549,6 +553,7 @@ final class IntentFlow {
                 return PhaseStatus.WAITING_INTEGRATION;
             }
         }
+        if(shown==null)return PhaseStatus.IDLE;
         if(online&&implementer&&"accepted".equals(state)&&!runnerOffline(shown)
             &&!List.of("Pausiert","OpenCode-Turn pausiert").contains(status)){
             String shared=field(sessionState(shown),"kind");
@@ -588,12 +593,12 @@ final class IntentFlow {
         for(RunPhase phase:RunPhase.values()){
             List<RunChoice> attempts=choices.stream().filter(choice->RunPhase.of(choice.run())==phase)
                 .collect(java.util.stream.Collectors.toList());
-            if(!attempts.isEmpty())tabs.add(new PhaseTab(phase,attempts));
+            tabs.add(new PhaseTab(phase,attempts));
         }
         return tabs;
     }
     PhaseTab integrationTab(JSONObject ticket){
-        return phaseTabs(ticket).stream().filter(tab->tab.phase()==RunPhase.MERGER).findFirst().orElse(null);
+        return phaseTabs(ticket).stream().filter(tab->tab.phase()==RunPhase.MERGER&&!tab.attempts().isEmpty()).findFirst().orElse(null);
     }
     boolean hasIntegration(JSONObject ticket){
         JSONObject context=child(snapshot,"_intent_context");

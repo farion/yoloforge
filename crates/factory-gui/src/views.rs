@@ -2768,15 +2768,11 @@ impl App {
                 if !runs.iter().any(|c|c.id==command.id) {runs.push(command);}
             }
             runs.sort_by_key(|c|(c.created_unix_ms,c.id));
-            if !ticket.draft {
-                let (run, log) = self.session_run_controls(ui, s, ticket, &runs, index);
-                if let Some(run) = run.cloned() {
-                    self.switch_intent_run(index, s, ticket.id, &run);
-                }
-                if let Some(log) = log { self.tabs[index].phase_log = Some(log); }
-                return;
+            let (run, log) = self.session_run_controls(ui, s, ticket, &runs, index);
+            if let Some(run) = run.cloned() {
+                self.switch_intent_run(index, s, ticket.id, &run);
             }
-            self.intent_details_control(ui, ticket.id, true);
+            if let Some(log) = log { self.tabs[index].phase_log = Some(log); }
             return;
         }
         // A rendered phase row already reaches the frame edge, even if it wraps.
@@ -2800,14 +2796,15 @@ impl App {
         let mut choice = None;
         let mut log = None;
         ui.horizontal_wrapped(|ui| {
-            let details = tab.phase_log == Some("intent");
+            let details = ticket.draft || tab.phase_log == Some("intent");
             if self.intent_details_control(ui, ticket.id, details) && !details { log = Some("intent"); }
             for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Integrator"] {
                 let group: Vec<_> = runs.iter().copied().filter(|run| intent_run_stage(run) == role
                     || role == "Integrator" && intent_run_stage(run) == "Git Merge").collect();
                 if matches!(role, "Orchestrator" | "Integrator") {
-                    if role == "Integrator" && group.is_empty() && !self.intent_integrations.contains_key(&ticket.id)
-                        && !tab.showing_intent_integrator(Some(snapshot)) { continue; }
+                    let enabled = !ticket.draft && (role == "Orchestrator" || !group.is_empty()
+                        || self.intent_integrations.contains_key(&ticket.id)
+                        || tab.showing_intent_integrator(Some(snapshot)));
                     let key = if role == "Orchestrator" { "orchestrator" } else { "integrator" };
                     let active = if role == "Integrator" { tab.showing_intent_integrator(Some(snapshot)) }
                         else { crate::project_agents::log_role(self, tab_index) == Some(key) };
@@ -2816,9 +2813,13 @@ impl App {
                     } else { design::RunTabStatus::Idle }, |run|
                         self.run_tab_status(snapshot, ticket, run, &group));
                     let id = ui.make_persistent_id(("intent-stage-tab", ticket.id, role));
-                     let (button, _) = design::run_tab(ui, id, role, active, status, false, self.factory_flow.animations_enabled());
+                     let (button, _) = ui.add_enabled_ui(enabled, |ui|
+                         design::run_tab(ui, id, role, active, status, false, self.factory_flow.animations_enabled())).inner;
                     #[cfg(test)]
-                    ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-role", role)), button.rect));
+                    ui.data_mut(|data| {
+                        data.insert_temp(egui::Id::new(("test-session-role", role)), button.rect);
+                        data.insert_temp(egui::Id::new(("test-session-role-enabled", role)), button.enabled());
+                    });
                     if button.clicked() && !active || log.is_none() && choice.is_none()
                         && role == "Integrator" && tab.phase_log == Some(key) && !group.is_empty() {
                         if let Some(run) = group.last().filter(|_| role == "Integrator") { choice = Some(*run); }
@@ -2826,7 +2827,23 @@ impl App {
                     }
                     continue;
                 }
-                let Some(latest) = group.last() else { continue; };
+                let Some(latest) = group.last() else {
+                    let title = match role {
+                        "Discussion" => crate::tr!("Diskussion"),
+                        "Implementer" => crate::tr!("Implementierung"),
+                        _ => role,
+                    };
+                    let id = ui.make_persistent_id(("intent-stage-tab", ticket.id, role));
+                    let (button, _) = ui.add_enabled_ui(false, |ui|
+                        design::run_tab(ui, id, title, false, design::RunTabStatus::Idle, false,
+                            self.factory_flow.animations_enabled())).inner;
+                    #[cfg(test)]
+                    ui.data_mut(|data| {
+                        data.insert_temp(egui::Id::new(("test-session-role", role)), button.rect);
+                        data.insert_temp(egui::Id::new(("test-session-role-enabled", role)), button.enabled());
+                    });
+                    continue;
+                };
                 let active = tab.phase_log.is_none() && group.iter().any(|run| Some(run.id) == selected
                     || (selected.is_none() && run.session_root() == root));
                 let mut attempts: Vec<&RunnerCommand> = Vec::new();
@@ -2859,7 +2876,10 @@ impl App {
                 let (tab, menu) = design::run_tab(ui, id, &title, active, status,
                      attempts.len() > 1, self.factory_flow.animations_enabled());
                 #[cfg(test)]
-                ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-role", role)), tab.rect));
+                ui.data_mut(|data| {
+                    data.insert_temp(egui::Id::new(("test-session-role", role)), tab.rect);
+                    data.insert_temp(egui::Id::new(("test-session-role-enabled", role)), tab.enabled());
+                });
                 if tab.clicked() && !active {
                     choice = Some(run);
                 }

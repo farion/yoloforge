@@ -94,8 +94,8 @@ final class OverflowMenu {
             Drawable glyph=drawable(icon,20);glyph.setTint(color);
             row.setCompoundDrawablesRelative(glyph,null,null,null);
         }
-        addRow(row,title,null);
-        row.setOnClickListener(v->{popup.dismiss();choose.run();});
+        addRow(row,title,choose==null?context.getString(R.string.phase_idle):null);
+        row.setOnClickListener(v->{if(v.isEnabled()&&choose!=null){popup.dismiss();choose.run();}});
     }
 
     void submenu(String title,Consumer<OverflowMenu> parent,Consumer<OverflowMenu> children){

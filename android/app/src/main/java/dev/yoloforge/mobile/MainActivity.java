@@ -6309,12 +6309,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private void updatePhaseTabs(IntentFlow flow,JSONObject owner){
             boolean showTabs=owner!=null,showLogs=showTabs&&!owner.optBoolean("draft");
             boolean showIntegration=showLogs&&(integrator||flow.hasIntegration(owner));
-            List<IntentFlow.PhaseTab> allPhases=showLogs?flow.phaseTabs(owner):List.of();
+            List<IntentFlow.PhaseTab> allPhases=showTabs?flow.phaseTabs(owner):List.of();
             List<IntentFlow.PhaseTab> phases=allPhases.stream()
                 .filter(p->p.phase()!=IntentFlow.RunPhase.ORCHESTRATOR)
                 .collect(java.util.stream.Collectors.toList());
-            java.util.function.Function<IntentFlow.PhaseTab,IntentFlow.PhaseStatus> status=phase->flow.phaseStatus(owner,phase,
-                phase.shown(phase.phase()==IntentFlow.RunPhase.MERGER?null:run).run(),online,this::phaseTurnEnded);
+            java.util.function.Function<IntentFlow.PhaseTab,IntentFlow.PhaseStatus> status=phase->{
+                IntentFlow.RunChoice shown=phase.shown(phase.phase()==IntentFlow.RunPhase.MERGER?null:run);
+                return flow.phaseStatus(owner,phase,shown==null?null:shown.run(),online,this::phaseTurnEnded);
+            };
             List<IntentFlow.PhaseStatus> statuses=phases.stream().map(status).collect(java.util.stream.Collectors.toList());
             IntentFlow.PhaseStatus orchestratorStatus=allPhases.stream().filter(p->p.phase()==IntentFlow.RunPhase.ORCHESTRATOR)
                 .findFirst().map(status).orElse(IntentFlow.PhaseStatus.IDLE);
@@ -6332,13 +6334,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             List<PhaseSelectorView.Entry> entries=new ArrayList<>();
             if(showTabs)entries.add(new PhaseSelectorView.Entry("Intent",R.drawable.ic_lightbulb,BLUE,intentSelected,
                 ()->{if(!intentSelected)session(null,owner,back,-1,false,IntentPane.INTENT);},List.of()));
-            if(showLogs)entries.add(new PhaseSelectorView.Entry("Orchestrator",orchestratorStatus.icon,orchestratorStatus.color,orchestratorSelected,
-                ()->{if(!orchestratorSelected)openOrchestrator(owner,back);},List.of()));
-            for(int i=0;showLogs&&i<phases.size();i++){
+            if(showTabs)entries.add(new PhaseSelectorView.Entry("Orchestrator",orchestratorStatus.icon,orchestratorStatus.color,orchestratorSelected,
+                showLogs?()->{if(!orchestratorSelected)openOrchestrator(owner,back);}:null,List.of()));
+            for(int i=0;showTabs&&i<phases.size();i++){
                 IntentFlow.PhaseTab phase=phases.get(i);
                 if(phase.phase()==IntentFlow.RunPhase.MERGER)continue;
                 IntentFlow.RunChoice shown=phase.shown(run);
-                boolean selected=!integrator&&!orchestratorSelected&&!intentSelected&&shown.matches(run);
+                boolean selected=shown!=null&&!integrator&&!orchestratorSelected&&!intentSelected&&shown.matches(run);
                 String phaseLabel=phase.phase().label;
                 List<PhaseSelectorView.Entry> attempts=new ArrayList<>();
                 if(phase.attempts().size()>1){
@@ -6350,10 +6352,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     }
                 }
                 entries.add(new PhaseSelectorView.Entry(phaseLabel,statuses.get(i).icon,statuses.get(i).color,selected,
-                    ()->{if(!selected)session(shown.run(),owner,back);},attempts));
+                    showLogs&&shown!=null?()->{if(!selected)session(shown.run(),owner,back);}:null,attempts));
             }
-            if(showIntegration)entries.add(new PhaseSelectorView.Entry("Integrator",integrationStatus.icon,integrationStatus.color,integrator,
-                ()->{if(!integrator)openIntentIntegration(owner,back);},List.of()));
+            if(showTabs)entries.add(new PhaseSelectorView.Entry("Integrator",integrationStatus.icon,integrationStatus.color,integrator,
+                showIntegration?()->{if(!integrator)openIntentIntegration(owner,back);}:null,List.of()));
             phaseStrip.render(entries);
         }
         private List<JSONObject> resolvedQuestions(IntentFlow flow){

@@ -316,6 +316,29 @@ public final class IntentFlowTest {
         assertFalse(new IntentFlow(snapshot).directPromptQueue(direct.put("state","archived")));
     }
 
+    @Test public void intentPhaseTabsKeepEveryAgentWhenCommandsDisappear() throws Exception {
+        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"status\":\"ready\",\"execution_command\":\"work\"}");
+        JSONObject snapshot=new JSONObject("{\"commands\":[]}");
+        IntentFlow flow=new IntentFlow(snapshot);
+        for(boolean withWork:new boolean[]{false,true,false}){
+            snapshot.put("commands",withWork?new org.json.JSONArray("""
+                [{"id":"work","kind":"run_agent","state":"accepted"}]
+                """):new org.json.JSONArray());
+            var tabs=flow.phaseTabs(ticket);
+            assertEquals(List.of("Orchestrator","Implementer","Review","Integrator"),
+                tabs.stream().map(tab->tab.phase().label).toList());
+            for(var tab:tabs){
+                if(withWork&&tab.phase()==IntentFlow.RunPhase.IMPLEMENTER){
+                    assertEquals("work",tab.shown(null).run().optString("id"));
+                }else{
+                    assertNull(tab.shown(null));
+                    assertEquals(IntentFlow.PhaseStatus.IDLE,flow.phaseStatus(ticket,tab,null,true,c->false));
+                }
+            }
+            assertFalse(flow.hasIntegration(ticket));
+        }
+    }
+
     @Test public void intentPhaseTabsRestoreArchivedRolesWithoutBorrowingOtherIntents() throws Exception {
         JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"status\":\"done\",\"execution_command\":\"work\"}");
         JSONObject context=new JSONObject("""
