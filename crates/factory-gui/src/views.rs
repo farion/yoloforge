@@ -626,8 +626,11 @@ impl App {
                     let engineer = project.filter(|_| matches!(page, Page::Overview | Page::Releases)).map(|p| p.id);
                     page_header_row(ui, |ui| {
                         if let Some(project) = engineer {
-                            let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let open = design::button(ui, egui::Button::new(format!("{}  {}", egui_phosphor::regular::HARD_HAT, crate::tr!("Project Engineer"))),
+                             let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                 if page == Page::Releases {
+                                     crate::releases::new_release_button(ui, self);
+                                 }
+                                 let open = design::button(ui, egui::Button::new(format!("{}  {}", egui_phosphor::regular::HARD_HAT, crate::tr!("Project Engineer"))),
                                     design::offline(self.online));
                                 if page == Page::Overview {
                                     ui.label(crate::tr!("Fragen oder Probleme?"));

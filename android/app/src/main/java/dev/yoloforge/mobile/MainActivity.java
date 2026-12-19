@@ -125,6 +125,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private String releaseDetail;
     private ReleaseOutput releaseOutput;
     private LinearLayout releaseList;
+    private ImageButton newReleaseButton;
     private boolean releaseOverviewFailed;
     private final List<Runnable> inlineDrafts=new ArrayList<>();
     private record SentSessionPrompt(String command,String draftKey,JSONObject body){}
@@ -530,6 +531,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(toolOutput!=null)toolOutput.dialog.dismiss();
         if(releaseOutput!=null){releaseOutput.dialog.dismiss();releaseOutput=null;}
         releaseList=null;
+        newReleaseButton=null;
         syncPage=null;syncPageProject=null;
         releaseOverviewFailed=false;
 
@@ -4219,6 +4221,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout header=sectionScreen("Releases",true,find("projects",projectId));
         if(projectId==null){text("Projekt auswählen");return;}
         projectEngineerHeader(header);
+        newReleaseButton=iconButton(header,R.drawable.ic_plus,"Neues Release",()->{});
+        actionAvailability(newReleaseButton,"Die Release-Konfiguration liegt noch nicht vor.","Neues Release");
         releaseList=new LinearLayout(this);releaseList.setOrientation(LinearLayout.VERTICAL);
         addControl(page,releaseList,true);
         readRelease(releasesPath(projectId),data->renderReleases(data,false),data->renderReleases(data,true));
@@ -4256,13 +4260,26 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         releaseOverviewFailed=failed;
         LinearLayout list=releaseList;list.removeAllViews();
         if(failed)releaseText(list,"Release-Übersicht konnte nicht aktualisiert werden. Die App versucht es erneut.");
-        if(data==null)return;
+        if(data==null){
+            if(newReleaseButton!=null)actionAvailability(newReleaseButton,
+                failed?"Release-Übersicht konnte nicht aktualisiert werden. Die App versucht es erneut.":"Die Release-Konfiguration liegt noch nicht vor.","Neues Release");
+            return;
+        }
         String project=projectId;
         List<JSONObject> runners=records(data.optJSONArray("runners"));
         JSONObject definition=runners.stream().map(ProjectRelease::definition).filter(Objects::nonNull).findFirst().orElse(null);
+        if(newReleaseButton!=null){
+            String blocked=!online?"Keine Verbindung zur Factory."
+                :failed?"Release-Übersicht konnte nicht aktualisiert werden. Die App versucht es erneut."
+                :data.optBoolean("busy")?ProjectRelease.busyReason(data)
+                :definition==null?"Der Projekt-Engineer richtet das Release-Skript automatisch ein oder wartet auf einen geeigneten Runner.":null;
+            actionAvailability(newReleaseButton,blocked,"Neues Release");
+            newReleaseButton.setOnClickListener(v->{
+                if(blocked==null)releaseEditor(project,definition,ProjectRelease.matchingRunners(runners,definition));
+            });
+        }
         if(!failed){
-            if(online&&definition!=null&&!data.optBoolean("busy"))releaseButton(list,"Neues Release",()->releaseEditor(project,definition,ProjectRelease.matchingRunners(runners,definition)));
-            else if(data.optBoolean("busy"))releaseText(list,ProjectRelease.busyReason(data));
+            if(data.optBoolean("busy"))releaseText(list,ProjectRelease.busyReason(data));
             else if(online&&definition==null)releaseText(list,"Der Projekt-Engineer richtet das Release-Skript automatisch ein oder wartet auf einen geeigneten Runner.");
         }
         sectionLabel(list,"Release-Verlauf");
