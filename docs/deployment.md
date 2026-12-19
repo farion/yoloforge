@@ -308,9 +308,11 @@ Die Betreiber-Ansible-Rolle unter `/opt/install/ansible/roles/yoloforge` setzt
 für den Runner. Nach einer Änderung der Container-Zuordnung müssen die Container
 neu erstellt werden; ein bloßer Prozessneustart verschiebt ihre cgroup nicht.
 
-Das konfigurierte Budget beträgt zusammen **2560 MiB**, mit `MemoryHigh=2048M`
-und höchstens zwei CPU-Kernen. Die Einzelgrenzen sind 1024 MiB für die Factory,
-512 MiB für PostgreSQL und 1024 MiB für den Runner. Dieser bekommt höchstens
+Das konfigurierte Budget beträgt zusammen **5120 MiB**, mit `MemoryHigh=4608M`
+und höchstens zwei CPU-Kernen. Die Einzelgrenzen sind 3072 MiB für die Factory,
+512 MiB für PostgreSQL und 3584 MiB für den Runner (`MemoryHigh=3072M`).
+Die Spitzenbudgets der Kinder überlappen; die gemeinsame cgroup begrenzt
+weiterhin den tatsächlichen Gesamtverbrauch. Der Runner bekommt höchstens
 einen CPU-Kern, `CARGO_BUILD_JOBS=1`, niedrigere Priorität und keine Debugsymbole
 für Entwicklungs-/Test-Builds. Ein Build, dessen einzelner Compiler-Prozess nicht
 ins Budget passt, kann scheitern; das Budget garantiert keine erfolgreiche
@@ -326,6 +328,42 @@ Die Einstellungen stehen in `group_vars/yoloforge.yml`, `tasks/resources.yml`
 und den Compose-/systemd-Templates der Betreiber-Rolle; ein Git-Push ist dafür
 nicht erforderlich. Änderungen an fremden Diensten sind nicht Teil dieses
 Budgets, und deren Wachstum kann weiterhin den Host belasten.
+
+Nach jedem Rollout prüft die Betreiber-Rolle das tatsächliche Docker-Limit und
+gleicht Abweichungen mit `docker update` ohne weiteren Factory-Neustart ab.
+Ein `daemon-reload` allein genügt bei einer bereits aktiven Slice nicht:
+`systemctl set-property --runtime` setzt zusätzlich deren aktive Speichergrenzen;
+das gerenderte Unit-File hält dieselben Werte für den nächsten Systemstart fest.
+
+### Speicherprofil vom 19.12.2026
+
+Ein 124-Sekunden-Heaptrack-Profil von Factory v0.2.102 unter produktiver Last
+ergab 549 MB maximalen Heap, davon rund 481 MB in HTTP-Empfangspuffern.
+Checkpoint-Uploads enthielten ungefähr 30 MB pro Body. Zusätzlich erzeugte die
+bisherige Byte-für-Byte-Hex-Konvertierung Millionen kurzlebiger Allokationen.
+Diese Messung ist eine Ausgangsmessung, kein Vergleich der optimierten Version.
+
+Die Aufnahme liegt auf rs9tm unter
+`/tmp/opencode/factory-memory-20261219/heaptrack.factoryd.gz`, Rohdaten und
+`summary.txt` daneben. Das Profil enthält Allocation-Größen und Aufrufstapel,
+keine Inhalte der Allokationen. Die Factory läuft wieder ohne Profiler.
+Für weitere Aufnahmen den Profiler nur auf den Factory-Prozess anwenden,
+nicht als globale Container-Umgebung auf Init, Healthchecks oder Unterprozesse.
+Bei einem Compose-Entrypoint-Override müssen die ursprünglichen Image-Argumente
+explizit als `command` erhalten bleiben, insbesondere der Datenbankpfad.
+
+Große Bundle-Uploads besitzen nun vor dem Body-Einlesen ein gemeinsames
+Admission-Budget. Ein beschäftigter Upload-Pfad antwortet mit HTTP 503 und
+`Retry-After`, ohne einen weiteren vollständigen Body zu sammeln. Der
+Datenbankworker behält das Budget auch bei einem Client-Abbruch bis zum Ende.
+
+Schema 145 speichert historische Bild-/Datei-Wire-Bytes einmal mit Fremdschlüsseln.
+Bestehende Historie wird nach dem Start automatisch einzeln im Hintergrund
+normalisiert; es gibt keinen mehrgigabytegroßen Rewrite beim API-Start.
+Originale bleiben bis zur jeweiligen atomaren Umstellung lesbar.
+Bei expliziter Löschung entfernt die Datenbank auch die letzte nicht mehr
+referenzierte gemeinsame Kopie. Ein Zurückrollen auf eine ältere Factory-Version
+nach dieser Schemamigration ist nicht unterstützt.
 
 `MemoryHigh` des Runners muss neben dem Steuerprozess und OpenCode auch den
 Arbeitsbedarf der gestarteten Werkzeuge berücksichtigen. Ein dauerhaft zu
