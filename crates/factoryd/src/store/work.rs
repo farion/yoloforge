@@ -8,9 +8,44 @@ fn scoped_merger_prompt(prompt: &str) -> bool {
 }
 
 fn requires_synced_runner_receipt(role: &str) -> bool {
-    // Interactive chats choose their Runner explicitly. Its private cache is
-    // populated on demand, independently of automatic scheduling/presence.
+    // Interactive sessions use their existing checkout rather than requiring
+    // an automatic scheduling/sync receipt.
     !factory_protocol::directs::is_manual_role(role)
+}
+
+fn valid_workspace_result(command: &RunnerCommand, workspace: &Workspace) -> bool {
+    let Some(spec) = command.workspace_spec.as_ref() else { return false; };
+    let valid_base = if factory_protocol::directs::uses_checkout(command) {
+        workspace.base_commit.is_empty() && spec.checkpoint.is_none() && spec.target_git.is_none()
+    } else {
+        matches!(workspace.base_commit.len(), 40 | 64)
+            && workspace.base_commit.bytes().all(|b| b.is_ascii_hexdigit())
+    };
+    spec.branch == workspace.branch && absolute_runner_path(&workspace.path)
+        && workspace.path.len() <= 4096 && !workspace.path.chars().any(char::is_control)
+        && spec.checkpoint.as_ref().is_none_or(|c| c.commit == workspace.base_commit)
+        && valid_base
+}
+
+#[test]
+fn stateless_chat_workspace_receipt_has_no_head_or_automatic_sync_dependency() {
+    let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+        "ownership_epoch":1,"kind":"prepare_workspace","state":"accepted","created_unix_ms":1,
+        "workspace_spec":{"project_id":ProjectId::new(),"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
+            "base_branch":"main"}
+    })).unwrap();
+    let mut workspace = Workspace { path:"/existing/checkout".into(),
+        branch:factory_protocol::directs::CHECKOUT_WORKSPACE.into(), base_commit:String::new() };
+    assert!(valid_workspace_result(&command, &workspace));
+    assert!(!sync_first_turn(&command));
+    workspace.base_commit = "a".repeat(40);
+    assert!(!valid_workspace_result(&command, &workspace), "Chat cannot produce a Git snapshot receipt");
+    command.workspace_spec.as_mut().unwrap().branch = "factory/work".into();
+    workspace.branch = "factory/work".into();
+    assert!(valid_workspace_result(&command, &workspace));
+    workspace.base_commit.clear();
+    assert!(!valid_workspace_result(&command, &workspace), "Implementations still require a verified Git base");
 }
 
 #[test]
@@ -72,7 +107,7 @@ fn stateless_directs_do_not_need_a_factory_session_slot() {
 /// head by starting over. Continuations and delivery jobs own an existing
 /// worktree (and possibly a reviewed snapshot), not the latest project checkout.
 pub(super) fn sync_first_turn(command: &RunnerCommand) -> bool {
-    if command.requires_target_git()
+    if command.requires_target_git() || factory_protocol::directs::uses_checkout(command)
         || command.workspace_spec.as_ref().is_some_and(|spec| spec.checkpoint.is_some())
     {
         return false;
@@ -1326,24 +1361,7 @@ impl Store {
                         matches!(status, OpenCodeStatus::Ready { .. })
                     }
                     (CommandKind::PrepareWorkspace, CommandOutput::Workspace { workspace }) => {
-                        if value
-                            .workspace_spec
-                            .as_ref()
-                            .and_then(|s| s.checkpoint.as_ref())
-                            .is_some_and(|c| c.commit != workspace.base_commit)
-                        {
-                            return Err(StoreError::WorkConflict);
-                        }
-                        if value
-                            .workspace_spec
-                            .as_ref()
-                            .is_none_or(|s| s.branch != workspace.branch)
-                            || !absolute_runner_path(&workspace.path)
-                            || workspace.path.len() > 4096
-                            || workspace.path.chars().any(char::is_control)
-                            || !matches!(workspace.base_commit.len(), 40 | 64)
-                            || !workspace.base_commit.bytes().all(|b| b.is_ascii_hexdigit())
-                        {
+                        if !valid_workspace_result(&value, workspace) {
                             return Err(StoreError::Invalid("Invalid workspace result"));
                         }
                         true

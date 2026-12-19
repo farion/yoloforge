@@ -423,6 +423,7 @@ fn create_bundle(repository: &Path, bundle: &str, reference: &str, _commit: &str
 }
 
 #[cfg(test)]
+// Historical bundle fixtures only. There is no Chat runtime snapshot producer.
 pub(crate) fn capture_direct(journal: &Journal, record: &mut Record, args: &Args) -> Result<()> {
     let id = record.command.id;
     let snapshot = crate::publication::prepared_snapshot(journal, id)?;

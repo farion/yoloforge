@@ -1350,6 +1350,7 @@ pub(crate) fn review_diff(journal: &Journal, id: CommandId) -> Result<String> {
     Ok(diff)
 }
 
+#[cfg(test)]
 pub(crate) fn prepared_snapshot(journal: &Journal, id: CommandId) -> Result<String> {
     load(journal, id)?.and_then(|plan| plan.snapshot).context("Missing prepared snapshot")
 }

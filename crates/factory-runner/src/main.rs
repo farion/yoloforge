@@ -1810,6 +1810,75 @@ async fn serve(args: Args) -> Result<()> {
 }
 
 #[cfg(test)]
+mod chat_tests {
+    use super::*;
+    use axum::{routing::{get, post}, Json, Router};
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn chat_reports_native_completion_without_git_bundle_or_full_history_capture() {
+        let dir = tempfile::tempdir().unwrap();
+        let runner = RunnerId::new();
+        let journal = Journal::open(&dir.path().join("journal"), "http://127.0.0.1:1", runner).unwrap();
+        let mut record = journal.receive(serde_json::from_value(json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+            "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,
+            "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"Write a brief","profile":ExecutionProfile::default()}
+        })).unwrap()).unwrap();
+        record.agent = Some(serde_json::from_value(json!({
+            "workspace":{"path":dir.path(),"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,"base_commit":""},
+            "endpoint":"http://127.0.0.1:1","session_attempted":true,"prompt_attempted":true
+        })).unwrap());
+        let summary = "Brief.\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)";
+        record.result = Some(CommandOutput::Agent { agent: AgentProgress {
+            session_id:record.command.session_id(), message_id:agent_message_id(record.command.id),
+            phase:AgentPhase::Succeeded, summary:summary.into(),
+        }});
+        journal.save(&record).unwrap();
+        let id = record.command.id;
+        let mut receipt = record.command.clone();
+        receipt.state = CommandState::Succeeded;
+        receipt.result = record.result.clone();
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let seen = received.clone();
+        let unexpected = Arc::new(Mutex::new(Vec::new()));
+        let extra = unexpected.clone();
+        let router = Router::new()
+            .route("/v1/runners/{runner}/commands/{id}/termination", get(|| async { Json(json!(null)) }))
+            .route("/v1/runners/{runner}/commands/{id}/compaction", get(|| async { Json(json!(null)) }))
+            .route("/v1/runners/{runner}/commands/{id}/result", post(move |Json(body): Json<CommandResult>| {
+                let receipt = receipt.clone();
+                seen.lock().unwrap().push(body);
+                async move { Json(receipt) }
+            }))
+            .fallback(move |uri: axum::http::Uri| {
+                extra.lock().unwrap().push(uri.to_string());
+                async { axum::http::StatusCode::INTERNAL_SERVER_ERROR }
+            });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = FactoryClient::new(&endpoint, "test-chat-token-0123456789abcdef01").unwrap();
+        let args = Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test",
+            "--opencode-registration",dir.path().join("must-not-be-read.json").to_str().unwrap()]).unwrap();
+        report(&client, &journal, RegistrationId::new(), record, &args).await.unwrap();
+        let stored = journal.record(id).unwrap().unwrap();
+        assert!(stored.reported);
+        assert!(!stored.archive.finished, "History mirroring is not a completion prerequisite");
+        assert!(!journal.has_conversation_archive(id), "No frozen full-history export at Chat completion");
+        assert!(stored.checkpoint.is_none());
+        assert!(stored.publication_notice.is_none());
+        let received = received.lock().unwrap();
+        assert_eq!(received.len(), 1);
+        assert!(matches!(&received[0].result, CommandOutput::Agent { agent }
+            if agent.summary == summary && agent.phase == AgentPhase::Succeeded));
+        assert!(unexpected.lock().unwrap().is_empty(), "No archive, snapshot, excerpt or bundle endpoint");
+        server.abort();
+    }
+}
+
+#[cfg(test)]
 mod startup_identity_tests {
     use super::*;
 

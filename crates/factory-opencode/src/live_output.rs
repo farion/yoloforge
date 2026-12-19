@@ -388,6 +388,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn live_output_uses_deltas_received_during_native_history_read() {
+        let state = Arc::new(Mutex::new(Fragments::default()));
+        for kind in ["step.started", "text.started"] {
+            state.lock().unwrap().apply("ses_live",
+                &event(&format!("session.{kind}"), "ses_live", "msg_live", 0, ""));
+        }
+        state.lock().unwrap().apply("ses_live", &event("session.text.delta", "ses_live", "msg_live", 0, "D"));
+        let during_read = state.clone();
+        let router = Router::new().route("/api/session/ses_live/message", get(move || {
+            during_read.lock().unwrap().apply("ses_live", &event("session.text.delta",
+                "ses_live", "msg_live", 0, "atenbankfreie Tests verwenden."));
+            async { Json(json!({"data":[{"id":"msg_live","type":"assistant",
+                "content":[{"type":"text","text":"D"}]}],"cursor":{"next":null}})) }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = OpenCodeClient::from_credentials(endpoint.clone(), "test-password".into()).unwrap();
+        let live = LiveOutput { endpoint, session:"ses_live".into(), state, task:tokio::spawn(async {}) };
+        let messages = live.page(&client, "ses_live").await.unwrap();
+        assert_eq!(messages[0]["content"][0]["text"], "Datenbankfreie Tests verwenden.");
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn live_output_samples_partial_text_and_running_tools_before_final_scan() {
         let frames = format!(
             ": heartbeat\r\n\r\n{}",

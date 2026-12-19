@@ -173,6 +173,51 @@ pub async fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test(flavor = "multi_thread")]
+    async fn chat_opens_existing_dirty_directory_without_git_preparation_or_artifacts() {
+        use clap::Parser;
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let checkout = dir.path().join("checkout");
+        fs::create_dir(&checkout).unwrap();
+        // An intentionally unreadable Git repository would fail any implicit
+        // Git probe. Chat binding only needs the existing directory.
+        fs::write(checkout.join(".git"), "do not inspect or rewrite this Git state").unwrap();
+        fs::write(checkout.join("dirty.txt"), "uncommitted work").unwrap();
+        fs::write(checkout.join("opencode.json"), "{}").unwrap();
+        let runner = RunnerId::new();
+        let journal = Journal::open(&dir.path().join("journal"), "http://127.0.0.1:1", runner).unwrap();
+        let mut record = journal.receive(serde_json::from_value(json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,
+            "kind":"prepare_workspace","state":"accepted","created_unix_ms":1,
+            "workspace_spec":{"project_id":ProjectId::new(),"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
+                "base_branch":"not-the-current-branch","setup":{"runner_id":runner,
+                    "repository_source":"","repository_path":checkout,"service_registration":""}}
+        })).unwrap()).unwrap();
+        let root = dir.path().join("must-not-be-created");
+        let args = Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test",
+            "--workspace-root",root.to_str().unwrap()]).unwrap();
+        let output = prepare(&journal, &mut record, &args, &crate::startup::Updates::default()).await;
+        let CommandOutput::Workspace { workspace } = output else { panic!("{output:?}"); };
+        assert_eq!(Path::new(&workspace.path), checkout.canonicalize().unwrap());
+        assert!(workspace.base_commit.is_empty(), "Chat does not inspect or pin HEAD");
+        assert!(!root.exists());
+        assert!(!workspace::has_plan(&journal, &record.command).unwrap(), "Chat creates no worktree plan");
+        record.command.kind = CommandKind::RunAgent;
+        record.command.agent_spec = Some(serde_json::from_value(json!({
+            "role":factory_protocol::directs::ROLE,"prompt":"hello","profile":ExecutionProfile::default()
+        })).unwrap());
+        assert_eq!(crate::publication::execution_workspace(&journal, &record, &args, true).unwrap(), workspace);
+        assert!(record.checkpoint.is_none());
+        assert!(record.publication_notice.is_none());
+        assert_eq!(fs::read_to_string(checkout.join(".git")).unwrap(), "do not inspect or rewrite this Git state");
+        assert_eq!(fs::read_to_string(checkout.join("dirty.txt")).unwrap(), "uncommitted work");
+        assert_eq!(fs::read_to_string(checkout.join("opencode.json")).unwrap(), "{}");
+        fs::remove_dir_all(&checkout).unwrap();
+        assert!(workspace::chat_workspace(&journal, &record.command).is_err(), "Missing directory is not recreated");
+        assert!(!root.exists());
+    }
+
     #[test]
     fn harness_replay_never_overwrites_existing_configuration_or_symlinks() {
         let dir = tempfile::tempdir().unwrap();
