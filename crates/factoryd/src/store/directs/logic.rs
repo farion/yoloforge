@@ -1,4 +1,6 @@
-use factory_core::{CommandKind, CommandState, RunnerCommand, StreamState, Workstream};
+use factory_core::RunnerCommand;
+#[cfg(test)]
+use factory_core::{direct_recovery::{next_prompt, terminal_stream_state, NextPrompt}, CommandKind, CommandState, StreamState, Workstream};
 use factory_protocol::directs::DirectQueueWait;
 
 pub(in crate::store) fn engineer_checkout(command: &RunnerCommand) -> Option<factory_protocol::releases::Checkout> {
@@ -74,35 +76,6 @@ fn stateless_direct_queue_wait_reports_the_actual_gate_not_idle() {
     assert_eq!(queue_wait(false,true,false,false,None),None);
     assert_eq!(queue_wait(false,false,false,false,Some("Git capture failed".into())),Some(Retry("Git capture failed".into())));
     assert_eq!(queue_wait(false,false,false,true,Some("old error".into())),None);
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum NextPrompt { Wait, RetryPreparation, StartFirst, StartFollowup }
-
-pub(super) fn terminal_stream_state(command: &RunnerCommand, owner: &Workstream, active: bool) -> Option<StreamState> {
-    if active || owner.id != command.stream_id || owner.runner_id != command.runner_id
-        || owner.ownership_epoch != command.ownership_epoch
-        || !matches!(owner.status, StreamState::Queued | StreamState::Running | StreamState::WaitingInput) {
-        return None;
-    }
-    match command.state {
-        CommandState::Succeeded => Some(if command.kind == CommandKind::PrepareWorkspace {
-            StreamState::Idle
-        } else { StreamState::Review }),
-        CommandState::Failed => Some(StreamState::Blocked),
-        CommandState::Pending | CommandState::Accepted => None,
-    }
-}
-
-pub(super) fn next_prompt(kind: CommandKind, state: CommandState, retry: bool, awaiting_publication: bool) -> NextPrompt {
-    match (kind, state) {
-        (_, CommandState::Pending | CommandState::Accepted) => NextPrompt::Wait,
-        (CommandKind::PrepareWorkspace, CommandState::Succeeded) => NextPrompt::StartFirst,
-        (CommandKind::PrepareWorkspace, CommandState::Failed) if retry => NextPrompt::RetryPreparation,
-        (CommandKind::RunAgent, CommandState::Succeeded) if awaiting_publication => NextPrompt::Wait,
-        (CommandKind::RunAgent, _) => NextPrompt::StartFollowup,
-        _ => NextPrompt::Wait,
-    }
 }
 
 #[test]
