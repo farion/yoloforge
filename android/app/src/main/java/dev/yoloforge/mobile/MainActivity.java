@@ -2166,11 +2166,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!separateSyncStatus()&&!scopedView("metadata","","",false,"active",this::projectSync))return;
         if(syncPage!=page||!Objects.equals(syncPageProject,projectId)){
             sectionScreen("Synchronisierung",true,find("projects",projectId));
-            ImageButton integrator=iconButton(screenHeader,R.drawable.ic_plugs_connected,"Integrator",()->{
+            Button integrator=FactoryStyle.button(this,"Integrator",false);
+            integrator.setContentDescription("Integrator");
+            integrator.setTooltipText("Integrator");
+            android.graphics.drawable.Drawable glyph=getDrawable(R.drawable.ic_plugs_connected).mutate();
+            glyph.setTint(TEXT);glyph.setBounds(0,0,dp(20),dp(20));
+            integrator.setCompoundDrawablesRelative(glyph,null,null,null);
+            integrator.setCompoundDrawablePadding(dp(8));
+            integrator.setOnClickListener(view->{
                 JSONObject check=IntentFlow.child(IntentFlow.child(projectSyncStatus(projectId).state,"integration"),"check");
                 if(check!=null)projectMerger(projectId,check.optLong("integration",-1));
                 else projectMerger(projectId);
             });
+            screenHeader.addView(integrator,new LinearLayout.LayoutParams(-2,dp(46)));
             integrator.setTag("sync-header-integrator");
             syncPage=page;syncPageProject=projectId;
         }
@@ -2206,10 +2214,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ?"Nicht alle betroffenen Runner unterstützen sichere Sync-Reparaturen. Bitte aktualisiere die betroffenen Runner."
             :targets.isEmpty()&&!sync.conflict?"Keine weiteren Syncprobleme behebbar.":null;
         syncActionLink(page,"Alle Syncprobleme beheben",allBlocker,()->confirmSyncRepair(project,sync,targets,true));
-        syncHeading("Factory");
+        syncHeading("Factory",false);
         syncCard("Projektstand","",sync.factoryStatus(online),sync.head,"Referenzstand",null);
         if(new IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)){
-            syncHeading("Lokale Kopien");
+            syncHeading("Lokale Kopien",true);
             if(sync.copiesReadFailed)syncMessage("Lokale Kopien konnten nicht geladen werden. Der Abruf wird wiederholt.");
             else if(sync.copies==null){
                 if(online)page.addView(new ContentSkeleton(this,ContentSkeleton.Kind.ROWS),new LinearLayout.LayoutParams(-1,dp(144)));
@@ -2231,7 +2239,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(!next.isEmpty())syncActionLink(page,"Weitere lokale Kopien",null,()->showSyncCopiesAfter(next));
             }
         }
-        syncHeading("Runner");
+        syncHeading("Runner",true);
         if(sync.rows.isEmpty())syncMessage("Noch kein Runner für dieses Projekt bekannt.");
         for(ProjectSync.Row row:sync.rows){
             String ip=IntentFlow.field(row.runner(),"ip");
@@ -2293,11 +2301,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         page.addView(item,bounds);
     }
 
-    private void syncHeading(String title){
-        TextView heading=label(this,title,16,TEXT);
+    private void syncHeading(String title,boolean separated){
+        TextView heading=label(this,title,14,TEXT);
         heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         if(android.os.Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
-        addSyncItem(heading);
+        LinearLayout.LayoutParams bounds=new LinearLayout.LayoutParams(-1,-2);
+        bounds.topMargin=dp(separated?16:0);
+        bounds.bottomMargin=dp(8);
+        page.addView(heading,bounds);
     }
 
     private void syncMessage(String message){
