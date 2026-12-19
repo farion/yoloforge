@@ -7759,6 +7759,9 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
             key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false,
             modifiers: egui::Modifiers::NONE,
         }]).0);
+        assert_eq!(app.settings.pending.len(), 1);
+        assert_eq!(app.settings.pending[0].id, request_id);
+        assert_eq!(app.settings.pending[0].body, original_body);
         if stays_open {
             app.backend.emit_for_test(crate::backend::Event::Request(
                 request_id,
