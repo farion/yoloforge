@@ -3941,12 +3941,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     ()->showReleaseOutput(project,row.optString("id"),row),"running".equals(row.optString("status")));
                 case "native_script" -> button(target,"OpenCode · $ "+ProjectAutomation.scriptCaption(row)+" · "+
                     ProjectAutomation.nativeScriptStatus(row),()->openNativeScript(entry),ProjectAutomation.toolRunning(row));
-                case "validation_handoff" -> button(factoryOrderRow(target),"#"+row.optLong("integration")+" · "+
+                case "validation_handoff" -> button(factoryHandoffRow(target),"#"+row.optLong("integration")+" · "+
                     ProjectAutomation.handoff("validation_failed"),()->openValidation(row));
                 case "handoffs" -> {
                     String text=ProjectAutomation.handoff(row.optString("reason"));
                     String release=IntentFlow.field(row,"release");
-                    LinearLayout block=factoryOrderRow(target);
+                    LinearLayout block=factoryHandoffRow(target);
                     addControl(block,label(MainActivity.this,row.isNull("integration")?text:"#"+row.optLong("integration")+" · "+text,14,TEXT),true);
                     if("release_failed".equals(row.optString("reason"))&&!release.isEmpty())
                         button(block,"Zugehöriges Release-Log öffnen",()->showReleaseOutput(project,release,null));
@@ -4226,6 +4226,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         target.addView(row,new LinearLayout.LayoutParams(-1,-2));
         return row;
     }
+    private LinearLayout factoryHandoffRow(LinearLayout target){
+        LinearLayout row=factoryOrderRow(target);
+        markFactoryHandoff(row);
+        return row;
+    }
     private void intentLogRow(LinearLayout target,JSONObject row,Set<String> expanded){
         String message=row.optString("message");
         String key="intent-log/"+row.optLong("sequence");
@@ -4234,13 +4239,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(details.trim().isEmpty()||details.trim().equals(message.trim())){
             LinearLayout block=factoryOrderRow(target);
             block.setTag(key);
-            TextView header=label(this,title,14,PURPLE);
+            TextView header=label(this,title,14,PETROL);
             header.setTypeface(android.graphics.Typeface.MONOSPACE);
             header.setTextIsSelectable(true);
             block.addView(header);
             return;
         }
-        automationBlock(target,key,title,details,PURPLE,expanded,false,null);
+        automationBlock(target,key,title,details,PETROL,expanded,false,null);
     }
     private View automationBlock(LinearLayout target,String key,String title,String details,int statusColor,Set<String> expanded){
         return automationBlock(target,key,title,details,statusColor,expanded,true,null);
@@ -4254,7 +4259,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         int separator=statusBadge?title.lastIndexOf(" · "):-1;
         String heading=separator>0?title.substring(0,separator):title;
         LinearLayout headingRow=new LinearLayout(this);headingRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView header=label(this,heading,14,PURPLE);header.setTypeface(android.graphics.Typeface.MONOSPACE);
+        TextView header=label(this,heading,14,PETROL);header.setTypeface(android.graphics.Typeface.MONOSPACE);
         headingRow.addView(header,new LinearLayout.LayoutParams(0,-2,1));
         if(separator>0)headingRow.addView(statusPill(this,title.substring(separator+3),statusColor));
         block.addView(headingRow);
@@ -4270,7 +4275,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Runnable sync=()->{
             boolean open=expanded.contains(key);
             var caret=getDrawable(open?R.drawable.ic_minus:R.drawable.ic_plus);
-            if(caret!=null){caret=caret.mutate();caret.setTint(PURPLE);caret.setBounds(0,0,dp(16),dp(16));}
+            if(caret!=null){caret=caret.mutate();caret.setTint(PETROL);caret.setBounds(0,0,dp(16),dp(16));}
             header.setCompoundDrawables(caret,null,null,null);header.setCompoundDrawablePadding(dp(6));
             output.setVisibility(open?View.VISIBLE:View.GONE);
         };
@@ -6780,6 +6785,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             String key=provisional+"\n"+provisional.stream().map(promptMarkers::get).collect(java.util.stream.Collectors.toList())+"\n"+array("prompt_deliveries"),
                 questionState=toolQuestions+"\n"+submittedAnswers+"\n"+manualDirectActions(direct)
+                    +"\n"+toolQuestions.stream().filter(q->IntentFlow.factoryHandoff(q.row())).map(q->{
+                        JSONObject command=find("commands",q.command());
+                        return IntentFlow.factoryHandoffReceipt(MainActivity.this,q.row(),command,
+                            IntentFlow.factoryHandoffTransferred(command,records(array("commands"))));
+                    }).collect(java.util.stream.Collectors.joining("\n"))
                     +"/"+online+"/"+sending+"/"+awaitingRun+"/"+IntentFlow.field(direct,"queue_wait")
                     +"/"+OpenCodeWorkingDots.isWorking(flow,run,follow,pending,submittedAnswers.keySet(),sending||awaitingRun);
             boolean newDirect=IntentFlow.directOpen(direct)&&direct.isNull("selection");
@@ -6873,7 +6883,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(rows==null)return;
             for(OpenCodeQuestion q:rows){
                 if(IntentFlow.factoryHandoff(q.row())){
-                    renderer.factoryControl(q.id(),q.row());
+                    JSONObject command=find("commands",q.command());
+                    renderer.factoryControl(q.id(),q.row(),command,
+                        IntentFlow.factoryHandoffTransferred(command,records(array("commands"))));
                     continue;
                 }
                 JSONObject saved=q.row().optJSONObject("answer"),pending=submittedAnswers.get(q.version());

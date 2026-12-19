@@ -14,6 +14,40 @@ import static org.junit.Assert.*;
 
 /** Native geometry/interaction checks for the desktop transcript contract. */
 public final class OpenCodeDesktopParityTest {
+    @Test public void factoryPromptsAndHandoffsUsePetrolOnOppositeEdges() throws Exception {
+        var question=json("""
+            {"id":"handoff","state":"answered","answer":{"decision":"once"},
+             "orchestration_note":"Runner secures snapshot",
+             "external":{"kind":"permission","payload":{"action":"factory_handoff"}}}
+            """);
+        var command=json("""
+            {"state":"accepted","agent_spec":{"role":"implementer"}}
+            """);
+        var instrumentation=InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(()->{
+            var context=instrumentation.getTargetContext();
+            var rows=new LinearLayout(context);rows.setOrientation(LinearLayout.VERTICAL);
+            var transcript=new OpenCodeTranscript(rows);
+            transcript.factoryControl("handoff",question,command);
+            var block=(LinearLayout)rows.getChildAt(rows.getChildCount()-1);
+            assertEquals(context.getString(R.string.open_code_handoff_preparing,"Reviewer"),
+                ((TextView)block.getChildAt(0)).getText().toString());
+            assertEquals(FactoryStyle.PETROL,((TextView)block.getChildAt(0)).getCurrentTextColor());
+            assertNotEquals(FactoryStyle.PURPLE,FactoryStyle.PETROL);
+            for(boolean right:new boolean[]{false,true}){
+                if(right)FactoryStyle.markFactoryHandoff(block);else FactoryStyle.markFactoryOrder(block);
+                var bitmap=android.graphics.Bitmap.createBitmap(200,40,android.graphics.Bitmap.Config.ARGB_8888);
+                block.getBackground().setBounds(0,0,200,40);
+                block.getBackground().draw(new android.graphics.Canvas(bitmap));
+                assertEquals(FactoryStyle.PETROL,bitmap.getPixel(right?199:0,20));
+                assertEquals(FactoryStyle.FACTORY_BACKGROUND,bitmap.getPixel(right?0:199,20));
+            }
+            try{command.put("state","succeeded");}catch(org.json.JSONException e){throw new AssertionError(e);}
+            assertEquals(context.getString(R.string.open_code_handoff_to,"Reviewer"),
+                IntentFlow.factoryHandoffReceipt(context,question,command,true));
+        });
+    }
+
     @Test public void outcomesUseFooterIconsAndUnknownEventsRemainVisible() throws Exception {
         var reply=new JSONObject("""
             {"id":"reply","type":"assistant","text":"Original answer",

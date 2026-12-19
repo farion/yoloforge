@@ -2,7 +2,7 @@
 mod markdown_table;
 mod native_blocks;
 use crate::{
-    app::{App, AMBER, BLUE, GREEN, MUTED, PURPLE, RED},
+    app::{App, AMBER, BLUE, GREEN, MUTED, PETROL, PURPLE, RED},
     design,
     model::timestamp,
     patch_view,
@@ -37,7 +37,7 @@ const TOOL_CALL: Color32 = Color32::from_rgb(183, 188, 197);
 const TOOL_OUTPUT: Color32 = Color32::from_rgb(145, 151, 161);
 const USER_BACKGROUND: Color32 = Color32::from_rgb(30, 35, 43);
 const USER_MARKER_WIDTH: f32 = 6.0;
-const FACTORY_BACKGROUND: Color32 = Color32::from_rgb(35, 25, 48);
+const FACTORY_BACKGROUND: Color32 = Color32::from_rgb(20, 42, 46);
 
 pub(crate) fn transcript_text<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
     egui::Frame::new().inner_margin(TRANSCRIPT_TEXT_INSET).show(ui, content)
@@ -65,14 +65,33 @@ pub(crate) fn loading_spinner(ui: &egui::Ui, viewport: egui::Rect) {
 }
 
 pub(crate) fn factory_order_block<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    factory_block(ui, false, content)
+}
+
+pub(crate) fn factory_handoff_block<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    factory_block(ui, true, content)
+}
+
+fn factory_block<R>(ui: &mut egui::Ui, right: bool, content: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
     let width = ui.available_width();
     let background = ui.painter().add(egui::epaint::Shape::Noop);
     let block = egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| {
         ui.set_min_width((width - 24.0).max(1.0));
         content(ui)
     });
-    paint_marked_background(ui, background, block.response.rect, FACTORY_BACKGROUND, PURPLE, USER_MARKER_WIDTH);
+    paint_factory_background(ui, background, block.response.rect, right);
     block
+}
+fn paint_factory_background(ui: &egui::Ui, background: egui::layers::ShapeIdx, rect: egui::Rect, right: bool) {
+    let marker = if right {
+        egui::Rect::from_min_max(egui::pos2((rect.right() - USER_MARKER_WIDTH).max(rect.left()), rect.top()), rect.right_bottom())
+    } else {
+        egui::Rect::from_min_size(rect.left_top(), egui::vec2(USER_MARKER_WIDTH.min(rect.width()), rect.height()))
+    };
+    ui.painter().set(background, egui::Shape::Vec(vec![
+        egui::Shape::rect_filled(rect, 0, FACTORY_BACKGROUND),
+        egui::Shape::rect_filled(marker, 0, PETROL),
+    ]));
 }
 pub(crate) const PENDING_PROMPT_MARKER: Color32 = Color32::from_gray(128);
 const QUESTION_BACKGROUND: Color32 = Color32::from_rgb(17, 20, 25);
@@ -819,7 +838,7 @@ pub(crate) fn transcript_rows_for_sources(
     let last_entries: std::collections::BTreeMap<_, _> = entries.iter().enumerate()
         .filter(|(_, (_, entry))| entry.message["type"] != PUBLICATION_ARCHIVE_TYPE)
         .map(|(index, (command, _))| (*command, index)).collect();
-    let anchors: BTreeMap<_, _> = questions.iter().filter_map(|q| {
+    let mut anchors: BTreeMap<_, _> = questions.iter().filter_map(|q| {
         let payload = &q.external.payload;
         let source = &payload["source"];
         let tool = &payload["metadata"]["tool"];
@@ -871,12 +890,21 @@ pub(crate) fn transcript_rows_for_sources(
         by_message.map(|index| matched.filter(|(i, _)| *i == index).unwrap_or((index, None)))
             .or(matched).or(provider_anchor.map(|index| (index, None))).map(|anchor| (q.id, anchor))
     }).collect();
-    questions.retain(|question| !(question.state==QuestionState::Answered
+    // Deduplication can assign the source call to a continuation archive.
+    // Keep that native call in place, but append the receipt after its owner's
+    // final output instead of inserting a Factory block in the middle.
+    for q in questions.iter().filter(|q| q.is_factory_handoff()) {
+        let owner = anchors.get(&q.id).map(|(index, _)| entries[*index].0).unwrap_or(q.command_id);
+        if let Some(index) = last_entries.get(&owner) {
+            anchors.insert(q.id, (*index, None));
+        }
+    }
+    questions.retain(|question| question.is_factory_handoff() || !(question.state==QuestionState::Answered
         && anchors.get(&question.id).is_some_and(|(_, answered)| *answered == Some(true))));
     // Forms are fetched separately from native messages. If no source is in
     // the loaded archive, place the receipt before the first later message;
     // never use these clocks to change the order of native messages.
-    let before_receipt: BTreeMap<_, _> = questions.iter().filter(|q| !anchors.contains_key(&q.id))
+    let before_receipt: BTreeMap<_, _> = questions.iter().filter(|q| !q.is_factory_handoff() && !anchors.contains_key(&q.id))
         .filter_map(|q| {
             let observed = q.observed_unix_ms?;
             let index = entries.iter().position(|(_, entry)| {
@@ -1015,13 +1043,22 @@ pub(crate) fn question_with_composer(ui: &mut egui::Ui, question: &Question, app
     }
     if question.is_factory_handoff() {
         transcript_style(ui);
-        let status = crate::model::factory_handoff_status(question);
+        let snapshot = app.as_ref().and_then(|app| app.snapshot.as_ref());
+        let command = snapshot
+            .and_then(|snapshot| snapshot.commands.iter().find(|c| c.id == question.command_id));
+        // A successful turn alone does not mean the scheduler handed it on:
+        // snapshot recovery can still be running. Use the actual successor.
+        let transferred = snapshot.is_some_and(|snapshot| snapshot.commands.iter().any(|next|
+            next.agent_spec.as_ref().is_some_and(|spec| spec.role == "reviewer" && spec.review_source == Some(question.command_id))));
+        let status = crate::model::factory_handoff_receipt(question, command, transferred);
         let mut details = String::new();
         handoff_fields(&mut details, crate::tr!("OpenCode-Anfrage"), &question.external.payload, 0);
         if let Some(answer) = &question.answer {
             handoff_fields(&mut details, crate::tr!("Factory-Entscheidung"), answer, 0);
         }
-        let active = matches!(question.state, QuestionState::Pending | QuestionState::AnswerQueued | QuestionState::Rejected)
+        let completed = transferred && command.is_some_and(|c| c.state == CommandState::Succeeded);
+        let active = command.is_none_or(|c| matches!(c.state,CommandState::Pending | CommandState::Accepted))
+            && matches!(question.state, QuestionState::Pending | QuestionState::AnswerQueued | QuestionState::Rejected)
             && !question.answer.as_ref().is_some_and(|answer| answer["decision"] == "reject");
         let width = ui.available_width();
         let background = ui.painter().add(egui::Shape::Noop);
@@ -1030,21 +1067,24 @@ pub(crate) fn question_with_composer(ui: &mut egui::Ui, question: &Question, app
             let line = line_height(ui);
             ui.add_space(line);
             activity_prefix(ui, active, |ui| {
-                ui.add(egui::Label::new(RichText::new(status).monospace().strong().color(PURPLE)).wrap());
+                ui.add(egui::Label::new(RichText::new(&status).monospace().strong().color(PETROL)).wrap());
             });
-            if !question.orchestration_note.is_empty() {
+            if !completed && !question.orchestration_note.is_empty() {
                 read_text(ui, &question.orchestration_note, true);
             }
             egui::CollapsingHeader::new(RichText::new(crate::tr!("OpenCode-Details")).monospace().color(MUTED))
                 .id_salt(("factory-handoff-details", question.id))
                 .show(ui, |ui| {
                     ui.visuals_mut().override_text_color = Some(MUTED);
+                    if completed && !question.orchestration_note.is_empty() {
+                        read_text(ui, &question.orchestration_note, true);
+                    }
                     read_text(ui, &details, true);
                 });
             ui.add_space(line);
         }).response;
-        paint_marked_background(ui, background, block.rect, FACTORY_BACKGROUND, PURPLE, USER_MARKER_WIDTH);
-        copy_block(ui, &block, || [status, &question.orchestration_note, &details]
+        paint_factory_background(ui, background, block.rect, true);
+        copy_block(ui, &block, || [status.as_str(), &question.orchestration_note, &details]
             .into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n"));
         return;
     }
@@ -2466,7 +2506,7 @@ fn message_content(
                 ui.add_space(height);
             }
             if factory_prompt {
-                ui.label(RichText::new(crate::tr!("Factory-Auftrag · Prompt")).monospace().color(PURPLE));
+                ui.label(RichText::new(crate::tr!("Factory-Auftrag · Prompt")).monospace().color(PETROL));
             }
             if user {
                 if let Some(text) = value["text"].as_str() {
@@ -2581,7 +2621,7 @@ fn message_content(
         .response;
     if let Some(target) = target { open_file_preview(ui.ctx(), app, command, target); }
     if let Some(background) = background {
-        let (fill, marker) = if factory_prompt { (FACTORY_BACKGROUND, PURPLE) } else { (USER_BACKGROUND, BLUE) };
+        let (fill, marker) = if factory_prompt { (FACTORY_BACKGROUND, PETROL) } else { (USER_BACKGROUND, BLUE) };
         paint_marked_background(ui, background, response.rect, fill, marker, USER_MARKER_WIDTH);
         let texts = || content.iter().filter_map(|part| match part {
             Part::Text(text) => Some(*text),
@@ -3675,6 +3715,37 @@ mod tests {
     }
 
     #[test]
+    fn factory_handoff_follows_final_output_without_moving_the_native_call() {
+        let app = crate::tests::fixture();
+        let mut snapshot = app.snapshot.as_ref().unwrap().as_ref().clone();
+        snapshot.questions.truncate(1);
+        let q = &mut snapshot.questions[0];
+        q.external.kind = QuestionKind::Permission;
+        q.external.payload = json!({"action":"factory_handoff",
+            "source":{"type":"tool","id":"handoff-call","messageID":"handoff-message"}});
+        q.state = QuestionState::Answered;
+        q.observed_unix_ms = Some(2);
+        let command = q.command_id;
+        let root = snapshot.commands[0].session_root();
+        let call = Arc::new(ArchivedMessage { sequence:1, sample_revision:1, captured_unix_ms:1,
+            message:json!({"id":"handoff-message","type":"assistant","content":[
+                {"type":"tool","id":"handoff-call","name":"factory_handoff",
+                    "state":{"status":"completed","input":{},"output":"Requested"}}]}) });
+        let final_reply = Arc::new(ArchivedMessage { sequence:2, sample_revision:1, captured_unix_ms:2,
+            message:json!({"id":"final","type":"assistant","text":"Implementation complete","time":{"created":3}}) });
+        for owner in [command, CommandId::new()] {
+            let rows = transcript_rows(vec![(owner,call.clone()),(owner,final_reply.clone())],Some(&snapshot),root,None);
+            assert!(matches!(rows.as_slice(), [
+                TranscriptRow::Message(_, first), TranscriptRow::Message(_, last), TranscriptRow::Question(_)
+            ] if first.message["id"]=="handoff-message" && last.message["id"]=="final"));
+            let display = display_rows(&rows,false);
+            assert!(matches!(&display[0], DisplayRow::Activity(items) if items.len()==1
+                && tool_name(items[0].value)=="factory_handoff"));
+            assert!(matches!(display.last(), Some(DisplayRow::Original(TranscriptRow::Question(_)))));
+        }
+    }
+
+    #[test]
     fn answered_question_history_survives_compact_polls_and_keeps_the_latest_answer() {
         use super::*;
         let app=crate::tests::fixture();
@@ -4222,7 +4293,7 @@ mod tests {
         );
     }
     #[test]
-    fn only_factory_prompts_have_a_purple_bar_not_git_tool_blocks() {
+    fn only_factory_prompts_have_a_petrol_bar_not_git_tool_blocks() {
         let mut app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
         let command = {
@@ -4244,7 +4315,7 @@ mod tests {
         fn bars(shape: &egui::epaint::Shape) -> usize {
             match shape {
                 egui::epaint::Shape::Vec(children) => children.iter().map(bars).sum(),
-                egui::epaint::Shape::Rect(rect) if rect.fill == PURPLE && rect.rect.width() == 6.0 => 1,
+                egui::epaint::Shape::Rect(rect) if rect.fill == PETROL && rect.rect.width() == 6.0 => 1,
                 _ => 0,
             }
         }
@@ -4256,10 +4327,10 @@ mod tests {
         for (role, original, manual, own_message, expected) in [
             ("", Some("Mein Intent"), false, true, BLUE),
             ("implementer", None, false, true, BLUE),
-            ("implementer", Some(""), false, true, PURPLE),
+            ("implementer", Some(""), false, true, PETROL),
             ("implementer", Some(""), true, true, BLUE),
             ("merger", Some("Mein Intent"), false, true, BLUE),
-            ("merger", Some(""), false, true, PURPLE),
+            ("merger", Some(""), false, true, PETROL),
             ("reviewer", None, false, false, BLUE),
         ] {
             let mut app = crate::tests::fixture();
@@ -4280,7 +4351,7 @@ mod tests {
                 match shape {
                     egui::epaint::Shape::Vec(children) => children.iter().for_each(|shape| markers(shape, colors)),
                     egui::epaint::Shape::Rect(rect) if rect.rect.width() == USER_MARKER_WIDTH
-                        && (rect.fill == BLUE || rect.fill == PURPLE) => colors.push(rect.fill),
+                        && (rect.fill == BLUE || rect.fill == PETROL) => colors.push(rect.fill),
                     _ => (),
                 }
             }

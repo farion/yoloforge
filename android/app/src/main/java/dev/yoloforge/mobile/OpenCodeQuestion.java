@@ -103,6 +103,14 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
     record Placement(int index, boolean before) {}
 
     Placement placement(List<ConversationHistory.Message> rows){
+        Placement nativePosition=nativePlacement(rows);
+        if(!IntentFlow.factoryHandoff(row))return nativePosition;
+        String owner=nativePosition.index()>=0?rows.get(nativePosition.index()).source():command();
+        int last=-1;
+        for(int i=0;i<rows.size();i++)if(owner.equals(rows.get(i).source()))last=i;
+        return new Placement(last,false);
+    }
+    private Placement nativePlacement(List<ConversationHistory.Message> rows){
         JSONObject tool=child(child(payload,"metadata"),"tool"), source=child(payload,"source");
         String messageId=field(tool,"messageID");
         String sourceId="tool".equals(field(source,"type"))?field(source,"messageID"):"";
@@ -134,7 +142,7 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
         if(beforeSource()&&providers==1)return new Placement(provider,true);
         if(matches==1)return new Placement(matched,false);
         if(matches==0&&headers==1)return new Placement(header,false);
-        if(!row.isNull("observed_unix_ms")){
+        if(!IntentFlow.factoryHandoff(row)&&!row.isNull("observed_unix_ms")){
             long observed=row.optLong("observed_unix_ms");
             for(int i=0;i<rows.size();i++){
                 JSONObject time=child(rows.get(i).value(),"time");

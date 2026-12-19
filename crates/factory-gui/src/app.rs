@@ -19,6 +19,8 @@ use std::{
 pub const BLUE: Color32 = Color32::from_rgb(54, 139, 231);
 pub const GREEN: Color32 = Color32::from_rgb(93, 203, 137);
 pub const PURPLE: Color32 = Color32::from_rgb(180, 143, 235);
+/// Factory provenance, distinct from purple user interaction.
+pub const PETROL: Color32 = Color32::from_rgb(65, 173, 181);
 pub const RED: Color32 = Color32::from_rgb(248, 116, 107);
 pub const MUTED: Color32 = Color32::from_rgb(173, 180, 192);
 pub(crate) const WINDOW_TITLE: &str = "YoloForge";

@@ -8,7 +8,14 @@ Platform-specific input, accessibility and file-preview controls remain native.
 
 - 14-point monospace transcript; use system font scaling on Android.
 - Full-width prompt and tool backgrounds; 14-point horizontal content inset.
-  Prompts retain their blue marker; Factory orders retain their purple marker.
+  User prompts retain their blue marker. Factory provenance uses petrol
+  (`#41adb5`, background `#142a2e`); purple is reserved for user interaction.
+  Factory prompts/orders have a left marker, handoffs a right marker.
+  A handoff's native tool call stays in its original activity group; the
+  separate handoff receipt follows the final output of its archive owner,
+  including continuation archives. Details are initially collapsed.
+  A successful command alone is not a completed handoff: the receipt says
+  “Handed over to Reviewer” only once the linked Reviewer command is queued.
 - One real monospace blank line between messages. Tool blocks have a background
   blank line above and below their content, not arbitrary vertical pixel padding.
 - Activity is initially collapsed. Its `+`/`−` disclosure is a muted monospace

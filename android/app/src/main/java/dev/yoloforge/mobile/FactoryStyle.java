@@ -36,17 +36,24 @@ final class FactoryStyle {
     static final int TEXT=0xffe7eaf0, MUTED=0xffadb4c0, HINT=0xff747c8a;
     static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54, PURPLE=0xffb48feb;
     private static final int PRIMARY_HOVER=0xff3077bf;
-    static final int FACTORY_BACKGROUND=0xff231930;
+    static final int PETROL=0xff41adb5, FACTORY_BACKGROUND=0xff142a2e;
 
     static void markFactoryOrder(View view){
+        markFactory(view,false);
+    }
+    static void markFactoryHandoff(View view){
+        markFactory(view,true);
+    }
+    private static void markFactory(View view,boolean right){
         int width=dp(view.getContext(),6);
         view.setBackground(new android.graphics.drawable.ColorDrawable(FACTORY_BACKGROUND){
             private final android.graphics.Paint marker=new android.graphics.Paint();
             @Override public void draw(android.graphics.Canvas canvas){
                 super.draw(canvas);
                 var bounds=getBounds();
-                marker.setColor(PURPLE);
-                canvas.drawRect(bounds.left,bounds.top,Math.min(bounds.right,bounds.left+width),bounds.bottom,marker);
+                marker.setColor(PETROL);
+                canvas.drawRect(right?Math.max(bounds.left,bounds.right-width):bounds.left,bounds.top,
+                    right?bounds.right:Math.min(bounds.right,bounds.left+width),bounds.bottom,marker);
             }
         });
     }

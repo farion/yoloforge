@@ -102,12 +102,12 @@ pub(super) fn prompt(ui: &mut egui::Ui,cache: &mut CommonMarkCache,text: &str,sp
         }
     }
     if !before.is_empty()||!after.is_empty() {
-        let panel=egui::CollapsingHeader::new(RichText::new(crate::tr!("Factory Prompt")).monospace().color(MUTED))
+        let panel=egui::CollapsingHeader::new(RichText::new(crate::tr!("Factory Prompt")).monospace().color(PETROL))
             .default_open(false)
             .icon(|ui,open,response| {
                 let glyph=if open>0.5 {egui_phosphor::regular::MINUS} else {egui_phosphor::regular::PLUS};
                 ui.painter().text(response.rect.center(),egui::Align2::CENTER_CENTER,glyph,
-                    FontId::proportional(14.0),MUTED);
+                    FontId::proportional(14.0),PETROL);
             }).show(ui,|ui|{
                 if !before.is_empty() {read_text(ui,before,true);}
                 if !after.is_empty() {read_text(ui,after,true);}

@@ -2271,7 +2271,7 @@ fn factory_handoff_control_never_asks_the_user_for_an_answer_or_a_second_click()
         let output=render(vec![]);
         assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Vec(shapes) if matches!(
             shapes.as_slice(), [egui::Shape::Rect(background), egui::Shape::Rect(marker)]
-            if marker.fill == crate::app::PURPLE && marker.rect.left_top() == background.rect.left_top()
+            if marker.fill == crate::app::PETROL && marker.rect.right_top() == background.rect.right_top()
                 && marker.rect.bottom() == background.rect.bottom()
         ))));
         let transcript_text=|frame: &egui::FullOutput|frame.shapes.iter().filter_map(|s|match &s.shape {
@@ -2315,6 +2315,29 @@ fn factory_handoff_control_never_asks_the_user_for_an_answer_or_a_second_click()
         assert!(!text.contains("call_native"));
         assert!(text.contains(factory_handoff_status(&question)));
     }
+}
+
+#[test]
+fn factory_handoff_receipt_names_the_next_role_only_after_command_completion() {
+    let app = fixture();
+    let snapshot = app.snapshot.as_ref().unwrap();
+    let question = &snapshot.questions[0];
+    let mut command = snapshot.commands.iter().find(|c| c.id == question.command_id).unwrap().clone();
+    command.agent_spec.as_mut().unwrap().role = "implementer".into();
+    let mut question = question.clone();
+    question.answer = Some(json!({"decision":"once"}));
+    for (state, expected) in [
+        (CommandState::Accepted, format!("{} Reviewer · {}", crate::tr!("Übergabe an"), crate::tr!("wird vorbereitet"))),
+        (CommandState::Failed, format!("{} Reviewer · {}", crate::tr!("Übergabe an"), crate::tr!("Agent-Ausführung fehlgeschlagen"))),
+        (CommandState::Succeeded, format!("{} Reviewer", crate::tr!("Übergeben an"))),
+    ] {
+        command.state = state;
+        assert_eq!(factory_handoff_receipt(&question,Some(&command),state==CommandState::Succeeded),expected);
+    }
+    assert_eq!(factory_handoff_receipt(&question,Some(&command),false),
+        format!("{} Reviewer · {}",crate::tr!("Übergabe an"),crate::tr!("wird vorbereitet")));
+    question.answer = Some(json!({"decision":"reject"}));
+    assert_eq!(factory_handoff_receipt(&question,Some(&command),true),factory_handoff_status(&question));
 }
 
 #[test]

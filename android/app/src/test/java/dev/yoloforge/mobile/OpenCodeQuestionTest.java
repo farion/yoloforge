@@ -70,7 +70,7 @@ public class OpenCodeQuestionTest {
         assertEquals(java.util.List.of(ask,reply),ConversationHistory.ordered(java.util.List.of(ordered)));
     }
 
-    @Test public void factoryHandoffAnchorsToItsNativeCallAcrossArchiveOwners() throws Exception {
+    @Test public void factoryHandoffFollowsFinalReplyAcrossArchiveOwners() throws Exception {
         var handoff=OpenCodeQuestion.from(new JSONObject("""
             {"id":"handoff","command_id":"initial","state":"answered",
              "external":{"kind":"permission","external_id":"per_handoff","payload":{
@@ -79,7 +79,28 @@ public class OpenCodeQuestionTest {
         assertNotNull(handoff);
         var call=new ConversationHistory.Message("continued",new JSONObject().put("id","msg_handoff"),2,2);
         var finalReply=new ConversationHistory.Message("continued",new JSONObject().put("id","final"),3,3);
-        assertEquals(new OpenCodeQuestion.Placement(0,false),handoff.placement(java.util.List.of(call,finalReply)));
+        assertEquals(new OpenCodeQuestion.Placement(1,false),handoff.placement(java.util.List.of(call,finalReply)));
+        var next=new ConversationHistory.Message("next-agent",new JSONObject().put("id","review"),4,4);
+        assertEquals(new OpenCodeQuestion.Placement(1,false),handoff.placement(java.util.List.of(call,finalReply,next)));
+        assertEquals(new OpenCodeQuestion.Placement(-1,false),handoff.placement(java.util.List.of(next)));
+        assertEquals(new OpenCodeQuestion.Placement(-1,false),handoff.placement(java.util.List.of()));
+        handoff.row().put("observed_unix_ms",1);
+        next.value().put("time",new JSONObject().put("created",99));
+        assertEquals(new OpenCodeQuestion.Placement(-1,false),handoff.placement(java.util.List.of(next)));
+    }
+
+    @Test public void successfulCommandIsNotAHandoffUntilItsReviewerIsQueued() throws Exception {
+        var command=new JSONObject().put("id","implementation").put("state","succeeded");
+        var unrelated=new JSONObject().put("agent_spec",new JSONObject()
+            .put("role","reviewer").put("review_source","other"));
+        var reviewer=new JSONObject().put("agent_spec",new JSONObject()
+            .put("role","reviewer").put("review_source","implementation"));
+        assertFalse(IntentFlow.factoryHandoffTransferred(command,java.util.List.of()));
+        assertFalse(IntentFlow.factoryHandoffTransferred(command,java.util.List.of(unrelated)));
+        assertTrue(IntentFlow.factoryHandoffTransferred(command,java.util.List.of(unrelated,reviewer)));
+        reviewer.getJSONObject("agent_spec").put("role","implementer");
+        assertFalse(IntentFlow.factoryHandoffTransferred(command,java.util.List.of(reviewer)));
+        assertFalse(IntentFlow.factoryHandoffTransferred(null,java.util.List.of(unrelated)));
     }
 
     private OpenCodeQuestion question() throws Exception {

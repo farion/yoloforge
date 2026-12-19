@@ -195,7 +195,10 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Eingaben erhalten oben und unten jeweils eine hinterlegte Leerzeile in echter
   Monospace-Zeilenhöhe. Der Marker ist 6 pt breit und hat exakt dieselbe
   obere und untere Kante wie der Hintergrund. Nutzereingaben bleiben auch mit
-  ergänzten Factory-Anweisungen blau; nur Factory-Aufträge erhalten lila Marker.
+  ergänzten Factory-Anweisungen blau; Factory-Aufträge erhalten petrolfarbene Marker.
+  Petrol kennzeichnet Factory-Herkunft, Lila ausschließlich Nutzerinteraktion.
+  Übergabeblöcke stehen nach der Abschlussantwort und tragen ihren petrolfarbenen
+  Marker rechts; der native Toolaufruf bleibt unverändert an seiner Stelle.
   Auch Eingaben haben kein Menü.
    In der OpenCode-Ansicht kein „Ansicht und Archiv“-Button; Archivexport und
    technische Details gehören in die Verwaltungsmenüs.
