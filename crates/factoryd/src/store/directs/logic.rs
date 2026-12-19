@@ -26,6 +26,38 @@ pub(in crate::store) fn chat_workspace(project: &factory_core::Project,
     })
 }
 
+pub(in crate::store) fn chat_can_continue(previous: &RunnerCommand, current: &factory_core::WorkspaceSpec) -> bool {
+    factory_protocol::directs::is_chat(previous)
+        && factory_protocol::directs::uses_checkout(previous)
+        && previous.workspace_spec.as_ref().is_some_and(|prior|
+            prior.project_id == current.project_id
+                && prior.setup.as_ref().zip(current.setup.as_ref()).is_some_and(|(prior, current)|
+                    prior.runner_id == current.runner_id && prior.repository_path == current.repository_path))
+}
+
+#[test]
+fn stateless_chat_continues_only_in_the_current_project_checkout() {
+    use factory_core::{CommandId, ProjectId, RunnerId, StreamId};
+    let runner = RunnerId::new();
+    let mut previous: RunnerCommand = serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+        "ownership_epoch":1,"kind":"run_agent","state":"succeeded","created_unix_ms":1,
+        "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"hello","profile":factory_core::ExecutionProfile::default()},
+        "workspace_spec":{"project_id":ProjectId::new(),"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
+            "base_branch":"main","setup":{"runner_id":runner,"repository_source":"",
+                "repository_path":"/project","service_registration":""}}
+    })).unwrap();
+    let current = previous.workspace_spec.clone().unwrap();
+    assert!(chat_can_continue(&previous, &current));
+    previous.workspace_spec.as_mut().unwrap().branch = "factory/old-chat".into();
+    assert!(!chat_can_continue(&previous, &current), "Old Factory sessions must start a new native session");
+    previous.workspace_spec = Some(current.clone());
+    previous.workspace_spec.as_mut().unwrap().setup.as_mut().unwrap().repository_path = "/old-project".into();
+    assert!(!chat_can_continue(&previous, &current), "Changed project bindings cannot retain the old directory");
+    previous.workspace_spec = None;
+    assert!(!chat_can_continue(&previous, &current));
+}
+
 #[test]
 fn stateless_chat_uses_existing_checkout_without_git_artifacts_or_harness_writes() {
     use factory_core::{Project, ProjectId, RunnerId};

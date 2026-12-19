@@ -622,7 +622,17 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     let stream_id = direct.stream_id.ok_or(StoreError::Internal)?;
     let owner = super::work::stream(tx, stream_id)?;
     let selection = direct.selection.as_ref().ok_or(StoreError::Internal)?;
-    let previous = direct.root_command_id.and(direct.current_command_id);
+    let mut previous = direct.root_command_id.and(direct.current_command_id);
+    if !direct.release_agent {
+        if let Some(id) = previous {
+            let project = super::relational::load_project(tx, direct.project_id)?;
+            let current = logic::chat_workspace(&project, owner.runner_id)
+                .ok_or(StoreError::Invalid("Chat benötigt einen vorhandenen Projekt-Checkout auf dem gewählten Runner."))?;
+            if !logic::chat_can_continue(&super::command_storage::load(tx, id)?, &current) {
+                previous = None;
+            }
+        }
+    }
     let mut skills = super::skills::selected(tx, direct.project_id)?;
     let mut mcps = if let Some(root) = direct.root_command_id {
         let first=super::command_storage::load(tx,root)?;
@@ -656,7 +666,9 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     if super::factory_engineer::is_factory(&command) {
         super::factory_engineer::track(tx,direct,command.id)?;
     }
-    direct.root_command_id.get_or_insert(command.id);
+    if previous.is_none() {
+        direct.root_command_id = Some(command.id);
+    }
     direct.current_command_id = Some(command.id);
     direct.decision_pending = false;
     direct.preparation_failed = false;
