@@ -26,7 +26,7 @@ pub(super) async fn upload(
     Path((runner, id)): Path<(RunnerId, CommandId)>,
     headers: HeaderMap,
     Query(query): Query<Epoch>,
-    bytes: axum::body::Bytes,
+    request: axum::extract::Request,
 ) -> Response {
     let guard = match work_routes::runner_access(&app, runner, &headers).await {
         Ok(g) => g,
@@ -44,9 +44,24 @@ pub(super) async fn upload(
             "Runner lacks checkpoint capability",
         );
     }
+    drop(guard);
+    // Never collect many 64-MiB bodies behind the serialized PostgreSQL writer.
+    // Rejected uploads are retried by the runner with their existing identity.
+    let permit = match app.bundle_uploads.clone().try_acquire_owned() {
+        Ok(permit) => permit,
+        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Internal,
+            "Snapshot upload capacity busy; retry this upload"),
+    };
+    let bytes = match axum::body::to_bytes(request.into_body(), CHECKPOINT_BUNDLE_LIMIT).await {
+        Ok(bytes) => bytes,
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, ErrorCode::InvalidRequest,
+            "Cannot read snapshot bundle within the 64 MiB limit"),
+    };
     let store = app.store.clone();
     db_call(RequestId::new(), move || {
-        store.upload_snapshot_bundle(runner, id, query.epoch, query.snapshot.as_deref(), bytes.to_vec())
+        // The worker owns admission even if the HTTP client disconnects.
+        let _permit = permit;
+        store.upload_snapshot_bytes(runner, id, query.epoch, query.snapshot.as_deref(), bytes)
     })
     .await
 }
