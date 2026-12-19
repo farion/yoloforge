@@ -708,7 +708,24 @@ impl App {
                     let engineer = project.filter(|_| matches!(page, Page::Overview | Page::Releases)).map(|p| p.id);
                     page_header_row(ui, |ui| {
                         if let Some(project) = engineer {
-                             let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                              let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                 if page == Page::Overview {
+                                     let _right = ui.available_rect_before_wrap().right();
+                                     let activity = design::opencode_activity_toggle(
+                                         ui, !self.settings.hide_overview_session_activity,
+                                     );
+                                     if activity.clicked() {
+                                         self.settings.hide_overview_session_activity =
+                                             !self.settings.hide_overview_session_activity;
+                                         self.settings_dirty = true;
+                                         self.factory_flow.reset_card_positions();
+                                     }
+                                     #[cfg(test)]
+                                     ui.data_mut(|d| {
+                                         d.insert_temp(egui::Id::new("test-flow-session-activity"), activity.rect);
+                                         d.insert_temp(egui::Id::new("test-flow-right-edge"), _right);
+                                     });
+                                 }
                                  if page == Page::Releases {
                                      crate::releases::new_release_button(ui, self);
                                  }
