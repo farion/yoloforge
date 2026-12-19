@@ -416,7 +416,8 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
                 let (gateway, store, id, api) = (mcp_gateway.clone(), store.clone(), command.id, api.to_owned());
                 tokio::spawn(async move {
                     let result: Result<()> = async {
-                        let lease = tokio::task::spawn_blocking(move || gateway.factory_lease(&store,id,&mcp.id))
+                        let mcp_id = mcp.id.clone();
+                        let lease = tokio::task::spawn_blocking(move || gateway.factory_lease(&store,id,&mcp_id))
                             .await?.map_err(store_error)?;
                         client.connect_remote_mcp(&path,&format!("yfr-{}-{}",mcp.id,mcp.revision.0),
                             &format!("{api}{}",lease.path),&lease.token).await
