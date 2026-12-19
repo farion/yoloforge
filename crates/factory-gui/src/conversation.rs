@@ -3321,15 +3321,23 @@ mod tests {
         let mut app = crate::tests::fixture();
         let command = app.snapshot.as_ref().unwrap().commands[0].id;
         let direct = Direct {
-            queue_wait: None, decision_pending: true, reference: None, release_agent: false,
+            queue_wait: None, decision_pending: false, reference: None, release_agent: false,
             id: CommandId::new(), project_id: app.settings.project.unwrap(), state: DirectState::Open,
             created_unix_ms: 1, stream_id: None, selection: None,
-            root_command_id: Some(command), current_command_id: None, preparation_failed: false,
+            root_command_id: Some(command), current_command_id: Some(command), preparation_failed: false,
         };
+        let current = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+        current.state = CommandState::Accepted;
+        current.agent_progress = Some(AgentProgress {
+            session_id: current.session_id(), message_id: agent_message_id(command),
+            phase: AgentPhase::Finalizing, summary: "Snapshot wird gespeichert".into(),
+        });
         Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.push(direct.clone());
+        assert!(crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false).working);
         app.open_direct(&direct);
         let entry = Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
             message: serde_json::json!({"id":"answer","type":"assistant","finish":"stop",
+                "model":{"name":"test-model"},"time":{"created":1000,"completed":2000},
                 "text":"Briefing bleibt sichtbar.\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)"}) });
         let index = app.active_tab - 1;
         app.tabs[index].archives.insert(command, vec![entry.clone()]);
@@ -3342,7 +3350,17 @@ mod tests {
         let texts = |output: &egui::FullOutput| output.shapes.iter().filter_map(|s| match &s.shape {
             egui::Shape::Text(t) => Some(t.galley.text().to_owned()), _ => None,
         }).collect::<Vec<_>>().join("\n");
-        assert!(texts(&draw(&mut app)).contains(crate::tr!("Folge-Intent erstellen …")));
+        let output = draw(&mut app);
+        assert!(texts(&output).contains(crate::tr!("Folge-Intent erstellen …")));
+        let text_rect = |needle: &str| output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().contains(needle) =>
+                Some(egui::Rect::from_min_size(t.pos, t.galley.size())),
+            _ => None,
+        }).unwrap();
+        let footer = text_rect("test-model");
+        let link = text_rect(crate::tr!("Folge-Intent erstellen …"));
+        assert!((link.top() - footer.bottom() - footer.height()).abs() < 1.0,
+            "exactly one monospace blank line before the action: {footer:?} {link:?}");
         app.tabs[index].archives.get_mut(&command).unwrap().push(Arc::new(ArchivedMessage {
             sequence: 2, sample_revision: 1, captured_unix_ms: 2,
             message: serde_json::json!({"id":"next","type":"user","text":"Weiter"}),

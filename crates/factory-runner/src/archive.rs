@@ -639,6 +639,74 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn completed_direct_tail_replays_pending_batch_before_snapshot_and_result() {
+        use axum::routing::get;
+        use clap::Parser;
+        use serde_json::json;
+        let runner = RunnerId::new();
+        let id = CommandId::new();
+        let answer = json!({"id":"reply","type":"assistant","finish":"stop",
+            "time":{"created":1,"completed":2},
+            "content":[{"type":"text","text":"Brief.\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)"}]});
+        let native_answer = answer.clone();
+        let seen = Arc::new(Mutex::new(Vec::<ReportArchive>::new()));
+        let router = Router::new()
+            .route("/api/session/{sid}", get(move |axum::extract::Path(sid): axum::extract::Path<String>| async move {
+                Json(json!({"data":{"id":sid,"metadata":{"factory_command":id},"location":{"directory":"/work"}}}))
+            }))
+            .route("/api/session/{sid}/message", get(move || {
+                let answer = native_answer.clone();
+                async move { Json(json!({"data":[answer],"cursor":{"next":null}})) }
+            }))
+            .route("/v1/runners/{runner}/commands/{id}/archive", put(receive))
+            .with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = FactoryClient::new(&endpoint, "test-archive-token-0123456789abcdef").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let service = dir.path().join("service.json");
+        std::fs::write(&service, json!({"url":endpoint,"password":"test"}).to_string()).unwrap();
+        let args = Args::try_parse_from(["factory-runner", "--id", &runner.to_string(), "--name", "test",
+            "--opencode-registration", service.to_str().unwrap()]).unwrap();
+        let journal = Journal::open(&dir.path().join("journal"), &endpoint, runner).unwrap();
+        let mut record = journal.receive(serde_json::from_value(json!({
+            "id":id,"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,
+            "kind":"run_agent","state":"accepted","created_unix_ms":1,
+            "agent_spec":{"prompt":"Create an Intent","profile":ExecutionProfile::default(),"role":factory_protocol::directs::ROLE}
+        })).unwrap()).unwrap();
+        record.agent = Some(serde_json::from_value(json!({
+            "workspace":{"path":"/work","branch":"main","base_commit":"a".repeat(40)},
+            "endpoint":endpoint,"session_attempted":true,"prompt_attempted":true
+        })).unwrap());
+        let pending = ArchiveBatch {
+            session_id: record.command.session_id(), revision: 1, captured_unix_ms: 1,
+            final_scan_complete: false,
+            messages: vec![json!({"id":"reply","type":"assistant","text":"Brief"})],
+        };
+        record.archive.pending = Some(pending.clone());
+        journal.save(&record).unwrap();
+        let registration = RegistrationId::new();
+        // Failed transport preserves the durable outbox. The next attempt
+        // replays it and publishes the completed native answer in one pass.
+        assert!(publish_live_tail(&client, &journal, &mut record, &args, registration).await.is_err());
+        assert_eq!(record.archive.pending.as_ref(), Some(&pending));
+        publish_live_tail(&client, &journal, &mut record, &args, registration).await.unwrap();
+        assert!(record.result.is_none());
+        assert!(!record.archive.finished);
+        assert!(!record.archive.final_scan);
+        assert!(record.archive.pending.is_none());
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[0].batch, pending);
+        assert_eq!(seen[1].batch, pending);
+        assert_eq!(seen[2].batch.messages, vec![answer]);
+        assert_eq!(seen[2].batch.revision, 2);
+        assert!(!seen[2].batch.final_scan_complete);
+        server.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn implementer_archives_latest_prompt_and_partial_reply_before_turn_finishes() {
         use axum::{extract::Query, routing::get};
         use clap::Parser;
