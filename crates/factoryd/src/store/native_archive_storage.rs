@@ -77,9 +77,12 @@ pub(super) fn save(tx:&Transaction<'_>,sequence:u64,value:&serde_json::Value)->R
 fn save_batch(tx:&Transaction<'_>,messages:&[(u64,&serde_json::Value)])->Result<()> {
     if messages.len()>16 {return Err(StoreError::Invalid("Native archive batch exceeds 16 messages"));}
     if messages.is_empty() {return Ok(());}
-    let messages=messages.iter().map(|(sequence,value)|NativeArchiveMessage::from_wire(value)
-        .map(|message|(*sequence,message.to_storage())).map_err(invalid)).collect::<Result<Vec<_>>>()?;
-    let mut groups=Vec::<Vec<Record>>::new();
+    let messages=messages.iter().map(|(sequence,value)|NativeArchiveMessage::storage_from_wire(value)
+        .map(|stored|(*sequence,stored)).map_err(invalid)).collect::<Result<Vec<_>>>()?;
+    // Keep one owned storage tree. Child rows borrow their subtree instead of
+    // cloning every nested tool payload once for each ancestor relation.
+    struct WriteRecord<'a> {sequence:u64,positions:Vec<i64>,value:&'a serde_json::Value}
+    let mut groups=Vec::<Vec<WriteRecord<'_>>>::new();
     for table in TABLES {
         let rows=if let Some(parent)=table.parent {
             let mut rows=vec![];
@@ -88,13 +91,13 @@ fn save_batch(tx:&Transaction<'_>,messages:&[(u64,&serde_json::Value)])->Result<
                     for (pos,value) in items.iter().enumerate() {
                         let mut positions=record.positions.clone();
                         positions.push(i64::try_from(pos).map_err(invalid)?);
-                        rows.push(Record {sequence:record.sequence,positions,value:value.clone()});
+                        rows.push(WriteRecord {sequence:record.sequence,positions,value});
                     }
                 }
             }
             rows
-        } else {messages.iter().map(|(sequence,value)|Record {
-            sequence:*sequence,positions:vec![],value:(*value).clone()}).collect()};
+        } else {messages.iter().map(|(sequence,value)|WriteRecord {
+            sequence:*sequence,positions:vec![],value}).collect()};
         groups.push(rows);
     }
     tx.execute("DELETE FROM archive_native WHERE sequence=ANY($1::bigint[])",
@@ -113,7 +116,7 @@ fn save_batch(tx:&Transaction<'_>,messages:&[(u64,&serde_json::Value)])->Result<
             let mut values=vec![Some(row.sequence.to_string())];
             if table.parent.is_none() {values.push(Some(row.value.get("id").is_some().to_string()));}
             values.extend(row.positions.into_iter().map(|p|Some(p.to_string())));
-            for column in table.columns {values.extend(encode(column,at(&row.value,column.path)));}
+            for column in table.columns {values.extend(encode(column,at(row.value,column.path)));}
             for (array,value) in arrays.iter_mut().zip(values) {array.push(value);}
         }
         let selects=types.iter().enumerate().map(|(i,ty)|if *ty=="bytea" {

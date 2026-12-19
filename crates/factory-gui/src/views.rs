@@ -204,7 +204,7 @@ mod subagent_retry_tests {
     use super::*;
 
     #[test]
-    fn subagent_reads_retry_the_exact_page_without_repeated_error_toasts() {
+    fn subagent_reads_retry_the_exact_page_without_toasts() {
         for child in [false, true] {
             let mut app = crate::tests::fixture();
             let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());

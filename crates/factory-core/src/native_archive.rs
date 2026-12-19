@@ -57,10 +57,17 @@ impl std::error::Error for AdapterError {}
 pub struct NativeArchiveMessage(Value);
 impl NativeArchiveMessage {
     pub fn from_wire(value:&Value)->Result<Self,AdapterError> {
+        Self::storage_from_wire(value)?;
+        Ok(Self(value.clone()))
+    }
+    /// Validate and encode once for relational writers that do not need an
+    /// additional owned copy of the complete original message.
+    pub fn storage_from_wire(value:&Value)->Result<Value,AdapterError> {
         if value.get(tool_payload::NATIVE_FIELD).is_some() {
             return Err(missing(&format!("message.{}",tool_payload::NATIVE_FIELD),"field"));
         }
-        validate_record(0,&tool_payload::encode(value),"message")?;
+        let stored=tool_payload::encode(value);
+        validate_record(0,&stored,"message")?;
         if let Some(kind)=value.get("type").and_then(Value::as_str) {
             if !["agent-switched","model-switched","location-switched","user","synthetic",
                 "system","skill","shell","assistant","compaction","idle",crate::PUBLICATION_ARCHIVE_TYPE].contains(&kind) {
@@ -82,7 +89,7 @@ impl NativeArchiveMessage {
                 }
             }
         }
-        Ok(Self(value.clone()))
+        Ok(stored)
     }
     pub fn as_wire(&self)->&Value {&self.0}
     pub fn into_wire(self)->Value {self.0}
@@ -90,7 +97,9 @@ impl NativeArchiveMessage {
     /// Internal relational representation. Never send this instead of native wire data.
     pub fn to_storage(&self)->Value {tool_payload::encode(&self.0)}
     pub fn from_storage(value:&Value)->Result<Self,AdapterError> {
-        Self::from_wire(&tool_payload::decode(value)?)
+        let wire=tool_payload::decode(value)?;
+        Self::storage_from_wire(&wire)?;
+        Ok(Self(wire))
     }
 }
 

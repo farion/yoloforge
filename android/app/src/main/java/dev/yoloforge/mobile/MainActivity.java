@@ -6971,7 +6971,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
         },true);
     }
-    private void readSubagentData(String path,java.util.function.Consumer<JSONObject> render,boolean report){
+    private void readSubagentData(String path,java.util.function.Consumer<JSONObject> render,boolean showLoading){
         int started=generation;
         Runnable retry=()->{
             if(generation==started&&!isDestroyed())readSubagentData(path,render,false);
@@ -6979,7 +6979,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!online){
             connectionHandler.postDelayed(retry,8000);return;
         }
-        if(report)contentLoading("Subagent-Verlauf wird geladen.");
+        if(showLoading)contentLoading("Subagent-Verlauf wird geladen.");
         worker.execute(()->{
             try{
                 JSONObject data=api().request("GET",path,null);

@@ -3832,7 +3832,7 @@ fn connection_overview_disconnects_directly_and_keeps_cached_data() {
 }
 
 #[test]
-fn connection_changes_toast_once_and_preserve_cached_data() {
+fn connection_changes_stay_quiet_and_preserve_cached_data() {
     use crate::backend::Event;
     use std::time::{Duration, Instant};
 
