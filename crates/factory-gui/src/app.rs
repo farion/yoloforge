@@ -1828,7 +1828,7 @@ impl App {
                             .stroke(egui::Stroke::new(1.0_f32, color))
                             .inner_margin(egui::Margin::symmetric(14, 8))
                             .show(ui, |ui| {
-                                ui.set_max_width((ctx.content_rect().width() - 68.0).clamp(80.0, 400.0));
+                                ui.set_width((ctx.content_rect().width() - 68.0).clamp(80.0, 400.0));
                                 ui.spacing_mut().interact_size.y = CLOSE_SIZE;
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = GAP;
@@ -1836,7 +1836,7 @@ impl App {
                                         crate::project_logo::show_image(ui, logo, 24.0);
                                     }
                                     ui.scope(|ui| {
-                                        ui.set_max_width((ui.available_width() - CLOSE_SIZE - GAP).max(1.0));
+                                        ui.set_width((ui.available_width() - CLOSE_SIZE - GAP).max(1.0));
                                         ui.add(egui::Label::new(message).wrap());
                                     });
                                     ui.spacing_mut().button_padding = egui::vec2(3.0, 3.0);
@@ -4972,6 +4972,53 @@ mod toast_tests {
         let (top, bottom) = (row.top() - outer.top(), outer.bottom() - row.bottom());
         assert!((left - right).abs() <= 1.0 && (top - bottom).abs() <= 1.0);
         assert!(top.min(bottom) > 0.0 && top.max(bottom) < left.min(right));
+    }
+
+    #[test]
+    fn desktop_toasts_have_equal_width_and_aligned_close_buttons() {
+        fn frames(shape: &egui::Shape, rects: &mut Vec<egui::Rect>) {
+            match shape {
+                egui::Shape::Rect(rect) if rect.stroke.color == BLUE => rects.push(rect.rect),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| frames(shape, rects)),
+                _ => {}
+            }
+        }
+        for width in [280.0, 1200.0] {
+            let mut app = crate::tests::fixture();
+            app.notice("OK");
+            app.notice("A notification with a longer message that wraps onto several lines.");
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgba8(1, 1).write_to(&mut png, image::ImageFormat::Png).unwrap();
+            let logo = ProjectLogo {
+                png_base64: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png.get_ref()),
+            };
+            app.push_toast(ToastKind::Info, Some(logo), "Project notice".into());
+            let ctx = app.backend.context().clone();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 560.0));
+            for time in [0.0, 1.0, 2.0] {
+                let output = ctx.run(egui::RawInput {
+                    screen_rect: Some(screen), time: Some(time), ..Default::default()
+                }, |ctx| app.draw_toasts(ctx));
+                if time == 0.0 { continue; } // Area sizing pass is not painted.
+                let mut rects = Vec::new();
+                for shape in &output.shapes {
+                    frames(&shape.shape, &mut rects);
+                }
+                assert_eq!(rects.len(), 3);
+                let expected_width = (width - 68.0).clamp(80.0, 400.0) + 30.0;
+                let close = close_rect(&ctx, app.notices[0].4);
+                for (rect, toast) in rects.iter().zip(app.notices.iter().rev()) {
+                    assert!((rect.width() - expected_width).abs() <= 1.0, "{rect:?}, expected width {expected_width}");
+                    let other = close_rect(&ctx, toast.4);
+                    assert!((other.left() - close.left()).abs() <= 1.0);
+                    assert!((other.right() - close.right()).abs() <= 1.0);
+                    if time > 0.0 {
+                        assert!(screen.contains_rect(*rect));
+                        assert!(screen.contains_rect(other));
+                    }
+                }
+            }
+        }
     }
 
     #[test]
