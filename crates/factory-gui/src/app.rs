@@ -4887,7 +4887,7 @@ pub(crate) fn configure_style(ctx: &egui::Context) {
 
 pub fn badge(ui: &mut egui::Ui, text: impl Into<String>, color: Color32) {
     crate::design::badge_frame(color.gamma_multiply(0.15)).show(ui, |ui| {
-        ui.label(RichText::new(text.into()).color(color).strong());
+        ui.label(RichText::new(text.into()).color(Color32::WHITE).strong());
     });
 }
 pub fn status_badge(ui: &mut egui::Ui, text: impl Into<String>, color: Color32) {

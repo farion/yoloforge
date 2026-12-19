@@ -28,23 +28,57 @@ import org.json.JSONObject;
 /** Real Rust-server acceptance supplied by scripts/smoke-android.py; no model calls. */
 @RunWith(AndroidJUnit4.class)
 public final class AppFlowTest {
-    @Test public void pillsKeepWhiteTextForEveryStatusColor() {
+    @Test public void pillsKeepWhiteTextAndIconsForEveryStatusColor() {
         var instrumentation=InstrumentationRegistry.getInstrumentation();
         var context=instrumentation.getTargetContext();
         instrumentation.runOnMainSync(()->{
             TextView status=FactoryStyle.statusPill(context,"Status",FactoryStyle.BLUE);
             for(int color:new int[]{FactoryStyle.GREEN,FactoryStyle.BLUE,FactoryStyle.PURPLE,
                     FactoryStyle.AMBER,FactoryStyle.RED,FactoryStyle.MUTED}){
-                assertEquals(android.graphics.Color.WHITE,
-                    FactoryStyle.pill(context,"Pill",color).getCurrentTextColor());
-                assertEquals(android.graphics.Color.WHITE,
-                    FactoryStyle.statusPill(context,"Status",color).getCurrentTextColor());
+                assertWhitePill(FactoryStyle.pill(context,"Pill",color),color,false);
+                assertWhitePill(FactoryStyle.statusPill(context,"Status",color),color,true);
                 FactoryStyle.updateStatusPill(status,"Neuer Status",color);
-                assertEquals(android.graphics.Color.WHITE,status.getCurrentTextColor());
-                assertEquals(android.graphics.Color.WHITE,
-                    FactoryStyle.intentCardStatusPill(context,"INT-1","Status",color).getCurrentTextColor());
+                assertWhitePill(status,color,true);
+                assertWhitePill(FactoryStyle.intentCardStatusPill(context,"INT-1","Status",color),
+                    color,color!=FactoryStyle.MUTED);
             }
+            for(var phase:IntentFlow.PhaseStatus.values()){
+                FactoryStyle.updatePhasePill(status,"Phase",phase);
+                assertWhitePill(status,phase.color,phase.icon!=0);
+            }
+            assertWhiteDrawable(FactoryStyle.intentCardPillAction(context,
+                R.drawable.ic_check_circle,"Accept").getDrawable());
         });
+    }
+
+    private static void assertWhitePill(TextView pill,int color,boolean hasIcon) {
+        assertEquals(android.graphics.Color.WHITE,pill.getCurrentTextColor());
+        int expectedFill=0xff000000|(((color>>16&255)*28+27*72)/100<<16)
+            |(((color>>8&255)*28+31*72)/100<<8)|((color&255)*28+39*72)/100;
+        assertEquals(expectedFill,((android.graphics.drawable.GradientDrawable)pill.getBackground())
+            .getColor().getDefaultColor());
+        var icon=pill.getCompoundDrawablesRelative()[0];
+        if(hasIcon)assertWhiteDrawable(icon);
+        else assertNull(icon);
+    }
+
+    private static void assertWhiteDrawable(android.graphics.drawable.Drawable icon) {
+        assertNotNull(icon);
+        var bounds=new Rect(icon.getBounds());
+        var bitmap=android.graphics.Bitmap.createBitmap(48,48,android.graphics.Bitmap.Config.ARGB_8888);
+        icon.setBounds(0,0,48,48);
+        icon.draw(new android.graphics.Canvas(bitmap));
+        icon.setBounds(bounds);
+        int opaquePixels=0;
+        for(int y=0;y<48;y++)for(int x=0;x<48;x++){
+            int pixel=bitmap.getPixel(x,y);
+            if(android.graphics.Color.alpha(pixel)==255){
+                assertEquals(android.graphics.Color.WHITE,pixel);
+                opaquePixels++;
+            }
+        }
+        bitmap.recycle();
+        assertTrue("Icon must contain visible white pixels",opaquePixels>0);
     }
 
     @Test public void overviewShowsRoutingAndWaitsForAcceptance() throws Exception {
