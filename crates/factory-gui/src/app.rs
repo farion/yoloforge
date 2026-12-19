@@ -1875,11 +1875,17 @@ impl App {
         } else if self.error.as_deref() != Some(&error) {
             self.record_gui_log(Severity::Error, format!("Factory connection attempt failed: {error}"));
         }
-        if self.online {
+        if !self.backend.is_connected() && matches!(self.dialog, Some(Dialog::Connection { .. })) {
+            self.project_notice(ToastKind::Action, None, crate::tr!("Die Factory hat den Zugang abgelehnt. Bitte im Verbindungsdialog einen gültigen Zugangstoken eingeben."));
+        } else if self.online {
             egui::Popup::close_all(self.backend.context());
             self.project_notice(ToastKind::Warning, None, crate::tr!("Verbindung zur Factory unterbrochen. Die App verbindet sich automatisch erneut."));
         } else if self.error.is_none() || (!self.backend.is_connected() && self.connecting) {
-            self.notice_error(crate::tr!("Verbindung zur Factory fehlgeschlagen."));
+            if self.backend.is_connected() {
+                self.project_notice(ToastKind::Warning, None, crate::tr!("Factory derzeit nicht erreichbar. Die App verbindet sich automatisch erneut."));
+            } else {
+                self.notice_error(crate::tr!("Verbindung zur Factory fehlgeschlagen. Bitte die Factory-Adresse und den Zugangstoken im Verbindungsdialog prüfen."));
+            }
         }
         self.online = false;
         self.error = Some(error);
@@ -5249,6 +5255,8 @@ mod remembered_connection_tests {
         assert!(!app.connecting);
         assert_eq!(app.error.as_deref(), Some("HTTP 401"));
         assert!(matches!(&app.dialog, Some(Dialog::Connection { server, .. }) if server == "https://remote.example"));
+        assert!(app.notices.iter().any(|toast| toast.2 == ToastKind::Action
+            && toast.0 == crate::tr!("Die Factory hat den Zugang abgelehnt. Bitte im Verbindungsdialog einen gültigen Zugangstoken eingeben.")));
         assert!(app.gui_log.iter().any(|(_, level, line)| *level == Severity::Error && line.contains("HTTP 401")));
     }
 
@@ -5273,7 +5281,7 @@ mod remembered_connection_tests {
         assert_eq!(relevant, [
             (Severity::Info, "Connecting to the Factory…"),
             (Severity::Error, "Factory connection attempt failed: timeout"),
-            (Severity::Error, crate::tr!("Verbindung zur Factory fehlgeschlagen.")),
+            (Severity::Warn, crate::tr!("Factory derzeit nicht erreichbar. Die App verbindet sich automatisch erneut.")),
             (Severity::Info, "Factory connection established."),
             (Severity::Warn, "Factory connection lost: network down"),
             (Severity::Warn, crate::tr!("Verbindung zur Factory unterbrochen. Die App verbindet sich automatisch erneut.")),
