@@ -1,4 +1,5 @@
 <resources>
+    <string name="infrastructure_ram_tooltip">RAM: vor der Klammer der residente Speicher (RSS) des Dienstprozesses allein, in Klammern die Summe inklusive Kindprozessen (z. B. OpenCode). Gemeinsam genutzte Seiten können in der Summe mehrfach enthalten sein. — bedeutet, dass die Gegenstelle den Einzelwert noch nicht meldet. Beide Werte stammen aus derselben Messung, alle 5 Sekunden. Dies sind keine Containerlimits.</string>
     <string name="content_loading">Inhalte werden geladen …</string>
     <string name="engineer_clear_title">Engineer-Verlauf leeren</string>
     <string name="engineer_clear_action">Leeren</string>

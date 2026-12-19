@@ -78,12 +78,14 @@ final class Infrastructure {
     static JSONObject withPresence(JSONObject snapshot,JSONObject presence)throws org.json.JSONException{
         JSONObject merged=new JSONObject();
         for(var keys=snapshot.keys();keys.hasNext();){String key=keys.next();
-            if(!"runner_activity".equals(key)&&!"runner_work".equals(key)&&!key.startsWith("_legacy_runner_"))
+            if(!"runner_activity".equals(key)&&!"runner_work".equals(key)&&!"server_resources".equals(key)&&!key.startsWith("_legacy_runner_"))
                 merged.put(key,snapshot.get(key));}
         JSONObject activity=presence.optJSONObject("runner_activity");
         if(activity!=null)merged.put("runner_activity",activity);
         JSONObject work=presence.optJSONObject("runner_work");
         if(work!=null)merged.put("runner_work",work);
+        JSONObject resources=presence.optJSONObject("server_resources");
+        if(resources!=null)merged.put("server_resources",resources);
         return merged.put("runners",presence.getJSONArray("runners"));
     }
 
@@ -264,8 +266,9 @@ final class Infrastructure {
 
         List<Node> result=new ArrayList<>();
         result.add(new Node(Kind.SERVER,"Factory-Server",R.drawable.ic_hard_drives,connection,connectionColor,connectionColor,
-            List.of(base,version(field(snapshot,"server_version"),protocol),
-                compatibility(protocol,Api.PROTOCOL_VERSION,online),total.text()),0,false));
+            resourceFacts(List.of(base,version(field(snapshot,"server_version"),protocol),
+                compatibility(protocol,Api.PROTOCOL_VERSION,online),total.text()),
+                snapshot.optJSONObject("server_resources"),online),0,false));
         JSONObject self=null;
         for(JSONObject client:clients){
             if(field(client,"id").endsWith(":"+Api.CLIENT_ID)){self=client;break;}
@@ -366,9 +369,27 @@ final class Infrastructure {
         String workText=String.join(" · ",work)+(fresh?"":" (letzter Stand)");
         return new Node(Kind.RUNNER,runner.optString("name","Runner"),R.drawable.ic_cpu,status,color,
              fresh&&!faulty&&!storageBlocked&&!deliveryPending&&"unsupported".equals(field(opencode,"status"))?AMBER:color,
-            List.of(address(runner,fresh),location,version(field(runner,"version"),-1),
+            resourceFacts(List.of(address(runner,fresh),location,version(field(runner,"version"),-1),
                 storageBlocked?workspaceError:"OpenCode: "+(fresh?runtime:"Stand veraltet")+(runtimeVersion.isEmpty()?"":" · "+runtimeVersion),
-                     workText),observed,fresh&&(releasing||syncing||activity!=null&&activity.active>0),field(runner,"id"));
+                     workText),runner.optJSONObject("resources"),fresh),
+                observed,fresh&&(releasing||syncing||activity!=null&&activity.active>0),field(runner,"id"));
+    }
+
+    static List<String> resourceFacts(List<String> facts,JSONObject usage,boolean online){
+        if(usage==null)return facts;
+        List<String> result=new ArrayList<>(facts);
+        if(!online){result.add("RAM: Stand veraltet");return result;}
+        long total=usage.optLong("process_memory_bytes",-1);
+        long own=usage.isNull("own_process_memory_bytes")?-1:usage.optLong("own_process_memory_bytes",-1);
+        if(total<0||own>total){result.add("RAM: nicht verfügbar");return result;}
+        result.add("RAM "+(own<0?"—":memoryText(own))+" ("+memoryText(total)+")");
+        return result;
+    }
+
+    private static String memoryText(long bytes){
+        return bytes>=1024L*1024*1024
+            ?String.format(java.util.Locale.ROOT,"%.1f GiB",bytes/(1024.0*1024*1024))
+            :String.format(java.util.Locale.ROOT,"%.0f MiB",bytes/(1024.0*1024));
     }
 
     private static long age(long now,long observed){return observed<=0?Long.MAX_VALUE:Math.max(0,now-observed)/1000;}

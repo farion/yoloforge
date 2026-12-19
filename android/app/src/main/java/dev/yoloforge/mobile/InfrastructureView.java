@@ -81,7 +81,11 @@ final class InfrastructureView extends LinearLayout {
             TextView status=label(context,node.status(),14,node.color());
             LayoutParams statusParams=new LayoutParams(-1,-2);statusParams.topMargin=dp(context,4);
             card.addView(status,statusParams);
-            for(String fact:node.facts())if(!fact.isBlank())card.addView(label(context,fact,13,MUTED),new LayoutParams(-1,-2));
+            for(String fact:node.facts())if(!fact.isBlank()){
+                TextView text=label(context,fact,13,MUTED);
+                if(fact.startsWith("RAM "))text.setTooltipText(context.getString(R.string.infrastructure_ram_tooltip));
+                card.addView(text,new LayoutParams(-1,-2));
+            }
         }
         if(previous!=Infrastructure.Kind.RUNNER){
             addView(label(context,"Runner",13,MUTED));
