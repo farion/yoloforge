@@ -1,5 +1,5 @@
 use anyhow::{ensure, Result};
-use factory_core::{valid_repo_skill_id, LocalMcp, RegistrationId, RemoteMcpRef, RunnerCommand};
+use factory_core::{valid_repo_skill_id, AgentSpec, LocalMcp, RegistrationId, RemoteMcpRef, RunnerCommand, RunnerId};
 use factory_opencode::OpenCodeClient;
 use factory_protocol::client::FactoryClient;
 use factory_protocol::mcp::{LocalMcpProbeStatus as ProbeStatus, LocalMcpProbeView};
@@ -15,6 +15,14 @@ pub fn name(mcp: &LocalMcp) -> Result<String> {
 pub fn remote_name(mcp: &RemoteMcpRef) -> Result<String> {
     ensure!(valid_repo_skill_id(&mcp.id), "Ungültige Remote-MCP-ID");
     Ok(format!("yfr-{}-{}", mcp.id, mcp.revision.0))
+}
+
+/// Unsupported or invalid optional integrations contribute no runtime grants.
+/// They never invalidate the user's session or prompt.
+pub(crate) fn runtime_names(spec: &AgentSpec, runner: RunnerId, managed: bool, contained: bool) -> Vec<String> {
+    if !managed || contained || spec.read_only { return Vec::new(); }
+    spec.local_mcps.iter().filter(|mcp| mcp.enabled_on(runner)).filter_map(|mcp| name(mcp).ok())
+        .chain(spec.remote_mcps.iter().filter_map(|mcp| remote_name(mcp).ok())).collect()
 }
 
 pub async fn test_next(factory: &FactoryClient, args: &crate::Args, registration: RegistrationId) {

@@ -875,14 +875,8 @@ async fn advance(
         .as_ref()
         .context("Agent specification missing")?;
     let manual_session = factory_protocol::directs::is_manual_role(&spec.role);
-    let mut mcp_names = spec.local_mcps.iter().map(crate::local_mcp::name).collect::<Result<Vec<_>>>()?;
-    let remote_names = spec.remote_mcps.iter().map(crate::local_mcp::remote_name).collect::<Result<Vec<_>>>()?;
-    mcp_names.extend(remote_names.iter().cloned());
-    if !mcp_names.is_empty() && (spec.read_only || args.managed_opencode.is_none()
-        || args.containment.is_some() || spec.local_mcps.iter().any(|mcp| !mcp.enabled_on(args.id)))
-    {
-        return Ok(progress(&command, AgentPhase::Failed, "MCP ist für diese Ausführung nicht freigegeben"));
-    }
+    let mcp_names = crate::local_mcp::runtime_names(spec, args.id,
+        args.managed_opencode.is_some(), args.containment.is_some());
     let skill_names = spec.factory_skills.iter().map(FactorySkillRef::runtime_id).collect::<Vec<_>>();
     let mut permissions = factory_opencode::session_permissions(spec.read_only, spec.repo_skills.as_deref(), &skill_names, &mcp_names, args.managed_opencode.is_some());
     if spec.discussion {
@@ -1072,11 +1066,13 @@ async fn advance(
                 let previous = journal.record(continuation.previous_command_id)?;
                 let prior = previous.as_ref().filter(|prior| prior.command.session_root() == command.session_root()
                     && prior.command.stream_id == command.stream_id && prior.command.runner_id == command.runner_id
-                    && prior.command.ownership_epoch == command.ownership_epoch && prior.archive.finished)
+                    && prior.command.ownership_epoch == command.ownership_epoch
+                    && (prior.archive.finished || prior.reported && (factory_protocol::directs::is_chat(&prior.command)
+                        || journal.has_conversation_archive(prior.command.id))))
                     .and_then(|prior| prior.command.agent_spec.as_ref());
                 if let Some(prior) = prior.filter(|prior| !prior.read_only && !spec.read_only) {
-                    let mut old = prior.local_mcps.iter().map(crate::local_mcp::name).collect::<Result<Vec<_>>>()?;
-                    old.extend(prior.remote_mcps.iter().map(crate::local_mcp::remote_name).collect::<Result<Vec<_>>>()?);
+                    let old = crate::local_mcp::runtime_names(prior, args.id,
+                        args.managed_opencode.is_some(), args.containment.is_some());
                     mcp_permission_change(&old, &mcp_names, observed, permissions.as_ref())
                 } else { false }
             } else { false };
