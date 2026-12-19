@@ -4868,6 +4868,12 @@ pub(crate) fn configure_style(ctx: &egui::Context) {
     style.spacing.button_padding = egui::vec2(14.0, 9.0);
     style.spacing.interact_size.y = 36.0;
     style.spacing.icon_spacing = 12.0;
+    // Let popup placement and the viewport limit dropdowns, not an arbitrary
+    // number of rows. ComboBox's ScrollArea still handles actual overflow.
+    style.spacing.combo_height = f32::INFINITY;
+    // Popup Areas otherwise start at 400 pt and their ScrollArea cannot grow
+    // beyond that initial size. Areas constrain this to the actual viewport.
+    style.spacing.default_area_size.y = f32::INFINITY;
     style.spacing.scroll = egui::style::ScrollStyle::solid();
     style.visuals.panel_fill = Color32::from_rgb(22, 25, 31);
     style.visuals.window_fill = Color32::from_rgb(30, 34, 42);
