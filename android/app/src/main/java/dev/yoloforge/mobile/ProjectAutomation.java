@@ -54,15 +54,21 @@ final class ProjectAutomation {
         boolean complete(){return metadata!=null&&"integrated".equals(IntentFlow.child(metadata,"progress").optString("status"));}
         String title(){
             if(metadata==null){
+                for(TimelineEntry step:steps.values())
+                    if("validations".equals(step.kind))return validationTitle("",step.value.optLong("integration"));
                 if(!steps.isEmpty()&&"git_operations".equals(steps.values().iterator().next().kind))
                     return "Sync durchführen";
-                return "Sync reparieren";
+                if(key.startsWith("integration/"))return "Integration #"+key.substring(12)+" verarbeiten";
+                return "Integrator-Auftrag";
             }
             String title=IntentFlow.field(metadata,"title");
             String source=metadata.optString("source");
             String name=IntentFlow.field(metadata,"source_name");
             if(name.isEmpty())name=source.substring(source.indexOf('/')+1);
             String intentKey=IntentFlow.field(metadata,"intent_key");
+            String validation=IntentFlow.child(metadata,"progress").optString("validation_state");
+            if("queued".equals(validation)||"running".equals(validation))
+                return validationTitle(intentKey,metadata.optLong("integration"));
             if(!title.isEmpty()||!intentKey.isEmpty())return (intentKey.isEmpty()?"Intent":intentKey)+" „"+title+"“ integrieren";
             if(source.startsWith("desktop/")||source.startsWith("personal/")||source.startsWith("merger/"))
                 return ("conflict".equals(IntentFlow.child(metadata,"progress").optString("status"))?"Sync reparieren":"Sync durchführen")+" · "+name+" · #"+metadata.optLong("integration");
@@ -86,6 +92,9 @@ final class ProjectAutomation {
                 &&IntentFlow.field(IntentFlow.child(metadata,"progress"),"blocker").isEmpty()
                 &&!IntentFlow.child(metadata,"progress").optBoolean("working");
         }
+    }
+    private static String validationTitle(String intentKey,long integration){
+        return intentKey.isEmpty()?"Integration #"+integration+" validieren":intentKey+" für die Integration validieren";
     }
     /** Insertion-ordered presentation cache. Updates replace facts, never parent rows. */
     static final class TaskList {

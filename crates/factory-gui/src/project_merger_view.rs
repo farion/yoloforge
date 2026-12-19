@@ -333,6 +333,9 @@ fn retain_task_order(order:&mut Vec<String>, incoming:impl Iterator<Item=String>
 }
 
 fn task_title(task:&factory_protocol::project_sync::MergerTask)->String {
+    if matches!(task.progress.validation_state.as_deref(),Some("queued"|"running")) {
+        return validation_task_title(task.intent_key.as_deref(),task.integration);
+    }
     if task.title.is_some() || task.intent_key.is_some() {
         return crate::tr!("{} „{}“ integrieren",task.intent_key.as_deref().unwrap_or("Intent"),task.title.as_deref().unwrap_or(""));
     }
@@ -341,6 +344,30 @@ fn task_title(task:&factory_protocol::project_sync::MergerTask)->String {
         let action=if task.progress.status==IntegrationStatus::Conflict {crate::tr!("Sync reparieren")} else {crate::tr!("Sync durchführen")};
         format!("{action} · {name} · #{}",task.integration)
     } else {crate::tr!("Intents integrieren").into()}
+}
+
+fn validation_task_title(intent_key:Option<&str>,integration:u64)->String {
+    match intent_key {
+        Some(key)=>crate::tr!("{} für die Integration validieren",key),
+        None=>crate::tr!("Integration #{} validieren",integration),
+    }
+}
+
+fn fallback_task_title(key:&str,rows:&[crate::conversation::TranscriptRow])->String {
+    use crate::conversation::TranscriptRow;
+    if let Some(run)=rows.iter().find_map(|row|match row {
+        TranscriptRow::Factory(TimelineStep::Validation(run)|TimelineStep::ValidationHandoff(run))=>Some(run),
+        _=>None,
+    }) {
+        return validation_task_title(None,run.integration);
+    }
+    if key=="workspace" || matches!(rows.first(),Some(TranscriptRow::Factory(TimelineStep::Git(_)))) {
+        return crate::tr!("Sync durchführen").into();
+    }
+    if let Some(integration)=key.strip_prefix("integration/") {
+        return crate::tr!("Integration #{} verarbeiten",integration);
+    }
+    crate::tr!("Integrator-Auftrag").into()
 }
 
 fn repairing_validation(progress:&MergerIntegrationProgress, rows:&[crate::conversation::TranscriptRow])->bool {
@@ -396,12 +423,7 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
     for key in order {
         let Some(children)=groups.remove(&key) else {continue;};
         let task=tasks.iter().find(|t|key==format!("integration/{}",t.integration));
-        let title=task.map(task_title).unwrap_or_else(|| {
-            if key=="workspace" || matches!(children.first(),Some(TranscriptRow::Factory(TimelineStep::Git(_)))) {
-                return crate::tr!("Sync durchführen").into();
-            }
-            crate::tr!("Sync reparieren").into()
-        });
+        let title=task.map(task_title).unwrap_or_else(||fallback_task_title(&key,&children));
         let command=children.iter().find_map(|r|if let TranscriptRow::Message(id,_)=r {
             app.snapshot.as_ref()?.commands.iter().find(|c|c.id==*id)
         } else {None});
@@ -1102,6 +1124,41 @@ mod tests {
                 && text.galley.job.sections.iter().all(|section|section.format.color==crate::app::AMBER))),
                 "waiting clock and label must be yellow: {label}");
         }
+    }
+
+    #[test]
+    fn validation_task_titles_name_the_intent_without_claiming_a_repair() {
+        let mut job=task(7,CommandId::new());
+        job.intent_key=Some("YOLO-123".into());
+        for state in ["queued","running"] {
+            job.progress.validation_state=Some(state.into());
+            assert_eq!(task_title(&job),"YOLO-123 für die Integration validieren");
+        }
+        job.intent_key=None;
+        assert_eq!(task_title(&job),"Integration #7 validieren");
+        assert_eq!(fallback_task_title("integration/7",&[]),"Integration #7 verarbeiten");
+        assert_eq!(fallback_task_title("command/test",&[]),"Integrator-Auftrag");
+        assert_eq!(fallback_task_title("workspace",&[]),"Sync durchführen");
+    }
+
+    #[test]
+    fn standalone_successful_validation_renders_as_validation_not_sync_repair() {
+        let mut app=crate::tests::fixture();
+        let project=app.settings.project.unwrap();open(&mut app,project);
+        let run=factory_protocol::project_checks::Run {id:RequestId::new(),integration:1232,
+            project,commit:"a".repeat(40),state:"succeeded".into(),runner:None,
+            started_ms:10,queued_ms:Some(10),finished_ms:Some(20),exit_code:Some(0),
+            log:String::new(),engineer:None,next_action:String::new()};
+        let rows=vec![crate::conversation::TranscriptRow::Factory(TimelineStep::Validation(std::sync::Arc::new(run)))];
+        assert_eq!(fallback_task_title("integration/1232",&rows),"Integration #1232 validieren");
+        let ctx=app.backend.context().clone();
+        let output=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{show_tasks(ui,&mut app,0,&rows);});
+        });
+        assert!(output.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(text)
+            if text.galley.text().contains("Integration #1232 validieren"))));
+        assert!(!output.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(text)
+            if text.galley.text().contains("Sync reparieren"))));
     }
 
     #[test]
