@@ -217,7 +217,8 @@ mod tests {
         assert_eq!(fs::read_to_string(checkout.join("dirty.txt")).unwrap(), "uncommitted work");
         assert_eq!(fs::read_to_string(checkout.join("opencode.json")).unwrap(), "{}");
         record.agent = Some(serde_json::from_value(json!({
-            "workspace":workspace,"endpoint":"http://127.0.0.1:1",
+            "workspace":{"path":dir.path().join("factory-old-chat"),"branch":"factory/old-chat","base_commit":"old"},
+            "endpoint":"http://127.0.0.1:1",
             "session_attempted":true,"prompt_attempted":true
         })).unwrap());
         record.reported = true;
@@ -227,6 +228,8 @@ mod tests {
         next.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
             root_command_id:record.command.id, previous_command_id:record.command.id,
         });
+        assert_eq!(workspace::chat_workspace(&next).unwrap(), workspace,
+            "A historical Factory execution must not override the project checkout");
         let current_checkout = dir.path().join("current-checkout");
         fs::create_dir(&current_checkout).unwrap();
         next.workspace_spec.as_mut().unwrap().setup.as_mut().unwrap().repository_path = current_checkout.to_str().unwrap().into();
