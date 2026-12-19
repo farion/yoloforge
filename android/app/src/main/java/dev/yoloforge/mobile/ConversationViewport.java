@@ -39,12 +39,18 @@ final class ConversationViewport extends FrameLayout {
         overlay.bottomMargin=FactoryStyle.dp(context,8);
         addView(latest,overlay);
         latest.setOnClickListener(v->scroll.smoothScrollTo(0,scroll.endOffset()));
+        showLoading(true);
     }
 
-    void showPromptHint(boolean show){startPanel.setVisibility(show?View.VISIBLE:View.GONE);}
+    void showPromptHint(boolean show){
+        startPanel.setVisibility(show&&loading.getVisibility()!=View.VISIBLE?View.VISIBLE:View.GONE);
+    }
 
     void showLoading(boolean show){
         loading.setVisibility(show?View.VISIBLE:View.GONE);
+        // Keep the transcript's layout/scroll position, but never draw it beneath the skeleton.
+        scroll.setVisibility(show?View.INVISIBLE:View.VISIBLE);
+        scroll.updatePosition();
         if(show)showPromptHint(false);
     }
 
@@ -81,7 +87,7 @@ final class ConversationViewport extends FrameLayout {
 
         private void updatePosition(){
             following=getScrollY()>=endOffset();
-            if(latest!=null)latest.setVisibility(following?View.INVISIBLE:View.VISIBLE);
+            if(latest!=null)latest.setVisibility(following||loading.getVisibility()==View.VISIBLE?View.INVISIBLE:View.VISIBLE);
         }
     }
 }
