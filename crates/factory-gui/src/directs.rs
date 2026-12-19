@@ -69,6 +69,18 @@ pub(crate) fn navigation_indicator(s: &Snapshot, project: ProjectId, online: boo
     }
 }
 
+pub(crate) fn navigation_badges(s: &Snapshot, project: ProjectId, online: bool,
+    counts: Option<&NavigationCounts>) -> Vec<(usize, egui::Color32)> {
+    if navigation_indicator(s, project, online, counts).is_some() { return Vec::new(); }
+    let count = if server_supports(s, desktop_reads::CAPABILITY) {
+        counts.filter(|n| n.project_id == project).and_then(|n| n.directs_open).unwrap_or(0)
+    } else {
+        s.directs.iter().filter(|d| d.project_id == project && !d.release_agent
+            && d.state != DirectState::Archived).count()
+    };
+    if count > 0 { vec![(count, MUTED)] } else { Vec::new() }
+}
+
 pub(crate) fn prompt_received(command: &RunnerCommand) -> bool {
     command.kind == CommandKind::RunAgent && (command.state == CommandState::Succeeded || command.state == CommandState::Accepted
         && command.agent_progress.as_ref().is_some_and(|p|
@@ -886,6 +898,7 @@ mod tests {
         ]);
         let indicator = |s: &Snapshot| navigation_indicator(s, project, true, None);
         assert!(matches!(indicator(s), Some(design::RowIndicator::Activity(BLUE, _))));
+        assert!(navigation_badges(s, project, true, None).is_empty());
         s.directs.push(Direct { id: CommandId::new(), current_command_id: None, ..manual });
         assert!(matches!(indicator(s), Some(design::RowIndicator::Activity(BLUE, _))),
             "An idle chat must not mask another chat's work");
@@ -903,7 +916,33 @@ mod tests {
         s.commands[0].state = CommandState::Succeeded;
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
         assert!(indicator(s).is_none());
+        assert_eq!(navigation_badges(s, project, true, None), vec![(1, MUTED)]);
         assert!(navigation_indicator(s, project, false, None).is_none());
+        s.directs.clear();
+        assert!(navigation_badges(s, project, true, None).is_empty());
+    }
+
+    #[test]
+    fn indexed_chat_badge_uses_project_total_and_hides_zero_or_missing_totals() {
+        let mut app = crate::tests::fixture();
+        let project = app.settings.project.unwrap();
+        let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.server_capabilities.push(desktop_reads::CAPABILITY.into());
+        let mut counts = NavigationCounts {
+            project_id: project, directs_attention: Some(DirectsAttention::Idle),
+            directs_open: Some(42), ..Default::default()
+        };
+        assert_eq!(navigation_badges(s, project, true, Some(&counts)), vec![(42, MUTED)]);
+        assert!(navigation_badges(s, ProjectId::new(), true, Some(&counts)).is_empty());
+        for attention in [DirectsAttention::Working, DirectsAttention::NeedsInput, DirectsAttention::WorkingNeedsInput] {
+            counts.directs_attention = Some(attention);
+            assert!(navigation_badges(s, project, true, Some(&counts)).is_empty());
+        }
+        counts.directs_attention = Some(DirectsAttention::Idle);
+        for total in [Some(0), None] {
+            counts.directs_open = total;
+            assert!(navigation_badges(s, project, true, Some(&counts)).is_empty());
+        }
     }
 
     #[test]

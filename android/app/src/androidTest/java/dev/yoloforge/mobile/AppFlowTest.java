@@ -730,7 +730,7 @@ public final class AppFlowTest {
             instrument.runOnMainSync(()->{
                 android.widget.ImageView indicator=(android.widget.ImageView)row.getChildAt(3);
                 assertTrue(indicator.isShown());
-                assertEquals("NEEDS_INPUTtrue",indicator.getTag());
+                assertEquals("NEEDS_INPUTtrue:0",indicator.getTag());
                 assertNotNull(indicator.getDrawable());
                 assertNotNull(indicator.getColorFilter());
                 assertNull(indicator.getAnimation());

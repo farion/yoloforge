@@ -742,6 +742,7 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
     result.activity_working=activity_working;
     result.activity_open=activity_open;
     let turns = direct_turns(db, project, online)?;
+    result.directs_open=Some(turns.len());
     result.working_agents=Some(super::project_agents::working_count(db, project)?
         + working_directs(&turns).count());
     result.directs_attention=Some(DirectsAttention::summarize(turns.iter().map(|(_, attention)| *attention)));
@@ -1346,7 +1347,7 @@ mod tests {
             },
         }).unwrap();
         let expected=NavigationCounts {project_id:selected.id,intents:31,drafts:1,working_agents:Some(0),directs_attention:Some(DirectsAttention::Idle),
-            overview_attention:Some(OverviewAttention::Waiting),..Default::default()};
+            overview_attention:Some(OverviewAttention::Waiting),directs_open:Some(0),..Default::default()};
         for (view,filter,search,bucket) in [
             ("overview",None,"",Bucket::Active),
             ("tasks",Some(selected.id),"",Bucket::Draft),

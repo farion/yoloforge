@@ -540,7 +540,7 @@ impl App {
                                ] {
                                   let release_running = page == Page::Releases && self.online
                                       && self.settings.project.is_some_and(|project| crate::releases::is_running(self, project));
-                                    let (badges, hint) = if matches!(page, Page::Overview | Page::Sessions | Page::ProjectActivity)
+                                     let (mut badges, hint) = if matches!(page, Page::Overview | Page::Sessions | Page::ProjectActivity)
                                        || !self.online && matches!(page, Page::Tasks | Page::ProjectActivity) {
                                        (Vec::new(), String::new())
                                   } else {
@@ -562,7 +562,12 @@ impl App {
                                           },
                                      )
                                  };
-                                    let blocked = design::offline(self.online || page.available_offline())
+                                     if page == Page::Sessions {
+                                         badges = snapshot.as_deref().zip(self.settings.project).map_or_else(Vec::new,
+                                             |(s, project)| crate::directs::navigation_badges(
+                                                 s, project, self.online, self.navigation_counts.as_ref()));
+                                     }
+                                     let blocked = design::offline(self.online || page.available_offline())
                                         .or_else(|| design::no_project(self.project().is_none()));
                                     let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
                                         let selected = selected_page == Some(page) && self.project().is_some();
