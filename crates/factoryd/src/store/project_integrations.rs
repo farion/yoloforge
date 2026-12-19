@@ -269,7 +269,6 @@ impl Store {
         self.import_integration(project, &input.oid, bundle)?;
         let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = conn.transaction()?;
-        // A user-requested retry is a new deliberate authorization, not a timer.
         let source=match (input.desktop,input.runner) {
             (Some(id),_)=>format!("desktop/{id}"),
             (None,Some(id))=>format!("personal/{id}"),

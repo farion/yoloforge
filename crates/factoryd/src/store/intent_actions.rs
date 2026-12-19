@@ -96,6 +96,7 @@ impl Store {
             match body.action {
                 IntentAction::Accept => unreachable!("handled before work actions"),
                 IntentAction::Requeue | IntentAction::Implement => {
+                    agent_policy::authorize(tx,agent_policy::Repair::Intent(id))?;
                     clear_assignment(tx, &mut ticket)?;
                     ticket.status = if body.action == IntentAction::Implement {
                         TicketState::ImplementationQueued

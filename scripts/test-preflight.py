@@ -14,6 +14,32 @@ spec.loader.exec_module(preflight)
 
 
 class PreflightTests(unittest.TestCase):
+    def test_release_product_classification_requires_concrete_test_assertions(self):
+        classify = preflight.product_test_failure
+        self.assertTrue(classify(["cargo", "test"], [
+            "assertion `left == right` failed\n", "test result: FAILED. 1 failed\n"]))
+        self.assertTrue(classify(["/usr/bin/python3", "scripts/test-preflight.py"],
+                                 ["FAILED (failures=1)\n"]))
+        self.assertTrue(classify(["node", "--test"], ["ERR_ASSERTION\n# fail 1\n"]))
+        for text in ["connection timed out", "401 authentication failed", "No space left on device",
+                     "could not download dependency", "test result: FAILED. 1 failed",
+                     "assertion failed", "FAILED (errors=1)"]:
+            self.assertFalse(classify(["cargo", "test"], [text]))
+        self.assertFalse(classify(["cargo", "build"], [
+            "assertion failed\ntest result: FAILED. 1 failed\n"]))
+
+    def test_release_receipt_only_updates_a_runner_supplied_existing_file(self):
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / "failure"
+            preflight.report_product_failure({})
+            preflight.report_product_failure({"FACTORY_RELEASE_FAILURE_FILE": "relative"})
+            self.assertFalse(path.exists())
+            with self.assertRaises(FileNotFoundError):
+                preflight.report_product_failure({"FACTORY_RELEASE_FAILURE_FILE": str(path)})
+            path.write_text("infrastructure\n")
+            preflight.report_product_failure({"FACTORY_RELEASE_FAILURE_FILE": str(path)})
+            self.assertEqual(path.read_text(), "product\n")
+
     def test_failure_excerpt_retains_early_panics_and_bounds_large_diagnostics(self):
         lines = ["test earlier ... ok\n"] * 100
         lines += ["thread 'domain::case' panicked at src/domain.rs:42:9:\n",

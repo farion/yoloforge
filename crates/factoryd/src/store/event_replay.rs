@@ -478,6 +478,8 @@ fn event_schema(kind: &str, value: &V) -> Result<&'static Schema> {
         "session.manual" => &["bool"],
         "checkpoint.requested" => &["CheckpointSpec"],
         "agent.native_start_boot" => &["NativeRunnerBoot"],
+        "agent.user_requested"|"agent.repair_authorized" => &["Unit"],
+        "agent.policy_stopped" => &["String"],
         "checkpoint.bundle" => &["BundleReceipt"],
         "stream.handoff" => &["StreamHandoffEvidence"],
         "project.token_budget" => &["TokenBudget"],
@@ -501,7 +503,7 @@ fn event_schema(kind: &str, value: &V) -> Result<&'static Schema> {
         "task.merger_recovered" => &["MergerRecoveryEvidence"],
         "session.reopened" => &["SessionReopenedEvidence"],
         "task.reallocated" => &["TaskReallocatedEvidence"],
-        "validation.pending"|"validation.retry_queued"|"validation.rework_exhausted"|
+        "validation.pending"|"validation.retry_queued"|"validation.retry_exhausted"|"validation.rework_exhausted"|
         "validation.approved"|"validation.rework_queued"|"validation.rework_started"|
         "validation.uncertain" => if value.is_string() { &["String"] }
             else if value.is_null() { &["Unit"] } else { &["ValidationEvidence"] },

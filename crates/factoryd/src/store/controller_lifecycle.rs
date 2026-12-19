@@ -33,7 +33,7 @@ pub(super) fn retire_superseded(tx: &Transaction<'_>) -> Result<()> {
         params![Vec::<String>::new()])?)
 }
 
-// Only read-only automatic evaluations can be repeated after connection loss.
+// Only read-only automatic evaluations can be retired after connection loss.
 // Implementations, reviews, manual turns and user input retain their ownership.
 const OFFLINE_EVALUATIONS: &str = "SELECT c.id FROM commands c
     JOIN streams s ON s.id=c.stream_id JOIN command_agents a ON a.command_id=c.id
@@ -54,7 +54,7 @@ pub(super) fn retire_offline(tx: &Transaction<'_>, since: u64) -> Result<()> {
         let progress = AgentProgress {
             session_id: command.session_id(), message_id: agent_message_id(command.id),
             phase: AgentPhase::Interrupted,
-            summary: "Automatische Auswertung nach Runner-Verbindungsverlust beendet; wird auf einem verfügbaren Runner erneut eingeplant.".into(),
+            summary: "Automatische Auswertung nach Runner-Verbindungsverlust beendet. Das Ergebnis wird ohne erneuten Hintergrundlauf verarbeitet.".into(),
         };
         command.state = CommandState::Failed;
         command.agent_progress = Some(progress.clone());

@@ -318,6 +318,22 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn release_repair_requires_an_explicit_product_failure_receipt() {
+        for finish in [None,Some(Status::Running),Some(Status::Succeeded),Some(Status::Failed),Some(Status::Cancelled)] {
+            for failure in [None,Some(FailureKind::Infrastructure),Some(FailureKind::Product)] {
+                assert_eq!(FailureKind::permits_repair(finish,failure),
+                    finish==Some(Status::Failed) && failure==Some(FailureKind::Product));
+            }
+        }
+        assert_eq!(FailureKind::from_receipt("product\n"),FailureKind::Product);
+        for receipt in ["","infrastructure","timeout","401 credentials","product failed","network error"] {
+            assert_eq!(FailureKind::from_receipt(receipt),FailureKind::Infrastructure);
+        }
+        let legacy:Update=serde_json::from_value(json!({"log":"tests failed","finish":"failed","checkout":null})).unwrap();
+        assert!(!FailureKind::permits_repair(legacy.finish,legacy.failure));
+    }
+
+    #[test]
     fn release_update_receipts_are_optional_for_older_runners() {
         let legacy = json!({"log":"old output","checkout":null,"finish":null});
         let old: Update = serde_json::from_value(legacy.clone()).unwrap();

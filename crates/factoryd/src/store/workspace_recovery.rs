@@ -536,10 +536,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stateless_failed_recovery_is_reevaluated_without_a_terminal_intent_state() {
+    fn stateless_failed_recovery_never_restarts_from_elapsed_time() {
         assert!(!reevaluate_recovery(TicketState::RecoveryQueued, "escalated: connection refused", 59_999, 0));
-        assert!(reevaluate_recovery(TicketState::RecoveryQueued, "escalated: connection refused", 60_000, 0));
-        assert!(reevaluate_recovery(TicketState::RecoveryQueued, "discarded: intent changed", 60_000, 0));
+        assert!(!reevaluate_recovery(TicketState::RecoveryQueued, "escalated: connection refused", 60_000, 0));
+        assert!(!reevaluate_recovery(TicketState::RecoveryQueued, "discarded: intent changed", 60_000, 0));
         for outcome in ["pending", "repair", "awaiting clarification"] {
             assert!(!reevaluate_recovery(TicketState::RecoveryQueued, outcome, 120_000, 0));
         }

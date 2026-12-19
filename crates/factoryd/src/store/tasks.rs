@@ -67,6 +67,7 @@ fn tombstone_intent(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
 pub(super) fn deletion_stop_requested(tx: &Connection, command: CommandId) -> Result<bool> {
     Ok(tx.query_row("SELECT
         EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND kind='task.delete_stop_requested')
+        OR EXISTS(SELECT 1 FROM agent_policy_stops WHERE command_id=$1)
         OR EXISTS(SELECT 1 FROM commands c JOIN directs d ON d.stream_id=c.stream_id
             WHERE c.id=$1 AND (d.deleted OR d.state='archived'))",
         [command.to_string()], |row| row.get(0))?)

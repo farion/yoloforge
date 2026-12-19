@@ -298,10 +298,8 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
             if let Some(native)=client.session(&session).await? {
                 ensure!(native["metadata"]["factory_command"]==command.session_root().to_string(),
                     "Policy stop native session identity differs");
-                if client.active(&session).await? {
-                    client.interrupt_turn(&session).await?;
-                    return Ok(());
-                }
+                client.interrupt(&session).await?;
+                if client.active(&session).await? {return Ok(());}
             }
             store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
                 session_id:session,message_id:agent_message_id(command.id),phase:AgentPhase::Interrupted,

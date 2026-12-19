@@ -248,13 +248,17 @@ fn candidate(
 ) -> Result<Option<(RunnerCommand, Workstream)>> {
     let candidates = super::command_storage::select(
         tx,
-        "SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
+         "SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
+          JOIN command_agents a ON a.command_id=c.id
          WHERE s.project_id=$1 AND c.stream_id!=$2
            AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
             AND c.kind='run_agent' AND c.state='succeeded'
             AND NOT EXISTS(SELECT 1 FROM supervisor_evaluations e WHERE e.target_command_id=c.id)
             AND NOT EXISTS(SELECT 1 FROM supervisor_evaluations e WHERE e.followup_command_id=c.id)
-           AND c.rowid=(SELECT MAX(x.rowid) FROM commands x WHERE x.stream_id=c.stream_id AND x.kind='run_agent')
+            AND a.role IN ('','implementer','direct','release-agent') AND NOT a.read_only
+            AND c.rowid=(SELECT MAX(x.rowid) FROM commands x JOIN command_agents xa ON xa.command_id=x.id
+                WHERE x.stream_id=c.stream_id AND x.kind='run_agent'
+                    AND xa.role IN ('','implementer','direct','release-agent') AND NOT xa.read_only)
          ORDER BY COALESCE((SELECT MAX(e.rowid) FROM supervisor_evaluations e WHERE e.target_command_id=c.id),0) NULLS FIRST,c.rowid NULLS FIRST LIMIT 256",
         params![p.project_id.to_string(), p.stream_id.to_string()],
     )?;
@@ -311,6 +315,20 @@ fn candidate(
     }
     Ok(None)
 }
+fn postprocessing_action(action: SupervisorAction) -> bool {
+    matches!(action,SupervisorAction::Wait|SupervisorAction::Close)
+}
+
+#[test]
+fn stateless_supervisor_postprocessing_cannot_spawn_or_control_other_jobs() {
+    for action in [SupervisorAction::Continue,SupervisorAction::Compact,
+        SupervisorAction::Terminate,SupervisorAction::Reallocate] {
+        assert!(!postprocessing_action(action));
+    }
+    assert!(postprocessing_action(SupervisorAction::Wait));
+    assert!(postprocessing_action(SupervisorAction::Close));
+}
+
 fn resolve(
     tx: &Transaction<'_>,
     p: &SupervisorPolicy,
@@ -357,7 +375,7 @@ fn resolve(
     e.decision = Some(decision.clone());
     // Postprocessing may record observations or close completed work. It must
     // never spawn implementation, compaction or another background task.
-    if !matches!(decision.action,SupervisorAction::Wait|SupervisorAction::Close) {
+    if !postprocessing_action(decision.action) {
         e.outcome="postprocessing_only".into();
         return Ok(());
     }

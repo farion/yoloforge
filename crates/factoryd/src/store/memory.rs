@@ -56,7 +56,9 @@ pub(super) fn inputs(store: &Store) -> Result<std::collections::BTreeMap<Project
                 WHERE i.project_id=p.id AND i.status='integrated' AND i.command_id IS NOT NULL
                      AND i.base_oid IS NOT NULL AND i.base_oid<>i.result_oid AND ({confirmed})
                      AND ({source_allowed})
-                    AND NOT EXISTS(SELECT 1 FROM memory_evaluations e WHERE e.source_command_id=i.command_id)
+                     AND NOT EXISTS(SELECT 1 FROM memory_evaluations e
+                         JOIN command_agents recorded ON recorded.command_id=e.source_command_id
+                         WHERE COALESCE(recorded.merge_source,recorded.command_id)=COALESCE(origin.merge_source,origin.command_id))
                 ORDER BY i.sequence LIMIT 1) i ON true
             WHERE NOT p.paused AND p.base_branch='main'
                 AND NOT EXISTS(SELECT 1 FROM memory_evaluations e JOIN commands c ON c.id=e.command_id
@@ -144,7 +146,10 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy, input: Option<&Inp
     };
     if !super::agent_policy::memory_source(tx,input.source)? {return Ok(());}
     if integrated_commit(tx, p.project_id, input.source)?.as_deref() != Some(&input.integrated)
-        || tx.query_row("SELECT EXISTS(SELECT 1 FROM memory_evaluations WHERE source_command_id=$1)",
+        || tx.query_row("SELECT EXISTS(SELECT 1 FROM memory_evaluations e
+            JOIN command_agents recorded ON recorded.command_id=e.source_command_id
+            JOIN command_agents source ON source.command_id=$1
+            WHERE COALESCE(recorded.merge_source,recorded.command_id)=COALESCE(source.merge_source,source.command_id))",
             [input.source.to_string()], |r| r.get::<_, bool>(0))? { return Ok(()); }
     let source = load(tx, input.source)?;
     let pins = super::models::for_command(tx, &source)?;

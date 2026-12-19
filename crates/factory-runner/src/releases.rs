@@ -904,6 +904,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn release_failure_classification_uses_the_receipt_not_console_output() {
+        for (script,finish,failure) in [
+            ("printf 'product\\n' > \"$FACTORY_RELEASE_FAILURE_FILE\"\nexit 7\n",
+                Status::Failed,Some(FailureKind::Product)),
+            ("printf 'product test failed\\n'\nexit 7\n",
+                Status::Failed,Some(FailureKind::Infrastructure)),
+            ("printf 'timeout\\n' > \"$FACTORY_RELEASE_FAILURE_FILE\"\nexit 7\n",
+                Status::Failed,Some(FailureKind::Infrastructure)),
+            ("printf 'product\\n' > \"$FACTORY_RELEASE_FAILURE_FILE\"\nexit 0\n",
+                Status::Succeeded,None),
+        ] {
+            let dir=tempfile::tempdir().unwrap();
+            let path=dir.path();
+            git(path,&["init","-b","main"]).unwrap();
+            std::fs::create_dir(path.join(".factory")).unwrap();
+            std::fs::write(path.join(SCRIPT),script).unwrap();
+            git(path,&["add",".factory"]).unwrap();
+            git(path,&["-c","user.name=Fixture","-c","user.email=fixture@example.invalid",
+                "commit","-m","Fixture"]).unwrap();
+            let project=ProjectId::new();
+            let checkout=Checkout {project,branch:"main".into(),path:path.to_str().unwrap().into()};
+            let (_,commit)=checked_checkout(&checkout).unwrap();
+            let Configuration::Ready(definition)=definition(path,&commit).unwrap() else {panic!("release script");};
+            let job=Job {
+                run:Release {
+                    tag:None,id:RequestId::new(),project,runner:RunnerId::new(),status:Status::Running,
+                    cancel_requested:false,started_unix_ms:0,script:definition.script.clone(),
+                    checkout_commit:None,checkout_dirty:None,attributes:Values::new(),
+                },
+                checkout,definition,script_inputs:Default::default(),
+            };
+            let updates=Mutex::new(Vec::<Update>::new());
+            execute_inner(&job,|update| {
+                updates.lock().unwrap().push(update);
+                std::future::ready(Ok(Directive::Continue))
+            }).await.unwrap();
+            let updates=updates.into_inner().unwrap();
+            let result=updates.last().unwrap();
+            assert_eq!(result.finish,Some(finish),"{script}");
+            assert_eq!(result.failure,failure,"{script}");
+        }
+    }
+
+    #[tokio::test]
     async fn releases_run_committed_script_once_despite_transient_reporting_errors_in_dirty_checkout() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
