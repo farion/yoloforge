@@ -986,10 +986,11 @@ fn validate_intent(intent: &DirectIntent) -> Result<()> {
 fn stateless_chat_runner_selection_requires_its_existing_checkout_without_changing_it() {
     let source = RunnerId::new();
     let server = RunnerId::new();
+    let checkout = std::env::temp_dir().join("laptop-project");
     let mut project: Project = serde_json::from_value(serde_json::json!({
-        "id":ProjectId::new(),"revision":1,"name":"Project","repository":"/laptop/project",
+        "id":ProjectId::new(),"revision":1,"name":"Project","repository":checkout,
         "base_branch":"main","created_unix_ms":1,
-        "runner_bindings":{source.to_string():{"repository_path":"/laptop/project","service_registration":""}}
+        "runner_bindings":{source.to_string():{"repository_path":checkout,"service_registration":""}}
     })).unwrap();
     let before = serde_json::to_value(&project).unwrap();
     assert!(validate_chat_runner(&project, source, false, true).is_ok());

@@ -62,17 +62,18 @@ fn stateless_chat_continues_only_in_the_current_project_checkout() {
 fn stateless_chat_uses_existing_checkout_without_git_artifacts_or_harness_writes() {
     use factory_core::{Project, ProjectId, RunnerId};
     let runner = RunnerId::new();
+    let checkout = std::env::temp_dir().join("existing-dirty-checkout");
     let project: Project = serde_json::from_value(serde_json::json!({
         "id":ProjectId::new(),"revision":1,"name":"Chat","repository":"factory:managed",
         "base_branch":"main","created_unix_ms":1,
-        "runner_bindings":{runner.to_string():{"repository_path":"/existing/dirty-checkout","service_registration":""}}
+        "runner_bindings":{runner.to_string():{"repository_path":checkout,"service_registration":""}}
     })).unwrap();
     let spec = chat_workspace(&project, runner).unwrap();
     assert_eq!(spec.branch, factory_protocol::directs::CHECKOUT_WORKSPACE);
     assert!(spec.checkpoint.is_none());
     assert!(spec.target_git.is_none());
     let setup = spec.setup.unwrap();
-    assert_eq!(setup.repository_path, "/existing/dirty-checkout");
+    assert_eq!(std::path::Path::new(&setup.repository_path), checkout);
     assert!(setup.repository_source.is_empty(), "Chat must not fetch a synchronized snapshot");
     assert!(setup.harness.is_none(), "Chat must not write a generated config into the user's checkout");
     assert!(chat_workspace(&project, RunnerId::new()).is_none());
