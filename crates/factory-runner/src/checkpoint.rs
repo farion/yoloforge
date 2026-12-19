@@ -353,8 +353,7 @@ fn capture_snapshot(
         let temp = tempfile::tempdir_in(&plan.directory)?;
         let temp_bundle = temp.path().join("bundle");
         let git_bundle = git_path(&temp_bundle)?;
-        git(&common, &["bundle", "create", &git_bundle, &reference])?;
-        git(&common, &["bundle", "verify", &git_bundle])?;
+        create_bundle(&common, &git_bundle, &reference, &plan.commit)?;
         let (sha, size) = digest(&temp_bundle)?;
         ensure!(
             size <= CHECKPOINT_BUNDLE_LIMIT as u64,
@@ -398,6 +397,31 @@ fn capture_snapshot(
     Ok(artifact)
 }
 
+fn create_bundle(repository: &Path, bundle: &str, reference: &str, _commit: &str) -> Result<()> {
+    // Git for Windows can resolve a commit in a long repository path but fail
+    // to enumerate it during bundle creation, even with core.longpaths=true.
+    // Use the same isolated export layout as project sync. Fetch the pinned
+    // commit, not a possibly changed source ref; preserve the checkpoint ref
+    // name because Direct imports use it to identify their publication base.
+    #[cfg(windows)]
+    let staging = tempfile::tempdir()?;
+    #[cfg(windows)]
+    let staging_root = fs::canonicalize(staging.path())?;
+    #[cfg(windows)]
+    let repository = {
+        crate::project_sync::init(&staging_root, _commit)
+            .context("Preparing Windows checkpoint bundle export")?;
+        crate::project_sync::fetch(&staging_root, repository, &format!("{_commit}:{reference}"))
+            .context("Fetching pinned checkpoint for Windows bundle export")?;
+        staging_root.as_path()
+    };
+    workspace::git_bulk(repository, &["bundle", "create", bundle, reference])
+        .context("Creating checkpoint bundle")?;
+    workspace::git_bulk(repository, &["bundle", "verify", bundle])
+        .context("Verifying checkpoint bundle")?;
+    Ok(())
+}
+
 pub(crate) fn capture_direct(journal: &Journal, record: &mut Record, args: &Args) -> Result<()> {
     let id = record.command.id;
     let snapshot = crate::publication::prepared_snapshot(journal, id)?;
@@ -424,6 +448,44 @@ pub(crate) fn capture_direct(journal: &Journal, record: &mut Record, args: &Args
 mod tests {
     use super::*;
     use clap::Parser;
+    #[cfg(windows)]
+    #[test]
+    fn windows_checkpoint_bundle_exports_pinned_commit_from_long_repository_path() {
+        let parent = tempfile::tempdir().unwrap();
+        let mut repository = fs::canonicalize(parent.path()).unwrap();
+        // The metadata root fits MAX_PATH, but refs and object filenames do
+        // not, matching the runner's .project-sync/<project> layout.
+        while repository.as_os_str().len() < 230 {
+            repository.push("sync");
+        }
+        fs::create_dir_all(&repository).unwrap();
+        git(&repository, &["init", "--bare"]).unwrap();
+        git(&repository, &["config", "user.name", "Test"]).unwrap();
+        git(&repository, &["config", "user.email", "test@example.invalid"]).unwrap();
+        let blob = workspace::git_input(&repository, &["hash-object", "-w", "--stdin"], b"pinned").unwrap();
+        let tree = workspace::git_input(&repository, &["mktree"],
+            format!("100644 blob {blob}\tresult\n").as_bytes()).unwrap();
+        let commit = git(&repository, &["commit-tree", &tree, "-m", "Pinned snapshot"]).unwrap();
+        let reference = "refs/yoloforge/direct-snapshots/test";
+        git(&repository, &["update-ref", reference, &commit]).unwrap();
+        let later = git(&repository, &["commit-tree", &tree, "-p", &commit, "-m", "Later changes"]).unwrap();
+        git(&repository, &["update-ref", reference, &later]).unwrap();
+        fs::write(repository.join("user-notes"), "user changes").unwrap();
+        let bundle = repository.join("snapshot.bundle");
+        let common = workspace::common_dir(&repository).unwrap();
+        create_bundle(&common, &git_path(&bundle).unwrap(), reference, &commit).unwrap();
+        let imported = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(imported.path()).unwrap();
+        crate::project_sync::init(&root, &commit).unwrap();
+        assert_eq!(git(&root, &["bundle", "list-heads", &git_path(&bundle).unwrap()]).unwrap(),
+            format!("{commit} {reference}"));
+        workspace::git_bulk(&root, &["bundle", "unbundle", &git_path(&bundle).unwrap()]).unwrap();
+        assert_eq!(git(&root, &["show", &format!("{commit}:result")]).unwrap(), "pinned");
+        fs::remove_file(bundle).unwrap();
+        assert_eq!(git(&repository, &["rev-parse", reference]).unwrap(), later);
+        assert_eq!(fs::read_to_string(repository.join("user-notes")).unwrap(), "user changes");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn dirty_snapshot_preserves_index_and_worktree_imports_and_replays_after_restart() {
         let dir = tempfile::tempdir().unwrap();
