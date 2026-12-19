@@ -221,7 +221,7 @@ impl App {
             if let Some(result) = self.responses.remove(&id) {
                 view.request = None;
                 if view.owner.as_ref() == Some(&owner) {
-                    let result = result.and_then(|value| {
+                    let result = result.map_err(|error| error.to_string()).and_then(|value| {
                         if child {
                             serde_json::from_value(value).map(|page| view.page = Some(page))
                         } else {
