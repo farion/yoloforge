@@ -4870,7 +4870,7 @@ mod tests {
         for (level, message) in [
             ("INFO", "Connecting to the Factory…"),
             ("ERROR", "test connection timeout"),
-            ("ERROR", crate::tr!("Verbindung zur Factory fehlgeschlagen.")),
+            ("WARN", crate::tr!("Factory derzeit nicht erreichbar. Die App verbindet sich automatisch erneut.")),
         ] {
             assert!(text.iter().any(|line| line.contains(&format!("[{level}]  [GUI]")) && line.contains(message)), "{text:?}");
         }
