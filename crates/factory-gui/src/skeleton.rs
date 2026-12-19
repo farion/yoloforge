@@ -15,10 +15,12 @@ pub(crate) enum Kind {
 
 pub(crate) fn show(ui: &mut Ui, kind: Kind) {
     if matches!(kind, Kind::Overview | Kind::Infrastructure) {
-        // Reserve only the viewport. The minimum-size drawing must not create
-        // overflow or scrollbar feedback while the loading animation repaints.
-        let (viewport, response) = ui.allocate_exact_size(
-            ui.available_size().max(Vec2::ZERO), Sense::hover());
+        // Paint only: allocating even the available size feeds the parent scroll
+        // layout (and may be unbounded inside a ScrollArea). A loading canvas
+        // must never contribute content size, including at fractional UI scales.
+        let viewport = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+        if !viewport.is_positive() || !viewport.is_finite() { return; }
+        let response = ui.interact(viewport, ui.id().with("structured-skeleton"), Sense::hover());
         response.widget_info(|| egui::WidgetInfo::labeled(
             egui::WidgetType::ProgressIndicator, false, crate::tr!("Wird geladen …")));
         let min_width = if matches!(kind, Kind::Overview) {
@@ -272,6 +274,43 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn structured_skeletons_do_not_feed_parent_scroll_layout() {
+        for kind in [Kind::Overview, Kind::Infrastructure] {
+            for pixels_per_point in [1.0, 1.25, 1.5, 2.0] {
+                let ctx = egui::Context::default();
+                for frame in 0..8 {
+                    let mut input = egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO,
+                            Vec2::new(319.3, 217.7))),
+                        time: Some(frame as f64 * 0.04),
+                        ..Default::default()
+                    };
+                    input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap()
+                        .native_pixels_per_point = Some(pixels_per_point);
+                    let output = ctx.run(input, |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            let scroll = egui::ScrollArea::both()
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    let before = ui.min_rect();
+                                    show(ui, kind);
+                                    assert_eq!(ui.min_rect(), before,
+                                        "{kind:?} must paint without contributing scroll content");
+                                });
+                            assert_eq!(scroll.content_size, Vec2::ZERO);
+                            assert_eq!(scroll.state.offset, Vec2::ZERO);
+                        });
+                    });
+                    let rectangles = output.shapes.iter().filter(|entry|
+                        matches!(&entry.shape, egui::Shape::Rect(_))).count();
+                    let expected = if matches!(kind, Kind::Overview) { 1 + 4 * 11 } else { 1 + 3 * 10 };
+                    assert_eq!(rectangles, expected, "paint placeholders, never scrollbar shapes");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn structured_skeletons_never_overflow_or_show_scrollbars_across_frames() {
         for kind in [Kind::Overview, Kind::Infrastructure] {
             let ctx = egui::Context::default();
@@ -284,9 +323,9 @@ pub(crate) mod tests {
                     ..Default::default()
                 }, |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        let available = ui.available_rect_before_wrap();
+                        let before = ui.min_rect();
                         show(ui, kind);
-                        assert_eq!(ui.min_rect(), available, "{kind:?} must fit the viewport");
+                        assert_eq!(ui.min_rect(), before, "{kind:?} must not affect layout");
                     });
                 });
                 let geometry: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {

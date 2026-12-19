@@ -2841,6 +2841,59 @@ mod tests {
     }
 
     #[test]
+    fn overview_loading_shell_stays_still_without_scrollbars() {
+        use egui::emath::GuiRounding;
+        for pixels_per_point in [1.0, 1.25, 1.5, 2.0] {
+            let mut app = crate::tests::fixture();
+            app.settings.page = Page::Overview;
+            app.connecting = true;
+            app.online = false;
+            app.error = None;
+            let ctx = app.backend.context().clone();
+            let mut previous = None;
+            for index in 0..8 {
+                // Exercise both initial connection and reconnecting with old data.
+                if index == 4 { app.snapshot = None; }
+                let mut input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(973.3, 617.7))),
+                    events: vec![egui::Event::PointerMoved(egui::pos2(950.0, 590.0))],
+                    time: Some(index as f64 * 0.04),
+                    ..Default::default()
+                };
+                input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap()
+                    .native_pixels_per_point = Some(pixels_per_point);
+                let output = ctx.run(input, |ctx| app.draw_shell(ctx));
+                assert!(crate::skeleton::tests::overview_visible(&output));
+                let viewport = output.shapes.iter().find_map(|entry| match &entry.shape {
+                    egui::Shape::Rect(rect) if rect.rect.height() == 54.0
+                        && rect.fill == design::FLOW_HEADER_FILL => Some(entry.clip_rect),
+                    _ => None,
+                }).unwrap();
+                let mut geometry = Vec::new();
+                for entry in &output.shapes {
+                    let egui::Shape::Rect(rect) = &entry.shape else { continue };
+                    if !rect.rect.intersect(entry.clip_rect).intersect(viewport).is_positive()
+                        || rect.rect.contains_rect(viewport) { continue; }
+                    let fill = rect.fill;
+                    assert!(fill == design::FLOW_HEADER_FILL
+                        || fill == Color32::from_rgb(27, 31, 39)
+                        || ((43..=53).contains(&fill.r())
+                            && fill.g() == fill.r() + 5 && fill.b() == fill.r() + 12),
+                        "unexpected non-placeholder rectangle in loading viewport: {rect:?}");
+                    // Header font metrics can settle on the first scaled frame.
+                    // The placeholders must stay fixed within the content viewport.
+                    geometry.push(rect.rect.translate(-viewport.min.to_vec2())
+                        .round_to_pixels(pixels_per_point));
+                }
+                if let Some(previous) = &previous {
+                    assert_eq!(&geometry, previous, "loading shell must not shift between frames");
+                }
+                previous = Some(geometry);
+            }
+        }
+    }
+
+    #[test]
     fn overview_loads_until_the_requested_project_arrives_even_when_empty() {
         use factory_protocol::desktop_reads::{ViewQuery, SCROLL_CAPABILITY};
         crate::i18n::set_language(crate::i18n::Language::German);
