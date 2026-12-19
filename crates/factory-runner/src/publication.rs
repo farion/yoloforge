@@ -1440,6 +1440,7 @@ pub(crate) fn recover_prepared(
 ) -> Result<Option<factory_protocol::ReportRecoveredPublication>> {
     use sha2::{Digest, Sha256};
     let Some(record) = journal.record(id)? else { return Ok(None); };
+    if factory_protocol::directs::is_chat(&record.command) { return Ok(None); }
     let Some(spec) = record.command.workspace_spec.as_ref() else { return Ok(None); };
     let Some(setup) = spec.setup.as_ref() else { return Ok(None); };
     if !record.reported || record.recovery_required || record.command.requires_target_git()
