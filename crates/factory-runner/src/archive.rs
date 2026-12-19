@@ -48,7 +48,8 @@ pub(crate) fn backfill_candidate(journal: &Journal) -> Result<Option<Record>> {
 pub(crate) async fn backfill(factory: &FactoryClient, journal: &Journal, args: &Args,
     registration: RegistrationId) -> Result<()> {
     if let Some(record) = backfill_candidate(journal)? {
-        let claim = if journal.has_conversation_archive(record.command.id) {
+        let claim = if journal.has_conversation_archive(record.command.id)
+            || factory_protocol::interactive::background_archive(&record.command) && record.archive.finished {
             journal.claim_archive(record.command.id)
         } else { journal.claim_command(&record.command) };
         let Some(_claim) = claim else { return Ok(()); };
