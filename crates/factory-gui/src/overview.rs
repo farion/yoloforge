@@ -601,7 +601,6 @@ fn lanes<'a>(s: &'a Snapshot, _state: &FlowState, project: Option<ProjectId>) ->
 }
 
 pub(crate) fn show_loading(ui: &mut egui::Ui) {
-    ui.colored_label(MUTED, crate::tr!("Wird geladen …"));
     crate::skeleton::show(ui, crate::skeleton::Kind::Overview);
 }
 

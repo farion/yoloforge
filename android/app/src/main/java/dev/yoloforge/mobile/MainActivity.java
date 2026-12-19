@@ -1619,8 +1619,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void contentLoading(String reason){
         if(loading!=null)loading.dismiss();
         ContentSkeleton.Kind kind=switch(screenTitle){
-            case "Intents"->ContentSkeleton.Kind.CARDS;
+            case "Intents"->ContentSkeleton.Kind.INTENTS;
+            case "Chats"->ContentSkeleton.Kind.CHATS;
             case "Overview","Projektaktivität"->ContentSkeleton.Kind.OVERVIEW;
+            case "Infrastructure"->ContentSkeleton.Kind.INFRASTRUCTURE;
             case "Projekteinstellungen"->ContentSkeleton.Kind.FORM;
             case "OpenCode","Intent"->ContentSkeleton.Kind.HISTORY;
             default->ContentSkeleton.Kind.ROWS;
