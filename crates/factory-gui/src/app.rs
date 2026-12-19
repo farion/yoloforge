@@ -99,6 +99,7 @@ mod indexed_context_tests {
         ended.state = CommandState::Succeeded;
         ended.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
         std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::WaitingAcceptance;
+        assert!(working(&mut app), "Acceptance must not merely hide a genuinely active native turn");
         app.backend.emit_for_test(refresh(ended));
         app.receive();
         assert_eq!(viewed_execution(app.snapshot.as_ref().unwrap(), source.session_root(), Some(source.id))
