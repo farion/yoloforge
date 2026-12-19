@@ -95,7 +95,7 @@ pub(super) fn usage_in(tx: &Transaction<'_>, project: ProjectId) -> Result<Proje
             SELECT role,provider,model,tokens_present,tokens_input,tokens_output,tokens_reasoning,
                 tokens_cache_read,tokens_cache_write,cost,completed,created
             FROM samples WHERE rank=1 AND message_type='assistant'")).map_err(database_error)?;
-    let mut rows = stmt.query([project.to_string()]).map_err(database_error)?;
+    let mut rows = stmt.query_stream([project.to_string()]).map_err(database_error)?;
     let mut usage = UsageAccumulator::default();
     while let Some(row) = rows.next().map_err(database_error)? {
         let key = (
@@ -153,7 +153,7 @@ pub(super) fn observed_token_totals(
     let execution_roots=prompts.values().map(|(root,_)|root.to_string()).collect::<Vec<_>>();
     let executions=prompts.values().map(|(_,id)|id.to_string()).collect::<Vec<_>>();
     let mut stmt = tx.prepare(&super::structured_storage::selected_archive_header_query(OBSERVED_TOTALS_SQL))?;
-    let mut rows = stmt.query(params![roots,prompt_ids,execution_roots,executions])?;
+    let mut rows = stmt.query_stream(params![roots,prompt_ids,execution_roots,executions])?;
     let mut totals = ObservedTokenTotals::default();
     while let Some(row) = rows.next()? {
         let Ok(root) = row.get::<_, String>(0)?.parse::<CommandId>() else {

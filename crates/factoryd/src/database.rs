@@ -590,6 +590,32 @@ pub struct Statement<'a> {
     standalone_write: bool,
 }
 impl Statement<'_> {
+    /// Decode-only mapping callbacks can consume a bounded row stream. The
+    /// database worker never accumulates a complete second copy of the result.
+    fn stream(&self, params: impl Params) -> Result<RowStream> {
+        #[cfg(test)]
+        self.connection.statement_counts.set((self.connection.statement_counts.get().0+1,
+            self.connection.statement_counts.get().1));
+        let handle = self.handle.clone();
+        let values = params.values();
+        let standalone_write = self.standalone_write && !self.connection.in_transaction.get();
+        let (send, receive) = mpsc::sync_channel(8);
+        self.connection.sender.send(Box::new(move |client| {
+            use postgres::fallible_iterator::FallibleIterator;
+            let result = serialized(client, standalone_write, |client| {
+                let refs: Vec<&(dyn postgres::types::ToSql + Sync)> =
+                    values.iter().map(|value| value as _).collect();
+                let mut rows = client.query_raw(&handle, refs)?;
+                while let Some(row) = rows.next()? {
+                    if send.send(Ok(Some(Row(row)))).is_err() { break; }
+                }
+                Ok(())
+            });
+            let _ = send.send(result.map(|()| None));
+        })).map_err(|_| Error::Closed)?;
+        Ok(RowStream { receive, finished: false })
+    }
+
     fn rows(&self, params: impl Params) -> Result<Vec<Row>> {
         let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
         #[cfg(test)]
@@ -618,18 +644,41 @@ impl Statement<'_> {
         params: impl Params,
         mut map: impl FnMut(&Row) -> Result<T>,
     ) -> Result<std::vec::IntoIter<Result<T>>> {
-        Ok(self
-            .rows(params)?
-            .iter()
-            .map(&mut map)
-            .collect::<Vec<_>>()
-            .into_iter())
+        let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
+        let mut rows = self.stream(params)?;
+        let mut mapped = Vec::new();
+        while let Some(row) = rows.next()? {
+            mapped.push(map(&row));
+        }
+        Ok(mapped.into_iter())
+    }
+    /// For aggregation-only readers. Do not execute another statement on this
+    /// connection until the stream is exhausted or dropped. `query` deliberately
+    /// remains materialized for read/modify/write loops using the same lease.
+    pub fn query_stream(&mut self, params: impl Params) -> Result<RowStream> {
+        self.stream(params)
     }
     pub fn query(&mut self, params: impl Params) -> Result<Rows> {
         Ok(Rows {
             rows: self.rows(params)?.into_iter(),
             current: None,
         })
+    }
+}
+pub struct RowStream {
+    receive: mpsc::Receiver<Result<Option<Row>>>,
+    finished: bool,
+}
+impl RowStream {
+    pub fn next(&mut self) -> Result<Option<Row>> {
+        if self.finished { return Ok(None); }
+        match self.receive.recv().map_err(|_| Error::Closed)? {
+            Ok(Some(row)) => Ok(Some(row)),
+            result => {
+                self.finished = true;
+                result
+            }
+        }
     }
 }
 pub struct Rows {
