@@ -3027,9 +3027,11 @@ impl App {
     }
 
     fn accept_intent(&mut self, ticket: &Ticket) {
-        self.write(intent_action_label(IntentAction::Accept), "POST", format!("/v1/tasks/{}/action", ticket.id),
+        let request = self.write(intent_action_label(IntentAction::Accept), "POST", format!("/v1/tasks/{}/action", ticket.id),
             json!(RunIntentAction { request_id: RequestId::new(), expected_revision: ticket.revision,
                 action: IntentAction::Accept }));
+        self.factory_flow.accept_started(ticket.id, request);
+        self.backend.context().request_repaint();
     }
 
     fn intent_accept_control(&self, snapshot: &Snapshot, ticket: &Ticket) -> Option<(&'static str, &'static str, Option<&'static str>)> {
