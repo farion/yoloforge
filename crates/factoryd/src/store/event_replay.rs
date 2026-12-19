@@ -78,13 +78,6 @@ fn put(value: &mut V, path: &[&str], item: V) {
     put(next, &path[1..], item);
 }
 
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut result = String::with_capacity(bytes.len() * 2);
-    for b in bytes { write!(result, "{b:02x}").expect("String write"); }
-    result
-}
-
 fn cells(column: &Column) -> Vec<(String, &'static str)> {
     let mut cells = vec![(format!("{}_present", column.name), "boolean")];
     let ty = match column.kind {
