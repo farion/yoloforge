@@ -727,8 +727,10 @@ impl App {
                             }
                         } else if let Some(project) = self.settings.project.filter(|_| page == Page::Synchronization) {
                             let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let open = design::icon_button(ui, egui_phosphor::regular::PLUGS_CONNECTED,
-                                    crate::tr!("Integrator öffnen"), design::offline(self.online));
+                                let open = design::button(ui, egui::Button::new(format!("{} {}",
+                                    egui_phosphor::regular::PLUGS_CONNECTED, crate::tr!("Integrator")))
+                                    .min_size(egui::vec2(0.0, design::ICON_BUTTON_SIZE)), design::offline(self.online))
+                                    .on_hover_text(crate::tr!("Integrator öffnen"));
                                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(breadcrumb));
                                 open
                             }).inner;

@@ -1337,12 +1337,13 @@ public final class AppFlowTest {
                     var header=type.getDeclaredField("screenHeader");header.setAccessible(true);
                     ViewGroup controls=(ViewGroup)header.get(activity);
                     View action=controls.findViewWithTag("sync-header-integrator");
-                    assertTrue("Integrator must be a header icon button",action instanceof android.widget.ImageButton);
-                    android.widget.ImageButton integrator=(android.widget.ImageButton)action;
-                    assertNotNull("Integrator icon must be visible",integrator.getDrawable());
+                    assertTrue("Integrator must be a labeled header button",action instanceof android.widget.Button);
+                    android.widget.Button integrator=(android.widget.Button)action;
+                    assertEquals("Integrator",integrator.getText().toString());
+                    assertNotNull("Integrator icon must be visible",integrator.getCompoundDrawablesRelative()[0]);
                     assertEquals("Integrator",integrator.getContentDescription());
                     assertEquals("Integrator",integrator.getTooltipText());
-                    assertEquals(FactoryStyle.dp(activity,46),integrator.getLayoutParams().width);
+                    assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT,integrator.getLayoutParams().width);
                     assertEquals(FactoryStyle.dp(activity,46),integrator.getLayoutParams().height);
                     assertSame(controls,integrator.getParent());
                     assertSame(integrator,controls.getChildAt(controls.getChildCount()-1));

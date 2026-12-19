@@ -746,7 +746,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
 }
 
 fn sync_heading(ui: &mut egui::Ui, title: &str) {
-    let response = design::section_heading(ui, title);
+    let response = ui.label(RichText::new(title).size(design::SYNC_HEADING_SIZE).strong());
     #[cfg(test)]
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-sync-heading", title)), response.rect));
     let _ = response;
@@ -803,9 +803,11 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
         sync_heading(ui, crate::tr!("Factory"));
         show_factory_head(ui, app, snapshot, state);
         if server_supports(snapshot, wire::TARGETS_CAPABILITY) {
+            ui.add_space(design::SYNC_SECTION_GAP - design::SYNC_ITEM_GAP);
             sync_heading(ui, crate::tr!("Lokale Kopien"));
             show_local_targets(ui, app, project, state);
         }
+        ui.add_space(design::SYNC_SECTION_GAP - design::SYNC_ITEM_GAP);
         sync_heading(ui, crate::tr!("Runner"));
         if rows.is_empty() {
             ui.label(crate::tr!("Noch kein Runner für dieses Projekt bekannt."));
@@ -1137,12 +1139,16 @@ mod tests {
         };
         let stack = [heading(crate::tr!("Factory")), factory, heading(crate::tr!("Lokale Kopien")),
             local, other, heading(crate::tr!("Runner")), bounds];
-        for pair in stack.windows(2) {
+        for (index, pair) in stack.windows(2).enumerate() {
             let gap = pair[1].top() - pair[0].bottom();
-            assert!((gap - design::SYNC_ITEM_GAP).abs() < 1.0, "Inconsistent vertical gap: {gap} between {pair:?}");
+            let expected = if index == 1 || index == 4 { design::SYNC_SECTION_GAP } else { design::SYNC_ITEM_GAP };
+            assert!((gap - expected).abs() < 1.0, "Expected gap {expected}, got {gap} between {pair:?}");
         }
         assert!(shows(&output, "/my/checkout") && shows(&output, "192.0.2.14"));
         for (area, label, size) in [
+            (stack[0], crate::tr!("Factory"), design::SYNC_HEADING_SIZE),
+            (stack[2], crate::tr!("Lokale Kopien"), design::SYNC_HEADING_SIZE),
+            (stack[5], crate::tr!("Runner"), design::SYNC_HEADING_SIZE),
             (factory, crate::tr!("Projektstand"), design::LIST_CARD_TITLE_SIZE),
             (factory, "aaaaaaaa…", design::LIST_CARD_DETAIL_SIZE),
             (factory, crate::tr!("Referenzstand"), design::LIST_CARD_DETAIL_SIZE),
@@ -1197,12 +1203,12 @@ mod tests {
             assert!(header.contains_rect(button),"{header:?} must contain {button:?}");
             assert!(button.center().x>header.center().x,"Integrator must be on the right");
             assert!(button.bottom()<tile.top(),"Integrator must stay above the scrollable tiles");
-            assert_eq!(button.size(),egui::Vec2::splat(design::ICON_BUTTON_SIZE));
-            assert_eq!(ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(
-                ("test-icon-button",crate::tr!("Integrator öffnen"))))),Some(button));
-            assert_eq!(occurrences(&output,crate::tr!("Integrator")),0);
+            assert_eq!(button.height(),design::ICON_BUTTON_SIZE);
+            assert!(button.width()>design::ICON_BUTTON_SIZE);
+            let caption=format!("{} {}",egui_phosphor::regular::PLUGS_CONNECTED,crate::tr!("Integrator"));
+            assert_eq!(occurrences(&output,&caption),1);
             assert_eq!(output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Text(text)
-                if text.galley.text() == egui_phosphor::regular::PLUGS_CONNECTED
+                if text.galley.text() == caption
                     && button.contains(text.pos))).count(),1);
             assert!(!shows(&output,crate::tr!("Zum Integrator")));
             assert_eq!(occurrences(&output, crate::tr!("Integrator öffnen")), 0);
