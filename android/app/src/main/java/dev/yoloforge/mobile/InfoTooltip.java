@@ -24,18 +24,18 @@ record InfoTooltip(String title,String description,List<InfoTooltip.Section> sec
         var text=new StringBuilder(title);
         if(component!=null)text.append("\n").append(component.status());
         if(!description.isEmpty())text.append("\n").append(description);
-        if(component!=null){
-            for(String line:componentLines())if(!line.isEmpty())text.append("\n").append(line);
-        }
+        for(var section:componentSections())text.append("\n\n").append(section.title()).append("\n").append(section.body());
         for(var section:sections)text.append("\n\n").append(section.title()).append("\n").append(section.body());
         return text.toString();
     }
 
-    List<String> componentLines(){
+    List<Section> componentSections(){
         if(component==null)return List.of();
-        var lines=new ArrayList<String>();
-        lines.add(component.sync());lines.addAll(component.resources());
-        lines.add(component.activity());lines.add(component.notes());
-        return lines;
+        var result=new ArrayList<Section>();
+        for(var section:List.of(new Section("Sync",component.sync()),
+                new Section("Ressourcen",String.join("\n",component.resources())),
+                new Section("Aktivität",component.activity()),new Section("Hinweise",component.notes())))
+            if(!section.body().isBlank())result.add(section);
+        return List.copyOf(result);
     }
 }

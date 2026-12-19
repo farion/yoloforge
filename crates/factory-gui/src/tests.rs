@@ -705,10 +705,11 @@ fn offline_shell_redirects_disables_navigation_and_shows_status_in_header() {
     assert_eq!(app.page(), Page::Tasks);
     app.set_page(Page::Settings);
     assert!(app.dialog.is_none());
-    let settings: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-factory-navigation", Page::Settings)))).unwrap();
+    let settings: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-icon-button", Page::Settings.title())))).unwrap();
     assert_hover_tooltip(&ctx, settings.center(), crate::tr!("Keine Verbindung zum Server."), |events| render(&mut app, events));
     let _ = render(&mut app, click_events(settings.center()));
     assert!(app.dialog.is_none());
+    assert_eq!(app.page(), Page::Tasks);
     let version: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-sidebar-version"))).unwrap();
     let _ = render(&mut app, click_events(version.center()));
     assert!(matches!(app.dialog.take(), Some(Dialog::About)));
@@ -6992,10 +6993,16 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         hovered = Some(output.clone());
         output
     });
-    for expected in ["v0.2.11 · Online", "Status",
-        "Sync: Sync läuft\nAktivität: Sync läuft · 1 wartet auf Antwort"] {
+    for expected in ["v0.2.11", "Online", crate::tr!("Sync"), crate::tr!("Sync läuft"),
+        crate::tr!("Aktivität"), "1 wartet auf Antwort"] {
         assert!(hovered.as_ref().unwrap().shapes.iter().any(|shape|
             matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == expected)));
+    }
+    for heading in [full_name, crate::tr!("Sync"), crate::tr!("Aktivität")] {
+        assert!(hovered.as_ref().unwrap().shapes.iter().any(|shape|
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == heading
+                && text.galley.job.sections.iter().all(|section| section.format.font_id.family
+                    == egui::FontFamily::Name("factory-bold".into())))));
     }
     let bar = |output: &egui::FullOutput, slot: egui::Rect| output.shapes.iter().find_map(|s| match &s.shape {
         egui::Shape::Rect(r) if slot.contains_rect(r.rect) && r.rect.size() == egui::vec2(16.0, 4.0) => Some(r.fill),

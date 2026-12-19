@@ -361,34 +361,42 @@ fn resource_lines(usage: Option<&factory_core::resources::ResourceUsage>, online
 
 impl ComponentTooltip {
     fn plain_text(&self) -> String {
-        [&self.name, &self.status, &self.version, &self.sync]
-            .into_iter().chain(self.resources.iter()).chain([&self.activity, &self.notes])
-            .filter(|text| !text.is_empty()).cloned().collect::<Vec<_>>().join("\n")
+        let mut text = [&self.name, &self.status, &self.version].into_iter()
+            .filter(|text| !text.is_empty()).cloned().collect::<Vec<_>>().join("\n");
+        for (title, body) in self.sections() {
+            if !body.is_empty() { text.push_str(&format!("\n\n{title}\n{body}")); }
+        }
+        text
+    }
+
+    fn sections(&self) -> [(&'static str, String); 4] {
+        [
+            (crate::tr!("Sync"), self.sync.clone()),
+            (crate::tr!("Ressourcen"), self.resources.join("\n")),
+            (crate::tr!("Aktivität"), self.activity.clone()),
+            (crate::tr!("Hinweise"), self.notes.clone()),
+        ]
     }
 
     fn ui(&self, ui: &mut egui::Ui) {
         ui.set_max_width((ui.ctx().content_rect().width() - 32.0).clamp(64.0, 440.0));
         ui.horizontal_wrapped(|ui| {
-            ui.add(egui::Label::new(egui::RichText::new(&self.name).strong()).wrap());
+            ui.add(egui::Label::new(egui::RichText::new(&self.name)
+                .family(egui::FontFamily::Name("factory-bold".into())).strong()).wrap());
             design::compact_status_pill(ui, &self.status, self.status_color, ui.available_width().max(80.0));
         });
         if !self.version.is_empty() {
             ui.add(egui::Label::new(egui::RichText::new(&self.version).small().color(MUTED)).wrap());
         }
-        if !self.sync.is_empty() { ui.add(egui::Label::new(&self.sync).wrap()); }
-        if !self.resources.is_empty() {
-            ui.add_space(6.0);
-            for line in &self.resources {
-                ui.add(egui::Label::new(egui::RichText::new(line).small()).wrap());
-            }
-        }
-        if !self.activity.is_empty() {
-            design::tooltip_section(ui, crate::tr!("Aktivität"));
-            ui.add(egui::Label::new(&self.activity).wrap());
-        }
-        if !self.notes.is_empty() {
-            ui.add_space(6.0);
-            ui.add(egui::Label::new(egui::RichText::new(&self.notes).small().color(MUTED)).wrap());
+        for (title, body) in self.sections() {
+            if body.is_empty() { continue; }
+            ui.scope(|ui| {
+                ui.style_mut().override_font_id = Some(egui::FontId::new(
+                    egui::TextStyle::Body.resolve(ui.style()).size,
+                    egui::FontFamily::Name("factory-bold".into())));
+                design::tooltip_section(ui, title);
+            });
+            ui.add(egui::Label::new(body).wrap());
         }
     }
 
@@ -530,9 +538,10 @@ mod tests {
     }
 
     #[test]
-    fn component_tooltip_layout_uses_a_title_pill_muted_small_version_and_no_sync_heading() {
+    fn component_tooltip_layout_separates_sync_resources_activity_and_notes_with_bold_headings() {
         for width in [280.0, 900.0] {
             let ctx = egui::Context::default();
+            crate::app::configure_style(&ctx);
             let info = ComponentTooltip {
                 name: "Test Runner".into(), status: "Online".into(), status_color: GREEN,
                 version: "v1.2.3".into(), sync: "Sync aktuell".into(),
@@ -560,12 +569,41 @@ mod tests {
             assert!(status.pos.x > title.pos.x);
             assert!(version.pos.y > title.pos.y);
             assert!(find("Sync aktuell").pos.y > version.pos.y);
-            assert!(find("CPU 12 % · Host 30 %").pos.y > find("Sync aktuell").pos.y);
-            assert!(find("Reviewer").pos.y > find("RAM 98 MiB (358 MiB)").pos.y);
             assert!(version.galley.job.sections.iter().all(|s| s.format.color == MUTED));
             assert!(version.galley.job.sections[0].format.font_id.size < title.galley.job.sections[0].format.font_id.size);
-            assert!(find("Example notice").galley.job.sections.iter().all(|s| s.format.color == MUTED));
-            assert!(!text.iter().any(|t| matches!(t.galley.text(), "Sync" | "Status" | "Aktion")));
+            let mut previous = version;
+            for (heading, body) in info.sections() {
+                let heading = find(heading);
+                let body = find(&body);
+                assert!(heading.pos.y >= previous.pos.y + previous.galley.size().y + 8.0);
+                assert!(body.pos.y >= heading.pos.y + heading.galley.size().y);
+                assert!(heading.galley.job.sections.iter().all(|s| s.format.font_id.family
+                    == title.galley.job.sections[0].format.font_id.family));
+                assert_ne!(heading.galley.job.sections[0].format.font_id.family,
+                    body.galley.job.sections[0].format.font_id.family);
+                previous = body;
+            }
+            assert!(info.plain_text().contains("\n\nSync\nSync aktuell\n\n"));
+        }
+    }
+
+    #[test]
+    fn component_tooltip_omits_empty_sections_in_visible_and_accessible_content() {
+        let info = ComponentTooltip {
+            name: "Factory".into(), status: "Online".into(), status_color: GREEN,
+            version: "v1.2.3".into(), sync: String::new(), resources: Vec::new(),
+            activity: String::new(), notes: String::new(),
+        };
+        assert_eq!(info.plain_text(), "Factory\nOnline\nv1.2.3");
+        let ctx = egui::Context::default();
+        crate::app::configure_style(&ctx);
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| info.ui(ui));
+        });
+        for shape in output.shapes {
+            if let egui::Shape::Text(text) = shape.shape {
+                assert!(!info.sections().iter().any(|(heading, _)| text.galley.text() == *heading));
+            }
         }
     }
 
