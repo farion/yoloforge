@@ -714,6 +714,72 @@ public final class AppFlowTest {
         });
     }
 
+    @Test public void agentMenuFadesTheActualIconsAcrossRefreshAndReattachment() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject agents=new JSONObject("""
+                {"sessions":[
+                    {"role":"engineer","state":"accepted"},
+                    {"role":"merger","state":"finalizing"},
+                    {"role":"orchestrator","state":"waiting_input"},
+                    {"role":"memorizer","state":"pending"},
+                    {"role":"supervisor","state":"succeeded"}]}
+                """);
+            factory.reply("/v1/projects/demo/agents",200,agents.toString());
+            selectDemo();click("Navigation öffnen");
+            String[] roles={"Engineer","Integrator","Orchestrator","Memorizer","Supervisor"};
+            android.widget.ImageView[] icons=new android.widget.ImageView[roles.length];
+            for(int i=0;i<roles.length;i++){
+                ViewGroup button=(ViewGroup)waitView(roles[i],false);
+                int index=i;
+                instrument.runOnMainSync(()->{
+                    assertEquals("No separate activity wheel",1,button.getChildCount());
+                    icons[index]=(android.widget.ImageView)button.getChildAt(0);
+                });
+            }
+            long deadline=SystemClock.uptimeMillis()+12000;
+            boolean[] loaded={false};
+            do{
+                instrument.runOnMainSync(()->loaded[0]=Boolean.TRUE.equals(icons[0].getTag())
+                    &&Boolean.TRUE.equals(icons[1].getTag()));
+                if(loaded[0])break;
+                Thread.sleep(50);
+            }while(SystemClock.uptimeMillis()<deadline);
+            assertTrue("Agent session statuses must reach the navigation icons",loaded[0]);
+            instrument.runOnMainSync(()->{
+                for(int i=0;i<icons.length;i++){
+                    assertEquals(i<2?FactoryStyle.BLUE:FactoryStyle.TEXT,AgentNavigationTest.iconColor(icons[i]));
+                    if(i>=2)assertNull(icons[i].getAnimation());
+                }
+                var engineer=icons[0];
+                ViewGroup parent=(ViewGroup)engineer.getParent();
+                parent.removeView(engineer);
+                assertNull(engineer.getAnimation());
+                parent.addView(engineer);
+                assertEquals(FactoryStyle.BLUE,AgentNavigationTest.iconColor(engineer));
+                if(android.animation.ValueAnimator.areAnimatorsEnabled())
+                    assertNotNull(engineer.getAnimation());
+            });
+            agents.getJSONArray("sessions").getJSONObject(0).put("state","waiting_input");
+            agents.getJSONArray("sessions").getJSONObject(1).put("state","succeeded");
+            factory.reply("/v1/projects/demo/agents",200,agents.toString());
+            deadline=SystemClock.uptimeMillis()+12000;
+            boolean[] idle={false};
+            do{
+                instrument.runOnMainSync(()->idle[0]=Boolean.FALSE.equals(icons[0].getTag())
+                    &&Boolean.FALSE.equals(icons[1].getTag()));
+                if(idle[0])break;
+                Thread.sleep(50);
+            }while(SystemClock.uptimeMillis()<deadline);
+            assertTrue("The open navigation must stop fading when work ends",idle[0]);
+            instrument.runOnMainSync(()->{
+                for(var icon:icons){
+                    assertEquals(FactoryStyle.TEXT,AgentNavigationTest.iconColor(icon));
+                    assertNull(icon.getAnimation());
+                }
+            });
+        });
+    }
+
     @Test public void intentCardsCombineReferenceAndStatusInOnePill() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));

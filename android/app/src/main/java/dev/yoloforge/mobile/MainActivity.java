@@ -2932,10 +2932,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout header=new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setBaselineAligned(false);
-        ImageView icon=icon(role.icon(),working?BLUE:TEXT);
+        ImageView icon=icon(role.icon(),TEXT);
         var iconParams=new LinearLayout.LayoutParams(dp(18),dp(18));
         iconParams.setMarginEnd(dp(8));header.addView(icon,iconParams);
-        if(working)pulseWorkIcon(icon);
+        FactoryStyle.updateAgentNavigationIcon(icon,working);
         TextView title=label(this,role.name(),LIST_CARD_TITLE_SIZE+2,TEXT);
         title.setIncludeFontPadding(false);
         title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
