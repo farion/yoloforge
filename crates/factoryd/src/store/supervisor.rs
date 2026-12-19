@@ -81,6 +81,7 @@ impl Store {
     pub fn supervisor_tick(&self, now: u64) -> Result<()> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        super::agent_policy::retire_untriggered(&tx)?;
         let policies=super::supervisor_policy::query(&tx,super::supervisor_policy::ACTIONABLE,[now])?;
         for mut p in policies {
             let pending = super::workflow_storage::query_supervisor_evaluations(
@@ -118,6 +119,9 @@ impl Store {
             {
                 continue;
             }
+            let Some((target, target_stream)) = candidate(&tx, &p)? else {
+                continue;
+            };
             let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND kind='prepare_workspace')",[p.stream_id.to_string()],|r|r.get(0))?;
             if !prepared {
                 let attempted: bool = tx.query_row(
@@ -141,9 +145,6 @@ impl Store {
                 }
                 continue;
             }
-            let Some((target, target_stream)) = candidate(&tx, &p)? else {
-                continue;
-            };
             let excerpt=super::excerpts::load(&tx,target.id)?
                 .map(|value|serde_json::to_string(&value)).transpose()?.unwrap_or_default();
             let mut end = excerpt.len().min(2000);
@@ -250,13 +251,16 @@ fn candidate(
         "SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
          WHERE s.project_id=$1 AND c.stream_id!=$2
            AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
-           AND c.kind='run_agent'
+            AND c.kind='run_agent' AND c.state='succeeded'
+            AND NOT EXISTS(SELECT 1 FROM supervisor_evaluations e WHERE e.target_command_id=c.id)
+            AND NOT EXISTS(SELECT 1 FROM supervisor_evaluations e WHERE e.followup_command_id=c.id)
            AND c.rowid=(SELECT MAX(x.rowid) FROM commands x WHERE x.stream_id=c.stream_id AND x.kind='run_agent')
          ORDER BY COALESCE((SELECT MAX(e.rowid) FROM supervisor_evaluations e WHERE e.target_command_id=c.id),0) NULLS FIRST,c.rowid NULLS FIRST LIMIT 256",
         params![p.project_id.to_string(), p.stream_id.to_string()],
     )?;
     for c in candidates {
-        if c.agent_spec.as_ref().is_some_and(|s| s.read_only || s.role == MERGER_ROLE)
+        if !c.agent_spec.as_ref().is_some_and(|s| super::agent_policy::primary_role(&s.role,s.read_only))
+            || !super::agent_policy::postprocessing_source(tx,c.id)?
             || super::sessions::closed(tx, c.session_root())?
         {
             continue;
@@ -351,6 +355,12 @@ fn resolve(
         return Ok(());
     }
     e.decision = Some(decision.clone());
+    // Postprocessing may record observations or close completed work. It must
+    // never spawn implementation, compaction or another background task.
+    if !matches!(decision.action,SupervisorAction::Wait|SupervisorAction::Close) {
+        e.outcome="postprocessing_only".into();
+        return Ok(());
+    }
     let target = load_command(tx, e.target_command_id)?;
     if decision.action == SupervisorAction::Close && command_publication_blocked(&target)
     {

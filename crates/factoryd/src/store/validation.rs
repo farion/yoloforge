@@ -180,6 +180,14 @@ fn transition(tx: &Transaction<'_>, ticket: &mut Ticket, state: TicketState, kin
 }
 
 fn retry_review(tx: &Transaction<'_>, ticket: &mut Ticket, reviewer: CommandId) -> Result<()> {
+    let cause=super::agent_policy::Repair::Intent(ticket.id);
+    if !super::agent_policy::available(tx,cause)? {
+        transition(tx,ticket,TicketState::ValidationExhausted,"validation.retry_exhausted",Some(reviewer))?;
+        ticket.routing_note="Reviewer-Ausführung fehlgeschlagen oder Antwort ungültig. Der automatische Reparaturversuch ist verbraucht; weitere Prüfung bewusst starten.".into();
+        super::scheduler::save_ticket(tx,ticket)?;
+        return super::desktop::require_intent_attention(tx,ticket,&ticket.routing_note);
+    }
+    super::agent_policy::claim(tx,cause,reviewer)?;
     super::delivery::defer(tx, ticket.id, "review")?;
     tx.execute("UPDATE validations SET retired=1 WHERE reviewer_id=$1", [reviewer.to_string()])?;
     transition(tx, ticket, TicketState::Validating, "validation.retry_queued", Some(reviewer))

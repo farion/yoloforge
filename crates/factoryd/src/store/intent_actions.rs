@@ -107,6 +107,7 @@ impl Store {
                     }.into();
                 }
                 IntentAction::Validate | IntentAction::Merge => {
+                    agent_policy::authorize(tx,agent_policy::Repair::Intent(id))?;
                     let current = current.as_ref().ok_or(StoreError::Invalid(
                         "Kein Arbeitsstand vorhanden. Jetzt implementieren oder neu einreihen."))?;
                     let source = if is_implementer(current) { current.clone() } else {

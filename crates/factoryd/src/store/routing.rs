@@ -748,6 +748,17 @@ fn evaluate(
                 note(tx, t, reason)?;
             }
         }
+        // A missing/invalid routing answer is not permission for an endless
+        // diagnostic loop. The already submitted task can use a fresh worker;
+        // title-only work keeps the user's existing title until another edit.
+        if e.resolved && (title_only || e.decision.is_none()) {
+            if title_only {return Ok(Route::Pending);}
+            e.decision=Some(Decision::New {reason:"Routing fehlgeschlagen; ursprünglicher Intent startet in einer neuen Session.".into()});
+            save(tx,t.id,e)?;
+            t.status=TicketState::Ready;
+            note(tx,t,"Routing fehlgeschlagen; ursprünglicher Intent startet in einer neuen Session.")?;
+            return Ok(Route::New);
+        }
         if now < e.after_ms {
             return Ok(Route::Pending);
         }

@@ -285,6 +285,23 @@ pub struct Update {
     pub log: String,
     pub checkout: Option<(String, bool)>,
     pub finish: Option<Status>,
+    /// Explicit execution classification, never inferred from arbitrary log text.
+    /// Older runners have no classification and cannot authorize code repair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<FailureKind>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureKind { Product, Infrastructure }
+
+impl FailureKind {
+    pub fn from_receipt(receipt: &str) -> Self {
+        if receipt.trim()=="product" {Self::Product} else {Self::Infrastructure}
+    }
+    pub fn permits_repair(finish: Option<Status>, failure: Option<Self>) -> bool {
+        finish==Some(Status::Failed) && failure==Some(Self::Product)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

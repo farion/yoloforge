@@ -447,6 +447,7 @@ impl Store {
     ) -> Result<Directive> {
         if update.log.len() > 64 * 1024
             || update.finish == Some(Status::Running)
+            || (update.failure.is_some() && update.finish!=Some(Status::Failed))
             || update
                 .checkout
                 .as_ref()
@@ -504,9 +505,15 @@ impl Store {
             release.status = finish;
         }
         save(&tx, &release, &log)?;
+        if update.finish==Some(Status::Failed) {
+            tx.execute("UPDATE project_releases SET failure_kind=$2 WHERE id=$1",
+                params![id.to_string(),update.failure.map(|kind|match kind {
+                    FailureKind::Product=>"product",FailureKind::Infrastructure=>"infrastructure",
+                })])?;
+        }
         tx.execute("UPDATE project_releases SET last_report_id=$2 WHERE id=$1",
             params![id.to_string(), update.report_id.map(|id| id.to_string())])?;
-        if release.status==Status::Failed {
+        if FailureKind::permits_repair(update.finish,update.failure) {
             super::project_checks::request_release_repair(&tx,release.project,release.id)?;
         }
         tx.commit()?;

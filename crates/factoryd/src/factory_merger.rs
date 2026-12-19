@@ -319,6 +319,26 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     let spec=command.workspace_spec.as_ref().context("Merger workspace missing")?;
     let project=spec.project_id;
     let path=execution.directory.to_str().context("Workspace path encoding")?;
+    if let Some(reason)=store.factory_agent_policy_stop(command.id).map_err(store_error)? {
+        if command.state==CommandState::Accepted {
+            let session=command.session_id();
+            if let Some(native)=client.session(&session).await? {
+                ensure!(native["metadata"]["factory_command"]==command.session_root().to_string(),
+                    "Policy stop native session identity differs");
+                if client.active(&session).await? {
+                    client.interrupt_turn(&session).await?;
+                    return Ok(());
+                }
+            }
+            store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
+                session_id:session,message_id:agent_message_id(command.id),phase:AgentPhase::Interrupted,
+                summary:reason,
+            }},None).map_err(store_error)?;
+        }
+        return Ok(());
+    }
+    if command.kind==CommandKind::RunAgent
+        && !store.factory_agent_start_permitted(command.id).map_err(store_error)? {return Ok(());}
     if command.state==CommandState::Pending {
         store.factory_merger_started(command.id,path).map_err(store_error)?;
     }

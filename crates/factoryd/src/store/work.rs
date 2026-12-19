@@ -293,6 +293,11 @@ impl Store {
         }
         if body.progress.phase == AgentPhase::Starting && body.progress.summary == AGENT_START_GRANT
         {
+            if !super::agent_policy::permitted(&tx,&value)? {
+                super::agent_policy::stop(&tx,&value)?;
+                tx.commit()?;
+                return Err(StoreError::Invalid("Agentenstart ohne freigegebenen auftragsbezogenen Auslöser gesperrt"));
+            }
             if super::tasks::deletion_stop_requested(&tx, id)? {
                 return Err(StoreError::WorkConflict);
             }
