@@ -128,6 +128,13 @@ impl Store {
     pub(crate) fn prompt_direct_when_idle(&self, id: CommandId, body: PromptDirect, runner_supports_directs: bool, require_idle: bool) -> Result<Direct> {
         let result = self.mutate(body.request_id, &format!("direct.{}{id}",if require_idle {"idle_prompt/"}else{"prompt/"}), &body, |tx| {
             let mut direct = load(tx, id)?;
+            // Same writer transaction as the stop: whichever arrives first,
+            // this exact prompt can never be admitted after cancellation.
+            if tx.query_row("SELECT EXISTS(SELECT 1 FROM direct_prompt_cancellations
+                WHERE direct_id=$1 AND prompt_request_id=$2)",
+                params![id.to_string(),body.request_id.to_string()], |r|r.get::<_,bool>(0))? {
+                return Ok(direct);
+            }
             if direct.release_agent {
                 let canonical:String=tx.query_row("SELECT direct_id FROM release_agents WHERE project_id=$1",
                     [direct.project_id.to_string()],|r|r.get(0))?;
@@ -620,6 +627,15 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     let owner = super::work::stream(tx, stream_id)?;
     let selection = direct.selection.as_ref().ok_or(StoreError::Internal)?;
     let mut previous = direct.root_command_id.and(direct.current_command_id);
+    // Cancelling before pickup/session creation leaves no predecessor execution
+    // to continue. Skip only those explicit facts, never infer from a phase,
+    // elapsed time, missing archive, or the absence of an assistant reply.
+    while let Some(id) = previous {
+        let absent = tx.query_row("SELECT EXISTS(SELECT 1 FROM cancelled_prompts_without_session WHERE command_id=$1)",
+            [id.to_string()], |r|r.get::<_,bool>(0))?;
+        if !absent { break; }
+        previous = logic::predecessor_after_cancellation(&super::command_storage::load(tx,id)?,absent);
+    }
     if !direct.release_agent {
         if let Some(id) = previous {
             let project = super::relational::load_project(tx, direct.project_id)?;

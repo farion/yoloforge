@@ -35,7 +35,7 @@ impl Store {
         if command.runner_id != actor { return Err(StoreError::WorkConflict); }
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction()?;
-        check_poll(&tx, actor, command.id, command.ownership_epoch, 0)?;
+        super::work::command(&tx, command.id, actor, command.ownership_epoch)?;
         let pending: Option<(String, bool, Option<f64>)> = tx.query_row(
             "SELECT request_id,turn_pinned,turn_busy FROM session_interrupts
              WHERE command_id=$1 AND NOT settled ORDER BY request_id LIMIT 1 FOR UPDATE",
@@ -52,45 +52,119 @@ impl Store {
         Ok(pinned)
     }
 
-    pub fn interrupt_session(&self, root: CommandId, body: InterruptSession, supported: &[RunnerId]) -> Result<InterruptSession> {
-        self.mutate(body.request_id, &format!("session.interrupt/{root}"), &body, |tx| {
-            let command = super::command_storage::load(tx, body.command_id)?;
-            check_poll(tx, command.runner_id, command.id, command.ownership_epoch, 0)?;
-            if command.session_root() != root || !supported.contains(&command.runner_id)
-                || !session_interruptible(&command) || sealed(tx, command.id)?
-                || super::sessions::closed(tx, root)?
-                || super::tasks::deletion_stop_requested(tx, command.id)?
-            {
+    pub fn cancel_factory_initial_prompt(&self, command: CommandId) -> Result<()> {
+        let db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let owner: String = db.query_row("SELECT runner_id FROM commands WHERE id=$1",
+            [command.to_string()], |r|r.get(0))?;
+        if owner != super::factory_merger::actor().to_string() { return Err(StoreError::WorkConflict); }
+        db.execute("INSERT INTO session_cancelled_initial_prompts(command_id) VALUES($1) ON CONFLICT DO NOTHING",
+            [command.to_string()])?;
+        Ok(())
+    }
+
+    pub fn factory_initial_prompt_cancelled(&self, command: CommandId) -> Result<bool> {
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM session_cancelled_initial_prompts WHERE command_id=$1)",
+            [command.to_string()], |r|r.get(0))?)
+    }
+
+    pub fn factory_session_interrupt_generation(&self, command: CommandId) -> Result<u64> {
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        Ok(db.query_row("SELECT COUNT(*) FROM session_interrupts WHERE command_id=$1 AND turn_pinned",
+            [command.to_string()], |r|r.get(0))?)
+    }
+
+    pub fn interrupt_session(&self, root: CommandId, body: InterruptSession) -> Result<InterruptSession> {
+        let result = self.mutate(body.request_id, &format!("session.interrupt/{root}"), &body, |tx| {
+            let direct = super::workflow_storage::directs_for_ids(tx, vec![root.to_string()])?.pop();
+            let exists = tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE id=$1)",
+                [body.command_id.to_string()], |r|r.get::<_,bool>(0))?;
+            if let Some(direct) = direct.as_ref().filter(|_| !exists) {
+                // A locally durable submission has no server command yet.
+                // Do not touch the running command or another queued prompt.
+                tx.execute("INSERT INTO direct_prompt_cancellations(direct_id,prompt_request_id)
+                    VALUES($1,$2) ON CONFLICT DO NOTHING",
+                    params![direct.id.to_string(),body.command_id.to_string()])?;
+                tx.execute("DELETE FROM session_prompt_queue WHERE deferred_direct_id=$1 AND request_id=$2",
+                    params![direct.id.to_string(),body.command_id.to_string()])?;
+                return Ok(body.clone());
+            }
+            let mut command = super::command_storage::load(tx, body.command_id)?;
+            let owner = super::work::stream(tx, command.stream_id)?;
+            if command.session_root() != root && direct.as_ref().is_none_or(|d|
+                d.stream_id != Some(command.stream_id) || d.current_command_id != Some(command.id))
+                || !session_interruptible(&command)
+                || owner.runner_id != command.runner_id || owner.ownership_epoch != command.ownership_epoch {
                 return Err(StoreError::WorkConflict);
             }
+            if cancel_pending_prompt(&mut command) {
+                // Fence admission itself. A later Runner ACK sees the terminal
+                // command and cannot start its preparation or native prompt.
+                super::command_storage::save_result(tx, &command)?;
+                tx.execute("INSERT INTO cancelled_prompts_without_session(command_id) VALUES($1) ON CONFLICT DO NOTHING",
+                    [command.id.to_string()])?;
+                event(tx, "command.updated", command.id.to_string(), &command)?;
+                return Ok(body.clone());
+            }
             // Hold automatic scheduling just as an explicit user prompt does.
-            if super::workflow_storage::direct_by_root(tx, root)?.is_none() {
-                let (_, owner, mut ticket) = super::manual_sessions::context(tx, root)?;
+            let session_root = command.session_root();
+            if direct.is_none() && super::workflow_storage::direct_by_root(tx, session_root)?.is_none() {
+                let (_, owner, mut ticket) = super::manual_sessions::context(tx, session_root)?;
                 if !super::manual_sessions::held(tx, owner.id)? {
                     super::manual_sessions::take_over(tx, &command, &owner, &mut ticket)?;
                 }
             }
-            super::agent_handoff::supersede(tx, root)?;
+            super::agent_handoff::supersede(tx, session_root)?;
             // Multiple gestures before the Runner polls mean one interruption.
             tx.execute("INSERT INTO session_interrupts(request_id,command_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
                 params![body.request_id.to_string(), command.id.to_string()])?;
+            tx.wake_runner_on_commit(command.runner_id);
             Ok(body.clone())
-        })
+        });
+        if result.is_ok() { self.wake_scheduler(); }
+        result
     }
 
     pub fn poll_session_interrupt(&self, runner: RunnerId, id: CommandId, poll: SessionInterruptPoll) -> Result<Option<RequestId>> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction()?;
-        check_poll(&tx, runner, id, poll.ownership_epoch, 0)?;
+        // A stop is higher priority than queue admission, pause and finalization.
+        // Ownership/authentication still apply, but none of those phases veto it.
+        let command = super::work::command(&tx, id, runner, poll.ownership_epoch)?;
+        if command.state != CommandState::Accepted {
+            tx.execute("UPDATE session_interrupts SET settled=TRUE WHERE command_id=$1", [id.to_string()])?;
+            tx.commit()?;
+            return Ok(None); // A later command/turn must never inherit an old stop.
+        }
         if let Some(settled) = poll.settled {
-            tx.execute("UPDATE session_interrupts SET settled=TRUE WHERE command_id=$1 AND request_id=$2",
+            let changed = tx.execute("UPDATE session_interrupts SET settled=TRUE WHERE command_id=$1 AND request_id=$2 AND NOT settled",
                 params![id.to_string(), settled.to_string()])?;
+            if changed > 0 && poll.native_session_present == Some(false) {
+                tx.execute("INSERT INTO cancelled_prompts_without_session(command_id) VALUES($1) ON CONFLICT DO NOTHING",
+                    [id.to_string()])?;
+            }
         }
         let next: Option<String> = tx.query_row(
             "SELECT request_id FROM session_interrupts WHERE command_id=$1 AND NOT settled ORDER BY request_id LIMIT 1",
             [id.to_string()], |r| r.get(0)).optional()?;
         tx.commit()?;
         next.map(|id| id.parse().map_err(|_| StoreError::Internal)).transpose()
+    }
+
+    pub fn pending_session_interrupts(&self, runner: RunnerId) -> Result<Vec<CommandId>> {
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut query = db.prepare("SELECT i.command_id FROM session_interrupts i
+            JOIN commands c ON c.id=i.command_id JOIN streams s ON s.id=c.stream_id
+            WHERE NOT i.settled AND c.runner_id=$1 AND c.state='accepted'
+                AND s.runner_id=c.runner_id AND s.ownership_epoch=c.ownership_epoch
+            ORDER BY i.request_id LIMIT 100")?;
+        let ids = query.query_map([runner.to_string()], |r|r.get::<_,String>(0))?
+            .collect::<pg::Result<Vec<_>>>()?;
+        ids.into_iter().map(|id|id.parse().map_err(|_|StoreError::Internal)).collect()
+    }
+
+    pub fn session_interrupt_wakeup(&self, runner: RunnerId) -> std::sync::Arc<tokio::sync::Notify> {
+        self.command_wakeup(runner)
     }
 
     pub fn queue_session_prompt(
@@ -376,6 +450,42 @@ impl Store {
     }
 }
 
+fn cancel_pending_prompt(command: &mut RunnerCommand) -> bool {
+    if command.state != CommandState::Pending || !session_interruptible(command) { return false; }
+    let progress = AgentProgress { session_id: command.session_id(), message_id: agent_message_id(command.id),
+        phase: AgentPhase::Failed, summary: "Prompt cancelled by user before execution".into() };
+    command.state = CommandState::Failed;
+    command.agent_progress = Some(progress.clone());
+    command.result = Some(CommandOutput::Agent { agent: progress });
+    true
+}
+
+#[test]
+fn stateless_interrupt_fences_pending_prompts_and_accepts_all_preparation_phases() {
+    for state in [CommandState::Pending,CommandState::Accepted] {
+        for phase in [None,Some(AgentPhase::Starting),Some(AgentPhase::Unknown),Some(AgentPhase::Running),
+            Some(AgentPhase::WaitingInput),Some(AgentPhase::Finalizing)] {
+            let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
+                "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+                "ownership_epoch":1,"kind":"run_agent","state":state,"created_unix_ms":1,
+                "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"keep this input",
+                    "profile":ExecutionProfile::default()}
+            })).unwrap();
+            command.agent_progress=phase.map(|phase|AgentProgress {phase,session_id:command.session_id(),
+                message_id:agent_message_id(command.id),summary:"preparing".into()});
+            let input=serde_json::to_value(&command.agent_spec).unwrap();
+            assert!(session_interruptible(&command));
+            assert_eq!(cancel_pending_prompt(&mut command),state==CommandState::Pending);
+            assert_eq!(serde_json::to_value(&command.agent_spec).unwrap(),input);
+            if state==CommandState::Pending {
+                assert_eq!(command.state,CommandState::Failed);
+                assert!(!session_interruptible(&command));
+                assert!(!cancel_pending_prompt(&mut command));
+            }
+        }
+    }
+}
+
 fn delivery_key(delivery: PromptDelivery) -> &'static str {
     match delivery {
         PromptDelivery::Queue=>"queue", PromptDelivery::Steer=>"steer",
@@ -512,6 +622,10 @@ fn sealed(tx: &Connection, id: CommandId) -> Result<bool> {
 }
 
 pub(super) fn require_drained(tx: &Connection, id: CommandId) -> Result<()> {
+    if tx.query_row("SELECT EXISTS(SELECT 1 FROM session_interrupts WHERE command_id=$1 AND NOT settled)",
+        [id.to_string()], |row|row.get::<_,bool>(0))? {
+        return Err(StoreError::WorkConflict);
+    }
     if !sealed(tx, id)? && tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE command_id=$1 AND deferred_direct_id IS NULL)",
         [id.to_string()], |row| row.get::<_, bool>(0),

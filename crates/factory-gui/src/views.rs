@@ -3670,12 +3670,7 @@ impl App {
                 .and_then(|spec| factory_core::factory_agent_name(&spec.role))
         };
         let panel_id = ui.make_persistent_id(("session-prompt", root));
-        let interrupt_target = self.snapshot.as_deref().and_then(|s| {
-            let session_root = direct.as_ref().and_then(|d| d.root_command_id).unwrap_or(root);
-            s.commands.iter().rev().find(|c| c.session_root() == session_root
-                && factory_protocol::session_interruptible(c))
-        }).filter(|_| factory_agent.is_none()).cloned();
-        footer.interrupt_hint = crate::session_interrupt::handle(ui, self, interrupt_target);
+        footer.interrupt_hint = crate::session_interrupt::hint(ui.ctx());
         let footer_height = crate::dialogs::SessionPromptFooter::ROW_HEIGHT + conversation::SURFACE_INSET.sum().y + 8.0;
         let previous_height = egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
             .map_or(footer_height, |state| state.rect.height());

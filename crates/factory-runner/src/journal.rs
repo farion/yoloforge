@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const SCHEMA_VERSION: u32 = 32;
+pub(crate) const SCHEMA_VERSION: u32 = 33;
 
 mod storage;
 mod checkpoints;
@@ -65,7 +65,7 @@ pub struct Journal {
 struct JournalLock(File);
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum WorkKey { Stream(StreamId), Session(CommandId), Archive(CommandId) }
+enum WorkKey { Stream(StreamId), Session(CommandId), Archive(CommandId), Interrupt(CommandId) }
 
 pub(crate) struct WorkClaim<'a> {
     journal: &'a Journal,
@@ -105,6 +105,23 @@ impl Journal {
         })
     }
 
+    pub(crate) fn cancel_initial_prompt(&self, command: CommandId) -> Result<()> {
+        self.write(|tx| {
+            tx.execute("INSERT OR IGNORE INTO cancelled_initial_prompts(command_id) VALUES(?1)", [command.to_string()])?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn initial_prompt_cancelled(&self, command: CommandId) -> Result<bool> {
+        Ok(self.db.query_row("SELECT EXISTS(SELECT 1 FROM cancelled_initial_prompts WHERE command_id=?1)",
+            [command.to_string()], |row| row.get(0))?)
+    }
+
+    pub(crate) fn session_interrupt_generation(&self, command: CommandId) -> Result<u64> {
+        Ok(self.db.query_row("SELECT COUNT(*) FROM session_interrupt_attempts WHERE command_id=?1",
+            [command.to_string()], |row|row.get(0))?)
+    }
+
     // Inbox and maintenance share a journal. Only jobs touching the same
     // stream/session exclude each other; never wait behind unrelated I/O.
     pub(crate) fn claim(&self, stream: Option<StreamId>, root: CommandId) -> Option<WorkClaim<'_>> {
@@ -113,6 +130,13 @@ impl Journal {
         if keys.iter().any(|key| active.contains(key)) { return None; }
         active.extend(keys.iter().copied());
         Some(WorkClaim { journal: self, keys })
+    }
+
+    pub(crate) fn claim_interrupt(&self, command: CommandId) -> Option<WorkClaim<'_>> {
+        let key = WorkKey::Interrupt(command);
+        let mut active = self.work_claims.lock().unwrap();
+        if !active.insert(key) { return None; }
+        Some(WorkClaim { journal: self, keys: vec![key] })
     }
 
     pub(crate) fn claim_command(&self, command: &RunnerCommand) -> Option<WorkClaim<'_>> {
@@ -276,6 +300,11 @@ impl Journal {
             // Legacy attempts have no turn fence and must never be replayed.
             tx.execute_batch("ALTER TABLE session_interrupt_attempts ADD COLUMN turn_busy REAL;
                 PRAGMA user_version=32")?;
+        }
+        if version < 33 {
+            tx.execute_batch("CREATE TABLE cancelled_initial_prompts(
+                command_id TEXT PRIMARY KEY REFERENCES commands(id) ON DELETE CASCADE);
+                PRAGMA user_version=33")?;
         }
         let json_artifacts: i64 = tx.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE sql IS NOT NULL AND sql LIKE '%json_%'",

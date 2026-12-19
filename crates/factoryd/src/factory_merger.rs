@@ -288,8 +288,81 @@ fn write_config_file(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Default)]
+struct PromptAdmission {
+    staging: std::sync::atomic::AtomicBool,
+    cancelled: std::sync::atomic::AtomicBool,
+}
+
 async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Execution, api: &str, claude: Option<&Path>,
     gateway: &factoryd::model_gateway::Gateway, mcp_gateway: &factoryd::remote_mcp::Gateway) -> Result<()> {
+    let command = &execution.command;
+    if command.state == CommandState::Accepted && factory_protocol::session_interruptible(command) {
+        let poll = factory_protocol::SessionInterruptPoll { ownership_epoch: command.ownership_epoch, settled: None,native_session_present:None };
+        let pending = tokio::task::block_in_place(|| store.poll_session_interrupt(command.runner_id, command.id, poll.clone()))
+            .map_err(store_error)?;
+        if pending.is_none() {
+            let cancelled_before = store.factory_initial_prompt_cancelled(command.id).map_err(store_error)?;
+            let generation = store.factory_session_interrupt_generation(command.id).map_err(store_error)?;
+            let stop = async {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    if !cancelled_before && store.factory_initial_prompt_cancelled(command.id).map_err(store_error)?
+                        || generation != store.factory_session_interrupt_generation(command.id).map_err(store_error)? {
+                        return Ok(());
+                    }
+                    if tokio::task::block_in_place(|| store.poll_session_interrupt(command.runner_id, command.id, poll.clone()))
+                        .map_err(store_error)?.is_some() { return Ok::<_,anyhow::Error>(()); }
+                }
+            };
+            let admission = PromptAdmission::default();
+            let running = run_command_inner(store,client,execution,api,claude,gateway,mcp_gateway,Some(&admission));
+            tokio::pin!(running);
+            tokio::select! {
+                biased;
+                result = stop => {
+                    result?;
+                    admission.cancelled.store(true,Ordering::SeqCst);
+                    if admission.staging.load(Ordering::SeqCst) {
+                        store.cancel_factory_initial_prompt(command.id).map_err(store_error)?;
+                        let _ = running.await;
+                    }
+                },
+                result = &mut running => return result,
+            }
+        }
+        // The independent priority lane owns delivery, including while another
+        // execution or archival request is blocked.
+        return Ok(());
+    }
+    run_command_inner(store,client,execution,api,claude,gateway,mcp_gateway,None).await
+}
+
+async fn interrupt_factory_session(store: &Store, client: &OpenCodeClient, command: &RunnerCommand) -> Result<()> {
+    let initial = store.factory_merger_latest_prompt(command.id).map_err(store_error)?.is_none();
+    if initial { store.cancel_factory_initial_prompt(command.id).map_err(store_error)?; }
+    let session = command.session_id();
+    let native = client.session(&session).await?;
+    if let Some(native) = &native {
+        ensure!(native["id"] == session && native["metadata"]["factory_command"] == command.session_root().to_string(),
+            "Session interrupt identity differs");
+        if initial { client.cancel_inbox_prompt(&session, &agent_message_id(command.id)).await?; }
+    }
+    let busy = native.as_ref().and_then(|n| n.pointer("/time/busy")).and_then(serde_json::Value::as_f64);
+    if let Some((request, pinned)) = store.pin_factory_session_interrupt(command, busy).map_err(store_error)? {
+        if native.is_some() {
+            if let Some(pinned) = pinned { client.interrupt_turn_if_current(&session, pinned).await?; }
+            else { client.interrupt_turn(&session).await?; }
+        }
+        store.poll_session_interrupt(command.runner_id, command.id,
+            factory_protocol::SessionInterruptPoll { ownership_epoch:command.ownership_epoch,settled:Some(request),native_session_present:Some(native.is_some()) }).map_err(store_error)?;
+    }
+    Ok(())
+}
+
+async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &Execution, api: &str, claude: Option<&Path>,
+    gateway: &factoryd::model_gateway::Gateway, mcp_gateway: &factoryd::remote_mcp::Gateway,
+    admission: Option<&PromptAdmission>) -> Result<()> {
     let command=&execution.command;
     // Historical pages are recovered after publication too. Backfill never
     // delivers a prompt or changes a terminal native result.
@@ -303,6 +376,13 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
             }
         }
         return archive_execution(store,client,execution,true,None).await;
+    }
+    let initial_cancelled = store.factory_initial_prompt_cancelled(command.id).map_err(store_error)?;
+    if initial_cancelled && store.factory_merger_latest_prompt(command.id).map_err(store_error)?.is_none() {
+        return store.factory_merger_finished(command.id, CommandOutput::Agent { agent: AgentProgress {
+            session_id: command.session_id(), message_id: agent_message_id(command.id),
+            phase: AgentPhase::Failed, summary: "Prompt cancelled by user".into(),
+        }}, None).map_err(store_error);
     }
     let spec=command.workspace_spec.as_ref().context("Merger workspace missing")?;
     let project=spec.project_id;
@@ -369,7 +449,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         if !execution.prompt_admitted {
             store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),None).map_err(store_error)?;
         }
-    } else {
+    } else if !initial_cancelled {
         // A lost receipt is reconciled against history, inbox AND active state.
         // Never replay an admitted message or interrupt an active turn.
         let active=client.active(&session).await?;
@@ -450,7 +530,22 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
             Ok(())
         })?;
         store.factory_merger_prompt_attempt(command.id).map_err(store_error)?;
-        if !deliver_missing_input(client,&session,&message,&agent.prompt,false,&agent.images,&agent.files).await? {
+        let admitted = if let Some(admission) = admission {
+            admission.staging.store(true,Ordering::SeqCst);
+            let admitted = client.reconcile_staged_prompt(&session,&message,&agent.prompt,&agent.images,&agent.files,false).await?;
+            if admission.cancelled.load(Ordering::SeqCst)
+                || store.factory_initial_prompt_cancelled(command.id).map_err(store_error)? {
+                client.cancel_inbox_prompt(&session,&message).await?;
+                return Ok(());
+            }
+            if store.poll_session_interrupt(command.runner_id,command.id,factory_protocol::SessionInterruptPoll {
+                ownership_epoch:command.ownership_epoch,settled:None,native_session_present:None,
+            }).map_err(store_error)?.is_some() { return Ok(()); }
+            if admitted { client.steer_inbox_prompt(&session,&message).await?; }
+            admission.staging.store(false,Ordering::SeqCst);
+            admitted
+        } else { deliver_missing_input(client,&session,&message,&agent.prompt,false,&agent.images,&agent.files).await? };
+        if !admitted {
             store.factory_merger_receipt(command.id,false,execution.archive_cursor.as_deref(),
                 Some("prompt_unconfirmed")).map_err(store_error)?;
             store.factory_merger_progress(command.id,AgentPhase::Starting,
@@ -459,21 +554,6 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         }
         store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),None).map_err(store_error)?;
         return Ok(());
-    }
-    // A failed native delivery reports Unknown. Keep retrying its durable
-    // interruption instead of gating recovery on the presentation phase.
-    if factory_core::factory_agent_name(&agent.role).is_none() {
-        let native = observed.as_ref().context("Native session missing for interrupt")?;
-        ensure!(native["id"] == session && native["metadata"]["factory_command"] == command.session_root().to_string(),
-            "Session interrupt identity differs");
-        let busy = native.pointer("/time/busy").and_then(serde_json::Value::as_f64);
-        if let Some((request, pinned)) = store.pin_factory_session_interrupt(command, busy).map_err(store_error)? {
-            if let Some(pinned) = pinned { client.interrupt_turn_if_current(&session, pinned).await?; }
-            store.poll_session_interrupt(command.runner_id, command.id, factory_protocol::SessionInterruptPoll {
-                ownership_epoch: command.ownership_epoch, settled: Some(request),
-            }).map_err(store_error)?;
-            return Ok(());
-        }
     }
     let mut external=Vec::new();
     for (kind,name) in [(QuestionKind::Form,"form"),(QuestionKind::Permission,"permission")] {
@@ -615,6 +695,29 @@ fn capture_engineer(store: &Store, execution: &Execution) -> Result<()> {
 
 pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Arc<AtomicBool>, claude: Option<std::path::PathBuf>,
     gateway: factoryd::model_gateway::Gateway, mcp_gateway: factoryd::remote_mcp::Gateway) {
+    let interrupts = {
+        let (store,client,stopping) = (store.clone(),client.clone(),stopping.clone());
+        tokio::spawn(async move {
+            let channel = store.session_interrupt_wakeup(factoryd::store::factory_merger::actor());
+            while !stopping.load(Ordering::Relaxed) {
+                let changed = channel.notified();
+                let pending = tokio::task::block_in_place(||store.pending_session_interrupts(factoryd::store::factory_merger::actor()));
+                let retry = pending.as_ref().map_or(true,|ids|!ids.is_empty());
+                if let Ok(pending) = pending {
+                    for id in pending {
+                        let command = tokio::task::block_in_place(||store.command_payload(id));
+                        if let Ok(command) = command {
+                            if let Err(error) = interrupt_factory_session(&store,&client,&command).await {
+                                eprintln!("Factory prompt cancellation {id} will be retried: {error:#}");
+                            }
+                        }
+                    }
+                }
+                let wait = if retry {Duration::from_millis(100)} else {Duration::from_secs(20)};
+                let _ = tokio::time::timeout(wait,changed).await;
+            }
+        })
+    };
     let mut interval=tokio::time::interval(Duration::from_secs(2));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut after=None;
@@ -668,6 +771,7 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
             }
         }
     }
+    interrupts.abort();
 }
 
 #[derive(Debug)]

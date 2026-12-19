@@ -1503,6 +1503,20 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                     let (stop, cancelled) = tokio::sync::oneshot::channel::<()>();
                     let registration_id = current.registration_id;
                     let connection = registration.as_ref().expect("active lease").connection();
+                    let (interrupt_stop, interrupt_cancelled) = tokio::sync::oneshot::channel::<()>();
+                    let interrupts = {
+                        let (client, args) = (client.clone(), args.clone());
+                        let journal = journal.maintenance_lane()?;
+                        spawn_maintenance(move || {
+                            tokio::runtime::Handle::current().block_on(async move {
+                                tokio::select! {
+                                    biased;
+                                    _ = interrupt_cancelled => Ok(()),
+                                    result = agent::interrupts(&client,&journal,&args,registration_id) => result,
+                                }
+                            })
+                        })
+                    };
                     let maintenance = {
                         let (client, args, health) = (client.clone(), args.clone(), health.clone());
                         let journal = journal.maintenance_lane()?;
@@ -1539,8 +1553,10 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                     let result = tokio::select! {
                         result = dispatch => result,
                         result = maintenance => result?,
+                        result = interrupts => result?,
                     };
                     drop(stop);
+                    drop(interrupt_stop);
                     result
                 };
                 if let Err(error) = command_result {

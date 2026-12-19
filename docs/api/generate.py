@@ -421,9 +421,12 @@ def document(gateway=False):
             "file_preview::poll": "Option<factory_protocol::file_preview::Job>",
             "file_preview::report": "bool",
             "model_routes::usage": "Vec<factory_protocol::provider_usage::ProviderUsage>",
+            "work_routes::pending_session_interrupts": "Vec<CommandId>",
         }
         if handler in known_responses:
             op["responses"]["200"] = response(schema(known_responses[handler], file))
+        if handler == "work_routes::pending_session_interrupts":
+            op["description"] += " Independent cancellation lane. Waits up to 20 seconds for pending command IDs, waking on committed runner work; preserves queued prompts."
         if handler == "depart" and method == "delete" and path == "/v1/runners/{id}/registrations/{registration}":
             op["responses"] = {"204": {"description": "No content"}}
             op["responses"]["400"] = response(schema("ApiError", file), "Invalid runner or registration ID")

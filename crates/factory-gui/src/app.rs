@@ -4860,6 +4860,7 @@ impl App {
             }
         }
         self.receive();
+        crate::session_interrupt::input(ctx, self);
         crate::mcp_settings::tick(self);
         crate::project_merger_view::tick(self);
         self.poll_intent_phases();

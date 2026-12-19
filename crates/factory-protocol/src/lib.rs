@@ -842,12 +842,15 @@ pub struct InterruptSession {
 pub struct SessionInterruptPoll {
     pub ownership_epoch: u64,
     pub settled: Option<RequestId>,
+    /// Settlement only: false means this execution never acquired a native
+    /// session. Later queued prompts must not depend on its missing journal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_session_present: Option<bool>,
 }
 
 pub fn session_interruptible(command: &RunnerCommand) -> bool {
-    command.state == CommandState::Accepted && command.kind == CommandKind::RunAgent
+    matches!(command.state, CommandState::Pending | CommandState::Accepted) && command.kind == CommandKind::RunAgent
         && command.agent_spec.as_ref().is_some_and(|s| factory_agent_name(&s.role).is_none())
-        && command.agent_progress.as_ref().is_some_and(|p| matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput))
 }
 pub const SESSION_PROMPT_DELIVERY_CAPABILITY: &str = "session-prompt-delivery-v1";
 

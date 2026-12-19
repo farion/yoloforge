@@ -4,6 +4,25 @@ use factory_protocol::input_purges::{InputPurgeCommand, InputPurgeJob};
 const SERVER: &str = "http://factory.invalid";
 
 #[test]
+fn cancelled_initial_prompt_survives_restart_without_cancelling_other_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let runner = RunnerId::new();
+    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    let current = command(runner);
+    let queued = command(runner);
+    journal.receive(current.clone()).unwrap();
+    journal.receive(queued.clone()).unwrap();
+    journal.cancel_initial_prompt(current.id).unwrap();
+    journal.cancel_initial_prompt(current.id).unwrap();
+    drop(journal);
+    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    assert!(journal.initial_prompt_cancelled(current.id).unwrap());
+    assert!(!journal.initial_prompt_cancelled(queued.id).unwrap());
+    assert_eq!(journal.record(queued.id).unwrap().unwrap().command, queued);
+}
+
+#[test]
 fn session_interrupt_turn_fence_survives_restart_and_retry() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("journal.db");

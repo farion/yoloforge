@@ -1154,7 +1154,7 @@ impl OpenCodeClient {
         images: &[factory_core::PromptImage],
         files: &[factory_core::PromptFile],
     ) -> Result<()> {
-        self.submit_prompt(session, id, text, images, files, false, false).await
+        self.submit_prompt(session, id, text, images, files, false, false, true).await
     }
 
     pub async fn queue_prompt_with_files(
@@ -1165,7 +1165,7 @@ impl OpenCodeClient {
         images: &[factory_core::PromptImage],
         files: &[factory_core::PromptFile],
     ) -> Result<()> {
-        self.submit_prompt(session, id, text, images, files, true, false).await
+        self.submit_prompt(session, id, text, images, files, true, false, true).await
     }
 
     /// Runner already verified and materialized files; text contains their usable local paths.
@@ -1180,7 +1180,14 @@ impl OpenCodeClient {
         files: &[factory_core::PromptFile],
         queue: bool,
     ) -> Result<()> {
-        self.submit_prompt(session, id, text, images, files, queue, true).await
+        self.submit_prompt(session, id, text, images, files, queue, true, true).await
+    }
+
+    /// Admit input without starting execution. The caller must explicitly wake
+    /// this exact item after checking for cancellation.
+    pub async fn stage_materialized_prompt(&self, session: &str, id: &str, text: &str,
+        images: &[factory_core::PromptImage], files: &[factory_core::PromptFile]) -> Result<()> {
+        self.submit_prompt(session, id, text, images, files, false, true, false).await
     }
 
     async fn submit_prompt(
@@ -1192,12 +1199,14 @@ impl OpenCodeClient {
         files: &[factory_core::PromptFile],
         queue: bool,
         materialized: bool,
+        resume: bool,
     ) -> Result<()> {
         safe_id(session)?;
         safe_id(id)?;
         factory_core::validate_images(images).map_err(anyhow::Error::msg)?;
         factory_core::validate_files(files).map_err(anyhow::Error::msg)?;
         let mut body = serde_json::json!({"id":id,"text":text});
+        if !resume { body["resume"] = serde_json::json!(false); }
         body["delivery"] = serde_json::json!(if queue { "queue" } else { "steer" });
         if !images.is_empty() || !files.is_empty() {
             body["files"] = serde_json::json!(images
