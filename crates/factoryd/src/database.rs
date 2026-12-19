@@ -97,6 +97,11 @@ impl ToValue for Vec<u8> {
         self.as_slice().to_value()
     }
 }
+impl ToValue for bytes::Bytes {
+    fn to_value(&self) -> Value {
+        Value::Binary(self.clone())
+    }
+}
 /// PostgreSQL text-array parameters, not JSON documents or persisted arrays.
 /// Quote every element so quotes, backslashes, commas and NULL remain literal.
 impl ToValue for Vec<String> {
