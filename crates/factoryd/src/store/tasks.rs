@@ -1045,19 +1045,24 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
                         (SELECT n.error_message_utf8 FROM archive_messages m
                          JOIN archive_native n USING(sequence)
                          WHERE m.command_id=c.id AND m.child_session_id IS NULL ORDER BY m.sequence DESC LIMIT 1) last
-                        WHERE last.error_message_utf8=convert_to($4,'UTF8'))))
+                         WHERE last.error_message_utf8=convert_to($4,'UTF8')))
+                    OR substring(cr.agent_summary_utf8 FROM 1 FOR octet_length(convert_to($5,'UTF8')))=convert_to($5,'UTF8')
+                    OR substring(cr.agent_summary_utf8 FROM 1 FOR octet_length(convert_to($6,'UTF8')))=convert_to($6,'UTF8'))
                     AND (t.status IS DISTINCT FROM $2 OR cr.unsent_continuation)
                AND (COALESCE(a.final_scan_complete,false)
-                    OR (ca.continuation_root IS NOT NULL AND cr.unsent_continuation))
+                     OR (ca.continuation_root IS NOT NULL AND cr.unsent_continuation)
+                     OR substring(cr.agent_summary_utf8 FROM 1 FOR octet_length(convert_to($5,'UTF8')))=convert_to($5,'UTF8')
+                     OR substring(cr.agent_summary_utf8 FROM 1 FOR octet_length(convert_to($6,'UTF8')))=convert_to($6,'UTF8'))
                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
                AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=c.stream_id)
               ORDER BY c.rowid NULLS FIRST,c.id LIMIT 25",
-            [project.to_string(), TicketState::RecoveryNeedsReply.code().into(), LEGACY_EXECUTION_FAILED.into(), ROLLOUT_GATEWAY_ERROR.into()])?
+             [project.to_string(), TicketState::RecoveryNeedsReply.code().into(), LEGACY_EXECUTION_FAILED.into(),
+                 ROLLOUT_GATEWAY_ERROR.into(), MCP_EXECUTABLE_BLOCKER.into(), MCP_REMOTE_ACCESS_BLOCKER.into()])?
     };
     for ticket in candidates {
         let Some(previous) = ticket.execution_command else { continue; };
         let failed = super::command_storage::load(tx, previous)?;
-        if super::super::unix_ms().saturating_sub(failed.created_unix_ms) < 60_000 {
+        if blocked_mcp(&failed).is_none() && super::super::unix_ms().saturating_sub(failed.created_unix_ms) < 60_000 {
             continue;
         }
         tx.execute_batch("SAVEPOINT resume_stopped_intent")?;
@@ -1187,7 +1192,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     {
         return Err(StoreError::Invalid("Offene oder ungeklärte Fragen zuerst klären"));
     }
-    if !automatic && blocked_mcp(&failed).is_some() {
+    if blocked_mcp(&failed).is_some() {
         if can_restart_mcp(tx, &ticket, &failed)? {
             let selected = super::mcp::task_optional(tx, id)?;
             let profile = super::mcp::resolve(tx, ticket.project_id, &selected)?;

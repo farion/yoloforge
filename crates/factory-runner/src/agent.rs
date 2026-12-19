@@ -1281,15 +1281,12 @@ async fn advance(
             }
         };
         if !mcp_names.is_empty() {
-            // Authorize only once all other submission prerequisites are met.
-            // Runtime registration (including its HTTP reply) runs detached.
+            // Optional authorization and transport run independently of delivery.
             startup.show("harness", "");
             // Preserve the exact prepared message before any registration write.
             record.agent.as_mut().unwrap().input_prompt = Some(prompt.clone());
             tokio::task::block_in_place(|| journal.save(record))?;
-            if let Some(waiting) = register_prompt_mcps(client, journal, record, factory).await? {
-                return Ok(waiting);
-            }
+            register_prompt_mcps(client, record, factory).await?;
         }
         startup.show("send", "");
         admit_prepared_prompt(client, journal, record, &prompt).await?;
@@ -1688,16 +1685,16 @@ async fn advance(
     settle_inactive(journal, record, client, &command).await
 }
 
-async fn register_prompt_mcps(client: &OpenCodeClient, _journal: &Journal, record: &mut Record,
-    factory: Option<(&FactoryClient, RegistrationId)>) -> Result<Option<AgentProgress>>
+async fn register_prompt_mcps(client: &OpenCodeClient, record: &mut Record,
+    factory: Option<(&FactoryClient, RegistrationId)>) -> Result<()>
 {
     record.agent.as_mut().context("Agent journal missing")?.mcp_retry_after_ms = 0;
     let execution = record.agent.as_ref().context("Agent journal missing")?;
     // Admission may already have succeeded even when its HTTP reply was lost.
     // Never re-register or reset the durable delivery boundary in that case.
-    if execution.prompt_attempted { return Ok(None); }
+    if execution.prompt_attempted { return Ok(()); }
     crate::local_mcp::configure(client, &execution.workspace.path, factory, &record.command).await?;
-    Ok(None)
+    Ok(())
 }
 
 async fn admit_prepared_prompt(client: &OpenCodeClient, journal: &Journal, record: &mut Record, prompt: &str) -> Result<()> {
@@ -2567,7 +2564,7 @@ mod tests {
             })).unwrap());
             journal.save(&record).unwrap();
             let result = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-                assert!(register_prompt_mcps(&client, &journal, &mut record, None).await.unwrap().is_none());
+                register_prompt_mcps(&client, &mut record, None).await.unwrap();
                 admit_prepared_prompt(&client, &journal, &mut record, prepared).await
             }).await.expect("MCP runtime registration must not delay prompt admission");
             assert_eq!(record.agent.as_ref().unwrap().mcp_retry_after_ms, 0);
@@ -2577,7 +2574,7 @@ mod tests {
             let journal = Journal::open(&path, "http://localhost:7432", runner).unwrap();
             let mut record = journal.receive(command).unwrap();
             assert!(record.agent.as_ref().unwrap().prompt_attempted);
-            register_prompt_mcps(&client, &journal, &mut record, None).await.unwrap();
+            register_prompt_mcps(&client, &mut record, None).await.unwrap();
             admit_prepared_prompt(&client, &journal, &mut record, prepared).await.unwrap();
             assert_eq!(registrations.load(Ordering::SeqCst), 1, "No registration retry after a failed PUT");
             assert_eq!(deliveries.load(Ordering::SeqCst), 1, "Lost receipts must reconcile, not duplicate delivery");
