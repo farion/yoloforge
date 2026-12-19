@@ -730,35 +730,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         show_loading(ui);
         return;
     }
-    let _right = ui.available_rect_before_wrap().right();
-    let mut show_activity = !app.settings.hide_overview_session_activity;
-    let mut open_engineer = false;
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            let activity = ui.checkbox(&mut show_activity, crate::tr!("OpenCode-Aktivität"))
-                .on_hover_text(crate::tr!("Aktuellen Session-Text in den Kacheln anzeigen"));
-            if activity.changed() {
-                app.settings.hide_overview_session_activity = !show_activity;
-                app.settings_dirty = true;
-                app.factory_flow.reset_card_positions();
-            }
-            if missing_validation(app, project) {
-                open_engineer = ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    validation_notice,
-                ).inner;
-            }
-            #[cfg(test)]
-            ui.ctx().data_mut(|d| {
-                d.insert_temp(egui::Id::new("test-flow-session-activity"), activity.rect);
-                d.insert_temp(egui::Id::new("test-flow-right-edge"), _right);
-            });
-        },
-    );
-    if open_engineer { crate::releases::open_engineer(app, project); }
+    let show_activity = !app.settings.hide_overview_session_activity;
+    if missing_validation(app, project) && validation_notice(ui) {
+        crate::releases::open_engineer(app, project);
+    }
     let implementation_limit = s.projects.iter().find(|p| p.id == project && !p.deleted)
         .map(|p| p.max_sessions);
     let project = Some(project);
@@ -2945,8 +2920,10 @@ mod tests {
             assert!((ink.center().x - button.center().x).abs() < 0.01);
             assert!((ink.center().y - button.center().y).abs() < 0.01);
             assert_eq!(check.fallback_color, crate::app::PURPLE);
+            // Completed cards keep a subdued status border; the action glyph uses full color.
+            let border_color = crate::app::PURPLE.gamma_multiply(0.8);
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Rect(rect) if rect.rect == card && rect.stroke.color == check.fallback_color)));
+                egui::Shape::Rect(rect) if rect.rect == card && rect.stroke.color == border_color)));
             if page == Page::Overview {
                 let card: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-flow-task", id)))).unwrap();
                 assert!(!card.intersects(button));
@@ -3806,7 +3783,7 @@ mod tests {
     }
 
     #[test]
-    fn overview_only_offers_the_right_aligned_activity_checkbox() {
+    fn overview_offers_the_rightmost_header_activity_toggle() {
         let mut app = crate::tests::fixture();
         app.settings.page = Page::Overview;
         let selected = app.settings.project;
@@ -3826,6 +3803,11 @@ mod tests {
             d.get_temp(egui::Id::new("test-flow-right-edge")).unwrap(),
         ));
         assert!((activity.right() - right).abs() < 1.0);
+        let engineer: Rect = ctx.data(|d|
+            d.get_temp(egui::Id::new("test-header-project-engineer")).unwrap());
+        assert!(activity.left() > engineer.right());
+        assert!((activity.center().y - engineer.center().y).abs() < 1.0);
+        assert!((activity.width() - activity.height()).abs() < 1.0);
 
         let output = frame(&mut app, size, vec![]);
         assert!(!output.shapes.iter().any(|shape| matches!(
@@ -3836,6 +3818,8 @@ mod tests {
         let was_hidden = app.settings.hide_overview_session_activity;
         click(&mut app, size, activity);
         assert_ne!(app.settings.hide_overview_session_activity, was_hidden);
+        click(&mut app, size, activity);
+        assert_eq!(app.settings.hide_overview_session_activity, was_hidden);
         assert_eq!(app.settings.project, selected);
         assert!(app.factory_flow.animations_enabled());
         assert!(app.settings.pending.is_empty());
