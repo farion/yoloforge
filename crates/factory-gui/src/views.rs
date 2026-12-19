@@ -231,8 +231,7 @@ mod subagent_retry_tests {
             draw(&mut app);
             assert_eq!(app.subagents.retry, Some((child, path.clone())));
             assert!(app.subagents.request.is_none(), "Retries must wait, not run every frame");
-            assert_eq!(app.notices.len(), 1);
-            assert_eq!(app.notices[0].2, crate::app::ToastKind::Warning);
+            assert!(app.notices.is_empty(), "Background retries need no user action");
             app.subagents.refresh_after = Some(std::time::Instant::now());
             app.online = false;
             draw(&mut app);
@@ -243,7 +242,7 @@ mod subagent_retry_tests {
             assert_eq!((actual_child, actual_path), (child, path.clone()));
             app.responses.insert(id, Err(crate::backend::Failure { message: "timeout again".into(), uncertain: true }));
             draw(&mut app);
-            assert_eq!(app.notices.len(), 1, "Do not repeat the toast on each retry");
+            assert!(app.notices.is_empty(), "Do not notify on automatic retries");
             assert_eq!(app.subagents.retry, Some((child, path)));
             app.subagents.refresh_after = Some(std::time::Instant::now());
             draw(&mut app);
@@ -257,7 +256,7 @@ mod subagent_retry_tests {
             draw(&mut app);
             assert!(!app.subagents.read_failed);
             assert!(app.subagents.retry.is_none(), "Successful reads end the retry cycle");
-            assert_eq!(app.notices.len(), 1);
+            assert!(app.notices.is_empty());
         }
     }
 }
@@ -298,10 +297,6 @@ impl App {
                             view.refresh_after = Some(std::time::Instant::now() + std::time::Duration::from_secs(8));
                             self.action_errors.push((crate::overview::now_ms(), error));
                             if self.action_errors.len() > 50 { self.action_errors.remove(0); }
-                            if !view.read_failed {
-                                self.project_notice(crate::app::ToastKind::Warning, Some(self.tabs[index].project),
-                                    crate::tr!("Subagent-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch."));
-                            }
                             view.read_failed = true;
                         }
                     }
@@ -4846,7 +4841,6 @@ mod tests {
         for (level, message) in [
             ("INFO", "Connecting to the Factory…"),
             ("ERROR", "test connection timeout"),
-            ("WARN", crate::tr!("Factory derzeit nicht erreichbar. Die App verbindet sich automatisch erneut.")),
         ] {
             assert!(text.iter().any(|line| line.contains(&format!("[{level}]  [GUI]")) && line.contains(message)), "{text:?}");
         }

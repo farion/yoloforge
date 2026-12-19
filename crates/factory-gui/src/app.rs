@@ -1844,13 +1844,8 @@ impl App {
             self.project_notice(ToastKind::Action, None, crate::tr!("Die Factory hat den Zugang abgelehnt. Bitte im Verbindungsdialog einen gültigen Zugangstoken eingeben."));
         } else if self.online {
             egui::Popup::close_all(self.backend.context());
-            self.project_notice(ToastKind::Warning, None, crate::tr!("Verbindung zur Factory unterbrochen. Die App verbindet sich automatisch erneut."));
-        } else if self.error.is_none() || (!self.backend.is_connected() && self.connecting) {
-            if self.backend.is_connected() {
-                self.project_notice(ToastKind::Warning, None, crate::tr!("Factory derzeit nicht erreichbar. Die App verbindet sich automatisch erneut."));
-            } else {
-                self.notice_error(crate::tr!("Verbindung zur Factory fehlgeschlagen. Bitte die Factory-Adresse und den Zugangstoken im Verbindungsdialog prüfen."));
-            }
+        } else if !self.backend.is_connected() && (self.error.is_none() || self.connecting) {
+            self.notice_error(crate::tr!("Verbindung zur Factory fehlgeschlagen. Bitte die Factory-Adresse und den Zugangstoken im Verbindungsdialog prüfen."));
         }
         self.online = false;
         self.error = Some(error);
@@ -2984,7 +2979,7 @@ impl App {
                     }
                     self.error = None;
                     if restored {
-                        self.notice_success(crate::tr!("Wieder mit der Factory verbunden."));
+                        self.record_gui_log(Severity::Info, crate::tr!("Wieder mit der Factory verbunden.").into());
                     } else if became_online {
                         self.record_gui_log(Severity::Info, "Factory connection established.".into());
                     }
@@ -4097,9 +4092,9 @@ impl App {
                                 if matches!(mode, ArchiveRead::Older(_)) {
                                     self.action_errors.push((crate::overview::now_ms(), e));
                                     if self.action_errors.len() > 50 { self.action_errors.remove(0); }
-                                    failed_history = Some((tab.project, true));
-                                } else if tab.archive_errors.insert(id, e).is_none() {
-                                    failed_history = Some((tab.project, false));
+                                    failed_history = Some(tab.project);
+                                } else {
+                                    tab.archive_errors.insert(id, e);
                                 }
                             }
                         }
@@ -4107,10 +4102,9 @@ impl App {
                             tab.start_requested_older(snapshot, &self.backend, &mut self.next_request);
                         }
                     }
-                    if let Some((project, older)) = failed_history {
+                    if let Some(project) = failed_history {
                         self.project_notice(ToastKind::Warning, Some(project),
-                            if older { crate::tr!("Ältere OpenCode-Einträge konnten nicht geladen werden. Bitte „Ältere Einträge laden“ erneut wählen. Der bisherige Verlauf bleibt erhalten.") }
-                            else { crate::tr!("OpenCode-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch. Der bisherige Verlauf bleibt erhalten.") });
+                            crate::tr!("Ältere OpenCode-Einträge konnten nicht geladen werden. Bitte „Ältere Einträge laden“ erneut wählen. Der bisherige Verlauf bleibt erhalten."));
                     }
                 }
                 Event::QuestionImage(server, question, result) if server == self.server => {
@@ -5246,10 +5240,8 @@ mod remembered_connection_tests {
         assert_eq!(relevant, [
             (Severity::Info, "Connecting to the Factory…"),
             (Severity::Error, "Factory connection attempt failed: timeout"),
-            (Severity::Warn, crate::tr!("Factory derzeit nicht erreichbar. Die App verbindet sich automatisch erneut.")),
             (Severity::Info, "Factory connection established."),
             (Severity::Warn, "Factory connection lost: network down"),
-            (Severity::Warn, crate::tr!("Verbindung zur Factory unterbrochen. Die App verbindet sich automatisch erneut.")),
             (Severity::Info, "Connecting to the Factory…"),
             (Severity::Info, crate::tr!("Wieder mit der Factory verbunden.")),
             (Severity::Info, crate::tr!("Verbindung zur Factory getrennt.")),

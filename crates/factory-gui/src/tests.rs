@@ -3858,9 +3858,7 @@ fn connection_changes_toast_once_and_preserve_cached_data() {
     assert!(!app.online);
     assert!(app.snapshot.is_some());
     assert_eq!(app.instances.len(), 1);
-    assert_eq!(app.notices.len(), 1);
-    assert_eq!(app.notices[0].0, "Verbindung zur Factory unterbrochen. Die App verbindet sich automatisch erneut.");
-    assert_eq!(app.notices[0].2, crate::app::ToastKind::Warning);
+    assert!(app.notices.is_empty(), "Automatic reconnects do not need a toast");
     assert_eq!(app.error.as_deref(), Some("Serverfehler zwei"));
 
     let ctx = app.backend.context().clone();
@@ -3888,8 +3886,7 @@ fn connection_changes_toast_once_and_preserve_cached_data() {
         app.receive();
     }
     assert!(app.online);
-    assert_eq!(app.notices.len(), 2);
-    assert_eq!(app.notices[1].0, "Wieder mit der Factory verbunden.");
+    assert!(app.notices.is_empty(), "Automatic recovery stays quiet");
     assert!(app.error.is_none());
 
     app.updated = Some(Instant::now() - Duration::from_secs(11));
@@ -3898,7 +3895,7 @@ fn connection_changes_toast_once_and_preserve_cached_data() {
     app.backend.emit_for_test(Event::Snapshot(Err("Verbindungsversuch fehlgeschlagen".into())));
     app.receive();
     assert!(!app.online);
-    assert_eq!(app.notices.len(), 3, "Only the backend reports an outage");
+    assert!(app.notices.is_empty(), "Connection status belongs in the header, not a toast");
 }
 
 #[test]
@@ -6463,9 +6460,9 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     assert!(ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner_id)).is_none());
 
     app.backend.emit_for_test(Event::Archive(root, refresh, ArchiveRead::Newer(70), Err("HTTP failure".into())));
+    let notices = app.notices.len();
     app.receive();
-    assert!(app.notices.iter().any(|toast| toast.0 == "OpenCode-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch. Der bisherige Verlauf bleibt erhalten."
-        && toast.2 == crate::app::ToastKind::Warning));
+    assert_eq!(app.notices.len(), notices, "Background history retries stay quiet");
     let (text, failed_pane, failed_offset) = draw(&mut app, size, vec![]);
     assert_eq!((failed_pane, failed_offset), (pane, offset));
     assert!(!text.iter().any(|s| s.contains("HTTP failure")));
