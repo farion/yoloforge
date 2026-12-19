@@ -1312,6 +1312,7 @@ mod factory_engineer;
 mod git_journal;
 mod project_merger;
 mod sync_targets;
+mod sync_worker;
 mod project_sync_storage;
 mod validation;
 mod sessions;
@@ -1346,6 +1347,9 @@ fn append_event(tx: &Connection, kind: &str, id: &str, payload: &impl Serialize)
 fn event(tx: &Transaction<'_>, kind: &str, id: String, payload: &impl Serialize) -> Result<()> {
     append_event(tx, kind, &id, payload)?;
     tx.wake_events_on_commit();
+    if crate::sync_work::project_event(kind) && kind != "project.sync" {
+        tx.wake_sync_on_commit();
+    }
     if matches!(kind, "project.updated" | "project.session_limit") {
         tx.wake_all_on_commit();
     }

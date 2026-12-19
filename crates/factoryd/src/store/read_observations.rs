@@ -6,21 +6,19 @@ use std::{collections::BTreeMap, time::{Duration, Instant}};
 
 #[derive(Default)]
 pub(super) struct Observations {
-    projects_after: Option<String>,
-    pub(super) sync_after: Option<String>,
     scripts: BTreeMap<(ProjectId, String), Sample<bool>>,
     distances: BTreeMap<(ProjectId, String, String), Sample<CommitDistance>>,
+    errors: BTreeMap<(ProjectId, String, String), String>,
 }
 
 struct Sample<T> {
     value: Option<T>,
-    sampled: Instant,
     running: bool,
 }
 
 fn due<T>(sample: Option<&Sample<T>>) -> bool {
-    // Also recover an interrupted worker's expired in-memory running marker.
-    sample.is_none_or(|sample| sample.value.is_none() && sample.sampled.elapsed() >= Duration::from_secs(30))
+    // Called only for a project event (or startup), never because time elapsed.
+    sample.is_none_or(|sample| sample.value.is_none() && !sample.running)
 }
 
 fn status<T>(sample: Option<&Sample<T>>) -> ObservationStatus {
@@ -51,31 +49,27 @@ impl Store {
         self.4.lock().ok()?.distances.get(&(project, head.to_owned(), commit.to_owned()))?.value.clone()
     }
 
-    /// Bounded project batch, independent of frontend requests and the scheduler.
+    pub(super) fn distance_error(&self, project: ProjectId, head: &str, commit: &str) -> Option<String> {
+        self.4.lock().ok()?.errors.get(&(project, head.into(), commit.into())).cloned()
+    }
+
+    /// One triggered project, independent of frontend requests and the scheduler.
     /// Read leases are dropped before spawning processes. Immutable identity keys
     /// prevent late results from being displayed for a newer head/target.
-    pub fn refresh_read_observations(&self) -> Result<()> {
-        let after = self.4.lock().map_err(|_| StoreError::Internal)?.projects_after.clone();
+    pub fn refresh_read_observations(&self, project: ProjectId) -> Result<()> {
         let projects = {
             let db = self.0.read().map_err(|_| StoreError::Internal)?;
             let mut statement = db.prepare("SELECT p.project_id,p.head FROM project_sync p
                 JOIN active_projects a ON a.id=p.project_id
-                WHERE p.head IS NOT NULL AND ($1::text IS NULL OR p.project_id>$1)
-                ORDER BY p.project_id LIMIT 1")?;
-            statement.query_map([after], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?
+                WHERE p.head IS NOT NULL AND p.project_id=$1")?;
+            statement.query_map([project.to_string()], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?
                 .collect::<pg::Result<Vec<_>>>()?
         };
-        self.4.lock().map_err(|_| StoreError::Internal)?.projects_after =
-            projects.last().map(|(id,_)|id.clone());
         if projects.is_empty() {
-            let active={
-                let db=self.0.read().map_err(|_|StoreError::Internal)?;
-                let mut statement=db.prepare("SELECT id FROM active_projects")?;
-                statement.query_map([],|r|r.get::<_,String>(0))?.collect::<pg::Result<Vec<_>>>()?
-            };
             let mut cache=self.4.lock().map_err(|_|StoreError::Internal)?;
-            cache.scripts.retain(|(id,_),_|active.contains(&id.to_string()));
-            cache.distances.retain(|(id,_,_),_|active.contains(&id.to_string()));
+            cache.scripts.retain(|(id,_),_|*id!=project);
+            cache.distances.retain(|(id,_,_),_|*id!=project);
+            cache.errors.retain(|(id,_,_),_|*id!=project);
         }
         for (project, head) in projects {
             let project = project.parse().map_err(|_| StoreError::Internal)?;
@@ -84,18 +78,18 @@ impl Store {
                 .retain(|(id,oid),_|*id!=project || *oid==head);
             self.4.lock().map_err(|_| StoreError::Internal)?.distances
                 .retain(|(id,oid,_),_|*id!=project || *oid==head);
-            let mut work = 0;
+            self.4.lock().map_err(|_| StoreError::Internal)?.errors
+                .retain(|(id,oid,_),_|*id!=project || *oid==head);
             let script_due = due(self.4.lock().map_err(|_| StoreError::Internal)?
                 .scripts.get(&(project,head.clone())));
             if script_due {
                 self.4.lock().map_err(|_| StoreError::Internal)?.scripts
-                    .insert((project,head.clone()),Sample {value:None,sampled:Instant::now(),running:true});
+                    .insert((project,head.clone()),Sample {value:None,running:true});
                 let value = super::project_checks::validation_script(&self.2.join(project.to_string()), &head);
                 self.4.lock().map_err(|_| StoreError::Internal)?.scripts
-                    .insert((project,head.clone()),Sample {value,sampled:Instant::now(),running:false});
-                work += 1;
+                    .insert((project,head.clone()),Sample {value,running:false});
             }
-            let mut commits = {
+            let commits = {
                 let db = self.0.read().map_err(|_| StoreError::Internal)?;
                 let mut statement = db.prepare("SELECT commit_oid FROM project_local_targets
                     WHERE project_id=$1 AND commit_oid IS NOT NULL
@@ -106,20 +100,22 @@ impl Store {
             {
                 let mut cache=self.4.lock().map_err(|_| StoreError::Internal)?;
                 cache.distances.retain(|(id,_,commit),_|*id!=project || commits.contains(commit));
-                // Never let repeatedly failing early targets starve later ones.
-                commits.sort_by_key(|commit|cache.distances.get(&(project,head.clone(),commit.clone())).map(|s|s.sampled));
+                cache.errors.retain(|(id,_,commit),_|*id!=project || commits.contains(commit));
             }
             for commit in commits {
                 if commit == head { continue; }
                 let key = (project,head.clone(),commit.clone());
                 if !due(self.4.lock().map_err(|_| StoreError::Internal)?.distances.get(&key)) {continue;}
                 self.4.lock().map_err(|_| StoreError::Internal)?.distances
-                    .insert(key.clone(),Sample {value:None,sampled:Instant::now(),running:true});
-                let value = super::project_sync::commit_distance(&self.2.join(project.to_string()), &commit, &head);
-                self.4.lock().map_err(|_| StoreError::Internal)?.distances
-                    .insert(key,Sample {value,sampled:Instant::now(),running:false});
-                work += 1;
-                if work == 8 {break;}
+                    .insert(key.clone(),Sample {value:None,running:true});
+                let result = super::project_sync::commit_distance_result(&self.2.join(project.to_string()), &commit, &head);
+                let mut cache = self.4.lock().map_err(|_| StoreError::Internal)?;
+                let value = match result {
+                    Ok(value) => { cache.errors.remove(&key); Some(value) }
+                    Err(error) => { cache.errors.insert(key.clone(), error); None }
+                };
+                cache.distances
+                    .insert(key,Sample {value,running:false});
             }
         }
         Ok(())
@@ -130,40 +126,61 @@ impl Store {
 /// configuration, hooks, journal writes or database lease. Tempfiles avoid pipe
 /// deadlocks if Git emits more than a pipe buffer before exiting.
 pub(super) fn git_output(repo: &std::path::Path, args: &[&str]) -> Option<String> {
+    git_output_result(repo, args).ok()
+}
+
+pub(super) fn git_output_result(repo: &std::path::Path, args: &[&str]) -> std::result::Result<String, String> {
     use std::{io::{Read, Seek, SeekFrom}, process::Stdio};
+    let io_error = |error: std::io::Error| format!("Git: {error}");
     let started = Instant::now();
-    let mut output = tempfile::tempfile().ok()?;
+    let mut output = tempfile::tempfile().map_err(io_error)?;
+    let mut errors = tempfile::tempfile().map_err(io_error)?;
     let mut command = super::project_sync::git_command(repo);
     let mut child = command.args(["-c","core.hooksPath=/dev/null","-c","gc.auto=0"])
-        .args(args).stdin(Stdio::null()).stderr(Stdio::null())
-        .stdout(Stdio::from(output.try_clone().ok()?)).spawn().ok()?;
+        .args(args).stdin(Stdio::null()).stderr(Stdio::from(errors.try_clone().map_err(io_error)?))
+        .stdout(Stdio::from(output.try_clone().map_err(io_error)?)).spawn().map_err(io_error)?;
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
+            Ok(Some(status)) => break Ok(status),
             Ok(None) if started.elapsed() < Duration::from_secs(3) => std::thread::sleep(Duration::from_millis(10)),
-            _ => {let _ = child.kill(); let _ = child.wait(); break None;}
+            Ok(None) => {
+                let _ = child.kill(); let _ = child.wait();
+                break Err("Git-Abfrage nach 3 Sekunden abgebrochen".to_owned());
+            }
+            Err(error) => {
+                let _ = child.kill(); let _ = child.wait();
+                break Err(io_error(error));
+            }
         }
     };
     if crate::read_diagnostics::enabled() {
         eprintln!("factory_read_work operation=git duration_us={} succeeded={}",
-            started.elapsed().as_micros(),status.as_ref().is_some_and(|s|s.success()));
+            started.elapsed().as_micros(),status.as_ref().is_ok_and(|s|s.success()));
     }
-    if !status?.success() || output.metadata().ok()?.len() > 64*1024 {return None;}
-    output.seek(SeekFrom::Start(0)).ok()?;
+    let status = status?;
+    if !status.success() {
+        errors.seek(SeekFrom::Start(0)).map_err(io_error)?;
+        let mut text = String::new();
+        errors.take(4096).read_to_string(&mut text).map_err(io_error)?;
+        return Err(if text.trim().is_empty() { format!("Git-Abfrage: {status}") } else { text.trim().into() });
+    }
+    if output.metadata().map_err(io_error)?.len() > 64*1024 {
+        return Err("Git-Ausgabe überschreitet 64 KiB".into());
+    }
+    output.seek(SeekFrom::Start(0)).map_err(io_error)?;
     let mut text = String::new();
-    output.read_to_string(&mut text).ok()?;
-    Some(text)
+    output.read_to_string(&mut text).map_err(io_error)?;
+    Ok(text)
 }
 
 #[test]
-fn stateless_read_observations_retry_failures_but_reuse_immutable_results() {
+fn stateless_read_observations_retry_on_events_but_reuse_immutable_results() {
     assert!(due::<bool>(None));
-    assert!(!due(Some(&Sample {value:Some(false),sampled:Instant::now()-Duration::from_secs(3600),running:false})));
-    assert!(!due::<bool>(Some(&Sample {value:None,sampled:Instant::now(),running:false})));
-    assert!(due::<bool>(Some(&Sample {value:None,sampled:Instant::now()-Duration::from_secs(31),running:false})));
+    assert!(!due(Some(&Sample {value:Some(false),running:false})));
+    assert!(due::<bool>(Some(&Sample {value:None,running:false})));
     assert_eq!(status::<bool>(None),ObservationStatus::Pending);
-    assert_eq!(status::<bool>(Some(&Sample {value:None,sampled:Instant::now(),running:true})),ObservationStatus::Running);
-    assert!(due::<bool>(Some(&Sample {value:None,sampled:Instant::now()-Duration::from_secs(31),running:true})));
+    assert_eq!(status::<bool>(Some(&Sample {value:None,running:true})),ObservationStatus::Running);
+    assert!(!due::<bool>(Some(&Sample {value:None,running:true})));
 }
 
 #[test]
@@ -171,11 +188,25 @@ fn stateless_late_observation_cannot_cross_project_head_or_target_identity() {
     let project=ProjectId::new();
     let mut cache=Observations::default();
     cache.distances.insert((project,"head-old".into(),"copy".into()),
-        Sample {value:Some(CommitDistance {ahead:1,behind:2}),sampled:Instant::now(),running:false});
+        Sample {value:Some(CommitDistance {ahead:1,behind:2}),running:false});
     for key in [(project,"head-new","copy"),(project,"head-old","copy-new"),(ProjectId::new(),"head-old","copy")] {
         assert_eq!(status(cache.distances.get(&(key.0,key.1.into(),key.2.into()))),ObservationStatus::Pending);
     }
     let same=cache.distances.get(&(project,"head-old".into(),"copy".into()));
     assert_eq!(status(same),ObservationStatus::Ready);
     assert!(!due(same));
+}
+
+#[test]
+fn stateless_git_distance_errors_name_the_blocker() {
+    let repo = tempfile::tempdir().unwrap();
+    let oid = "a".repeat(40);
+    assert_eq!(super::project_sync::commit_distance_result(repo.path(), "--all", &oid),
+        Err("Git-Abstand: ungültige Commit-ID".into()));
+    assert_eq!(super::project_sync::commit_distance_result(repo.path(), &oid, &oid),
+        Err("Git-Abstand: Factory-Repository fehlt".into()));
+    std::fs::write(repo.path().join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(repo.path().join("shallow"), &oid).unwrap();
+    assert_eq!(super::project_sync::commit_distance_result(repo.path(), &oid, &oid),
+        Err("Git-Abstand: Repository enthält nur einen Teil der Historie".into()));
 }

@@ -74,7 +74,7 @@ mod tests {
             assert!(!READY_SQL.contains(forbidden),"Readiness must not load {forbidden}");
         }
         assert!(READY_SQL.contains("r.project_id=$1 AND r.oid=$2"));
-        assert!(READY_SQL.contains("r.seen_ms>=$3 AND a.seen_ms>=$3"));
+        assert!(READY_SQL.contains("r.seen_ms>0 AND a.seen_ms>=$3"));
         assert!(READY_SQL.contains("project_sync_conflicts"));
         assert!(READY_SQL.contains("s.blocked_reason IS NOT NULL OR s.repair_request IS NOT NULL"));
         assert!(READY_SQL.contains("$4::text IS NULL OR r.runner_id=$4"));
@@ -82,12 +82,12 @@ mod tests {
 
     // Compile-only without explicit database test permission.
     #[test]
-    fn relational_sync_readiness_preserves_exact_oid_freshness_conflicts_and_pending_repairs() {
+    fn relational_sync_readiness_preserves_exact_oid_registration_and_live_runner_conflicts_and_repairs() {
         let db=Connection::open_test(std::path::Path::new(":memory:")).unwrap();
         let sql=format!("WITH cases AS (SELECT n FROM generate_series(0,63) n),
             project_sync_ready AS (SELECT 'p'::text AS project_id,n::text AS runner_id,
                 CASE WHEN n&1=0 THEN 'tip' ELSE 'other' END AS oid,
-                CASE WHEN n&2=0 THEN 1000 ELSE 1 END AS seen_ms FROM cases),
+                 CASE WHEN n&2=0 THEN 1000 ELSE 0 END AS seen_ms FROM cases),
             factory_merger_workers AS (SELECT ''::text AS runner_id,0 AS seen_ms WHERE false),
             live_automatic_runners AS (SELECT n::text AS runner_id,
                 CASE WHEN n&4=0 THEN 1000 ELSE 1 END AS seen_ms FROM cases),
@@ -178,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_does_not_confirm_a_cache_while_a_configured_source_is_missing() {
+    fn stateless_bootstrap_uses_source_events_without_waiting_for_time() {
         let (dir, _, left, right) = history();
         let project: Project = serde_json::from_value(serde_json::json!({
             "id":ProjectId::new(), "revision":1, "name":"Legacy", "repository":"https://example.invalid/repo.git",
@@ -186,28 +186,28 @@ mod tests {
         })).unwrap();
         let mut state = wire::State { bootstrap_ms: 1, ..Default::default() };
         state.observed.insert("runner/cache".into(), left.clone());
-        evaluate_bootstrap(dir.path(), &project, &mut state, 10_000).unwrap();
+        evaluate_bootstrap(dir.path(), &project, &mut state, 1).unwrap();
         assert!(state.head.is_none());
         assert!(state.conflict.is_empty());
         state.observed.insert("external".into(), right.clone());
-        evaluate_bootstrap(dir.path(), &project, &mut state, 10_001).unwrap();
+        evaluate_bootstrap(dir.path(), &project, &mut state, 1).unwrap();
         assert!(state.head.is_none());
         assert_eq!(state.conflict.len(), 2);
         state.observed.insert("external".into(), left.clone());
-        evaluate_bootstrap(dir.path(), &project, &mut state, 10_002).unwrap();
+        evaluate_bootstrap(dir.path(), &project, &mut state, 1).unwrap();
         assert_eq!(state.head, Some(left));
     }
 
     #[test]
-    fn bootstrap_waits_for_a_choice_even_for_cleanly_mergeable_tips() {
+    fn stateless_bootstrap_conflicts_require_a_choice_even_for_cleanly_mergeable_tips() {
         let (dir, _, left, right) = history();
         let mut s = wire::State { bootstrap_ms: 1, ..Default::default() };
         s.observed.insert("one/cache".into(), left.clone());
         evaluate(dir.path(), &mut s, 2).unwrap();
-        assert!(s.head.is_none());
+        assert_eq!(s.head.as_ref(), Some(&left));
         s.observed.insert("two/cache".into(), right.clone());
         evaluate(dir.path(), &mut s, 3).unwrap();
-        assert!(s.head.is_none());
+        assert_eq!(s.head.as_ref(), Some(&left));
         assert!(s.conflict.contains(&left));
         assert!(s.conflict.contains(&right));
         let before = s.clone();
@@ -706,9 +706,12 @@ impl Overview {
         Self::load_receipts(db, states, now, None)
     }
 
-    fn load_receipts(db: &Connection, states: BTreeMap<ProjectId, wire::State>, now: u64, project: Option<ProjectId>) -> Result<Self> {
+    fn load_receipts(db: &Connection, states: BTreeMap<ProjectId, wire::State>, _now: u64, project: Option<ProjectId>) -> Result<Self> {
         let filter = if project.is_some() { " AND r.project_id=$2" } else { "" };
-        let mut args = vec![now.saturating_sub(30_000).max(1).to_value()];
+        // A receipt belongs to a registration and immutable head, not a timer.
+        // The registry fences it by registered_unix_ms; registration deletes
+        // old receipts before admitting that Runner again.
+        let mut args = vec![1u64.to_value()];
         if let Some(project) = project { args.push(project.to_string().to_value()); }
         let mut stmt = db.prepare(&format!("SELECT r.project_id,r.runner_id,r.oid,r.seen_ms FROM project_sync_ready r
             JOIN active_projects p ON p.id=r.project_id WHERE r.seen_ms>=$1{filter}"))?;
@@ -761,7 +764,7 @@ impl Overview {
 const READY_SQL: &str = "SELECT r.runner_id FROM project_sync_ready r
         JOIN (SELECT runner_id,seen_ms FROM live_automatic_runners
             UNION ALL SELECT runner_id,seen_ms FROM factory_merger_workers WHERE runner_id=$4) a ON a.runner_id=r.runner_id
-        WHERE r.project_id=$1 AND r.oid=$2 AND r.seen_ms>=$3 AND a.seen_ms>=$3
+         WHERE r.project_id=$1 AND r.oid=$2 AND r.seen_ms>0 AND a.seen_ms>=$3
          AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=r.project_id)
          AND NOT EXISTS(SELECT 1 FROM project_sync_runner_state s
              WHERE s.project_id=r.project_id AND s.runner_key=r.runner_id
@@ -776,20 +779,31 @@ pub(super) fn ready(db: &Connection, id: ProjectId, runner: Option<RunnerId>, oi
 }
 
 fn save(db: &Transaction<'_>, id: ProjectId, s: &wire::State) -> Result<()> {
-    super::project_sync_storage::save(db,id,s)
+    super::project_sync_storage::save(db,id,s)?;
+    db.wake_sync_on_commit();
+    Ok(())
 }
 
 pub(super) fn git(repo: &Path, args: &[&str]) -> Result<(bool, String)> {
     git_env(repo, args, &[])
 }
 
+#[cfg(test)]
 pub(super) fn commit_distance(repo: &Path, copy: &str, head: &str) -> Option<wire::CommitDistance> {
+    commit_distance_result(repo, copy, head).ok()
+}
+
+pub(super) fn commit_distance_result(repo: &Path, copy: &str, head: &str) -> std::result::Result<wire::CommitDistance, String> {
     if !valid_git_oid(copy) || !valid_git_oid(head) || copy.len() != head.len()
-        || !repo.join("HEAD").is_file() || repo.join("shallow").exists() { return None; }
-    let text = super::read_observations::git_output(repo, &["--no-replace-objects", "rev-list", "--left-right", "--count",
+        { return Err("Git-Abstand: ungültige Commit-ID".into()); }
+    if !repo.join("HEAD").is_file() { return Err("Git-Abstand: Factory-Repository fehlt".into()); }
+    if repo.join("shallow").exists() { return Err("Git-Abstand: Repository enthält nur einen Teil der Historie".into()); }
+    let text = super::read_observations::git_output_result(repo, &["--no-replace-objects", "rev-list", "--left-right", "--count",
         &format!("{copy}...{head}"), "--"])?;
-    let (ahead, behind) = text.trim().split_once('\t')?;
-    Some(wire::CommitDistance { ahead: ahead.parse().ok()?, behind: behind.parse().ok()? })
+    let invalid = || "Git-Abstand: ungültige rev-list-Ausgabe".to_owned();
+    let (ahead, behind) = text.trim().split_once('\t').ok_or_else(invalid)?;
+    Ok(wire::CommitDistance { ahead: ahead.parse().map_err(|_|invalid())?,
+        behind: behind.parse().map_err(|_|invalid())? })
 }
 
 pub(super) fn git_command(repo: &Path) -> Command {
@@ -871,13 +885,13 @@ pub(super) fn ancestor(repo: &Path, left: &str, right: &str) -> Result<bool> {
     merge_succeeded(&git_output(repo,&["merge-base","--is-ancestor",left,right],&[])?)
 }
 
-fn evaluate(_repo: &Path, s: &mut wire::State, now: u64) -> Result<()> {
+fn evaluate(_repo: &Path, s: &mut wire::State, _now: u64) -> Result<()> {
     let mut tips = s.observed.iter().filter(|(key, tip)| s.replace.get(*key) != Some(*tip))
         .map(|(_, oid)| oid.clone()).collect::<Vec<_>>();
     if let Some(head) = &s.head { tips.push(head.clone()); }
     tips.sort();
     tips.dedup();
-    if tips.len() == 1 && now >= s.bootstrap_ms.saturating_add(5_000) {
+    if tips.len() == 1 {
         s.head = tips.first().cloned();
     }
     s.conflict = if tips.len() > 1 { tips } else { Vec::new() };
@@ -1177,10 +1191,12 @@ impl Store {
             .collect::<std::collections::BTreeSet<_>>();
         let observations = commits.iter().map(|oid|
             ((*oid).to_owned(),self.distance_observation(id,head,oid))).collect();
+        let errors = commits.iter().filter_map(|oid|
+            self.distance_error(id,head,oid).map(|error|((*oid).to_owned(),error))).collect();
         let distances = commits.into_iter()
             .filter_map(|oid| self.observed_distance(id, head, oid).map(|distance| (oid.to_owned(), distance)))
             .collect();
-        wire::CommitComparison { head: head.into(), distances, observations }
+        wire::CommitComparison { head: head.into(), distances, observations, errors }
     }
 
     pub(crate) fn sync_projects(&self, runner: RunnerId) -> Result<Vec<wire::Project>> {
@@ -1213,19 +1229,17 @@ impl Store {
 
     /// Automatic bootstrap/recovery, never called by runner polling. Compute
     /// against a read snapshot, then recheck both inputs in a short transaction.
-    pub fn refresh_project_sync_step(&self) -> Result<()> {
-        let after=self.4.lock().map_err(|_|StoreError::Internal)?.sync_after.clone();
+    pub fn refresh_project_sync_step(&self, id: ProjectId) -> Result<()> {
         let input = {
             let db=self.0.read().map_err(|_|StoreError::Internal)?;
             let projects=super::relational::query_projects(&db,"WHERE NOT p.deleted
-                AND ($1::text IS NULL OR p.id>$1) AND (
+                AND p.id=$1 AND (
                     EXISTS(SELECT 1 FROM project_setups s WHERE s.project_id=p.id)
                     OR p.repository='factory:managed' OR p.repository LIKE 'https://%'
                     OR p.repository LIKE 'ssh://%' OR p.repository LIKE 'git@%')
-                ORDER BY p.id LIMIT 1",[after])?;
+                ORDER BY p.id",[id.to_string()])?;
             projects.into_iter().map(|p|Ok((state(&db,p.id)?,p))).collect::<Result<Vec<_>>>()?
         };
-        self.4.lock().map_err(|_|StoreError::Internal)?.sync_after=input.last().map(|(_,p)|p.id.to_string());
         for (before,p) in input {
             let mut next=before.clone().unwrap_or_default();
             if !next.conflict.is_empty() || next.head.is_none() && next.bootstrap_ms!=0 {
@@ -1238,7 +1252,8 @@ impl Store {
             let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
             let db=connection.transaction()?;
             if project(&db,p.id)?.revision!=p.revision || state(&db,p.id)?!=before {
-                continue; // An intervening action wins; the periodic worker retries.
+                // The committed intervening event has queued another pass.
+                continue;
             }
             if before.as_ref()!=Some(&next) {
                 next.revision=next.revision.checked_add(1).ok_or(StoreError::Internal)?;

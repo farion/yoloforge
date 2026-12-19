@@ -10,8 +10,47 @@ separat über `POST /v1/desktop/tab-activity`. Der grüne Haken setzt einen best
 aktuelle Checkout-Bestätigungen der Online-Runner und keine offenen Abgleiche
 bei den aktiven Desktop-Kopien voraus. Ein beobachteter Commit allein genügt
 nicht. Der Menüeintrag bleibt einzeilig. Laufende Abgleiche erscheinen als
-blaues, drehendes Zahnrad; wartende Abgleiche und automatische Wiederholungen
-werden nicht als Fehler angezeigt.
+blaues, drehendes Zahnrad. Eingereihte Reparaturen warten gelb auf den
+Runner-Start, konkrete Syncfehler erscheinen rot, erforderliche Nutzeraktionen
+lila. Ohne gemeldete Aktivität wird keine laufende Verarbeitung behauptet.
+
+### Ereignisgesteuerte Verarbeitung in `factoryd`
+
+Projektänderungen, Quell- und Checkout-Meldungen, Setup, Pause/Fortsetzen und
+explizite Wiederholungen der Merger-Vorbereitung lösen die zentrale Verarbeitung
+aus. Die Benachrichtigung erfolgt erst nach erfolgreichem Transaktionsabschluss;
+Rollback und reine Leseanfragen starten keine Arbeit. Pro Projekt werden
+gleichzeitig eingehende Ereignisse zusammengefasst. Ereignisse während eines
+Laufs bleiben für den nächsten Durchlauf vorgemerkt.
+
+Beim Start prüft `factoryd` einmal alle aktiven Projekte. Danach gibt es für
+Syncfortschritt, Git-Beobachtungen und Merger-Vorbereitung kein Zeitintervall,
+keine altersbasierte Wiederholung und keinen periodischen Ersatzcheck.
+Unveränderte erfolgreiche Git-Abstände werden anhand von Projekt, Factory-Head
+und Commit wiederverwendet. Fehlgeschlagene Abfragen können beim nächsten
+Projekt-Ereignis erneut laufen; ihre konkrete Git-Fehlermeldung bleibt sichtbar.
+Nur während einer tatsächlichen Abfrage zeigen Desktop und Android
+„Berechne Git-Abstand“, andernfalls Ergebnis, Fehler oder
+„Kein Git-Abstand vorhanden“.
+
+Runner und lokale Desktop-Kopien prüfen ebenfalls nicht mehr im Zwei- oder
+Fünf-Sekunden-Takt. Ein Verbindungsaufbau startet die Erstprüfung; danach lösen
+bestätigte Factory-Änderungen und native Dateisystemmeldungen neue Arbeit aus.
+Verknüpfte Git-Worktrees beobachten auch ihr tatsächliches Git-Verzeichnis und
+die gemeinsamen Branch-Referenzen. Lesezugriffe, Objektdateien, Git-Logs,
+Indexaktualisierungen und eigene Factory-Tracking-Refs sind keine Auslöser.
+Ein abgeschlossener lokaler Einreichungsauftrag weckt den zuvor durch dessen
+Checkout-Sperre blockierten Abgleich explizit.
+
+`GET /v1/sync-events` beziehungsweise
+`GET /v1/runners/{id}/sync-events` liefern einen Änderungscursor. Transport-
+Keepalives mit unverändertem Cursor erneuern ausschließlich die Verbindung,
+nicht die Git-Prüfung. Checkout-Statusmeldungen lösen keine Rückkopplung zu
+erneuten Client-Prüfungen aus. Ein bestätigter Runner-Commit bleibt innerhalb
+seiner Registrierung gültig; eine neue Registrierung verwirft alte Quittungen.
+Die Anwesenheit eines Desktop-Abonnenten bleibt von seinen Git-Prüfungen
+getrennt, damit ein ruhender, verbundener Checkout nicht nach 30 Sekunden
+fälschlich als offline erscheint.
 
 Allgemeine Integrator-Aufträge, deren Vorbereitung und freie Prompts sind kein
 Git-Projektabgleich. Ihre Aktivität und Blocker bleiben in der Integrator-Ansicht

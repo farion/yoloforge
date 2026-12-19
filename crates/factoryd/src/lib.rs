@@ -1,5 +1,6 @@
 pub mod database;
 pub mod orchestration;
+mod sync_work;
 mod read_diagnostics;
 use axum::{
     extract::{rejection::JsonRejection, Path, Query, Request, State},
@@ -251,6 +252,8 @@ pub fn router_with_shutdown(
             post(model_gateway::cancel),
         )
         .route("/v1/runners/{id}/project-sync", get(project_sync_routes::list))
+        .route("/v1/runners/{id}/sync-events", get(project_sync_routes::runner_sync_events))
+        .route("/v1/sync-events", get(project_sync_routes::sync_events))
         .route("/v1/runners/{id}/checkout-verification", get(project_sync_routes::checkout_verification).post(project_sync_routes::finish_checkout_verification))
         .route("/v1/runners/{id}/sync-storage", post(project_sync_routes::report_sync_storage))
         .route("/v1/runners/{id}/project-sync/{project}", axum::routing::get(project_sync_routes::download)
@@ -970,6 +973,11 @@ async fn register(
         Ok(Err(err)) => return db_error(err, RequestId::new()),
         Err(_) => return db_error(StoreError::Internal, RequestId::new()),
     };
+    let sync_store = app.store.clone();
+    let sync_runner = body.id;
+    if !matches!(tokio::task::spawn_blocking(move ||sync_store.invalidate_runner_sync(sync_runner)).await, Ok(Ok(()))) {
+        return db_error(StoreError::Internal, RequestId::new());
+    }
     if body
         .capabilities
         .iter()
@@ -1042,6 +1050,7 @@ async fn register(
         },
     );
     registry.revision.0 += 1;
+    app.store.signal_sync_event();
     registration(&app, id).into_response()
 }
 /// Only the instance that holds the registration ID can release it, so a live

@@ -4238,6 +4238,9 @@ impl App {
                     }
                 }
                 Event::LocalSyncFailure(project,error)=>{
+                    self.clear_local_copy_error(project);
+                    let id=self.push_toast(ToastKind::Error,self.toast_logo(Some(project)),error.clone());
+                    self.local_copy_error_toasts.insert(project,id);
                     let error=format!("Local checkout {project}: {error}");
                     if self.action_errors.last().is_none_or(|(_,old)|old!=&error) {
                         self.action_errors.push((crate::overview::now_ms(),error));

@@ -394,7 +394,7 @@ mod tests {
         impl Drop for Attempt {
             fn drop(&mut self) { let _ = self.0.send(()); }
         }
-        let _sync = crate::connected_sync::spawn(lease.connection(), Duration::from_secs(60), move || {
+        let _sync = crate::connected_sync::spawn(lease.connection(), move || {
             let (started, released) = (started.clone(), released.clone());
             async move {
                 let _attempt = Attempt(released);

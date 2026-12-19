@@ -80,9 +80,11 @@ impl Store {
 
     pub(crate) fn local_targets(&self, project: ProjectId, query: wire::TargetQuery) -> Result<wire::TargetPage> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
-        let mut entries=db.prepare("SELECT desktop_id,name,path,commit_oid,phase,seen_ms
+        let mut entries=db.prepare("SELECT desktop_id,name,path,commit_oid,phase,
+            CASE WHEN desktop_id=ANY($3::text[]) THEN $4 ELSE seen_ms END
             FROM project_local_targets WHERE project_id=$1 AND desktop_id>$2 ORDER BY desktop_id LIMIT 17")?
-            .query_map(params![project.to_string(),query.after.unwrap_or_default()],|row|Ok(wire::LocalTarget {
+            .query_map(params![project.to_string(),query.after.unwrap_or_default(),
+                db.connected_sync_desktops(),crate::unix_ms()],|row|Ok(wire::LocalTarget {
                 desktop: row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 name:row.get(1)?,path:row.get(2)?,commit:row.get(3)?,
                 phase:match row.get::<_,String>(4)?.as_str() {

@@ -112,9 +112,41 @@ public class ProjectSyncTest {
         assertEquals("Abgezweigt: +2 / −1",sync.distance("fork",sync.comparison));
         assertEquals("Voraus: 4",sync.distance("ahead",sync.comparison));
         assertEquals("Aktuell",sync.distance("main",null));
-        assertEquals("Git-Vergleich wartet auf Hintergrundverarbeitung",sync.distance("unreported",sync.comparison));
+        assertEquals("Kein Git-Abstand vorhanden",sync.distance("unreported",sync.comparison));
         comparison.put("head","different");
-        assertEquals("Git-Vergleich wartet auf Hintergrundverarbeitung",sync.distance("old",sync.comparison));
+        assertEquals("Kein Git-Abstand vorhanden",sync.distance("old",sync.comparison));
+    }
+
+    @Test public void distanceShowsOnlyActualWorkAndTheConcreteGitError() throws Exception {
+        JSONObject comparison=new JSONObject().put("head","main").put("distances",new JSONObject());
+        JSONObject observations=new JSONObject();
+        comparison.put("observations",observations);
+        ProjectSync sync=ProjectSync.fromStatus(new JSONObject()
+            .put("state",new JSONObject().put("head","main")).put("comparison",comparison),"p",true);
+        assertEquals("Kein Git-Abstand vorhanden",sync.distance("copy",comparison));
+        observations.put("copy","pending");
+        assertEquals("Kein Git-Abstand vorhanden",sync.distance("copy",comparison));
+        observations.put("copy","running");
+        assertEquals("Berechne Git-Abstand",sync.distance("copy",comparison));
+        observations.put("copy","failed");
+        comparison.put("errors",new JSONObject().put("copy","fatal: bad object copy"));
+        assertEquals("fatal: bad object copy",sync.distance("copy",comparison));
+        comparison.put("head","old");
+        assertEquals("Kein Git-Abstand vorhanden",sync.distance("copy",comparison));
+        assertEquals(FactoryStyle.MUTED,ProjectSync.Status.UNKNOWN.color());
+        assertEquals(FactoryStyle.RED,ProjectSync.Status.RETRYING.color());
+    }
+
+    @Test public void queuedRepairIsNotRunningWork() throws Exception {
+        String runner=java.util.UUID.randomUUID().toString();
+        JSONObject evidence=new JSONObject().put("applied","main").put("confirmed",true);
+        JSONObject response=new JSONObject().put("state",new JSONObject().put("head","main")
+            .put("repairs",new JSONObject().put(runner,java.util.UUID.randomUUID().toString())))
+            .put("runners",new JSONArray().put(new JSONObject().put("id",runner).put("connection","online")
+                .put("project_sync_status",new JSONObject().put("p",evidence))));
+        assertEquals(ProjectSync.Status.QUEUED,ProjectSync.fromStatus(response,"p",true).summary);
+        evidence.put("syncing",true);
+        assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,"p",true).summary);
     }
 
     @Test public void localChangesNeverHidePendingFactoryCheckoutEvenWithCurrentRunners() throws Exception {

@@ -27,6 +27,77 @@ def function(path, name):
 
 
 class ReadBoundaries(unittest.TestCase):
+    def test_native_sync_has_no_replacement_polling(self):
+        body = function("crates/factory-gui/src/backend.rs", "configure_local_copies")
+        for timer in ("sleep(", "interval(", ".tick()"):
+            self.assertNotIn(timer, body)
+        self.assertIn("FileChanges::new(", body)
+        self.assertIn("wait_sync_event(", body)
+        runner = function("crates/factory-runner/src/project_sync.rs", "run")
+        self.assertIn("FileChanges::new(", runner)
+        self.assertIn("wait_sync_event(", runner)
+        for timer in ("sleep(", "interval(", ".tick()"):
+            self.assertNotIn(timer, runner)
+        self.assertNotIn("tokio::time::sleep", source("crates/factory-runner/src/connected_sync.rs"))
+        watcher = source("crates/factory-platform/src/file_changes.rs")
+        self.assertIn("recommended_watcher(", watcher)
+        self.assertNotIn("PollWatcher", watcher)
+
+    def test_client_sync_events_are_commit_scoped_not_checkout_receipt_feedback(self):
+        text = source("crates/factoryd/src/database.rs")
+        commit = text.split("pub fn commit(mut self)", 1)[1].split("impl Drop", 1)[0]
+        self.assertLess(commit.index('execute_batch("COMMIT")'), commit.index("wakeups.sync.signal()"))
+        self.assertNotIn("wake_sync_on_commit",function("crates/factoryd/src/store/sync_targets.rs", "report_local_target"))
+        self.assertIn("cursor != after",function("crates/factory-protocol/src/client.rs", "changed_sync_cursor"))
+        self.assertIn("invalidate_runner_sync",function("crates/factoryd/src/lib.rs", "register"))
+        self.assertNotIn("saturating_sub(30_000)",function("crates/factoryd/src/store/project_sync.rs", "load_receipts"))
+
+    def test_project_sync_worker_is_exclusively_event_driven(self):
+        main = source("crates/factoryd/src/main.rs")
+        worker = main.split("let observation_worker = {", 1)[1].split("let scheduler_wakeup", 1)[0]
+        self.assertIn("initialize_sync_work()", worker)
+        self.assertIn("next_sync_work().await", worker)
+        for periodic in ("interval(", "sleep(", ".tick()", "timeout("):
+            self.assertNotIn(periodic, worker)
+        for operation in ("refresh_project_sync_step(project)", "refresh_read_observations(project)",
+                          "prepare_project_merger_step(project)"):
+            self.assertIn(operation, worker)
+        for path, name in [
+            ("crates/factoryd/src/store/project_sync.rs", "refresh_project_sync_step"),
+            ("crates/factoryd/src/store/read_observations.rs", "refresh_read_observations"),
+            ("crates/factoryd/src/store/project_merger.rs", "prepare_project_merger_step"),
+        ]:
+            body = function(path, name)
+            self.assertIn("ProjectId", body)
+            self.assertNotIn("after", body)
+        observations = function("crates/factoryd/src/store/read_observations.rs", "refresh_read_observations")
+        self.assertNotIn("work == 8", observations)
+        due = function("crates/factoryd/src/store/read_observations.rs", "due")
+        self.assertNotIn(".elapsed(", due)
+        evaluate = function("crates/factoryd/src/store/project_sync.rs", "evaluate")
+        self.assertNotIn("5_000", evaluate)
+
+    def test_sync_events_publish_after_commit_not_after_rollback(self):
+        text = source("crates/factoryd/src/database.rs")
+        commit = text.split("pub fn commit(mut self)", 1)[1].split("impl Drop", 1)[0]
+        self.assertLess(commit.index('execute_batch("COMMIT")'), commit.index("publish_sync_work()"))
+        rollback = text.split("impl Drop for Transaction", 1)[1].split("pub struct Statement", 1)[0]
+        self.assertIn("sync_projects.borrow_mut().clear()", rollback)
+        atomic = function("crates/factoryd/src/database.rs", "atomic_journal_write")
+        self.assertIn("sync_before", atomic)
+        self.assertIn("if !nested { self.publish_sync_work(); }", atomic)
+        event = function("crates/factoryd/src/store/structured_storage.rs", "insert_event_in")
+        self.assertLess(event.index("save_event("), event.index("sync_project_on_commit("))
+
+    def test_both_sync_views_do_not_invent_background_work(self):
+        for path in ["crates/factory-gui/src/project_sync_view.rs",
+                     "android/app/src/main/java/dev/yoloforge/mobile/ProjectSync.java"]:
+            text = source(path)
+            self.assertNotIn("Hintergrundverarbeitung", text)
+            self.assertNotIn("automatische Wiederholung folgt", text)
+            self.assertIn("Berechne Git-Abstand", text)
+            self.assertIn("Kein Git-Abstand vorhanden", text)
+
     def test_runner_poll_only_reads(self):
         body = function("crates/factoryd/src/store/project_sync.rs", "sync_projects")
         self.assertIn("self.0.read()", body)
@@ -40,7 +111,7 @@ class ReadBoundaries(unittest.TestCase):
             self.assertNotIn(forbidden, body)
         maintenance = function("crates/factoryd/src/store/project_merger.rs", "prepare_project_merger_step")
         self.assertIn("prepared(", maintenance)
-        self.assertIn("prepare_project_merger_step()", source("crates/factoryd/src/main.rs"))
+        self.assertIn("prepare_project_merger_step(project)", source("crates/factoryd/src/main.rs"))
 
     def test_release_gets_do_not_expire(self):
         for name in ("overview", "detail"):

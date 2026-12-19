@@ -1607,25 +1607,16 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
     let mut next_presence = std::time::Instant::now();
     let mut mcp_probe: Option<tokio::task::JoinHandle<()>> = None;
     let mut next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
-    let _project_sync = connected_sync::spawn(connection.clone(), Duration::from_secs(2), {
+    let _project_sync = connected_sync::spawn(connection, {
         let (client, args, journal) = (client.clone(), args.clone(), journal.path().to_owned());
         move || {
             let (client, args, journal) = (client.clone(), args.clone(), journal.clone());
-            async move { let _ = project_sync::step(&client, &args, registration, &journal).await; }
-        }
-    });
-    let _checkout_verification = connected_sync::spawn(connection.clone(), Duration::from_secs(2), {
-        let (client, args) = (client.clone(), args.clone());
-        move || {
-            let (client, args) = (client.clone(), args.clone());
-            async move { project_sync::check_personal_path(&client, &args, registration).await; }
-        }
-    });
-    let _external_sync = connected_sync::spawn(connection, Duration::from_secs(5), {
-        let (client, args) = (client.clone(), args.clone());
-        move || {
-            let (client, args) = (client.clone(), args.clone());
-            async move { let _ = project_sync::step_external(&client, &args, registration).await; }
+            async move {
+                if let Err(error) = project_sync::run(&client, &args, registration, &journal).await {
+                    eprintln!("Projekt-Sync gestoppt: {error:#}; warte auf Wiederverbindung");
+                    project_sync::report_worker_failure(&client,&args,registration,&error).await;
+                }
+            }
         }
     });
                       loop {
