@@ -920,7 +920,7 @@ final class IntentFlow {
             case "waiting_turn" -> new DirectActivity("Prompt wartet auf den aktuellen Turn",false);
             case "working" -> new DirectActivity("Überlege …",true);
             case "needs_input" -> new DirectActivity("Eingabe nötig",false);
-            case "finalizing" -> new DirectActivity("Git-/Factory-Verarbeitung läuft",true);
+            case "finalizing" -> new DirectActivity("Turn wird abgeschlossen",true);
             case "recovering" -> new DirectActivity("Session wird wiederhergestellt",true);
             case "paused" -> new DirectActivity("Projekt pausiert",false);
             case "retry" -> new DirectActivity("Automatischer Wiederholungsversuch: "+field(state,"detail"),false,true);
