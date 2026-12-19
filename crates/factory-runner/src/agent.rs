@@ -1146,7 +1146,9 @@ async fn advance(
                     && prior.runtime == execution.runtime,
                 "Continuation predecessor identity or completion differs"
             );
-            if !previous.archive.finished && spec.discussion && spec.manual_turn
+            let locally_captured = factory_protocol::interactive::background_archive(&previous.command)
+                && previous.reported && journal.has_conversation_archive(previous.command.id);
+            if !previous.archive.finished && !locally_captured && spec.discussion && spec.manual_turn
                 // Older journals did not persist the discussion flag. The
                 // server validates it on the pinned predecessor at admission.
                 && previous.command.agent_spec.as_ref().is_some_and(|prior| prior.read_only)
@@ -1162,7 +1164,8 @@ async fn advance(
                 && previous.command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some())
                 && matches!(&previous.result, Some(CommandOutput::Agent { agent })
                     if agent.summary.starts_with(factory_protocol::releases::CONTINUATION_NOT_SENT));
-            ensure!(previous.archive.finished || unsent, "Continuation predecessor archive is incomplete");
+            ensure!(previous.archive.finished || locally_captured || unsent,
+                "Continuation predecessor has neither a local capture nor a delivered archive");
             let waiting = refresh_session_questions(client, record).await?;
             tokio::task::block_in_place(|| journal.save(record))?;
             if let Some(progress) = continuation_busy(client, &command).await? {

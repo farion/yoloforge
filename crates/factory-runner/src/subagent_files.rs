@@ -16,10 +16,18 @@ pub(crate) async fn capture(factory: &FactoryClient, record: &Record, args: &Arg
         Ok(((spool,path),ArchiveBlob {sha256,bytes,uri:reference.uri,name:reference.name,mime:reference.mime,
             message_id:reference.message_id,source_revision:1,captured_unix_ms:0}))
     })?;
+    upload_spooled(factory, record, registration, session_id, &crate::archive_blobs::Pending {
+        file, offset: 0, path: spool.1.clone(),
+    }).await
+}
+
+pub(crate) async fn upload_spooled(factory: &FactoryClient, record: &Record,
+    registration: RegistrationId, session_id: &str, pending: &crate::archive_blobs::Pending) -> Result<()> {
+    let file = &pending.file;
     let mut offset=0;
     while offset<file.bytes {
         let bytes=tokio::task::block_in_place(|| -> Result<_> {
-            let mut input=std::fs::File::open(&spool.1)?;
+            let mut input=std::fs::File::open(&pending.path)?;
             input.seek(SeekFrom::Start(offset))?;
             let mut bytes=vec![0; ((file.bytes-offset) as usize).min(ARCHIVE_CHUNK_LIMIT)];
             input.read_exact(&mut bytes)?;

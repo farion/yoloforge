@@ -27,6 +27,7 @@ mod input_files;
 mod input_purges;
 mod agent_session_cleanup;
 mod archive;
+mod conversation_archive;
 mod draft_reset;
 mod direct_cleanup;
 mod subagent_files;
@@ -183,28 +184,11 @@ async fn report_inner(
 ) -> Result<()> {
     let effective = setup::effective(args, &record.command)?;
     let args = &effective;
-    let bundle = match &record.result {
-        Some(CommandOutput::Checkpoint { checkpoint }) => Some((checkpoint, None)),
-        Some(CommandOutput::Agent { .. }) if record.command.agent_spec.as_ref().is_some_and(|s| s.role == factory_protocol::directs::ROLE) =>
-            record.checkpoint.as_ref().and_then(|p| p.artifact.as_ref()).map(|a| (a,Some(a.commit.as_str()))),
-        _ => None,
-    };
-    if let Some((checkpoint, snapshot)) = bundle {
-        let bytes = tokio::task::block_in_place(|| checkpoint::bundle_bytes(checkpoint))?;
-        let receipt = client
-            .upload_snapshot_bundle(
-                record.command.runner_id,
-                registration,
-                record.command.id,
-                record.command.ownership_epoch,
-                snapshot,
-                bytes,
-            )
-            .await.with_context(|| format!("Uploading snapshot bundle for command {}", record.command.id))?;
-        anyhow::ensure!(
-            receipt.sha256 == checkpoint.bundle_sha256 && receipt.bytes == checkpoint.bundle_bytes,
-            "Factory bundle receipt differs"
-        );
+    let conversational = factory_protocol::interactive::background_archive(&record.command);
+    if conversational {
+        conversation_archive::capture(journal, &mut record, args).await?;
+    } else {
+        upload_result_bundle(client, registration, &record).await?;
     }
     if termination::process(client, journal, &mut record, args, registration).await
         .with_context(|| format!("Checking termination before reporting command {}", record.command.id))? {
@@ -222,7 +206,7 @@ async fn report_inner(
         .with_context(|| format!("Checking compaction before reporting command {}", record.command.id))? {
         return Ok(());
     }
-    let archived = if publication::is_approved_publication(&record.command) {
+    let archived = if conversational || publication::is_approved_publication(&record.command) {
         Ok(true)
     } else {
         archive::step(client, journal, &mut record, args, registration).await
@@ -240,8 +224,12 @@ async fn report_inner(
         archived?;
         return Ok(());
     }
-    sync_excerpt(client, registration, &record).await
-        .with_context(|| format!("Reporting session excerpt for command {}", record.command.id))?;
+    // Excerpts are a live preview, not a prerequisite for native continuation.
+    // A frozen conversational archive delivers the complete text in background.
+    if !conversational {
+        sync_excerpt(client, registration, &record).await
+            .with_context(|| format!("Reporting session excerpt for command {}", record.command.id))?;
+    }
     if matches!(&record.result, Some(CommandOutput::Agent { agent })
         if publication_was_confirmed(&agent.summary))
     {
@@ -301,6 +289,33 @@ async fn report_inner(
         eprintln!("Decision session archival deferred for {}: {error}", record.command.id);
     }
     println!("Command {} result confirmed", record.command.id);
+    Ok(())
+}
+
+async fn upload_result_bundle(client: &FactoryClient, registration: RegistrationId, record: &Record) -> Result<()> {
+    let bundle = match &record.result {
+        Some(CommandOutput::Checkpoint { checkpoint }) => Some((checkpoint, None)),
+        Some(CommandOutput::Agent { .. }) if record.command.agent_spec.as_ref().is_some_and(|s| s.role == factory_protocol::directs::ROLE) =>
+            record.checkpoint.as_ref().and_then(|p| p.artifact.as_ref()).map(|a| (a,Some(a.commit.as_str()))),
+        _ => None,
+    };
+    if let Some((checkpoint, snapshot)) = bundle {
+        let bytes = tokio::task::block_in_place(|| checkpoint::bundle_bytes(checkpoint))?;
+        let receipt = client
+            .upload_snapshot_bundle(
+                record.command.runner_id,
+                registration,
+                record.command.id,
+                record.command.ownership_epoch,
+                snapshot,
+                bytes,
+            )
+            .await.with_context(|| format!("Uploading snapshot bundle for command {}", record.command.id))?;
+        anyhow::ensure!(
+            receipt.sha256 == checkpoint.bundle_sha256 && receipt.bytes == checkpoint.bundle_bytes,
+            "Factory bundle receipt differs"
+        );
+    }
     Ok(())
 }
 
