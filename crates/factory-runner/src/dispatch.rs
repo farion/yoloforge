@@ -33,6 +33,16 @@ impl Scope {
     }
 
     fn blocker(&self, other: &Self) -> Option<policy::Blocker> {
+        // Existing-checkout Chats have no Factory workspace plan and do not
+        // participate in Factory Git/worktree reservations. Treating their
+        // absent plan as an unknown worktree starves them behind unrelated
+        // work forever. Native session/stream ordering still applies.
+        if independent_sessions(&self.command, &other.command)
+            && self.command.stream_id != other.command.stream_id
+            && (factory_protocol::directs::uses_checkout(&self.command)
+                || factory_protocol::directs::uses_checkout(&other.command)) {
+            return None;
+        }
         // Recovery without an execution journal only observes/reports; it
         // never opens a worktree or sends a prompt. Its missing Git binding
         // must not reserve the whole runner while unrelated reviews wait.
@@ -146,7 +156,8 @@ impl Lanes {
             return Ok(());
         }
         let scope = Scope { command: command.clone(),
-            plan: journal.workspace_plan(&workspace::key(command))?,
+            plan: if factory_protocol::directs::uses_checkout(command) { None }
+                else { journal.workspace_plan(&workspace::key(command))? },
             observation_only: journal.record(command.id)?.is_some_and(|r| r.recovery_required) };
         if let Some(reason) = self.blocker(&scope) {
             let detail = reason.detail();
@@ -261,6 +272,50 @@ mod tests {
         Scope { command, plan: Some(plan), observation_only: false }
     }
 
+    fn checkout_chat(project: ProjectId) -> Scope {
+        let mut chat = scope(project, "unused-factory-plan");
+        let spec = chat.command.workspace_spec.as_mut().unwrap();
+        spec.branch = factory_protocol::directs::CHECKOUT_WORKSPACE.into();
+        spec.setup = Some(ProjectSetup {
+            runner_id: chat.command.runner_id, repository_source: String::new(),
+            repository_path: "/personal/project".into(), service_registration: String::new(), harness: None,
+        });
+        chat.plan = None;
+        chat
+    }
+
+    #[test]
+    fn existing_checkout_chats_do_not_require_or_reserve_factory_worktrees() {
+        let project = ProjectId::new();
+        let mut chat = checkout_chat(project);
+        let mut factory = scope(project, "worktrees/intent");
+        factory.command.agent_spec.as_mut().unwrap().role = "implementer".into();
+        for kind in [CommandKind::RunAgent, CommandKind::PrepareWorkspace, CommandKind::TargetGit] {
+            factory.command.kind = kind;
+            for known_plan in [true, false] {
+                if !known_plan { factory.plan = None; }
+                assert_eq!(chat.blocker(&factory), None, "Chat cannot need a Factory plan: {kind:?}");
+                assert_eq!(factory.blocker(&chat), None, "Chat cannot reserve Factory Git access: {kind:?}");
+            }
+        }
+        assert_eq!(chat.blocker(&checkout_chat(project)), None);
+        chat.command.kind = CommandKind::PrepareWorkspace;
+        chat.command.agent_spec = None;
+        assert_eq!(chat.blocker(&factory), None, "Directory binding also needs no Git lane");
+        assert_eq!(factory.blocker(&chat), None);
+
+        factory.command.stream_id = chat.command.stream_id;
+        assert!(chat.blocker(&factory).is_some(), "Preparation and prompt of one Chat stay ordered");
+        factory.command.stream_id = StreamId::new();
+        chat.command.kind = CommandKind::RunAgent;
+        factory.command.kind = CommandKind::RunAgent;
+        factory.command.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+            root_command_id: chat.command.id, previous_command_id: chat.command.id,
+        });
+        assert_eq!(chat.blocker(&factory), Some(policy::Blocker::Session));
+        assert_eq!(factory.blocker(&chat), Some(policy::Blocker::Session));
+    }
+
     #[tokio::test]
     async fn slow_command_does_not_block_new_chat_in_same_project() {
         let project = ProjectId::new();
@@ -275,10 +330,11 @@ mod tests {
             (Ok(true), Output::new())
         });
         waiting.await.unwrap();
-        let chat = scope(project, "worktrees/chat");
+        let chat = checkout_chat(project);
         assert!(lanes.blocker(&chat).is_none());
-        let mut preparation = scope(project, "worktrees/new");
+        let mut preparation = checkout_chat(project);
         preparation.command.kind = CommandKind::PrepareWorkspace;
+        preparation.command.agent_spec = None;
         preparation.plan = None;
         assert!(lanes.blocker(&preparation).is_none());
         let (started, received) = tokio::sync::oneshot::channel();
