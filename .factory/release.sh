@@ -14,8 +14,15 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 
 # Factory executes the committed script from a temporary file, with the
 # target checkout as its current directory.
-[[ -n ${FACTORY_RELEASE_ID:-} && -n ${FACTORY_RELEASE_RUNNER_ID:-} ]] ||
-    die 'Dieses Skript über Factory → Releases → Neues Release starten.'
+missing_identity=()
+for identity in FACTORY_RELEASE_ID FACTORY_RELEASE_RUNNER_ID; do
+    [[ -n ${!identity:-} ]] || missing_identity+=("$identity")
+done
+if (( ${#missing_identity[@]} )); then
+    printf 'Release-Umgebung unvollständig; fehlt: %s\n' "${missing_identity[*]}" >&2
+    die 'Dieses Skript über Factory → Releases → Neues Release starten. Bei einem Factory-Lauf die Umgebungsübergabe des ausführenden Runners an Bash prüfen.'
+fi
+unset identity missing_identity
 [[ $(git symbolic-ref --quiet HEAD) == refs/heads/main ]] || die 'Release benötigt den ausgecheckten Branch main.'
 changes=$(git status --porcelain --untracked-files=normal)
 if [[ -n $changes ]]; then

@@ -161,6 +161,9 @@ else:
                                     "FACTORY_INPUT_ANDROID_STORE")):
                     env.pop(name)
             env.update(signing or {})
+            for name in ("FACTORY_RELEASE_ID", "FACTORY_RELEASE_RUNNER_ID"):
+                if env[name] is None:
+                    env.pop(name)
             # Select local instead of Play to exercise the non-Play path.
             if not play:
                 env["FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL"] = "true"
@@ -171,12 +174,21 @@ else:
 
     def test_missing_release_identity_still_blocks_new_and_resumed_paths(self):
         for resume in (False, True):
-            for identity in (("", ""), ("fixture", ""), ("", "fixture")):
+            for identity in (("", ""), ("fixture", ""), ("", "fixture"),
+                             (None, None), ("fixture", None), (None, "fixture")):
                 with self.subTest(resume=resume, identity=identity):
                     result, calls = self.run_fixture(
                         True, resume=resume, release_identity=identity)
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertIn("Dieses Skript über Factory".encode(), result.stderr)
+                    missing = " ".join(
+                        name for name, value in zip(
+                            ("FACTORY_RELEASE_ID", "FACTORY_RELEASE_RUNNER_ID"), identity)
+                        if not value)
+                    self.assertIn(
+                        f"Release-Umgebung unvollständig; fehlt: {missing}\n".encode(),
+                        result.stderr)
+                    self.assertNotIn(b"fixture", result.stderr + result.stdout)
                     self.assertEqual(calls, "", "No setup, preparation or publication")
 
     def test_new_and_resumed_release_use_isolated_tools_before_gate(self):
