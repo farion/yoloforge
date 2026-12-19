@@ -34,8 +34,8 @@ pub fn interactive_turn(prompt: &Value, session: &Value, reply: Option<&Value>,
     active: bool, inbox: bool, questions: bool, now: f64) -> InteractiveTurn {
     use InteractiveTurn::*;
     if questions { return NeedsInput; }
-    if active { return Working; }
     if inbox { return Delivering; }
+    if active { return Working; }
     let Some(created) = time(prompt, "/time/created") else { return Recovering };
     let idle = time(session, "/time/idle");
     let busy = time(session, "/time/busy");
@@ -108,7 +108,8 @@ impl OpenCodeClient {
 
     async fn observe_interactive_turn_once(&self, session: &str, message: &str) -> Result<InteractiveTurn> {
         let inbox = self.session_items(session, "inbox").await?;
-        let pending = !inbox.as_array().context("Invalid OpenCode inbox")?.is_empty();
+        let pending = inbox.as_array().context("Invalid OpenCode inbox")?.iter()
+            .any(|item| item["type"] == "user" && item["id"] == message);
         let prompt = self.message(session, message).await?;
         let mut questions = false;
         for kind in ["form", "permission"] {
@@ -121,9 +122,11 @@ impl OpenCodeClient {
         ensure!(native["id"] == session, "OpenCode session identity differs");
         let active = self.active(session).await?;
         let Some(prompt) = prompt else {
-            return Ok(if questions { InteractiveTurn::NeedsInput } else if active {
+            return Ok(if questions { InteractiveTurn::NeedsInput } else if pending {
+                InteractiveTurn::Delivering
+            } else if active {
                 InteractiveTurn::Working
-            } else if pending { InteractiveTurn::Delivering } else { InteractiveTurn::Recovering });
+            } else { InteractiveTurn::Recovering });
         };
         ensure!(prompt["id"] == message && prompt["type"] == "user", "OpenCode prompt identity differs");
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as f64;
@@ -178,9 +181,9 @@ async fn interactive_reconciliation_retries_reads_and_wakes_only_the_oldest_inpu
         reply: Option<Value>,
         outcome: Option<&'static str>,
     }
-    for scenario in ["stopped","result","reply","old_reply","question","active","restart","inbox","race","delayed_result"] {
+    for scenario in ["stopped","result","reply","old_reply","question","active","restart","inbox","queued","queued_active","race","delayed_result"] {
         let native=Arc::new(Mutex::new(Native {
-            active:scenario=="active",questions:scenario=="question",
+            active:matches!(scenario,"active"|"queued_active"),questions:scenario=="question",
             unavailable:scenario=="restart",execution_race:scenario=="race",
             reply:matches!(scenario,"reply"|"old_reply").then(||json!({
                 "id":"msg_reply","type":"assistant","finish":"stop",
@@ -190,7 +193,9 @@ async fn interactive_reconciliation_retries_reads_and_wakes_only_the_oldest_inpu
             inbox:if scenario=="inbox" {vec![
                 json!({"id":"msg_first","type":"user"}),
                 json!({"id":"msg_second","type":"user"}),
-            ]} else {vec![]},
+            ]} else if matches!(scenario,"queued"|"queued_active") {
+                vec![json!({"id":"msg_current","type":"user"})]
+            } else {vec![]},
             ..Native::default()
         }));
         let router=Router::new()
@@ -240,7 +245,8 @@ async fn interactive_reconciliation_retries_reads_and_wakes_only_the_oldest_inpu
                 "result"|"reply"=>InteractiveTurn::Succeeded,
                 "question"=>InteractiveTurn::NeedsInput,
                 "active"=>InteractiveTurn::Working,
-                "inbox"=>InteractiveTurn::Delivering,
+                "inbox"=>InteractiveTurn::Stopped,
+                "queued"|"queued_active"=>InteractiveTurn::Delivering,
                 "race"=>InteractiveTurn::Recovering,
                 _=>InteractiveTurn::Stopped,
             };

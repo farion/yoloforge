@@ -1,0 +1,27 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling factory-gui v0.2.103 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/aed1fc7e4d9a450eb68e4c2a46d3661c/crates/factory-gui)
+    Finished `test` profile [unoptimized] target(s) in 17.23s
+     Running unittests src/main.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/cf115f9998725a37417121298e32751784411fb96f77ac542cc6fffd245541a9/debug/deps/yoloforge_gui-b990059441ce0105)
+
+running 16 tests
+test directs::tests::completed_answer_preserves_server_decision_until_handled ... ok
+test directs::tests::navigation_plus_buttons_use_primary_fill_and_hover_above_the_row ... ok
+test directs::tests::legacy_directs_indicator_prioritizes_input_in_the_selected_project ... ok
+test directs::tests::failed_native_turn_is_not_input_needed_and_missing_scoped_commands_do_not_lock_deletion ... ok
+test directs::tests::new_chat_can_select_a_server_runner_without_checkout_binding ... ok
+test directs::tests::executed_action_stays_disabled_after_settings_reload ... ok
+test directs::tests::a_completed_direct_answer_can_open_an_editable_follow_up_without_a_request ... ok
+test directs::tests::indexed_chat_badge_uses_project_total_and_hides_zero_or_missing_totals ... ok
+test directs::tests::shared_server_state_outranks_native_idle_for_every_interactive_role ... ok
+test directs::tests::queue_wait_outranks_native_idle_and_exposes_retry_details ... ok
+test directs::tests::engineer_starts_on_factory_with_all_runners_offline_and_no_checkout_binding ... ok
+test directs::tests::manual_session_create_explains_missing_server_support ... ok
+test directs::tests::direct_intent_is_visible_in_its_tab_and_linked_from_the_inbox ... ok
+test directs::tests::chat_intent_and_draft_confirmations_only_submit_the_requested_save ... ok
+test directs::tests::saved_chat_intents_and_drafts_have_visible_open_actions ... ok
+test directs::tests::directs_list_excludes_intent_work_and_plus_opens_the_confirmed_direct ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 837 filtered out; finished in 0.22s
+

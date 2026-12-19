@@ -1,4 +1,7 @@
 {
+  "Wartet auf Zustellung": ["Wartet auf Zustellung", "Waiting for delivery"],
+  "In Warteschlange": ["In Warteschlange", "Queued"],
+  "Arbeitet": ["Arbeitet", "Working"],
   "Kontingent": ["Kontingent", "Quota"],
   "Status": ["Status", "Status"],
   "Hinweise": ["Hinweise", "Notes"],

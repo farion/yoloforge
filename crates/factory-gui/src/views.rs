@@ -1208,7 +1208,7 @@ impl App {
             Some((s, s.directs.iter().find(|d| Some(d.id) == tab.direct_id)?))) else {
             return match crate::tab_activity::session(self, index) {
                 Some(Queued) => activity(crate::tr!("Warte auf Runner"), BLUE, true),
-                Some(Working) => activity(crate::tr!("Überlege …"), BLUE, true),
+                Some(Working) => activity(crate::tr!("Arbeitet"), BLUE, true),
                 Some(Idle | Done) => activity(crate::tr!("Leerlauf"), MUTED, false),
                 Some(NeedsAnswer) => activity(crate::tr!("Eingabe nötig"), crate::app::PURPLE, false),
                 Some(other) => crate::tab_activity::session_status(other, self.online),
@@ -1219,17 +1219,7 @@ impl App {
     }
 
     pub(crate) fn direct_current_activity(&self, s: &Snapshot, direct: &factory_protocol::directs::Direct, index: Option<usize>) -> design::SessionTabStatus {
-        let mut status = self.direct_current_activity_status(s, direct, index);
-        if status.label.as_deref() == Some(crate::tr!("Überlege …")) && index.is_some_and(|index| {
-            let tab = &self.tabs[index];
-            self.queued_session_prompts.iter().any(|((root, _), (_, execution, prompt))|
-                (*root == tab.root || Some(*root) == tab.direct_id)
-                    && *execution == direct.current_command_id
-                    && prompt.native_message_id.as_ref().is_some_and(|id| !tab.message_positions.contains_key(id)))
-        }) {
-            status.label = Some(crate::tr!("Sende Prompt an OpenCode").into());
-        }
-        status
+        self.direct_current_activity_status(s, direct, index)
     }
 
     fn direct_current_activity_status(&self, s: &Snapshot, direct: &factory_protocol::directs::Direct, index: Option<usize>) -> design::SessionTabStatus {
@@ -1275,7 +1265,7 @@ impl App {
                         }
                         crate::directs::activity(crate::tr!("Warte auf Runner"), BLUE, true)
                     },
-                    Working => crate::directs::activity(crate::tr!("Überlege …"), BLUE, true),
+                    Working => crate::directs::activity(crate::tr!("Arbeitet"), BLUE, true),
                     other => crate::tab_activity::session_status(other, true),
                 };
             }
@@ -3078,7 +3068,8 @@ impl App {
                 use factory_protocol::interactive::InteractiveState as I;
                 return match state {
                     I::NeedsInput=>Glyph(QUESTION,PURPLE,crate::tr!("Braucht Antwort")),
-                    I::WaitingTurn=>design::RunTabStatus::waiting(crate::tr!("Prompt wartet auf den aktuellen Turn")),
+                    I::Delivering=>design::RunTabStatus::waiting(crate::tr!("Wartet auf Zustellung")),
+                    I::WaitingTurn=>design::RunTabStatus::waiting(crate::tr!("In Warteschlange")),
                     I::Retry(_)=>design::RunTabStatus::waiting(crate::tr!("Wartet auf Runner-Rückmeldung")),
                     I::Failed=>Glyph(WARNING,RED,crate::tr!("Fehlgeschlagen")),
                     I::Idle=>Idle,

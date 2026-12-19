@@ -1,8 +1,8 @@
 [
   {"state":{"kind":"preparing"},"de":"Session wird vorbereitet","en":"Preparing session","working":true},
-  {"state":{"kind":"delivering"},"de":"Sende Prompt an OpenCode","en":"Sending prompt to OpenCode","working":true},
-  {"state":{"kind":"waiting_turn"},"de":"Prompt wartet auf den aktuellen Turn","en":"Prompt waiting for the current turn","working":false},
-  {"state":{"kind":"working"},"de":"Überlege …","en":"Thinking …","working":true},
+  {"state":{"kind":"delivering"},"de":"Wartet auf Zustellung","en":"Waiting for delivery","working":false,"color":"amber"},
+  {"state":{"kind":"waiting_turn"},"de":"In Warteschlange","en":"Queued","working":false,"color":"amber"},
+  {"state":{"kind":"working"},"de":"Arbeitet","en":"Working","working":true,"color":"blue"},
   {"state":{"kind":"needs_input"},"de":"Eingabe nötig","en":"Input needed","working":false},
   {"state":{"kind":"finalizing"},"de":"Turn wird abgeschlossen","en":"Finalizing turn","working":true},
   {"state":{"kind":"recovering"},"de":"Session wird wiederhergestellt","en":"Recovering session","working":true},
