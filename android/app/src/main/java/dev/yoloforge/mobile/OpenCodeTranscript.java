@@ -63,6 +63,7 @@ final class OpenCodeTranscript {
     private TextView answerFooter;
     private TextView turnFooter;
     private boolean thinking;
+    private boolean executionEnded;
     private ActivityTurn activityTurn=new ActivityTurn();
     static final class ActivityTurn {
         private boolean ended;
@@ -76,6 +77,25 @@ final class OpenCodeTranscript {
             for(Runnable listener:listeners)listener.run();
             listeners.clear();
         }
+    }
+
+    static boolean executionFinished(JSONObject command){
+        if(command==null)return false;
+        if(List.of("succeeded","failed").contains(command.optString("state")))return true;
+        JSONObject progress=command.optJSONObject("agent_progress");
+        return progress!=null&&List.of("succeeded","failed","interrupted").contains(progress.optString("phase"));
+    }
+
+    OpenCodeTranscript execution(JSONObject command){
+        executionEnded=executionFinished(command);
+        if(executionEnded)activityTurn.complete();
+        return this;
+    }
+
+    private ActivityTurn nextActivityTurn(){
+        ActivityTurn turn=new ActivityTurn();
+        if(executionEnded)turn.complete();
+        return turn;
     }
     record Activity(String kind,JSONObject value,String command,String output,String key,ToolKey toolKey,ActivityTurn turn){
         Activity(String kind,JSONObject value,String command,String output,String key,ToolKey toolKey){
@@ -191,14 +211,15 @@ final class OpenCodeTranscript {
         if("user".equals(role)){
             flushTools();
             turnFooter=null;
-            activityTurn=new ActivityTurn();
+            activityTurn.complete();
+            activityTurn=nextActivityTurn();
         }
         boolean completed=activityTurnComplete(message);
         if(completed)activityTurn.complete();
         appendMessage(message,key,forms,prompt,action);
         if(completed){
             flushTools();
-            activityTurn=new ActivityTurn();
+            activityTurn=nextActivityTurn();
         }
         bluePromptRendered=null;
         if(action!=null){

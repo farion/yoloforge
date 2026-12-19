@@ -523,6 +523,24 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
     display
 }
 
+/// Use execution records as the authority when native history has no idle or
+/// final-response marker. This changes presentation only, never native data.
+pub fn display_rows_with_execution<'a>(
+    rows: &'a [TranscriptRow], versions: bool, snapshot: Option<&factory_protocol::Snapshot>,
+) -> Vec<DisplayRow<'a>> {
+    let mut display = display_rows(rows, versions);
+    let finished: BTreeSet<_> = snapshot.into_iter().flat_map(|snapshot| &snapshot.commands)
+        .filter(|command| agent_execution_finished(command)).map(|command| command.id).collect();
+    for row in &mut display {
+        if let DisplayRow::Activity(items) = row {
+            for item in items {
+                item.turn_complete |= finished.contains(&item.command);
+            }
+        }
+    }
+    display
+}
+
 // A step ending in tool-calls is not a turn ending. Idle markers (including
 // presentation-folded ones) also cover failures and interrupted turns.
 fn activity_turn_complete(message: &Value) -> bool {
@@ -542,7 +560,9 @@ fn completed_activity_turns(rows: &[TranscriptRow]) -> Vec<bool> {
         let TranscriptRow::Message(command, entry) = row else { continue; };
         let turn = turns.entry(*command).or_default();
         if entry.message["type"].as_str().or(entry.message["role"].as_str()) == Some("user") {
-            turn.clear();
+            // A later prompt is an execution boundary even if the previous
+            // turn's idle marker was not archived.
+            for index in turn.drain(..) { completed[index] = true; }
         }
         turn.push(index);
         if activity_turn_complete(&entry.message) {
@@ -702,11 +722,13 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
                 ui.add_space(height);
                 ui.push_id((item.entry.message["id"].as_str(), item.part, index), |ui| {
                     if item.part.is_some() {
-                        archived_tool_row(ui, item.value, item.command, item.entry, item.part, false);
+                        render_tool_row_active(ui, item.value,
+                            Some(ToolSelection::new(item.command, item.entry, item.part, item.value, false)),
+                            TOOL_BACKGROUND, item.running());
                     } else {
                         let source = (!matches!(item.kind, ActivityKind::Instruction))
                             .then(|| ToolSelection::new(item.command, item.entry, None, item.value, false));
-                        native_activity(ui, item.value, source, TOOL_BACKGROUND);
+                        native_activity_with_execution(ui, item.value, source, TOOL_BACKGROUND, item.running());
                     }
                 });
             }
@@ -2251,7 +2273,7 @@ pub(crate) fn preview_lines(app: &mut App, root: CommandId, mut entries: Vec<(Co
     fold_publication_into_footer(&mut entries, app.snapshot.as_deref());
     let mut rows = transcript_rows(entries, app.snapshot.as_deref(), root, None);
     rows.retain(|row| !matches!(row, TranscriptRow::Question(q) if crate::model::question_blocks_prompt(q)));
-    let rows = display_rows(&rows, false);
+    let rows = display_rows_with_execution(&rows, false, app.snapshot.as_deref());
     let ctx = egui::Context::default();
     crate::app::configure_style(&ctx);
     let session_markdown_cache = std::mem::take(&mut app.markdown_cache);
@@ -2549,7 +2571,11 @@ fn message_content(
                             .show(ui, |ui| markdown(ui, app, text));
                     }),
                     Part::EncryptedReasoning => {}
-                    Part::Tool(tool) => archived_tool_row(ui, tool, command, entry, Some(index), versions),
+                    Part::Tool(tool) => render_tool_row_active(ui, tool,
+                        Some(ToolSelection::new(command, entry, Some(index), tool, versions)), TOOL_BACKGROUND,
+                        tool_running(tool) && !activity_turn_complete(value)
+                            && !app.snapshot.as_ref().is_some_and(|snapshot| snapshot.commands.iter()
+                                .any(|run| run.id == command && agent_execution_finished(run)))),
                     Part::Other(other) => log_line(ui, log_inset, |ui| {
                         if other["type"] == "file" {
                             ui.colored_label(
@@ -2780,6 +2806,10 @@ fn background_shell_result(value: &Value) -> Option<(&str, &str)> {
 }
 
 fn native_activity(ui: &mut egui::Ui, value: &Value, source: Option<ToolSelection>, fill: Color32) {
+    native_activity_with_execution(ui, value, source, fill, tool_running(value));
+}
+
+fn native_activity_with_execution(ui: &mut egui::Ui, value: &Value, source: Option<ToolSelection>, fill: Color32, active: bool) {
     let role = value["type"].as_str().or(value["role"].as_str());
     let result = (role == Some("synthetic")).then(|| background_shell_result(value)).flatten();
     let (title, output) = if let Some((command, output)) = result {
@@ -2794,7 +2824,7 @@ fn native_activity(ui: &mut egui::Ui, value: &Value, source: Option<ToolSelectio
     };
     let mut budget = ToolPreview::new(source.is_some());
     let visible_title = budget.take(&title).unwrap_or("");
-    let block = activity_block(ui, visible_title, role == Some("shell") && tool_running(value), fill, |ui| {
+    let block = activity_block(ui, visible_title, role == Some("shell") && active, fill, |ui| {
         if value["output"]["truncated"] == true {
             ui.colored_label(AMBER, crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
         }
@@ -2930,6 +2960,7 @@ pub(crate) fn tool_row(ui: &mut egui::Ui, part: &Value) {
     render_tool_row(ui, part, None, TOOL_BACKGROUND);
 }
 
+#[cfg(test)]
 fn archived_tool_row(ui: &mut egui::Ui, part: &Value, command: CommandId, entry: &ArchivedMessage, index: Option<usize>, revision: bool) {
     render_tool_row(ui, part, Some(ToolSelection::new(command, entry, index, part, revision)), TOOL_BACKGROUND);
 }
@@ -2962,6 +2993,10 @@ fn tool_heading(name: &str, status: &str, argument: &str) -> String {
 }
 
 fn render_tool_row(ui: &mut egui::Ui, part: &Value, source: Option<ToolSelection>, fill: Color32) {
+    render_tool_row_active(ui, part, source, fill, tool_running(part));
+}
+
+fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Option<ToolSelection>, fill: Color32, active: bool) {
     if native_blocks::question(ui,part) {return;}
     let input = tool_input(part);
     let patches = patch_view::patches(part);
@@ -2992,7 +3027,7 @@ fn render_tool_row(ui: &mut egui::Ui, part: &Value, source: Option<ToolSelection
         .then(|| crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
     let mut budget = ToolPreview::new(source.is_some());
     let heading = tool_heading(name, tool_status(part), summary);
-    let block = activity_block(ui, budget.take(&heading).unwrap_or(""), tool_running(part), fill, |ui| {
+    let block = activity_block(ui, budget.take(&heading).unwrap_or(""), active, fill, |ui| {
         if input.is_null() && output.is_empty() && error.is_none() {
             budget.text(ui, &pretty_tool_value(part));
         }
@@ -5399,6 +5434,54 @@ mod tests {
             let expected = format!("$ Tool-Aufruf ohne Namen · {label}");
             assert!(texts.contains(&expected), "{texts:?}");
         }
+    }
+
+    #[test]
+    fn activity_execution_state_settles_missing_history_markers_without_rewriting_native_tools() {
+        let command = CommandId::new();
+        let rows = [TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+            sequence: 1, sample_revision: 1, captured_unix_ms: 0,
+            message: json!({"id":"partial-tools","type":"assistant","finish":"tool-calls",
+                "content":[{"type":"tool","name":"bash","state":{"status":"running","input":{"command":"test"}}}]}),
+        }))];
+        let mut snapshot: factory_protocol::Snapshot = serde_json::from_value(json!({
+            "protocol_version":1,"server_version":"test","boot_id":factory_core::BootId::new(),
+            "revision":0,"runners":[],"commands":[{
+                "id":command,"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+                "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1
+            }]
+        })).unwrap();
+        let original = match &rows[0] { TranscriptRow::Message(_, entry) => entry.message.clone(), _ => unreachable!() };
+        for state in [CommandState::Accepted, CommandState::Succeeded, CommandState::Failed] {
+            snapshot.commands[0].state = state;
+            let display = display_rows_with_execution(&rows, false, Some(&snapshot));
+            let DisplayRow::Activity(items) = &display[0] else { panic!("Native tool remains visible"); };
+            assert_eq!(items[0].running(), state == CommandState::Accepted);
+            let ctx = egui::Context::default();
+            ctx.data_mut(|data| data.insert_temp(items[0].expansion_key(), true));
+            let frame = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| { activity_group(ui, items); });
+            });
+            let animated = frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(rect) if design::WORK_INDICATOR_COLORS.contains(&rect.fill)));
+            assert_eq!(animated, state == CommandState::Accepted, "Expanded tools use the same execution state");
+        }
+        let TranscriptRow::Message(_, entry) = &rows[0] else { unreachable!() };
+        assert_eq!(entry.message, original);
+    }
+
+    #[test]
+    fn a_new_user_turn_closes_unmarked_historical_activity() {
+        let command = CommandId::new();
+        let row = |sequence, message| TranscriptRow::Message(command, Arc::new(
+            ArchivedMessage { sequence, sample_revision:1, captured_unix_ms:sequence, message }));
+        let tool = |id| json!({"id":id,"type":"assistant","content":[
+            {"type":"tool","name":"bash","state":{"status":"running","input":{"command":"test"}}}]});
+        let rows = [row(1, tool("old")), row(2, json!({"id":"next","type":"user","text":"Continue"})), row(3, tool("new"))];
+        let states = display_rows(&rows, false).iter().filter_map(|row|
+            if let DisplayRow::Activity(items) = row { Some(items.iter().any(Activity::running)) } else { None })
+            .collect::<Vec<_>>();
+        assert_eq!(states, [false, true]);
     }
 
     #[test]

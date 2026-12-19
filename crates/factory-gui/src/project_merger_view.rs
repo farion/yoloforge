@@ -525,7 +525,7 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
                     if response.clicked() {open=!open;ui.data_mut(|d|d.insert_temp(id,open));toggled=true;}
                      if open {
                        conversation::task_body(ui,false,|ui| {
-                         for child in conversation::display_rows(&native,false) {
+                          for child in conversation::display_rows_with_execution(&native,false,app.snapshot.as_deref()) {
                              toggled|=conversation::show_display_row(ui,app,&child,false,false);
                          }
                        });

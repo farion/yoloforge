@@ -56,6 +56,12 @@ impl Store {
             // Acceptance records a user's decision, not a new job. It also
             // works when the project is paused and never touches Git or queues.
             if body.action == IntentAction::Accept {
+                if let Some(command) = ticket.execution_command {
+                    let source = super::command_storage::load(tx, command)?;
+                    if is_implementer(&source) && !implementation_complete(&source) {
+                        return Err(StoreError::Invalid("Implementierung noch nicht abgeschlossen; automatische Fortsetzung abwarten."));
+                    }
+                }
                 ticket.status = TicketState::Accepted;
                 scheduler::save_ticket(tx, &mut ticket)?;
                 log_action(tx, &ticket, &body, ticket.execution_command, device)?;
