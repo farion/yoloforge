@@ -632,7 +632,8 @@ fn progress_status(progress:&MergerIntegrationProgress) -> &'static str {
 pub(crate) fn validation_steps(runs:impl Iterator<Item=std::sync::Arc<factory_protocol::project_checks::Run>>)
     -> impl Iterator<Item=TimelineStep> {
     runs.flat_map(|run| {
-        let handoff=(matches!(run.state.as_str(),"failed"|"script_error") && run.finished_ms.is_some())
+        let handoff=(matches!(run.state.as_str(),"failed"|"script_error") && run.finished_ms.is_some()
+            && matches!(run.next_action.as_str(),"repair_product"|"repair_scripts"|"repair_integration"))
             .then(||TimelineStep::ValidationHandoff(run.clone()));
         std::iter::once(TimelineStep::Validation(run)).chain(handoff)
     })
@@ -1040,6 +1041,7 @@ pub(crate) fn validation_action(action:&str) -> &str {
         "repair_product"|"repair_scripts"=>crate::tr!("Integrator repariert die fehlgeschlagene Validierung"),
         "repair_integration"=>crate::tr!("Integrator integriert die Skriptreparatur"),
         "runner_reconnect"=>crate::tr!("Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt"),
+        "validation_failed"=>crate::tr!("Validierung fehlgeschlagen"),
         "diagnosing"=>crate::tr!("Wartet auf den Integrator"),
         other=>other,
     }

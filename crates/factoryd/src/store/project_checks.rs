@@ -183,7 +183,7 @@ pub(super) fn queue(db: &Transaction<'_>, integration: u64, commit: &str) -> Res
 // happened to introduce it. Reuse its latest completed result within this
 // project; a later failure invalidates an earlier success. Keep the original
 // run and log rather than manufacturing duplicate successful runs.
-const CANDIDATE_SUCCEEDED:&str="SELECT COALESCE((SELECT v.state='succeeded'
+pub(super) const CANDIDATE_SUCCEEDED:&str="SELECT COALESCE((SELECT v.state='succeeded'
     FROM project_integrations candidate
     JOIN project_integrations checked ON checked.project_id=candidate.project_id
     JOIN project_validation_runs v ON v.integration=checked.sequence
@@ -227,7 +227,7 @@ fn runs_matching(db: &Connection, project: ProjectId, run: Option<RequestId>, de
                 "succeeded"=>"validated",
                 "failed"|"script_error" if repair.is_some() && script_repair.is_some()=>"repair_integration",
                 "failed"|"script_error" if repair.is_some()=>"repair_product",
-                 "failed"|"script_error"=>"diagnosing",
+                 "failed"|"script_error"=>"validation_failed",
                 "interrupted"=>"runner_reconnect",
                 _=>"diagnosing",
             }.to_owned();

@@ -319,6 +319,22 @@ mod tests {
         assert_eq!(std::fs::read(repo.join("file.txt")).unwrap(), b"first\r\nright\r\nlast\r\n");
     }
 
+    #[test]
+    fn stateless_git_invocation_errors_are_not_content_conflicts() {
+        let (directory,_,left,right)=stateless_merge_fixture(false);
+        let repo=directory.path();
+        let conflict=git_output(repo,&["merge-tree","--write-tree",&left,&right],&[]).unwrap();
+        assert_eq!(merge_succeeded(&conflict).unwrap(),false);
+        for args in [
+            vec!["merge-tree","--invalid-factory-option"],
+            vec!["merge-tree","--write-tree",&left,"missing-commit"],
+        ] {
+            let failed=git_output(repo,&args,&[]).unwrap();
+            assert!(merge_succeeded(&failed).is_err());
+        }
+        assert!(merge_tips(repo,&left,&["f".repeat(40)]).is_err());
+    }
+
     fn validate_fixture_candidate(store:&Store,project:ProjectId,runner:RunnerId) {
         store.identify_runner(runner,"Validation fixture",None).unwrap();
         store.observe_automatic_runner_location(runner,true,false,false,false).unwrap();
@@ -787,6 +803,11 @@ pub(super) fn git_command(repo: &Path) -> Command {
 }
 
 fn git_env(repo: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<(bool, String)> {
+    let output=git_output(repo,args,env)?;
+    Ok((output.status.success(), String::from_utf8_lossy(&output.stdout).trim().into()))
+}
+
+fn git_output(repo: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<std::process::Output> {
     let started=crate::unix_ms();
     let flags=["-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "transfer.fsckObjects=true"];
     let output = git_command(repo)
@@ -795,8 +816,17 @@ fn git_env(repo: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<(bool, St
         .envs(env.iter().copied())
         .args(flags).args(args).output();
     super::git_journal::record(repo,&flags.into_iter().chain(args.iter().copied()).collect::<Vec<_>>(),started,&output);
-    let output=output.map_err(|_| StoreError::Internal)?;
-    Ok((output.status.success(), String::from_utf8_lossy(&output.stdout).trim().into()))
+    output.map_err(|_| StoreError::Internal)
+}
+
+// Git documents exit 1 for a content conflict; all other failures are technical.
+// Never turn a broken Git invocation into an invitation to start a model.
+fn merge_succeeded(output: &std::process::Output) -> Result<bool> {
+    match output.status.code() {
+        Some(0)=>Ok(true),
+        Some(1)=>Ok(false),
+        _=>Err(StoreError::Invalid("Git-Merge konnte nicht ausgeführt werden; Git-Protokoll prüfen")),
+    }
 }
 
 pub(super) fn checked(repo: &Path, args: &[&str]) -> Result<String> {
@@ -835,7 +865,8 @@ fn download_bundle(repo: &Path, oid: &str, from: Option<&str>) -> Result<(tempfi
 }
 
 pub(super) fn ancestor(repo: &Path, left: &str, right: &str) -> Result<bool> {
-    Ok(left == right || git(repo, &["merge-base", "--is-ancestor", left, right])?.0)
+    if left==right {return Ok(true);}
+    merge_succeeded(&git_output(repo,&["merge-base","--is-ancestor",left,right],&[])?)
 }
 
 fn evaluate(_repo: &Path, s: &mut wire::State, now: u64) -> Result<()> {
@@ -859,9 +890,12 @@ pub(super) fn merge_tips(repo: &Path, base: &str, tips: &[String]) -> Result<Opt
             merged = tip.clone();
             continue;
         }
-        let (clean, output) = git(repo, &["merge-tree", "--write-tree", &merged, tip])?;
-        let tree = output.lines().next().unwrap_or_default();
-        if clean && valid_git_oid(tree) {
+        let output = git_output(repo, &["merge-tree", "--write-tree", &merged, tip], &[])?;
+        let clean=merge_succeeded(&output)?;
+        let text=String::from_utf8_lossy(&output.stdout);
+        let tree = text.lines().next().unwrap_or_default();
+        if !valid_git_oid(tree) {return Err(StoreError::Invalid("Git-Merge hat keinen gültigen Ergebnisbaum geliefert"));}
+        if clean {
             merged = merge_commit(repo, tree, &merged, tip)?;
         } else if let Some(commit) = retry_merge(repo, &merged, tip)? {
             merged = commit;
@@ -900,9 +934,14 @@ fn retry_merge(repo: &Path, left: &str, right: &str) -> Result<Option<String>> {
         checked(repo, &["clone", "--shared", "--no-checkout", "--no-hardlinks", "--", &source, &target])?;
         checked(&workspace, &["checkout", "--detach", left, "--"])?;
         let option = format!("diff-algorithm={algorithm}");
-        let (clean, _) = git(&workspace, &["merge", "--no-commit", "--no-ff", "--no-edit",
-            "-s", "ort", "-Xrenormalize", "-X", &option, "--", right])?;
-        if !clean { continue; }
+        let output = git_output(&workspace, &["merge", "--no-commit", "--no-ff", "--no-edit",
+            "-s", "ort", "-Xrenormalize", "-X", &option, "--", right], &[])?;
+        if !merge_succeeded(&output)? {
+            if checked(&workspace,&["ls-files","--unmerged"])?.is_empty() {
+                return Err(StoreError::Invalid("Git-Merge fehlgeschlagen, ohne einen Inhaltskonflikt zu hinterlassen"));
+            }
+            continue;
+        }
         let tree = checked(&workspace, &["write-tree"])?;
         let commit = merge_commit(&workspace, &tree, left, right)?;
         // Import objects only. main still advances solely after validation.
