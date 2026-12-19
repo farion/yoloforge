@@ -531,7 +531,8 @@ pub async fn step_with_startup(journal: &Journal, record: &mut Record, args: &Ar
         // The Factory's preparation receipt can outlive this runner's local
         // workspace journal. Restore only fresh, tool-denied controller turns;
         // never recreate a worker's checkout or a continuation session.
-        if restore_controller_workspace(&command, false, crate::workspace::has_plan(journal, &command)?)
+        if command.agent_spec.as_ref().is_some_and(restartable_controller)
+            && restore_controller_workspace(&command, false, crate::workspace::has_plan(journal, &command)?)
         {
             match crate::setup::prepare(journal, record, args, startup).await {
                 CommandOutput::Workspace { .. } => {}
