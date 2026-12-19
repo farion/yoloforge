@@ -33,6 +33,7 @@ final class FactoryStyle {
     static final int CONTROL=0xff2a303b, SELECTED=0xff1e3045, HOVER=0xff364151, LINE=0xff2c323e;
     static final int IDLE_AGENT_BORDER=0xff8490a5;
     private static final int NESTED_ACTION_HOVER=0xff465161;
+    private static final int PILL_ACTION_FILL=0xff434851;
     static final int TEXT=0xffe7eaf0, MUTED=0xffadb4c0, HINT=0xff747c8a;
     static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54, PURPLE=0xffb48feb;
     private static final int PRIMARY_HOVER=0xff3077bf;
@@ -493,15 +494,17 @@ final class FactoryStyle {
         button.setContentDescription(label);button.setTooltipText(label);
         // Draw a compact pill inside a separate, finger-sized touch target.
         int insetX=dp(context,6),insetY=dp(context,10);
-        button.setBackground(new InsetDrawable(hoverBackground(context,pillFill(MUTED),NESTED_ACTION_HOVER,6),insetX,insetY,insetX,insetY));
+        button.setBackground(new InsetDrawable(hoverBackground(context,PILL_ACTION_FILL,NESTED_ACTION_HOVER,6),insetX,insetY,insetX,insetY));
         button.setPadding(dp(context,14),dp(context,14),dp(context,14),dp(context,14));
         button.setScaleType(ImageView.ScaleType.FIT_CENTER);
         button.setLayoutParams(new LinearLayout.LayoutParams(dp(context,44),dp(context,44)));
         return button;
     }
 
-    private static int pillFill(int color) {
-        return 0xff000000 | (((color>>16&255)*28+27*72)/100<<16)
-            | (((color>>8&255)*28+31*72)/100<<8) | ((color&255)*28+39*72)/100;
+    static int pillFill(int color) {
+        // Same opaque light card-pill fill as desktop, regardless of its surface.
+        return 0xff000000 | (((color>>16&255)*45+(FLOW_CARD>>16&255)*55)/100<<16)
+            | (((color>>8&255)*45+(FLOW_CARD>>8&255)*55)/100<<8)
+            | ((color&255)*45+(FLOW_CARD&255)*55)/100;
     }
 }

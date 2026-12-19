@@ -97,7 +97,8 @@ fn running_release_shows_a_standard_pill_before_the_runner() {
         .shapes
         .iter()
         .find_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect) if rect.fill == BLUE.gamma_multiply(0.15) => Some(rect.rect),
+            egui::Shape::Rect(rect) if rect.fill == crate::design::pill_fill(BLUE)
+                && rect.rect.y_range().contains(runner.center().y) => Some(rect.rect),
             _ => None,
         })
         .expect("The running status must have a standard blue pill background");

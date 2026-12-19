@@ -4911,7 +4911,7 @@ pub(crate) fn configure_style(ctx: &egui::Context) {
 }
 
 pub fn badge(ui: &mut egui::Ui, text: impl Into<String>, color: Color32) {
-    crate::design::badge_frame(color.gamma_multiply(0.15)).show(ui, |ui| {
+    crate::design::badge_frame(crate::design::pill_fill(color)).show(ui, |ui| {
         ui.label(RichText::new(text.into()).color(Color32::WHITE).strong());
     });
 }

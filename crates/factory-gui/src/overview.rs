@@ -1554,7 +1554,7 @@ mod tests {
                     _ => None,
                 }).collect();
                 assert_eq!(pills.len(), 1);
-                assert_eq!(pills[0].fill, color.gamma_multiply(0.45));
+                assert_eq!(pills[0].fill, design::pill_fill(color));
                 let pill = pills[0].rect;
                 let find_text = |label: &str| output.shapes.iter().find_map(|shape| match &shape.shape {
                     egui::Shape::Text(text) if text.galley.job.text == label => Some(text),
@@ -1713,7 +1713,7 @@ mod tests {
                     let ticket = &s.tickets[0];
                     let status_label = design::flow_status_text(task_display_status(&s, ticket));
                     let expected = if ticket.key.is_empty() { status_label.to_owned() } else { format!("{}: {status_label}", ticket.key) };
-                    let fill = crate::views::intent_pill_color(status).gamma_multiply(0.45);
+                    let fill = design::pill_fill(crate::views::intent_pill_color(status));
                     assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
                         egui::Shape::Rect(rect) if rect.fill == fill)),
                         "Canonical status tone missing for {} / {language:?} / {size:?}", status.code());
@@ -2219,8 +2219,8 @@ mod tests {
 
         let label = TicketState::WaitingSession.label_de();
         let size = egui::vec2(1800.0, 1000.0);
-        for (page, fill) in [(Page::Tasks, AMBER.gamma_multiply(0.15)),
-            (Page::Overview, AMBER.gamma_multiply(0.45))] {
+        for (page, fill) in [(Page::Tasks, design::pill_fill(AMBER)),
+            (Page::Overview, design::pill_fill(AMBER))] {
             app.set_page(page);
             if page == Page::Tasks {
                 app.detail = Some(id);
@@ -2636,7 +2636,7 @@ mod tests {
             let output = frame(&mut app, size, vec![]);
             let ctx = app.backend.context().clone();
             let button: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-intent-accept", id)))).unwrap();
-            let status_fill = crate::views::intent_pill_color(TicketState::WaitingAcceptance).gamma_multiply(0.45);
+            let status_fill = design::pill_fill(crate::views::intent_pill_color(TicketState::WaitingAcceptance));
             let pill = output.shapes.iter().find_map(|shape| match &shape.shape {
                 egui::Shape::Rect(r) if r.fill == status_fill && r.rect.top() == button.top() && r.rect.right() < button.left() => Some(r.rect),
                 _ => None,
@@ -2809,7 +2809,7 @@ mod tests {
         assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
             egui::Shape::Text(t) if failed_card.contains(t.pos) && t.galley.job.text == TicketState::HandoffBlocked.label_de())));
         assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
-            egui::Shape::Rect(r) if failed_card.contains_rect(r.rect) && r.fill == RED.gamma_multiply(0.45))));
+            egui::Shape::Rect(r) if failed_card.contains_rect(r.rect) && r.fill == design::pill_fill(RED))));
 
         app.set_project(selected);
         assert!(has_icon(&frame(&mut app, size, vec![]), icons::QUESTION, crate::app::PURPLE));
@@ -3396,7 +3396,7 @@ mod tests {
             "Identity stripe uses the card border color"
         );
         assert!(
-            fills.contains(&crate::app::PURPLE.gamma_multiply(0.45)),
+            fills.contains(&design::pill_fill(crate::app::PURPLE)),
             "Colored question pill"
         );
         assert_ne!(design::FLOW_TASK_FILL, design::FLOW_HEADER_FILL);
@@ -3440,7 +3440,7 @@ mod tests {
             crate::app::PURPLE,
         ] {
             assert!(
-                contrast(design::FLOW_STATUS_TEXT, color.gamma_multiply(0.45)) >= 4.5,
+                contrast(design::FLOW_STATUS_TEXT, design::pill_fill(color)) >= 4.5,
                 "Pill contrast for {color:?}"
             );
         }
