@@ -690,6 +690,13 @@ mod tests {
         let mut wire = serde_json::to_value(&response).unwrap();
         assert!(wire.get("project_picker").is_none());
         assert_eq!(wire["direct_counts"], serde_json::json!({"active": 32, "archive": 67}));
+        assert_eq!(wire["navigation"]["directs_open"], serde_json::json!(32));
+        assert_eq!(
+            serde_json::from_slice::<ViewResponse>(&encode_view_response(&response).unwrap())
+                .unwrap().navigation,
+            response.navigation,
+            "The server response must carry the project-wide chat total to clients"
+        );
         wire.as_object_mut().unwrap().remove("direct_counts");
         let legacy = serde_json::from_value::<ViewResponse>(wire).unwrap();
         assert!(legacy.direct_counts.is_none());
