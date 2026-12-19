@@ -267,9 +267,10 @@ pub enum SuggestedAction { FollowUp, Release }
 pub fn suggestion(text: &str) -> Option<(SuggestedAction, &str)> {
     let text = text.trim_end();
     let (body, line) = text.rsplit_once('\n')?;
-    let (action, destination) = match line {
-        "[Folge-Intent erstellen](yoloforge://direct/follow-up)" => (SuggestedAction::FollowUp, "yoloforge://direct/follow-up"),
-        "[Release anlegen](yoloforge://direct/release)" => (SuggestedAction::Release, "yoloforge://direct/release"),
+    let (label, destination) = line.strip_prefix('[')?.strip_suffix(')')?.split_once("](")?;
+    let action = match (label.trim(), destination) {
+        ("Folge-Intent erstellen", "yoloforge://direct/follow-up") => SuggestedAction::FollowUp,
+        ("Release anlegen", "yoloforge://direct/release") => SuggestedAction::Release,
         _ => return None,
     };
     let (brief, blank) = body.rsplit_once('\n')?;
@@ -313,6 +314,27 @@ mod decision_tests {
     fn signal(status: &str) -> serde_json::Value {
         json!({"type":"assistant","content":[{"type":"tool","name":"factory_turn_signal",
             "state":{"status":"completed","input":{"status":status,"reason":"Turn finished"}}}]})
+    }
+
+    #[test]
+    fn padded_action_labels_keep_exact_destinations_and_markdown_context() {
+        let brief = "Blockierten Chat automatisch freigeben\n\nBeendete Läufe blockieren keine weiteren Prompts.";
+        for padding in [" ", "  ", "\t"] {
+            let offer = format!("{brief}\n\n[{padding}Folge-Intent erstellen{padding}](yoloforge://direct/follow-up)");
+            assert_eq!(suggestion(&offer), Some((SuggestedAction::FollowUp, brief)));
+            assert!(pending_turn_decision(&[answer(&offer)], ""));
+            for invalid in [
+                offer.replace("/follow-up", "/follow-up?project=other"),
+                format!("```md\n{offer}"),
+                format!("> {}", offer.replace('\n', "\n> ")),
+                format!("{offer}\nWeiterer Text"),
+            ] {
+                assert!(suggestion(&invalid).is_none(), "{invalid}");
+            }
+        }
+        assert_eq!(suggestion("Bereit.\n\n[ Release anlegen ](yoloforge://direct/release)"),
+            Some((SuggestedAction::Release, "Bereit.")));
+        assert!(suggestion("Bereit.\n\n[ Release anlegen ](yoloforge://direct/follow-up)").is_none());
     }
 
     #[test]

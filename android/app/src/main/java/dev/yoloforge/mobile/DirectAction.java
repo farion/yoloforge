@@ -28,9 +28,14 @@ record DirectAction(Kind kind, String source, String brief) {
         String text=source.stripTrailing();
         int end=text.lastIndexOf('\n');
         if(end<0)return null;
-        Kind kind=switch(text.substring(end+1)){
-            case "[Folge-Intent erstellen](yoloforge://direct/follow-up)" -> Kind.FOLLOW_UP;
-            case "[Release anlegen](yoloforge://direct/release)" -> Kind.RELEASE;
+        String actionLine=text.substring(end+1);
+        int labelEnd=actionLine.indexOf("](");
+        if(!actionLine.startsWith("[")||labelEnd<1||!actionLine.endsWith(")"))return null;
+        String label=actionLine.substring(1,labelEnd).strip();
+        String destination=actionLine.substring(labelEnd+2,actionLine.length()-1);
+        Kind kind=switch(label){
+            case "Folge-Intent erstellen" -> destination.equals("yoloforge://direct/follow-up")?Kind.FOLLOW_UP:null;
+            case "Release anlegen" -> destination.equals("yoloforge://direct/release")?Kind.RELEASE:null;
             default -> null;
         };
         if(kind==null)return null;

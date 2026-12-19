@@ -31,4 +31,27 @@ public final class DirectActionTest {
         assertEquals(DirectAction.Kind.RELEASE,DirectAction.fromMessage(message.put("finish","stop")).kind());
         assertNull(DirectAction.fromMessage(message.put("type","user")));
     }
+
+    @Test public void labelPaddingFromAndroidScreenshotStillOffersTheAction() throws Exception {
+        String brief="Blockierten Chat automatisch freigeben\n\nBeendete Läufe blockieren keine weiteren Prompts.";
+        for(String padding:new String[]{" ","  ","\t"}){
+            String text=brief+"\n\n["
+                +padding+"Folge-Intent erstellen"+padding+"](yoloforge://direct/follow-up)";
+            JSONObject message=new JSONObject().put("type","assistant").put("finish","stop")
+                .put("content",new JSONArray().put(new JSONObject().put("type","text").put("text",text)));
+            DirectAction action=DirectAction.fromMessage(message);
+            assertNotNull(action);
+            assertEquals(DirectAction.Kind.FOLLOW_UP,action.kind());
+            assertEquals(brief,action.brief());
+            assertEquals(brief,DirectAction.visible(text,action));
+            assertNull(DirectAction.fromMessage(message.put("finish","tool-calls")));
+            assertNull(DirectAction.parse(text.replace("/follow-up","/follow-up?project=other")));
+            assertNull(DirectAction.parse("```md\n"+text));
+            assertNull(DirectAction.parse("> "+text.replace("\n","\n> ")));
+            assertNull(DirectAction.parse(text+"\nWeiterer Text"));
+        }
+        assertEquals(DirectAction.Kind.RELEASE,
+            DirectAction.parse("Bereit.\n\n[ Release anlegen ](yoloforge://direct/release)").kind());
+        assertNull(DirectAction.parse(brief+"\n\n[ Release anlegen ](yoloforge://direct/follow-up)"));
+    }
 }
