@@ -307,7 +307,11 @@ mod tests {
         }
         // The text-only initial prompt has no inherited files. It must not
         // restore older sessions even when they use the same stream/checkout.
-        restore_for_command(&journal, &workspace, &records[1].command.clone_with_new_id_for_test()).unwrap();
+        let mut fresh = records[0].command.clone();
+        fresh.id = CommandId::new();
+        fresh.agent_spec.as_mut().unwrap().files.clear();
+        journal.receive(fresh.clone()).unwrap();
+        restore_for_command(&journal, &workspace, &fresh).unwrap();
         assert!(!workspace.join(ROOT).exists());
         drop(journal);
         let journal = Journal::open(&path, "http://test", runner).unwrap();
