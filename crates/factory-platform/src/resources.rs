@@ -51,6 +51,16 @@ fn refresh_kind() -> ProcessRefreshKind {
     ProcessRefreshKind::nothing().without_tasks().with_cpu().with_memory()
 }
 
+fn service_sample(root: Pid, processes: impl IntoIterator<Item=(Pid,f32,u64)>) -> (f32,u64,Option<u64>) {
+    let (mut cpu,mut memory,mut own)=(0.0,0u64,None);
+    for (pid,process_cpu,process_memory) in processes {
+        cpu+=process_cpu;
+        memory=memory.saturating_add(process_memory);
+        if pid==root {own=Some(process_memory);}
+    }
+    (cpu,memory,own)
+}
+
 fn sample() {
     // get_or_init installs the cache before this worker writes its first sample.
     let mut system = System::new();
@@ -61,16 +71,10 @@ fn sample() {
         system.refresh_processes_specifics(ProcessesToUpdate::All, true,
             refresh_kind());
         let parents = system.processes().iter().map(|(pid, process)| (*pid, process.parent())).collect::<Vec<_>>();
-        let selected = descendants(Pid::from_u32(std::process::id()), &parents);
-        let own_memory = system.process(Pid::from_u32(std::process::id())).map(|process| process.memory());
-        let mut cpu = 0.0;
-        let mut memory = 0u64;
-        for pid in selected {
-            if let Some(process) = system.process(pid) {
-                cpu += process.cpu_usage();
-                memory = memory.saturating_add(process.memory());
-            }
-        }
+        let root=Pid::from_u32(std::process::id());
+        let selected = descendants(root, &parents);
+        let (cpu,memory,own_memory)=service_sample(root,selected.into_iter().filter_map(|pid|
+            system.process(pid).map(|process|(pid,process.cpu_usage(),process.memory()))));
         let usage = ResourceUsage {
             workspace_error: WORKSPACE_ROOT.get().and_then(|path| workspace_error(path)),
             captured_unix_ms: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
@@ -122,5 +126,18 @@ mod tests {
         let parents = [(pid(4), Some(pid(3))), (pid(3), Some(pid(2))),
             (pid(9), None), (pid(2), Some(pid(1))), (pid(1), None)];
         assert_eq!(descendants(pid(2), &parents), BTreeSet::from([pid(2), pid(3), pid(4)]));
+    }
+
+    #[test]
+    fn own_rss_and_tree_rss_are_distinct_values_from_the_same_sample() {
+        let root=Pid::from_u32(2);
+        let (cpu,total,own)=service_sample(root,[
+            (Pid::from_u32(3),11.0,260*1024*1024),
+            (root,10.0,98*1024*1024),
+        ]);
+        assert_eq!(cpu,21.0);
+        assert_eq!(own,Some(98*1024*1024));
+        assert_eq!(total,358*1024*1024);
+        assert_eq!(service_sample(root,[(Pid::from_u32(3),11.0,260)]).2,None);
     }
 }

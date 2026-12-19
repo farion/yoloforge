@@ -1114,7 +1114,7 @@ mod tests {
             captured_unix_ms: now_ms(), host_cpu_percent: Some(79.0),
             host_memory_used_bytes: 6 * 1024 * 1024 * 1024,
             host_memory_total_bytes: 16 * 1024 * 1024 * 1024,
-            process_cpu_percent: Some(125.0), process_memory_bytes: 256 * 1024 * 1024,
+            process_cpu_percent: Some(125.0), process_memory_bytes: 358 * 1024 * 1024,
             own_process_memory_bytes: Some(98 * 1024 * 1024),
         }
     }
@@ -1124,7 +1124,7 @@ mod tests {
         let usage = resource_sample();
         let display = resource_display(Some(&usage), true);
         assert_eq!(display.lines[0], "CPU 125 % · Host 79 %");
-        assert_eq!(display.lines[1], "RAM 98 MiB (256 MiB)");
+        assert_eq!(display.lines[1], "RAM 98 MiB (358 MiB)");
         assert_eq!(display.lines[2], crate::tr!("Host-RAM: {} / {}", "6.0 GiB", "16.0 GiB"));
         let missing = resource_display(None, true);
         assert_eq!(missing.lines[0], crate::tr!("CPU / RAM: nicht verfügbar"));
@@ -1136,7 +1136,7 @@ mod tests {
         initial.host_cpu_percent = None;
         assert_eq!(resource_display(Some(&initial), true).lines[0], "CPU — · Host —");
         initial.own_process_memory_bytes=None;
-        assert_eq!(resource_display(Some(&initial), true).lines[1], "RAM — (256 MiB)");
+        assert_eq!(resource_display(Some(&initial), true).lines[1], "RAM — (358 MiB)");
     }
 
     #[test]
