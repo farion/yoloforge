@@ -290,10 +290,11 @@ mod tests {
         let mut chat = checkout_chat(project);
         let mut factory = scope(project, "worktrees/intent");
         factory.command.agent_spec.as_mut().unwrap().role = "implementer".into();
+        let plan = factory.plan.clone();
         for kind in [CommandKind::RunAgent, CommandKind::PrepareWorkspace, CommandKind::TargetGit] {
             factory.command.kind = kind;
             for known_plan in [true, false] {
-                if !known_plan { factory.plan = None; }
+                factory.plan = if known_plan { plan.clone() } else { None };
                 assert_eq!(chat.blocker(&factory), None, "Chat cannot need a Factory plan: {kind:?}");
                 assert_eq!(factory.blocker(&chat), None, "Chat cannot reserve Factory Git access: {kind:?}");
             }
