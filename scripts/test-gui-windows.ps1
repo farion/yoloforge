@@ -1,8 +1,10 @@
-# Run one stateless GUI test without MSVC's long-path failures.
+# Run focused native tests without MSVC's long-path failures.
 # Drive aliases point at existing directories and are removed after the run.
 param(
     [Parameter(Mandatory = $true)]
-    [string]$TestFilter
+    [string]$TestFilter,
+    [string]$Package = 'factory-gui',
+    [switch]$Library
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,7 +34,7 @@ function Mount-BuildPath([string]$path) {
         $mounts[$drive] = $target
         return "$drive\"
     }
-    throw 'No free drive letter for Windows GUI tests.'
+    throw 'No free drive letter for Windows native tests.'
 }
 
 try {
@@ -118,7 +120,10 @@ public static class GuiBuildDrives {
     if ($flags) { $flags += [char]31 }
     $env:CARGO_ENCODED_RUSTFLAGS = $flags + '-C' + [char]31 + "linker=$linker"
     Set-Location $workspaceDrive
-    & cargo test --locked -p factory-gui $TestFilter
+    $testArgs = @('test', '--locked', '-p', $Package)
+    if ($Library) { $testArgs += '--lib' }
+    $testArgs += $TestFilter
+    & cargo @testArgs
     $exitCode = $LASTEXITCODE
 }
 finally {

@@ -16,7 +16,8 @@ import tarfile
 import tempfile
 import tomllib
 
-ROOT = Path(__file__).resolve().parents[1]
+PREFLIGHT = Path(__file__).resolve()
+ROOT = PREFLIGHT.parents[1]
 SCOPES = ("source", "native", "android")
 QUICK_TIMEOUT = 9
 CORE_RUST_CHECK = ["cargo", "check", "--locked", "-p", "factory-core", "--all-targets"]
@@ -101,6 +102,21 @@ def check_environment():
                 "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"):
         env.pop(key, None)
     return env
+
+
+def command_directory(path):
+    """Keep extended-length paths for Python I/O, not native tool cwd values.
+
+    On Windows rustfmt hangs when its working directory starts with \\?\\,
+    even though the same relative input parses immediately from a normal cwd.
+    """
+    path = os.fspath(path)
+    if os.name == "nt":
+        if path.startswith("\\\\?\\UNC\\"):
+            return "\\\\" + path[8:]
+        if path.startswith("\\\\?\\"):
+            return path[4:]
+    return path
 
 
 def integration_source(source, env):
@@ -236,8 +252,9 @@ def run_checks(source, scopes, target, env):
 
 def run_quick(source, env):
     """Syntax/contracts only: no compilation, network, JVM, or test services."""
+    cwd = command_directory(source)
     if (source / ".git").exists():
-        tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=source).decode().split("\0")
+        tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=cwd).decode().split("\0")
         files = [source / name for name in tracked if name and (source / name).is_file()]
     else:
         # An immutable git archive contains only versioned files.
@@ -247,26 +264,52 @@ def run_quick(source, env):
             ast.parse(path.read_bytes(), filename=str(path))
         elif path.suffix == ".toml":
             tomllib.loads(path.read_text(encoding="utf-8"))
+    rust_files = [str(path.relative_to(source)) for path in files if path.suffix == ".rs"]
+    # rustfmt is single-threaded. Partition its inputs without excluding any
+    # tracked Rust file or recursively parsing modules a second time.
+    rust_batches = [rust_files[index::4] for index in range(min(4, len(rust_files)) or 1)]
     commands = [
         *source_checks(),
         ["cargo", "metadata", "--offline", "--locked", "--no-deps", "--format-version", "1"],
         # Parse Rust without requiring rustc, dependencies, linking, or formatting changes.
-        ["rustfmt", "--edition", "2021", "--emit", "stdout", "--config", "skip_children=true",
-         *[str(path.relative_to(source)) for path in files if path.suffix == ".rs"]],
+        *[["rustfmt", "--edition", "2021", "--emit", "stdout", "--config", "skip_children=true", *batch]
+          for batch in rust_batches],
     ]
-    for command in commands:
-        print("QUICK CHECK:", shlex.join(command[:8]), flush=True)
-        result = subprocess.run(command, cwd=source, env=env,
-                                stdout=subprocess.DEVNULL if command[0] in ("cargo", "rustfmt") else None)
-        if result.returncode:
-            return result.returncode
+    # These commands only read the checkout. Run every check concurrently:
+    # serial API generation, contract tests and Rust parsing exceed the shared
+    # nine-second watchdog on Windows even when each check succeeds.
+    failed = 0
+    with ThreadPoolExecutor(max_workers=len(commands)) as pool:
+        pending = []
+        for command in commands:
+            print("QUICK CHECK:", shlex.join(command[:8]), flush=True)
+            pending.append((command, pool.submit(
+                subprocess.run, command, cwd=cwd, env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL if command[0] in ("cargo", "rustfmt") else subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")))
+        for command, future in pending:
+            try:
+                result = future.result()
+                for output in (result.stdout, result.stderr):
+                    if output:
+                        print(output, end="", flush=True)
+                code = result.returncode
+            except OSError as error:
+                print(f"QUICK CHECK ERROR: {shlex.join(command[:8])}: {error}", flush=True)
+                code = 1
+            if code:
+                print(f"QUICK CHECK FAILED: {shlex.join(command[:8])} exited with {code}.", flush=True)
+                failed = failed or code
+    if failed:
+        return failed
     print("QUICK CHECK PASSED (syntax/contracts; platform builds run on GitHub).", flush=True)
     return 0
 
 
 def bounded_quick(arguments):
     """The budget includes commit export and all checks, not nine seconds per check."""
-    command = [sys.executable, str(Path(__file__).resolve()), "--quick-worker", *arguments]
+    command = [sys.executable, str(PREFLIGHT), "--quick-worker", *arguments]
     process = subprocess.Popen(command, start_new_session=os.name != "nt")
     try:
         return process.wait(timeout=QUICK_TIMEOUT)

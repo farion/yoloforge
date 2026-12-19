@@ -3,7 +3,7 @@ use factory_protocol::{directs::*, models::ModelSelection};
 use factory_protocol::releases as release_protocol;
 use std::collections::BTreeSet;
 pub(super) mod logic;
-use factory_core::direct_recovery::{next_prompt, terminal_command_state, terminal_stream_state, NextPrompt};
+use factory_core::direct_recovery::{next_prompt, terminal_agent_progress, terminal_command_state, terminal_stream_state, NextPrompt};
 
 
 // Project a title from the root turn, not from the latest prompt. The same
@@ -662,10 +662,14 @@ pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
     let stale = super::command_storage::select(tx,
         "SELECT c.id FROM directs d JOIN commands c ON c.id=d.current_command_id
          JOIN streams s ON s.id=c.stream_id
-          WHERE NOT d.deleted AND d.stream_id=c.stream_id
-              AND ((c.state IN ('succeeded','failed') AND s.status IN ('queued','running','waiting_input'))
-                  OR (c.state='accepted' AND EXISTS(SELECT 1 FROM command_results r
-                      WHERE r.command_id=c.id AND r.kind='agent' AND r.agent_phase IN ('succeeded','failed'))))
+         LEFT JOIN command_results r ON r.command_id=c.id AND r.kind='agent'
+         LEFT JOIN command_progress progress ON progress.command_id=c.id
+           WHERE NOT d.deleted AND d.stream_id=c.stream_id
+               AND ((c.state IN ('succeeded','failed') AND s.status IN ('queued','running','waiting_input'))
+                   OR (c.state='accepted' AND r.agent_phase IN ('succeeded','failed'))
+                   OR (c.state IN ('succeeded','failed') AND r.agent_phase IN ('succeeded','failed')
+                       AND (progress.session_id,progress.message_id,progress.phase,progress.summary_utf8)
+                           IS DISTINCT FROM (r.agent_session_id,r.agent_message_id,r.agent_phase,r.agent_summary_utf8)))
               AND NOT EXISTS(SELECT 1 FROM commands live WHERE live.stream_id=s.id
                   AND live.id<>c.id AND live.state IN ('pending','accepted'))",
         [])?;
@@ -702,7 +706,7 @@ pub(super) fn reconcile_current(tx: &Transaction<'_>, direct: &Direct) -> Result
 }
 
 fn reconcile_command(tx: &Transaction<'_>, command: &mut RunnerCommand) -> Result<()> {
-    if command.state != CommandState::Accepted || command.result.is_none() { return Ok(()); }
+    if command.state == CommandState::Pending || command.result.is_none() { return Ok(()); }
     let owner = super::work::stream(tx, command.stream_id)?;
     let protected = super::termination::active(tx, owner.id)?
         || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
@@ -711,8 +715,16 @@ fn reconcile_command(tx: &Transaction<'_>, command: &mut RunnerCommand) -> Resul
                 AND id<>$2 AND state IN ('pending','accepted'))
             OR EXISTS(SELECT 1 FROM questions WHERE command_id=$2
                 AND state IN ('pending','answer_queued','rejected','unknown'))
-            OR NOT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$2 AND final_scan_complete)",
-            params![owner.id.to_string(), command.id.to_string()], |r| r.get::<_, bool>(0))?;
+            OR ($3 AND NOT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$2 AND final_scan_complete))",
+            params![owner.id.to_string(), command.id.to_string(), command.state == CommandState::Accepted],
+            |r| r.get::<_, bool>(0))?;
+    if let Some(progress) = terminal_agent_progress(command, &owner, protected).cloned() {
+        command.agent_progress = Some(progress);
+        super::command_storage::progress(tx, command)?;
+        event(tx, "command.updated", command.id.to_string(), command)?;
+        queue_changed(tx, command.id)?;
+        return Ok(());
+    }
     let Some(state) = terminal_command_state(command, &owner, protected) else { return Ok(()); };
     match super::session_prompt_queue::require_drained(tx, command.id) {
         Ok(()) => {}
@@ -725,6 +737,7 @@ fn reconcile_command(tx: &Transaction<'_>, command: &mut RunnerCommand) -> Resul
     }
     super::command_storage::save_result(tx, command)?;
     event(tx, "command.updated", command.id.to_string(), command)?;
+    queue_changed(tx, command.id)?;
     Ok(())
 }
 
@@ -733,10 +746,11 @@ fn reconcile_terminal_stream(tx: &Transaction<'_>, command: &RunnerCommand) -> R
     let active = tx.query_row("SELECT EXISTS(SELECT 1 FROM commands
         WHERE stream_id=$1 AND state IN ('pending','accepted'))",
         [owner.id.to_string()], |r| r.get::<_, bool>(0))?;
-    if let Some(state) = terminal_stream_state(command, &owner, active) {
-        if !super::termination::active(tx, owner.id)? {
-            super::work::save_stream(tx, &mut owner, state)?;
-        }
+    let protected = active || super::termination::active(tx, owner.id)?
+        || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
+        || super::compaction::latest(tx, command.id)?.is_some_and(|c| !c.state.terminal());
+    if let Some(state) = terminal_stream_state(command, &owner, protected) {
+        super::work::save_stream(tx, &mut owner, state)?;
     }
     Ok(())
 }

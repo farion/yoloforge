@@ -1,10 +1,20 @@
 //! Receipt-based chat recovery and continuation admission. No I/O.
-use crate::{agent_message_id, AgentPhase, CommandKind, CommandOutput, CommandState, RunnerCommand, StreamState, Workstream};
+use crate::{agent_message_id, AgentPhase, AgentProgress, CommandKind, CommandOutput, CommandState, RunnerCommand, StreamState, Workstream};
 
 /// Only a durable result receipt can repair a nonterminal command. Progress,
 /// transcript excerpts and attention metadata are not execution receipts.
 pub fn terminal_command_state(command: &RunnerCommand, owner: &Workstream, protected: bool) -> Option<CommandState> {
-    if protected || command.state != CommandState::Accepted || command.kind != CommandKind::RunAgent
+    if command.state != CommandState::Accepted { return None; }
+    let agent = terminal_receipt(command, owner, protected)?;
+    match agent.phase {
+        AgentPhase::Succeeded => Some(CommandState::Succeeded),
+        AgentPhase::Failed => Some(CommandState::Failed),
+        _ => None,
+    }
+}
+
+fn terminal_receipt<'a>(command: &'a RunnerCommand, owner: &Workstream, protected: bool) -> Option<&'a AgentProgress> {
+    if protected || command.kind != CommandKind::RunAgent
         || owner.id != command.stream_id || owner.runner_id != command.runner_id
         || owner.ownership_epoch != command.ownership_epoch {
         return None;
@@ -13,10 +23,19 @@ pub fn terminal_command_state(command: &RunnerCommand, owner: &Workstream, prote
     if agent.session_id != command.session_id() || agent.message_id != agent_message_id(command.id) {
         return None;
     }
-    match agent.phase {
-        AgentPhase::Succeeded => Some(CommandState::Succeeded),
-        AgentPhase::Failed => Some(CommandState::Failed),
-        _ => None,
+    matches!(agent.phase, AgentPhase::Succeeded | AgentPhase::Failed).then_some(agent)
+}
+
+/// A terminal command can still carry an old running/finalizing projection.
+/// Repair only that projection, never the result, assignment or native session.
+pub fn terminal_agent_progress<'a>(command: &'a RunnerCommand, owner: &Workstream, protected: bool) -> Option<&'a AgentProgress> {
+    let agent = terminal_receipt(command, owner, protected)?;
+    let compatible = matches!((command.state, agent.phase),
+        (CommandState::Succeeded, AgentPhase::Succeeded) | (CommandState::Failed, AgentPhase::Failed));
+    if compatible && command.agent_progress.as_ref() != Some(agent) {
+        Some(agent)
+    } else {
+        None
     }
 }
 
@@ -46,6 +65,73 @@ pub fn next_prompt(kind: CommandKind, state: CommandState, retry: bool, awaiting
         (CommandKind::RunAgent, CommandState::Succeeded) if awaiting_publication => NextPrompt::Wait,
         (CommandKind::RunAgent, _) => NextPrompt::StartFollowup,
         _ => NextPrompt::Wait,
+    }
+}
+
+#[test]
+fn stateless_direct_terminal_receipt_clears_stale_thinking_without_reexecution() {
+    use crate::{CommandId, ProjectId, RunnerId, StreamId};
+    let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(), "stream_id":StreamId::new(), "runner_id":RunnerId::new(),
+        "ownership_epoch":7, "kind":"run_agent", "state":"succeeded", "created_unix_ms":1
+    })).unwrap();
+    let mut owner: Workstream = serde_json::from_value(serde_json::json!({
+        "id":command.stream_id, "project_id":ProjectId::new(), "runner_id":command.runner_id,
+        "ownership_epoch":7, "revision":1, "goal":"Performance", "branch":"chat",
+        "status":"running", "created_unix_ms":1, "ticket_ids":[]
+    })).unwrap();
+    let identity = (command.id, command.stream_id, command.runner_id, command.ownership_epoch);
+    for (state, phase) in [(CommandState::Succeeded, AgentPhase::Succeeded),
+        (CommandState::Failed, AgentPhase::Failed)] {
+        command.state = state;
+        let receipt = AgentProgress { session_id: command.session_id(),
+            message_id: agent_message_id(command.id), phase, summary: "Completed response".into() };
+        command.result = Some(CommandOutput::Agent { agent: receipt.clone() });
+        for stale_phase in [AgentPhase::Starting, AgentPhase::Running, AgentPhase::WaitingInput,
+            AgentPhase::Finalizing, AgentPhase::Unknown] {
+            command.agent_progress = Some(AgentProgress { phase: stale_phase, ..receipt.clone() });
+            let before = command.clone();
+            assert_eq!(terminal_agent_progress(&command, &owner, false), Some(&receipt));
+            assert_eq!(terminal_agent_progress(&command, &owner, true), None,
+                "Active successors, pauses and compactions must remain protected");
+            owner.ownership_epoch += 1;
+            assert_eq!(terminal_agent_progress(&command, &owner, false), None);
+            owner.ownership_epoch -= 1;
+            let runner = owner.runner_id;
+            owner.runner_id = RunnerId::new();
+            assert_eq!(terminal_agent_progress(&command, &owner, false), None);
+            owner.runner_id = runner;
+            let stream = owner.id;
+            owner.id = StreamId::new();
+            assert_eq!(terminal_agent_progress(&command, &owner, false), None);
+            owner.id = stream;
+            for foreign_session in [false, true] {
+                let mut foreign = receipt.clone();
+                if foreign_session { foreign.session_id.push_str("_foreign"); }
+                else { foreign.message_id.push_str("_foreign"); }
+                command.result = Some(CommandOutput::Agent { agent: foreign });
+                assert_eq!(terminal_agent_progress(&command, &owner, false), None);
+            }
+            command.result = before.result;
+            command.agent_progress = terminal_agent_progress(&command, &owner, false).cloned();
+            assert_eq!(command.agent_progress, Some(receipt.clone()));
+            assert_eq!(terminal_agent_progress(&command, &owner, false), None,
+                "Repeated scheduler and prompt-admission passes emit no further correction");
+            assert_eq!(command.state, state);
+            assert_eq!((command.id, command.stream_id, command.runner_id, command.ownership_epoch), identity);
+            assert_eq!(next_prompt(command.kind, command.state, false, false), NextPrompt::StartFollowup);
+        }
+        command.agent_progress = None;
+        assert_eq!(terminal_agent_progress(&command, &owner, false), Some(&receipt));
+        command.result = None;
+        assert_eq!(terminal_agent_progress(&command, &owner, false), None);
+        for other_state in [CommandState::Pending, CommandState::Accepted,
+            if state == CommandState::Succeeded { CommandState::Failed } else { CommandState::Succeeded }] {
+            command.state = other_state;
+            command.result = Some(CommandOutput::Agent { agent: receipt.clone() });
+            assert_eq!(terminal_agent_progress(&command, &owner, false), None,
+                "Progress repair cannot complete an active command or contradict its result");
+        }
     }
 }
 

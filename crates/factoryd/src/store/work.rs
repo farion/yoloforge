@@ -1261,6 +1261,14 @@ impl Store {
                     if value.result.as_ref() != Some(&body.result) {
                         return Err(StoreError::WorkConflict);
                     }
+                    // A replayed completion is also a reconciliation point.
+                    // Never replay completion side effects or touch a successor.
+                    if let Some(direct) = super::workflow_storage::direct_by_stream(tx, value.stream_id)? {
+                        if direct.current_command_id == Some(id) {
+                            super::directs::reconcile_current(tx, &direct)?;
+                            value = super::command_storage::load(tx, id)?;
+                        }
+                    }
                     return Ok(value);
                 }
                 if value.state != CommandState::Accepted {
