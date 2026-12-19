@@ -327,6 +327,53 @@ fn git_operation<'a>(args: &[&'a str]) -> &'a str {
     }
 }
 
+fn local_git_failure_message(repository: &Path, args: &[&str], code: Option<i32>, stderr: &[u8]) -> String {
+    // Keep diagnostics actionable without exposing Git's arbitrary stderr
+    // (which may contain credentials, remote URLs, file contents or messages).
+    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    let reason = if text.contains("filename too long") || text.contains("file name too long")
+        || text.contains("'$git_dir' too big")
+    {
+        "Windows/Git path length limit"
+    } else if text.contains("dubious ownership") {
+        "repository ownership rejected"
+    } else if text.contains("permission denied") || text.contains("access is denied") {
+        "repository access denied"
+    } else if text.contains("bad object") || text.contains("unknown revision")
+        || text.contains("not a valid object") || text.contains("unable to read tree")
+        || text.contains("refusing to create empty bundle")
+    {
+        "required Git object or revision could not be read"
+    } else if text.contains(".lock") && text.contains("file exists") {
+        "repository is locked by another Git operation"
+    } else {
+        "local Git command failed"
+    };
+    format!("Git {} failed (exit {}): {reason} in {}",
+        git_operation(args), code.map(|c| c.to_string()).unwrap_or_else(|| "signal".into()),
+        repository.display())
+}
+
+#[test]
+fn local_git_errors_identify_operation_and_cause_without_exposing_stderr() {
+    for (diagnostic, reason) in [
+        ("fatal: cannot open secret-token: Filename too long", "path length limit"),
+        ("fatal: '$GIT_DIR' too big secret-token", "path length limit"),
+        ("fatal: bad object secret-token", "object or revision"),
+        ("fatal: ambiguous argument 'secret-token': unknown revision", "object or revision"),
+        ("fatal: detected dubious ownership secret-token", "ownership rejected"),
+        ("fatal: secret-token: Permission denied", "access denied"),
+        ("fatal: Unable to create 'secret-token/index.lock': File exists.", "locked"),
+        ("fatal: secret-token", "local Git command failed"),
+    ] {
+        let message = local_git_failure_message(Path::new("/workspace"), &["bundle", "create"], Some(128), diagnostic.as_bytes());
+        assert!(message.contains("Git bundle failed (exit 128)"));
+        assert!(message.contains(reason), "{message}");
+        assert!(message.contains("/workspace"));
+        assert!(!message.contains("secret-token"));
+    }
+}
+
 #[test]
 fn git_timeout_identifies_operation_without_exposing_arguments() {
     let message = git_timeout_message(Path::new("/workspace"), &[
@@ -453,7 +500,7 @@ fn git_status_with_input(
                     bail!("Git fixture operation failed: {}", String::from_utf8_lossy(&diagnostic).trim());
                 }
                 #[cfg(not(test))]
-                bail!("Git operation failed; inspect repository/worktree before retrying");
+                bail!("{}", local_git_failure_message(repository, args, status.code(), &diagnostic));
             }
             break status.success();
         }

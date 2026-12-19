@@ -1661,6 +1661,8 @@ mod tests {
             })).unwrap());
         }).await;
         prepare_for_review(&f.journal, &f.record, &f.args, "Direct").unwrap().unwrap();
+        let head = git(&f.work, &["rev-parse", "HEAD"]).unwrap();
+        let status = git(&f.work, &["status", "--porcelain=v1"]).unwrap();
         crate::checkpoint::capture_direct(&f.journal, &mut f.record, &f.args).unwrap();
         let plan = f.record.checkpoint.as_ref().unwrap();
         let context: CheckpointContext = serde_json::from_str(&plan.spec.context).unwrap();
@@ -1672,6 +1674,18 @@ mod tests {
         assert_eq!(context.profile, f.record.command.agent_spec.as_ref().unwrap().profile);
         let artifact = plan.artifact.clone().unwrap();
         assert!(!crate::checkpoint::bundle_bytes(&artifact).unwrap().is_empty());
+        let reference = format!("refs/yoloforge/direct-snapshots/{}", f.record.command.id);
+        assert_eq!(git(&f.work, &["bundle", "list-heads", &git_path(Path::new(&artifact.bundle_path)).unwrap()]).unwrap(),
+            format!("{} {reference}", artifact.commit));
+        // The bundle must stand alone, with the original parent and result tree.
+        let imported = tempfile::tempdir().unwrap();
+        let imported_root = fs::canonicalize(imported.path()).unwrap();
+        crate::project_sync::init(&imported_root, &artifact.commit).unwrap();
+        workspace::git_bulk(&imported_root, &["bundle", "unbundle", &git_path(Path::new(&artifact.bundle_path)).unwrap()]).unwrap();
+        assert_eq!(git(&imported_root, &["rev-parse", &format!("{}^1", artifact.commit)]).unwrap(), artifact.parent);
+        assert_eq!(git(&imported_root, &["rev-parse", &format!("{}^{{tree}}", artifact.commit)]).unwrap(), artifact.tree);
+        assert_eq!(git(&f.work, &["rev-parse", "HEAD"]).unwrap(), head);
+        assert_eq!(git(&f.work, &["status", "--porcelain=v1"]).unwrap(), status);
         drop(f.journal);
         let reopened = Journal::open(f.args.journal.as_deref().unwrap(), &f.args.server, f.args.id).unwrap();
         let mut restored = reopened.record(f.record.command.id).unwrap().unwrap();
