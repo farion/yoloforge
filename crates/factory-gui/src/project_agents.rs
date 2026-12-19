@@ -106,7 +106,8 @@ pub(crate) fn response(app: &mut App, id: u64, result: &Result<serde_json::Value
                 let data: ProjectAgents = data;
                 let errors: Vec<_> = data.cleanup.iter().filter_map(|(role, cleanup)| {
                     let error = cleanup.error.as_ref()?;
-                    (app.agents.data.as_ref().and_then(|old|old.cleanup.get(role))
+                    let previous = app.agents.data.as_ref()?;
+                    (previous.cleanup.get(role)
                         .and_then(|old|old.error.as_ref()) != Some(error)).then(||error.clone())
                 }).collect();
                 for error in errors {
@@ -242,6 +243,10 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
             design::IntentCardPill::status(ui, "", &state, color, None, ui.available_width()).show(ui);
             ui.add(egui::Label::new(egui::RichText::new(description).size(design::LIST_CARD_DETAIL_SIZE).color(MUTED))
                 .wrap().selectable(false));
+            if let Some(error) = view.data.as_ref().and_then(|data| data.cleanup.get(key))
+                .and_then(|cleanup| cleanup.error.as_ref()) {
+                ui.add(egui::Label::new(egui::RichText::new(error).color(RED)).wrap());
+            }
         })
     }).inner;
     let mut label = if steerable { format!("{name} · {}", crate::tr!("Nimmt Prompts an")) } else { name.into() };
@@ -269,7 +274,27 @@ fn cleanup_errors_are_deduplicated_error_toasts() {
 }
 
 #[test]
-fn agent_card_wraps_description_without_inline_cleanup_status() {
+fn existing_cleanup_errors_are_visible_without_startup_or_reload_toasts() {
+    let mut app = crate::tests::fixture();
+    let mut data = ProjectAgents::default();
+    data.cleanup.insert("merger".into(), factory_protocol::project_agents::CleanupStatus {
+        pending: 1, error: Some("Session ses_old: OpenCode HTTP 503; Zugriff prüfen".into()),
+    });
+    let before = app.notices.len();
+    for restart in 0..2 {
+        app.agents.data = None;
+        for id in [31 + restart * 2, 32 + restart * 2] {
+            app.agents.pending = Some(id);
+            assert!(response(&mut app, id, &Ok(serde_json::to_value(&data).unwrap())));
+        }
+        assert_eq!(app.notices.len(), before);
+        assert_eq!(app.agents.data.as_ref().unwrap().cleanup["merger"].error,
+            data.cleanup["merger"].error);
+    }
+}
+
+#[test]
+fn agent_card_wraps_description_and_keeps_cleanup_errors_visible() {
     use factory_protocol::project_agents::CleanupStatus;
 
     let ctx = egui::Context::default();
@@ -282,7 +307,8 @@ fn agent_card_wraps_description_without_inline_cleanup_status() {
                 card = show_card(ui, width, role, view, true).rect;
             });
         });
-        let last_line = (role.3)();
+        let last_line = view.data.as_ref().and_then(|data| data.cleanup.get(role.0))
+            .and_then(|cleanup| cleanup.error.as_deref()).unwrap_or_else(|| (role.3)());
         let text_bottom = output.shapes.iter().find_map(|shape| match &shape.shape {
             egui::Shape::Text(text) if text.galley.text() == last_line => {
                 Some(text.pos.y + text.galley.rect.bottom())
@@ -302,7 +328,7 @@ fn agent_card_wraps_description_without_inline_cleanup_status() {
         pending: 2,
         error: Some("HTTP 503".into()),
     });
-    assert_eq!(render(&view, 210.0), narrow);
+    assert!(render(&view, 210.0) > narrow);
 }
 
 #[test]
@@ -512,6 +538,11 @@ pub(crate) fn cleanup_title(role: &str) -> &'static str {
     if role == "engineer" { crate::tr!("Engineer-Verlauf leeren") }
     else if role == "merger" { crate::tr!("Integrator-Verlauf leeren") }
     else { crate::tr!("Alte Sessions löschen") }
+}
+
+pub(crate) fn cleanup_error<'a>(app: &'a App, project: ProjectId, role: &str) -> Option<&'a str> {
+    app.agents.data.as_ref().filter(|_| app.agents.project == Some(project))
+        .and_then(|data| data.cleanup.get(role)).and_then(|cleanup| cleanup.error.as_deref())
 }
 
 pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, role: &'static str,

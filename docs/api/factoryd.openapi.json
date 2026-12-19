@@ -42235,6 +42235,16 @@
           },
           "may_have_native_session": {
             "type": "boolean"
+          },
+          "session_command": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.RunnerCommand"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

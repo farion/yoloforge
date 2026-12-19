@@ -2935,8 +2935,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         TextView description=label(this,role.description(),LIST_CARD_DETAIL_SIZE,MUTED);
         var descriptionParams=new LinearLayout.LayoutParams(-1,-2);
         descriptionParams.topMargin=dp(4);card.addView(description,descriptionParams);
+        String cleanupError=IntentFlow.field(cleanup,"error");
+        if(!cleanupError.isEmpty())card.addView(label(this,cleanupError,LIST_CARD_DETAIL_SIZE,RED));
 
-        String accessibility=role.name()+". "+(steerable?getString(R.string.project_agent_steerable)+". ":"")+status.label()+". "+role.description();
+        String accessibility=role.name()+". "+(steerable?getString(R.string.project_agent_steerable)+". ":"")+status.label()+". "+role.description()+". "+cleanupError;
         card.setContentDescription(accessibility);
         for(int i=0;i<card.getChildCount();i++)card.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         addClickableIntentCard(list,card,open);
@@ -2948,7 +2950,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String key=project+"/"+role;
             String error=IntentFlow.field(IntentFlow.child(cleanup,role),"error");
             String previous=agentCleanupErrors.put(key,error);
-            if(!error.isEmpty()&&!error.equals(previous))toast(error);
+            if(ProjectAutomation.newCleanupError(previous,error))toast(error);
         }
     }
     private void readProjectAgents(String project,int started,java.util.function.Consumer<JSONObject> render,Runnable onFailure){
@@ -3010,6 +3012,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             .setNegativeButton("Schließen",null).show();
     }
     private ImageButton addAgentSessionCleanup(LinearLayout header,String project,String role){
+        showAgentCleanupNotice(project,role);
         String title="engineer".equals(role)?getString(R.string.engineer_clear_title)
             :"merger".equals(role)?"Integrator-Verlauf leeren":"Alte Sessions löschen";
         ImageButton delete=iconButton(header,R.drawable.ic_trash,title,()->compactConfirmation(title,
@@ -3024,6 +3027,38 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         delete.setEnabled(online);
         delete.setAlpha(online?1f:.5f);
         return delete;
+    }
+    private void showAgentCleanupNotice(String project,String role){
+        String key=project+"/"+role;
+        if(page.findViewWithTag("agent-cleanup/"+key)!=null)return;
+        TextView notice=label(this,"",LIST_CARD_DETAIL_SIZE,RED);
+        notice.setTag("agent-cleanup/"+key);
+        String cached=agentCleanupErrors.getOrDefault(key,"");
+        notice.setText(cached);notice.setVisibility(cached.isEmpty()?View.GONE:View.VISIBLE);
+        page.addView(notice,0);
+        int started=generation;
+        Runnable poll=new Runnable(){
+            @Override public void run(){
+                if(generation!=started||isDestroyed())return;
+                if(!foreground||!online){connectionHandler.postDelayed(this,5000);return;}
+                background(()->{
+                    JSONObject data=null;
+                    try{data=api().request("GET","/v1/projects/"+project+"/agents",null);}
+                    catch(Exception failure){android.util.Log.w("YoloForge","Cleanup status read failed",failure);}
+                    JSONObject loaded=data;
+                    ui(()->{
+                        if(generation!=started||isDestroyed())return;
+                        if(loaded!=null){
+                            reportAgentCleanupErrors(project,loaded);
+                            String error=IntentFlow.field(IntentFlow.child(loaded.optJSONObject("cleanup"),role),"error");
+                            notice.setText(error);notice.setVisibility(error.isEmpty()?View.GONE:View.VISIBLE);
+                        }
+                        connectionHandler.postDelayed(this,5000);
+                    });
+                });
+            }
+        };
+        poll.run();
     }
     private void loadEngineerSessionActions(LinearLayout header,String project,String root){
         addAgentSessionCleanup(header,project,"engineer");

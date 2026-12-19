@@ -159,7 +159,7 @@ impl Store {
                 latest: row.get::<_,String>(2)?.parse().map_err(|_|pg::Error::Conversion)?,
                 state: row.get(3)?,created_unix_ms: integer(row, "created_ms")?})
         })?.collect::<pg::Result<Vec<_>>>()?;
-        result.cleanup = tx.prepare(&format!("SELECT {ROLE},count(*),MAX(j.error)
+        result.cleanup = tx.prepare(&format!("SELECT {ROLE},count(*),string_agg(j.error,chr(10) ORDER BY j.root_id)
             FROM project_agent_session_deletions j JOIN commands c ON c.id=j.root_id
             JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id
             WHERE s.project_id=$1 AND NOT j.complete GROUP BY 1"))?.query_map([project.to_string()], |row|
@@ -244,10 +244,14 @@ impl Store {
 
     pub fn next_project_agent_session_deletion(&self, runner: RunnerId) -> Result<Option<SessionDeletion>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        Ok(db.query_row(NEXT_DELETION, params![runner.to_string(), crate::unix_ms()], |row|
+        let mut job = db.query_row(NEXT_DELETION, params![runner.to_string(), crate::unix_ms()], |row|
             Ok(SessionDeletion {root: row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 execution: row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?, ownership_epoch: integer(row, "ownership_epoch")?,
-                may_have_native_session: row.get(3)?})).optional()?)
+                may_have_native_session: row.get(3)?, session_command: None})).optional()?;
+        if let Some(job) = &mut job {
+            job.session_command = command_storage::list_for_ids(&db, &[job.root])?.pop();
+        }
+        Ok(job)
     }
 
     pub fn report_project_agent_session_deletion(&self, runner: RunnerId, root: CommandId, report: DeletionReport) -> Result<()> {
