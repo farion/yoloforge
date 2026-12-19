@@ -1285,7 +1285,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         return Err(StoreError::Invalid("Projektkonfiguration geändert; Wiederholung mit alter Zuordnung nicht sicher"));
     }
     if let (Some(old), Some(new)) = (&failed.agent_spec, &next.agent_spec) {
-        if old.read_only || old.profile != new.profile || !skills.matches(old) || !mcps.matches(old) {
+        if old.read_only || old.profile != new.profile || !skills.matches(old) {
             return Err(StoreError::Invalid("Ausführungsprofil geändert; Wiederholung nicht sicher"));
         }
     }

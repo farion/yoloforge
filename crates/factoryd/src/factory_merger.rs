@@ -403,19 +403,26 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         }
         if engineer && !mcp_names.is_empty() {
             for mcp in &agent.local_mcps {
-                ensure!(mcp.enabled_on(command.runner_id),"MCP is not granted on the Factory");
-                client.connect_local_mcp(path,&format!("yf-{}",mcp.id),&mcp.command).await?;
+                if !mcp.enabled_on(command.runner_id) { continue; }
+                let (client, path, mcp) = (client.clone(), path.to_owned(), mcp.clone());
+                tokio::spawn(async move {
+                    if let Err(error) = client.connect_local_mcp(&path,&format!("yf-{}",mcp.id),&mcp.command).await {
+                        eprintln!("Optionales Factory-MCP {} ausgelassen: {error:#}",mcp.id);
+                    }
+                });
             }
             for mcp in &agent.remote_mcps {
-                let lease=mcp_gateway.factory_lease(store,command.id,&mcp.id).map_err(store_error)?;
-                client.connect_remote_mcp(path,&format!("yfr-{}-{}",mcp.id,mcp.revision.0),
-                    &format!("{api}{}",lease.path),&lease.token).await?;
-            }
-            let states=client.local_mcp_statuses(path).await?;
-            if mcp_names.iter().any(|name|states.get(name).map(String::as_str)!=Some("connected")) {
-                store.factory_merger_progress(command.id,AgentPhase::Starting,
-                    "Die Factory verbindet die freigegebenen MCPs für den Project Engineer.").map_err(store_error)?;
-                return Ok(());
+                let (client, path, mcp) = (client.clone(), path.to_owned(), mcp.clone());
+                let (gateway, store, id, api) = (mcp_gateway.clone(), store.clone(), command.id, api.to_owned());
+                tokio::spawn(async move {
+                    let result: Result<()> = async {
+                        let lease = tokio::task::spawn_blocking(move || gateway.factory_lease(&store,id,&mcp.id))
+                            .await?.map_err(store_error)?;
+                        client.connect_remote_mcp(&path,&format!("yfr-{}-{}",mcp.id,mcp.revision.0),
+                            &format!("{api}{}",lease.path),&lease.token).await
+                    }.await;
+                    if let Err(error) = result { eprintln!("Optionales Factory-MCP ausgelassen: {error:#}"); }
+                });
             }
         }
         tokio::task::block_in_place(|| -> Result<()> {
