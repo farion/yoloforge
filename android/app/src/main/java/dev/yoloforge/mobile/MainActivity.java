@@ -5653,7 +5653,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
 
-    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event){
+    private boolean handleInterruptKey(android.view.KeyEvent event){
         if(liveConversation!=null&&liveConversation.editor!=null&&liveConversation.editor.input.isShown()){
             if(event.getKeyCode()==android.view.KeyEvent.KEYCODE_ESCAPE&&event.hasNoModifiers()){
                 if(event.getAction()==android.view.KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)
@@ -5661,7 +5661,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 return true;
             }
         }
-        return super.dispatchKeyEvent(event);
+        return false;
+    }
+
+    @Override public boolean onKeyDown(int keyCode,android.view.KeyEvent event){
+        return handleInterruptKey(event)||super.onKeyDown(keyCode,event);
+    }
+
+    @Override public boolean onKeyUp(int keyCode,android.view.KeyEvent event){
+        return handleInterruptKey(event)||super.onKeyUp(keyCode,event);
     }
 
     private final class LiveConversation {
@@ -6810,7 +6818,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             if(interruptEscape.armed(IntentFlow.field(run,"id"),android.os.SystemClock.uptimeMillis())){
                 thinking.setVisibility(View.GONE);
-                activityStatus.setText("esc nochmal drücken für Abbruch");
+                activityStatus.setText(R.string.open_code_interrupt_confirm);
                 activityStatus.setTextColor(PURPLE);
                 activityStatus.setVisibility(View.VISIBLE);
             }

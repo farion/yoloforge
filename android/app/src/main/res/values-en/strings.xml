@@ -142,8 +142,7 @@
     <string name="open_code_handoff_retrying">Retrying Factory handoff delivery</string>
     <string name="open_code_handoff_processing">Processing Factory handoff</string>
     <string name="open_code_handoff_postponed">Factory deferred the handoff</string>
-    <string name="open_code_handoff_request">OpenCode request</string>
-    <string name="open_code_handoff_decision">Factory decision</string>
+    <string name="open_code_interrupt_confirm">press esc again to interrupt</string>
     <string name="open_code_file_read">File contents · read only</string>
     <string name="open_code_file_preview">File preview</string>
     <string name="open_code_file_loading">Loading file…</string>

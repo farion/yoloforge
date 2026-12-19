@@ -142,7 +142,7 @@ impl FactoryClient {
 
     fn record_ping(&self, started: std::time::Instant) {
         // HTTP request/response round trip, not ICMP or time since last contact.
-        let elapsed = started.elapsed().as_millis().max(1).min(60_000) as u64;
+        let elapsed = started.elapsed().as_millis().clamp(1, 60_000) as u64;
         self.ping_ms.store(elapsed, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -1963,7 +1963,7 @@ impl FactoryClient {
         headers.insert(VERSION_HEADER, header::HeaderValue::from_static("1"));
         headers.insert(
             "x-factory-client-id",
-            header::HeaderValue::from_str(&desktop_id.unwrap_or_else(RequestId::new).to_string())?,
+            header::HeaderValue::from_str(&desktop_id.unwrap_or_default().to_string())?,
         );
         let executable = std::env::current_exe().ok();
         let name = executable
