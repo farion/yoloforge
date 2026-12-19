@@ -760,8 +760,10 @@ impl Dialog {
         let modal = egui::Modal::new(modal_id).frame(frame);
         let modal = if matches!(self, Self::Task(task) if !task.read_only) {
             modal.area(egui::Modal::default_area(modal_id)
-                .anchor(egui::Align2::CENTER_BOTTOM, egui::Vec2::ZERO)
-                .constrain_to(viewport.shrink(design::DIALOG_OUTER_GAP)))
+                // Area constraints also clip the modal backdrop. Keep them at
+                // window size and apply the dialog's bottom gap via its anchor.
+                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -design::DIALOG_OUTER_GAP))
+                .constrain_to(viewport))
         } else if matches!(self, Self::LocalCopy { .. }) {
             modal.area(egui::Modal::default_area(modal_id).constrain_to(viewport.shrink(design::DIALOG_OUTER_GAP)))
         } else {
