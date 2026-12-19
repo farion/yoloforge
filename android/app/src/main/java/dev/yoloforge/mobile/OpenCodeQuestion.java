@@ -152,6 +152,8 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
     Placement placement(List<ConversationHistory.Message> rows){
         Placement nativePosition=nativePlacement(rows);
         if(!IntentFlow.factoryHandoff(row))return nativePosition;
+        // Continuation archives also own old messages. The receipt belongs to
+        // the original turn, not after newer prompts in that same archive.
         if(nativePosition.index()>=0){
             int last=nativePosition.index();
             String owner=rows.get(last).source();
