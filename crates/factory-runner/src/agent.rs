@@ -1258,7 +1258,7 @@ async fn advance(
         }
         // Mark cache ownership before filesystem writes, including partial preparation failures.
         let input_prompt = if agent_can_handoff(&command) {
-            format!("{}\n{}", spec.prompt, embedded_prompt!("implementer/factory-handoff.md"))
+            format!("{}\n{}", spec.prompt, factory_core::prompts::implementer_handoff(spec.manual_turn))
         } else if spec.role==factory_protocol::releases::AGENT_ROLE {
             let project=command.workspace_spec.as_ref().context("Project Engineer workspace missing")?.project_id;
             let cache=crate::project_checks::cache(args.workspace_root.as_deref().context("Runner workspace missing")?,project)?;
