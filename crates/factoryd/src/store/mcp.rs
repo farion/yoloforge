@@ -336,6 +336,31 @@ fn local_mcps_enabled_on(profile: &McpProfile, runner: RunnerId) -> bool {
 mod stateless_mcp_selection {
     use super::*;
 
+    #[test]
+    fn unavailable_required_and_optional_tools_are_skipped_individually() {
+        let runner = RunnerId::new();
+        let local = |id: &str, enabled| LocalMcp {
+            id:id.into(), name:id.into(), command:vec!["/missing/program".into()],
+            all_runners:enabled, runners:vec![], excluded_runners:vec![],
+        };
+        let selected = McpProfile {
+            local:vec![local("required", false),local("available", true),local("revoked", true),local("removed", true)],
+            remote:vec![],
+        };
+        let grants = ProjectLocalMcps { revision:Revision(0), required:ids(&["required", "removed"]),
+            optional:ids(&["available"]) };
+        let catalog = LocalMcpCatalog { revision:Revision(0), entries:selected.local[..3].to_vec() };
+        let profile = filter_runtime_profile(&selected,&grants,&catalog,&[],runner);
+        assert_eq!(profile.local,vec![local("available", true)]);
+        // A missing executable is handled by the background transport, never
+        // by rejecting this execution profile or choosing another runner.
+        assert_eq!(profile.local[0].command,["/missing/program"]);
+        let empty = filter_runtime_profile(&selected,&grants,&LocalMcpCatalog {
+            revision:Revision(1),entries:vec![],
+        },&[],runner);
+        assert!(empty.is_empty());
+    }
+
     fn grants() -> ProjectLocalMcps {
         ProjectLocalMcps {
             revision: Revision(2),

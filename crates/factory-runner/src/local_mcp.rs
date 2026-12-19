@@ -175,9 +175,13 @@ mod tests {
                             // A readiness check would hang instead of submitting.
                             std::future::pending::<axum::response::Response>().await
                         }
-                        path if path.ends_with("/mcp/github") => Json(json!({
-                            "path":format!("/mcp-runtime/{runner}/{id}/github"),"token":"a".repeat(64)
-                        })).into_response(),
+                        path if path.ends_with("/mcp/github") => {
+                            // Even the Factory lease can be slow or unavailable.
+                            waiting.wait_for(|released| *released).await.unwrap();
+                            Json(json!({
+                                "path":format!("/mcp-runtime/{runner}/{id}/github"),"token":"a".repeat(64)
+                            })).into_response()
+                        }
                         path if path == format!("/api/experimental/mcp/{name}")
                             || path == format!("/api/experimental/mcp/{local}") => {
                             connections.fetch_add(1, SeqCst);
@@ -212,6 +216,48 @@ mod tests {
         assert_eq!(reads.load(SeqCst), 0);
         assert!(submitted.load(SeqCst));
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn denied_and_failed_remote_leases_never_block_prompt_delivery() {
+        for status in [401, 403, 404, 429, 503] {
+            let leases = Arc::new(AtomicUsize::new(0));
+            let prompts = Arc::new(AtomicUsize::new(0));
+            let app = Router::new().fallback({
+                let (leases, prompts) = (leases.clone(), prompts.clone());
+                move |request: Request| {
+                    let (leases, prompts) = (leases.clone(), prompts.clone());
+                    async move {
+                        if request.uri().path().ends_with("/mcp/github") {
+                            leases.fetch_add(1, SeqCst);
+                            return axum::http::StatusCode::from_u16(status).unwrap().into_response();
+                        }
+                        if request.uri().path().ends_with("/prompt") {
+                            prompts.fetch_add(1, SeqCst);
+                            return Json(json!({"data":{"id":"msg_test","payload":{"text":"test"}}})).into_response();
+                        }
+                        panic!("Denied MCP must never be connected: {}", request.uri());
+                    }
+                }
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let client = OpenCodeClient::from_credentials(url.clone(), "test".into()).unwrap();
+            let factory = FactoryClient::new(&url, &"a".repeat(32)).unwrap();
+            let command: RunnerCommand = serde_json::from_value(json!({
+                "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+                "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,
+                "agent_spec":{"profile":{"provider_id":"test","model_id":"test","toolchain":"","start_command":"","test_command":""},
+                    "prompt":"test","remote_mcps":[{"id":"github","name":"GitHub","revision":1}]}
+            })).unwrap();
+            let tasks = configure(&client, "/prepared", Some((&factory, RegistrationId::new())), &command).await.unwrap();
+            client.prompt("ses_test", "msg_test", "test").await.unwrap();
+            for task in tasks { task.await.unwrap(); }
+            assert_eq!(prompts.load(SeqCst), 1, "HTTP {status} must not withhold the message");
+            assert_eq!(leases.load(SeqCst), 1, "Failed optional MCP has no retry loop");
+            server.abort();
+        }
     }
 
     #[tokio::test]
