@@ -2132,6 +2132,24 @@ pub fn session_choice(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+pub(crate) fn opencode_activity_toggle(ui: &mut egui::Ui, selected: bool) -> egui::Response {
+    let response = ui.add(
+        egui::Button::new(())
+            .min_size(egui::Vec2::splat(ICON_BUTTON_SIZE))
+            .selected(selected),
+    );
+    if ui.is_rect_visible(response.rect) {
+        paint_opencode_mark(ui, response.rect.center());
+    }
+    response.widget_info(|| egui::WidgetInfo::selected(
+        egui::WidgetType::Button, response.enabled(), selected, crate::tr!("OpenCode-Aktivität"),
+    ));
+    response
+        .on_hover_text(format!("{}\n{}", crate::tr!("OpenCode-Aktivität"),
+            crate::tr!("Aktuellen Session-Text in den Kacheln anzeigen")))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 pub fn icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
     icon_button_impl(ui, icon, label, blocked, false)
 }
