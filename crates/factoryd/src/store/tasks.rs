@@ -630,7 +630,11 @@ impl Store {
 
     pub fn retry_task(&self, id: TicketId, body: RetryTask) -> Result<Ticket> {
         let result = self.mutate(body.request_id, &format!("task.retry/{id}"), &body,
-            |tx| retry_failed(tx, id, &body));
+            |tx| {
+                let ticket=retry_failed(tx,id,&body)?;
+                super::agent_policy::authorize(tx,super::agent_policy::Repair::Intent(id))?;
+                Ok(ticket)
+            });
         if result.is_ok() { self.wake_scheduler(); }
         result
     }

@@ -46,13 +46,16 @@ pub(super) fn inputs(store: &Store) -> Result<std::collections::BTreeMap<Project
     let rows = {
         let db = store.0.read().map_err(|_| StoreError::Internal)?;
         let confirmed = super::project_integrations::FACTORY_INTEGRATED_SQL;
+        let source_allowed=super::agent_policy::postprocessing_sql("COALESCE(origin.merge_source,c.id)");
         let mut stmt = db.prepare(&format!("SELECT p.id,i.command_id,i.base_oid,i.result_oid
             FROM active_projects p JOIN scheduler_policies policy ON policy.project_id=p.id AND policy.enabled
             JOIN LATERAL (SELECT i.command_id,i.base_oid,i.result_oid FROM project_integrations i
-                JOIN commands c ON c.id=i.command_id AND c.state='succeeded'
+                 JOIN commands c ON c.id=i.command_id AND c.state='succeeded'
+                 JOIN command_agents origin ON origin.command_id=c.id
                 JOIN archive_status a ON a.command_id=c.id AND a.final_scan_complete
                 WHERE i.project_id=p.id AND i.status='integrated' AND i.command_id IS NOT NULL
-                    AND i.base_oid IS NOT NULL AND i.base_oid<>i.result_oid AND ({confirmed})
+                     AND i.base_oid IS NOT NULL AND i.base_oid<>i.result_oid AND ({confirmed})
+                     AND ({source_allowed})
                     AND NOT EXISTS(SELECT 1 FROM memory_evaluations e WHERE e.source_command_id=i.command_id)
                 ORDER BY i.sequence LIMIT 1) i ON true
             WHERE NOT p.paused AND p.base_branch='main'
@@ -66,11 +69,13 @@ pub(super) fn inputs(store: &Store) -> Result<std::collections::BTreeMap<Project
     for (project, source, base, integrated) in rows {
         if !valid_git_oid(&base) || !valid_git_oid(&integrated) { continue; }
         let project: ProjectId = project.parse().map_err(|_| StoreError::Internal)?;
+        let source:CommandId=source.parse().map_err(|_|StoreError::Internal)?;
+        if !super::agent_policy::memory_source(&*store.0.read().map_err(|_|StoreError::Internal)?,source)? {continue;}
         let repo = store.2.join(project.to_string());
         let Ok(details) = super::project_sync::checked(&repo, &[
             "diff", "--no-ext-diff", "--no-textconv", "--stat=120,90,100", &base, &integrated, "--",
         ]) else { continue; };
-        inputs.insert(project, Input { source: source.parse().map_err(|_| StoreError::Internal)?,
+        inputs.insert(project, Input { source,
             base, integrated, details: clip(&details, 8192) });
     }
     Ok(inputs)
@@ -137,6 +142,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy, input: Option<&Inp
     let Some(input) = input else {
         return Ok(());
     };
+    if !super::agent_policy::memory_source(tx,input.source)? {return Ok(());}
     if integrated_commit(tx, p.project_id, input.source)?.as_deref() != Some(&input.integrated)
         || tx.query_row("SELECT EXISTS(SELECT 1 FROM memory_evaluations WHERE source_command_id=$1)",
             [input.source.to_string()], |r| r.get::<_, bool>(0))? { return Ok(()); }

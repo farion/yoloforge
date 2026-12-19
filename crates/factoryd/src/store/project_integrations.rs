@@ -269,6 +269,7 @@ impl Store {
         self.import_integration(project, &input.oid, bundle)?;
         let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = conn.transaction()?;
+        // A user-requested retry is a new deliberate authorization, not a timer.
         let source=match (input.desktop,input.runner) {
             (Some(id),_)=>format!("desktop/{id}"),
             (None,Some(id))=>format!("personal/{id}"),
@@ -593,6 +594,7 @@ impl Store {
         if db.execute(&format!("UPDATE project_integrations i SET status='queued',base_oid=NULL,
             merger_prepare=NULL,merger_command=NULL,retry_after_ms=0 WHERE project_id=$1 AND sequence=$2 AND ({PERSONAL_RETRYABLE})"),
             params![project.to_string(), sequence])? != 1 { return Err(StoreError::WorkConflict); }
+        super::agent_policy::authorize(&db,super::agent_policy::Repair::Integration(sequence))?;
         let row = entry(&db, project, sequence)?;
         db.commit()?;
         self.wake_scheduler();
@@ -610,11 +612,6 @@ impl Store {
             FROM active_projects p WHERE p.id=i.project_id AND NOT p.paused AND i.status='proposed'
             AND (SELECT v.state FROM project_validation_runs v WHERE v.integration=i.sequence
                 AND v.commit_oid=i.resolution_oid ORDER BY v.sequence DESC LIMIT 1) IN ('failed','script_error')"),[])?;
-        db.execute("UPDATE project_integrations i SET merger_command=NULL,merger_prepare=NULL,retry_after_ms=$1
-            WHERE i.status='conflict' AND EXISTS(SELECT 1 FROM commands c WHERE c.id=i.merger_command AND c.state='failed')
-             AND EXISTS(SELECT 1 FROM project_validation_runs v WHERE v.integration=i.sequence AND v.commit_oid=COALESCE(i.resolution_oid,i.oid)
-                 AND v.state IN ('failed','script_error'))",
-            [now.saturating_add(10_000)])?;
         let rows = db.prepare("SELECT i.project_id,i.sequence,COALESCE(i.resolution_oid,i.oid),i.base_oid
             FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
             WHERE i.status='conflict' AND i.merger_command IS NULL AND NOT p.paused
@@ -623,6 +620,8 @@ impl Store {
             .query_map([now], |r| Ok((r.get::<_, String>(0)?,r.get::<_, u64>(1)?,r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?)))?.collect::<pg::Result<Vec<_>>>()?;
         for (project, sequence, oid, pinned) in rows {
+            let cause=super::agent_policy::Repair::Integration(sequence);
+            if !super::agent_policy::available(&db,cause)? {continue;}
             // Model/runner availability and preparation are asynchronous. Give
             // later conflicts a turn even when the oldest batch cannot start.
             db.execute("UPDATE project_integrations SET retry_after_ms=$1 WHERE sequence=$2",
@@ -654,6 +653,7 @@ impl Store {
             match super::project_merger::enqueue(&db,id,format!("{PERSONAL_MERGER_PREFIX}{sequence} {pinned} {oid}\n\n{}",
                 format!("{}{validation}{script_repairs}",embedded_prompt!("merger/project-integration.md",base=pinned,source=oid)))) {
                 Ok(command)=>{
+                    if let Some(command)=&command {super::agent_policy::claim(&db,cause,command.id)?;}
                     db.execute("UPDATE project_integrations SET merger_prepare=(SELECT prepare_id FROM project_mergers WHERE project_id=$1),
                         merger_command=$2 WHERE sequence=$3",
                         params![project,command.as_ref().map(|c|c.id.to_string()),sequence])?;

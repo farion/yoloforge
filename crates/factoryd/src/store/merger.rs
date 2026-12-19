@@ -199,13 +199,14 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
             super::delivery::clear(tx, ticket.id, "integration")?;
             continue;
         }
-        if failed_merger_attempts(tx, latest.stream_id, source.id)? >= 2 {
+        if failed_merger_attempts(tx, latest.stream_id, source.id)? >= 1
+            || !super::agent_policy::available(tx,super::agent_policy::Repair::Intent(ticket.id))? {
             ticket.status = TicketState::MergerExhausted;
             ticket.routing_note = MERGER_ATTEMPTS_EXHAUSTED_NOTE.into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
             super::delivery::clear(tx, ticket.id, "integration")?;
             super::desktop::require_intent_attention(tx, &ticket,
-                "Merge zweimal fehlgeschlagen. Git-Fehler im Runner-Log prüfen und beheben; danach die Übernahme manuell prüfen oder den Intent erneut einreihen.")?;
+                "Der automatische Merger-Reparaturversuch ist beendet. Git-Fehler im Runner-Log prüfen; weitere Reparatur bewusst starten.")?;
             continue;
         }
         let checkout_overlap = summary.contains(LOCAL_PUBLICATION_OVERLAP);
@@ -256,6 +257,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
             request_id: RequestId::new(), expected_revision: owner.revision, kind: CommandKind::RunAgent, prompt: Some(prompt),
         }, model.as_ref(), &source, &ticket.key) {
             Ok(mut next) => {
+                if merge {super::agent_policy::claim(tx,super::agent_policy::Repair::Intent(ticket.id),next.id)?;}
                 if !merge {
                     // A direct retry has a new command ID. Carry forward only
                     // an approval already bound to the same immutable source.
@@ -523,6 +525,10 @@ impl Store {
             if tickets.is_empty() {
                 continue;
             }
+            if tickets.iter().any(|ticket|
+                !super::agent_policy::available(&tx,super::agent_policy::Repair::Intent(ticket.id)).unwrap_or(false)) {
+                continue;
+            }
             let model = match super::models::role_selection(&tx, owner.project_id, MERGER_ROLE) {
                 Ok(Some(model)) => model,
                 Ok(None) | Err(StoreError::Invalid(_)) => continue,
@@ -556,6 +562,7 @@ impl Store {
                         continue;
                     }
                     for mut ticket in tickets {
+                        super::agent_policy::claim(&tx,super::agent_policy::Repair::Intent(ticket.id),merge.id)?;
                         ticket.execution_command = Some(merge.id);
                         ticket.status = TicketState::IntegrationQueued;
                         ticket.revision.0 += 1;

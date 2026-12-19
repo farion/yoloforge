@@ -69,10 +69,9 @@ fn workspace_retry_due(now: u64, updated: u64, ready: bool) -> bool {
     ready && now.saturating_sub(updated) >= 60_000
 }
 
-fn reevaluate_recovery(state: TicketState, outcome: &str, now: u64, updated: u64) -> bool {
-    state == TicketState::RecoveryQueued
-        && !matches!(outcome, "pending" | "repair" | "awaiting clarification")
-        && now.saturating_sub(updated) >= 60_000
+fn reevaluate_recovery(_state: TicketState, _outcome: &str, _now: u64, _updated: u64) -> bool {
+    // Time alone cannot authorize another model diagnosis.
+    false
 }
 
 fn escalate_agent(tx: &Transaction<'_>, ticket: &mut Ticket, why: &str) -> Result<()> {
@@ -80,11 +79,10 @@ fn escalate_agent(tx: &Transaction<'_>, ticket: &mut Ticket, why: &str) -> Resul
 }
 
 fn report_blocker(tx: &Transaction<'_>, ticket: &mut Ticket, why: &str, solution: Option<IntentSolution>) -> Result<()> {
-    ticket.status = TicketState::RecoveryQueued;
+    ticket.status = TicketState::HandoffBlocked;
     super::routing::note(tx, ticket,
-        &format!("Orchestrator prüft die Wiederaufnahme erneut: {why}"))?;
-    // Keep the concrete cause in diagnostics, not as a manual retry demand.
-    let _ = solution;
+        &format!("Automatische Reparatur beendet: {why}"))?;
+    super::desktop::report_intent_problem(tx,ticket,why,solution)?;
     Ok(())
 }
 
@@ -454,6 +452,11 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             save(tx, failed.id, t.id, &e)?;
             continue;
         }
+        let cause=super::agent_policy::Repair::Intent(t.id);
+        if !super::agent_policy::available(tx,cause)? {
+            report_blocker(tx,&mut t,"Der automatische Reparaturversuch ist verbraucht. Fehler im Verlauf prüfen und eine weitere Reparatur bewusst starten.",None)?;
+            continue;
+        }
         let Some(controller) = super::question_orchestrator::controller(tx, p)? else {
             return Ok(());
         };
@@ -499,6 +502,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             request_id: RequestId::new(), expected_revision: controller.revision, kind: CommandKind::RunAgent,
             prompt: Some(prompt),
         }, None, "orchestrator", pins.as_ref().and_then(|m| m.orchestrator.as_ref()))?;
+        super::agent_policy::claim(tx,cause,c.id)?;
         super::routing::note(
             tx,
             &mut t,

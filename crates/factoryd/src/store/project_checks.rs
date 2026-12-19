@@ -235,6 +235,10 @@ fn runs_matching(db: &Connection, project: ProjectId, run: Option<RequestId>) ->
 }
 
 pub(super) fn request_release_repair(db:&Transaction<'_>,project:ProjectId,release:RequestId) -> Result<()> {
+    let product:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_releases
+        WHERE id=$1 AND project_id=$2 AND status='failed' AND failure_kind='product')",
+        params![release.to_string(),project.to_string()],|r|r.get(0))?;
+    if !product {return Ok(());}
     record_handoff(db,project,"release_failed",Some(release),None)?;
     request_source(db,project,None,None,Some(release))
 }
@@ -269,7 +273,10 @@ fn request_source(db:&Transaction<'_>,project:ProjectId,reason:Option<&[u8]>,
     db.execute("INSERT INTO project_engineer_requests(project_id,reason_utf8,validation_run,release_id,requested_ms)
         VALUES($1,$2,$3,$4,$5) ON CONFLICT(project_id) DO UPDATE SET reason_utf8=excluded.reason_utf8,
         validation_run=excluded.validation_run,release_id=excluded.release_id,
-        requested_ms=excluded.requested_ms,command_id=NULL",
+         requested_ms=excluded.requested_ms,
+         command_id=CASE WHEN project_engineer_requests.release_id IS NOT DISTINCT FROM excluded.release_id
+             AND project_engineer_requests.validation_run IS NOT DISTINCT FROM excluded.validation_run
+             THEN project_engineer_requests.command_id ELSE NULL END",
         params![project.to_string(),reason,validation.map(|id|id.to_string()),release.map(|id|id.to_string()),crate::unix_ms()])?;
     Ok(())
 }
@@ -569,22 +576,27 @@ impl Store {
     pub(super) fn integrator_maintenance_tick(&self) -> Result<()> {
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
+        super::agent_policy::retire_untriggered(&db)?;
         // Drop legacy proactive setup requests, including their retry source.
         // Keep repair requests tied to an actual validation or release failure.
         db.execute("DELETE FROM project_engineer_requests
             WHERE validation_run IS NULL AND release_id IS NULL",[])?;
         let rows=db.prepare("SELECT q.project_id,q.reason_utf8,q.release_id,cr.agent_summary_utf8 FROM project_engineer_requests q
             JOIN active_projects p ON p.id=q.project_id
+            JOIN project_releases release ON release.id=q.release_id
             LEFT JOIN commands c ON c.id=q.command_id
             LEFT JOIN command_results cr ON cr.command_id=c.id AND cr.kind='agent'
             WHERE NOT p.paused AND q.validation_run IS NULL AND q.requested_ms<=$1
-            AND (c.id IS NULL OR c.state='failed')
+            AND q.command_id IS NULL AND release.status='failed' AND release.failure_kind='product'
             AND NOT EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=q.project_id AND i.status<>'integrated')
             ORDER BY q.requested_ms LIMIT 16 FOR UPDATE OF q SKIP LOCKED")?
             .query_map([crate::unix_ms()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<Vec<u8>>>(1)?,
                 r.get::<_,Option<String>>(2)?,r.get::<_,Option<Vec<u8>>>(3)?)))?.collect::<pg::Result<Vec<_>>>()?;
         for (project,reason,release,previous_failure) in rows {
             let id=project.parse().map_err(|_|StoreError::Internal)?;
+            let Some(release_id)=release.as_ref().map(|id|id.parse::<RequestId>().map_err(|_|StoreError::Internal)).transpose()? else {continue;};
+            let cause=super::agent_policy::Repair::Release(release_id);
+            if !super::agent_policy::available(&db,cause)? {continue;}
             db.execute("UPDATE project_engineer_requests SET requested_ms=$2 WHERE project_id=$1",
                 params![project,crate::unix_ms().saturating_add(30_000)])?;
             let head=match super::project_sync::confirmed_checkout_base(&db,id) {
@@ -611,6 +623,7 @@ impl Store {
             let policy=factory_core::embedded_prompt!("merger/maintenance.md");
             match super::project_merger::enqueue(&db,id,format!("{PROJECT_MERGER_PREFIX}{head}\n\n{policy}\n\n{reason}")) {
                 Ok(Some(command))=>{
+                    super::agent_policy::claim(&db,cause,command.id)?;
                     db.execute("UPDATE project_engineer_requests SET command_id=$2 WHERE project_id=$1",
                         params![project,command.id.to_string()])?;
                 },Ok(None)=>{},
