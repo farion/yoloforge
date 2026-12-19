@@ -300,7 +300,11 @@ impl View {
         }
         if !self.dialog_open() {
             if self.pending.is_some() {
-                ui.spinner();
+                if self.catalog.is_none() {
+                    crate::skeleton::show(ui, crate::skeleton::Kind::Form);
+                } else {
+                    ui.spinner();
+                }
                 return;
             }
             if let Some(error) = &self.error {

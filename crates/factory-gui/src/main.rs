@@ -11,6 +11,7 @@ mod directs;
 mod infrastructure;
 mod intent_archive;
 mod scroll_window;
+mod skeleton;
 mod list_scroll;
 mod project_sync_view;
 mod ai_providers;

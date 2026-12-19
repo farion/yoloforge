@@ -718,6 +718,8 @@ impl App {
                     .inner_margin(if session_visible && self.online { 0 } else { 24 }),
             )
             .show(ctx, |ui| {
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-view-loading"), false));
                 if self.active_tab != 0 || !self.online || self.page() != Page::Overview || self.snapshot.is_none() {
                     self.factory_flow.reset_card_positions();
                 }
@@ -736,12 +738,44 @@ impl App {
                     crate::project_sync_view::show(ui, self);
                     return;
                 }
-                if self.active_tab == 0 && self.page() == Page::Overview && !self.online {
+                if self.active_tab == 0 && self.page() == Page::Overview && !self.online && self.connecting && self.error.is_none() {
                     crate::overview::show_loading(ui);
+                    return;
+                }
+                if self.connecting && self.error.is_none() && self.snapshot.is_none() && self.page()!=Page::Diagnostics {
+                    use crate::skeleton::{self, Kind};
+                    skeleton::show(ui, match self.page() {
+                        Page::Tasks=>Kind::Cards, Page::Overview=>Kind::Overview, _=>Kind::Rows,
+                    });
                     return;
                 }
                 if !self.online && self.page() != Page::Diagnostics {
                     crate::offline::show(ui, self);
+                    return;
+                }
+                // The old snapshot remains useful for global navigation, but must
+                // never be rendered as the newly selected project's content.
+                if self.online && self.active_tab==0 && matches!(self.page(),Page::Overview|Page::Infrastructure)
+                    && self.snapshot.as_ref().is_some_and(|s| crate::model::server_supports(
+                        s, factory_protocol::desktop_reads::CAPABILITY)
+                        && (self.backend.is_connected() || self.desktop_window.is_some()
+                            || crate::model::server_supports(s, factory_protocol::desktop_reads::SCROLL_CAPABILITY)))
+                    && self.desktop_window.as_ref().is_none_or(|(query, ..)|
+                        !self.backend.desktop_scope_is_current(query))
+                {
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-view-loading"), true));
+                    if self.page()==Page::Overview {
+                        crate::overview::show_loading(ui);
+                        return;
+                    }
+                    use crate::skeleton::{self, Kind};
+                    skeleton::show(ui, if session_visible { Kind::History } else { match self.page() {
+                        Page::Overview => Kind::Overview,
+                        Page::Tasks => Kind::Cards,
+                        Page::Settings => Kind::Form,
+                        _ => Kind::Rows,
+                    } });
                     return;
                 }
                 if self.active_tab > 0 {
@@ -1348,10 +1382,12 @@ impl App {
             &mut self.task_filter,
         );
         if indexed && self.desktop_window.as_ref().is_none_or(|(query,_,_,_,_)|
-            query.project!=Some(project) || query.bucket.as_str()!=match self.task_filter {
+            query.view!="tasks" || query.project!=Some(project) || query.bucket.as_str()!=match self.task_filter {
                 1=>"draft",2=>"archive",_=>"active"
             } || query.q!=self.query) {
-            ui.spinner();
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-view-loading"), true));
+            crate::skeleton::show(ui, crate::skeleton::Kind::Cards);
             return;
         }
         if indexed && self.task_filter==TaskBucket::Archive.index() {
@@ -1411,7 +1447,7 @@ impl App {
             .id_salt(("tasks", project, self.task_filter)).auto_shrink([false, false]).animated(false);
         if let Some(offset)=scroll.offset {area=area.vertical_scroll_offset(offset);}
         let output=area.show(ui, |ui| {
-                list.list.ui_custom_layout(ui, tasks.len(), |ui, index| {
+                let visible=list.list.ui_custom_layout(ui, tasks.len(), |ui, index| {
                     let t = tasks[index];
                     let start=ui.next_widget_position().y;
                     ui.push_id(t.id, |ui| {
@@ -1462,6 +1498,9 @@ impl App {
                     scroll.record(&t.id.to_string(),start,ui.next_widget_position().y-start);
                     1
                 });
+                if visible.item_range.end==tasks.len() && self.backend.loading_more_desktop_rows() {
+                    crate::skeleton::tail(ui);
+                }
             });
         let edge=scroll.finish(ui,&output);
         self.load_scroll_edge(edge);
@@ -1527,8 +1566,18 @@ impl App {
         let mut area=egui::ScrollArea::vertical().id_salt(("indexed-intent-archive",project))
             .auto_shrink([false,false]).animated(false);
         if let Some(offset)=scroll.offset {area=area.vertical_scroll_offset(offset);}
-        let output=area.show_rows(ui,112.0,rows.len(),|ui,range| {
+        let more=self.backend.loading_more_desktop_rows();
+        // Reserve the tail while another page exists, so starting a read does
+        // not change scroll geometry or move the last real row.
+        let tail=self.desktop_window.as_ref().is_some_and(|(_,next,sequence,_,_)|
+            next.is_some() || sequence.is_some());
+        let output=area.show_rows(ui,112.0,rows.len()+usize::from(tail),|ui,range| {
             for index in range {
+                if index==rows.len() {
+                    let (_,rect)=ui.allocate_space(egui::vec2(ui.available_width(),112.0));
+                    if more {crate::skeleton::paint(ui,rect,crate::skeleton::Kind::Rows);}
+                    continue;
+                }
                 let start=ui.next_widget_position().y;
                 self.intent_archive_row(ui,snapshot,project,&rows[index]);
                 scroll.record(&rows[index].id.to_string(),start,ui.next_widget_position().y-start);
@@ -1573,9 +1622,12 @@ impl App {
                 self.intent_archive.pending = Some(request);
             }
         }
+        if !self.intent_archive.rows.is_empty() && self.intent_archive.pending.is_some() {
+            crate::skeleton::tail(ui);
+        }
         if self.intent_archive.rows.is_empty() {
             if self.intent_archive.pending.is_some() || self.intent_archive.debounce_remaining(now).is_some() {
-                ui.vertical_centered(|ui| { ui.spinner(); });
+                crate::skeleton::show(ui, crate::skeleton::Kind::Cards);
             } else if !self.intent_archive.failed {
                 let message = if !self.online {
                     crate::tr!("Keine Treffer im lokalen Archiv-Cache")
@@ -2009,6 +2061,16 @@ impl App {
                 ui.ctx().request_repaint();
             }
             self.sessions_closed = selected == 1;
+            if indexed && self.desktop_window.as_ref().is_none_or(|(query, ..)|
+                query.view != "sessions" || query.project != Some(project)
+                    || query.role != session_query_role(filter)
+                    || query.q != self.query || query.closed != self.sessions_closed)
+            {
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-view-loading"), true));
+                crate::skeleton::show(ui, crate::skeleton::Kind::Rows);
+                return;
+            }
              let needle = if indexed {
                 String::new()
             } else { self.query.to_lowercase() };
@@ -2226,6 +2288,9 @@ impl App {
                       scroll.record(&c.session_root().to_string(),start,ui.next_widget_position().y-start);
                       1
               });
+                  if visible_rows.item_range.end==rows.len() && self.backend.loading_more_desktop_rows() {
+                      crate::skeleton::tail(ui);
+                  }
                   #[cfg(test)]
                  ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-session-list-range"), visible_rows.item_range));
                  #[cfg(not(test))]
@@ -2349,6 +2414,12 @@ impl App {
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-log-area"), ui.available_rect_before_wrap()));
         egui::Frame::new().fill(egui::Color32::BLACK).inner_margin(10).show(ui, |ui| {
             ui.style_mut().override_font_id = Some(egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE));
+            if self.online && self.events_loading && !self.events.initialized && self.action_errors.is_empty()
+                && self.gui_log.is_empty() && self.runner_log.is_empty()
+                && self.client_error.is_none() && self.instance_error.is_none() {
+                crate::skeleton::show(ui, crate::skeleton::Kind::History);
+                return;
+            }
             self.log_view.show(ui, &source_name);
         });
         if let Some(anonymized) = log_export_dialog(ui.ctx(), &mut self.log_export_options) {

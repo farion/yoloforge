@@ -10,6 +10,30 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PageLoadingOverlayTest {
+    @Test public void contentLoadingIsOpaqueAndNeutralForEveryLayout(){
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
+            var context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+            for(ContentSkeleton.Kind kind:ContentSkeleton.Kind.values()){
+                FrameLayout frame=new FrameLayout(context);
+                LinearLayout surface=new LinearLayout(context);surface.setOrientation(LinearLayout.VERTICAL);
+                frame.addView(surface,new FrameLayout.LayoutParams(-1,-1));
+                LinearLayout header=new LinearLayout(context);
+                surface.addView(header,new LinearLayout.LayoutParams(-1,54));
+                Button back=new Button(context);header.addView(back);
+                TextView old=new TextView(context);old.setText("Previous project");
+                surface.addView(old);
+                PageLoadingOverlay overlay=new PageLoadingOverlay(frame,surface,header,back,kind);
+                frame.measure(View.MeasureSpec.makeMeasureSpec(360,View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(640,View.MeasureSpec.EXACTLY));
+                frame.layout(0,0,360,640);
+                assertEquals(FactoryStyle.PANEL,((android.graphics.drawable.ColorDrawable)overlay.getBackground()).getColor());
+                assertTrue(overlay.getChildAt(0) instanceof ContentSkeleton);
+                assertFalse(overlay.getChildAt(0).isClickable());
+                assertTrue(back.isEnabled());
+                overlay.dismiss();assertNull(overlay.getParent());
+            }
+        });
+    }
     @Test public void dimsContentOnlyAndRestoresHeaderAvailability(){
         InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
             var context=InstrumentationRegistry.getInstrumentation().getTargetContext();

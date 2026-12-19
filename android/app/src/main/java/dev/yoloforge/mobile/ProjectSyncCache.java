@@ -11,6 +11,7 @@ final class ProjectSyncCache {
     private Scope scope;
     private Read pending;
     private JSONObject status;
+    private boolean failed;
     private String targetCursor="";
 
     void select(String project, String bootId) {
@@ -19,12 +20,15 @@ final class ProjectSyncCache {
         scope=next;
         pending=null;
         status=null;
+        failed=false;
         targetCursor="";
     }
 
     JSONObject status(String project) {
         return scope!=null&&scope.project().equals(project)?status:null;
     }
+
+    boolean failed(String project){return scope!=null&&scope.project().equals(project)&&failed;}
 
     Read begin() {
         if(scope==null||pending!=null)return null;
@@ -45,7 +49,10 @@ final class ProjectSyncCache {
     boolean complete(Read read, JSONObject response) {
         if(read==null||read!=pending)return false;
         pending=null;
-        if(response==null||!scope.bootId().equals(IntentFlow.field(response,"boot_id")))return false;
+        if(response==null||!scope.bootId().equals(IntentFlow.field(response,"boot_id"))){
+            boolean changed=!failed&&status==null;failed=true;return changed;
+        }
+        failed=false;
         if(status!=null&&status.toString().equals(response.toString()))return false;
         status=response;
         return true;

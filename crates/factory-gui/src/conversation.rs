@@ -59,7 +59,7 @@ pub(crate) fn loading_spinner(ui: &egui::Ui, viewport: egui::Rect) {
     let rect = egui::Rect::from_center_size(visible.center(), egui::Vec2::splat(size));
     ui.interact(rect, ui.id().with("transcript-loading"), egui::Sense::hover())
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, ui.is_enabled(), crate::tr!("Wird geladen …")));
-    egui::Spinner::new().color(BLUE).paint_at(ui, rect);
+    crate::skeleton::paint(ui, visible.shrink(16.0), crate::skeleton::Kind::History);
     #[cfg(test)]
     ui.data_mut(|d| d.insert_temp(egui::Id::new("test-transcript-spinner"), (visible, rect)));
 }

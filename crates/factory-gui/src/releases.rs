@@ -544,6 +544,9 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         ui.colored_label(RED, message);
     }
     let Some(o) = app.releases.overviews.get(&project) else {
+        if allowed(app) && overview_error(app, project).is_none() {
+            crate::skeleton::show(ui, crate::skeleton::Kind::Rows);
+        }
         return;
     };
     if o.history.is_empty() {
@@ -640,7 +643,7 @@ fn show_output(ctx: &egui::Context, app: &mut App, project: ProjectId, id: Reque
                             } else if app.releases.errors.contains(&Operation::Detail(project, id)) {
                                 ui.label(crate::tr!("Release-Log konnte nicht geladen werden."));
                             } else {
-                                ui.spinner();
+                                crate::skeleton::show(ui, crate::skeleton::Kind::History);
                             }
                             return;
                         };

@@ -96,10 +96,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App, bottom: f32) {
 impl Catalog {
     pub(crate) fn load_status(&mut self, ui: &mut egui::Ui, online: bool) {
         if self.load.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(crate::tr!("Factory-Skills werden geladen …"));
-            });
+            if self.entries.is_none() {
+                crate::skeleton::show(ui, crate::skeleton::Kind::Rows);
+            }
         } else if self.failed
             && design::button(ui, egui::Button::new(crate::tr!("Factory-Skills erneut laden")), design::offline(online)).clicked()
         {

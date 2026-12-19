@@ -36,6 +36,12 @@ final class NavigationLoad {
 
     synchronized boolean cancelled(){return cancelled;}
 
+    /** Capture on the read thread, check again when the UI actually consumes it. */
+    static Runnable delivery(Runnable action){
+        NavigationLoad owner=CURRENT.get();
+        return ()->{if(owner==null||!owner.cancelled())action.run();};
+    }
+
     static void opened(HttpURLConnection connection)throws InterruptedException{
         NavigationLoad load=CURRENT.get();
         if(load==null)return;

@@ -28,6 +28,8 @@ final class ComponentLogView {
     private final Button older;
     private final ListView list;
     private final Rows adapter=new Rows();
+    private final ContentSkeleton skeleton;
+    private final TextView empty;
     private List<ComponentLog.Source> sources=List.of();
     private List<ComponentLog.Entry> rows=List.of();
     private final Map<String,String> names=new HashMap<>();
@@ -56,9 +58,12 @@ final class ComponentLogView {
         list=new ListView(context);list.setDivider(null);
         list.setPadding(inset,inset,inset,inset);list.setClipToPadding(false);list.setAdapter(adapter);
         console.addView(list,new FrameLayout.LayoutParams(-1,-1));
-        TextView empty=label(context,"Keine Logeinträge für diese Auswahl.",14,MUTED);
+        empty=label(context,"Keine Logeinträge für diese Auswahl.",14,MUTED);
         empty.setTypeface(Typeface.MONOSPACE);empty.setPadding(inset,inset,inset,inset);
         console.addView(empty,new FrameLayout.LayoutParams(-1,-2));list.setEmptyView(empty);
+        skeleton=new ContentSkeleton(context,ContentSkeleton.Kind.HISTORY);
+        skeleton.setVisibility(View.GONE);
+        console.addView(skeleton,new FrameLayout.LayoutParams(-1,dp(context,144)));
     }
 
     void show(ComponentLog log,boolean online,boolean loading){
@@ -79,6 +84,10 @@ final class ComponentLogView {
     }
 
     void availability(ComponentLog log,boolean online,boolean loading){
+        boolean initial=online&&loading&&rows.isEmpty();
+        skeleton.setVisibility(initial?View.VISIBLE:View.GONE);
+        if(initial)empty.setVisibility(View.GONE);
+        else if(rows.isEmpty())empty.setVisibility(View.VISIBLE);
         older.setVisibility(log.before()!=0&&!ComponentLog.GUI.equals(log.selected)?View.VISIBLE:View.GONE);
         actionAvailability(older,!online?"Keine Verbindung zur Factory.":loading?"Logeinträge werden gerade geladen.":null,null);
     }

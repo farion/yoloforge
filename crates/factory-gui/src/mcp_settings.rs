@@ -141,8 +141,7 @@ impl<T: Clone + DeserializeOwned + PartialEq> Editor<T> {
             }
         }
         if self.saved.is_none() && self.pending.is_some() {
-            ui.spinner();
-            ui.label(crate::tr!("MCP-Einstellungen werden geladen …"));
+            crate::skeleton::show(ui, crate::skeleton::Kind::Form);
         }
         saved
     }

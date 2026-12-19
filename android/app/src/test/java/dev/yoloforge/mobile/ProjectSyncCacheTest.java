@@ -5,6 +5,16 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectSyncCacheTest {
+    @Test public void initialFailureEndsLoadingAndRetryCanRecover()throws Exception{
+        ProjectSyncCache cache=new ProjectSyncCache();cache.select("project","boot");
+        assertTrue(cache.complete(cache.begin(),null));
+        assertTrue(cache.failed("project"));
+        assertNull(cache.status("project"));
+        assertTrue(cache.complete(cache.begin(),status("boot","first")));
+        assertFalse(cache.failed("project"));
+        cache.select("other","boot");
+        assertFalse(cache.failed("other"));
+    }
     private static JSONObject status(String bootId, String head) throws Exception {
         return new JSONObject().put("boot_id",bootId).put("state",new JSONObject().put("head",head));
     }

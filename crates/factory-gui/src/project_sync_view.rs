@@ -13,6 +13,7 @@ pub(crate) struct StatusRead {
     scope: Option<(u64, BootId, ProjectId)>,
     request: u64,
     loading: bool,
+    failed: bool,
     polled: Option<std::time::Instant>,
     view: Option<wire::StatusView>,
 }
@@ -50,13 +51,15 @@ pub(crate) fn receive_status(app: &mut App, project: ProjectId, request: u64, vi
     if read.request != request || read.scope != active || !active.is_some_and(|(_, _, id)| id == project) { return; }
     read.loading = false;
     read.polled = Some(std::time::Instant::now());
-    read.view = view.filter(|view| active.is_some_and(|(_, boot, _)| view.boot_id == boot)).map(|mut view| {
+    let view = view.filter(|view| active.is_some_and(|(_, boot, _)| view.boot_id == boot));
+    read.failed=view.is_none();
+    if let Some(mut view)=view {
         if let Some(newer) = read.view.as_ref().and_then(|old| old.state.as_ref()).filter(|old|
             view.state.as_ref().is_some_and(|state| old.revision > state.revision)) {
             view.state = Some(newer.clone());
         }
-        view
-    });
+        read.view=Some(view);
+    }
 }
 
 fn current_view(app: &App, project: ProjectId) -> Option<&wire::StatusView> {
@@ -323,8 +326,8 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
     }
     if let Some(error) = &app.sync_details.targets_error {
         show_read_error(ui, app.online, crate::tr!("Lokale Kopien konnten nicht geladen werden."), error);
-    } else if app.sync_details.targets.is_none() && app.online {
-        ui.label(crate::tr!("Lokale Kopien werden geladen."));
+    } else if app.sync_details.targets.is_none() && app.online && targets.is_empty() {
+        crate::skeleton::show(ui, crate::skeleton::Kind::Rows);
     } else if targets.is_empty() && app.sync_details.targets.is_none() {
         ui.label(Status::Offline.label());
     } else if targets.is_empty() && app.sync_details.targets.is_some() && app.sync_details.target_after.is_none() {
@@ -694,6 +697,14 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         ui.label(crate::tr!("Noch keine Sync-Daten vorhanden."));
         return;
     };
+    if app.online && server_supports(&snapshot,wire::STATUS_CAPABILITY) && current_view(app,project).is_none() {
+        if app.sync_status.scope==scope(app) && app.sync_status.failed {
+            ui.colored_label(RED,crate::tr!("Sync-Status konnte nicht geladen werden. Der Abruf wird wiederholt."));
+        } else {
+            crate::skeleton::show(ui,crate::skeleton::Kind::Cards);
+        }
+        return;
+    }
     let details = &mut app.sync_details;
     if details.project != Some(project) || details.generation != app.backend.generation
         || details.boot != Some(snapshot.boot_id) {
@@ -873,6 +884,28 @@ mod tests {
         assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Warte auf Sync"), crate::app::PURPLE));
         activity.waiting = 0;
         assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Bereit"), GREEN));
+    }
+
+    #[test]
+    fn sync_skeleton_stops_on_failure_and_preserves_a_matching_background_view() {
+        let mut app=fixture();
+        let project=app.settings.project.unwrap();
+        let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(wire::STATUS_CAPABILITY.into());
+        let view=wire::StatusView {boot_id:snapshot.boot_id,state:snapshot.project_sync.get(&project).cloned(),
+            runners:vec![],requires_input:false,comparison:None};
+        app.sync_status.scope=scope(&app);
+        receive_status(&mut app,project,0,None);
+        assert!(app.sync_status.failed);
+        assert!(current_view(&app,project).is_none());
+        receive_status(&mut app,project,0,Some(view));
+        assert!(!app.sync_status.failed);
+        assert!(current_view(&app,project).is_some());
+        receive_status(&mut app,project,0,None);
+        assert!(app.sync_status.failed);
+        assert!(current_view(&app,project).is_some(),"background errors must not replace matching content");
+        receive_status(&mut app,ProjectId::new(),0,None);
+        assert!(current_view(&app,project).is_some(),"a late response cannot clear the current project");
     }
 
     #[test]

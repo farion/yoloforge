@@ -622,6 +622,11 @@ impl Backend {
         self.desktop_scope.send_replace(query);
     }
     pub fn desktop_loaded(&mut self) {self.desktop_pending=false;}
+    pub(crate) fn loading_more_desktop_rows(&self) -> bool {
+        let query=self.desktop_scope.borrow();
+        self.desktop_pending && !query.reverse
+            && (query.before_id.is_some() || query.before_sequence.is_some())
+    }
     pub fn revisit_desktop_page(&mut self,query: factory_protocol::desktop_reads::ViewQuery) {
         let current=self.desktop_scope.borrow().clone();
         if self.desktop_pending || current==query
@@ -631,6 +636,10 @@ impl Backend {
     }
     pub fn desktop_query_is_current(&self,query: &factory_protocol::desktop_reads::ViewQuery) -> bool {
         *self.desktop_scope.borrow()==*query
+    }
+    pub(crate) fn desktop_scope_is_current(&self, query: &factory_protocol::desktop_reads::ViewQuery) -> bool {
+        crate::scroll_window::scope(self.desktop_scope.borrow().clone())
+            == crate::scroll_window::scope(query.clone())
     }
     pub fn intent_context(&self,id: TicketId,before: Option<u64>) {
         let Some(client)=self.client.clone() else { return; };
@@ -1509,6 +1518,49 @@ mod indexed_reads_tests {
         app.backend.emit_for_test(Event::DesktopView(query, response, vec![]));
         app.receive();
         assert!(!app.offline_restart_revisions.contains_key(&ticket));
+    }
+
+    #[test]
+    fn skeleton_selection_gate_rejects_delayed_views_and_keeps_background_content() {
+        let mut app=crate::tests::fixture();
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities
+            .push(factory_protocol::desktop_reads::CAPABILITY.into());
+        let ctx=app.backend.context().clone();
+        let loading=egui::Id::new("test-view-loading");
+        let draw=|app:&mut crate::app::App| {
+            let _=ctx.run(egui::RawInput {
+                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1000.0,720.0))),
+                ..Default::default()
+            },|ctx|app.draw_shell(ctx));
+            ctx.data(|d|d.get_temp::<bool>(loading)).unwrap()
+        };
+        assert!(draw(&mut app),"first frame must not render the previous snapshot");
+        for change in 0..6 {
+            let previous=app.backend.desktop_scope.borrow().clone();
+            let snapshot=(**app.snapshot.as_ref().unwrap()).clone();
+            let response=crate::scroll_window::tests::page(&snapshot,100);
+            app.backend.emit_for_test(Event::DesktopView(previous.clone(),response.clone(),vec![]));
+            app.receive();
+            assert!(!draw(&mut app),"matching responses replace the skeleton");
+            assert!(!draw(&mut app),"background refresh must not flash a skeleton");
+            match change {
+                0=>app.query="new search".into(),
+                1=>app.task_filter=1,
+                2=>app.set_page(crate::model::Page::Sessions),
+                3=>app.sessions_closed=true,
+                4=>app.set_page(crate::model::Page::Overview),
+                _=>{
+                    let mut project=snapshot.projects[0].clone();
+                    project.id=ProjectId::new();
+                    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).projects.push(project.clone());
+                    app.set_project(Some(project.id));
+                }
+            }
+            assert!(draw(&mut app),"changed selection must show placeholders on its first frame");
+            app.backend.emit_for_test(Event::DesktopView(previous,response,vec![]));
+            app.receive();
+            assert!(draw(&mut app),"late response must not dismiss the current selection's placeholder");
+        }
     }
 
     #[test]

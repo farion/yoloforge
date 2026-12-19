@@ -1073,7 +1073,7 @@ impl Dialog {
                 Self::SessionOptions(_) => unreachable!("Session settings use a fixed footer"),
                 Self::Read { request, path, .. } if path.starts_with("/v1/directs/") && path.ends_with("/result-intent") => {
                     match app.responses.get(request) {
-                        None => { ui.spinner(); }
+                        None => { crate::skeleton::show(ui, crate::skeleton::Kind::Rows); }
                         Some(Ok(value)) => {
                             if let Some(ticket)=value["ticket_id"].as_str().and_then(|id|id.parse().ok()) {
                                 if ui.button(crate::tr!("Verknüpften Intent öffnen")).clicked() { app.view_intent(ticket);close=true; }
@@ -1095,10 +1095,8 @@ impl Dialog {
                         },
                         Some(Err(error)) => usage_load_failed(ui, &crate::tr!("Verbrauch konnte nicht geladen werden: {}", error.message)),
                         None => {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(crate::tr!("Verbrauch wird geladen …"));
-                            });
+                            ui.colored_label(MUTED, crate::tr!("Verbrauch wird geladen …"));
+                            crate::skeleton::show(ui, crate::skeleton::Kind::Rows);
                         }
                     }
                     if ui.add_enabled(app.responses.contains_key(request),egui::Button::new(crate::tr!("Neu laden"))).clicked() {
@@ -1113,7 +1111,7 @@ impl Dialog {
                         match app.responses.get(request).cloned() {
                             Some(Ok(value)) => { read_content(ui, app, &value, path); },
                             Some(Err(e)) => { ui.colored_label(RED, &e.message); },
-                            None => { ui.spinner(); ui.label(crate::tr!("Wird geladen …")); },
+                            None => { crate::skeleton::show(ui, crate::skeleton::Kind::Form); },
                         }
                     });
                     ui.horizontal(|ui| { if ui.button(crate::tr!("Schließen")).clicked() { close = true; }

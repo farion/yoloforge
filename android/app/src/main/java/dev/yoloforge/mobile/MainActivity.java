@@ -1014,7 +1014,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
     private void projectPage(String before){
-        screen("Projekte",this::showSection,null);loading("Die Projekte werden gerade geladen.");int started=generation;
+        screen("Projekte",this::showSection,null);contentLoading("Die Projekte werden gerade geladen.");int started=generation;
         navigationRead(()->{try{
             JSONObject result=api().request("GET","/v1/projects"+(before==null?"":"?before="+before),null);
             ui(()->{if(generation!=started)return;loading(false);
@@ -1041,7 +1041,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         int started=generation;
         TextView status=label(this,"Verbrauch wird geladen …",14,MUTED);
         page.addView(status);
-        loading("Der Verbrauch wird gerade geladen.");
+        contentLoading("Der Verbrauch wird gerade geladen.");
         navigationRead(()->{
             ProjectUsage.Read result=ProjectUsage.read(path->api().request("GET",path,null),
                 project.optString("id"),project.optLong("created_unix_ms"),java.time.LocalDate.now());
@@ -1054,7 +1054,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
     }
     private void loadProjectDetail(JSONObject project,java.util.function.Consumer<JSONObject> render){
-        screen("Projekteinstellungen",this::returnToProjectMenu,project);loading("Das Projekt wird gerade geladen.");int started=generation;
+        screen("Projekteinstellungen",this::returnToProjectMenu,project);contentLoading("Das Projekt wird gerade geladen.");int started=generation;
         navigationRead(()->{try{
             JSONObject detail=api().request("GET",projectPath(project),null);
             ui(()->{if(generation==started)render.accept(detail);});
@@ -1276,7 +1276,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         final String path=projectPath(project)+"/values";
         TextView loading=label(this,"Werte und Secrets werden geladen …",14,MUTED);
         page.addView(loading);
-        loading("Werte und Secrets werden gerade geladen.");
+        contentLoading("Werte und Secrets werden gerade geladen.");
         navigationRead(()->{try{
             JSONObject data=api().request("GET",path,null);
             ui(()->{if(generation!=opened)return;
@@ -1616,6 +1616,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         loading(true);
         actionAvailability(loading,reason,null);
     }
+    private void contentLoading(String reason){
+        if(loading!=null)loading.dismiss();
+        ContentSkeleton.Kind kind=switch(screenTitle){
+            case "Intents"->ContentSkeleton.Kind.CARDS;
+            case "Overview","Projektaktivität"->ContentSkeleton.Kind.OVERVIEW;
+            case "Projekteinstellungen"->ContentSkeleton.Kind.FORM;
+            case "OpenCode","Intent"->ContentSkeleton.Kind.HISTORY;
+            default->ContentSkeleton.Kind.ROWS;
+        };
+        loading=new PageLoadingOverlay(frame,surface,screenHeader,headerBack,kind);
+        actionAvailability(loading,reason,null);
+    }
     private void message(String value) { loading(false);if(value==null||!value.isEmpty())toast(value==null?"Verbindung fehlgeschlagen.":value); }
     private void toast(String value) {
         if(value==null||value.isEmpty())return;
@@ -1626,7 +1638,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private interface Work { void run() throws Exception; }
     private void background(Work work) { int started=generation;worker.execute(()->{try {work.run();} catch(Exception e) {ui(()->{if(generation==started)message(e.getMessage());});}}); }
-    private void ui(Runnable action) { runOnUiThread(()->{if(!isDestroyed()) action.run();}); }
+    private void ui(Runnable action) {
+        Runnable delivery=NavigationLoad.delivery(action);
+        runOnUiThread(()->{if(!isDestroyed())delivery.run();});
+    }
     private synchronized Api api() throws Exception {
         JSONObject c=vault.get("credentials");if(c==null)throw new Exception("Bitte anmelden");
         String base=c.getString("base"),token=c.getString("token");
@@ -1794,7 +1809,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(frame==null)screen("Verbinden");
         if(verified==null)beginConnectionAttempt();
         if(fromEvent)eventRefreshRunning=true;
-        else loading("Der Factory-Stand wird gerade geladen.");
+        else contentLoading("Der Factory-Stand wird gerade geladen.");
         int started=generation;
         String requestedView=viewQuery.toString();
         Work read=()->{JSONObject fresh;boolean viaInternet;String endpoint;
@@ -1969,7 +1984,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             screen(title,!overview,back,find("projects",projectId));
             displayedSection=previousSection;
             pageBody.setBackground(sectionBackground.drawable(getAssets(),section.artwork));
-            loading("Die Ansicht wird gerade geladen.");
+            contentLoading("Die Ansicht wird gerade geladen.");
             int started=generation;
             JSONObject request=new JSONObject(viewQuery.toString());
             navigationRead(()->{
@@ -2017,7 +2032,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             JSONObject project=ticket==null?find("projects",projectId):find("projects",ticket.optString("project_id"));
             screen(title,back,project);
             if(ticket!=null&&"Intent".equals(title))bindIntentTitle(screenHeading,ticket,true);
-            loading("Die Details werden gerade geladen.");
+            contentLoading("Die Details werden gerade geladen.");
             int started=generation;
             navigationRead(()->{
                 try{
@@ -2173,6 +2188,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         page.removeAllViews();
         String project=projectId;
         if(project==null){text("Wähle im Menü ein Projekt aus.");return;}
+        if(online&&separateSyncStatus()&&syncStatus.status(project)==null){
+            if(syncStatus.failed(project))text("Sync-Status konnte nicht geladen werden. Der Abruf wird wiederholt.");
+            else page.addView(new ContentSkeleton(this,ContentSkeleton.Kind.CARDS),new LinearLayout.LayoutParams(-1,dp(330)));
+            return;
+        }
         ProjectSync sync=projectSyncStatus(project);
         if(sync.conflict)text("Widersprüchliche Projektstände. Eine Reparatur übernimmt den Factory-Stand.");
         if(sync.repairInProgress())text("Sync-Reparatur läuft oder wartet auf einen Runner.");
@@ -2187,7 +2207,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(new IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)){
             syncHeading("Lokale Kopien");
             if(sync.copiesReadFailed)syncMessage("Lokale Kopien konnten nicht geladen werden. Der Abruf wird wiederholt.");
-            else if(sync.copies==null)syncMessage(online?"Lokale Kopien werden geladen.":"Keine Verbindung zur Factory.");
+            else if(sync.copies==null){
+                if(online)page.addView(new ContentSkeleton(this,ContentSkeleton.Kind.ROWS),new LinearLayout.LayoutParams(-1,dp(144)));
+                else syncMessage("Keine Verbindung zur Factory.");
+            }
             else if(records(sync.copies.optJSONArray("entries")).isEmpty())syncMessage("Keine lokale Kopie registriert.");
             if(sync.copies!=null){
                 for(JSONObject copy:records(sync.copies.optJSONArray("entries"))){
@@ -2837,7 +2860,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         },()->toast(getString(R.string.project_agent_load_failed)));
     }
     private void renderProjectAgents(String project,int started,LinearLayout cards,LinearLayout directCard,String previous){
-        if(previous==null)loading("Die Agenten werden gerade geladen.");
+        if(previous==null)contentLoading("Die Agenten werden gerade geladen.");
         readProjectAgents(previous==null,project,started,data->{
             String current=online+":"+data;
             connectionHandler.postDelayed(()->{
@@ -4259,7 +4282,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         try{
             Api client=api();String key=client.base+path;
             if(!online){JSONObject cached=releaseCache.get(key);if(cached!=null)render.accept(cached);return;}
-            loading("Die Release-Daten werden gerade geladen.");
+            contentLoading("Die Release-Daten werden gerade geladen.");
             navigationRead(()->{
                 try{
                     JSONObject data=client.request("GET",path,null);
@@ -4512,7 +4535,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             sectionLabel(content,"Release-Log");
             if(!online)releaseText(content,"Keine Verbindung zur Factory.");
             else if(failed)releaseText(content,"Release-Log konnte nicht geladen werden.");
-            else if(loading&&data==null)releaseText(content,"Release-Log wird geladen …");
+            else if(loading&&data==null)content.addView(new ContentSkeleton(MainActivity.this,ContentSkeleton.Kind.HISTORY),
+                new LinearLayout.LayoutParams(-1,dp(144)));
             if(data!=null){
                 TextView log=label(MainActivity.this,IntentFlow.field(data,"log"),14,TEXT);
                 log.setTypeface(android.graphics.Typeface.MONOSPACE);log.setTextIsSelectable(true);addControl(content,log,true);
@@ -4573,7 +4597,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             JSONObject query=new JSONObject().put("view","intent").put("direct",id).put("project",project);
             viewQuery=query;viewKey="";
             conversationScreen("OpenCode",this::showSection,find("projects",project));
-            loading("Der Chat wird gerade geladen.");int started=generation;
+            contentLoading("Der Chat wird gerade geladen.");int started=generation;
             navigationRead(()->{try{
                 JSONObject fresh=api().view(query);
                 ui(()->{if(generation!=started)return;JSONObject previous=snapshot;setSnapshot(fresh);
@@ -4594,7 +4618,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void directRunnerPicker(LiveConversation live,JSONObject direct){
         String project=direct.optString("project_id"),path="/v1/directs/"+live.directId+"/prompt";
-        int started=generation;loading("Die Optionen für die Session werden gerade geladen.");
+        int started=generation;contentLoading("Die Optionen für die Session werden gerade geladen.");
         navigationRead(()->{
             try{
                 Api client=api();
@@ -4833,7 +4857,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void loadPage(String endpoint,String name,java.util.function.Consumer<JSONObject> ready){
         int started=generation;
-        loading("Daten für „"+name+"“ werden gerade geladen.");
+        contentLoading("Daten für „"+name+"“ werden gerade geladen.");
         navigationRead(()->{
             try{JSONObject result=api().request("GET",endpoint,null);ui(()->{if(generation==started){loading(false);ready.accept(result);}});}
             catch(Exception failure){
@@ -5418,7 +5442,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     private void loadSessionOptions(LiveConversation live,boolean model,String project,String root,java.util.function.BooleanSupplier active){
         String path="/v1/commands/"+root+"/session-options";
-        loading("Session-Einstellungen werden geladen …");
+        contentLoading("Session-Einstellungen werden geladen …");
         background(()->{try{
             Api client=api();
             JSONObject current=client.request("GET",path,null);

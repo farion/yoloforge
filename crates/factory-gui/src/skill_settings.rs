@@ -188,8 +188,7 @@ impl Pane {
         }
         let Some(saved) = &self.saved else {
             if self.load.is_some() {
-                ui.spinner();
-                ui.label(crate::tr!("Skill-Freigaben werden geladen …"));
+                crate::skeleton::show(ui, crate::skeleton::Kind::Rows);
             } else if self.load_failed
                 && design::button(ui, egui::Button::new(crate::tr!("Erneut laden")), design::offline(app.online))
                     .clicked()

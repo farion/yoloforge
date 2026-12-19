@@ -1,20 +1,19 @@
 package dev.yoloforge.mobile;
 
 import android.view.View;
-import android.widget.ProgressBar;
 import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
 
 public final class ConversationViewportTest {
-    @Test public void loadingIndicatorIsCenteredWithoutResizingTheTranscript(){
+    @Test public void neutralLoadingDoesNotResizeTheTranscript(){
         var instrumentation=InstrumentationRegistry.getInstrumentation();
         instrumentation.runOnMainSync(()->{
             var viewport=new ConversationViewport(instrumentation.getTargetContext());
-            ProgressBar spinner=null;
+            ContentSkeleton spinner=null;
             for(int i=0;i<viewport.getChildCount();i++)
-                if(viewport.getChildAt(i) instanceof ProgressBar bar)spinner=bar;
+                if(viewport.getChildAt(i) instanceof ContentSkeleton bar)spinner=bar;
             assertNotNull(spinner);
             assertEquals(View.GONE,spinner.getVisibility());
 
@@ -24,7 +23,7 @@ public final class ConversationViewportTest {
             viewport.layout(0,0,480,620);
             assertEquals(View.VISIBLE,spinner.getVisibility());
             assertEquals(240,(spinner.getLeft()+spinner.getRight())/2,1.0);
-            assertEquals(310,(spinner.getTop()+spinner.getBottom())/2,1.0);
+            assertEquals(0,spinner.getTop());
             assertEquals(480,viewport.scroll.getWidth());
             assertEquals(620,viewport.scroll.getHeight());
             viewport.showLoading(false);
