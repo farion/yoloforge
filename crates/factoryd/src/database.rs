@@ -46,9 +46,13 @@ impl Error {
     }
 }
 
-/// Values use PostgreSQL's text parameter protocol, not SQL interpolation.
+/// Scalars retain the text protocol; bytea uses the binary protocol without
+/// constructing a second, hex-encoded copy of the input.
 #[derive(Debug, Clone)]
-pub struct Value(Option<String>);
+pub enum Value {
+    Text(Option<String>),
+    Binary(bytes::Bytes),
+}
 pub trait ToValue {
     fn to_value(&self) -> Value;
 }
@@ -59,12 +63,12 @@ impl<T: ToValue + ?Sized> ToValue for &T {
 }
 impl<T: ToValue> ToValue for Option<T> {
     fn to_value(&self) -> Value {
-        self.as_ref().map(ToValue::to_value).unwrap_or(Value(None))
+        self.as_ref().map(ToValue::to_value).unwrap_or(Value::Text(None))
     }
 }
 impl ToValue for str {
     fn to_value(&self) -> Value {
-        Value(Some(self.into()))
+        Value::Text(Some(self.into()))
     }
 }
 impl ToValue for String {
@@ -74,15 +78,12 @@ impl ToValue for String {
 }
 impl ToValue for bool {
     fn to_value(&self) -> Value {
-        Value(Some(if *self { "1" } else { "0" }.into()))
+        Value::Text(Some(if *self { "1" } else { "0" }.into()))
     }
 }
 impl ToValue for [u8] {
     fn to_value(&self) -> Value {
-        Value(Some(format!(
-            "\\x{}",
-            self.iter().map(|b| format!("{b:02x}")).collect::<String>()
-        )))
+        Value::Binary(bytes::Bytes::copy_from_slice(self))
     }
 }
 impl ToValue for Vec<u8> {
@@ -96,7 +97,7 @@ impl ToValue for Vec<String> {
     fn to_value(&self) -> Value {
         let elements=self.iter().map(|value|format!("\"{}\"",
             value.replace('\\',"\\\\").replace('"',"\\\""))).collect::<Vec<_>>().join(",");
-        Value(Some(format!("{{{elements}}}")))
+        Value::Text(Some(format!("{{{elements}}}")))
     }
 }
 impl ToValue for Vec<Option<String>> {
@@ -109,12 +110,12 @@ impl ToValue for Vec<Option<String>> {
             })
             .collect::<Vec<_>>()
             .join(",");
-        Value(Some(format!("{{{elements}}}")))
+        Value::Text(Some(format!("{{{elements}}}")))
     }
 }
 macro_rules! numbers {
     ($($t:ty),*) => { $(impl ToValue for $t {
-        fn to_value(&self) -> Value { Value(Some(self.to_string())) }
+        fn to_value(&self) -> Value { Value::Text(Some(self.to_string())) }
     })* };
 }
 numbers!(i8, i16, i32, i64, u8, u16, u32, u64, usize, isize, f32, f64);
@@ -126,10 +127,14 @@ impl postgres::types::ToSql for Value {
         out: &mut bytes::BytesMut,
     ) -> std::result::Result<postgres::types::IsNull, Box<dyn std::error::Error + Sync + Send>>
     {
-        match &self.0 {
-            None => Ok(postgres::types::IsNull::Yes),
-            Some(value) => {
+        match self {
+            Self::Text(None) => Ok(postgres::types::IsNull::Yes),
+            Self::Text(Some(value)) => {
                 out.extend_from_slice(value.as_bytes());
+                Ok(postgres::types::IsNull::No)
+            }
+            Self::Binary(value) => {
+                out.extend_from_slice(value);
                 Ok(postgres::types::IsNull::No)
             }
         }
@@ -138,7 +143,10 @@ impl postgres::types::ToSql for Value {
         true
     }
     fn encode_format(&self, _: &postgres::types::Type) -> postgres::types::Format {
-        postgres::types::Format::Text
+        match self {
+            Self::Text(_) => postgres::types::Format::Text,
+            Self::Binary(_) => postgres::types::Format::Binary,
+        }
     }
     postgres::types::to_sql_checked!();
 }
@@ -154,13 +162,32 @@ pub use crate::pg_params as params;
 #[cfg(test)]
 mod array_parameter_tests {
     use super::*;
+    fn text(value: Value) -> Option<String> {
+        match value { Value::Text(text) => text, _ => panic!("Expected text parameter") }
+    }
     #[test]
     fn stateless_text_arrays_preserve_literal_null_quotes_backslashes_and_delimiters() {
-        assert_eq!(Vec::<String>::new().to_value().0.as_deref(),Some("{}"));
+        assert_eq!(text(Vec::<String>::new().to_value()).as_deref(),Some("{}"));
         let values:Vec<String>=vec!["NULL".into(),"a,b".into(),"{x}".into(),"a\"b".into(),"a\\b".into(),"".into(),"λ".into()];
-        assert_eq!(values.to_value().0.as_deref(),Some(r#"{"NULL","a,b","{x}","a\"b","a\\b","","λ"}"#));
+        assert_eq!(text(values.to_value()).as_deref(),Some(r#"{"NULL","a,b","{x}","a\"b","a\\b","","λ"}"#));
         let nullable:Vec<Option<String>>=vec![None,Some("NULL".into()),Some(String::new()),Some("a\"b\\c".into())];
-        assert_eq!(nullable.to_value().0.as_deref(),Some(r#"{NULL,"NULL","","a\"b\\c"}"#));
+        assert_eq!(text(nullable.to_value()).as_deref(),Some(r#"{NULL,"NULL","","a\"b\\c"}"#));
+    }
+
+    #[test]
+    fn stateless_bytea_parameters_are_binary_lossless_and_share_cloned_buffers() {
+        use postgres::types::{ToSql, Type, Format, IsNull};
+        for bytes in [vec![], vec![0, b'\\', 255, b'\''], vec![0xa5; 1024 * 1024]] {
+            let value = bytes.to_value();
+            let cloned = value.clone();
+            let (Value::Binary(left), Value::Binary(right)) = (&value, &cloned) else { panic!("Binary expected") };
+            assert_eq!(left.as_ptr(), right.as_ptr());
+            assert!(matches!(value.encode_format(&Type::BYTEA), Format::Binary));
+            let mut encoded = bytes::BytesMut::new();
+            assert!(matches!(value.to_sql(&Type::BYTEA, &mut encoded).unwrap(), IsNull::No));
+            assert_eq!(&encoded[..], bytes);
+        }
+        assert!(matches!(Option::<Vec<u8>>::None.to_value(), Value::Text(None)));
     }
 }
 pub trait Params {
