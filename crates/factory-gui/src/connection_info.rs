@@ -471,7 +471,8 @@ pub(crate) fn header_personal(ui: &egui::Ui, app: &App, project: &Project, width
     let name = crate::tr!("Lokale Kopie");
     let (sync, status) = crate::project_sync_view::personal_status(app, project.id);
     let scope = &project.name;
-    HeaderItem::new(ui, icons::HARD_DRIVE, MUTED, Some(sync), name, (scope, MUTED), width,
+    let icon_color = if sync == SyncBar::Current { GREEN } else { MUTED };
+    HeaderItem::new(ui, icons::HARD_DRIVE, icon_color, Some(sync), name, (scope, MUTED), width,
         ComponentTooltip {
             name: name.into(),
             status: match sync {
@@ -496,6 +497,48 @@ mod tests {
     use super::*;
     use crate::{backend::Event, persistence::LocalCopy};
     use factory_protocol::DesktopPresence;
+
+    #[test]
+    fn personal_header_icon_is_green_only_for_a_current_local_copy() {
+        let mut app = crate::tests::fixture();
+        let project = app.project().unwrap().clone();
+        let head = "a".repeat(40);
+        let path = "local-copy".to_owned();
+        app.settings.local_copies.push(LocalCopy {
+            import_existing: false, server: app.server.clone(), project: project.id, path: path.clone(),
+        });
+        app.backend.emit_for_test(Event::Presence(DesktopPresence {
+            runner_work: None, server_resources: None, instances: vec![], clients: vec![],
+            runners: vec![], runner_activity: None,
+            project_sync: Some([(project.id, project_sync::HeaderProject {
+                head: Some(head.clone()), ..Default::default()
+            })].into()),
+        }));
+        app.receive();
+        let ctx = egui::Context::default();
+        let mut check = |phase, commit, online, expected_sync, expected_color| {
+            app.online = online;
+            app.local_copy_status.insert(project.id, project_sync::TargetReport {
+                name: "Local".into(), path: path.clone(), commit, phase,
+            });
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let item = header_personal(ui, &app, &project, 120.0);
+                    assert_eq!(item.icon, icons::HARD_DRIVE);
+                    assert_eq!(item.sync, Some(expected_sync));
+                    assert_eq!(item.icon_color, expected_color);
+                });
+            });
+        };
+        use project_sync::TargetPhase;
+        check(TargetPhase::Current, Some(head.clone()), true, SyncBar::Current, GREEN);
+        check(TargetPhase::Current, Some("b".repeat(40)), true, SyncBar::Technical, MUTED);
+        check(TargetPhase::Current, None, true, SyncBar::Technical, MUTED);
+        check(TargetPhase::Syncing, Some(head.clone()), true, SyncBar::Syncing, MUTED);
+        check(TargetPhase::LocalChanges, Some(head.clone()), true, SyncBar::Action, MUTED);
+        check(TargetPhase::Unavailable, Some(head.clone()), true, SyncBar::Failed, MUTED);
+        check(TargetPhase::Current, Some(head), false, SyncBar::Unknown, MUTED);
+    }
 
     #[test]
     fn component_tooltips_keep_status_version_sync_resources_and_optional_activity_separate() {
