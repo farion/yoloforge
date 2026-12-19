@@ -222,14 +222,8 @@ impl RunnerEditor {
                 });
                 let runner = app.header_presence.as_ref().and_then(|presence| presence.runners.iter().find(|r| r.id == self.id))
                     .or_else(|| app.snapshot.as_ref().and_then(|snapshot| snapshot.runners.iter().find(|r| r.id == self.id)));
-                if let Some((_, metadata)) = crate::connection_info::runner_identity(app, self.id) {
+                if let Some(metadata) = crate::connection_info::runner_dialog_metadata(app, self.id) {
                     ui.label(metadata);
-                    if let Some(runner) = runner {
-                        ui.label(crate::infrastructure::address_with_ping(runner.ip, runner.ping_ms));
-                        ui.label(crate::tr!("Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}",
-                            runner.id, runner.location, runner.version, crate::model::timestamp(runner.last_seen_unix_ms),
-                            runner.opencode, "", ""));
-                    }
                 } else {
                     ui.label(&self.metadata);
                 }

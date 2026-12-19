@@ -125,6 +125,16 @@ pub(crate) fn runner_identity(app: &App, id: RunnerId) -> Option<(String, String
     Some((details.runner.name.clone(), metadata))
 }
 
+pub(crate) fn runner_dialog_metadata(app: &App, id: RunnerId) -> Option<String> {
+    let details = runners(app, None).find(|details| details.runner.id == id)?;
+    let runner = details.runner;
+    Some(format!("{}\n{}\n{}", details.connection_label(),
+        crate::infrastructure::address_with_ping(runner.ip, runner.ping_ms.filter(|_| details.online())),
+        crate::tr!("Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}",
+            runner.id, runner.location, runner.version, crate::model::timestamp(runner.last_seen_unix_ms),
+            runner.opencode, details.activity.text(), "")))
+}
+
 pub(crate) fn header_project(app: &App) -> Option<&Project> {
     if let Some(tab) = app.active_tab.checked_sub(1).and_then(|i| app.tabs.get(i)) {
         app.available_projects().iter().find(|project| project.id == tab.project)
@@ -197,9 +207,8 @@ impl RunnerDetails<'_> {
         }
     }
 
-    fn metadata(&self) -> String {
-        let version = version_text(Some(&self.runner.version), None);
-        let connection = match self.connection {
+    fn connection_label(&self) -> &'static str {
+        match self.connection {
             ConnectionState::Online if self.runner.resources.as_ref().is_some_and(|r| r.workspace_error.is_some()) =>
                 crate::tr!("Arbeitsbereich nicht verfügbar"),
             ConnectionState::Online if !self.runner.issues.is_empty() =>
@@ -207,8 +216,12 @@ impl RunnerDetails<'_> {
             ConnectionState::Online => "Online",
             ConnectionState::Suspect => crate::tr!("Wartet auf Runner-Rückmeldung"),
             ConnectionState::Unreachable => crate::tr!("Offline"),
-        };
-        format!("{}\n{version} · {connection}", self.runner.name)
+        }
+    }
+
+    fn metadata(&self) -> String {
+        let version = version_text(Some(&self.runner.version), None);
+        format!("{}\n{version} · {}", self.runner.name, self.connection_label())
     }
 
     fn opencode_issue(&self) -> Option<&'static str> {

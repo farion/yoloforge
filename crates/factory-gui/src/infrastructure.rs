@@ -474,10 +474,11 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         };
         let count = instances.iter().filter(|i| i.runner_id == r.id && healthy && now.saturating_sub(i.observed_unix_ms) < 30_000)
             .map(|i| &i.id).collect::<std::collections::BTreeSet<_>>().len();
-        let service = if healthy && !r.issues.is_empty() {
+        let service = if healthy && workspace_error.is_some() {
+                workspace_error.unwrap().to_owned()
+            } else if healthy && !r.issues.is_empty() {
                 runner_issue_lines(&r.issues).collect::<Vec<_>>().join("\n")
-            } else if healthy && workspace_error.is_some() { workspace_error.unwrap().to_owned() }
-            else if !healthy { crate::tr!("OpenCode: Stand veraltet").into() }
+            } else if !healthy { crate::tr!("OpenCode: Stand veraltet").into() }
             else if count > 1 { crate::tr!("OpenCode: {count} Server bestätigt", count = count) }
             else if count == 1 || matches!(r.opencode, OpenCodeStatus::Ready { .. }) { crate::tr!("OpenCode: bereit").into() }
             else {
