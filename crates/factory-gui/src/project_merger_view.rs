@@ -281,6 +281,7 @@ fn blocker_label(code: &str) -> &'static str {
         "opencode_unavailable"=>crate::tr!("Die Factory kann OpenCode nicht erreichen. Factory-Log und Modellzugang prüfen; automatischer Wiederholungsversuch folgt."),
         "archive_failed"=>crate::tr!("Der Merger-Verlauf konnte nicht gespeichert werden. Factory-Speicher und Log prüfen."),
         "git_failed"=>crate::tr!("Git-Integration fehlgeschlagen. Factory-Log und Git-Speicher prüfen; automatischer Wiederholungsversuch folgt."),
+        "validation_failed"=>crate::tr!("Validierung fehlgeschlagen"),
         "worker_missing"=>crate::tr!("Der bestehende Merger muss vor der Factory-Übernahme geprüft werden. Arbeitsstand und Verlauf bleiben erhalten."),
         "model_missing"=>crate::tr!("Merger-Modell oder Zugang nicht bereit. In Settings → Default-Modelle und Provider prüfen."),
         "factory_state"=>crate::tr!("Zuerst den Factory-Stand in Synchronisation klären."),
@@ -632,7 +633,8 @@ fn progress_status(progress:&MergerIntegrationProgress) -> &'static str {
 pub(crate) fn validation_steps(runs:impl Iterator<Item=std::sync::Arc<factory_protocol::project_checks::Run>>)
     -> impl Iterator<Item=TimelineStep> {
     runs.flat_map(|run| {
-        let handoff=(matches!(run.state.as_str(),"failed"|"script_error") && run.finished_ms.is_some())
+        let handoff=(matches!(run.state.as_str(),"failed"|"script_error") && run.finished_ms.is_some()
+            && matches!(run.next_action.as_str(),"repair_product"|"repair_scripts"|"repair_integration"))
             .then(||TimelineStep::ValidationHandoff(run.clone()));
         std::iter::once(TimelineStep::Validation(run)).chain(handoff)
     })
@@ -1040,6 +1042,7 @@ pub(crate) fn validation_action(action:&str) -> &str {
         "repair_product"|"repair_scripts"=>crate::tr!("Integrator repariert die fehlgeschlagene Validierung"),
         "repair_integration"=>crate::tr!("Integrator integriert die Skriptreparatur"),
         "runner_reconnect"=>crate::tr!("Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt"),
+        "validation_failed"=>crate::tr!("Validierung fehlgeschlagen"),
         "diagnosing"=>crate::tr!("Wartet auf den Integrator"),
         other=>other,
     }
@@ -1195,6 +1198,20 @@ mod tests {
         assert_eq!(failed.completion(),(true,true),"repair must not rewrite a historical failure");
         let mut retry=run;retry.id=RequestId::new();retry.state="running".into();retry.finished_ms=None;
         assert_eq!(TimelineStep::Validation(std::sync::Arc::new(retry)).completion(),(false,false));
+    }
+
+    #[test]
+    fn failed_validation_without_a_repair_does_not_invent_an_agent_handoff() {
+        for state in ["failed","script_error"] {
+            let run=factory_protocol::project_checks::Run {id:RequestId::new(),integration:7,
+                project:ProjectId::new(),commit:"a".repeat(40),state:state.into(),runner:None,
+                started_ms:10,queued_ms:Some(10),finished_ms:Some(20),exit_code:Some(2),
+                log:"validation failed".into(),engineer:None,next_action:"validation_failed".into()};
+            let steps=validation_steps(std::iter::once(std::sync::Arc::new(run))).collect::<Vec<_>>();
+            assert_eq!(steps.len(),1);
+            assert!(matches!(steps[0],TimelineStep::Validation(_)));
+            assert_eq!(blocker_label("validation_failed"),crate::tr!("Validierung fehlgeschlagen"));
+        }
     }
 
     #[test]

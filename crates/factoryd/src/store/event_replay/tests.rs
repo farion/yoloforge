@@ -6,6 +6,48 @@ fn assert_exact(actual: &V, expected: &V) {
 }
 
 #[test]
+fn stateless_history_attachment_relations_share_exact_bytes_and_collect_after_purge() {
+    let sql=include_str!("../../../postgres/145_history_attachment_blobs.sql");
+    let attachments=TABLES.iter().filter(|table|attachment_table(table)).collect::<Vec<_>>();
+    assert!(!attachments.is_empty());
+    for table in attachments {
+        assert!(table.name.ends_with("_images") || table.name.ends_with("_files"));
+        assert!(cells(table.columns.iter().find(|column|column.name=="data").unwrap())
+            .contains(&("data_value".into(),"bytea")));
+    }
+    for invariant in ["sha256(content)=digest","REFERENCES history_attachment_blobs(digest)",
+        "data_value IS NULL","data_digest IS NOT NULL","WHERE data_value IS NOT NULL",
+        "AFTER DELETE OR UPDATE ON","WHERE data_digest=$1"] {
+        assert!(sql.contains(invariant),"{invariant}");
+    }
+    assert!(sql.contains("original IS DISTINCT FROM NEW.data_value"));
+    assert!(sql.contains("cardinality(c.conkey)=2"));
+    assert!(sql.contains("DROP CONSTRAINT %I"));
+    let runtime=include_str!("../event_replay.rs");
+    assert!(runtime.contains("ORDER BY version_id LIMIT 1"));
+    assert!(runtime.contains("COALESCE(h.data_value,attachment.content)"));
+    assert!(!sql.contains("json"));
+}
+
+#[test]
+fn stateless_history_large_attachments_live_in_one_record_and_round_trip_exactly() {
+    let schema=find("RunnerCommand").unwrap();
+    let value=json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+        "ownership_epoch":1,"kind":"run_agent","state":"accepted","result":null,"created_unix_ms":1,
+        "agent_spec":{"role":"direct","prompt":"original\0界","profile":ExecutionProfile::default(),
+            "images":[{"name":"image","mime":"image/png","data":"x".repeat(1024*1024)}],
+            "files":[{"name":"file","mime":"text/plain","data":"YQ==\n"}]}
+    });
+    let groups=prepare(schema,&value).unwrap();
+    let total=groups.iter().flatten().map(|record|serde_json::to_vec(&record.value).unwrap().len()).sum::<usize>();
+    assert!(total<1024*1024+64*1024,"Ancestors must not retain copies of image/file bodies: {total}");
+    let mut restored=reassemble(schema,groups).unwrap().remove(&0).unwrap();
+    denormalize(schema,&mut restored).unwrap();
+    assert_exact(&restored,&value);
+}
+
+#[test]
 fn stateless_queued_prompt_receipt_continuation_cells_match_migration() {
     let migration = include_str!("../../../postgres/136_queued_prompt_receipt_cells.sql");
     let schema = find("QueuedPromptReceipt").unwrap();

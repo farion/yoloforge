@@ -397,13 +397,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(started==generation&&connectionHeader!=null&&notificationSnapshot!=null)
                     connectionHeaderSnapshot=notificationSnapshot;
                 boolean changed=result!=online;
-                boolean restored=result&&wasConnected;
                 internetRoute=viaInternet;setOnline(result,!result,reason);
                 if(result){refreshProjectSync();refreshProviderUsage();}
                 if(changed){
-                    String notice=result?(restored?"Wieder mit Factory verbunden.":"Verbindung zur Factory hergestellt.")
-                            :"Factory nicht erreichbar.";
-                    toast(notice);
                     if(liveConversation!=null)liveConversation.connectionChanged();
                     if(result&&snapshot!=null&&connectionView!=null)loadConnectionAccess();
                 }
@@ -5919,7 +5915,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                             intentStateIncompatible=false;
                             snapshotReadAt=android.os.SystemClock.elapsedRealtime();
                              JSONObject previous=snapshot;setSnapshot(fresh);updateSnapshotEvents(fresh,previous);showReleaseFailures(client.base,fresh);
-                            if(!online){setOnline(true);toast("Wieder mit Factory verbunden.");}
+                            if(!online)setOnline(true);
                         }
                          if(direct!=null&&observedDirect!=null
                              &&direct.isNull("selection")!=observedDirect.isNull("selection")){
@@ -5988,10 +5984,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                             firstEntries=initialHistory&&!lastMessages.isEmpty();
                             if(firstEntries)initialHistory=false;
                         }else{
-                            boolean report=manual||!failed;
                             failed=true;viewport.showLoading(false);
                             renderMessages();
-                            if(report)toast("OpenCode-Verlauf konnte nicht geladen werden.");
                         }
                         if(!loadingOlder&&(manual||firstEntries))scrollToEnd();
                         if(children!=null||!archiveCommand.equals(subagentCommand))showSubagents(archiveCommand,children);
@@ -6072,7 +6066,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(orchestrator){updateOlderLink();renderPassive();}
                     else if(result!=null)applyHistory(result);else{updateOlderLink();renderMessages();}
                     restoreTranscriptAnchor(anchor);
-                    if(foreground&&(!orchestrator&&result==null||before>0&&olderLog==null))toast("Ältere Einträge konnten nicht geladen werden.");
+                    if(foreground&&(!orchestrator&&result==null||before>0&&olderLog==null))toast("Ältere Einträge konnten nicht geladen werden. Bitte „Ältere Einträge laden“ erneut wählen. Der bisherige Verlauf bleibt erhalten.");
                     finish();
                 });
             });
@@ -6913,7 +6907,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(which<=children.size()){
                 JSONObject child=children.get(which-1);
                 subagentHistory(command,child.optString("session_id"),child.optString("title"),list,main);
-            }else readRelease("/v1/commands/"+command+"/subagents?after="+next, page->chooseSubagent(command,page,main,childSelected));
+            }else readSubagentData("/v1/commands/"+command+"/subagents?after="+next, page->chooseSubagent(command,page,main,childSelected),true);
         }).setOnCancelListener(dialog->{if(childSelected)main.run();}).show();
     }
 
@@ -6950,12 +6944,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout footer=column();footer.setGravity(Gravity.END);surface.addView(footer);
         Button picker=FactoryStyle.button(this,"+ "+list.optInt("count")+" Subagents",false);
         picker.setTextColor(MUTED);footer.addView(picker);
-        picker.setOnClickListener(v->readRelease("/v1/commands/"+command+"/subagents",page->chooseSubagent(command,page,main,true)));
+        picker.setOnClickListener(v->readSubagentData("/v1/commands/"+command+"/subagents",page->chooseSubagent(command,page,main,true),true));
     }
 
     private void readSubagentPage(String command,String child,LinearLayout target,long before){
         String path="/v1/commands/"+command+"/subagents/"+child+(before>0?"?before="+before:"");
-        readRelease(path,reply->{
+        readSubagentData(path,reply->{
             target.removeAllViews();
             long next=reply.optLong("next_before");
             if(next>0&&(before==0||next<before))button(target,"Ältere Einträge laden …",()->readSubagentPage(command,child,target,next));
@@ -6976,6 +6970,28 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     button(target,"Anhang speichern: "+file.optString("name"),()->chooseArchiveFile(descriptor));
                     if(previewableImage(file))archiveThumbnail(target,descriptor);
                 }catch(JSONException invalid){android.util.Log.w("YoloForge","Invalid subagent attachment metadata",invalid);}
+            }
+        },true);
+    }
+    private void readSubagentData(String path,java.util.function.Consumer<JSONObject> render,boolean showLoading){
+        int started=generation;
+        Runnable retry=()->{
+            if(generation==started&&!isDestroyed())readSubagentData(path,render,false);
+        };
+        if(!online){
+            connectionHandler.postDelayed(retry,8000);return;
+        }
+        if(showLoading)contentLoading("Subagent-Verlauf wird geladen.");
+        worker.execute(()->{
+            try{
+                JSONObject data=api().request("GET",path,null);
+                ui(()->{if(generation==started){loading(false);render.accept(data);}});
+            }catch(Exception failure){
+                android.util.Log.w("YoloForge","Subagent history read failed",failure);
+                ui(()->{if(generation==started){
+                    loading(false);
+                    connectionHandler.postDelayed(retry,8000);
+                }});
             }
         });
     }

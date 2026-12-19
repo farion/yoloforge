@@ -34,6 +34,7 @@ final class ProjectAutomation {
             case "opencode_unavailable" -> "Die Factory erreicht OpenCode nicht. Ein automatischer Wiederholungsversuch folgt.";
             case "archive_failed" -> "Der Integrator-Verlauf konnte nicht gespeichert werden. Prüfe Factory-Speicher und Log.";
             case "git_failed" -> "Git-Integration fehlgeschlagen. Prüfe Factory-Log und Git-Speicher. Ein automatischer Wiederholungsversuch folgt.";
+            case "validation_failed" -> "Validierung fehlgeschlagen";
             default -> "Integrator meldet: "+code;
         };
     }
@@ -177,7 +178,8 @@ final class ProjectAutomation {
                 });
                 if("validations".equals(kind))time=value.optLong("queued_ms",time);
                 entries.add(new TimelineEntry(kind,value,time));
-                if("validations".equals(kind)&&List.of("failed","script_error").contains(value.optString("state"))&&!value.isNull("finished_ms"))
+                if("validations".equals(kind)&&List.of("failed","script_error").contains(value.optString("state"))&&!value.isNull("finished_ms")
+                    &&List.of("repair_product","repair_scripts","repair_integration").contains(value.optString("next_action")))
                     entries.add(new TimelineEntry("validation_handoff",value,value.optLong("finished_ms")));
             }
         }
@@ -320,6 +322,7 @@ final class ProjectAutomation {
             case "repair_integration" -> "Integrator integriert die Skriptreparatur";
             case "repair_scripts" -> "Integrator repariert die fehlgeschlagene Validierung";
             case "runner_reconnect" -> "Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt";
+            case "validation_failed" -> "Validierung fehlgeschlagen";
             case "diagnosing" -> "Wartet auf den Integrator";
             default -> action;
         };

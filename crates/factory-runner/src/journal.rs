@@ -25,6 +25,7 @@ mod records;
 mod command_inputs;
 mod question_receipts;
 mod archive_outbox;
+pub(crate) mod conversation_archive;
 mod plan_bindings;
 #[cfg(test)]
 mod relational_tests;
@@ -64,7 +65,7 @@ pub struct Journal {
 struct JournalLock(File);
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum WorkKey { Stream(StreamId), Session(CommandId) }
+enum WorkKey { Stream(StreamId), Session(CommandId), Archive(CommandId) }
 
 pub(crate) struct WorkClaim<'a> {
     journal: &'a Journal,
@@ -114,6 +115,14 @@ impl Journal {
 
     pub(crate) fn claim_command(&self, command: &RunnerCommand) -> Option<WorkClaim<'_>> {
         self.claim(Some(command.stream_id), command.session_root())
+    }
+
+    /// Immutable archive delivery never owns the live OpenCode session.
+    pub(crate) fn claim_archive(&self, id: CommandId) -> Option<WorkClaim<'_>> {
+        let key = WorkKey::Archive(id);
+        let mut active = self.work_claims.lock().unwrap();
+        if !active.insert(key) { return None; }
+        Some(WorkClaim { journal: self, keys: vec![key] })
     }
 
     pub(crate) fn claim_record(&self, id: CommandId) -> Result<Option<WorkClaim<'_>>> {

@@ -21,11 +21,6 @@ fn put(value:&mut serde_json::Value,path:&[&str],item:serde_json::Value) {
     if !value.is_object() {*value=serde_json::json!({});}
     put(value.as_object_mut().unwrap().entry(path[0]).or_insert(serde_json::Value::Null),&path[1..],item);
 }
-fn hex(bytes:&[u8])->String {
-    use std::fmt::Write;
-    let mut out=String::with_capacity(bytes.len()*2);
-    for b in bytes {write!(out,"{b:02x}").expect("String write");} out
-}
 fn cells(column:&ArchiveColumn)->Vec<(String,&'static str)> {
     let n=column.name;
     let mut out=vec![(format!("{n}_state"),"smallint")];
@@ -43,16 +38,16 @@ fn encode(column:&ArchiveColumn,value:Option<&serde_json::Value>)->Vec<Option<St
     if value.is_null() {out[0]=Some("1".into());return out;}
     out[0]=Some("2".into());
     match column.kind {
-        K::Text=>out[1]=Some(hex(value.as_str().unwrap().as_bytes())),
+        K::Text=>out[1]=Some(value.as_str().unwrap().to_owned()),
         K::ObjectText if value.is_string()=>{
-            out[0]=Some("3".into());out[1]=Some(hex(value.as_str().unwrap().as_bytes()));
+            out[0]=Some("3".into());out[1]=Some(value.as_str().unwrap().to_owned());
         }
         K::Bool=>out[1]=Some(value.as_bool().unwrap().to_string()),
         K::ObjectNumber if value.is_object()=>{},
         K::Number|K::NumberText|K::ObjectNumber=>{
             if matches!(column.kind,K::ObjectNumber) {out[0]=Some("3".into());}
             let base=if matches!(column.kind,K::NumberText) {2} else {1};
-            if let Some(text)=value.as_str() {out[1]=Some(hex(text.as_bytes()));}
+            if let Some(text)=value.as_str() {out[1]=Some(text.to_owned());}
             else if let Some(n)=value.as_i64() {out[base]=Some(n.to_string());}
             else if let Some(n)=value.as_u64() {out[base+1]=Some(n.to_string());}
             else {
@@ -77,9 +72,12 @@ pub(super) fn save(tx:&Transaction<'_>,sequence:u64,value:&serde_json::Value)->R
 fn save_batch(tx:&Transaction<'_>,messages:&[(u64,&serde_json::Value)])->Result<()> {
     if messages.len()>16 {return Err(StoreError::Invalid("Native archive batch exceeds 16 messages"));}
     if messages.is_empty() {return Ok(());}
-    let messages=messages.iter().map(|(sequence,value)|NativeArchiveMessage::from_wire(value)
-        .map(|message|(*sequence,message.to_storage())).map_err(invalid)).collect::<Result<Vec<_>>>()?;
-    let mut groups=Vec::<Vec<Record>>::new();
+    let messages=messages.iter().map(|(sequence,value)|NativeArchiveMessage::storage_from_wire(value)
+        .map(|stored|(*sequence,stored)).map_err(invalid)).collect::<Result<Vec<_>>>()?;
+    // Keep one owned storage tree. Child rows borrow their subtree instead of
+    // cloning every nested tool payload once for each ancestor relation.
+    struct WriteRecord<'a> {sequence:u64,positions:Vec<i64>,value:&'a serde_json::Value}
+    let mut groups=Vec::<Vec<WriteRecord<'_>>>::new();
     for table in TABLES {
         let rows=if let Some(parent)=table.parent {
             let mut rows=vec![];
@@ -88,13 +86,13 @@ fn save_batch(tx:&Transaction<'_>,messages:&[(u64,&serde_json::Value)])->Result<
                     for (pos,value) in items.iter().enumerate() {
                         let mut positions=record.positions.clone();
                         positions.push(i64::try_from(pos).map_err(invalid)?);
-                        rows.push(Record {sequence:record.sequence,positions,value:value.clone()});
+                        rows.push(WriteRecord {sequence:record.sequence,positions,value});
                     }
                 }
             }
             rows
-        } else {messages.iter().map(|(sequence,value)|Record {
-            sequence:*sequence,positions:vec![],value:(*value).clone()}).collect()};
+        } else {messages.iter().map(|(sequence,value)|WriteRecord {
+            sequence:*sequence,positions:vec![],value}).collect()};
         groups.push(rows);
     }
     tx.execute("DELETE FROM archive_native WHERE sequence=ANY($1::bigint[])",
@@ -113,16 +111,17 @@ fn save_batch(tx:&Transaction<'_>,messages:&[(u64,&serde_json::Value)])->Result<
             let mut values=vec![Some(row.sequence.to_string())];
             if table.parent.is_none() {values.push(Some(row.value.get("id").is_some().to_string()));}
             values.extend(row.positions.into_iter().map(|p|Some(p.to_string())));
-            for column in table.columns {values.extend(encode(column,at(&row.value,column.path)));}
+            for column in table.columns {values.extend(encode(column,at(row.value,column.path)));}
             for (array,value) in arrays.iter_mut().zip(values) {array.push(value);}
         }
-        let selects=types.iter().enumerate().map(|(i,ty)|if *ty=="bytea" {
-            format!("decode(c{i},'hex')")
-        } else {format!("c{i}::{ty}")}).collect::<Vec<_>>().join(",");
-        let args=(1..=names.len()).map(|i|format!("${i}::text[]")).collect::<Vec<_>>().join(",");
+        let selects=types.iter().enumerate().map(|(i,ty)|format!("c{i}::{ty}")).collect::<Vec<_>>().join(",");
+        let args=types.iter().enumerate().map(|(i,ty)|format!("${}::{}[]",i+1,if *ty=="bytea" {"bytea"}else{"text"}))
+            .collect::<Vec<_>>().join(",");
         let aliases=(0..names.len()).map(|i|format!("c{i}")).collect::<Vec<_>>().join(",");
         tx.execute(&format!("INSERT INTO {}({}) SELECT {selects} FROM unnest({args}) AS a({aliases})",
-            table.name,names.join(",")),arrays.iter().map(pg::ToValue::to_value).collect::<Vec<_>>())?;
+            table.name,names.join(",")),arrays.iter().zip(&types).map(|(array,ty)|if *ty=="bytea" {
+                pg::bytea_array(array.iter().map(|v|v.as_deref().map(str::as_bytes)))
+            } else {pg::ToValue::to_value(array)}).collect::<Vec<_>>())?;
     }
     Ok(())
 }

@@ -3,14 +3,6 @@ use super::*;
 const INDEPENDENT_SESSION_ROLES: [&str; 3] = [MERGER_ROLE, factory_protocol::directs::ROLE,
     factory_protocol::releases::AGENT_ROLE];
 
-fn merger_needs_project_lock(role: &str, publication: bool, reviewed_source: Option<&str>) -> bool {
-    // Managed publication only submits an immutable snapshot. The Factory
-    // serializes target-branch writes when it processes the integration queue.
-    // Legacy checkout publication and agent-driven repairs still need the lock.
-    matches!(role, MERGER_ROLE | APPROVED_PUBLICATION_ROLE)
-        && !(role == MERGER_ROLE && publication && reviewed_source.is_some_and(managed_repository))
-}
-
 fn scoped_merger_prompt(prompt: &str) -> bool {
     prompt.starts_with(PERSONAL_MERGER_PREFIX) || prompt.starts_with(PROJECT_MERGER_PREFIX)
 }
@@ -36,20 +28,6 @@ fn stateless_automatic_maintenance_starts_a_fresh_native_turn_context() {
     assert!(scoped_merger_prompt(&format!("{PROJECT_MERGER_PREFIX}{}", "a".repeat(40))));
     assert!(scoped_merger_prompt(&format!("{PERSONAL_MERGER_PREFIX}1 base source")));
     assert!(!scoped_merger_prompt("Continue an interactive Merger conversation"));
-}
-
-#[test]
-fn stateless_reviewed_snapshot_submission_does_not_wait_for_project_merger() {
-    let synced = format!("{SYNC_REPOSITORY_PREFIX}{}", "a".repeat(40));
-    for source in ["factory:managed", synced.as_str()] {
-        assert!(!merger_needs_project_lock(MERGER_ROLE, true, Some(source)));
-        assert!(merger_needs_project_lock(MERGER_ROLE, false, Some(source)));
-        assert!(merger_needs_project_lock(APPROVED_PUBLICATION_ROLE, true, Some(source)));
-    }
-    for source in [None, Some("/repo"), Some("factory:sync:invalid")] {
-        assert!(merger_needs_project_lock(MERGER_ROLE, true, source));
-    }
-    assert!(!merger_needs_project_lock("", false, None));
 }
 
 const ACCEPTED_SESSION_COUNT_SQL: &str =
@@ -664,24 +642,6 @@ impl Store {
         if super::manual_sessions::held(tx, id)? != manual_turn {
             return Err(StoreError::WorkConflict);
         }
-        let project_merger_lock = merger_needs_project_lock(role, publication,
-            reviewed_workspace.and_then(|workspace| workspace.setup.as_ref())
-                .map(|setup| setup.repository_source.as_str()));
-        if project_merger_lock && tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
-             JOIN command_agents a ON a.command_id=c.id
-             WHERE s.project_id=$1 AND c.state IN ('pending','accepted')
-                 AND a.role IN ($2,$3))",
-            params![owner.project_id.to_string(), MERGER_ROLE, APPROVED_PUBLICATION_ROLE],
-            |r| r.get::<_, bool>(0),
-        )? {
-            return Err(StoreError::WorkConflict);
-        }
-        if project_merger_lock && role==MERGER_ROLE && tx.query_row("SELECT EXISTS(SELECT 1 FROM project_integrations
-            WHERE project_id=$1 AND processing_token IS NOT NULL)",
-            [owner.project_id.to_string()],|r|r.get::<_,bool>(0))? {
-            return Err(StoreError::WorkConflict);
-        }
         if super::draft_resets::retired(tx, owner.id)? {
             return Err(StoreError::WorkConflict);
         }
@@ -985,7 +945,8 @@ impl Store {
                 let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND final_scan_complete)",[previous.to_string()],|r|r.get(0))?;
                 let queued_discussion_reply = manual_turn && parent.state == CommandState::Succeeded
                     && parent.agent_spec.as_ref().is_some_and(|spec| spec.discussion);
-                if !archived && !queued_discussion_reply && !deferred && !factory_engineer {
+                if !archived && !queued_discussion_reply && !deferred && !factory_engineer
+                    && !factory_protocol::interactive::background_archive(&parent) {
                     return Err(StoreError::WorkConflict);
                 }
                 Some(SessionContinuation {

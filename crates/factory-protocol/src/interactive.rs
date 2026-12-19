@@ -18,6 +18,15 @@ pub enum InteractiveState {
     Idle,
 }
 
+/// Conversational results release the native session after a durable local
+/// capture. Delivery of that capture is background work, not prompt admission.
+/// Factory controllers and automatic review/integration retain their gates.
+pub fn background_archive(command: &RunnerCommand) -> bool {
+    command.kind == CommandKind::RunAgent && !command.requires_target_git()
+        && command.agent_spec.as_ref().is_some_and(|spec|
+            spec.role == directs::ROLE || spec.manual_turn || spec.discussion)
+}
+
 /// Shared server decision for Engineer, Chat and interactive Implementer turns.
 /// A terminal native projection cannot make an accepted command idle: its
 /// result still has to pass the executor's role-specific finalization.

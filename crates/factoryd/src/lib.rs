@@ -141,6 +141,9 @@ struct App {
     mcp_probes: Arc<tokio::sync::Mutex<mcp_probe::Probes>>,
     releases: Arc<tokio::sync::Mutex<releases::Runners>>,
     snapshot_work: snapshot_work::Gate,
+    // Admission happens before collecting a large binary body, not after it has
+    // already consumed memory while waiting for a database writer.
+    bundle_uploads: Arc<tokio::sync::Semaphore>,
     file_previews: Arc<file_preview::Broker>,
     runner_diagnostics: Arc<runner_diagnostics::Broker>,
 }
@@ -168,6 +171,7 @@ pub fn router_with_shutdown(
         mcp_probes: Default::default(),
         releases: Default::default(),
         snapshot_work: Default::default(),
+        bundle_uploads: Arc::new(tokio::sync::Semaphore::new(1)),
         file_previews: Default::default(),
         runner_diagnostics: Default::default(),
     };

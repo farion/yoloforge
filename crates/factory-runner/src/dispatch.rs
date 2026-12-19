@@ -63,6 +63,7 @@ pub(super) struct Lanes {
     active: HashMap<CommandId, Lane>,
     wait_reports: HashMap<CommandId, tokio::task::JoinHandle<Result<()>>>,
     reported_wait: HashMap<CommandId, AgentProgress>,
+    publication_retry_after: HashMap<CommandId, std::time::Instant>,
     output: Output,
     next: usize,
 }
@@ -89,6 +90,7 @@ impl Lanes {
     pub fn retain(&mut self, pending: &[RunnerCommand]) {
         self.output.retain(|id, _| pending.iter().any(|c| c.id == *id));
         self.reported_wait.retain(|id,_|pending.iter().any(|c|c.id==*id));
+        self.publication_retry_after.retain(|id,_|pending.iter().any(|c|c.id==*id));
     }
 
     pub async fn collect(&mut self, health: &health::Health) -> Result<()> {
@@ -111,6 +113,13 @@ impl Lanes {
             let (result, output) = lane.task.await?;
             self.output.extend(output);
             health.command(&format!("Command {id}"), &result);
+            if publication::is_approved_publication(&lane.scope.command) && result.is_err() {
+                // Backoff occupies no execution lane, worktree or model turn.
+                self.publication_retry_after.insert(id,
+                    std::time::Instant::now()+Duration::from_secs(15));
+            } else {
+                self.publication_retry_after.remove(&id);
+            }
             if let Err(error) = result {
                 if error.downcast_ref().is_some_and(heartbeat::registration_lost) {
                     lease_error = Some(error);
@@ -131,6 +140,9 @@ impl Lanes {
         // newer progress; otherwise a slow telemetry response could turn a
         // running command back into a wait. Other lanes remain independent.
         if self.active.contains_key(&command.id) || self.wait_reports.contains_key(&command.id) {
+            return Ok(());
+        }
+        if self.publication_retry_after.get(&command.id).is_some_and(|until|*until>std::time::Instant::now()) {
             return Ok(());
         }
         let scope = Scope { command: command.clone(),
@@ -200,6 +212,22 @@ fn wait_report(command:&RunnerCommand, reason:policy::Blocker)->factory_protocol
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publication_backoff_never_reserves_an_execution_lane_or_worktree() {
+        let project=ProjectId::new();
+        let upload=scope(project,"worktrees/upload");
+        let next=scope(project,"worktrees/next");
+        let mut lanes=Lanes::default();
+        lanes.publication_retry_after.insert(upload.command.id,
+            std::time::Instant::now()+Duration::from_secs(15));
+        assert!(lanes.is_empty());
+        assert!(lanes.blocker(&next).is_none());
+        lanes.retain(&[upload.command]);
+        assert_eq!(lanes.publication_retry_after.len(),1);
+        lanes.retain(&[]);
+        assert!(lanes.publication_retry_after.is_empty());
+    }
 
     #[test]
     fn wait_reports_keep_native_identity_and_distinguish_turn_and_workspace_dependencies() {

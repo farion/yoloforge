@@ -5213,7 +5213,9 @@
   "Merger-Verlauf": ["Integrator-Verlauf", "Integrator history"],
   "Neueste Einträge anzeigen": ["Neueste Einträge anzeigen", "Show newest entries"],
   "Anhang speichern: {}": ["Anhang speichern: {}", "Save attachment: {}"],
-  "Subagent-Verlauf konnte nicht geladen werden.": ["Subagent-Verlauf konnte nicht geladen werden.", "Could not load subagent history."],
+  "Die Factory hat den Zugang abgelehnt. Bitte im Verbindungsdialog einen gültigen Zugangstoken eingeben.": ["Die Factory hat den Zugang abgelehnt. Bitte im Verbindungsdialog einen gültigen Zugangstoken eingeben.", "The Factory rejected access. Please enter a valid access token in the connection dialog."],
+  "Verbindung zur Factory fehlgeschlagen. Bitte die Factory-Adresse und den Zugangstoken im Verbindungsdialog prüfen.": ["Verbindung zur Factory fehlgeschlagen. Bitte die Factory-Adresse und den Zugangstoken im Verbindungsdialog prüfen.", "Connection to the Factory failed. Please check the Factory address and access token in the connection dialog."],
+  "Ältere OpenCode-Einträge konnten nicht geladen werden. Bitte „Ältere Einträge laden“ erneut wählen. Der bisherige Verlauf bleibt erhalten.": ["Ältere OpenCode-Einträge konnten nicht geladen werden. Bitte „Ältere Einträge laden“ erneut wählen. Der bisherige Verlauf bleibt erhalten.", "Could not load older OpenCode entries. Please select “Load older entries” again. Existing history is preserved."],
   "Ältere OpenCode-Einträge konnten nicht geladen werden.": ["Ältere OpenCode-Einträge konnten nicht geladen werden.", "Could not load older OpenCode entries."],
   "Änderungen werden gerade gespeichert.": ["Änderungen werden gerade gespeichert.", "Changes are being saved."]
 }

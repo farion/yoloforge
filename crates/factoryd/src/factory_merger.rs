@@ -691,6 +691,62 @@ async fn connect_claude_agent(client:&OpenCodeClient,directory:&str,model:&str,c
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn engineer_archive_refreshes_live_revisions_and_walks_final_history() {
+        use axum::{extract::Query,routing::get,Json,Router};
+        use serde_json::json;
+        use std::{collections::HashMap,sync::atomic::AtomicUsize};
+        let calls=Arc::new(AtomicUsize::new(0));
+        let observed=calls.clone();
+        let server=Router::new().route("/api/session/ses_engineer/message",get(
+            move |Query(query):Query<HashMap<String,String>>| {
+                let call=observed.fetch_add(1,Ordering::SeqCst);
+                async move {
+                    if call<2 {
+                        assert_eq!(query.get("order").map(String::as_str),Some("desc"));
+                        assert!(!query.contains_key("cursor"));
+                        let mut reply=json!({"id":"reply","type":"assistant","model":{"id":"gpt-6.1-sol"},
+                            "time":{"created":1000},"content":[{"type":"text","text":"Hallo, ich bin da."}]});
+                        if call==1 {
+                            reply["finish"]=json!("stop");
+                            reply["time"]["completed"]=json!(2000);
+                            reply["tokens"]=json!({"output":10});
+                        }
+                        Json(json!({"data":[reply],"cursor":{"next":"older"}}))
+                    } else if call==2 {
+                        assert_eq!(query.get("order").map(String::as_str),Some("asc"));
+                        assert!(!query.contains_key("cursor"));
+                        Json(json!({"data":[{"id":"prompt","type":"user","text":"Hallo?"}],
+                            "cursor":{"next":"final-next"}}))
+                    } else {
+                        assert_eq!(query.get("cursor").map(String::as_str),Some("final-next"));
+                        assert!(!query.contains_key("order"));
+                        Json(json!({"data":[{"id":"idle","type":"idle","outcome":"succeeded"}],
+                            "cursor":{"next":null}}))
+                    }
+                }
+            }));
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client=OpenCodeClient::from_credentials(format!("http://{}",listener.local_addr().unwrap()),"test".into()).unwrap();
+        let server=tokio::spawn(async move {axum::serve(listener,server).await.unwrap()});
+        let (first,next)=execution_archive_page(&client,"ses_engineer",Some("stale"),false).await.unwrap();
+        assert!(next.is_none());
+        assert!(first[0]["time"]["completed"].is_null());
+        let (updated,next)=execution_archive_page(&client,"ses_engineer",None,false).await.unwrap();
+        assert!(next.is_none());
+        assert_eq!(updated[0]["id"],first[0]["id"]);
+        assert_eq!(updated[0]["model"]["id"],"gpt-6.1-sol");
+        assert_eq!(updated[0]["time"]["completed"],2000);
+        assert_eq!(updated[0]["tokens"]["output"],10);
+        let (history,next)=execution_archive_page(&client,"ses_engineer",None,true).await.unwrap();
+        assert_eq!(history[0]["id"],"prompt");
+        let (end,next)=execution_archive_page(&client,"ses_engineer",next.as_deref(),true).await.unwrap();
+        assert_eq!(end[0]["outcome"],"succeeded");
+        assert!(next.is_none());
+        assert_eq!(calls.load(Ordering::SeqCst),4);
+        server.abort();
+    }
+
     #[test]
     fn accepted_engineer_with_inactive_native_turn_releases_followup_without_reexecution() {
         use factory_opencode::{interactive_turn,InteractiveTurn};
