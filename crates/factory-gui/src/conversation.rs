@@ -569,7 +569,10 @@ pub(crate) fn task_body<R>(ui:&mut egui::Ui, result:bool, body:impl FnOnce(&mut 
     egui::Frame::new().inner_margin(egui::Margin {left,right:0,top:0,bottom:0}).show(ui,body)
 }
 
-pub(crate) fn task_status_header(ui: &mut egui::Ui, title: &str, status: &str, color: Color32, open: bool, result: Option<Option<bool>>) -> egui::Response {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TaskStatus { Running, Waiting, Succeeded, Failed }
+
+pub(crate) fn task_status_header(ui: &mut egui::Ui, title: &str, status: &str, color: Color32, open: bool, result: Option<TaskStatus>) -> egui::Response {
     let font = FontId::monospace(CLI_FONT_SIZE);
     let height = line_height(ui) + 8.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
@@ -591,9 +594,13 @@ pub(crate) fn task_status_header(ui: &mut egui::Ui, title: &str, status: &str, c
     let mut start = rect.left_top() + egui::vec2(f32::from(LOG_INSET), (height - heading.size().y) / 2.0);
     if let Some(result)=result {
         match result {
-            None=>paint_activity_spinner(ui,ui.painter(),start,18.0,heading.size().y),
-            Some(ok)=>{ui.painter().text(start,egui::Align2::LEFT_TOP,
-                if ok {egui_phosphor::regular::CHECK} else {egui_phosphor::regular::X},
+            TaskStatus::Running=>paint_activity_spinner(ui,ui.painter(),start,18.0,heading.size().y),
+            state=>{ui.painter().text(start,egui::Align2::LEFT_TOP,
+                match state {
+                    TaskStatus::Waiting=>egui_phosphor::regular::CLOCK,
+                    TaskStatus::Succeeded=>egui_phosphor::regular::CHECK,
+                    _=>egui_phosphor::regular::X,
+                },
                 FontId::proportional(CLI_FONT_SIZE),color);}
         }
         start.x+=prefix;

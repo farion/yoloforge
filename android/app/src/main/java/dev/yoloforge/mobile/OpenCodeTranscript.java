@@ -1012,6 +1012,7 @@ final class OpenCodeTranscript {
         ((TextView)block.getChildAt(0)).setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         return block;
     }
+    static final int TASK_WAITING=2;
     LinearLayout taskGroup(CharSequence caption,String key,int state,java.util.function.Consumer<LinearLayout> fill){
         return collapsible(caption,true,key,null,fill,state);
     }
@@ -1094,8 +1095,8 @@ final class OpenCodeTranscript {
         var caret=context.getDrawable(plusMinus?(open?R.drawable.ic_minus:R.drawable.ic_plus):R.drawable.ic_caret_down);
         if(caret!=null){caret=caret.mutate();caret.setTint(MUTED);caret.setBounds(0,0,dp(16),dp(16));}
         if(result!=null&&result!=0){
-            caret=context.getDrawable(result>0?R.drawable.ic_check_circle:R.drawable.ic_x).mutate();
-            caret.setTint(result>0?GREEN:RED);caret.setBounds(0,0,dp(16),dp(16));
+            caret=context.getDrawable(result==TASK_WAITING?R.drawable.ic_clock:result>0?R.drawable.ic_check_circle:R.drawable.ic_x).mutate();
+            caret.setTint(result==TASK_WAITING?AMBER:result>0?GREEN:RED);caret.setBounds(0,0,dp(16),dp(16));
         }
         toggle.setCompoundDrawablePadding(dp(8));OpenCodeRowActivity.set(toggle,result!=null?result==0:active,caret);
     }

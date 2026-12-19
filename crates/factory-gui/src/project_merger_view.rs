@@ -339,7 +339,7 @@ fn task_title(task:&factory_protocol::project_sync::MergerTask)->String {
     let name=task.source_name.as_deref().unwrap_or_else(||task.source.split_once('/').map(|(_,id)|id).unwrap_or(&task.source));
     if task.source.starts_with("desktop/") || task.source.starts_with("personal/") || task.source.starts_with("merger/") {
         let action=if task.progress.status==IntegrationStatus::Conflict {crate::tr!("Sync reparieren")} else {crate::tr!("Sync durchführen")};
-        format!("{action} · {name}")
+        format!("{action} · {name} · #{}",task.integration)
     } else {crate::tr!("Intents integrieren").into()}
 }
 
@@ -349,6 +349,14 @@ fn repairing_validation(progress:&MergerIntegrationProgress, rows:&[crate::conve
         _=>None,
     }).max_by_key(|run|run.queued_ms.unwrap_or(run.started_ms))
         .is_some_and(|run|matches!(run.state.as_str(),"failed"|"script_error"))
+}
+
+fn progress_task_status(progress:&MergerIntegrationProgress)->crate::conversation::TaskStatus {
+    use crate::conversation::TaskStatus;
+    if progress.status==IntegrationStatus::Integrated {TaskStatus::Succeeded}
+    else if progress.blocker.is_some() {TaskStatus::Failed}
+    else if progress.working {TaskStatus::Running}
+    else {TaskStatus::Waiting}
 }
 
 /// One expandable parent per durable job. Status updates never become new parents.
@@ -424,8 +432,16 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
         let failed=task.is_some_and(|t|t.progress.blocker.is_some()) || command.is_some_and(|c|c.state==factory_core::CommandState::Failed) || children.iter().any(|r|
             matches!(r,TranscriptRow::Factory(step) if step.completion().1)
             || matches!(r,TranscriptRow::Factory(TimelineStep::Git(g)) if g.batch_failed));
-        let color=if complete && task.is_some() {crate::app::GREEN} else if failed && complete || task.is_some_and(|t|t.progress.blocker.is_some()) {crate::app::RED}
-            else if complete {crate::app::GREEN} else {crate::app::BLUE};
+        use conversation::TaskStatus;
+        let state=task.map(|t|progress_task_status(&t.progress)).unwrap_or_else(||
+            if complete {if failed {TaskStatus::Failed} else {TaskStatus::Succeeded}}
+            else {TaskStatus::Running});
+        let color=match state {
+            TaskStatus::Succeeded=>crate::app::GREEN,
+            TaskStatus::Failed=>crate::app::RED,
+            TaskStatus::Waiting=>crate::app::AMBER,
+            TaskStatus::Running=>crate::app::BLUE,
+        };
         let status=if complete {
             task.and_then(|t|t.progress.commit.as_deref()).map(|commit|
                 commit[..commit.len().min(12)].to_owned())
@@ -436,7 +452,7 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
         let mut expanded=ui.data(|d|d.get_temp::<bool>(expanded_id)).unwrap_or_else(||
             children.iter().any(|r|matches!(r,TranscriptRow::Question(q) if crate::model::needs_answer(q))));
         let response=conversation::task_status_header(ui,&title,&status,color,expanded,
-            Some(if complete {Some(color!=crate::app::RED)} else if task.is_some_and(|t|t.progress.blocker.is_some()) {Some(false)} else {None}));
+            Some(state));
         #[cfg(test)]
         ui.data_mut(|d|d.insert_temp(egui::Id::new(("test-integrator-task",project,&key)),response.rect));
         if response.clicked() {
@@ -1043,10 +1059,10 @@ mod tests {
         job.intent_key=Some("YOLO-123".into());job.title=Some("foobar".into());
         assert_eq!(task_title(&job),"YOLO-123 „foobar“ integrieren");
         job.title=None;job.intent_key=None;job.source="personal/id".into();job.source_name=Some("Laptop".into());
-        assert_eq!(task_title(&job),"Sync reparieren · Laptop");
+        assert_eq!(task_title(&job),"Sync reparieren · Laptop · #7");
         job.progress.status=IntegrationStatus::Integrated;
         job.source="desktop/id".into();job.source_name=Some("Desktop (Linux)".into());
-        assert_eq!(task_title(&job),"Sync durchführen · Desktop (Linux)");
+        assert_eq!(task_title(&job),"Sync durchführen · Desktop (Linux) · #7");
     }
 
     #[test]

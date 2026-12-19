@@ -65,7 +65,7 @@ final class ProjectAutomation {
             String intentKey=IntentFlow.field(metadata,"intent_key");
             if(!title.isEmpty()||!intentKey.isEmpty())return (intentKey.isEmpty()?"Intent":intentKey)+" „"+title+"“ integrieren";
             if(source.startsWith("desktop/")||source.startsWith("personal/")||source.startsWith("merger/"))
-                return ("conflict".equals(IntentFlow.child(metadata,"progress").optString("status"))?"Sync reparieren":"Sync durchführen")+" · "+name;
+                return ("conflict".equals(IntentFlow.child(metadata,"progress").optString("status"))?"Sync reparieren":"Sync durchführen")+" · "+name+" · #"+metadata.optLong("integration");
             return "Intents integrieren";
         }
         String current(){
@@ -80,7 +80,12 @@ final class ProjectAutomation {
         }
         boolean repairing(){return metadata!=null&&"conflict".equals(IntentFlow.child(metadata,"progress").optString("status"))
             &&steps.values().stream().filter(e->"validations".equals(e.kind))
-                .max(Comparator.comparingLong(e->e.time)).map(ProjectAutomation::stepFailed).orElse(false);}
+                 .max(Comparator.comparingLong(e->e.time)).map(ProjectAutomation::stepFailed).orElse(false);}
+        boolean waiting(){
+            return metadata!=null&&!complete()
+                &&IntentFlow.field(IntentFlow.child(metadata,"progress"),"blocker").isEmpty()
+                &&!IntentFlow.child(metadata,"progress").optBoolean("working");
+        }
     }
     /** Insertion-ordered presentation cache. Updates replace facts, never parent rows. */
     static final class TaskList {

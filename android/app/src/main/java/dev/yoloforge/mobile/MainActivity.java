@@ -3846,9 +3846,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 boolean failed=commandFailed||task.metadata!=null&&!IntentFlow.field(IntentFlow.child(task.metadata,"progress"),"blocker").isEmpty()
                     ||(task.metadata==null&&task.steps.values().stream().anyMatch(entry->
                         ProjectAutomation.stepFailed(entry)||entry.value.optBoolean("batch_failed")));
-                if(!current.isEmpty())caption.setSpan(new android.text.style.ForegroundColorSpan(failed?RED:complete?GREEN:BLUE),
+                if(!current.isEmpty())caption.setSpan(new android.text.style.ForegroundColorSpan(failed?RED:complete?GREEN:task.waiting()?AMBER:BLUE),
                     title.length()+3,caption.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                LinearLayout item=taskRenderer.taskGroup(caption,"task/"+task.key,failed?-1:complete?1:0,body->{
+                LinearLayout item=taskRenderer.taskGroup(caption,"task/"+task.key,failed?-1:complete?1:task.waiting()?OpenCodeTranscript.TASK_WAITING:0,body->{
                 if(task.metadata!=null){
                     long integration=task.metadata.optLong("integration");
                     String gitError=taskGitErrors.get(integration);

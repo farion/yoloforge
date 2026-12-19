@@ -49,11 +49,11 @@ public class ProjectAutomationTest {
         a.metadata.remove("title");
         a.metadata.remove("intent_key");
         a.metadata.put("source","personal/id").put("source_name","Laptop");
-        assertEquals("Sync durchführen · Laptop",a.title());
+        assertEquals("Sync durchführen · Laptop · #7",a.title());
         a.metadata.put("source","desktop/id").put("source_name","Desktop (Linux)");
-        assertEquals("Sync durchführen · Desktop (Linux)",a.title());
+        assertEquals("Sync durchführen · Desktop (Linux) · #7",a.title());
         a.metadata.getJSONObject("progress").put("status","conflict");
-        assertEquals("Sync reparieren · Desktop (Linux)",a.title());
+        assertEquals("Sync reparieren · Desktop (Linux) · #7",a.title());
     }
 
     @Test public void lazyGitPagesStayWithTheirIntentAndDeduplicate() throws Exception {
@@ -74,8 +74,8 @@ public class ProjectAutomationTest {
             .put("progress",new JSONObject().put("status","integrated").put("commit","abcdef1234567890"));
         var b=new ProjectAutomation.Task("integration/8");
         b.metadata=new JSONObject(a.metadata.toString()).put("source","personal/bob");
-        assertEquals("Sync durchführen · alice",a.title());
-        assertEquals("Sync durchführen · bob",b.title());
+        assertEquals("Sync durchführen · alice · #7",a.title());
+        assertEquals("Sync durchführen · bob · #7",b.title());
         assertNotEquals(a.title(),b.title());
         assertEquals("abcdef123456",a.current());
     }
