@@ -823,15 +823,21 @@ fn fields(ui: &mut egui::Ui, draft: &mut Draft, runners: &[AvailableRunner]) {
                 .iter()
                 .find(|r| Some(r.id) == draft.runner)
                 .map_or(crate::tr!("Runner auswählen"), |r| r.name.as_str());
-            let selector = egui::ComboBox::from_id_salt("release-runner")
-                .selected_text(name)
-                .show_ui(ui, |ui| {
+            let selector = design::row_dropdown(
+                ui, "release-runner", name, ui.available_width(), runners.len(), |ui| {
                     for runner in runners {
-                        ui.selectable_value(&mut draft.runner, Some(runner.id), &runner.name);
+                        if design::navigation_row(
+                            ui, &runner.name, draft.runner == Some(runner.id), None,
+                        ).on_hover_text(&runner.name).clicked() {
+                            draft.runner = Some(runner.id);
+                            ui.close();
+                        }
                     }
-                })
-                .response
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                },
+            );
+            #[cfg(test)]
+            ui.data_mut(|d| d.insert_temp(
+                egui::Id::new("test-release-runner"), (selector.id, selector.rect)));
             design::action_tooltip(ui, selector, None);
         });
     }
@@ -1393,6 +1399,74 @@ mod tests {
         assert_eq!(button_label_rect(draw(&mut app, vec![])), initial_rect);
         draw(&mut app, crate::tests::click_events(pos));
         assert_eq!(app.releases.modal, Some(project));
+    }
+
+    #[test]
+    fn release_runner_dropdown_uses_viewport_space_and_selects_without_scrolling() {
+        for scale in [1.0, 1.5, 2.0] {
+            let ctx = egui::Context::default();
+            crate::app::configure_style(&ctx);
+            ctx.set_pixels_per_point(scale);
+            let definition = Definition {
+                script: "test-script".into(), manifest_blob: None,
+                manifest: Manifest { runner_selection: true, ..Default::default() },
+            };
+            let project = ProjectId::new();
+            let runners = (0..30).map(|index| AvailableRunner {
+                checks: Default::default(), id: factory_core::RunnerId::new(),
+                name: format!("Runner {index:02}"), agent_ready: true,
+                checkout: Checkout { project, branch: "main".into(), path: "/checkout".into() },
+                configuration: Configuration::Ready(definition.clone()),
+            }).collect::<Vec<_>>();
+            let mut draft = Draft::new(definition);
+            // Reuse the popup across resizing and option changes, including overflow.
+            for (height, count) in [(620., 2), (900., 6), (420., 30), (900., 6), (620., 2)] {
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., height));
+                let draw = |draft: &mut Draft, events| ctx.run(egui::RawInput {
+                    screen_rect: Some(screen), events, ..Default::default()
+                }, |ctx| {
+                    compact_dialog(ctx, "runner-fixture", "Neues Release", "Release starten", |ui| {
+                        ui.label("Script-Version: test-script");
+                        fields(ui, draft, &runners[..count]);
+                        None
+                    });
+                });
+                for _ in 0..3 { draw(&mut draft, vec![]); }
+                let (id, button) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(
+                    egui::Id::new("test-release-runner"))).unwrap();
+                draw(&mut draft, crate::tests::click_events(button.center()));
+                for _ in 0..3 { draw(&mut draft, vec![]); }
+                let output = draw(&mut draft, vec![]);
+                let (scrolling, _) = ctx.data(|d| d.get_temp::<(bool, egui::Rect)>(
+                    egui::Id::new(("test-row-dropdown", id)))).unwrap();
+                assert_eq!(scrolling, count == 30, "height={height}, count={count}, scale={scale}");
+                let popup = ctx.memory(|m| m.area_rect(id.with("popup"))).unwrap();
+                assert!(screen.contains_rect(popup), "{screen:?} {popup:?}");
+                if scrolling {
+                    egui::Popup::close_id(&ctx, id.with("popup"));
+                } else {
+                    let mut last = None;
+                    let mut visible = 0;
+                    for shape in output.shapes {
+                        if let egui::Shape::Text(text) = shape.shape {
+                            if runners[..count].iter().any(|r| r.name == text.galley.job.text) {
+                                let rect = text.galley.rect.translate(text.pos.to_vec2());
+                                if popup.contains_rect(rect) {
+                                    assert!(shape.clip_rect.contains_rect(rect), "{rect:?}");
+                                    last = Some(rect);
+                                    visible += 1;
+                                }
+                            }
+                        }
+                    }
+                    assert_eq!(visible, count, "Every runner must fit without scrolling");
+                    let last = last.expect("Runner rows must be visible");
+                    draw(&mut draft, crate::tests::click_events(last.center()));
+                    assert_eq!(draft.runner, Some(runners[count - 1].id));
+                    assert!(!egui::Popup::is_id_open(&ctx, id.with("popup")));
+                }
+            }
+        }
     }
 
     #[test]
