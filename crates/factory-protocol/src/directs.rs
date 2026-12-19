@@ -4,6 +4,16 @@ use factory_core::*;
 use serde::{Deserialize, Serialize};
 
 pub const ROLE: &str = "direct";
+/// A Chat opens an existing directory, never a prepared Git worktree.
+pub const CHECKOUT_WORKSPACE: &str = "chat-existing-checkout";
+
+pub fn is_chat(command: &RunnerCommand) -> bool {
+    command.agent_spec.as_ref().is_some_and(|spec| spec.role == ROLE)
+}
+
+pub fn uses_checkout(command: &RunnerCommand) -> bool {
+    command.workspace_spec.as_ref().is_some_and(|spec| spec.branch == CHECKOUT_WORKSPACE)
+}
 pub const CAPABILITY: &str = "direct-sessions-v1";
 pub const INTENT_APPROVAL: &str = "factory_direct_intent";
 pub const FOLLOW_UP_CAPABILITY: &str = "direct-follow-up-intent-v1";

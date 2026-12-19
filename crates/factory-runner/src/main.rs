@@ -185,7 +185,8 @@ async fn report_inner(
     let effective = setup::effective(args, &record.command)?;
     let args = &effective;
     let conversational = factory_protocol::interactive::background_archive(&record.command);
-    if conversational {
+    let chat = factory_protocol::directs::is_chat(&record.command);
+    if conversational && !chat {
         if let Err(error) = conversation_archive::capture(journal, &mut record, args).await {
             let summary = format!("Lokaler Chat-Verlauf konnte nicht gespeichert werden; automatischer Wiederholungsversuch folgt: {error:#}")
                 .chars().take(2048).collect();
@@ -196,7 +197,7 @@ async fn report_inner(
             }).await?;
             return Err(error).context("Capturing local conversational archive");
         }
-    } else {
+    } else if !chat {
         upload_result_bundle(client, registration, &record).await?;
     }
     if termination::process(client, journal, &mut record, args, registration).await
@@ -239,7 +240,7 @@ async fn report_inner(
         sync_excerpt(client, registration, &record).await
             .with_context(|| format!("Reporting session excerpt for command {}", record.command.id))?;
     }
-    if matches!(&record.result, Some(CommandOutput::Agent { agent })
+    if !chat && matches!(&record.result, Some(CommandOutput::Agent { agent })
         if publication_was_confirmed(&agent.summary))
     {
         if let Err(error) = tokio::task::block_in_place(|| publication::cleanup_merged_worktree(journal, &record, args)) {
@@ -304,8 +305,6 @@ async fn report_inner(
 async fn upload_result_bundle(client: &FactoryClient, registration: RegistrationId, record: &Record) -> Result<()> {
     let bundle = match &record.result {
         Some(CommandOutput::Checkpoint { checkpoint }) => Some((checkpoint, None)),
-        Some(CommandOutput::Agent { .. }) if record.command.agent_spec.as_ref().is_some_and(|s| s.role == factory_protocol::directs::ROLE) =>
-            record.checkpoint.as_ref().and_then(|p| p.artifact.as_ref()).map(|a| (a,Some(a.commit.as_str()))),
         _ => None,
     };
     if let Some((checkpoint, snapshot)) = bundle {
@@ -781,15 +780,16 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                         factory_protocol::directs::is_manual_role(&spec.role)))
             {
                 // Deliver the completed reply (including editable-form links)
-                // before local Git snapshots or result packaging can delay it.
+                // independently of background transcript history reads.
                 if record.command.agent_spec.as_ref().is_some_and(|spec|
                     factory_protocol::directs::is_manual_role(&spec.role)) {
                     if let Err(error) = archive::publish_live_tail(client, journal, &mut record, args, registration).await {
                         eprintln!("Completed turn preview deferred for {}: {error:#}", record.command.id);
                     }
                 }
-                // The inbox is sealed only for local turn capture. Conversational
-                // archive and bundle delivery happen after the result receipt.
+                // Chats end with the native turn. They have no artifact,
+                // snapshot or full-history capture to finalize.
+                if !factory_protocol::directs::is_chat(&record.command) {
                 let mut finalizing = progress.clone();
                 finalizing.phase = AgentPhase::Finalizing;
                 finalizing.summary = if factory_protocol::interactive::background_archive(&record.command) {
@@ -798,6 +798,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 client.observe_agent(args.id, registration, record.command.id, &ObserveAgent {
                     ownership_epoch: record.command.ownership_epoch, progress: finalizing,
                 }).await?;
+                }
             }
             let allow_compaction = matches!(
                 progress.phase,
@@ -835,38 +836,6 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                     && record.agent.as_ref().is_some_and(|a| a.prompt_attempted)
                     && implementer_needs_review_snapshot(&record.command)
                     && !record.command.requires_target_git();
-                let direct_preview = record.command.agent_spec.as_ref().is_some_and(|spec| spec.role == factory_protocol::directs::ROLE)
-                    && record.agent.as_ref().is_some_and(|a| a.prompt_attempted)
-                    && progress.phase == AgentPhase::Succeeded;
-                if direct_preview {
-                    let preview = tokio::task::block_in_place(|| -> anyhow::Result<String> {
-                        publication::prepare_for_review(journal, &record, args, "Direct")?
-                            .context("Kein Git-Snapshot für den Direct")?;
-                        if publication::published_unchanged_tree(journal, record.command.id)? {
-                            return Ok(NO_GIT_CHANGES_MARKER.into());
-                        }
-                        let diff = publication::review_diff(journal, record.command.id)?;
-                        checkpoint::capture_direct(journal, &mut record, args)
-                            .context("Capturing portable Direct snapshot")?;
-                        Ok(diff)
-                    });
-                    match preview {
-                        Ok(diff) => progress.summary = format!("{PUBLICATION_PREPARED_PREFIX}\n{diff}"),
-                        Err(error) => {
-                            // Do not publish a completed Direct while its
-                            // snapshot is missing. Retry this same native turn
-                            // and expose the cause through runner health.
-                            client.observe_agent(args.id, registration, record.command.id, &ObserveAgent {
-                                ownership_epoch: record.command.ownership_epoch,
-                                progress: AgentProgress { phase: AgentPhase::Finalizing,
-                                    summary: format!("Chat-Snapshot konnte nicht gespeichert werden; automatischer Wiederholungsversuch folgt: {error:#}")
-                                        .chars().take(2048).collect(),
-                                    ..progress.clone() },
-                            }).await?;
-                            return Err(error).context("Preparing Direct result");
-                        }
-                    }
-                }
                 if progress.phase == AgentPhase::Succeeded && is_implementer(&record.command)
                     && record.command.requires_target_git()
                 {
@@ -1023,6 +992,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 // Manual chats must not race (or require) the background sync
                 // worker. Network failures leave this accepted command pending
                 // for the next pass, before any workspace or model is started.
+                if !factory_protocol::directs::uses_checkout(&record.command) {
                 project_sync::fetch_workspace_base(
                     client, args.id, registration, &record.command,
                     args.workspace_root.as_deref().expect("workspace root initialized"),
@@ -1050,6 +1020,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                             &bytes,
                         )
                     })?;
+                }
                 }
             }
             if record.command.kind == CommandKind::Checkpoint {

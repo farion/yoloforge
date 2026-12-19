@@ -54,6 +54,14 @@ pub async fn prepare(
     args: &Args,
     startup: &crate::startup::Updates,
 ) -> CommandOutput {
+    if factory_protocol::directs::uses_checkout(&record.command) {
+        return match workspace::chat_workspace(j, &record.command) {
+            Ok(workspace) => CommandOutput::Workspace { workspace },
+            Err(error) => CommandOutput::WorkspaceError {
+                workspace_error: error.to_string().chars().take(240).collect(),
+            },
+        };
+    }
     if let Some(spec) = record.command.workspace_spec.as_ref()
         .filter(|s| s.branch == factory_protocol::releases::AGENT_WORKSPACE) {
         return match tokio::task::block_in_place(|| crate::releases::agent_workspace(spec)) {

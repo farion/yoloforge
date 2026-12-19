@@ -102,7 +102,7 @@ impl Execution {
     pub(crate) fn matches_session_directory(&self, command: &RunnerCommand, session: &serde_json::Value) -> bool {
         let Some(directory) = session["location"]["directory"].as_str() else { return false; };
         if directory == self.workspace.path { return true; }
-        command.agent_spec.as_ref().is_some_and(|spec| spec.role == factory_protocol::releases::AGENT_ROLE)
+        command.agent_spec.as_ref().is_some_and(|spec| factory_protocol::directs::is_manual_role(&spec.role))
             && same_checkout_path(directory, &self.workspace.path)
     }
 }
@@ -582,7 +582,8 @@ pub async fn step_with_startup(journal: &Journal, record: &mut Record, args: &Ar
             crate::project_sync::fetch_integration_commit(client,command.runner_id,registration,&command,&repo,base,None).await?;
         }
         if let Some(spec) = command.workspace_spec.as_ref()
-            .filter(|spec| spec.branch != factory_protocol::releases::AGENT_WORKSPACE) {
+            .filter(|spec| spec.branch != factory_protocol::releases::AGENT_WORKSPACE
+                && !factory_protocol::directs::is_chat(&command)) {
             tokio::task::block_in_place(|| crate::managed_opencode::register_build_cache(args,
                 spec.project_id, std::path::Path::new(&workspace.path)))?;
         }
@@ -1167,7 +1168,8 @@ async fn advance(
                 && previous.command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some())
                 && matches!(&previous.result, Some(CommandOutput::Agent { agent })
                     if agent.summary.starts_with(factory_protocol::releases::CONTINUATION_NOT_SENT));
-            ensure!(previous.archive.finished || locally_captured || unsent,
+            let native_chat = factory_protocol::directs::is_chat(&previous.command) && previous.reported;
+            ensure!(previous.archive.finished || locally_captured || native_chat || unsent,
                 "Continuation predecessor has neither a local capture nor a delivered archive");
             let waiting = refresh_session_questions(client, record).await?;
             tokio::task::block_in_place(|| journal.save(record))?;
