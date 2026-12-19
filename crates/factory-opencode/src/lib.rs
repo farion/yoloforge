@@ -172,7 +172,7 @@ fn claude_catalog_uses_enabled_native_ids_not_provider_ids_or_variants() {
 }
 
 #[tokio::test]
-async fn session_interrupt_turn_resumes_control_work_but_pause_does_not() {
+async fn session_escape_interrupt_stops_without_resuming_pending_input() {
     use axum::{extract::Query, routing::post, Json, Router};
     use std::{collections::BTreeMap, sync::{Arc, Mutex}};
     let queries = Arc::new(Mutex::new(Vec::new()));
@@ -186,8 +186,9 @@ async fn session_interrupt_turn_resumes_control_work_but_pause_does_not() {
     let client = OpenCodeClient::from_credentials(format!("http://{}", listener.local_addr().unwrap()), "test".into()).unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     client.interrupt_turn("ses_test").await.unwrap();
-    client.interrupt("ses_test").await.unwrap();
-    assert_eq!(*queries.lock().unwrap(), ["true", "false"]);
+    assert!(client.interrupt_and_resume("ses_test").await.unwrap());
+    assert_eq!(*queries.lock().unwrap(), ["false", "true"],
+        "ESC must stop; only an explicit interrupt-and-resume may continue steering/control input");
     assert!(client.interrupt_turn("../other").await.is_err());
     server.abort();
 }
@@ -697,12 +698,10 @@ impl OpenCodeClient {
         .await?;
         Ok(())
     }
-    /// Cancel only the running turn. Pending steering/control work may continue;
-    /// ordinary queued messages remain queued, as in OpenCode's session shortcut.
+    /// Stop the running turn without automatically resuming pending input.
+    /// Explicit interrupt-and-resume delivery uses `interrupt_and_resume` instead.
     pub async fn interrupt_turn(&self, session: &str) -> Result<()> {
-        safe_id(session)?;
-        self.request(Method::POST, &format!("/api/session/{session}/interrupt?resume=true"), None).await?;
-        Ok(())
+        self.interrupt(session).await
     }
     pub async fn question_detail(
         &self,
