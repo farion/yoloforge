@@ -13816,10 +13816,8 @@ fn opencode_long_factory_prompt_keeps_manual_scroll_position() {
     snapshot.tickets[0].execution_command = Some(root);
     let ticket = snapshot.tickets[0].id;
     app.view_intent_run(ticket, Some(root));
-    let source = include_str!("../../factoryd/src/store/validation.rs");
-    let instructions = source.split("You are the YoloForge Reviewer.").nth(1).unwrap()
-        .split("Evidence:").next().unwrap();
-    let prompt = format!("You are the YoloForge Reviewer.{instructions}\nEvidence:\n{}",
+    let prompt = format!("You are the YoloForge Reviewer.\n{}\nEvidence:\n{}",
+        "Review the current intent against the supplied report and snapshot.\n".repeat(90),
         serde_json::to_string_pretty(&json!({"latest_implementer_report": {
             "text": "Implemented the current intent.\n".repeat(220),
             "snapshot_diff": "diff --git a/file.rs b/file.rs\n+fn example() {}\n".repeat(80)
@@ -13840,6 +13838,13 @@ fn opencode_long_factory_prompt_keeps_manual_scroll_position() {
     let _ = draw(&mut app, click_events(header.center()));
     for _ in 0..40 { let _ = draw(&mut app, vec![]); }
     let (id, pane) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+    assert!(!app.tabs[0].follow, "opening a prompt must stop following the transcript tail");
+    let opened_offset = egui::scroll_area::State::load(&ctx, id).unwrap().offset.y;
+    for _ in 0..5 {
+        let _ = draw(&mut app, vec![]);
+        assert!((egui::scroll_area::State::load(&ctx, id).unwrap().offset.y - opened_offset).abs() < 1.0,
+            "opening the prompt must not alternate between the transcript start and end");
+    }
     let _ = draw(&mut app, vec![
         egui::Event::PointerMoved(pane.center()),
         egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point,
