@@ -171,6 +171,38 @@ mod tests {
         assert_eq!(health.issues()[0].operation, "Result delivery");
     }
 
+    #[tokio::test]
+    async fn legacy_factory_404s_preserve_the_lease_except_when_the_runner_must_register() {
+        use axum::{routing::{get, post}, Json, Router};
+        use factory_core::{ProjectId, RegistrationId, RunnerId};
+        use factory_protocol::{client::FactoryClient, ApiError, ErrorCode, project_sync};
+        let missing = |message: &'static str| async move {
+            (reqwest::StatusCode::NOT_FOUND, Json(ApiError {
+                code: ErrorCode::NotFound, message: message.into(),
+                request_id: factory_core::RequestId::new(), current_revision: None,
+            }))
+        };
+        let app = Router::new()
+            .route("/v1/runners/{runner}/project-sync", get(move || missing("Runner must register")))
+            .route("/v1/runners/{runner}/project-sync/{project}", post(move || missing("Command not found")))
+            .fallback(move || missing("Route not found"));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = FactoryClient::new(&format!("http://{}", listener.local_addr().unwrap()), &"t".repeat(32)).unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+        let runner = RunnerId::new();
+        let registration = RegistrationId::new();
+        let lease = client.sync_projects(runner, registration).await.unwrap_err();
+        assert!(super::super::heartbeat::registration_lost(&lease));
+        let route = client.sync_event(None, Some((runner, registration))).await.unwrap_err();
+        assert!(!super::super::heartbeat::registration_lost(&route));
+        let resource = client.sync_ack(runner, ProjectId::new(), &project_sync::Input {
+            registration, source: String::new(), oid: String::new(), error: None,
+        }).await.unwrap_err();
+        assert!(!super::super::heartbeat::registration_lost(&resource));
+        Health::default().deferred("Result delivery", Err(resource.into())).unwrap();
+        server.abort();
+    }
+
     #[test]
     fn first_delivery_failure_is_a_pending_delivery_not_a_broken_command() {
         let health = Health::default();

@@ -262,7 +262,7 @@ pub(crate) async fn report_worker_failure(client: &FactoryClient, args: &Args, r
 ) {
     let Ok(projects)=client.sync_projects(args.id,reg).await else { return; };
     for spec in projects {
-        let reason=format!("Projekt-Sync gestoppt: {error:#}; warte auf Wiederverbindung");
+        let reason=format!("Projekt-Sync fehlgeschlagen: {error:#}");
         let input=wire::Input {registration:reg,source:String::new(),
             oid:spec.state.head.unwrap_or_default(),error:Some(reason.chars().take(4000).collect())};
         if let Err(report)=client.sync_ack(args.id,spec.id,&input).await {
@@ -1193,7 +1193,7 @@ pub(crate) async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId
     let root = fs::canonicalize(configured)?;
     // Capture the cursor before the initial check; changes during that check
     // are returned immediately by the next event request.
-    let mut cursor = client.sync_event(None, Some((args.id,reg))).await?;
+    let mut cursor = client.sync_event(None, Some((args.id,reg))).await.map_err(sync_event_error)?;
     let changed = std::sync::Arc::new(tokio::sync::Notify::new());
     let wake = changed.clone();
     let mut watcher = factory_platform::file_changes::FileChanges::new(move ||wake.notify_one())?;
@@ -1218,8 +1218,21 @@ pub(crate) async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId
         check_personal_path(client, args, reg).await;
         tokio::select! {
             _ = changed.notified() => {},
-            next = client.wait_sync_event(cursor, Some((args.id,reg))) => { cursor = next?; },
+            next = client.wait_sync_event(cursor, Some((args.id,reg))) => { cursor = next.map_err(sync_event_error)?; },
         }
+    }
+}
+
+fn sync_event_error(error: factory_protocol::client::ClientError) -> anyhow::Error {
+    let missing = matches!(&error, factory_protocol::client::ClientError::Http {
+        status: reqwest::StatusCode::NOT_FOUND,
+        code: None | Some(factory_protocol::ErrorCode::NotFound), ..
+    });
+    let error = anyhow::Error::new(error);
+    if missing {
+        error.context("Factory-Endpunkt /v1/runners/{id}/sync-events fehlt. Factory-Server auf den zum Runner passenden Stand aktualisieren")
+    } else {
+        error.context("Factory-Änderungsereignisse für den Projekt-Sync konnten nicht empfangen werden")
     }
 }
 

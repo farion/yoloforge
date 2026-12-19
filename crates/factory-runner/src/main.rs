@@ -1613,7 +1613,7 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
             let (client, args, journal) = (client.clone(), args.clone(), journal.clone());
             async move {
                 if let Err(error) = project_sync::run(&client, &args, registration, &journal).await {
-                    eprintln!("Projekt-Sync gestoppt: {error:#}; warte auf Wiederverbindung");
+                    eprintln!("Projekt-Sync fehlgeschlagen: {error:#}");
                     project_sync::report_worker_failure(&client,&args,registration,&error).await;
                 }
             }
