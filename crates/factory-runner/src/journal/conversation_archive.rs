@@ -22,11 +22,20 @@ impl Journal {
 
     pub(crate) fn remove_conversation_archive(&self, id: CommandId) -> Result<()> {
         let path = self.conversation_archive_path(id);
-        match std::fs::remove_file(&path) {
-            Ok(()) => factory_platform::sync_dir(path.parent().context("Archive directory missing")?)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        let directory = path.parent().context("Archive directory missing")?;
+        let entries = match std::fs::read_dir(directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.into()),
+        };
+        let prefix = format!("{id}.");
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_name().to_str().is_some_and(|name| name.starts_with(&prefix)) {
+                std::fs::remove_file(entry.path())?;
+            }
         }
+        factory_platform::sync_dir(directory)?;
         Ok(())
     }
 
@@ -34,7 +43,9 @@ impl Journal {
         let destination = self.conversation_archive_path(record.command.id);
         let directory = destination.parent().context("Archive directory missing")?;
         std::fs::create_dir_all(directory)?;
-        let temporary = tempfile::NamedTempFile::new_in(directory)?;
+        // Keep interrupted captures inside the command's authenticated purge
+        // scope too; anonymous temp files would survive a process crash.
+        let temporary = tempfile::Builder::new().prefix(&format!("{}.", record.command.id)).tempfile_in(directory)?;
         let mut db = Connection::open(temporary.path())?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;
             CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);
@@ -78,4 +89,31 @@ impl Journal {
 
 pub(crate) fn batch(session: &Session) -> Result<&ArchiveBatch> {
     session.archive.pending.as_ref().context("Local archive batch missing")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use factory_core::RunnerId;
+
+    #[test]
+    fn purge_removes_only_the_selected_commands_committed_and_interrupted_captures() {
+        let directory = tempfile::tempdir().unwrap();
+        let journal = Journal::open(&directory.path().join("journal"), "http://localhost", RunnerId::new()).unwrap();
+        let id = CommandId::new();
+        let path = journal.conversation_archive_path(id);
+        let captures = path.parent().unwrap();
+        std::fs::create_dir_all(captures).unwrap();
+        std::fs::write(&path, "committed").unwrap();
+        let partial = captures.join(format!("{id}.interrupted"));
+        let rollback = captures.join(format!("{id}.interrupted-journal"));
+        let other = journal.conversation_archive_path(CommandId::new());
+        for file in [&partial, &rollback, &other] { std::fs::write(file, "retained").unwrap(); }
+        journal.remove_conversation_archive(id).unwrap();
+        assert!(!path.exists());
+        assert!(!partial.exists());
+        assert!(!rollback.exists());
+        assert_eq!(std::fs::read_to_string(other).unwrap(), "retained");
+        journal.remove_conversation_archive(id).unwrap();
+    }
 }

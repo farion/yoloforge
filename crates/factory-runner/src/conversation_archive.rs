@@ -140,6 +140,11 @@ pub(crate) async fn deliver(factory: &FactoryClient, journal: &Journal, record: 
     if record.archive.finished {
         return archive::step(factory, journal, record, args, registration).await;
     }
+    // Show the final live preview before backfilling a long history. A preview
+    // failure neither blocks the next turn nor replaces the complete archive.
+    if let Err(error) = crate::sync_excerpt(factory, registration, record).await {
+        eprintln!("Conversational preview delivery deferred for {}: {error:#}", record.command.id);
+    }
     let sessions = tokio::task::block_in_place(|| journal.conversation_archive(record.command.id))?;
     let source = batch(sessions.first().context("Local root archive missing")?)?;
     if record.archive.pending.is_none() {
