@@ -90,7 +90,7 @@ pub(super) fn prompt(ui: &mut egui::Ui,cache: &mut CommonMarkCache,text: &str,sp
                 }
             }
         }
-        let suffix=embedded_prompt!("implementer/factory-handoff.md");
+        let suffix=factory_core::prompts::implementer_handoff(spec.manual_turn);
         if spec.factory_handoff {
             let suffix=suffix.trim_end_matches(['\r','\n']);
             let trimmed=user.trim_end_matches(['\r','\n']);
