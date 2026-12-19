@@ -7,6 +7,18 @@ use factory_protocol::{client::FactoryClient, subagents::{Subagent, SubagentScan
 
 pub(crate) async fn capture(journal: &Journal, record: &mut Record, args: &Args) -> Result<()> {
     if record.archive.finished { return Ok(()); }
+    if !journal.has_conversation_archive(record.command.id)
+        && !record.agent.as_ref().is_some_and(|execution| execution.prompt_attempted) {
+        // A pre-send failure must not scan an older turn in the shared session.
+        let empty = Session { parent: None, title: String::new(), archive: archive::Cursor {
+            pending: Some(ArchiveBatch { session_id: record.command.session_id(), revision: 1,
+                captured_unix_ms: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64,
+                final_scan_complete: true, messages: vec![] }),
+            ..Default::default()
+        }};
+        tokio::task::block_in_place(|| journal.save_conversation_archive(record, &[empty]))?;
+    }
     if !journal.has_conversation_archive(record.command.id) {
         let execution = record.agent.as_ref().context("Archive execution missing")?.clone();
         let client = OpenCodeClient::from_registration(
