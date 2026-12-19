@@ -3332,6 +3332,7 @@ mod tests {
             session_id: current.session_id(), message_id: agent_message_id(command),
             phase: AgentPhase::Finalizing, summary: "Snapshot wird gespeichert".into(),
         });
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();
         Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.push(direct.clone());
         assert!(crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false).working);
         app.open_direct(&direct);
