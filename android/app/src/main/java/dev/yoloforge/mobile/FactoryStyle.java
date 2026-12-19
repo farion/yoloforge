@@ -184,6 +184,20 @@ final class FactoryStyle {
         return background;
     }
 
+    static Drawable agentNavigationBackground(Context context) {
+        return hoverBackground(context,CONTROL,NESTED_ACTION_HOVER,4);
+    }
+
+    static void updateAgentNavigationIcon(ImageView icon,boolean working) {
+        if(!Boolean.valueOf(working).equals(icon.getTag())){
+            icon.clearAnimation();
+            icon.setColorFilter(working?BLUE:TEXT);
+            icon.setTag(working);
+        }
+        // A detached/re-attached view can lose its animation without a status change.
+        if(working&&icon.getAnimation()==null)pulseWorkIcon(icon);
+    }
+
     private static Drawable hoverBackground(Context context,int color,int hoverColor,int radius) {
         StateListDrawable background=new StateListDrawable();
         background.addState(new int[]{android.R.attr.state_enabled,android.R.attr.state_hovered,-android.R.attr.state_pressed},
