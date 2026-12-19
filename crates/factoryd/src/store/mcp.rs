@@ -196,6 +196,11 @@ pub(super) fn pin(
     super::catalog_storage::save_task_mcps(tx, ticket, &profile, &optional)
 }
 
+pub(super) fn omit(profile: &mut McpProfile, id: &str) {
+    profile.local.retain(|mcp| mcp.id != id);
+    profile.remote.retain(|mcp| mcp.id != id);
+}
+
 pub(super) fn for_ticket(
     db: &Connection,
     ticket: TicketId,
@@ -319,6 +324,19 @@ mod stateless_mcp_selection {
             revision:Revision(1),entries:vec![],
         },&[],runner);
         assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn historical_required_mcp_can_be_omitted_for_automatic_recovery() {
+        let mut profile = McpProfile { local:vec![LocalMcp {
+            id:"required".into(),name:"Required".into(),command:vec![],
+            all_runners:true,runners:vec![],excluded_runners:vec![],
+        }], remote:vec![RemoteMcpRef {id:"remote".into(),name:"Remote".into(),revision:Revision(1)}] };
+        omit(&mut profile,"required");
+        assert!(profile.local.is_empty());
+        assert_eq!(profile.remote.len(),1);
+        omit(&mut profile,"remote");
+        assert!(profile.is_empty());
     }
 
     fn grants() -> ProjectLocalMcps {

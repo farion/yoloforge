@@ -646,11 +646,14 @@ impl Store {
             if ticket.revision != body.expected_revision { return Err(StoreError::RevisionConflict(ticket.revision)); }
             let failed=super::command_storage::load(tx,body.previous_command)?;
             if ticket.status.lifecycle() != TicketState::RecoveryQueued || !can_skip_mcp(tx, &ticket, &failed, &body.mcp_id)? {
-                return Err(StoreError::Invalid("MCP ist erforderlich oder dieser Start kann nicht mehr geändert werden"));
+                return Err(StoreError::Invalid("Dieser Start kann nicht mehr geändert werden"));
             }
             let mut selected = super::mcp::task_optional(tx, id)?;
             selected.retain(|mcp| mcp != &body.mcp_id);
-            let profile = super::mcp::resolve(tx, ticket.project_id, &selected)?;
+            let mut profile = super::mcp::resolve(tx, ticket.project_id, &selected)?;
+            super::mcp::omit(&mut profile, &body.mcp_id);
+            tx.execute("DELETE FROM intent_inferred_mcps WHERE ticket_id=$1 AND mcp_id=$2",
+                params![id.to_string(),body.mcp_id])?;
             super::mcp::pin(tx, id, profile, selected)?;
             let prompt: String = tx.query_row("SELECT prompt FROM scheduler_runs WHERE ticket_id=$1 AND agent_id=$2",
                 params![id.to_string(), failed.id.to_string()], |r| r.get(0))?;
@@ -1112,9 +1115,7 @@ fn can_restart_mcp(tx: &Transaction<'_>, ticket: &Ticket, failed: &RunnerCommand
 
 pub(super) fn can_skip_mcp(tx: &Transaction<'_>, ticket: &Ticket, failed: &RunnerCommand, mcp: &str) -> Result<bool> {
     if blocked_mcp(failed).is_none_or(|(id, _, _)| id != mcp) || !can_restart_mcp(tx, ticket, failed)? { return Ok(false); }
-    let grants = super::mcp::project(tx, ticket.project_id)?;
-    Ok(grants.optional.iter().any(|id| id == mcp) && !grants.required.iter().any(|id| id == mcp)
-        && super::mcp::task_optional(tx, ticket.id)?.iter().any(|id| id == mcp))
+    Ok(true)
 }
 
 pub(super) fn retry_failed(tx: &Transaction<'_>, id: TicketId, body: &RetryTask) -> Result<Ticket> {
@@ -1190,12 +1191,16 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     if tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=$1 AND state<>'answered')",
         [failed.id.to_string()], |r| r.get::<_,bool>(0))?
     {
-        return Err(StoreError::Invalid("Offene oder ungeklärte Fragen zuerst klären"));
+        return Err(StoreError::Invalid("Offene Fragen zuerst beantworten"));
     }
-    if blocked_mcp(&failed).is_some() {
+    if let Some((mcp_id, _, _)) = blocked_mcp(&failed) {
         if can_restart_mcp(tx, &ticket, &failed)? {
-            let selected = super::mcp::task_optional(tx, id)?;
-            let profile = super::mcp::resolve(tx, ticket.project_id, &selected)?;
+            let mut selected = super::mcp::task_optional(tx, id)?;
+            selected.retain(|id| id != mcp_id);
+            let mut profile = super::mcp::resolve(tx, ticket.project_id, &selected)?;
+            super::mcp::omit(&mut profile, mcp_id);
+            tx.execute("DELETE FROM intent_inferred_mcps WHERE ticket_id=$1 AND mcp_id=$2",
+                params![id.to_string(),mcp_id])?;
             super::mcp::pin(tx, id, profile, selected)?;
             let prompt: String = tx.query_row("SELECT prompt FROM scheduler_runs WHERE ticket_id=$1 AND agent_id=$2",
                 params![id.to_string(), failed.id.to_string()], |r| r.get(0))?;
