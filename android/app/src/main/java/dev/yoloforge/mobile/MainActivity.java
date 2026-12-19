@@ -5745,6 +5745,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private boolean loadingOlder,olderRequested,hasOlder,initialHistory=true;
         private boolean loadingIntentContext;
         private boolean confirmedEmpty;
+        private boolean historyReady;
         private long snapshotReadAt;
         private java.util.concurrent.Future<?> pendingRead;
         private List<ConversationHistory.Message> lastMessages=List.of();
@@ -5982,8 +5983,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                             firstEntries=initialHistory&&!lastMessages.isEmpty();
                             if(firstEntries)initialHistory=false;
                         }else{
+                            boolean report=manual||!failed;
+                            failed=true;viewport.showLoading(false);
                             renderMessages();
-                            if(manual||!failed){toast("OpenCode-Verlauf konnte nicht geladen werden.");failed=true;}
+                            if(report)toast("OpenCode-Verlauf konnte nicht geladen werden.");
                         }
                         if(!loadingOlder&&(manual||firstEntries))scrollToEnd();
                         if(children!=null||!archiveCommand.equals(subagentCommand))showSubagents(archiveCommand,children);
@@ -5992,6 +5995,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }catch(Exception failure){
                     android.util.Log.w("YoloForge","OpenCode refresh failed",failure);
                     ui(()->{if(liveConversation==this&&foreground&&(manual||!failed)){
+                        viewport.showLoading(false);
                         reportReadFailure(failure,"OpenCode konnte nicht aktualisiert werden.");failed=true;
                     }finish();});
                 }
@@ -6017,6 +6021,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(olderRequested)readOlder();else if(forceNext||snapshotNext)request(false);else if(online)connectionHandler.postDelayed(poll,2000);
         }
         private void applyHistory(ConversationHistory.Page loaded){
+            historyReady=true;
             lastMessages=loaded.messages();hasOlder=loaded.hasOlder();confirmedEmpty=loaded.confirmedEmpty();
             displayedPrompts=loaded.prompts();
             updateOlderLink();renderMessages();
@@ -6111,7 +6116,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         void connectionChanged(){updateOlderLink();update(new IntentFlow(snapshot),run,ticket,direct);if(online)requestSnapshot();}
         void update(IntentFlow flow,JSONObject latest,JSONObject currentTicket,JSONObject currentDirect){
             if(!compatibleIntentSnapshot(true))return;
-            if(!IntentFlow.field(run,"id").equals(IntentFlow.field(latest,"id")))confirmedEmpty=false;
+            if(!IntentFlow.field(run,"id").equals(IntentFlow.field(latest,"id"))){
+                confirmedEmpty=false;historyReady=false;hasOlder=false;failed=false;
+                lastMessages=List.of();displayedPrompts=Map.of();
+                renderedMessages=List.of();renderedQuestions=null;
+                messages.removeAllViews();updateOlderLink();viewport.showLoading(online);
+            }
             run=latest;ticket=currentTicket;direct=currentDirect;
             if(decisionCloseAction!=null)decisionCloseAction.setVisibility(View.GONE);
             if(directId==null){
@@ -6222,6 +6232,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         private void renderPassive(){
             boolean details=intentPane==IntentPane.INTENT;
+            viewport.showPromptHint(false);
+            viewport.showLoading(!details&&online&&integrationLogReadAt==0&&intentReadError.isEmpty());
             IntentRecovery recovery=null;
             String blockerDetail="";
             if(details){
@@ -6274,8 +6286,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }else{
                 integrationLog.entrySet().stream().sorted(Map.Entry.comparingByKey())
                     .forEach(entry->intentLogRow(messages,entry.getValue(),expandedTranscriptBlocks));
-                if(integrationLog.isEmpty()&&intentReadError.isEmpty())intentIntegrationLabel(messages,
-                    !online?"Offline":inFlight||integrationLogReadAt==0?"Orchestrator-Verlauf wird geladen …":"Noch keine Einträge.",MUTED);
+                if(integrationLog.isEmpty()&&intentReadError.isEmpty()&&(!online||integrationLogReadAt>0))
+                    intentIntegrationLabel(messages,!online?"Offline":"Noch keine Einträge.",MUTED);
             }
             if(!intentReadError.isEmpty()){
                 intentIntegrationLabel(messages,intentReadError,RED);
@@ -6769,8 +6781,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     +"/"+online+"/"+sending+"/"+awaitingRun+"/"+IntentFlow.field(direct,"queue_wait")
                     +"/"+OpenCodeWorkingDots.isWorking(flow,run,follow,pending,submittedAnswers.keySet(),sending||awaitingRun);
             boolean newDirect=IntentFlow.directOpen(direct)&&direct.isNull("selection");
-            boolean showEmpty=!hasOlder&&!finishedIntent(ticket)&&(newDirect||confirmedEmpty&&IntentFlow.agent(run)&&!IntentFlow.live(run)
+            boolean writable=IntentFlow.factoryAgentName(IntentFlow.role(run)).isEmpty()
+                &&(direct==null||!direct.optBoolean("release_agent"));
+            boolean showEmpty=writable&&!hasOlder&&!finishedIntent(ticket)&&(newDirect||confirmedEmpty&&IntentFlow.agent(run)&&!IntentFlow.live(run)
                 &&(direct==null||IntentFlow.directOpen(direct)));
+            viewport.showLoading(online&&!historyReady&&!newDirect&&!failed
+                &&lastMessages.isEmpty()&&provisional.isEmpty());
             emptyArchive.setVisibility(!integrator&&finishedIntent(ticket)&&confirmedEmpty&&!hasOlder&&lastMessages.isEmpty()
                 &&toolQuestions.isEmpty()&&provisional.isEmpty()?View.VISIBLE:View.GONE);
             JSONObject integration=integrator?intentIntegrationData(ticket):null;

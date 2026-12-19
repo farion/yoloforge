@@ -3384,6 +3384,22 @@ impl App {
     }
 
     fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
+        let context_root = self.tabs[index].root;
+        if self.session_context_loading.contains(&context_root)
+            && !self.session_context_loaded.contains(&context_root) {
+            conversation::loading_spinner(ui, ui.max_rect());
+            return;
+        }
+        if !self.session_context_loaded.contains(&context_root) {
+            if let Some(error) = self.session_context_errors.get(&context_root) {
+                ui.colored_label(RED, error);
+                if design::button(ui, egui::Button::new(crate::tr!("Erneut versuchen")), design::offline(self.online)).clicked() {
+                    self.session_context_loading.insert(context_root);
+                    self.backend.session_context(context_root, None);
+                }
+                return;
+            }
+        }
         let integrator = self.tabs[index].intent.filter(|_| self.tabs[index].showing_intent_integrator(self.snapshot.as_deref()));
         let integration_without_run = integrator.is_some() && self.tabs[index].phase_log == Some("integrator");
         let root = self.tabs[index].root;
@@ -3639,6 +3655,8 @@ impl App {
         let follow = tab.follow && !awaiting_session;
         let show_versions = tab.show_versions;
         let archive_loading = tab.loading.values().any(|(_, mode)| *mode == crate::backend::ArchiveRead::Latest);
+        let archive_ready = tab.archives.keys().any(|id| tab.archive_in_phase(self.snapshot.as_deref(), *id))
+            || tab.cursors.keys().any(|id| tab.archive_in_phase(self.snapshot.as_deref(), *id));
         let archive_failed = !tab.archive_errors.is_empty();
         let loading_older = tab.loading_older();
         let older = self.snapshot.as_ref().and_then(|s| tab.older_archive(s));
@@ -3703,6 +3721,11 @@ impl App {
             && (direct_id.is_none() || direct.as_ref().is_some_and(|d| d.state == factory_protocol::directs::DirectState::Open))
             && outcome.is_none() && submitted.is_empty() && restored.is_empty() && intent_integration.is_none() && integration_result.is_none()
             && (integration_run.is_none() || log_pending);
+        let history_loading = rows.is_empty() && initial_prompt.is_none() && submitted.is_empty()
+            && restored.is_empty() && active_questions.is_empty() && outcome.is_none()
+            && integration_result.is_none() && intent_integration.is_none() && !archive_failed
+            && (archive_loading || log_pending || !archive_ready && !awaiting_session
+                && !direct.as_ref().is_some_and(|d| d.selection.is_none()));
         let list_key = integrator.map_or_else(|| format!("archive/{root}"), |ticket| format!("intent-integrator/{ticket}"));
         let mut list = self.take_list(
             &list_key,
@@ -3868,8 +3891,8 @@ impl App {
         // After a failure the toast reports the retry. Don't flash the initial
         // loading indicator on and off on each automatic retry.
         let direct_loading = direct_id.is_some() && direct.is_none();
-        if direct_loading || (empty && !archive_failed) {
-            if archive_loading || direct_loading || log_pending {
+        if direct_loading || history_loading || (empty && !archive_failed) {
+            if history_loading || direct_loading {
                 conversation::loading_spinner(ui, scroll.inner_rect);
             } else {
                 let mut status = ui.new_child(egui::UiBuilder::new()
@@ -3877,6 +3900,12 @@ impl App {
                 status.set_clip_rect(ui.clip_rect().intersect(scroll.inner_rect));
                 if let Some(direct) = direct.as_ref().filter(|d| d.selection.is_none() && d.state == factory_protocol::directs::DirectState::Open) {
                     crate::directs::show_initial_choices(&mut status, self, index, direct);
+                } else if factory_agent.is_some() || !archive_ready {
+                    if archive_ready {
+                        status.centered_and_justified(|ui| { ui.colored_label(MUTED, crate::tr!("Noch keine Einträge.")); });
+                    } else {
+                        conversation::loading_spinner(&status, scroll.inner_rect);
+                    }
                 } else {
                     status.centered_and_justified(|ui| { ui.colored_label(MUTED, crate::tr!("Starte mit prompten ...")); });
                 }

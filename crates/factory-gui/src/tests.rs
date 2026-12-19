@@ -6175,6 +6175,57 @@ fn opencode_upward_scroll_reads_one_older_page_without_background_history_drain(
 }
 
 #[test]
+fn opencode_loads_context_before_showing_controls_and_only_invites_writable_empty_sessions() {
+    for role in ["", "orchestrator", "reviewer", "supervisor", "memorizer"] {
+        let mut app = fixture();
+        app.online = true;
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        let command = &mut snapshot.commands[0];
+        command.state = CommandState::Succeeded;
+        command.agent_spec.as_mut().unwrap().role = role.into();
+        let root = command.session_root();
+        app.open_session(app.settings.project.unwrap(), root);
+        app.session_context_loading.insert(root);
+        let ctx = app.backend.context().clone();
+        let spinner = egui::Id::new("test-transcript-spinner");
+        let draw = |app: &mut App| {
+            ctx.data_mut(|d| d.remove::<(egui::Rect, egui::Rect)>(spinner));
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+                ..Default::default()
+            }, |ctx| app.draw_shell(ctx));
+            let mut text = vec![];
+            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            text
+        };
+        let hint = crate::tr!("Starte mit prompten ...");
+        let text = draw(&mut app);
+        assert!(ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner)).is_some(), "{role}");
+        assert!(!text.iter().any(|text| text == hint));
+        assert!(!text.iter().any(|text| text.contains("Factory-Agent")));
+
+        app.session_context_loading.remove(&root);
+        app.session_context_errors.insert(root, "HTTP 503: Session-Kontext".into());
+        let text = draw(&mut app);
+        assert!(text.iter().any(|text| text == "HTTP 503: Session-Kontext"));
+        assert!(!text.iter().any(|text| text == hint));
+        app.session_context_errors.remove(&root);
+        app.session_context_loaded.insert(root);
+        // Even before the archive request starts, absence of data is not an empty session.
+        let text = draw(&mut app);
+        assert!(!text.iter().any(|text| text == hint));
+        app.tabs[0].archives.insert(root, vec![]);
+        app.tabs[0].cursors.insert(root, 0);
+        let text = draw(&mut app);
+        assert_eq!(text.iter().any(|text| text == hint), role.is_empty(), "{role}: {text:?}");
+        if !role.is_empty() {
+            assert!(text.iter().any(|text| text == crate::tr!("Noch keine Einträge.")), "{role}: {text:?}");
+        }
+    }
+}
+
+#[test]
 fn opencode_does_not_flash_the_initial_spinner_during_archive_retries() {
     use crate::backend::{ArchiveRead, Event};
 

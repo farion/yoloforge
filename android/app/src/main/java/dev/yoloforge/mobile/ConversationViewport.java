@@ -22,7 +22,7 @@ final class ConversationViewport extends FrameLayout {
         scroll=new TranscriptScroll(context);
         addView(scroll,new LayoutParams(-1,-1));
         loading=new ContentSkeleton(context,ContentSkeleton.Kind.HISTORY);
-        loading.setVisibility(View.GONE);
+        loading.setVisibility(View.VISIBLE);
         addView(loading,new LayoutParams(-1,FactoryStyle.dp(context,144),Gravity.TOP));
         promptHint=FactoryStyle.label(context,"Starte mit prompten ...",14,FactoryStyle.MUTED);
         promptHint.setGravity(Gravity.CENTER);
@@ -43,7 +43,10 @@ final class ConversationViewport extends FrameLayout {
 
     void showPromptHint(boolean show){startPanel.setVisibility(show?View.VISIBLE:View.GONE);}
 
-    void showLoading(boolean show){loading.setVisibility(show?View.VISIBLE:View.GONE);}
+    void showLoading(boolean show){
+        loading.setVisibility(show?View.VISIBLE:View.GONE);
+        if(show)showPromptHint(false);
+    }
 
     final class TranscriptScroll extends ScrollView {
         private boolean following=true,layingOut;
