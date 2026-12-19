@@ -5626,22 +5626,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
 
-    @Override public boolean onKeyDown(int keyCode,android.view.KeyEvent event){
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event){
         if(liveConversation!=null&&liveConversation.editor!=null&&liveConversation.editor.input.isShown()){
             if(event.getKeyCode()==android.view.KeyEvent.KEYCODE_ESCAPE&&event.hasNoModifiers()){
                 if(event.getAction()==android.view.KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)
                     liveConversation.interruptKey();
                 return true;
             }
-            if(event.getAction()==android.view.KeyEvent.ACTION_DOWN)liveConversation.interruptEscape.reset();
         }
-        return super.onKeyDown(keyCode,event);
-    }
-
-    @Override public boolean onKeyUp(int keyCode,android.view.KeyEvent event){
-        if(liveConversation!=null&&liveConversation.editor!=null&&liveConversation.editor.input.isShown()
-            &&keyCode==android.view.KeyEvent.KEYCODE_ESCAPE&&event.hasNoModifiers())return true;
-        return super.onKeyUp(keyCode,event);
+        return super.dispatchKeyEvent(event);
     }
 
     private final class LiveConversation {
@@ -5660,7 +5653,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 ||!"accepted".equals(IntentFlow.field(run,"state"))
                 ||!Set.of("running","waiting_input").contains(IntentFlow.field(progress,"phase"))
                 ||!IntentFlow.factoryAgentName(IntentFlow.role(run)).isEmpty()){interruptEscape.reset();return;}
-            if(!interruptEscape.press(IntentFlow.field(run,"id"),android.os.SystemClock.uptimeMillis()))return;
+            if(!interruptEscape.press(IntentFlow.field(run,"id"),android.os.SystemClock.uptimeMillis())){
+                renderMessages();
+                connectionHandler.postDelayed(()->{
+                    if(liveConversation==this)renderMessages();
+                },2000);
+                return;
+            }
+            renderMessages();
             try{
                 if(vault.get("pending")!=null){deliveryNotice();return;}
                 write("POST","/v1/commands/"+IntentFlow.root(run)+"/interrupt",
@@ -6780,6 +6780,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 activityStatus.setVisibility(composerVisible?View.VISIBLE:View.GONE);
                 thinking.display(online&&OpenCodeWorkingDots.isWorking(flow,run,follow,pending,submittedAnswers.keySet(),
                     sending||awaitingRun||reopeningPrompt!=null||follow&&"pending".equals(IntentFlow.field(deferred,"state"))),composerVisible);
+            }
+            if(interruptEscape.armed(IntentFlow.field(run,"id"),android.os.SystemClock.uptimeMillis())){
+                thinking.setVisibility(View.GONE);
+                activityStatus.setText("esc nochmal drücken für Abbruch");
+                activityStatus.setTextColor(PURPLE);
+                activityStatus.setVisibility(View.VISIBLE);
             }
             String key=provisional+"\n"+provisional.stream().map(promptMarkers::get).collect(java.util.stream.Collectors.toList())+"\n"+array("prompt_deliveries"),
                 questionState=toolQuestions+"\n"+submittedAnswers+"\n"+manualDirectActions(direct)
