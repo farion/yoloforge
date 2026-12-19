@@ -1,5 +1,7 @@
 ## Logik
 
+- Kaschieren ist nicht erlaubt. Fehler müssen nachhaltig an ihrer Ursache behoben werden. Falsche Architektur, unnötige Verarbeitung und verletzte Anforderungen sind zu korrigieren oder zu entfernen, nicht durch frühere Anzeigen, zusätzliche Statusmeldungen, Sonderfälle oder Workarounds zu verdecken. Eine Symptombehandlung gilt nicht als abgeschlossene Fehlerbehebung. Regressionstests müssen die Anforderung und die behobene Ursache absichern.
+
 - Intents dürfen nie stehen bleiben. Es muss immer eine automatische Lösung geben. Ausnahme nur falls eine explizite Nutzerinteraktion benötigt wird oder ein konkretes technisches Problem vorliegt.
 
 - "ungeklärt", "nicht nachgewiesen", "Ausführungsnachweis" und ähnliche Formulierungen oder Begründungen sind nicht toleriert. Insbesondere sind das keine gewünschten Intent Status. Weder in der GUI noch intern. Falls solche Formulierungen vorkommen sind diese umgehend zu entfernen oder falls es sich um eine Argumentation handelt diese Argumentation als falsch und sinnfrei anzusehen.
