@@ -47,7 +47,12 @@ public class PhaseSelectorViewTest {
                 assertTrue(status.getRight()<=row.getChildAt(1).getWidth());
                 assertNotNull(row.selector.getCompoundDrawablesRelative()[0]);
                 assertNotNull(row.selector.getCompoundDrawablesRelative()[2]);
-                assertTrue(row.selector.getHeight()>=FactoryStyle.dp(context,48));
+                assertTrue(row.selector.getHeight()>=FactoryStyle.dp(context,56));
+                assertEquals(FactoryStyle.dp(context,8),row.getPaddingTop());
+                assertEquals(FactoryStyle.dp(context,8),row.getPaddingBottom());
+                assertTrue(row.selector.getTop()>=row.getPaddingTop());
+                assertTrue(row.getHeight()-row.selector.getBottom()>=row.getPaddingBottom());
+                assertTrue(row.getMeasuredHeight()>=FactoryStyle.dp(context,72));
             }
         });
     }
