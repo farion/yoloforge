@@ -273,17 +273,47 @@ class PreflightTests(unittest.TestCase):
         }, clear=True):
             self.assertEqual(preflight.check_environment(), {"PATH": "/tools"})
 
+    def test_windows_native_tool_cwd_drops_only_the_extended_path_prefix(self):
+        cases = [
+            (r"\\?\C:\runner\assigned worktree", r"C:\runner\assigned worktree"),
+            (r"\\?\UNC\server\share\worktree", r"\\server\share\worktree"),
+            (r"C:\runner\worktree", r"C:\runner\worktree"),
+            (r"\\server\share\worktree", r"\\server\share\worktree"),
+        ]
+        for original, expected in cases:
+            with self.subTest(path=original), patch.object(preflight.os, "name", "nt"):
+                self.assertEqual(preflight.command_directory(original), expected)
+        with patch.object(preflight.os, "name", "posix"):
+            self.assertEqual(preflight.command_directory(r"\\?\literal"), r"\\?\literal")
+
     def test_quick_timeout_kills_worker_and_children(self):
         from unittest.mock import Mock
         process = Mock(pid=123)
         process.wait.side_effect = [preflight.subprocess.TimeoutExpired([], 9), 0]
+        kill_signal = 9
         with patch.object(preflight.os, "name", "posix"), \
-             patch.object(preflight.subprocess, "Popen", return_value=process), \
-             patch.object(preflight.os, "killpg", create=True) as kill, \
-             patch("sys.stdout", new_callable=io.StringIO):
+              patch.object(preflight.subprocess, "Popen", return_value=process), \
+              patch.object(preflight.os, "killpg", create=True) as kill, \
+              patch.object(preflight.signal, "SIGKILL", kill_signal, create=True), \
+              patch("sys.stdout", new_callable=io.StringIO):
             self.assertEqual(preflight.bounded_quick(["--commit", "HEAD"]), 124)
-        kill.assert_called_once_with(123, preflight.signal.SIGKILL)
+        kill.assert_called_once_with(123, kill_signal)
         self.assertEqual(process.wait.call_args_list[0].kwargs["timeout"], 9)
+
+    def test_quick_windows_timeout_kills_worker_and_children(self):
+        from unittest.mock import Mock
+        process = Mock(pid=123)
+        process.wait.side_effect = [preflight.subprocess.TimeoutExpired([], 9), 0]
+        with patch.object(preflight.os, "name", "nt"), \
+             patch.object(preflight.subprocess, "Popen", return_value=process), \
+             patch.object(preflight.subprocess, "run") as kill, \
+             patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(preflight.bounded_quick([]), 124)
+        kill.assert_called_once_with(["taskkill", "/F", "/T", "/PID", "123"],
+                                     stdout=preflight.subprocess.DEVNULL,
+                                     stderr=preflight.subprocess.DEVNULL)
+        self.assertEqual(process.wait.call_args_list[0].kwargs["timeout"], 9)
+        self.assertEqual(process.wait.call_count, 2)
 
     def test_quick_plan_has_no_build_tests_or_network(self):
         with tempfile.TemporaryDirectory() as raw, \
@@ -297,6 +327,88 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(cargo[1], "metadata")
         self.assertFalse(any(cmd[0] in ("./gradlew", "javac", "rustc") for cmd in commands))
         self.assertFalse(any(cmd[:2] in (["cargo", "test"], ["cargo", "build"]) for cmd in commands))
+
+    def test_quick_checks_overlap_and_preserve_every_command(self):
+        import threading
+        # A sequential implementation breaks the barrier rather than relying
+        # on machine-dependent sleeps or elapsed-time assertions.
+        commands = []
+        barrier = threading.Barrier(5, timeout=3)
+        lock = threading.Lock()
+
+        def run(command, **kwargs):
+            with lock:
+                commands.append(command)
+            barrier.wait()
+            return preflight.subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as raw, \
+             patch.object(preflight.subprocess, "run", side_effect=run), \
+             patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(preflight.run_quick(Path(raw), {}), 0)
+        self.assertEqual(len(commands), 5)
+        self.assertEqual(sum(cmd[0] == "rustfmt" for cmd in commands), 1)
+        for command in preflight.source_checks():
+            self.assertIn(command, commands)
+        self.assertIn(["cargo", "metadata", "--offline", "--locked", "--no-deps",
+                       "--format-version", "1"], commands)
+
+    def test_every_quick_command_uses_the_native_tool_working_directory(self):
+        with tempfile.TemporaryDirectory() as raw, \
+             patch.object(preflight, "command_directory", return_value="native-cwd") as cwd, \
+             patch.object(preflight.subprocess, "run",
+                          return_value=preflight.subprocess.CompletedProcess([], 0)) as run, \
+             patch("sys.stdout", new_callable=io.StringIO):
+            root = Path(raw)
+            self.assertEqual(preflight.run_quick(root, {}), 0)
+        cwd.assert_called_once_with(root)
+        self.assertEqual(run.call_count, 5)
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs["cwd"], "native-cwd")
+            self.assertEqual(call.kwargs["stdin"], preflight.subprocess.DEVNULL)
+
+    def test_quick_failure_or_missing_tool_never_skips_another_check(self):
+        for failed_index in range(5):
+            for missing in (False, True):
+                with self.subTest(failed_index=failed_index, missing=missing):
+                    results = [preflight.subprocess.CompletedProcess([], 0) for _ in range(5)]
+                    results[failed_index] = (FileNotFoundError("missing tool") if missing
+                                            else preflight.subprocess.CompletedProcess([], 7, stderr="failure\n"))
+                    with tempfile.TemporaryDirectory() as raw, \
+                         patch.object(preflight.subprocess, "run", side_effect=results) as run, \
+                         patch("sys.stdout", new_callable=io.StringIO) as log:
+                        self.assertEqual(preflight.run_quick(Path(raw), {}), 1 if missing else 7)
+                    self.assertEqual(run.call_count, 5)
+                    self.assertIn("QUICK CHECK FAILED:", log.getvalue())
+                    self.assertIn("missing tool" if missing else "failure", log.getvalue())
+                    self.assertNotIn("QUICK CHECK PASSED", log.getvalue())
+
+    def test_quick_rust_batches_parse_every_file_once_and_propagate_failure(self):
+        names = [f"source{index}.rs" for index in range(13)]
+        parsed = []
+        commands = []
+
+        def run(command, **kwargs):
+            commands.append(command)
+            code = 0
+            if command[0] == "rustfmt":
+                self.assertEqual(command[:7], ["rustfmt", "--edition", "2021", "--emit",
+                                              "stdout", "--config", "skip_children=true"])
+                parsed.extend(command[7:])
+                code = 42 if "source7.rs" in command else 0
+            return preflight.subprocess.CompletedProcess(command, code)
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            for name in names:
+                (root / name).write_text("fn syntax_is_checked() {}\n")
+            with patch.object(preflight.subprocess, "run", side_effect=run), \
+                 patch("sys.stdout", new_callable=io.StringIO) as log:
+                self.assertEqual(preflight.run_quick(root, {}), 42)
+        self.assertCountEqual(parsed, names)
+        self.assertEqual(sum(cmd[0] == "rustfmt" for cmd in commands), 4)
+        self.assertEqual(len(commands), 8)
+        self.assertNotIn("QUICK CHECK PASSED", log.getvalue())
 
     def test_all_targets_are_compiled_and_gui_tests_are_not_name_filtered(self):
         commands = [command for _, command in preflight.checks(["native"], "native-target")]
