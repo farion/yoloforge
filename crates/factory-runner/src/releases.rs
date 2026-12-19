@@ -53,24 +53,42 @@ impl Drop for Listener {
 }
 
 async fn listen(client: FactoryClient, runner: RunnerId, registration: RegistrationId,cache_root:PathBuf) {
+    // Both futures belong to the Listener's task, so reconnect/drop cancels
+    // both. A long release/validation must never block Engineer publication.
+    tokio::join!(
+        publish_engineers(&client,runner,registration),
+        listen_automation(&client,runner,registration,&cache_root),
+    );
+}
+
+async fn publish_engineers(client: &FactoryClient, runner: RunnerId, registration: RegistrationId) {
     loop {
-        match client.next_project_check(runner,registration).await {
-            Ok(Some(job))=>{
-                crate::project_checks::execute(&client,runner,registration,job,&cache_root).await;
-                continue;
-            },
-            _=>{},
-        }
         if let Ok(checkouts) = client.release_checkouts(runner, registration).await {
             for checkout in &checkouts {
                 if checkout.path == PROJECT_CHECKOUT { continue; }
-                if let Ok(Some(command))=client.engineer_publication(runner,registration,checkout.project).await {
-                    if let Err(error)=crate::project_checks::publish_engineer(&client,runner,registration,checkout,command).await {
+                if let Ok(Some(command))=client.engineer_publication_for_checkout(runner,registration,checkout).await {
+                    if let Err(error)=crate::project_checks::publish_engineer(client,runner,registration,checkout,command).await {
                         eprintln!("Project Engineer publication: {error:#}");
+                        if let Err(report_error)=client.engineer_publication_error(runner,registration,checkout.project,
+                            &factory_protocol::project_checks::PublicationError {command,error:format!("{error:#}")}).await {
+                            eprintln!("Project Engineer publication error report: {report_error}");
+                        }
                     }
                 }
             }
-            let workspace_root = cache_root.clone();
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+}
+
+async fn listen_automation(client: &FactoryClient, runner: RunnerId, registration: RegistrationId,cache_root:&Path) {
+    loop {
+        if let Ok(Some(job))=client.next_project_check(runner,registration).await {
+            crate::project_checks::execute(client,runner,registration,job,cache_root).await;
+            continue;
+        }
+        if let Ok(checkouts) = client.release_checkouts(runner, registration).await {
+            let workspace_root = cache_root.to_path_buf();
             let observations = tokio::task::spawn_blocking(move || {
                 checkouts
                     .iter()
@@ -94,7 +112,7 @@ async fn listen(client: FactoryClient, runner: RunnerId, registration: Registrat
                 .listen_for_release(runner, registration, &observations)
                 .await
             {
-                Ok(Some(job)) => execute(&client, runner, registration, job,&cache_root).await,
+                Ok(Some(job)) => execute(client, runner, registration, job,cache_root).await,
                 Ok(None) => continue,
                 Err(_) => {}
             }

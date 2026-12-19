@@ -51,7 +51,7 @@ fn stateless_queued_prompt_receipt_continuation_cells_match_migration() {
 fn stateless_engineer_open_receipt_and_events_replay_exactly() {
     use factory_protocol::directs::{Direct, DirectSelection, DirectState};
     let mut direct = Direct {
-        decision_pending: false, id: CommandId::new(), reference: None,
+        queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None,
         project_id: ProjectId::new(), release_agent: true, state: DirectState::Open,
         created_unix_ms: 123, stream_id: None, selection: None,
         root_command_id: None, current_command_id: None, preparation_failed: false,
@@ -113,7 +113,7 @@ fn stateless_direct_creation_and_attention_replay_exactly() {
     assert!(startup.contains("137_direct_decision_history.sql"));
     assert!(include_str!("../event_replay.rs").contains("137_direct_decision_history.sql"));
     let direct = Direct {
-        decision_pending: false, id: CommandId::new(), reference: Some("YOLO-123456".into()),
+        queue_wait: None, decision_pending: false, id: CommandId::new(), reference: Some("YOLO-123456".into()),
         project_id: ProjectId::new(), release_agent: false, state: DirectState::Open,
         created_unix_ms: 123, stream_id: None, selection: None, root_command_id: None,
         current_command_id: None, preparation_failed: false,

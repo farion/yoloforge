@@ -303,9 +303,17 @@ fn write_config_file(path: &Path, bytes: &[u8]) -> Result<()> {
 async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Execution, api: &str, claude: Option<&Path>,
     gateway: &factoryd::model_gateway::Gateway, mcp_gateway: &factoryd::remote_mcp::Gateway) -> Result<()> {
     let command=&execution.command;
-    // Historical pages are recovered durably after publication as well. Never
-    // deliver a prompt, execute Git or change a terminal result during backfill.
+    // Historical pages are recovered after publication too. Backfill never
+    // delivers a prompt or changes a terminal native result.
     if matches!(command.state,CommandState::Succeeded|CommandState::Failed) {
+        // Repair old completed Engineer turns stuck at the publication fence.
+        // This only captures Git; it never replays their native prompt/result.
+        if execution.publication_pending {
+            if let Err(error)=tokio::task::block_in_place(||capture_engineer(store,execution)) {
+                store.factory_engineer_capture_error(command.id,&format!("{error:#}")).map_err(store_error)?;
+                return Err(error);
+            }
+        }
         return archive_execution(store,client,execution,true,None).await;
     }
     let spec=command.workspace_spec.as_ref().context("Merger workspace missing")?;
@@ -495,23 +503,22 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         // The native turn is done. Capture its committed result on this same
         // executor, without waiting for another Runner or integration/archival.
         // Uncommitted files stay in this persistent repo for the next prompt.
-        let captured=if success {tokio::task::block_in_place(|| -> Result<()> {
-            let oid=git(store,execution,&execution.directory,&["rev-parse","HEAD"])?;
-            ensure!(valid_git_oid(&oid),"Invalid Engineer commit");
-            git(store,execution,&execution.repository,&["fetch","--no-tags","--no-write-fetch-head","--",path,
-                &format!("{oid}:refs/factory/commits/{oid}")])?;
-            store.capture_factory_engineer(command.id,&oid).map_err(store_error)?;
-            Ok(())
-        })} else {Ok(())};
+        let captured=if success {tokio::task::block_in_place(||capture_engineer(store,execution))} else {Ok(())};
+        if let Err(error)=&captured {
+            // Retry only capture of this completed native turn. Do not mark the
+            // turn failed and admit another prompt into its live checkout.
+            store.factory_engineer_capture_error(command.id,&format!("{error:#}")).map_err(store_error)?;
+            store.factory_merger_progress(command.id,AgentPhase::Finalizing,
+                &format!("Git-Übernahme fehlgeschlagen: {error:#}. Automatischer Wiederholungsversuch folgt."))
+                .map_err(store_error)?;
+            return Err(anyhow::anyhow!("Engineer Git capture: {error:#}"));
+        }
         let (messages,_,_)=client.excerpt(&session,&message).await?;
         let fallback=if success {"Engineer-Auftrag beendet."} else {"Engineer-Ausführung fehlgeschlagen; Arbeitsstand bleibt erhalten."};
-        let mut summary=if let Some(message)=messages.iter().rev().find(|m|m.kind=="assistant") {
+        let summary=if let Some(message)=messages.iter().rev().find(|m|m.kind=="assistant") {
             client.message(&session,&message.id).await?.as_ref().and_then(assistant_text)
                 .unwrap_or_else(||fallback.into())
         } else {fallback.into()};
-        if let Err(error)=&captured {
-            summary.push_str(&format!("\n\nFactory konnte den Engineer-Commit nicht übernehmen: {error:#}. Das Repository bleibt erhalten; der nächste Prompt kann die Ursache direkt beheben."));
-        }
         store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
             session_id:session,message_id:message,phase:if success && captured.is_ok() {AgentPhase::Succeeded} else {AgentPhase::Failed},
             summary,
@@ -554,6 +561,16 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         session_id:session,message_id:message,phase:if success {AgentPhase::Succeeded} else {AgentPhase::Failed},
         summary:if success {MERGER_HANDOFF_SUMMARY.into()} else {"Integrator fehlgeschlagen; Arbeitsstand und Verlauf bleiben erhalten.".into()},
     }},result.as_deref()).map_err(store_error)?;
+    Ok(())
+}
+
+fn capture_engineer(store: &Store, execution: &Execution) -> Result<()> {
+    let path=execution.directory.to_str().context("Workspace path encoding")?;
+    let oid=git(store,execution,&execution.directory,&["rev-parse","HEAD"])?;
+    ensure!(valid_git_oid(&oid),"Invalid Engineer commit");
+    git(store,execution,&execution.repository,&["fetch","--no-tags","--no-write-fetch-head","--",path,
+        &format!("{oid}:refs/factory/commits/{oid}")])?;
+    store.capture_factory_engineer(execution.command.id,&oid).map_err(store_error)?;
     Ok(())
 }
 

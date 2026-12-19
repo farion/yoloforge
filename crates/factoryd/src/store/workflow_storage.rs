@@ -69,7 +69,7 @@ fn direct_row(row: &pg::Row) -> pg::Result<Direct> {
         }
         None => None,
     };
-    Ok(Direct { decision_pending: false,
+    Ok(Direct { queue_wait: None, decision_pending: false,
         reference: row.get("reference")?,
         id: id(row, "id")?,
         project_id: id(row, "project_id")?,
@@ -93,6 +93,23 @@ pub(super) fn query_directs(db: &Connection, sql: &str, values: impl pg::Params)
     for direct in &mut directs {
         direct.decision_pending = direct.state != DirectState::Archived
             && direct.current_command_id.is_some_and(|id| decisions.contains(&id.to_string()));
+    }
+    let waits = db.prepare("SELECT d.id,p.paused,
+        EXISTS(SELECT 1 FROM session_prompt_queue q WHERE q.deferred_direct_id=d.id)
+            OR EXISTS(SELECT 1 FROM direct_pending_turns t WHERE t.direct_id=d.id) AS queued,
+        d.release_agent AND c.kind='run_agent' AND c.state='succeeded'
+            AND NOT EXISTS(SELECT 1 FROM project_engineer_publications pub WHERE pub.command_id=c.id) AS publication,
+        c.state IN ('succeeded','failed') AS terminal, retry.error
+        FROM directs d JOIN active_projects p ON p.id=d.project_id
+        JOIN commands c ON c.id=d.current_command_id
+        LEFT JOIN direct_queue_retries retry ON retry.command_id=c.id
+        WHERE d.id=ANY($1::text[]) AND NOT d.deleted AND d.state<>'archived'")?
+        .query_map([directs.iter().map(|d| d.id.to_string()).collect::<Vec<_>>()], |r| {
+            Ok((r.get::<_,String>(0)?, super::directs::logic::queue_wait(
+                r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get::<_,Option<String>>(5)?)))
+        })?.collect::<pg::Result<BTreeMap<_,_>>>()?;
+    for direct in &mut directs {
+        direct.queue_wait = waits.get(&direct.id.to_string()).cloned().flatten();
     }
     let ids = directs.iter().map(|d| d.id.to_string()).collect::<Vec<_>>();
     if ids.is_empty() { return Ok(directs); }

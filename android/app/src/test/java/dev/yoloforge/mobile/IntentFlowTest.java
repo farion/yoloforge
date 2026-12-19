@@ -10,6 +10,31 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void queueWaitOutranksNativeIdleAndExposesRetryDetails() throws Exception {
+        IntentFlow flow=new IntentFlow(new JSONObject());
+        JSONObject direct=new JSONObject().put("state","open").put("current_command_id","turn").put("release_agent",true);
+        JSONObject run=new JSONObject().put("state","succeeded").put("kind","run_agent");
+        for(String kind:List.of("publication","admission","paused","retry")){
+            direct.put("queue_wait",new JSONObject().put("kind",kind).put("detail","Git fetch failed"));
+            String label=switch(kind){
+                case "publication" -> "Wartet auf Git-Übernahme";
+                case "admission" -> "Wartet auf Startprüfung der Prompt-Queue";
+                case "paused" -> "Projekt pausiert";
+                default -> "Automatischer Wiederholungsversuch: Git fetch failed";
+            };
+            for(boolean ended:List.of(false,true)){
+                var result=flow.directActivity(direct,run,true,false,ended);
+                assertEquals(label,result.label());
+                assertFalse(result.working());
+                assertEquals("retry".equals(kind)?FactoryStyle.RED:FactoryStyle.PURPLE,result.color());
+            }
+        }
+        direct.remove("queue_wait");
+        assertEquals("Leerlauf",flow.directActivity(direct,run,true,false,true).label());
+        direct.put("state","archived").put("queue_wait",new JSONObject().put("kind","publication"));
+        assertEquals("Archiviert",flow.directActivity(direct,run,true,false,true).label());
+    }
+
     @Test public void pauseAndResumeUseTheIntentsOwnStreamAndCurrentReviewSource() throws Exception {
         JSONObject worker=new JSONObject().put("id","worker").put("stream_id","work").put("runner_id","runner")
             .put("ownership_epoch",1).put("state","accepted").put("kind","run_agent").put("created_unix_ms",1);

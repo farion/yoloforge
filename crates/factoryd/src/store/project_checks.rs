@@ -341,6 +341,37 @@ impl Store {
             .map(|s|s.parse().map_err(|_|StoreError::Internal)).transpose()?)
     }
 
+    pub(crate) fn engineer_publication_at_source(&self, runner: RunnerId, project: ProjectId,
+        source: wire::PublicationSource) -> Result<Option<CommandId>> {
+        let Some(id)=self.engineer_publication(runner,project)? else {return Ok(None);};
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let command=super::command_storage::load(&db,id)?;
+        let matches=super::directs::logic::publication_source_matches(&command,&source);
+        Ok(matches.then_some(id))
+    }
+
+    pub(crate) fn engineer_publication_error(&self, runner: RunnerId, project: ProjectId,
+        input: wire::PublicationError) -> Result<()> {
+        if input.error.trim().is_empty() || input.error.len()>32_768 {
+            return Err(StoreError::Invalid("Invalid publication error"));
+        }
+        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+        let db=connection.transaction()?;
+        // A delayed failed attempt cannot overwrite an acknowledged capture or
+        // attach diagnostics to another Runner/project's command.
+        let valid=db.query_row("SELECT EXISTS(SELECT 1 FROM release_agents a JOIN directs d ON d.id=a.direct_id
+            JOIN commands c ON c.id=d.current_command_id OR EXISTS(
+                SELECT 1 FROM factory_engineer_origins old WHERE old.direct_id=d.id AND old.previous_command_id=c.id)
+            WHERE a.project_id=$1 AND c.id=$2 AND c.runner_id=$3 AND c.state='succeeded' AND c.kind='run_agent'
+            AND NOT EXISTS(SELECT 1 FROM project_engineer_publications p WHERE p.command_id=c.id))",
+            params![project.to_string(),input.command.to_string(),runner.to_string()],|r|r.get::<_,bool>(0))?;
+        if valid {
+            super::directs::record_queue_retry(&db,input.command,&input.error)?;
+        }
+        db.commit()?;
+        Ok(())
+    }
+
     pub(crate) fn publish_engineer(&self, runner: RunnerId, project: ProjectId, input: wire::Publish,
         bundle: &Path) -> Result<()> {
         {
@@ -370,6 +401,19 @@ impl Store {
             wire::Publish {command:id,oid:oid.into()},&self.2.join(project.to_string()),true)
     }
 
+    pub fn factory_engineer_capture_error(&self, id: CommandId, error: &str) -> Result<()> {
+        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+        let db=connection.transaction()?;
+        let command=super::command_storage::load(&db,id)?;
+        if !super::factory_engineer::is_factory(&command) {return Err(StoreError::WorkConflict);}
+        if !db.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_publications WHERE command_id=$1)",
+            [id.to_string()],|r|r.get::<_,bool>(0))? {
+            super::directs::record_queue_retry(&db,id,error)?;
+        }
+        db.commit()?;
+        Ok(())
+    }
+
     fn record_engineer_publication(&self, runner: RunnerId, project: ProjectId, input: wire::Publish,
         repo: &Path, factory: bool) -> Result<()> {
         {
@@ -396,9 +440,10 @@ impl Store {
         let current:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM release_agents a JOIN directs d ON d.id=a.direct_id
              JOIN commands c ON c.id=d.current_command_id OR EXISTS(
                 SELECT 1 FROM factory_engineer_origins old WHERE old.direct_id=d.id AND old.previous_command_id=c.id)
-             WHERE a.project_id=$1 AND c.id=$2 AND c.runner_id=$3 AND c.state=$4 AND c.kind='run_agent')",
+              WHERE a.project_id=$1 AND c.id=$2 AND c.runner_id=$3
+                  AND (c.state='succeeded' OR ($4 AND c.state='accepted')) AND c.kind='run_agent')",
              params![project.to_string(),input.command.to_string(),runner.to_string(),
-                 if factory {"accepted"} else {"succeeded"}],|r|r.get(0))?;
+                  factory],|r|r.get(0))?;
         if !current {return Err(StoreError::WorkConflict);}
         if db.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_publications WHERE command_id=$1)",
             [input.command.to_string()],|r|r.get::<_,bool>(0))? {return Ok(());}
@@ -432,6 +477,8 @@ impl Store {
         }
         db.execute("INSERT INTO project_engineer_publications(command_id,commit_oid) VALUES($1,$2)",
             params![input.command.to_string(),input.oid])?;
+        db.execute("DELETE FROM direct_queue_retries WHERE command_id=$1",[input.command.to_string()])?;
+        super::directs::queue_changed(&db,input.command)?;
         db.commit()?;
         self.wake_scheduler();
         Ok(())

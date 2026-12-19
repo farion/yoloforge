@@ -370,10 +370,10 @@ pub(super) async fn validation_update(State(app): State<App>,Path((runner,id)): 
 }
 
 pub(super) async fn engineer_publication(State(app): State<App>,Path((runner,project)): Path<(RunnerId,ProjectId)>,
-    headers: HeaderMap) -> Response {
+    headers: HeaderMap,Query(source): Query<factory_protocol::project_checks::PublicationSource>) -> Response {
     let _guard=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
     let store=app.store.clone();
-    db_call(RequestId::new(),move ||store.engineer_publication(runner,project)).await
+    db_call(RequestId::new(),move ||store.engineer_publication_at_source(runner,project,source)).await
 }
 
 pub(super) async fn publish_engineer(State(app): State<App>,Path((runner,project)): Path<(RunnerId,ProjectId)>,
@@ -382,6 +382,13 @@ pub(super) async fn publish_engineer(State(app): State<App>,Path((runner,project
     let bundle=match crate::project_sync_routes::integration_bundle(body).await {Ok(path)=>path,Err(e)=>return db_error(e,RequestId::new())};
     let store=app.store.clone();
     db_call(RequestId::new(),move ||store.publish_engineer(runner,project,input,&bundle)).await
+}
+
+pub(super) async fn engineer_publication_error(State(app): State<App>,Path((runner,project)): Path<(RunnerId,ProjectId)>,
+    headers: HeaderMap,Json(input): Json<factory_protocol::project_checks::PublicationError>) -> Response {
+    let _guard=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
+    let store=app.store.clone();
+    db_call(RequestId::new(),move ||store.engineer_publication_error(runner,project,input)).await
 }
 
 pub(super) async fn update(

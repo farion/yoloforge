@@ -84,6 +84,14 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
     if direct.state == DirectState::Archived { return activity(crate::tr!("Archiviert"), MUTED, false); }
     if sending { return active(crate::tr!("Prüfe Startvoraussetzungen")); }
     if direct.decision_pending { return input(); }
+    if let Some(wait) = &direct.queue_wait {
+        return match wait {
+            DirectQueueWait::Publication => activity(crate::tr!("Wartet auf Git-Übernahme"), PURPLE, false),
+            DirectQueueWait::Paused => activity(crate::tr!("Projekt pausiert"), PURPLE, false),
+            DirectQueueWait::Admission => activity(crate::tr!("Wartet auf Startprüfung der Prompt-Queue"), PURPLE, false),
+            DirectQueueWait::Retry(detail) => activity(crate::tr!("Automatischer Wiederholungsversuch: {reason}", reason = detail), RED, false),
+        };
+    }
     let idle = || activity(crate::tr!("Leerlauf"), MUTED, false);
     let Some(id) = direct.current_command_id else { return idle(); };
     let Some(command) = s.commands.iter().find(|c| c.id == id) else {
@@ -101,6 +109,12 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
         return activity(reason.to_owned(), RED, false);
     }
     if direct.preparation_failed { return failed(); }
+    if command.state == CommandState::Accepted {
+        if let Some(progress)=command.agent_progress.as_ref().filter(|p|
+            p.phase == AgentPhase::Unknown && p.summary.starts_with("Project Engineer:")) {
+            return activity(progress.summary.clone(), RED, false);
+        }
+    }
     if command.state == CommandState::Pending && s.projects.iter().any(|p| p.id == direct.project_id && p.paused) {
         return activity(crate::tr!("Projekt pausiert"), MUTED, false);
     }
@@ -642,7 +656,7 @@ mod tests {
         snapshot.server_capabilities.push(factory_protocol::releases::FACTORY_ENGINEER_CAPABILITY.into());
         for runner in &mut snapshot.runners {runner.connection=ConnectionState::Unreachable;}
         snapshot.projects[0].runner_bindings.clear();
-        let direct=Direct { decision_pending: false,
+        let direct=Direct { queue_wait: None, decision_pending: false,
             reference:None,release_agent:true,id:CommandId::new(),project_id:snapshot.projects[0].id,
             state:DirectState::Open,created_unix_ms:1,stream_id:None,selection:None,
             root_command_id:None,current_command_id:None,preparation_failed:false,
@@ -674,7 +688,7 @@ mod tests {
         snapshot.projects[0].runner_bindings = [(source, ProjectLocation {
             repository_path: "/laptop/project".into(), service_registration: String::new(),
         })].into();
-        let direct = Direct { decision_pending: false,
+        let direct = Direct { queue_wait: None, decision_pending: false,
             reference: None, release_agent: false,
             id: CommandId::new(), project_id, state: DirectState::Open,
             created_unix_ms: 1, stream_id: None, selection: None,
@@ -712,7 +726,7 @@ mod tests {
         command.state = CommandState::Accepted;
         command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         let command_id = command.id;
-        let direct = Direct { decision_pending: false,
+        let direct = Direct { queue_wait: None, decision_pending: false,
             reference: None, release_agent: false,
             id: CommandId::new(), project_id: snapshot.projects[0].id, state: DirectState::Open,
             created_unix_ms: 1, stream_id: Some(command.stream_id),
@@ -753,7 +767,7 @@ mod tests {
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
         let command = &s.commands[0];
         let mut direct = Direct {
-            decision_pending: true, reference: None, release_agent: false,
+            queue_wait: None, decision_pending: true, reference: None, release_agent: false,
             id: CommandId::new(), project_id: s.projects[0].id, state: DirectState::Open,
             created_unix_ms: 1, stream_id: Some(command.stream_id), selection: None,
             root_command_id: Some(command.id), current_command_id: Some(command.id), preparation_failed: false,
@@ -801,7 +815,7 @@ mod tests {
         let command = &mut s.commands[0];
         command.agent_spec.as_mut().unwrap().role = ROLE.into();
         command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
-        let manual = Direct { decision_pending: false,
+        let manual = Direct { queue_wait: None, decision_pending: false,
             reference: None,
             release_agent: false,
             id: CommandId::new(), project_id: project, state: DirectState::Open,
@@ -843,7 +857,7 @@ mod tests {
         let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
         let worker = snapshot.commands[0].session_root();
         snapshot.server_capabilities.push(CAPABILITY.into());
-        let manual = Direct { decision_pending: false,
+        let manual = Direct { queue_wait: None, decision_pending: false,
             reference: None,
             release_agent: false,
             id: CommandId::new(), project_id: project, state: DirectState::Open,
@@ -1027,6 +1041,36 @@ mod tests {
     }
 
     #[test]
+    fn queue_wait_outranks_native_idle_and_exposes_retry_details() {
+        let app=crate::tests::fixture();
+        let s=app.snapshot.as_deref().unwrap();
+        let command=&s.commands[0];
+        let mut direct=Direct {
+            queue_wait:None,decision_pending:false,reference:None,release_agent:true,
+            id:CommandId::new(),project_id:s.projects[0].id,state:DirectState::Open,created_unix_ms:1,
+            stream_id:Some(command.stream_id),selection:None,root_command_id:Some(command.id),
+            current_command_id:Some(command.id),preparation_failed:false,
+        };
+        for (wait,label,color) in [
+            (DirectQueueWait::Publication,crate::tr!("Wartet auf Git-Übernahme").to_owned(),PURPLE),
+            (DirectQueueWait::Admission,crate::tr!("Wartet auf Startprüfung der Prompt-Queue").to_owned(),PURPLE),
+            (DirectQueueWait::Paused,crate::tr!("Projekt pausiert").to_owned(),PURPLE),
+            (DirectQueueWait::Retry("Git fetch failed".into()),
+                crate::tr!("Automatischer Wiederholungsversuch: {reason}",reason="Git fetch failed"),RED),
+        ] {
+            direct.queue_wait=Some(wait);
+            for ended in [false,true] {
+                let result=status(s,&direct,true,false,ended);
+                assert_eq!(result.label.as_deref(),Some(label.as_str()));
+                assert_eq!(result.color,color);
+                assert!(!result.working);
+            }
+        }
+        direct.state=DirectState::Archived;
+        assert_eq!(status(s,&direct,true,false,true).label.as_deref(),Some(crate::tr!("Archiviert")));
+    }
+
+    #[test]
     fn direct_intent_is_visible_in_its_tab_and_linked_from_the_inbox() {
         let mut app = crate::tests::fixture();
         app.online = true;
@@ -1034,7 +1078,7 @@ mod tests {
         let command = &mut snapshot.commands[0];
         command.agent_spec.as_mut().unwrap().role = ROLE.into();
         command.state = CommandState::Accepted;
-        let direct = Direct { decision_pending: false,
+        let direct = Direct { queue_wait: None, decision_pending: false,
             reference: None,
             release_agent: false,
             id: CommandId::new(), project_id: snapshot.projects[0].id, state: DirectState::Open,

@@ -6,6 +6,19 @@ pub const CAPABILITY: &str = "project-checks-v1";
 pub const SCRIPT: &str = ".factory/validate.sh";
 pub const RELEASE_REQUEST: &str = "FACTORY_RELEASE_REQUEST:";
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicationError {
+    pub command: CommandId,
+    pub error: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PublicationSource {
+    pub path: Option<String>,
+    pub branch: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Observation {
     pub commit: String,

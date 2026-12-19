@@ -2,7 +2,7 @@ use super::*;
 use factory_protocol::{directs::*, models::ModelSelection};
 use factory_protocol::releases as release_protocol;
 use std::collections::BTreeSet;
-mod logic;
+pub(super) mod logic;
 use logic::{next_prompt, terminal_stream_state, NextPrompt};
 
 
@@ -264,6 +264,7 @@ pub(super) fn queue_followup(tx: &Transaction<'_>, direct: &mut Direct, input: &
     super::workflow_storage::insert_queued_prompt(tx, current, input, Some(direct.id))?;
     advance(tx, direct)?;
     save(tx, direct)?;
+    direct.queue_wait=load(tx,direct.id)?.queue_wait;
     event(tx, "direct.prompted", direct.id.to_string(), direct)?;
     Ok(())
 }
@@ -402,7 +403,7 @@ fn role(direct: &Direct) -> &'static str {
 }
 
 fn insert(tx: &Transaction<'_>, project_id: ProjectId, release_agent: bool) -> Result<Direct> {
-    let mut direct = Direct { decision_pending: false, id: CommandId::new(), reference: None, project_id, release_agent, state: DirectState::Open,
+    let mut direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id, release_agent, state: DirectState::Open,
         created_unix_ms: crate::unix_ms(), stream_id: None, selection: None, root_command_id: None,
         current_command_id: None, preparation_failed: false };
     super::workflow_storage::save_direct(tx, &direct)?;
@@ -509,7 +510,7 @@ fn reset_engineer_session(direct: &mut Direct) {
 
 #[test]
 fn stateless_engineer_cleanup_resets_session_without_replacing_the_direct() {
-    let mut direct = Direct { decision_pending: false, id: CommandId::new(), reference: None, project_id: ProjectId::new(),
+    let mut direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id: ProjectId::new(),
         release_agent: true, state: DirectState::Archived, created_unix_ms: 10,
         stream_id: Some(StreamId::new()),
         selection: Some(DirectSelection { runner_id: RunnerId::new(), model: None, optional_mcps: None }),
@@ -704,6 +705,9 @@ pub(super) fn advance(tx: &Transaction<'_>, direct: &mut Direct) -> Result<bool>
     if tx.query_row("SELECT paused FROM active_projects WHERE id=$1",
         [direct.project_id.to_string()], |r| r.get::<_, bool>(0))? { return Ok(false); }
     let current = super::command_storage::load(tx, direct.current_command_id.ok_or(StoreError::Internal)?)?;
+    if tx.query_row("SELECT EXISTS(SELECT 1 FROM direct_queue_retries
+        WHERE command_id=$1 AND retry_after_ms>$2)",
+        params![current.id.to_string(),crate::unix_ms()],|r|r.get::<_,bool>(0))? { return Ok(false); }
     reconcile_terminal_stream(tx, &current)?;
     // At most one replacement preparation per batch. A second failed
     // preparation needs a new prompt before trying the same workspace again.
@@ -763,15 +767,41 @@ pub(super) fn advance(tx: &Transaction<'_>, direct: &mut Direct) -> Result<bool>
     match result {
         Ok(started) => {
             tx.execute_batch("RELEASE direct_admit")?;
-            if started { *direct = next; }
+            if started {
+                tx.execute("DELETE FROM direct_queue_retries WHERE command_id=$1",[current.id.to_string()])?;
+                next.queue_wait=None;
+                *direct = next;
+            }
             Ok(started)
         }
-        Err(StoreError::Invalid(_) | StoreError::WorkConflict) => {
+        Err(error) => {
             tx.execute_batch("ROLLBACK TO direct_admit; RELEASE direct_admit")?;
+            record_queue_retry(tx,current.id,&format!("{error:?}"))?;
             Ok(false)
         }
-        Err(error) => Err(error),
     }
+}
+
+pub(super) fn record_queue_retry(tx: &Transaction<'_>, command: CommandId, error: &str) -> Result<()> {
+    let previous:Option<String>=tx.query_row("SELECT error FROM direct_queue_retries WHERE command_id=$1",
+        [command.to_string()],|r|r.get(0)).optional()?;
+    tx.execute("INSERT INTO direct_queue_retries(command_id,error,retry_after_ms) VALUES($1,$2,$3)
+        ON CONFLICT(command_id) DO UPDATE SET error=EXCLUDED.error,retry_after_ms=EXCLUDED.retry_after_ms",
+        params![command.to_string(),error,crate::unix_ms().saturating_add(5_000)])?;
+    if previous.as_deref()!=Some(error) {
+        queue_changed(tx,command)?;
+    }
+    Ok(())
+}
+
+pub(super) fn queue_changed(tx: &Transaction<'_>, command: CommandId) -> Result<()> {
+    let ids=tx.prepare("SELECT id FROM directs WHERE current_command_id=$1 AND NOT deleted")?
+        .query_map([command.to_string()],|r|r.get::<_,String>(0))?.collect::<pg::Result<Vec<_>>>()?;
+    for id in ids {
+        let direct=load(tx,id.parse().map_err(|_|StoreError::Internal)?)?;
+        event(tx,"direct.state",id,&direct)?;
+    }
+    Ok(())
 }
 
 pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
@@ -822,6 +852,7 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
     }
     advance(tx, &mut direct)?;
     save(tx, &direct)?;
+    direct.queue_wait=load(tx,direct.id)?.queue_wait;
     event(tx, "direct.state", direct.id.to_string(), &direct)?;
     Ok(())
 }
