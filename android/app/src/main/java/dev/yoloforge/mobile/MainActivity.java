@@ -401,9 +401,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 internetRoute=viaInternet;setOnline(result,!result,reason);
                 if(result){refreshProjectSync();refreshProviderUsage();}
                 if(changed){
-                    String notice=result?(restored?"Wieder mit Factory verbunden.":"Verbindung zur Factory hergestellt.")
-                            :"Verbindung zur Factory unterbrochen. Die App verbindet sich automatisch erneut.";
-                    toast(notice);
                     if(liveConversation!=null)liveConversation.connectionChanged();
                     if(result&&snapshot!=null&&connectionView!=null)loadConnectionAccess();
                 }
@@ -5919,7 +5916,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                             intentStateIncompatible=false;
                             snapshotReadAt=android.os.SystemClock.elapsedRealtime();
                              JSONObject previous=snapshot;setSnapshot(fresh);updateSnapshotEvents(fresh,previous);showReleaseFailures(client.base,fresh);
-                            if(!online){setOnline(true);toast("Wieder mit Factory verbunden.");}
+                            if(!online)setOnline(true);
                         }
                          if(direct!=null&&observedDirect!=null
                              &&direct.isNull("selection")!=observedDirect.isNull("selection")){
@@ -5988,10 +5985,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                             firstEntries=initialHistory&&!lastMessages.isEmpty();
                             if(firstEntries)initialHistory=false;
                         }else{
-                            boolean report=manual||!failed;
                             failed=true;viewport.showLoading(false);
                             renderMessages();
-                            if(report)toast("OpenCode-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch. Der bisherige Verlauf bleibt erhalten.");
                         }
                         if(!loadingOlder&&(manual||firstEntries))scrollToEnd();
                         if(children!=null||!archiveCommand.equals(subagentCommand))showSubagents(archiveCommand,children);
@@ -6983,7 +6978,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(generation==started&&!isDestroyed())readSubagentData(path,render,false);
         };
         if(!online){
-            if(report)toast("Subagent-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch.");
             connectionHandler.postDelayed(retry,8000);return;
         }
         if(report)contentLoading("Subagent-Verlauf wird geladen.");
@@ -6995,7 +6989,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 android.util.Log.w("YoloForge","Subagent history read failed",failure);
                 ui(()->{if(generation==started){
                     loading(false);
-                    if(report)toast("Subagent-Verlauf vorübergehend nicht verfügbar. Die App wiederholt den Abruf automatisch.");
                     connectionHandler.postDelayed(retry,8000);
                 }});
             }
