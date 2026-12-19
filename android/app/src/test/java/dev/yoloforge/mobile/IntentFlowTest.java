@@ -685,6 +685,34 @@ public final class IntentFlowTest {
         assertEquals(IntentFlow.DirectsAttention.IDLE,flow.directsAttention("demo",true,null));
     }
 
+    @Test public void idleChatBadgeUsesUnfilteredProjectTotalAndYieldsToStatus() throws Exception {
+        var snapshot=new JSONObject().put("server_capabilities",new JSONArray().put("indexed-desktop-reads-v1"));
+        var flow=new IntentFlow(snapshot);
+        var navigation=new JSONObject().put("project_id","demo").put("directs_attention","idle").put("directs_open",42);
+        assertEquals(42,flow.directsMenuCount("demo",true,navigation));
+        assertEquals(0,flow.directsMenuCount("other",true,navigation));
+        assertEquals(0,flow.directsMenuCount("demo",true,null));
+        for(String attention:new String[]{"working","needs_input","working_needs_input"}){
+            navigation.put("directs_attention",attention);
+            assertEquals(0,flow.directsMenuCount("demo",true,navigation));
+        }
+        navigation.put("directs_attention","idle").put("directs_open",0);
+        assertEquals(0,flow.directsMenuCount("demo",true,navigation));
+        navigation.remove("directs_open");
+        assertEquals(0,flow.directsMenuCount("demo",true,navigation));
+    }
+
+    @Test public void legacyChatBadgeExcludesArchivedEngineerAndOtherProjects() throws Exception {
+        var directs=new JSONArray();
+        directs.put(new JSONObject().put("project_id","demo").put("state","open"));
+        directs.put(new JSONObject().put("project_id","demo").put("state","archived"));
+        directs.put(new JSONObject().put("project_id","demo").put("state","open").put("release_agent",true));
+        directs.put(new JSONObject().put("project_id","other").put("state","open"));
+        var flow=new IntentFlow(new JSONObject().put("directs",directs));
+        assertEquals(1,flow.directsMenuCount("demo",true,null));
+        assertEquals(0,flow.directsMenuCount("empty",true,null));
+    }
+
     @Test public void completedDirectPreservesServerDecisionUntilItIsHandled() throws Exception {
         var direct=new JSONObject().put("state","open").put("current_command_id","turn").put("decision_pending",true);
         var run=new JSONObject().put("id","turn").put("state","succeeded");

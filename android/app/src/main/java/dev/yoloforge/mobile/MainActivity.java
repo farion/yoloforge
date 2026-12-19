@@ -39,6 +39,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private LinearLayout agentsMenuActions;
     private TextView draftIntentsMenuBadge;
     private ImageView directsMenuIndicator;
+    private TextView directsMenuBadge;
     private boolean releaseMenuRunning;
     private SignInAttempt signInAttempt;
     private MergerTimeline mergerTimeline;
@@ -692,6 +693,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         directsMenuIndicator=new ImageView(this);
         directsMenuIndicator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         directsRow.addView(directsMenuIndicator,new LinearLayout.LayoutParams(dp(18),dp(18)));
+        directsMenuBadge=pill(this,"",MUTED);
+        directsMenuBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        directsRow.addView(directsMenuBadge,new LinearLayout.LayoutParams(-2,-2));
         renderDirectsMenu(snapshot.optJSONObject("_navigation"));
         navigationAddButton(directsRow,"+ Chat",!online?"Keine Verbindung zur Factory.":project==null?"Kein Projekt ausgewählt":null,this::createDirect);
         actionAvailability(directsRow,project==null?"Wähle zuerst ein Projekt aus.":null,"Chats");
@@ -838,7 +842,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(directsMenuIndicator==null)return;
         var attention=new IntentFlow(snapshot).directsAttention(projectId,online,navigation);
         boolean visible=online&&projectId!=null&&attention.icon!=0;
-        String state=attention.name()+visible;
+        int count=new IntentFlow(snapshot).directsMenuCount(projectId,online,navigation);
+        directsMenuBadge.setVisibility(count>0?View.VISIBLE:View.GONE);
+        if(count>0)directsMenuBadge.setText(getString(R.string.count_value,count));
+        String state=attention.name()+visible+":"+count;
         if(state.equals(directsMenuIndicator.getTag()))return;
         directsMenuIndicator.setTag(state);
         directsMenuIndicator.setVisibility(visible?View.VISIBLE:View.GONE);
@@ -848,8 +855,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         directsMenuIndicator.setTooltipText(visible?attention.hint:null);
         View row=(View)directsMenuIndicator.getParent();
-        if(android.os.Build.VERSION.SDK_INT>=30)row.setStateDescription(visible?attention.hint:null);
-        else row.setContentDescription(visible?"Chats · "+attention.hint:"Chats");
+        String description=visible?attention.hint:count>0?getString(R.string.count_value,count):null;
+        if(android.os.Build.VERSION.SDK_INT>=30)row.setStateDescription(description);
+        else row.setContentDescription(description!=null?"Chats · "+description:"Chats");
         animateNavigationGear(directsMenuIndicator,visible&&(attention==IntentFlow.DirectsAttention.WORKING
             ||attention==IntentFlow.DirectsAttention.WORKING_NEEDS_INPUT));
     }
@@ -1541,7 +1549,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(flyout==null)return;
         flyout.animate().cancel();
         flyout.getChildAt(0).animate().cancel();
-        frame.removeView(flyout);flyout=null;connectionHeader=null;connectionHeaderSnapshot=null;releasesMenuRow=null;agentsMenuActions=null;draftIntentsMenuBadge=null;directsMenuIndicator=null;syncMenuRow=null;syncIndicator=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        frame.removeView(flyout);flyout=null;connectionHeader=null;connectionHeaderSnapshot=null;releasesMenuRow=null;agentsMenuActions=null;draftIntentsMenuBadge=null;directsMenuIndicator=null;directsMenuBadge=null;syncMenuRow=null;syncIndicator=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
     private void sectionLabel(LinearLayout rows,String title){
         TextView label=label(this,title,12,MUTED);label.setPaddingRelative(0,dp(9),0,dp(6));rows.addView(label);

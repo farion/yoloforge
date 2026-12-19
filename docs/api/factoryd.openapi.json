@@ -39956,6 +39956,17 @@
                 "type": "null"
               }
             ]
+          },
+          "directs_open": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

@@ -386,6 +386,9 @@ pub struct NavigationCounts {
     /// Status of the project's open manual Directs, independent of list filters.
     #[serde(default)]
     pub directs_attention: Option<DirectsAttention>,
+    /// Total open manual chats, independent of list pagination and search.
+    #[serde(default)]
+    pub directs_open: Option<usize>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -673,7 +676,7 @@ mod tests {
                 project_id:ProjectId::new(),intents:1_000_000,drafts:100_000,
                 working_sessions:10_000,activity_working:10_000,activity_open:10_000,
                 working_agents:Some(10_000),directs_attention:Some(DirectsAttention::NeedsInput),
-                sync_attention:true,
+                sync_attention:true,directs_open:Some(32),
             }),
             project_picker: Default::default(),
             previous: None,

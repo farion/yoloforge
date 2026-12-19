@@ -845,6 +845,16 @@ final class IntentFlow {
             :(needsInput?DirectsAttention.NEEDS_INPUT:DirectsAttention.IDLE);
     }
 
+    int directsMenuCount(String project,boolean online,JSONObject navigation){
+        if(project==null||directsAttention(project,online,navigation).icon!=0)return 0;
+        if(supports("indexed-desktop-reads-v1"))
+            return project.equals(field(navigation,"project_id"))?navigation.optInt("directs_open",0):0;
+        int count=0;
+        for(JSONObject direct:list("directs"))
+            if(project.equals(field(direct,"project_id"))&&directOpen(direct)&&!direct.optBoolean("release_agent"))count++;
+        return count;
+    }
+
     DirectActivity directActivity(JSONObject direct,JSONObject run,boolean online,boolean sending,boolean ended){
         return directActivity(direct,run,online,sending,ended,null);
     }

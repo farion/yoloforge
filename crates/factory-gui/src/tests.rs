@@ -4518,7 +4518,7 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
             overview_waiting_acceptance: false,
             project_id:project,intents:123,drafts:4,
             sync_attention:true,working_sessions:9,activity_working:2,activity_open:1,working_agents:Some(5),
-            directs_attention:Some(DirectsAttention::NeedsInput),
+            directs_attention:Some(DirectsAttention::NeedsInput),directs_open:Some(42),
         });
         let ctx=app.backend.context().clone();
         for (page,search) in [(Page::Overview,""),(Page::Tasks,"unmatched"),
@@ -4547,6 +4547,9 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
             let badges=|page|ctx.data(|d|d.get_temp::<Vec<(usize,egui::Color32)>>(
                 egui::Id::new(("test-project-navigation-badges",page)))).unwrap();
             assert_eq!(badges(Page::Tasks),vec![(4,MUTED)]);
+            assert_eq!(badges(Page::Sessions), if attention == DirectsAttention::Idle {
+                vec![(42,MUTED)]
+            } else { vec![] });
             let (row, plus) = ctx.data(|d| (
                 d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", Page::Sessions))).unwrap(),
                 d.get_temp::<egui::Rect>(egui::Id::new(("test-navigation-action", crate::tr!("+ Chat")))).unwrap(),
@@ -4560,6 +4563,12 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
                 _ => None,
             });
             assert_eq!(indicator_angle(&output).is_some(), attention != DirectsAttention::Idle);
+            if attention == DirectsAttention::Idle {
+                assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
+                    if text.galley.job.text == "42"
+                        && row.contains_rect(text.visual_bounding_rect())
+                        && text.visual_bounding_rect().right() < plus.left())));
+            }
             if attention != DirectsAttention::Idle {
                 assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
                 if text.galley.job.text == glyph && (text.angle != 0.0) == working
