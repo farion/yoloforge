@@ -63,7 +63,7 @@ public final class RunnerWorkTest {
         var node=Infrastructure.runner(runner,true,100100);
         assertEquals("Fehlerhaft",node.status());
         assertEquals(FactoryStyle.RED,node.color());
-        assertEquals(List.of("Fehlerhaft · Snapshot upload: HTTP 500: bundle rejected\nAutomatischer Wiederholungsversuch folgt."),
+        assertEquals(List.of("Fehlerhaft · Snapshot upload: HTTP 500: bundle rejected"),
             Infrastructure.runnerWork(snapshot,"laptop",true,100100).lines());
         runner.put("issues",new org.json.JSONArray());
         assertEquals("Online",Infrastructure.runner(runner,true,100100).status());
@@ -80,7 +80,7 @@ public final class RunnerWorkTest {
             """);
         var work=Infrastructure.runnerWork(snapshot,"laptop",true,100100);
         assertEquals(List.of(Infrastructure.OPENCODE_READ_NOTICE,
-            "Fehlerhaft · Snapshot upload: HTTP 500: bundle rejected\nAutomatischer Wiederholungsversuch folgt."),work.lines());
+            "Fehlerhaft · Snapshot upload: HTTP 500: bundle rejected"),work.lines());
         assertEquals(List.of("Command 123: OpenCode read transport unavailable",
             "Command polling and maintenance: Reading session: OpenCode read transport unavailable"),work.readFailures());
     }
@@ -114,6 +114,32 @@ public final class RunnerWorkTest {
         assertEquals("Online",observations.runnerNode("laptop",true,100100).status());
         assertEquals(List.of("Keine laufenden Tätigkeiten."),observations.runnerWork("laptop",true,100100).lines());
         assertTrue(observations.runnerWork("laptop",true,100100).deliveryFailures().isEmpty());
+    }
+
+    @Test public void legacyDeliveryAndAutomaticRetriesAreYellowButOtherCommandsStayRed()throws Exception{
+        var runner=new JSONObject("""
+            {"id":"windows","connection":"online","last_seen_unix_ms":100000,"issues":[
+              {"operation":"Result delivery 123","message":"Factory nicht erreichbar"},
+              {"operation":"Command 123","message":"Uploading snapshot bundle for command 123: Factory nicht erreichbar"}]}
+            """);
+        var snapshot=new JSONObject().put("runners",new org.json.JSONArray().put(runner))
+            .put("runner_work",new JSONObject());
+        assertEquals(FactoryStyle.AMBER,Infrastructure.runner(runner,true,100100).color());
+        var work=Infrastructure.runnerWork(snapshot,"windows",true,100100);
+        assertEquals(2,work.deliveryFailures().size());
+        assertEquals(List.of(Infrastructure.RESULT_DELIVERY_PENDING+"\n"+Infrastructure.RESULT_DELIVERY_NOTICE),work.lines());
+        // The first attempt alone, from an older runner, is also retryable.
+        runner.getJSONArray("issues").remove(0);
+        assertEquals(FactoryStyle.AMBER,Infrastructure.runner(runner,true,100100).color());
+        for(String operation:List.of("Original input cleanup","Agent session deletion","Direct cleanup",
+            "Input file cleanup","Session archive import","Runner maintenance","Command 789")){
+            String message=operation.equals("Command 789")?"Reading session: OpenCode read transport unavailable":"HTTP 503";
+            runner.put("issues",new org.json.JSONArray().put(new JSONObject().put("operation",operation).put("message",message)));
+            assertEquals(operation,FactoryStyle.AMBER,Infrastructure.runner(runner,true,100100).color());
+            assertFalse(Infrastructure.runnerWork(snapshot,"windows",true,100100).lines().get(0).startsWith("Fehlerhaft"));
+        }
+        runner.getJSONArray("issues").put(new JSONObject().put("operation","Command 456").put("message","Workspace storage full"));
+        assertEquals(FactoryStyle.RED,Infrastructure.runner(runner,true,100100).color());
     }
 
     @Test public void showsGlobalWorkForOnlyTheSelectedRunnerAndClearsItOnRefresh()throws Exception{

@@ -44,7 +44,7 @@ pub(crate) fn opencode_read_notice() -> &'static str {
 }
 
 pub(crate) fn is_result_delivery_issue(issue: &RunnerIssue) -> bool {
-    issue.operation.starts_with("Result delivery ")
+    issue.is_result_delivery()
 }
 
 pub(crate) fn result_delivery_notice() -> &'static str {
@@ -52,10 +52,12 @@ pub(crate) fn result_delivery_notice() -> &'static str {
 }
 
 pub(crate) fn runner_issue_status(issues: &[RunnerIssue]) -> Option<(&'static str, Color32)> {
-    if issues.iter().any(|issue| !is_result_delivery_issue(issue)) {
+    if issues.iter().any(|issue| !issue.automatically_retried()) {
         Some((crate::tr!("Fehlerhaft"), RED))
-    } else if !issues.is_empty() {
+    } else if issues.iter().any(is_result_delivery_issue) {
         Some((crate::tr!("Ergebnisübertragung ausstehend"), AMBER))
+    } else if !issues.is_empty() {
+        Some((crate::tr!("Automatischer Wiederholungsversuch folgt."), AMBER))
     } else {
         None
     }
@@ -1192,6 +1194,9 @@ mod tests {
         }, factory_protocol::RunnerIssue {
             operation: "Result delivery 123".into(),
             message: "Snapshot upload failed: HTTP 500".into(),
+        }, factory_protocol::RunnerIssue {
+            operation: "Command 123".into(),
+            message: "Uploading snapshot bundle for command 123: Factory nicht erreichbar".into(),
         }];
         assert_eq!(runner_issue_lines(&snapshot.runners[0].issues).collect::<Vec<_>>(), [
             opencode_read_notice(), &format!("{}: {}", crate::tr!("Ergebnisübertragung ausstehend"), result_delivery_notice()),
@@ -1211,6 +1216,7 @@ mod tests {
         assert!(visible.contains(&crate::tr!("Ergebnisübertragung ausstehend")), "{visible:?}");
         assert!(visible.contains(&result_delivery_notice()), "{visible:?}");
         assert!(!visible.iter().any(|line| line.contains("Snapshot upload failed")), "{visible:?}");
+        assert!(!visible.contains(&crate::tr!("Fehlerhaft")), "{visible:?}");
         assert!(!visible.iter().any(|line| line.contains("OpenCode read transport unavailable")), "{visible:?}");
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues
             .retain(|issue| !is_result_delivery_issue(issue));
@@ -1251,6 +1257,9 @@ mod tests {
         let id = snapshot.runners[0].id;
         snapshot.runners[0].issues = vec![RunnerIssue {
             operation: "Result delivery 123".into(), message: "Factory nicht erreichbar".into(),
+        }, RunnerIssue {
+            operation: "Command 123".into(),
+            message: "Uploading snapshot bundle for command 123: Factory nicht erreichbar".into(),
         }];
         let read = |app: &App| {
             let graph = workers(app, app.settings.project, false, now_ms());
@@ -1270,6 +1279,17 @@ mod tests {
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.clear();
         assert_eq!(read(&app).color, GREEN);
         assert_eq!(read(&app).status, "Online");
+    }
+
+    #[test]
+    fn automatic_runner_retries_are_yellow_but_execution_errors_stay_red() {
+        let mut issues = vec![RunnerIssue { operation: "Direct cleanup".into(), message: "HTTP 503".into() },
+            RunnerIssue { operation: "Command 123".into(), message: "OpenCode read transport unavailable".into() }];
+        assert_eq!(runner_issue_status(&issues).unwrap().1, AMBER);
+        issues.push(RunnerIssue { operation: "Command 456".into(), message: "Workspace storage full".into() });
+        assert_eq!(runner_issue_status(&issues).unwrap().1, RED);
+        issues.clear();
+        assert!(runner_issue_status(&issues).is_none());
     }
 
     #[test]

@@ -302,6 +302,22 @@ pub struct RunnerIssue {
 }
 
 impl RunnerIssue {
+    /// Older runners reported the first delivery attempt as a command failure.
+    pub fn is_result_delivery(&self) -> bool {
+        self.operation.starts_with("Result delivery ")
+            || self.operation.strip_prefix("Command ").is_some_and(|id|
+                self.message.starts_with(&format!("Uploading snapshot bundle for command {id}: ")))
+    }
+
+    /// Only operations with an automatic retry path may soften runner health.
+    /// Unknown execution failures must not be hidden by an unrelated retry.
+    pub fn automatically_retried(&self) -> bool {
+        self.is_result_delivery()
+            || self.message.rsplit(": ").next() == Some("OpenCode read transport unavailable")
+            || matches!(self.operation.as_str(), "Original input cleanup" | "Agent session deletion"
+                | "Direct cleanup" | "Input file cleanup" | "Session archive import" | "Runner maintenance")
+    }
+
     pub fn valid(&self) -> bool {
         !self.operation.trim().is_empty() && self.operation.len() <= 160
             && !self.message.trim().is_empty() && self.message.len() <= 4096
@@ -311,6 +327,31 @@ impl RunnerIssue {
 #[cfg(test)]
 mod runner_health_tests {
     use super::*;
+
+    #[test]
+    fn runner_retries_include_legacy_delivery_but_not_unrelated_execution_failures() {
+        for operation in ["Result delivery 123", "Command 123"] {
+            let issue = RunnerIssue { operation: operation.into(),
+                message: "Uploading snapshot bundle for command 123: Factory nicht erreichbar".into() };
+            assert!(issue.is_result_delivery());
+            assert!(issue.automatically_retried());
+        }
+        for operation in ["Original input cleanup", "Agent session deletion", "Direct cleanup",
+            "Input file cleanup", "Session archive import", "Runner maintenance"] {
+            assert!(RunnerIssue { operation: operation.into(), message: "HTTP 503".into() }.automatically_retried());
+        }
+        assert!(RunnerIssue { operation: "Command 123".into(),
+            message: "Reading session: OpenCode read transport unavailable".into() }.automatically_retried());
+        for (operation, message) in [
+            ("Command 456", "Uploading snapshot bundle for command 123: Factory nicht erreichbar"),
+            ("Command 123", "Workspace storage full"),
+            ("Snapshot upload", "HTTP 500: bundle rejected"),
+        ] {
+            let issue = RunnerIssue { operation: operation.into(), message: message.into() };
+            assert!(!issue.is_result_delivery());
+            assert!(!issue.automatically_retried());
+        }
+    }
 
     #[test]
     fn runner_health_reports_are_bounded_and_optional_for_old_servers() {
