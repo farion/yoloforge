@@ -15,18 +15,20 @@ pub(crate) enum Kind {
 
 pub(crate) fn show(ui: &mut Ui, kind: Kind) {
     if matches!(kind, Kind::Overview | Kind::Infrastructure) {
-        egui::ScrollArea::both().id_salt(("loading-layout", format!("{kind:?}")))
-            .auto_shrink([false, false]).show(ui, |ui| {
-                let min_width = if matches!(kind, Kind::Overview) {
-                    4.0 * crate::design::FLOW_MIN_CARD_WIDTH + 64.0 + 3.0 * crate::design::FLOW_COLUMN_GAP
-                } else { 780.0 };
-                let (rect, response) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width().max(min_width), ui.available_height().max(330.0)),
-                    Sense::hover());
-                response.widget_info(|| egui::WidgetInfo::labeled(
-                    egui::WidgetType::ProgressIndicator, false, crate::tr!("Wird geladen …")));
-                paint(ui, rect, kind);
-            });
+        // Reserve only the viewport. The minimum-size drawing must not create
+        // overflow or scrollbar feedback while the loading animation repaints.
+        let (viewport, response) = ui.allocate_exact_size(
+            ui.available_size().max(Vec2::ZERO), Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(
+            egui::WidgetType::ProgressIndicator, false, crate::tr!("Wird geladen …")));
+        let min_width = if matches!(kind, Kind::Overview) {
+            4.0 * crate::design::FLOW_MIN_CARD_WIDTH + 64.0 + 3.0 * crate::design::FLOW_COLUMN_GAP
+        } else { 780.0 };
+        let rect = Rect::from_min_size(viewport.min,
+            viewport.size().max(Vec2::new(min_width, 330.0)));
+        let mut clipped = ui.new_child(egui::UiBuilder::new().max_rect(viewport));
+        clipped.set_clip_rect(viewport.intersect(ui.clip_rect()));
+        paint(&clipped, rect, kind);
         return;
     }
     let height: f32 = match kind {
@@ -267,6 +269,41 @@ pub(crate) mod tests {
         }
         assert_eq!(layouts[0], layouts[1]);
         assert_eq!(layouts[0].len(), 4);
+    }
+
+    #[test]
+    fn structured_skeletons_never_overflow_or_show_scrollbars_across_frames() {
+        for kind in [Kind::Overview, Kind::Infrastructure] {
+            let ctx = egui::Context::default();
+            let mut previous = None;
+            for size in [Vec2::new(240.0, 180.0), Vec2::new(240.0, 180.0),
+                Vec2::new(1200.0, 600.0), Vec2::new(1200.0, 600.0),
+                Vec2::new(240.0, 180.0), Vec2::new(240.0, 180.0)] {
+                let output = ctx.run(egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let available = ui.available_rect_before_wrap();
+                        show(ui, kind);
+                        assert_eq!(ui.min_rect(), available, "{kind:?} must fit the viewport");
+                    });
+                });
+                let geometry: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) => Some((s.clip_rect, r.rect)),
+                    _ => None,
+                }).collect();
+                // Panel + three placeholders per column, with their text bars.
+                let expected = if matches!(kind, Kind::Overview) { 1 + 4 * 11 } else { 1 + 3 * 10 };
+                assert_eq!(geometry.len(), expected, "no additional scrollbar shapes");
+                if let Some((last_size, last_geometry)) = &previous {
+                    if *last_size == size {
+                        assert_eq!(&geometry, last_geometry, "repaints must not move placeholders");
+                    }
+                }
+                previous = Some((size, geometry));
+            }
+        }
     }
 
     #[test]
