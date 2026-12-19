@@ -38553,6 +38553,12 @@
       "protocol.Snapshot": {
         "type": "object",
         "properties": {
+          "session_states": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/protocol.interactive.InteractiveState"
+            }
+          },
           "server_resources": {
             "anyOf": [
               {
@@ -40750,6 +40756,17 @@
             "type": "object",
             "properties": {
               "kind": {
+                "const": "current_turn"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
                 "const": "retry"
               },
               "detail": {
@@ -41229,6 +41246,136 @@
           "complete"
         ],
         "x-rust-source": "crates/factory-protocol/src/input_purges.rs"
+      },
+      "protocol.interactive.InteractiveState": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "preparing"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "delivering"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "waiting_turn"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "working"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "needs_input"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "finalizing"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "recovering"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "paused"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "retry"
+              },
+              "detail": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "detail"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "failed"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "idle"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          }
+        ],
+        "x-rust-source": "crates/factory-protocol/src/interactive.rs"
       },
       "protocol.mcp.LocalMcpCatalog": {
         "type": "object",

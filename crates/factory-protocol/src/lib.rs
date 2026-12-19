@@ -507,6 +507,9 @@ pub const INTENT_ATTENTION_EVENT: &str = "intent.attention_required";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// Server-derived operating state. Older servers may omit this projection.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub session_states: std::collections::BTreeMap<CommandId, interactive::InteractiveState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_resources: Option<factory_core::resources::ResourceUsage>,
     /// Present only on the opt-in desktop projection.
@@ -591,6 +594,7 @@ pub struct Snapshot {
 }
 
 pub mod desktop_reads;
+pub mod interactive;
 
 pub const INTENT_ARCHIVE_PAGE_SIZE: usize = 50;
 

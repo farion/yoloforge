@@ -89,6 +89,15 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
             DirectQueueWait::Publication => activity(crate::tr!("Wartet auf Git-Übernahme"), PURPLE, false),
             DirectQueueWait::Paused => activity(crate::tr!("Projekt pausiert"), PURPLE, false),
             DirectQueueWait::Admission => activity(crate::tr!("Wartet auf Startprüfung der Prompt-Queue"), PURPLE, false),
+            DirectQueueWait::CurrentTurn => {
+                if let Some(state)=direct.current_command_id.and_then(|id|s.session_states.get(&id)) {
+                    use factory_protocol::interactive::InteractiveState as I;
+                    if matches!(state,I::NeedsInput|I::Retry(_)|I::Finalizing|I::Recovering) {
+                        return crate::tab_activity::interactive_status(state);
+                    }
+                }
+                activity(crate::tr!("Prompt wartet auf den aktuellen Turn"), PURPLE, false)
+            },
             DirectQueueWait::Retry(detail) => activity(crate::tr!("Automatischer Wiederholungsversuch: {reason}", reason = detail), RED, false),
         };
     }
@@ -109,6 +118,13 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
         return activity(reason.to_owned(), RED, false);
     }
     if direct.preparation_failed { return failed(); }
+    if let Some(state)=s.session_states.get(&command.id) {
+        if matches!(state,factory_protocol::interactive::InteractiveState::Preparing
+            |factory_protocol::interactive::InteractiveState::Delivering) {
+            if let Some(label)=startup_label(command) { return activity(label,BLUE,true); }
+        }
+        return crate::tab_activity::interactive_status(state);
+    }
     if command.state == CommandState::Accepted {
         if let Some(progress)=command.agent_progress.as_ref().filter(|p|
             p.phase == AgentPhase::Unknown && p.summary.starts_with("Project Engineer:")) {
@@ -1054,6 +1070,7 @@ mod tests {
         for (wait,label,color) in [
             (DirectQueueWait::Publication,crate::tr!("Wartet auf Git-Übernahme").to_owned(),PURPLE),
             (DirectQueueWait::Admission,crate::tr!("Wartet auf Startprüfung der Prompt-Queue").to_owned(),PURPLE),
+            (DirectQueueWait::CurrentTurn,crate::tr!("Prompt wartet auf den aktuellen Turn").to_owned(),PURPLE),
             (DirectQueueWait::Paused,crate::tr!("Projekt pausiert").to_owned(),PURPLE),
             (DirectQueueWait::Retry("Git fetch failed".into()),
                 crate::tr!("Automatischer Wiederholungsversuch: {reason}",reason="Git fetch failed"),RED),
@@ -1068,6 +1085,45 @@ mod tests {
         }
         direct.state=DirectState::Archived;
         assert_eq!(status(s,&direct,true,false,true).label.as_deref(),Some(crate::tr!("Archiviert")));
+    }
+
+    #[test]
+    fn shared_server_state_outranks_native_idle_for_every_interactive_role() {
+        use factory_protocol::interactive::InteractiveState as I;
+        let mut app=crate::tests::fixture();
+        let s=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.commands[0].state=CommandState::Accepted;
+        s.commands[0].result=None;
+        let command=&s.commands[0];
+        let direct=Direct {
+            queue_wait:None,decision_pending:false,reference:None,release_agent:true,
+            id:CommandId::new(),project_id:s.projects[0].id,state:DirectState::Open,created_unix_ms:1,
+            stream_id:Some(command.stream_id),selection:None,root_command_id:Some(command.id),
+            current_command_id:Some(command.id),preparation_failed:false,
+        };
+        let id=command.id;
+        let fixtures:Vec<serde_json::Value>=serde_json::from_str(
+            include_str!("../../../shared/interactive-session-states.json")).unwrap();
+        for language in [crate::i18n::Language::German,crate::i18n::Language::English] {
+        crate::i18n::set_language(language);
+        for role in [ROLE, factory_protocol::releases::AGENT_ROLE, "implementer"] {
+            s.commands[0].agent_spec.as_mut().unwrap().role=role.into();
+            for fixture in &fixtures {
+                let state:I=serde_json::from_value(fixture["state"].clone()).unwrap();
+                s.session_states.insert(id,state.clone());
+                let active=status(s,&direct,true,false,false);
+                let native_idle=status(s,&direct,true,false,true);
+                assert_eq!(active.label,native_idle.label);
+                assert_eq!(active.working,native_idle.working);
+                assert_ne!(active.label.as_deref(),Some(crate::tr!("Leerlauf")));
+                assert_eq!(state==I::NeedsInput,active.label.as_deref()==Some(crate::tr!("Eingabe nötig")));
+                let language=if crate::tr!("Leerlauf")=="Idle" {"en"} else {"de"};
+                assert_eq!(active.label.as_deref(),fixture[language].as_str());
+                assert_eq!(active.working,fixture["working"].as_bool().unwrap());
+            }
+        }
+        }
+        crate::i18n::set_language(crate::i18n::Language::German);
     }
 
     #[test]

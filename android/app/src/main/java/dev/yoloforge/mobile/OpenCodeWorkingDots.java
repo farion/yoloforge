@@ -52,7 +52,8 @@ final class OpenCodeWorkingDots extends View {
             if(body!=null&&field(pending,"path").equals("/v1/questions/"+question+"/answer")&&body.optLong("expected_revision",-1)==revision)continue;
             return false;
         }
-        return true;
+        var shared=flow.interactiveActivity(run);
+        return promptInProgress||shared==null||shared.working();
     }
 
     @Override protected void onDraw(Canvas canvas){

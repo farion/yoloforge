@@ -203,20 +203,8 @@ async fn steer_followup(client: &OpenCodeClient, session: &str, request: Request
 // in its durable inbox (including across either process restarting). Only wake
 // an idle session, and only its oldest Factory user item; never interrupt a turn.
 async fn resume_followups(client: &OpenCodeClient, session: &str, waiting: usize) -> Result<bool> {
-    let inbox = client.session_items(session, "inbox").await?;
-    let Some(item) = inbox.as_array().unwrap().iter().find(|item|
-        item["type"] == "user" && item["id"].as_str()
-            .is_some_and(|id| id.starts_with("msg_factory_queue_"))) else { return Ok(false) };
-    if waiting == 0 && !client.active(session).await? {
-        let id = item["id"].as_str().unwrap();
-        // Repeat even for an already-steered item: its earlier wake may have
-        // been lost in a process restart. PATCH retains the immutable message ID.
-        if !client.steer_inbox_prompt(session, id).await? {
-            ensure!(client.message(session, id).await?.is_some_and(|m| m["type"] == "user"),
-                "Queued OpenCode prompt disappeared before automatic continuation");
-        }
-    }
-    Ok(true)
+    client.resume_interactive_inbox(session, waiting,
+        |id| id.starts_with("msg_factory_queue_")).await
 }
 
 async fn process_steering(
@@ -1460,9 +1448,11 @@ async fn advance(
             }
         }
     }
-    if manual_session && prompt_queued {
+    if queues_followups(&command) && prompt_queued {
+        client.resume_interactive_inbox(&session_id,waiting,|id| id==message_id).await?;
         record_idle_observation(journal, record, false)?;
-        return Ok(progress(&command, AgentPhase::Starting, factory_protocol::directs::PROMPT_QUEUED_WAIT));
+        return Ok(progress(&command, if waiting>0 {AgentPhase::WaitingInput} else {AgentPhase::Starting},
+            factory_protocol::directs::PROMPT_QUEUED_WAIT));
     }
     // A provider/configuration failure can terminate before an assistant
     // message exists. Old native forms must not keep that failed turn in
@@ -1881,6 +1871,28 @@ async fn settle_inactive(
     }
     if record_idle_observation(journal, record, true)? {
         let session = command.session_id();
+        if command.agent_spec.as_ref().is_some_and(|spec|
+            factory_protocol::directs::is_manual_role(&spec.role) || spec.manual_turn) {
+            let message = record.agent.as_ref().and_then(|e| e.queued_prompt)
+                .map_or_else(||agent_message_id(command.id),|(_,request)|queued_prompt_message_id(request));
+            use factory_opencode::InteractiveTurn;
+            match client.observe_interactive_turn(&session, &message).await? {
+                InteractiveTurn::Interrupted | InteractiveTurn::Stopped => return Ok(progress(command, AgentPhase::Failed,
+                    format!("{SESSION_STOPPED_PREFIX}\nOpenCode execution stopped; session, history and worktree retained. Queued prompts continue automatically."))),
+                InteractiveTurn::Failed => return Ok(progress(command, AgentPhase::Failed,
+                    "OpenCode execution failed; session and worktree retained")),
+                InteractiveTurn::NeedsInput => return Ok(progress(command, AgentPhase::WaitingInput,
+                    "OpenCode is waiting for an answer")),
+                InteractiveTurn::Working => return Ok(progress(command, AgentPhase::Running,
+                    "OpenCode execution active")),
+                InteractiveTurn::Recovering | InteractiveTurn::Delivering =>
+                    return Ok(progress(command, AgentPhase::Finalizing,
+                    "Reconciling the native turn result; automatic retry")),
+                // Native success alone cannot bypass the Runner's attention /
+                // handoff contract. Its bounded settlement below still applies.
+                InteractiveTurn::Succeeded => {}
+            }
+        }
         for kind in ["inbox", "form", "permission"] {
             // A synthetic steer notification is background context, not a
             // pending user prompt. It cannot keep an idle turn alive forever.
@@ -2198,6 +2210,8 @@ mod tests {
                     Json(json!({"data":inbox}))
                 }}
             }))
+            .route("/api/session/ses_test/form", get(||async {Json(json!({"data":[]}))}))
+            .route("/api/session/ses_test/permission", get(||async {Json(json!({"data":[]}))}))
             .route("/api/session/ses_test/message/{id}", get({
                 let native = native.clone();
                 move |Path(id): Path<String>| { let item = native.lock().unwrap().delivered.iter()
@@ -2632,6 +2646,10 @@ mod tests {
     }
 
     async fn api(State(fake): State<Fake>, request: Request) -> axum::response::Response {
+        if request.method() == axum::http::Method::PATCH && request.uri().path().contains("/inbox/") {
+            assert!(request.uri().path().ends_with(&agent_message_id(fake.command.id)));
+            return axum::http::StatusCode::NO_CONTENT.into_response();
+        }
         if request.method() != axum::http::Method::GET {
             fake.posts.fetch_add(1, Ordering::SeqCst);
             if matches!(fake.mode.load(Ordering::SeqCst), 29 | 32 | 33) {
@@ -2699,7 +2717,7 @@ mod tests {
         } else if path.ends_with("/inbox") && mode == 7 {
             json!({"data":[{"id":"msg_pending"}]})
         } else if path.ends_with("/inbox") && matches!(mode, 16 | 24) {
-            json!({"data":[{"id":agent_message_id(fake.command.id),"payload":{"text":spec.prompt}}]})
+            json!({"data":[{"id":agent_message_id(fake.command.id),"type":"user","payload":{"text":spec.prompt}}]})
         } else if path.ends_with(&format!("/message/{}", agent_message_id(fake.command.id))) {
             if matches!(mode, 1 | 8 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 24) {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
@@ -2707,7 +2725,7 @@ mod tests {
             let text=if mode==3 {"different".into()} else if mode==36 {
                 format!("{}\nFactory handoff instructions",spec.prompt)
             } else {spec.prompt.clone()};
-            json!({"data":{"type":"user","time":{"created":10},"text":text}})
+            json!({"data":{"id":agent_message_id(fake.command.id),"type":"user","time":{"created":10},"text":text}})
         } else if path.ends_with("/message/msg_signal_source") {
             json!({"data":{"id":"msg_signal_source","type":"assistant","time":{"created":if mode==33 {5} else {20}}}})
         } else if path.ends_with("/message") {

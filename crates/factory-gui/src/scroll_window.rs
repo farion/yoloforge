@@ -127,6 +127,7 @@ pub(crate) fn merge_metadata<'a>(
         map!(dst.session_titles,&src.session_titles);
         map!(dst.session_activity_unix_ms,&src.session_activity_unix_ms);
         map!(dst.command_failed_unix_ms,&src.command_failed_unix_ms);
+        map!(dst.session_states,&src.session_states);
         map!(dst.intent_routing_commands,&src.intent_routing_commands);
         map!(dst.intent_session_activity,&src.intent_session_activity);
         map!(dst.editable_tasks,&src.editable_tasks);

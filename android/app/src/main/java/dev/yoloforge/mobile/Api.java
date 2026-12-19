@@ -157,7 +157,7 @@ final class Api {
             }
             rows.append(page);
             for(PageRows entries:context)entries.append(source);
-            for(String field:new String[]{"intent_routing_commands","intent_session_activity","command_failed_unix_ms"})
+            for(String field:new String[]{"intent_routing_commands","intent_session_activity","command_failed_unix_ms","session_states"})
                 mergeViewMap(snapshot,source,field);
             JSONObject totals=source.optJSONObject("token_totals");
             if(totals!=null){

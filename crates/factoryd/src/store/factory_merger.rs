@@ -8,16 +8,36 @@ pub fn actor() -> RunnerId {
     FACTORY_EXECUTOR_ID.parse().expect("Factory actor ID")
 }
 
+fn retry_after_ms(blocker: Option<&str>, now: u64) -> u64 {
+    let delay=match blocker {
+        Some("claude_agent_unconfigured")=>60_000,
+        Some("execution_idle")=>30_000,
+        Some(_)=>5_000,
+        None=>return 0,
+    };
+    now.saturating_add(delay)
+}
+
+#[test]
+fn stateless_native_result_grace_is_durable_and_automatic() {
+    assert_eq!(retry_after_ms(Some("execution_idle"),100),30_100);
+    assert_eq!(retry_after_ms(Some("opencode_unavailable"),100),5_100);
+    assert_eq!(retry_after_ms(Some("claude_agent_unconfigured"),100),60_100);
+    assert_eq!(retry_after_ms(None,100),0);
+    assert_eq!(retry_after_ms(Some("execution_idle"),u64::MAX),u64::MAX);
+    assert!(!blocker_requires_input("execution_idle"));
+}
+
 pub(super) fn blocker_requires_input(code: &str) -> bool {
-    !matches!(code, "opencode_unavailable" | "prompt_unconfirmed" | "workspace_failed" | "archive_failed" | "busy")
+    !matches!(code, "opencode_unavailable" | "prompt_unconfirmed" | "workspace_failed" | "archive_failed" | "busy" | "execution_idle")
 }
 
 #[test]
 fn automatic_merger_retries_are_distinct_from_user_blockers() {
-    for code in ["opencode_unavailable", "prompt_unconfirmed", "workspace_failed", "archive_failed", "busy"] {
+    for code in ["opencode_unavailable", "prompt_unconfirmed", "workspace_failed", "archive_failed", "busy", "execution_idle"] {
         assert!(!blocker_requires_input(code), "{code}");
     }
-    for code in ["execution_idle", "git_failed", "agent_failed", "model_missing", "claude_agent_unconfigured", "unknown"] {
+    for code in ["git_failed", "agent_failed", "model_missing", "claude_agent_unconfigured", "unknown"] {
         assert!(blocker_requires_input(code), "{code}");
     }
 }
@@ -26,7 +46,7 @@ pub(super) fn blocker_reason(code: &str) -> &'static str {
     match code {
         "opencode_unavailable" => "Die Factory kann ihren OpenCode-Dienst nicht erreichen. Der Zugriff auf dieselbe Session wird automatisch erneut versucht; bei anhaltendem Ausfall den Factory-Dienst und dessen Ressourcenbudget prüfen.",
         "prompt_unconfirmed" => "OpenCode hat die Merger-Nachricht noch nicht bestätigt. Verlauf, Inbox und aktive Ausführung werden automatisch abgeglichen; eine fehlende Nachricht wird nur bei inaktiver Session mit derselben Nachrichten-ID zugestellt.",
-        "execution_idle" => "Die Merger-Session ist ohne bestätigten Abschluss inaktiv. Im Merger-Tab den erhaltenen Arbeitsstand prüfen und mit einem Prompt fortsetzen.",
+        "execution_idle" => "Die Factory gleicht das Ergebnis der inaktiven OpenCode-Session nach einer Wartefrist automatisch erneut ab. Session und Arbeitsstand bleiben erhalten.",
         "workspace_failed" => "Der Merger-Arbeitsbereich konnte nicht vorbereitet werden. Die Vorbereitung wird automatisch erneut versucht; bei anhaltendem Fehler im Merger-Tab Pfad und Git-Basis prüfen.",
         "archive_failed" => "Der native Merger-Verlauf konnte nicht gelesen werden. Die Archivierung wird automatisch erneut versucht; bei anhaltendem Fehler die OpenCode-Verbindung prüfen.",
         "git_failed" => "Die Git-Prüfung des Merger-Arbeitsstands ist fehlgeschlagen. Im Merger-Tab den erhaltenen Arbeitsstand prüfen und den Git-Fehler beheben.",
@@ -157,6 +177,7 @@ pub struct Execution {
     pub prompt_attempted: bool,
     pub archive_complete: bool,
     pub publication_pending: bool,
+    pub settlement_ready: bool,
     pub rowid: u64,
 }
 
@@ -260,7 +281,8 @@ impl Store {
             COALESCE(a.revision,0)::text,e.prompt_admitted,e.project_id,c.stream_id,COALESCE(a.final_scan_complete,false),e.prompt_attempted,c.rowid,
             EXISTS(SELECT 1 FROM release_agents owner JOIN directs d ON d.id=owner.direct_id
                 WHERE d.current_command_id=c.id AND c.kind='run_agent' AND c.state='succeeded'
-                AND NOT EXISTS(SELECT 1 FROM project_engineer_publications pub WHERE pub.command_id=c.id))
+                 AND NOT EXISTS(SELECT 1 FROM project_engineer_publications pub WHERE pub.command_id=c.id)),
+             COALESCE(e.blocker='execution_idle',false)
             FROM factory_merger_executions e JOIN commands c ON c.id=e.command_id
             LEFT JOIN archive_status a ON a.command_id=c.id
             JOIN active_projects p ON p.id=e.project_id
@@ -277,13 +299,13 @@ impl Store {
             ORDER BY c.rowid,c.id LIMIT 4")?
             .query_map(params![crate::unix_ms(),after_row,after_id,actor().to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,
                 r.get::<_,Option<String>>(2)?,r.get::<_,String>(3)?.parse::<u64>().map_err(|_|pg::Error::Conversion)?,r.get::<_,bool>(4)?,
-                r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,bool>(7)?,r.get::<_,bool>(8)?,r.get::<_,u64>(9)?,r.get::<_,bool>(10)?)))?
+                r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,bool>(7)?,r.get::<_,bool>(8)?,r.get::<_,u64>(9)?,r.get::<_,bool>(10)?,r.get::<_,bool>(11)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
         let ids=records.iter().map(|r|r.0.parse().map_err(|_|StoreError::Internal))
             .collect::<Result<Vec<CommandId>>>()?;
         let commands=super::command_storage::for_ids(&db,&ids)?.into_iter()
             .map(|c|(c.id.to_string(),c)).collect::<BTreeMap<_,_>>();
-        records.into_iter().map(|(id,path,cursor,revision,admitted,project,stream,complete,attempted,rowid,publication_pending)| {
+        records.into_iter().map(|(id,path,cursor,revision,admitted,project,stream,complete,attempted,rowid,publication_pending,settlement_ready)| {
             let command=commands.get(&id).cloned().ok_or(StoreError::Internal)?;
             let directory=if super::factory_engineer::is_factory(&command) {
                 self.2.join("factory-engineer").join(&project).join("repository")
@@ -292,7 +314,7 @@ impl Store {
             } else {PathBuf::from(path)};
             Ok(Execution {command,directory,repository:self.2.join(project),
                 archive_cursor:cursor,archive_revision:revision,prompt_admitted:admitted,
-                prompt_attempted:attempted,archive_complete:complete,publication_pending,rowid})
+                prompt_attempted:attempted,archive_complete:complete,publication_pending,settlement_ready,rowid})
         }).collect()
     }
 
@@ -322,13 +344,7 @@ impl Store {
             |r|r.get::<_,String>(0))?;
         db.execute("UPDATE factory_merger_executions SET prompt_admitted=prompt_admitted OR $1,
             archive_cursor=$2,blocker=$3,retry_after_ms=$4 WHERE command_id=$5",
-            params![admitted,cursor,blocker,
-                match blocker {
-                    // Each attempt already waits up to 30 s for the model; avoid a tight retry loop.
-                    Some("claude_agent_unconfigured")=>crate::unix_ms().saturating_add(60_000),
-                    Some(_)=>crate::unix_ms().saturating_add(5_000),
-                    None=>0,
-                },id.to_string()])?;
+            params![admitted,cursor,blocker,retry_after_ms(blocker,crate::unix_ms()),id.to_string()])?;
         // Also repairs pre-update commands with an already-recorded blocker,
         // within the retry's write transaction, never in the UI read path.
         integration_observed(&db,&project,id)?;
