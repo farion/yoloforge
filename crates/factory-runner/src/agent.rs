@@ -12,6 +12,10 @@ use factory_protocol::{queued_prompt_message_id, ObserveAgent, QueuedSessionProm
     PromptDelivery, PromptDeliveryState, PromptDeliveryPoll};
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+#[path = "agent/session_interrupt_tests.rs"]
+mod session_interrupt_tests;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Execution {
     /// Ephemeral operation telemetry. Durable execution identity remains in
@@ -484,12 +488,159 @@ async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: Opti
     Box::pin(step_with_startup(journal, record, args, factory, &Default::default(), &mut None)).await
 }
 
+#[derive(Default)]
+struct PromptAdmission {
+    staging: std::sync::atomic::AtomicBool,
+    cancelled: std::sync::atomic::AtomicBool,
+}
+
 pub async fn step_with_startup(journal: &Journal, record: &mut Record, args: &Args, factory: Option<(&FactoryClient, RegistrationId)>,
     startup: &crate::startup::Updates, checked: &mut Option<OpenCodeClient>) -> Result<AgentProgress> {
+    let command = record.command.clone();
+    if let Some((factory, registration)) = factory.filter(|_| command.agent_spec.as_ref()
+        .is_some_and(|s| factory_core::factory_agent_name(&s.role).is_none())) {
+        let poll = factory_protocol::SessionInterruptPoll { ownership_epoch: command.ownership_epoch, settled: None, native_session_present:None };
+        let cancelled_before = tokio::task::block_in_place(||journal.initial_prompt_cancelled(command.id))?;
+        let generation = tokio::task::block_in_place(||journal.session_interrupt_generation(command.id))?;
+        // Check before doing *any* preparation, including OpenCode discovery.
+        let request = factory.poll_session_interrupt(command.runner_id, registration, command.id, &poll).await?;
+        let request = if let Some(request) = request { Some(request) } else {
+            // A slow readiness/model/MCP/session request must not hold up ESC.
+            // Dropping the preparation future also prevents its later prompt write.
+            let stop = async {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    if tokio::task::block_in_place(||journal.session_interrupt_generation(command.id))? != generation
+                        || !cancelled_before && tokio::task::block_in_place(||journal.initial_prompt_cancelled(command.id))? {
+                        return Ok::<_,anyhow::Error>(None);
+                    }
+                    if let Some(request) = factory.poll_session_interrupt(command.runner_id, registration, command.id, &poll).await? {
+                        return Ok(Some(request));
+                    }
+                }
+            };
+            let admission = PromptAdmission::default();
+            let running = advance_with_startup(journal, record, args, Some((factory,registration)), startup, checked, Some(&admission));
+            tokio::pin!(running);
+            tokio::select! {
+                biased;
+                request = stop => {
+                    let request = request?;
+                    admission.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+                    // A POST already on the wire cannot be undone by dropping
+                    // reqwest. It is staged with resume=false: drain its receipt
+                    // before deleting that exact item, never wake it afterwards.
+                    if admission.staging.load(std::sync::atomic::Ordering::SeqCst) {
+                        tokio::task::block_in_place(|| journal.cancel_initial_prompt(command.id))?;
+                        let _ = running.await;
+                    }
+                    request
+                },
+                progress = &mut running => return progress,
+            }
+        };
+        if let Some(request) = request {
+            return apply_session_interrupt(journal, record, args, factory, registration, request, checked).await;
+        }
+        let initial = tokio::task::block_in_place(||journal.initial_prompt_cancelled(command.id))?
+            && record.agent.as_ref().is_none_or(|a|a.queued_prompt.is_none());
+        let done = initial && poll_followup(factory,registration,record,false).await?.is_none();
+        return Ok(progress(&command,if done {AgentPhase::Failed} else {AgentPhase::Running},
+            "Current prompt cancelled; queued prompts retained"));
+    }
+    advance_with_startup(journal, record, args, factory, startup, checked, None).await
+}
+
+async fn apply_session_interrupt(journal: &Journal, record: &mut Record, args: &Args,
+    factory: &FactoryClient, registration: RegistrationId, request: RequestId,
+    checked: &Option<OpenCodeClient>) -> Result<AgentProgress> {
+    let command = record.command.clone();
+    let Some(_claim) = journal.claim_interrupt(command.id) else {
+        return Ok(progress(&command, AgentPhase::Running, "Cancelling current prompt"));
+    };
+    if factory.poll_session_interrupt(command.runner_id,registration,command.id,
+        &factory_protocol::SessionInterruptPoll {ownership_epoch:command.ownership_epoch,settled:None,native_session_present:None}).await? != Some(request) {
+        return Ok(progress(&command, AgentPhase::Running, "Prompt cancellation already processed"));
+    }
+    let initial = record.agent.as_ref().is_none_or(|a| a.queued_prompt.is_none());
+    if initial {
+        // Independent of the execution record: it also fences a stop before a
+        // workspace/session exists, and survives Runner and Factory restarts.
+        tokio::task::block_in_place(|| journal.cancel_initial_prompt(command.id))?;
+    }
+    let mut native_session_present = (!record.recovery_required).then_some(false);
+    let execution = record.agent.as_ref();
+    if execution.is_some_and(|a|a.session_attempted||a.prompt_attempted) || record.recovery_required {
+        let client = match checked {
+            Some(client) => client.clone(),
+            None => OpenCodeClient::from_registration(args.opencode_registration.as_ref()
+                .context("OpenCode registration missing while cancelling the prompt")?)?,
+        };
+        ensure!(execution.is_none_or(|a|a.endpoint == client.endpoint()), "OpenCode interrupt endpoint changed");
+        let session_id = command.session_id();
+        native_session_present = Some(false);
+        if let Some(session) = client.session(&session_id).await? {
+            native_session_present = Some(true);
+            ensure!(session["id"] == session_id
+                && session["metadata"]["factory_command"] == command.session_root().to_string()
+                && execution.is_none_or(|a|a.matches_session_directory(&command, &session)), "OpenCode interrupt identity changed");
+            if initial {
+                client.cancel_inbox_prompt(&session_id, &agent_message_id(command.id)).await?;
+            }
+            let busy = session.pointer("/time/busy").and_then(serde_json::Value::as_f64);
+            let pinned = tokio::task::block_in_place(|| journal.pin_session_interrupt(command.id, request, busy))?;
+            if let Some(pinned) = pinned {
+                client.interrupt_turn_if_current(&session_id, pinned).await?;
+            } else {
+                // Idle/pre-delivery and native versions without time.busy must
+                // not turn a requested stop into a successful no-op.
+                client.interrupt_turn(&session_id).await?;
+            }
+        }
+    }
+    factory.poll_session_interrupt(command.runner_id, registration, command.id,
+        &factory_protocol::SessionInterruptPoll { ownership_epoch: command.ownership_epoch, settled: Some(request), native_session_present }).await?;
+    if initial && poll_followup(factory, registration, record, false).await?.is_none() {
+        return Ok(progress(&command, AgentPhase::Failed, "Prompt cancelled by user"));
+    }
+    Ok(progress(&command, AgentPhase::Running, "Current turn cancelled; queued prompts retained"))
+}
+
+/// Independent of command/workspace claims and the maintenance queue. A form
+/// reply, archive transfer, pause or readiness request cannot starve this lane.
+pub(crate) async fn interrupts(factory: &FactoryClient, journal: &Journal, args: &Args,
+    registration: RegistrationId) -> Result<()> {
+    loop {
+        for id in factory.pending_session_interrupts(args.id,registration).await? {
+            let Some(mut record) = tokio::task::block_in_place(||journal.record(id))? else { continue; };
+            if !factory_protocol::session_interruptible(&record.command) { continue; }
+            let args = crate::setup::effective(args,&record.command)?;
+            let poll = factory_protocol::SessionInterruptPoll {ownership_epoch:record.command.ownership_epoch,settled:None,native_session_present:None};
+            if let Some(request) = factory.poll_session_interrupt(args.id,registration,id,&poll).await? {
+                if let Err(error) = apply_session_interrupt(journal,&mut record,&args,factory,registration,request,&None).await {
+                    eprintln!("Prompt cancellation {id} will be retried: {error:#}");
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+async fn advance_with_startup(journal: &Journal, record: &mut Record, args: &Args, factory: Option<(&FactoryClient, RegistrationId)>,
+    startup: &crate::startup::Updates, checked: &mut Option<OpenCodeClient>, admission: Option<&PromptAdmission>) -> Result<AgentProgress> {
     ensure!(!record.inputs_purged, "Ein gelöschter Auftrag darf nicht erneut ausgeführt werden");
     // Keep the last confirmed question snapshot across polls and restarts.
     // An empty native projection is not evidence that the user answered.
     let command = record.command.clone();
+    let initial_cancelled = tokio::task::block_in_place(|| journal.initial_prompt_cancelled(command.id))?;
+    if initial_cancelled && record.agent.as_ref().is_none_or(|a| a.queued_prompt.is_none()) {
+        let next = if let Some((factory, registration)) = factory {
+            poll_followup(factory, registration, record, false).await?
+        } else { None };
+        if next.is_none() {
+            return Ok(progress(&command, AgentPhase::Failed, "Prompt cancelled by user"));
+        }
+    }
     // Historical MCP retry deadlines never hold a saved user message.
     if let Some(execution) = record.agent.as_mut() { execution.mcp_retry_after_ms = 0; }
     if !args.allows_local_models() && command.agent_spec.as_ref().is_some_and(|spec|
@@ -672,7 +823,7 @@ pub async fn step_with_startup(journal: &Journal, record: &mut Record, args: &Ar
             }).await?;
         }
     }
-    let result = advance(client, journal, record, args, factory, startup).await;
+    let result = advance(client, journal, record, args, factory, startup, admission).await;
     if result.is_err() { *checked = None; }
     match result {
         Ok(value) => Ok(value),
@@ -868,8 +1019,10 @@ async fn advance(
     args: &Args,
     factory: Option<(&FactoryClient, RegistrationId)>,
     startup: &crate::startup::Updates,
+    admission: Option<&PromptAdmission>,
 ) -> Result<AgentProgress> {
     let command = record.command.clone();
+    let initial_cancelled = tokio::task::block_in_place(|| journal.initial_prompt_cancelled(command.id))?;
     crate::containment::ready(record, args).await?;
     let spec = command
         .agent_spec
@@ -1029,21 +1182,12 @@ async fn advance(
         }
         anyhow::bail!("OpenCode session directory no longer matches the pinned worktree");
     }
-    let mut scoped_mcp_update = false;
-    if execution.prompt_attempted && factory_core::factory_agent_name(&spec.role).is_none() {
-        if let Some((factory, registration)) = factory {
-            let poll = factory_protocol::SessionInterruptPoll { ownership_epoch: command.ownership_epoch, settled: None };
-            if let Some(request) = factory.poll_session_interrupt(command.runner_id, registration, command.id, &poll).await? {
-                let busy = session.pointer("/time/busy").and_then(serde_json::Value::as_f64);
-                if let Some(pinned) = tokio::task::block_in_place(|| journal.pin_session_interrupt(command.id, request, busy))? {
-                    client.interrupt_turn_if_current(&session_id, pinned).await?;
-                }
-                factory.poll_session_interrupt(command.runner_id, registration, command.id,
-                    &factory_protocol::SessionInterruptPoll { settled: Some(request), ..poll }).await?;
-                return Ok(progress(&command, AgentPhase::Running, "OpenCode interrupt requested; reading turn outcome"));
-            }
-        }
+    if initial_cancelled && !execution.prompt_attempted {
+        record.agent.as_mut().unwrap().prompt_attempted = true;
+        tokio::task::block_in_place(|| journal.save(record))?;
+        return Ok(progress(&command, AgentPhase::Running, "Cancelled prompt skipped; preparing queued input"));
     }
+    let mut scoped_mcp_update = false;
     if args.managed_opencode.is_some() {
         if let Some((factory, registration)) = factory {
             crate::managed_opencode::sync_project_knowledge(args, factory, registration, &command).await?;
@@ -1288,7 +1432,7 @@ async fn advance(
             register_prompt_mcps(client, record, factory).await?;
         }
         startup.show("send", "");
-        admit_prepared_prompt(client, journal, record, &prompt).await?;
+        admit_prepared_prompt_cancellable(client, journal, record, &prompt, factory, admission).await?;
         if manual_session {
             // The POST receipt is for the inbox, not delivery. Check the exact
             // message now, so a running turn needn't wait for another Runner poll.
@@ -1314,7 +1458,9 @@ async fn advance(
         .and_then(|v| v.as_f64());
     let mut prompt_queued = false;
     let mut queued_created = None;
-    let admitted = if let Some(message) = &message {
+    let admitted = if initial_cancelled {
+        true // Only other, unchanged prompts may now use this session.
+    } else if let Some(message) = &message {
         validate_projected_prompt(message, execution.input_prompt.as_deref().unwrap_or(&spec.prompt), spec)?;
         crate::startup::report_delivery(&mut record.command, message, factory).await?;
         true
@@ -1454,6 +1600,10 @@ async fn advance(
         }
     }
     if queues_followups(&command) && prompt_queued {
+        if tokio::task::block_in_place(||journal.initial_prompt_cancelled(command.id))? {
+            client.cancel_inbox_prompt(&session_id,&message_id).await?;
+            return Ok(progress(&command,AgentPhase::Running,"Cancelled prompt removed; queued prompts retained"));
+        }
         client.resume_interactive_inbox(&session_id,waiting,|id| id==message_id).await?;
         record_idle_observation(journal, record, false)?;
         return Ok(progress(&command, if waiting>0 {AgentPhase::WaitingInput} else {AgentPhase::Starting},
@@ -1511,9 +1661,8 @@ async fn advance(
             // Repeat only the immutable, tool-denied review with its SAME
             // message ID. A lost reply is reconciled on the next step.
             record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::DeliverPrompt);
-            client.prompt_with_materialized_files(&session_id,&message_id,
-                execution.input_prompt.as_deref().unwrap_or(&spec.prompt),
-                &spec.images,&spec.files,false).await?;
+            send_current_prompt(client,journal,&command,execution.input_prompt.as_deref().unwrap_or(&spec.prompt),
+                factory,admission).await?;
             record.agent.as_mut().unwrap().recovery=None;
             return Ok(progress(&command, AgentPhase::Starting, "Controller-Prompt erneut bereitgestellt"));
         }
@@ -1525,8 +1674,18 @@ async fn advance(
         // continuation has older history, so pristine-worker recovery cannot
         // recover it. Reconcile again immediately before retrying the SAME ID.
         record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::DeliverPrompt);
-        let restored = client.reconcile_materialized_prompt(&session_id, &message_id,
-            execution.input_prompt.as_deref().unwrap_or(&spec.prompt), &spec.images, &spec.files).await;
+        let restored = if let Some(admission) = admission {
+            admission.staging.store(true, std::sync::atomic::Ordering::SeqCst);
+            client.reconcile_staged_prompt(&session_id, &message_id,
+                execution.input_prompt.as_deref().unwrap_or(&spec.prompt), &spec.images, &spec.files, true).await
+        } else {
+            client.reconcile_materialized_prompt(&session_id, &message_id,
+                execution.input_prompt.as_deref().unwrap_or(&spec.prompt), &spec.images, &spec.files).await
+        };
+        if admission.is_some() && tokio::task::block_in_place(||journal.initial_prompt_cancelled(command.id))? {
+            client.cancel_inbox_prompt(&session_id,&message_id).await?;
+            return Ok(progress(&command,AgentPhase::Running,"Cancelled prompt removed; queued prompts retained"));
+        }
         record_idle_observation(journal, record, false)?;
         return match restored {
             Ok(delivered) => {
@@ -1553,9 +1712,8 @@ async fn advance(
                 // A zero-sequence durable log positively excludes earlier execution.
                 // Keep both the session and immutable message ID; never reset attempt flags.
                 record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::DeliverPrompt);
-                client.prompt_with_materialized_files(&session_id, &message_id,
-                    execution.input_prompt.as_deref().unwrap_or(&spec.prompt),
-                    &spec.images, &spec.files, false).await?;
+                send_current_prompt(client,journal,&command,execution.input_prompt.as_deref().unwrap_or(&spec.prompt),
+                    factory,admission).await?;
                 record.agent.as_mut().unwrap().recovery=None;
                 return Ok(progress(&command, AgentPhase::Starting, "Initialer Prompt in leerer OpenCode-Session erneut bereitgestellt"));
             }
@@ -1697,17 +1855,49 @@ async fn register_prompt_mcps(client: &OpenCodeClient, record: &mut Record,
     Ok(())
 }
 
+#[cfg(test)]
 async fn admit_prepared_prompt(client: &OpenCodeClient, journal: &Journal, record: &mut Record, prompt: &str) -> Result<()> {
+    admit_prepared_prompt_cancellable(client, journal, record, prompt, None, None).await
+}
+
+async fn admit_prepared_prompt_cancellable(client: &OpenCodeClient, journal: &Journal, record: &mut Record,
+    prompt: &str, factory: Option<(&FactoryClient, RegistrationId)>, admission: Option<&PromptAdmission>) -> Result<()> {
     let execution = record.agent.as_mut().context("Agent journal missing")?;
     if execution.prompt_attempted { return Ok(()); }
     execution.input_prompt = Some(prompt.to_owned());
     execution.prompt_attempted = true;
     execution.recovery = Some(factory_protocol::AgentRecoveryAction::DeliverPrompt);
     tokio::task::block_in_place(|| journal.save(record))?;
-    let spec = record.command.agent_spec.as_ref().context("Agent spec missing")?;
-    client.prompt_with_materialized_files(&record.command.session_id(), &agent_message_id(record.command.id),
-        prompt, &spec.images, &spec.files, false).await?;
+    send_current_prompt(client,journal,&record.command,prompt,factory,admission).await?;
     record.agent.as_mut().unwrap().recovery = None;
+    Ok(())
+}
+
+async fn send_current_prompt(client: &OpenCodeClient, journal: &Journal, command: &RunnerCommand,
+    prompt: &str, factory: Option<(&FactoryClient, RegistrationId)>, admission: Option<&PromptAdmission>) -> Result<()> {
+    let spec = command.agent_spec.as_ref().context("Agent spec missing")?;
+    let session = command.session_id();
+    let message = agent_message_id(command.id);
+    if let Some(admission) = admission {
+        admission.staging.store(true, std::sync::atomic::Ordering::SeqCst);
+        client.stage_materialized_prompt(&session, &message, prompt, &spec.images, &spec.files).await?;
+        if admission.cancelled.load(std::sync::atomic::Ordering::SeqCst)
+            || tokio::task::block_in_place(||journal.initial_prompt_cancelled(command.id))? {
+            client.cancel_inbox_prompt(&session,&message).await?;
+            return Ok(());
+        }
+        if let Some((factory, registration)) = factory {
+            if factory.poll_session_interrupt(command.runner_id,registration,command.id,
+                &factory_protocol::SessionInterruptPoll {ownership_epoch:command.ownership_epoch,settled:None,native_session_present:None}).await?.is_some() {
+                return Ok(()); // The next priority pass settles and removes this item.
+            }
+        }
+        // Wake only after the staging receipt and the final cancellation read.
+        client.steer_inbox_prompt(&session, &message).await?;
+        admission.staging.store(false, std::sync::atomic::Ordering::SeqCst);
+    } else {
+        client.prompt_with_materialized_files(&session, &message, prompt, &spec.images, &spec.files, false).await?;
+    }
     Ok(())
 }
 

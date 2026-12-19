@@ -95,11 +95,7 @@ pub(super) async fn interrupt_session(
     let Ok(Json(body)) = body else {
         return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid session interrupt request");
     };
-    let mut runners: Vec<_> = app.registry.read().await.entries.iter()
-        .filter(|(_, runner)| runner.input.capabilities.iter().any(|c| c == SESSION_INTERRUPT_CAPABILITY))
-        .map(|(id, _)| *id).collect();
-    runners.push(FACTORY_EXECUTOR_ID.parse().expect("Factory executor ID"));
-    db_call(body.request_id, move || app.store.interrupt_session(root, body, &runners)).await
+    db_call(body.request_id, move || app.store.interrupt_session(root, body)).await
 }
 
 pub(super) async fn steer_session_prompt(

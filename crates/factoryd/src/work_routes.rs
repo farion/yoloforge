@@ -30,6 +30,25 @@ pub(super) async fn settle_waiting_turn(
     db_call(RequestId::new(), move || store.settle_waiting_turn(runner, id, body)).await
 }
 
+pub(super) async fn pending_session_interrupts(
+    State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap,
+) -> Response {
+    let channel = app.store.session_interrupt_wakeup(runner);
+    let result = crate::work_wakeup::receive(&channel,
+        tokio::time::Instant::now()+std::time::Duration::from_secs(20), || async {
+            let guard = match runner_access(&app,runner,&headers).await { Ok(g)=>g,Err(e)=>return Err(*e) };
+            let store = app.store.clone();
+            let result = tokio::task::spawn_blocking(move ||store.pending_session_interrupts(runner)).await;
+            drop(guard);
+            match result {
+                Ok(Ok(ids))=>Ok(ids),
+                Ok(Err(error))=>Err(db_error(error,RequestId::new())),
+                Err(_)=>Err(db_error(StoreError::Internal,RequestId::new())),
+            }
+        }, |ids,_|!ids.is_empty()).await;
+    match result { Ok(ids)=>Json(ids).into_response(),Err(response)=>response }
+}
+
 pub(super) async fn poll_session_interrupt(
     State(app): State<App>, Path((runner, id)): Path<(RunnerId, CommandId)>,
     headers: HeaderMap, body: Result<Json<SessionInterruptPoll>, JsonRejection>,

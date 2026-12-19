@@ -15,6 +15,18 @@ impl OpenCodeClient {
     pub async fn reconcile_interactive_prompt(&self, session: &str, message: &str,
         prompt: &str, images: &[factory_core::PromptImage], files: &[factory_core::PromptFile],
         queue: bool, materialized: bool) -> Result<bool> {
+        self.reconcile_prompt(session,message,prompt,images,files,queue,materialized,true).await
+    }
+
+    pub async fn reconcile_staged_prompt(&self, session: &str, message: &str,
+        prompt: &str, images: &[factory_core::PromptImage], files: &[factory_core::PromptFile],
+        materialized: bool) -> Result<bool> {
+        self.reconcile_prompt(session,message,prompt,images,files,false,materialized,false).await
+    }
+
+    async fn reconcile_prompt(&self, session: &str, message: &str,
+        prompt: &str, images: &[factory_core::PromptImage], files: &[factory_core::PromptFile],
+        queue: bool, materialized: bool, resume: bool) -> Result<bool> {
         let projected = self.message(session, message).await?;
         let inbox = self.session_items(session, "inbox").await?;
         let pending = inbox.as_array().context("Invalid OpenCode inbox")?.iter()
@@ -29,7 +41,7 @@ impl OpenCodeClient {
                 .context("Invalid OpenCode questions")?.is_empty() { return Ok(false); }
         }
         if self.active(session).await? { return Ok(false); }
-        self.submit_prompt(session, message, prompt, images, files, queue, materialized).await?;
+        self.submit_prompt(session, message, prompt, images, files, queue, materialized, resume).await?;
         Ok(true)
     }
 

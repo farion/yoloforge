@@ -2247,6 +2247,12 @@ impl TaskDialog {
         false
     }
 
+    pub(crate) fn preparing_prompt(&self) -> bool { self.mcp_prompt_check.is_some() }
+
+    pub(crate) fn cancel_preparing_prompt(&mut self) {
+        self.mcp_prompt_check = None;
+    }
+
     fn poll_mcp_prompt(&mut self, app: &mut App) -> Option<u64> {
         let (read, _, _) = self.mcp_prompt_check.as_ref()?;
         let result = app.responses.remove(read)?;
@@ -5356,6 +5362,36 @@ mod tests {
                 });
             }
         }
+    }
+
+    #[test]
+    fn double_escape_cancels_local_prompt_preparation_before_a_late_mcp_response() {
+        let mut app = crate::tests::fixture();
+        let project = app.settings.project.unwrap();
+        let root = CommandId::new();
+        let direct = serde_json::from_value(json!({
+            "id":root,"project_id":project,"state":"open","created_unix_ms":1,
+            "root_command_id":null,"current_command_id":null,"selection":null,
+            "stream_id":null,"preparation_failed":false
+        })).unwrap();
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.push(direct);
+        app.open_direct(&app.snapshot.as_ref().unwrap().directs.last().unwrap().clone());
+        let mut composer = TaskDialog::session(&app,project,root);
+        composer.draft.prompt = "Keep this draft, never send it automatically".into();
+        composer.mcp_prompt_check = Some((98766,format!("/v1/directs/{root}/prompt"),json!({
+            "request_id":composer.id,"prompt":composer.draft.prompt,
+            "selection":{"runner_id":RunnerId::new(),"optional_mcps":[]}
+        })));
+        app.session_prompts.insert(root,composer);
+        let ctx = egui::Context::default();
+        let presses = crate::native::enter_key_events(sdl3::keyboard::Keycode::Escape,sdl3::keyboard::Mod::NOMOD,false);
+        let _ = ctx.run(egui::RawInput {time:Some(1.0),events:[presses.clone(),presses].concat(),
+            ..Default::default()},|ctx|crate::session_interrupt::input(ctx,&mut app));
+        app.responses.insert(98766,Ok(json!({"revision":3,"required":[],"optional":[]})));
+        let mut composer = app.session_prompts.remove(&root).unwrap();
+        assert!(composer.poll_mcp_prompt(&mut app).is_none());
+        assert!(app.settings.pending.is_empty());
+        assert_eq!(composer.draft.prompt,"Keep this draft, never send it automatically");
     }
 
     #[test]

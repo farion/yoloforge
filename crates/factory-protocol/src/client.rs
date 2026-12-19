@@ -1656,6 +1656,15 @@ impl FactoryClient {
         }
     }
 
+    pub async fn pending_session_interrupts(&self, runner: RunnerId, registration: RegistrationId) -> Result<Vec<CommandId>, ClientError> {
+        match Self::decode(self.http.get(format!("{}/v1/runners/{runner}/session-interrupts", self.base))
+            .timeout(std::time::Duration::from_secs(25))
+            .header(RUNNER_HEADER, registration.to_string()).send().await).await {
+            Err(ClientError::Http { status: StatusCode::NOT_FOUND, .. }) => Ok(Vec::new()),
+            other => other,
+        }
+    }
+
     pub async fn poll_session_interrupt(
         &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
         body: &SessionInterruptPoll,

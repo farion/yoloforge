@@ -47,6 +47,33 @@ pub(in crate::store) fn chat_can_continue(previous: &RunnerCommand, current: &fa
                     prior.runner_id == current.runner_id && prior.repository_path == current.repository_path))
 }
 
+pub(in crate::store) fn predecessor_after_cancellation(command: &RunnerCommand, without_session: bool) -> Option<factory_core::CommandId> {
+    if without_session {
+        command.agent_spec.as_ref().and_then(|spec|spec.continuation.as_ref()).map(|c|c.previous_command_id)
+    } else {Some(command.id)}
+}
+
+#[test]
+fn stateless_queued_chat_prompts_skip_only_cancelled_predecessors_without_a_session() {
+    use factory_core::{CommandId,RunnerId,StreamId,ExecutionProfile,SessionContinuation};
+    let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+        "ownership_epoch":1,"kind":"run_agent","state":"failed","created_unix_ms":1,
+        "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"cancelled",
+            "profile":ExecutionProfile::default()}
+    })).unwrap();
+    assert_eq!(predecessor_after_cancellation(&command,true),None,
+        "The next queued prompt starts its own session when the first prompt was cancelled before startup");
+    assert_eq!(predecessor_after_cancellation(&command,false),Some(command.id),
+        "Never discard an existing native conversation based on a failure phase");
+    let previous = CommandId::new();
+    command.agent_spec.as_mut().unwrap().continuation=Some(SessionContinuation {
+        root_command_id:previous,previous_command_id:previous,
+    });
+    assert_eq!(predecessor_after_cancellation(&command,true),Some(previous),
+        "A cancelled unsent continuation cannot become a missing journal prerequisite");
+}
+
 #[test]
 fn stateless_chat_continues_only_in_the_current_project_checkout() {
     use factory_core::{CommandId, ProjectId, RunnerId, StreamId};

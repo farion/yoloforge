@@ -386,6 +386,8 @@ impl Store {
         let db=connection.transaction()?;
         let mut command=super::command_storage::load(&db,id)?;
         if command.runner_id!=actor() || command.state!=CommandState::Accepted {return Err(StoreError::WorkConflict);}
+        if db.query_row("SELECT EXISTS(SELECT 1 FROM session_interrupts WHERE command_id=$1 AND NOT settled)",
+            [id.to_string()], |r|r.get::<_,bool>(0))? { return Err(StoreError::WorkConflict); }
         if let Some(oid)=result_oid {
             if !valid_git_oid(oid) {return Err(StoreError::Invalid("Invalid Merger result"));}
             let project=super::work::stream(&db,command.stream_id)?.project_id;

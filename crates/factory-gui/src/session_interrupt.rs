@@ -1,66 +1,145 @@
 use crate::app::App;
-use factory_core::RunnerCommand;
-use factory_protocol::{InterruptSession, SESSION_INTERRUPT_CAPABILITY};
+use factory_protocol::InterruptSession;
 
-/// Shared by every OpenCode session surface, before TextEdit can surrender focus.
-pub(crate) fn handle(ui: &mut egui::Ui, app: &mut App, command: Option<RunnerCommand>) -> bool {
-    let key = egui::Id::new("opencode-double-escape");
-    let target = command.filter(|c| app.online && app.dialog.is_none() && app.image_preview.is_none()
-        && ui.is_enabled() && ui.is_visible() && !egui::Popup::is_any_open(ui.ctx())
-        && factory_protocol::session_interruptible(c)
-        && app.snapshot.as_deref().is_some_and(|s|
-            c.runner_id.to_string() == factory_core::FACTORY_EXECUTOR_ID
-                && s.server_capabilities.iter().any(|v| v == SESSION_INTERRUPT_CAPABILITY)
-            || s.runners.iter().any(|r| r.id == c.runner_id
-                && r.capabilities.iter().any(|v| v == SESSION_INTERRUPT_CAPABILITY))))
-        .filter(|c| !app.settings.pending.iter().any(|p| p.server == app.server
-            && p.path == format!("/v1/commands/{}/interrupt", c.session_root())));
-    let Some(command) = target else {
-        ui.ctx().data_mut(|d| d.remove::<(factory_core::CommandId, f64)>(key));
-        return false;
+use factory_core::{CommandId, RequestId};
+
+fn key() -> egui::Id { egui::Id::new("opencode-double-escape") }
+
+#[derive(Clone, Debug)]
+enum Target {
+    Command { root: CommandId, command: CommandId },
+    Preparing(CommandId),
+}
+
+fn target(app: &App) -> Option<Target> {
+    let tab = app.active_tab.checked_sub(1).and_then(|i| app.tabs.get(i))?;
+    let snapshot = app.snapshot.as_deref();
+    let direct = snapshot.and_then(|s| s.directs.iter().find(|d|
+        Some(d.id) == tab.direct_id || d.root_command_id == Some(tab.root)));
+    if let Some(command) = snapshot.and_then(|s| {
+        if let Some(direct) = direct {
+            direct.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id))
+        } else {
+            s.commands.iter().rev().find(|c| c.session_root() == tab.root
+                && factory_protocol::session_interruptible(c))
+        }
+    }).filter(|c| factory_protocol::session_interruptible(c)) {
+        return Some(Target::Command { root: command.session_root(), command: command.id });
+    }
+    if let Some(direct) = direct.filter(|d| d.state == factory_protocol::directs::DirectState::Open) {
+        if let Some(id) = direct.current_command_id.filter(|id|
+            snapshot.is_none_or(|s| !s.commands.iter().any(|c| c.id == *id))) {
+            return Some(Target::Command { root: direct.root_command_id.unwrap_or(direct.id), command: id });
+        }
+    }
+    let draft_root = direct.map_or(tab.root, |d| d.id);
+    if app.session_prompts.get(&draft_root).is_some_and(|p| p.preparing_prompt()) {
+        return Some(Target::Preparing(draft_root));
+    }
+    // The local durable request exists before the Factory receipt/command read.
+    // Choose the oldest submission, never the later prompts waiting behind it.
+    let direct_id = direct.map(|d| d.id).or(tab.direct_id)?;
+    app.settings.pending.iter().filter(|p| p.server == app.server
+        && (p.path == format!("/v1/directs/{direct_id}/prompt")
+            || p.path == format!("/v1/directs/{direct_id}/idle/prompt")))
+        .min_by_key(|p| p.id)
+        .and_then(|p| serde_json::from_value::<RequestId>(p.body["request_id"].clone()).ok())
+        .map(|request| Target::Command { root: direct_id,
+            command: factory_protocol::directs::prompt_command_id(request) })
+}
+
+pub(crate) fn hint(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<(CommandId, f64)>(key()))
+        .is_some_and(|(_, time)| ctx.input(|i| (0.0..2.0).contains(&(i.time - time))))
+}
+
+fn withdraw_local_submission(app: &mut App, command: CommandId) {
+    let Some(write) = app.settings.pending.iter().find(|p| p.server == app.server
+        && p.path.starts_with("/v1/directs/") && p.path.ends_with("/prompt")
+        && p.body["request_id"] == serde_json::json!(command)).cloned() else { return; };
+    app.settings.pending.retain(|p| p.id != write.id);
+    app.in_flight.remove(&write.id);
+    app.responses.remove(&write.id);
+    app.queued_session_prompts.retain(|(_, id), _| *id != write.id);
+    let next = RequestId::new();
+    for prompt in app.session_prompts.values_mut().filter(|p| p.request == Some(write.id)) {
+        prompt.request = None;
+        prompt.id = next;
+        prompt.dirty = true;
+    }
+    for saved in app.settings.session_prompts.iter_mut().filter(|p|
+        p.draft.server == app.server && serde_json::json!(p.id) == write.body["request_id"]) {
+        saved.id = next;
+    }
+}
+
+/// Run once at the application input boundary, before any widget or modal can
+/// consume Escape. Eligibility never depends on focus, connectivity or telemetry.
+pub(crate) fn input(ctx: &egui::Context, app: &mut App) {
+    let Some(scope) = app.active_tab.checked_sub(1).and_then(|i| app.tabs.get(i))
+        .map(|tab| tab.direct_id.unwrap_or(tab.root)) else {
+        ctx.data_mut(|d| d.remove::<(CommandId, f64)>(key()));
+        return;
     };
-    let (escapes, now) = ui.input(|i| (
+    let (escapes, now) = ctx.input(|i| (
         i.events.iter().filter(|e| matches!(e, egui::Event::Key {
             key: egui::Key::Escape, pressed: true, repeat: false, modifiers, ..
         } if *modifiers == egui::Modifiers::NONE)).count(),
         i.time,
     ));
-    let previous = ui.ctx().data(|d| d.get_temp::<(factory_core::CommandId, f64)>(key));
-    if previous.is_some_and(|(id, time)| id != command.id || now - time >= 2.0) {
-        ui.ctx().data_mut(|d| d.remove::<(factory_core::CommandId, f64)>(key));
+    let previous = ctx.data(|d| d.get_temp::<(CommandId, f64)>(key()));
+    if previous.is_some_and(|(id, time)| id != scope || now - time >= 2.0) {
+        ctx.data_mut(|d| d.remove::<(CommandId, f64)>(key()));
     }
     if escapes == 0 {
-        let remaining = ui.ctx().data(|d| d.get_temp::<(factory_core::CommandId, f64)>(key))
+        let remaining = ctx.data(|d| d.get_temp::<(CommandId, f64)>(key()))
             .map(|(_, time)| 2.0 - (now - time));
         if let Some(remaining) = remaining {
-            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(remaining.max(0.0)));
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining.max(0.0)));
         }
-        return remaining.is_some();
+        return;
     }
-    ui.input_mut(|i| { i.consume_key(egui::Modifiers::NONE, egui::Key::Escape); });
-    let previous = ui.ctx().data_mut(|d| {
-        let previous = d.get_temp::<(factory_core::CommandId, f64)>(key);
-        d.remove::<(factory_core::CommandId, f64)>(key);
+    if target(app).is_none() { return; }
+    ctx.input_mut(|i| { i.consume_key(egui::Modifiers::NONE, egui::Key::Escape); });
+    let previous = ctx.data_mut(|d| {
+        let previous = d.get_temp::<(CommandId, f64)>(key());
+        d.remove::<(CommandId, f64)>(key());
         previous
     });
     // SDL can deliver both physical presses in one frame. Do not collapse them
     // into a single boolean: the gesture must not depend on rendering speed.
-    if escapes >= 2 || previous.is_some_and(|(id, time)| id == command.id && (0.0..2.0).contains(&(now - time))) {
-        app.write(crate::tr!("Prompt abbrechen"), "POST",
-            format!("/v1/commands/{}/interrupt", command.session_root()),
-            serde_json::json!(InterruptSession { request_id: factory_core::RequestId::new(), command_id: command.id }));
-        false
+    if escapes >= 2 || previous.is_some_and(|(id, time)| id == scope && (0.0..2.0).contains(&(now - time))) {
+        match target(app) {
+            Some(Target::Preparing(root)) => {
+                if let Some(prompt) = app.session_prompts.get_mut(&root) { prompt.cancel_preparing_prompt(); }
+            }
+            Some(Target::Command { root, command }) => {
+                let path = format!("/v1/commands/{root}/interrupt");
+                if !app.settings.pending.iter().any(|p| p.server == app.server && p.path == path
+                    && p.body["command_id"] == serde_json::json!(command)) {
+                    withdraw_local_submission(app, command);
+                    app.write(crate::tr!("Prompt abbrechen"), "POST", path,
+                        serde_json::json!(InterruptSession { request_id: RequestId::new(), command_id: command }));
+                }
+            }
+            None => {}
+        }
     } else {
-        ui.ctx().data_mut(|d| d.insert_temp(key, (command.id, now)));
-        ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
-        true
+        ctx.data_mut(|d| d.insert_temp(key(), (scope, now)));
+        ctx.request_repaint_after(std::time::Duration::from_secs(2));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use factory_core::{AgentPhase, CommandState};
+    use factory_core::{AgentPhase, CommandState, RunnerCommand};
+    use factory_protocol::SESSION_INTERRUPT_CAPABILITY;
+
+    fn select_command(app: &mut App, command: &RunnerCommand) {
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0] = command.clone();
+        if app.tabs.is_empty() { app.open_session(app.settings.project.unwrap(), command.session_root()); }
+    }
 
     #[test]
     fn double_escape_in_opencode_view_preserves_prompt_draft() {
@@ -142,13 +221,11 @@ mod tests {
         command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         let ctx = egui::Context::default();
         let draw = |app: &mut App, command: &RunnerCommand, time, events| {
-            let mut hint = false;
+            select_command(app, command);
             let _ = ctx.run(egui::RawInput { time: Some(time), events, ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    hint = handle(ui, app, Some(command.clone()));
-                });
+                input(ctx, app);
             });
-            hint
+            hint(&ctx)
         };
         assert!(draw(&mut app, &command, 0.0, escape(false)));
         assert!(draw(&mut app, &command, 1.999, vec![]));
@@ -164,6 +241,7 @@ mod tests {
         assert_eq!(app.settings.pending.len(), 1);
         app.settings.pending.clear();
         command.id = factory_core::CommandId::new();
+        app.tabs[0].root = command.id;
         assert!(draw(&mut app, &command, 6.0, escape(false)));
         assert!(!draw(&mut app, &command, 7.9, escape(false)));
         assert_eq!(app.settings.pending.len(), 1);
@@ -185,8 +263,9 @@ mod tests {
             command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
             let ctx = egui::Context::default();
             let draw = |app: &mut App, command: &RunnerCommand, time, events| {
+                select_command(app, command);
                 let _ = ctx.run(egui::RawInput { time: Some(time), events, ..Default::default() }, |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| handle(ui, app, Some(command.clone())));
+                    input(ctx, app);
                 });
             };
             draw(&mut app, &command, 0.0, escape(false));
@@ -202,7 +281,7 @@ mod tests {
             if scenario == "idle" { command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded; }
             if scenario == "factory" { command.agent_spec.as_mut().unwrap().role = "reviewer".into(); }
             draw(&mut app, &command, if scenario == "timeout" { 2.0 } else { 0.2 }, escape(scenario == "repeat"));
-            if matches!(scenario, "double" | "factory-hosted" | "typing") {
+            if matches!(scenario, "double" | "factory-hosted" | "typing" | "offline" | "modal" | "idle") {
                 assert_eq!(app.settings.pending.len(), 1);
                 assert_eq!(app.settings.pending[0].path, format!("/v1/commands/{}/interrupt", command.session_root()));
                 assert_eq!(app.settings.pending[0].body["command_id"], serde_json::json!(command.id));
@@ -213,5 +292,65 @@ mod tests {
                 assert!(app.settings.pending.is_empty(), "{scenario}");
             }
         }
+    }
+
+    #[test]
+    fn application_escape_preempts_dialog_focus_and_every_delivery_phase_without_capabilities() {
+        for state in [CommandState::Pending, CommandState::Accepted] {
+            for phase in [None, Some(AgentPhase::Starting), Some(AgentPhase::Running), Some(AgentPhase::Unknown)] {
+                let mut app = crate::tests::fixture();
+                let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+                snapshot.questions.clear();
+                snapshot.runners[0].capabilities.clear();
+                snapshot.server_capabilities.clear();
+                let mut command = snapshot.commands[0].clone();
+                command.state = state;
+                command.agent_progress = phase.map(|phase| factory_core::AgentProgress {
+                    phase, session_id: command.session_id(), message_id: factory_core::agent_message_id(command.id),
+                    summary: String::new(),
+                });
+                select_command(&mut app, &command);
+                app.dialog = Some(crate::dialogs::Dialog::Read {
+                    title: "Focus must not block cancellation".into(), request: 999, path: "/test".into(),
+                });
+                let ctx = app.backend.context().clone();
+                for time in [0.1, 1.9] {
+                    let _ = ctx.run(egui::RawInput { time: Some(time), events: escape(false),
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0,900.0))),
+                        ..Default::default() }, |ctx| app.update(ctx));
+                }
+                assert_eq!(app.settings.pending.len(), 1, "{state:?} {phase:?}");
+                assert_eq!(app.settings.pending[0].body["command_id"], serde_json::json!(command.id));
+            }
+        }
+    }
+
+    #[test]
+    fn escape_before_factory_receipt_withdraws_only_current_submission_and_preserves_queue() {
+        let mut app = crate::tests::fixture();
+        let project = app.settings.project.unwrap();
+        let direct: factory_protocol::directs::Direct = serde_json::from_value(serde_json::json!({
+            "id":CommandId::new(),"project_id":project,"state":"open","created_unix_ms":1,
+            "root_command_id":null,"current_command_id":null,"selection":null,
+            "stream_id":null,"preparation_failed":false
+        })).unwrap();
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.push(direct.clone());
+        app.open_direct(&direct);
+        let first = RequestId::new();
+        let second = RequestId::new();
+        let path = format!("/v1/directs/{}/prompt",direct.id);
+        let current = app.write("current","POST",path.clone(),serde_json::json!({"request_id":first,"prompt":"current"}));
+        let queued = app.write("queued","POST",path,serde_json::json!({"request_id":second,"prompt":"queued"}));
+        let queued_write = app.settings.pending.iter().find(|p|p.id==queued).unwrap().clone();
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput { time:Some(1.0), events:[escape(false),escape(false)].concat(),
+            ..Default::default() }, |ctx|input(ctx,&mut app));
+        assert!(!app.settings.pending.iter().any(|p|p.id==current));
+        assert_eq!(serde_json::to_value(app.settings.pending.iter().find(|p|p.id==queued).unwrap()).unwrap(),
+            serde_json::to_value(queued_write).unwrap());
+        let stop = app.settings.pending.iter().find(|p|p.path.ends_with("/interrupt")).unwrap();
+        assert_eq!(stop.path,format!("/v1/commands/{}/interrupt",direct.id));
+        assert_eq!(stop.body["command_id"],serde_json::json!(CommandId(first.0)));
+        assert_eq!(app.settings.pending.len(),2);
     }
 }
