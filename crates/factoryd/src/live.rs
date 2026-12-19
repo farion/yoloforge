@@ -8,6 +8,7 @@ pub(super) struct EventCursor {
 }
 struct Feed {
     headers_only: bool,
+    desktop: Option<RequestId>,
     app: App,
     principal: Principal,
     cursor: u64,
@@ -59,6 +60,8 @@ async fn stream_response(
     let stream = futures_util::stream::unfold(
         Feed {
             headers_only,
+            desktop: headers_only.then(|| headers.get("x-factory-client-id")
+                .and_then(|value| value.to_str().ok()).and_then(|value| value.parse().ok())).flatten(),
             app,
             principal,
             cursor,
@@ -70,6 +73,9 @@ async fn stream_response(
                 let changed = store.events_changed().notified();
                 if feed.app.stopping.load(std::sync::atomic::Ordering::Relaxed) {
                     return None;
+                }
+                if let Some(desktop) = feed.desktop {
+                    feed.app.store.sync_desktop_connected(desktop);
                 }
                 let store = feed.app.store.clone();
                 let principal = feed.principal.clone();
