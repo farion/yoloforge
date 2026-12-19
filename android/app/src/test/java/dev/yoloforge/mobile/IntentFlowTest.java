@@ -14,11 +14,12 @@ public final class IntentFlowTest {
         IntentFlow flow=new IntentFlow(new JSONObject());
         JSONObject direct=new JSONObject().put("state","open").put("current_command_id","turn").put("release_agent",true);
         JSONObject run=new JSONObject().put("state","succeeded").put("kind","run_agent");
-        for(String kind:List.of("publication","admission","paused","retry")){
+        for(String kind:List.of("publication","admission","current_turn","paused","retry")){
             direct.put("queue_wait",new JSONObject().put("kind",kind).put("detail","Git fetch failed"));
             String label=switch(kind){
                 case "publication" -> "Wartet auf Git-Übernahme";
                 case "admission" -> "Wartet auf Startprüfung der Prompt-Queue";
+                case "current_turn" -> "Prompt wartet auf den aktuellen Turn";
                 case "paused" -> "Projekt pausiert";
                 default -> "Automatischer Wiederholungsversuch: Git fetch failed";
             };
@@ -33,6 +34,35 @@ public final class IntentFlowTest {
         assertEquals("Leerlauf",flow.directActivity(direct,run,true,false,true).label());
         direct.put("state","archived").put("queue_wait",new JSONObject().put("kind","publication"));
         assertEquals("Archiviert",flow.directActivity(direct,run,true,false,true).label());
+    }
+
+    @Test public void sharedServerStateOutranksNativeIdleForEveryInteractiveRole() throws Exception {
+        JSONObject direct=new JSONObject().put("state","open").put("current_command_id","turn");
+        JSONObject run=new JSONObject().put("id","turn").put("state","accepted").put("kind","run_agent");
+        JSONObject states=new JSONObject();
+        IntentFlow flow=new IntentFlow(new JSONObject().put("session_states",states));
+        JSONArray fixtures;
+        try(var stream=getClass().getResourceAsStream("/interactive-session-states.json")){
+            assertNotNull(stream);
+            fixtures=new JSONArray(new String(stream.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
+        }
+        for(String role:List.of("direct","release-agent","implementer")){
+            run.put("agent_spec",new JSONObject().put("role",role));
+            for(int i=0;i<fixtures.length();i++){
+                JSONObject fixture=fixtures.getJSONObject(i);
+                JSONObject state=fixture.getJSONObject("state");
+                states.put("turn",state);
+                var active=flow.directActivity(direct,run,true,false,false);
+                var nativeIdle=flow.directActivity(direct,run,true,false,true);
+                assertEquals(active,nativeIdle);
+                assertEquals("A delayed native outcome cannot replace the server's current turn",
+                    active,flow.directActivity(direct,run,true,false,true,"failed"));
+                assertNotEquals("Leerlauf",active.label());
+                assertEquals("needs_input".equals(state.getString("kind")),"Eingabe nötig".equals(active.label()));
+                assertEquals(fixture.getString("de"),active.label());
+                assertEquals(fixture.getBoolean("working"),active.working());
+            }
+        }
     }
 
     @Test public void pauseAndResumeUseTheIntentsOwnStreamAndCurrentReviewSource() throws Exception {

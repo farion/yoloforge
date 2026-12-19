@@ -549,6 +549,18 @@ final class IntentFlow {
                 return PhaseStatus.WAITING_INTEGRATION;
             }
         }
+        if(online&&implementer&&"accepted".equals(state)&&!runnerOffline(shown)
+            &&!List.of("Pausiert","OpenCode-Turn pausiert").contains(status)){
+            String shared=field(sessionState(shown),"kind");
+            if(!shared.isEmpty())return switch(shared){
+                case "needs_input" -> PhaseStatus.QUESTION;
+                case "waiting_turn","retry" -> PhaseStatus.WAITING_RUNNER;
+                case "failed" -> PhaseStatus.FAILED;
+                case "idle" -> PhaseStatus.IDLE;
+                case "paused" -> PhaseStatus.PAUSED;
+                default -> PhaseStatus.WORKING;
+            };
+        }
         if(online&&tab.attempts().stream().map(RunChoice::run).anyMatch(c->working(c)
             &&("finalizing".equals(phase(c))||!turnEnded.test(c))))return PhaseStatus.WORKING;
         if(tab.phase()==RunPhase.REVIEW){
@@ -759,6 +771,7 @@ final class IntentFlow {
         int color(){return failed?RED:working?BLUE:label.startsWith("Wartet auf ")?PURPLE:switch(label){
             case "Eingabe nötig" -> AMBER;
             case "Projekt pausiert" -> PURPLE;
+            case "Prompt wartet auf den aktuellen Turn" -> PURPLE;
             case "Keine Verbindung zur Factory.","Leerlauf" -> MUTED;
             default -> pillColor(label);
         };}
@@ -818,9 +831,14 @@ final class IntentFlow {
             case "publication": return new DirectActivity("Wartet auf Git-Übernahme",false);
             case "paused": return new DirectActivity("Projekt pausiert",false);
             case "admission": return new DirectActivity("Wartet auf Startprüfung der Prompt-Queue",false);
+            case "current_turn":
+                if(List.of("needs_input","retry","finalizing","recovering").contains(field(sessionState(run),"kind"))){
+                    DirectActivity current=interactiveActivity(run);
+                    if(current!=null)return current;
+                }
+                return new DirectActivity("Prompt wartet auf den aktuellen Turn",false);
             case "retry": return new DirectActivity("Automatischer Wiederholungsversuch: "+field(queueWait,"detail"),false,true);
         }
-        if(ended&&("failed".equals(outcome)||"error".equals(outcome)))return new DirectActivity("Fehlgeschlagen",false);
         if(field(direct,"current_command_id").isEmpty())return new DirectActivity("Leerlauf",false);
         String state=field(run,"state");
         JSONObject project=find("projects",field(direct,"project_id"));
@@ -835,6 +853,9 @@ final class IntentFlow {
         if(failure.isBlank()&&"failed".equals(field(result(run),"phase")))failure=field(result(run),"summary");
         if(!failure.isBlank())return new DirectActivity(failure,false,true);
         if(direct.optBoolean("preparation_failed"))return new DirectActivity("Fehlgeschlagen",false);
+        DirectActivity shared=interactiveActivity(run);
+        if(shared!=null)return shared;
+        if(ended&&("failed".equals(outcome)||"error".equals(outcome)))return new DirectActivity("Fehlgeschlagen",false);
         String retrySummary=field(child(run,"agent_progress"),"summary");
         if("accepted".equals(state)&&"unknown".equals(phase(run))&&retrySummary.startsWith("Project Engineer:"))
             return new DirectActivity(retrySummary,false,true);
@@ -861,6 +882,32 @@ final class IntentFlow {
         if("succeeded".equals(state)||"succeeded".equals(phase(run)))return new DirectActivity("Leerlauf",false);
         String step="accepted".equals(state)&&"starting".equals(phase(run))?directStartupLabel(field(child(run,"agent_progress"),"summary")):null;
         return new DirectActivity(step!=null?step:directPromptReceived(run)?"Überlege …":"Warte auf Runner-Rückmeldung",true);
+    }
+
+    private JSONObject sessionState(JSONObject run){
+        return run==null?null:child(child(snapshot,"session_states"),field(run,"id"));
+    }
+
+    DirectActivity interactiveActivity(JSONObject run){
+        JSONObject state=sessionState(run);
+        if(List.of("preparing","delivering").contains(field(state,"kind"))&&"starting".equals(phase(run))){
+            String label=directStartupLabel(field(child(run,"agent_progress"),"summary"));
+            if(label!=null)return new DirectActivity(label,true);
+        }
+        return switch(field(state,"kind")){
+            case "preparing" -> new DirectActivity("Session wird vorbereitet",true);
+            case "delivering" -> new DirectActivity("Sende Prompt an OpenCode",true);
+            case "waiting_turn" -> new DirectActivity("Prompt wartet auf den aktuellen Turn",false);
+            case "working" -> new DirectActivity("Überlege …",true);
+            case "needs_input" -> new DirectActivity("Eingabe nötig",false);
+            case "finalizing" -> new DirectActivity("Git-/Factory-Verarbeitung läuft",true);
+            case "recovering" -> new DirectActivity("Session wird wiederhergestellt",true);
+            case "paused" -> new DirectActivity("Projekt pausiert",false);
+            case "retry" -> new DirectActivity("Automatischer Wiederholungsversuch: "+field(state,"detail"),false,true);
+            case "failed" -> new DirectActivity("Fehlgeschlagen",false,true);
+            case "idle" -> new DirectActivity("Leerlauf",false);
+            default -> null;
+        };
     }
 
     private static String directStartupLabel(String summary){

@@ -1,0 +1,11 @@
+[
+  {"state":{"kind":"preparing"},"de":"Session wird vorbereitet","en":"Preparing session","working":true},
+  {"state":{"kind":"delivering"},"de":"Sende Prompt an OpenCode","en":"Sending prompt to OpenCode","working":true},
+  {"state":{"kind":"waiting_turn"},"de":"Prompt wartet auf den aktuellen Turn","en":"Prompt waiting for the current turn","working":false},
+  {"state":{"kind":"working"},"de":"Überlege …","en":"Thinking …","working":true},
+  {"state":{"kind":"needs_input"},"de":"Eingabe nötig","en":"Input needed","working":false},
+  {"state":{"kind":"finalizing"},"de":"Git-/Factory-Verarbeitung läuft","en":"Git/Factory processing","working":true},
+  {"state":{"kind":"recovering"},"de":"Session wird wiederhergestellt","en":"Recovering session","working":true},
+  {"state":{"kind":"paused"},"de":"Projekt pausiert","en":"Project paused","working":false},
+  {"state":{"kind":"retry","detail":"HTTP 503"},"de":"Automatischer Wiederholungsversuch: HTTP 503","en":"Automatic retry: HTTP 503","working":false}
+]

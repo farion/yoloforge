@@ -311,6 +311,7 @@ pub enum DirectQueueWait {
     Publication,
     Paused,
     Admission,
+    CurrentTurn,
     Retry(String),
 }
 
@@ -327,6 +328,7 @@ fn direct_queue_wait_is_optional_and_has_the_same_wire_shape_for_both_clients() 
     for (wait,wire) in [
         (DirectQueueWait::Publication,serde_json::json!({"kind":"publication"})),
         (DirectQueueWait::Admission,serde_json::json!({"kind":"admission"})),
+        (DirectQueueWait::CurrentTurn,serde_json::json!({"kind":"current_turn"})),
         (DirectQueueWait::Paused,serde_json::json!({"kind":"paused"})),
         (DirectQueueWait::Retry("fetch failed".into()),serde_json::json!({"kind":"retry","detail":"fetch failed"})),
     ] {

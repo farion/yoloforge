@@ -1082,7 +1082,7 @@ impl App {
         let sending = index.is_some_and(|index| self.tab_prompt_pending(index));
         // Native idle only describes the finished OpenCode turn. The Factory
         // may still be capturing Git or admitting an accepted follow-up.
-        if direct.queue_wait.is_some() {
+        if direct.queue_wait.is_some() || direct.current_command_id.is_some_and(|id| s.session_states.contains_key(&id)) {
             return crate::directs::status(s,direct,self.online,sending,ended);
         }
         if self.online && !sending && direct.state != factory_protocol::directs::DirectState::Archived {
@@ -2848,6 +2848,22 @@ impl App {
         let status = session_status(snapshot, run);
         if stage == "Implementer" && status == crate::tr!("Braucht Antwort") {
             return Glyph(QUESTION, AMBER, status);
+        }
+        if self.online && stage == "Implementer" && run.state == CommandState::Accepted
+            && !runner_offline_for_command(snapshot,run)
+            && ![crate::tr!("Pausiert"),crate::tr!("OpenCode-Turn pausiert")].contains(&status) {
+            if let Some(state)=snapshot.session_states.get(&run.id) {
+                use factory_protocol::interactive::InteractiveState as I;
+                return match state {
+                    I::NeedsInput=>Glyph(QUESTION,AMBER,crate::tr!("Braucht Antwort")),
+                    I::WaitingTurn=>design::RunTabStatus::waiting(crate::tr!("Prompt wartet auf den aktuellen Turn")),
+                    I::Retry(_)=>design::RunTabStatus::waiting(crate::tr!("Wartet auf Runner-Rückmeldung")),
+                    I::Failed=>Glyph(WARNING,RED,crate::tr!("Fehlgeschlagen")),
+                    I::Idle=>Idle,
+                    I::Paused=>Glyph(PAUSE,PURPLE,crate::tr!("Projekt pausiert")),
+                    _=>Working(BLUE),
+                };
+            }
         }
         if matches!(stage, "Integrator" | "Git Merge") {
             if let Some(status) = self.integration_tab_status(ticket) {

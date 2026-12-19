@@ -16,10 +16,6 @@ fn may_send_initial(admitted: bool, active: bool) -> bool {
     !admitted && !active
 }
 
-fn turn_ended(prompt: Option<f64>, idle: Option<f64>) -> bool {
-    prompt.zip(idle).is_some_and(|(prompt,idle)|idle>=prompt)
-}
-
 fn advance_maintenance_base(directory: &Path, branch: &str, base: &str,
     mut git: impl FnMut(&Path,&[&str])->Result<String>) -> Result<()> {
     ensure!(git(directory,&["symbolic-ref","--short","HEAD"])?==branch,
@@ -32,12 +28,6 @@ fn advance_maintenance_base(directory: &Path, branch: &str, base: &str,
         git(directory,&["merge","--ff-only",base])?;
     }
     Ok(())
-}
-
-fn observation_phase(finished: bool, stalled: bool, waiting: bool, active: bool) -> Option<AgentPhase> {
-    if finished {None}
-    else {Some(if stalled {AgentPhase::Unknown} else if waiting {AgentPhase::WaitingInput}
-        else if active {AgentPhase::Running} else {AgentPhase::Starting})}
 }
 
 async fn archive_execution(store: &Store, client: &OpenCodeClient, execution: &Execution,
@@ -68,28 +58,11 @@ async fn deliver_missing(client: &OpenCodeClient, session: &str, message: &str,
 
 async fn deliver_missing_input(client: &OpenCodeClient, session: &str, message: &str,
     prompt: &str, queue: bool, images: &[PromptImage], files: &[PromptFile]) -> Result<bool> {
-    let projected=client.message(session,message).await?;
-    let inbox=client.session_items(session,"inbox").await?;
-    let pending=inbox.as_array().context("Invalid Merger inbox")?.iter().find(|item|item["id"]==message);
-    if let Some(value)=projected.as_ref().or_else(||pending.map(|m|&m["payload"])) {
-        validate_input(value,prompt,images,files)?;
-        return Ok(true);
-    }
-    if client.active(session).await? {return Ok(false);}
-    if queue {client.queue_prompt_with_files(session,message,prompt,images,files).await?;}
-    else {client.prompt_with_files(session,message,prompt,images,files).await?;}
-    Ok(true)
+    client.reconcile_interactive_prompt(session,message,prompt,images,files,queue,false).await
 }
 
 fn validate_input(value: &serde_json::Value, prompt: &str, images: &[PromptImage], files: &[PromptFile]) -> Result<()> {
-    ensure!(value["text"].as_str()==Some(prompt),"Factory prompt identity differs; no replay");
-    if !images.is_empty() || !files.is_empty() || value["metadata"].get("factory_images").is_some() {
-        ensure!(value["metadata"]["factory_images"]==image_digest(images),"Factory image identity differs; no replay");
-    }
-    if !files.is_empty() || value["metadata"].get("factory_files").is_some() {
-        ensure!(value["metadata"]["factory_files"]==files_digest(files),"Factory file identity differs; no replay");
-    }
-    Ok(())
+    factory_opencode::validate_prompt_input(value,prompt,images,files)
 }
 
 fn assistant_text(message: &serde_json::Value) -> Option<String> {
@@ -370,6 +343,8 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     permissions.as_array_mut().context("Invalid Factory permissions")?.push(
         serde_json::json!({"action":"shell","resource":"git push *","effect":"deny"}));
     if observed.is_none() {
+        ensure!(!execution.prompt_admitted && !execution.prompt_attempted && agent.continuation.is_none(),
+            "Bestehende OpenCode-Session ist nicht erreichbar; automatische Wiederholung ohne neue Session oder Prompt-Ausführung");
         client.create_session(&session,path,&command.session_root().to_string(),&agent.profile.provider_id,&agent.profile.model_id,
             Some(permissions.clone()),false).await?;
     }
@@ -378,15 +353,18 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     let queued=inbox.as_array().context("Invalid Merger inbox")?.iter().find(|m|m["id"]==message);
     if let Some(value)=projected.as_ref().or_else(||queued.map(|m|&m["payload"])) {
         validate_input(value,&agent.prompt,&agent.images,&agent.files)?;
+        if !execution.prompt_admitted {
+            store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),None).map_err(store_error)?;
+        }
     } else {
         // A lost receipt is reconciled against history, inbox AND active state.
         // Never replay an admitted message or interrupt an active turn.
         let active=client.active(&session).await?;
         if execution.prompt_admitted && !active {
-            store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
-                session_id:session,message_id:message,phase:AgentPhase::Failed,
-                summary:"Bestätigte Merger-Nachricht fehlt im nativen Verlauf. Keine Wiederholung ausgeführt. Arbeitsstand prüfen und im Merger-Tab mit einem neuen Prompt fortsetzen.".into(),
-            }},None).map_err(store_error)?;
+            // A confirmed admission cannot be replayed just because a native
+            // projection is missing. Keep reconciling this same command.
+            store.factory_merger_progress(command.id,AgentPhase::Unknown,
+                "Die angenommene OpenCode-Nachricht fehlt in Verlauf und Inbox. Der Zugriff auf dieselbe Nachrichten-ID wird automatisch erneut versucht; keine erneute Ausführung.").map_err(store_error)?;
             return Ok(());
         }
         if !may_send_initial(execution.prompt_admitted,active) {
@@ -480,45 +458,57 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
                 ownership_epoch:command.ownership_epoch,answer_request:request,state}).map_err(store_error)?;
         }
     }
-    let active=client.active(&session).await?;
-    let latest=client.session(&session).await?.context("Merger native session disappeared")?;
     let waiting=questions.iter().any(|q|q.state!=QuestionState::Answered);
-    let idle=!active && inbox.as_array().context("Invalid inbox")?.is_empty() && !waiting;
-    let latest_prompt=if let Some(request)=store.factory_merger_latest_prompt(command.id).map_err(store_error)? {
-        client.message(&session,&queued_prompt_message_id(request)).await?
-    } else {projected.clone()};
-    let prompt_time=latest_prompt.as_ref().and_then(|m|m.pointer("/time/created")).and_then(|v|v.as_f64());
-    let ended=turn_ended(prompt_time,latest.pointer("/time/idle").and_then(|v|v.as_f64()));
-    let finished=idle && ended && matches!(latest["outcome"].as_str(),Some("succeeded"|"failed"|"interrupted"));
-    let stalled=idle && !ended && prompt_time.is_some_and(|time| {
-        let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0,|duration|duration.as_millis() as f64);
-        now-time>30_000.0
-    });
-    if stalled && !engineer {
-        // A service restart can leave an admitted prompt without a terminal
-        // native turn. Preserve its workspace, but release the dead job so
-        // automatic maintenance can retry in a fresh native session.
-        archive_execution(store,client,execution,false,None).await?;
-        store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
-            session_id:session,message_id:message,phase:AgentPhase::Failed,
-            summary:"OpenCode-Turn abgebrochen: Session ist inaktiv und hat kein Turn-Ergebnis. Arbeitsstand bleibt erhalten; automatische Wartung wird in einer neuen Session erneut gestartet.".into(),
-        }},None).map_err(store_error)?;
+    if client.resume_interactive_inbox(&session,usize::from(waiting),
+        |id| id == message || id.starts_with("msg_factory_queue_")).await? {
+        if execution.settlement_ready {
+            store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),None).map_err(store_error)?;
+        }
+        store.factory_merger_progress(command.id,if waiting {AgentPhase::WaitingInput} else {AgentPhase::Starting},
+            if waiting {"OpenCode wartet auf eine Antwort."} else {
+                "Angenommener Prompt wird automatisch in derselben OpenCode-Session fortgesetzt."
+            }).map_err(store_error)?;
         return Ok(());
     }
+    let target=store.factory_merger_latest_prompt(command.id).map_err(store_error)?
+        .map_or_else(||message.clone(),queued_prompt_message_id);
+    use factory_opencode::InteractiveTurn;
+    let turn=client.observe_interactive_turn(&session,&target).await?;
+    if turn==InteractiveTurn::Stopped && !execution.settlement_ready {
+        // Reuse the durable retry fence. Its deadline starts at the first idle
+        // observation, not at prompt creation: long turns must get the same
+        // projection-settlement grace as short turns. Restarts keep this fence.
+        archive_execution(store,client,execution,false,Some("execution_idle")).await?;
+        if execution.archive_complete {
+            store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),
+                Some("execution_idle")).map_err(store_error)?;
+        }
+        store.factory_merger_progress(command.id,AgentPhase::Finalizing,
+            "Die Factory wartet auf die native Ergebnisprojektion und gleicht dieselbe Ausführung nach 30 Sekunden automatisch erneut ab.").map_err(store_error)?;
+        return Ok(());
+    }
+    let finished=turn.terminal(execution.settlement_ready);
     // A native completed turn and the exact Git ancestry/cleanliness checks
     // authorize publication. Copying old session pages is not a Git gate.
-    if let Some(phase)=observation_phase(finished,stalled,waiting,active) {
-        archive_execution(store,client,execution,false,stalled.then_some("execution_idle")).await?;
+    if !finished || waiting {
+        let phase=match turn {
+            _ if waiting => AgentPhase::WaitingInput,
+            InteractiveTurn::NeedsInput=>AgentPhase::WaitingInput,
+            InteractiveTurn::Working=>AgentPhase::Running,
+            InteractiveTurn::Delivering=>AgentPhase::Starting,
+            _=>AgentPhase::Finalizing,
+        };
+        archive_execution(store,client,execution,false,None).await?;
         store.factory_merger_progress(command.id,phase,
-            if stalled {"OpenCode ist inaktiv. Die Factory wartet auf das Turn-Ergebnis."}
-            else if active && engineer {"Project Engineer führt den Auftrag im Factory-Repository aus."}
-            else if waiting && engineer {"Project Engineer wartet auf eine Antwort."}
-            else if active {"Integrator führt den Auftrag aus."} else if waiting {"Integrator wartet auf eine Antwort."}
-            else {"Integrator archiviert den Verlauf."}).map_err(store_error)?;
+            match phase {
+                AgentPhase::Running=>"OpenCode verarbeitet den Auftrag.",
+                AgentPhase::WaitingInput=>"OpenCode wartet auf eine Antwort.",
+                AgentPhase::Starting=>"Prompt wartet auf Zustellung durch OpenCode.",
+                _=>"Die Factory gleicht das native Turn-Ergebnis automatisch ab.",
+            }).map_err(store_error)?;
         return Ok(());
     }
-    let success=latest["outcome"]=="succeeded";
+    let success=turn==InteractiveTurn::Succeeded;
     if engineer {
         // The native turn is done. Capture its committed result on this same
         // executor, without waiting for another Runner or integration/archival.
@@ -534,8 +524,9 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
             return Err(anyhow::anyhow!("Engineer Git capture: {error:#}"));
         }
         let (messages,_,_)=client.excerpt(&session,&message).await?;
-        let fallback=if success {"Engineer-Auftrag beendet."} else {"Engineer-Ausführung fehlgeschlagen; Arbeitsstand bleibt erhalten."};
-        let summary=if let Some(message)=messages.iter().rev().find(|m|m.kind=="assistant") {
+        let fallback=if success {"Engineer-Auftrag beendet."} else {"OpenCode-Ausführung beendet; Session, Verlauf und Arbeitsstand bleiben erhalten. Wartende Prompts werden automatisch fortgesetzt."};
+        let summary=if matches!(turn,InteractiveTurn::Interrupted|InteractiveTurn::Stopped) {fallback.into()}
+        else if let Some(message)=messages.iter().rev().find(|m|m.kind=="assistant") {
             client.message(&session,&message.id).await?.as_ref().and_then(assistant_text)
                 .unwrap_or_else(||fallback.into())
         } else {fallback.into()};
@@ -686,6 +677,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn accepted_engineer_with_inactive_native_turn_releases_followup_without_reexecution() {
+        use factory_opencode::{interactive_turn,InteractiveTurn};
+        use factory_core::direct_recovery::{next_prompt,NextPrompt};
+        let prompt=serde_json::json!({"id":"msg_factory_original","type":"user","time":{"created":100}});
+        let native=serde_json::json!({"id":"ses_factory_original","outcome":"succeeded","time":{"idle":20,"busy":10}});
+        for role in [factory_protocol::releases::AGENT_ROLE,factory_protocol::directs::ROLE,"implementer"] {
+            assert_eq!(next_prompt(CommandKind::RunAgent,CommandState::Accepted,false,false),NextPrompt::Wait);
+            assert_eq!(interactive_turn(&prompt,&native,None,false,false,false,30100.0),InteractiveTurn::Stopped,"{role}");
+            assert!(!InteractiveTurn::Stopped.terminal(false));
+            assert!(InteractiveTurn::Stopped.terminal(true));
+            // The executor writes Failed, never Succeeded, for a stopped turn.
+            // The existing FIFO admission then continues the next saved input.
+            assert_eq!(next_prompt(CommandKind::RunAgent,CommandState::Failed,false,false),NextPrompt::StartFollowup);
+            assert_eq!(interactive_turn(&prompt,&native,None,true,false,false,30100.0),InteractiveTurn::Working);
+            assert_eq!(interactive_turn(&prompt,&native,None,false,false,true,30100.0),InteractiveTurn::NeedsInput);
+            assert_eq!(interactive_turn(&prompt,&native,None,false,true,false,30100.0),InteractiveTurn::Delivering);
+        }
+        let production=include_str!("factory_merger.rs").split("#[cfg(test)]\nmod tests").next().unwrap();
+        assert!(production.contains("client.observe_interactive_turn"));
+        assert!(production.contains("client.resume_interactive_inbox"));
+        assert!(!production.contains("stalled && !engineer"));
+    }
+
+    #[test]
     fn engineer_uses_one_persistent_repository_and_preserves_dirty_work_without_sync_gates() {
         let temp=tempfile::tempdir().unwrap();
         let source=temp.path().join("source");
@@ -722,17 +737,12 @@ mod tests {
 
     #[test]
     fn stateless_completed_merger_publishes_without_waiting_for_archive_pages() {
-        for stalled in [false,true] {
-            for waiting in [false,true] {
-                for active in [false,true] {
-                    assert_eq!(observation_phase(true,stalled,waiting,active),None);
-                }
-            }
-        }
-        assert_eq!(observation_phase(false,false,false,true),Some(AgentPhase::Running));
-        assert_eq!(observation_phase(false,false,true,false),Some(AgentPhase::WaitingInput));
-        assert_eq!(observation_phase(false,true,false,false),Some(AgentPhase::Unknown));
-        assert_eq!(observation_phase(false,false,false,false),Some(AgentPhase::Starting));
+        use factory_opencode::{interactive_turn,InteractiveTurn};
+        let prompt=serde_json::json!({"time":{"created":100}});
+        let session=serde_json::json!({"outcome":"succeeded","time":{"idle":120}});
+        assert_eq!(interactive_turn(&prompt,&session,None,false,false,false,200.0),InteractiveTurn::Succeeded);
+        assert_eq!(interactive_turn(&prompt,&session,None,true,false,false,200.0),InteractiveTurn::Working);
+        assert_eq!(interactive_turn(&prompt,&session,None,false,false,true,200.0),InteractiveTurn::NeedsInput);
     }
 
     #[tokio::test]
@@ -771,6 +781,9 @@ mod tests {
             if path.ends_with("/inbox") {
                 if mode==7 {return StatusCode::SERVICE_UNAVAILABLE.into_response();}
                 return Json(json!({"data":if mode==2 {vec![json!({"id":"msg_test","payload":{"text":"merge the reviewed commit"}})]} else {vec![]}})).into_response();
+            }
+            if path.ends_with("/form") || path.ends_with("/permission") {
+                return Json(json!({"data":[]})).into_response();
             }
             assert_eq!(path,"/api/session/active");
             if mode==8 {return StatusCode::SERVICE_UNAVAILABLE.into_response();}
@@ -886,11 +899,18 @@ mod tests {
 
     #[test]
     fn a_previous_turns_idle_receipt_cannot_finish_a_new_merger_prompt() {
-        assert!(!turn_ended(Some(200.0),Some(100.0)));
-        assert!(!turn_ended(Some(200.0),None));
-        assert!(!turn_ended(None,Some(300.0)));
-        assert!(turn_ended(Some(200.0),Some(200.0)));
-        assert!(turn_ended(Some(200.0),Some(300.0)));
+        use factory_opencode::{interactive_turn,InteractiveTurn};
+        for (prompt,idle,expected) in [
+            (Some(200.0),Some(100.0),InteractiveTurn::Recovering),
+            (Some(200.0),None,InteractiveTurn::Recovering),
+            (None,Some(300.0),InteractiveTurn::Recovering),
+            (Some(200.0),Some(200.0),InteractiveTurn::Succeeded),
+            (Some(200.0),Some(300.0),InteractiveTurn::Succeeded),
+        ] {
+            assert_eq!(interactive_turn(&serde_json::json!({"time":{"created":prompt}}),
+                &serde_json::json!({"outcome":"succeeded","time":{"idle":idle}}),
+                None,false,false,false,400.0),expected);
+        }
     }
 
     #[test]

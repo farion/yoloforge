@@ -17,6 +17,7 @@ public final class ApiOverviewTest {
         return new JSONObject().put("rows",rows)
             .put("snapshot",new JSONObject().put("boot_id","factory")
                 .put("commands",new JSONArray().put(new JSONObject().put("id","run-"+last)))
+                .put("session_states",new JSONObject().put("run-"+last,new JSONObject().put("kind","recovering")))
                 .put("intent_routing_commands",new JSONObject().put("intent-"+last,"run-"+last)))
             .put("next",more?new JSONObject().put("sort_key",last).put("id","intent-"+last):JSONObject.NULL);
     }
@@ -37,6 +38,8 @@ public final class ApiOverviewTest {
         assertEquals("intent-1",rows.getJSONObject(5).getString("id"));
         assertEquals(5,board.getJSONObject("snapshot").getJSONArray("commands").length());
         assertEquals("run-1",board.getJSONObject("snapshot").getJSONObject("intent_routing_commands").getString("intent-1"));
+        assertEquals(5,board.getJSONObject("snapshot").getJSONObject("session_states").length());
+        assertEquals("recovering",board.getJSONObject("snapshot").getJSONObject("session_states").getJSONObject("run-1").getString("kind"));
         assertTrue(board.isNull("next"));
         assertFalse(query.has("before_key"));
     }

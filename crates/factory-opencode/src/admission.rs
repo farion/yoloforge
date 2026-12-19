@@ -7,24 +7,29 @@ impl OpenCodeClient {
     /// an active turn is never interrupted to recover a missing input.
     pub async fn reconcile_materialized_prompt(&self, session: &str, message: &str,
         prompt: &str, images: &[factory_core::PromptImage], files: &[factory_core::PromptFile]) -> Result<bool> {
+        self.reconcile_interactive_prompt(session, message, prompt, images, files, false, true).await
+    }
+
+    /// Both executors use the same read-before-send and immutable input check.
+    /// Materialization is a workspace policy, not a second admission protocol.
+    pub async fn reconcile_interactive_prompt(&self, session: &str, message: &str,
+        prompt: &str, images: &[factory_core::PromptImage], files: &[factory_core::PromptFile],
+        queue: bool, materialized: bool) -> Result<bool> {
         let projected = self.message(session, message).await?;
         let inbox = self.session_items(session, "inbox").await?;
         let pending = inbox.as_array().context("Invalid OpenCode inbox")?.iter()
             .find(|item| item["id"] == message);
         if let Some(value) = projected.as_ref().or_else(|| pending.map(|item| &item["payload"])) {
-            ensure!(value["text"].as_str() == Some(prompt), "Recovered prompt text differs");
-            if !images.is_empty() || !files.is_empty() || value["metadata"].get("factory_images").is_some() {
-                ensure!(value["metadata"]["factory_images"] == factory_core::image_digest(images),
-                    "Recovered prompt images differ");
-            }
-            if !files.is_empty() || value["metadata"].get("factory_files").is_some() {
-                ensure!(value["metadata"]["factory_files"] == factory_core::files_digest(files),
-                    "Recovered prompt files differ");
-            }
+            validate_prompt_input(value, prompt, images, files)?;
             return Ok(true);
         }
         if self.active(session).await? { return Ok(false); }
-        self.prompt_with_materialized_files(session, message, prompt, images, files, false).await?;
+        for kind in ["form", "permission"] {
+            if !self.session_items(session, kind).await?.as_array()
+                .context("Invalid OpenCode questions")?.is_empty() { return Ok(false); }
+        }
+        if self.active(session).await? { return Ok(false); }
+        self.submit_prompt(session, message, prompt, images, files, queue, materialized).await?;
         Ok(true)
     }
 
@@ -50,6 +55,20 @@ impl OpenCodeClient {
         empty_log(session, &bytes)
             .map_err(|_| ObservationReadFailed("Invalid OpenCode session log".into()).into())
     }
+}
+
+pub fn validate_prompt_input(value: &serde_json::Value, prompt: &str,
+    images: &[factory_core::PromptImage], files: &[factory_core::PromptFile]) -> Result<()> {
+    ensure!(value["text"].as_str() == Some(prompt), "Recovered prompt text differs");
+    if !images.is_empty() || !files.is_empty() || value["metadata"].get("factory_images").is_some() {
+        ensure!(value["metadata"]["factory_images"] == factory_core::image_digest(images),
+            "Recovered prompt images differ");
+    }
+    if !files.is_empty() || value["metadata"].get("factory_files").is_some() {
+        ensure!(value["metadata"]["factory_files"] == factory_core::files_digest(files),
+            "Recovered prompt files differ");
+    }
+    Ok(())
 }
 
 fn empty_log(session: &str, bytes: &[u8]) -> Result<bool> {
@@ -131,6 +150,8 @@ async fn manual_prompt_recovery_keeps_identity_inputs_and_single_native_admissio
             .route("/api/session/active", get(|State(state):State<Arc<Mutex<Native>>>| async move {
                 Json(json!({"data":if state.lock().unwrap().active {json!({"ses_retry":{}})} else {json!({})}}))
             }))
+            .route("/api/session/ses_retry/form", get(||async {Json(json!({"data":[]}))}))
+            .route("/api/session/ses_retry/permission", get(||async {Json(json!({"data":[]}))}))
             .route("/api/session/ses_retry/prompt", post(|State(state):State<Arc<Mutex<Native>>>, Json(body):Json<Value>| async move {
                 let mut state=state.lock().unwrap();
                 state.posts+=1;

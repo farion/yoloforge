@@ -33,6 +33,9 @@ fn native_v2_versions_are_not_pinned_to_one_patch() {
 }
 mod excerpt;
 mod admission;
+pub use admission::validate_prompt_input;
+mod interactive;
+pub use interactive::{interactive_turn, InteractiveTurn};
 mod live_output;
 pub use live_output::LiveOutput;
 

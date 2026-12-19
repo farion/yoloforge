@@ -150,6 +150,25 @@ pub(crate) fn session_status(session: TabSessionStatus, online: bool) -> Session
     SessionTabStatus { label: label.map(Into::into), glyph, color, working: online && session == Working }
 }
 
+pub(crate) fn interactive_status(state: &factory_protocol::interactive::InteractiveState) -> SessionTabStatus {
+    use factory_protocol::interactive::InteractiveState::*;
+    let (label,color,working)=match state {
+        Preparing=>(crate::tr!("Session wird vorbereitet"),BLUE,true),
+        Delivering=>(crate::tr!("Sende Prompt an OpenCode"),BLUE,true),
+        WaitingTurn=>(crate::tr!("Prompt wartet auf den aktuellen Turn"),PURPLE,false),
+        Working=>(crate::tr!("Überlege …"),BLUE,true),
+        NeedsInput=>(crate::tr!("Eingabe nötig"),AMBER,false),
+        Finalizing=>(crate::tr!("Git-/Factory-Verarbeitung läuft"),BLUE,true),
+        Recovering=>(crate::tr!("Session wird wiederhergestellt"),BLUE,true),
+        Paused=>(crate::tr!("Projekt pausiert"),PURPLE,false),
+        Retry(detail)=>return crate::directs::activity(
+            crate::tr!("Automatischer Wiederholungsversuch: {reason}",reason=detail),RED,false),
+        Failed=>(crate::tr!("Fehlgeschlagen"),RED,false),
+        Idle=>(crate::tr!("Leerlauf"),MUTED,false),
+    };
+    crate::directs::activity(label,color,working)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
