@@ -12,6 +12,10 @@ import java.util.Map;
 /** Presentation of server-owned automation facts; never infers success from prose. */
 final class ProjectAutomation {
     static final String MERGER_CAPABILITY="factory-owned-merger-v1";
+    /** First read is a snapshot, not a new event (also after process restart). */
+    static boolean newCleanupError(String previous,String error){
+        return previous!=null&&!error.isEmpty()&&!error.equals(previous);
+    }
     static boolean mergerPrompt(String path){return path.matches("/v1/projects/[^/]+/merger/prompt");}
     static boolean mergerRetry(String path){return path.matches("/v1/projects/[^/]+/merger/retry");}
     static String blocker(String code){

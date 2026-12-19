@@ -35,6 +35,10 @@ pub struct SessionDeletion {
     pub execution: CommandId,
     pub ownership_epoch: u64,
     pub may_have_native_session: bool,
+    /// Original immutable session identity, also available after a lost local journal.
+    /// Derived from commands, never a second persisted copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_command: Option<factory_core::RunnerCommand>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -6,6 +6,15 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectAutomationTest {
+    @Test public void cleanupSnapshotsAreNotNewEventsOnLoadReloadOrRestart() {
+        String old="Session ses_old: OpenCode HTTP 503; Zugriff prüfen";
+        assertFalse(ProjectAutomation.newCleanupError(null,old));
+        assertFalse(ProjectAutomation.newCleanupError(old,old));
+        assertFalse(ProjectAutomation.newCleanupError(null,old)); // process restart
+        assertFalse(ProjectAutomation.newCleanupError(old,""));
+        assertTrue(ProjectAutomation.newCleanupError("",old));
+        assertTrue(ProjectAutomation.newCleanupError(old,"Session ses_other: offene Eingaben"));
+    }
     @Test public void cleanupDiscardsCachedHistoryAndIgnoresLatePages() throws Exception {
         var list=new ProjectAutomation.TaskList();
         var old=new JSONObject().put("tasks",new JSONArray().put(task(7,"old","integrated")));

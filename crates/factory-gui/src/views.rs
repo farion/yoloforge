@@ -2675,6 +2675,10 @@ impl App {
             });
             if menu.is_some_and(|menu| menu.inner) { return; }
         }
+        if let Some(error) = agent_actions.and_then(|role|
+            crate::project_agents::cleanup_error(self, self.tabs[index].project, role)) {
+            ui.add(egui::Label::new(RichText::new(error).color(RED)).wrap());
+        }
         let tab = &self.tabs[index];
         if let Some((s, ticket)) = intent {
             let mut runs = intent_runs(s, ticket);

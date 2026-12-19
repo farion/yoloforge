@@ -595,13 +595,18 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
         if let Ok(Some(job)) = tokio::task::block_in_place(|| store.next_project_agent_session_deletion(runner)) {
             let result = async {
                 if job.may_have_native_session {
+                    if client.session(&agent_session_id(job.root)).await?.is_none() {
+                        return Ok(());
+                    }
                     let directory = tokio::task::block_in_place(|| store.factory_agent_session_directory(job.execution)).map_err(store_error)?;
                     client.delete_idle_factory_session(&agent_session_id(job.root), &job.root.to_string(),
                         |session| session["location"]["directory"] == directory).await?;
                 }
                 Ok::<_, anyhow::Error>(())
             }.await;
-            let report = factory_protocol::project_agents::DeletionReport { error: result.err().map(|e| e.to_string()) };
+            let report = factory_protocol::project_agents::DeletionReport { error: result.err().map(|e| format!(
+                "Session {}: Löschung wartet. {e:#}. OpenCode-Zugriff und ursprünglichen Arbeitsordner prüfen; laufende Turns und offene Eingaben abschließen. Factory versucht es automatisch erneut.",
+                agent_session_id(job.root))) };
             if let Err(error) = tokio::task::block_in_place(|| store.report_project_agent_session_deletion(runner, job.root, report)) {
                 eprintln!("Integrator session deletion deferred: {error:?}");
             }
