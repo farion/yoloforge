@@ -15,6 +15,22 @@ fn scoped_merger_prompt(prompt: &str) -> bool {
     prompt.starts_with(PERSONAL_MERGER_PREFIX) || prompt.starts_with(PROJECT_MERGER_PREFIX)
 }
 
+fn requires_synced_runner_receipt(role: &str) -> bool {
+    // Interactive chats choose their Runner explicitly. Its private cache is
+    // populated on demand, independently of automatic scheduling/presence.
+    !factory_protocol::directs::is_manual_role(role)
+}
+
+#[test]
+fn stateless_manual_workspace_admission_does_not_depend_on_automatic_runner_sync() {
+    for role in [factory_protocol::directs::ROLE, factory_protocol::releases::AGENT_ROLE] {
+        assert!(!requires_synced_runner_receipt(role));
+    }
+    for role in ["", "implementer", "orchestrator", MERGER_ROLE] {
+        assert!(requires_synced_runner_receipt(role));
+    }
+}
+
 #[test]
 fn stateless_automatic_maintenance_starts_a_fresh_native_turn_context() {
     assert!(scoped_merger_prompt(&format!("{PROJECT_MERGER_PREFIX}{}", "a".repeat(40))));
@@ -751,7 +767,8 @@ impl Store {
             } else { None };
             let setup = if let Some(sync) = synced {
                 let head = sync.head.ok_or(StoreError::Invalid("Git-Projektstand fehlt; Quelle und Projektsynchronisierung prüfen"))?;
-                if super::project_sync::ready(tx, project.id, Some(owner.runner_id), &head)?.is_empty() {
+                if requires_synced_runner_receipt(role)
+                    && super::project_sync::ready(tx, project.id, Some(owner.runner_id), &head)?.is_empty() {
                     return Err(StoreError::Invalid("Runner hat den bestätigten Projektstand noch nicht; Runner und Git-Quelle prüfen"));
                 }
                 Some(ProjectSetup {

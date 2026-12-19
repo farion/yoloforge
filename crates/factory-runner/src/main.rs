@@ -997,6 +997,13 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 anyhow::bail!("Separate checkpoint review and integration were removed");
             }
             if record.command.kind == CommandKind::PrepareWorkspace {
+                // Manual chats must not race (or require) the background sync
+                // worker. Network failures leave this accepted command pending
+                // for the next pass, before any workspace or model is started.
+                project_sync::fetch_workspace_base(
+                    client, args.id, registration, &record.command,
+                    args.workspace_root.as_deref().expect("workspace root initialized"),
+                ).await?;
                 if let Some(import) = record
                     .command
                     .workspace_spec

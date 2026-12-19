@@ -314,6 +314,28 @@ pub(crate) async fn fetch_integration_commit(client: &FactoryClient, runner: Run
     tokio::task::block_in_place(|| pin_sync_commit(repo, oid))
 }
 
+/// Prepare the immutable command base, not the latest background-sync head.
+/// Only adds objects and an OID ref to the private cache; never moves a branch,
+/// marks a personal checkout synchronized, or changes an existing worktree.
+pub(crate) async fn fetch_workspace_base(client: &FactoryClient, runner: RunnerId, reg: RegistrationId,
+    command: &RunnerCommand, root: &Path,
+) -> Result<()> {
+    let Some((project, oid)) = workspace_base(command) else { return Ok(()); };
+    let cache = repo(root, project);
+    tokio::task::block_in_place(|| init(&cache, oid))?;
+    fetch_integration_commit(client, runner, reg, command, &cache, oid, None).await
+}
+
+fn workspace_base(command: &RunnerCommand) -> Option<(ProjectId, &str)> {
+    if command.kind != CommandKind::PrepareWorkspace { return None; }
+    let spec = command.workspace_spec.as_ref()?;
+    if spec.checkpoint.is_some() || spec.branch == factory_protocol::releases::AGENT_WORKSPACE {
+        return None;
+    }
+    let oid = sync_commit(&spec.setup.as_ref()?.repository_source)?;
+    Some((spec.project_id, oid))
+}
+
 async fn confirm_commit(client: &FactoryClient, runner: RunnerId, root: &Path,
     reg: RegistrationId, id: ProjectId, commit: &str, source: Option<&Path>, journal: &Path,
 ) -> Result<()> {
