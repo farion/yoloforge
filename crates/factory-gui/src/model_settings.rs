@@ -478,12 +478,9 @@ pub(crate) fn choice_with_width(
     let selected = value
         .as_ref()
         .map_or_else(|| inherited.into(), |model| label(catalog, model));
-    let response = ui.add_enabled_ui(blocked.is_none(), |ui| egui::ComboBox::from_id_salt(id)
-        .selected_text(&selected)
-        .width(width)
-        .wrap_mode(egui::TextWrapMode::Truncate)
-        .show_ui(ui, |ui| {
-            ui.set_width(ui.available_width().max(180.0));
+    let rows = 1 + catalog.iter().map(|access| access.models.len()).sum::<usize>();
+    let response = ui.add_enabled_ui(blocked.is_none(), |ui|
+        design::row_dropdown(ui, id, &selected, width, rows, |ui| {
             if design::navigation_row(ui, inherited, value.is_none(), None).clicked() {
                 changed |= value.take().is_some();
                 ui.close();
@@ -505,10 +502,7 @@ pub(crate) fn choice_with_width(
                     }
                 }
             }
-        })).inner
-        .response
-        .on_hover_text(selected)
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
+        })).inner;
     design::action_tooltip(ui, response, blocked);
     changed
 }

@@ -1719,6 +1719,53 @@ pub fn number(ui: &mut egui::Ui, value: &mut u64) -> egui::Response {
     .inner
 }
 
+/// A row picker uses the content height, not a ScrollArea's cached popup size.
+/// Only lists that exceed the space above/below the control need scrolling.
+pub(crate) fn row_dropdown(
+    ui: &mut egui::Ui, id: impl std::hash::Hash, selected: &str, width: f32,
+    rows: usize, contents: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
+    let response = ui.push_id(id, |ui| {
+        ui.add_sized(egui::vec2(width, ui.spacing().interact_size.y),
+            egui::Button::new(selected).right_text(egui_phosphor::regular::CARET_DOWN).truncate())
+    }).inner.on_hover_text(selected).on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::new(egui::WidgetType::ComboBox);
+        info.enabled = ui.is_enabled();
+        info.current_text_value = Some(selected.to_owned());
+        info
+    });
+    let frame = egui::Frame::popup(ui.style());
+    let margins = frame.total_margin().sum();
+    let screen = ui.ctx().content_rect();
+    let height = rows as f32 * LIST_ROW_HEIGHT
+        + rows.saturating_sub(1) as f32 * ui.spacing().item_spacing.y;
+    let below = (screen.bottom() - response.rect.bottom() - margins.y).max(0.0);
+    let above = (response.rect.top() - screen.top() - margins.y).max(0.0);
+    let down = height <= below || below >= above;
+    let available = if down { below } else { above };
+    egui::Popup::menu(&response).frame(frame).gap(0.0)
+        .width(response.rect.width())
+        .align(if down { egui::RectAlign::BOTTOM_START } else { egui::RectAlign::TOP_START })
+        .align_alternatives(&[])
+        .show(|ui| {
+            ui.set_width((width - margins.x).max(0.0));
+            // An Area remembers its last size. Recalculate the viewport on every
+            // frame so expanding the window or changing the options can grow it.
+            ui.set_max_height(available);
+            if height > available {
+                egui::ScrollArea::vertical().max_height(available)
+                    .min_scrolled_height(0.0).show(ui, contents);
+            } else {
+                contents(ui);
+            }
+            #[cfg(test)]
+            ui.data_mut(|d| d.insert_temp(
+                egui::Id::new(("test-row-dropdown", response.id)), (height > available, ui.min_rect())));
+        });
+    response
+}
+
 /// Same-width, flat navigation rows. Badge space is inside the hit target.
 pub fn navigation_row(
     ui: &mut egui::Ui,

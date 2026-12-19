@@ -2902,6 +2902,105 @@ fn direct_composer_can_send_while_workspace_is_preparing() {
 }
 
 #[test]
+fn direct_dropdown_fits_single_runner() {
+    use factory_protocol::directs::{Direct, DirectState, CAPABILITY};
+    let mut app = fixture();
+    app.online = true;
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.runners[0].capabilities.push(CAPABILITY.into());
+    let direct = Direct { queue_wait: None, decision_pending: false, reference: None,
+        id: CommandId::new(), project_id: s.projects[0].id, release_agent: false,
+        state: DirectState::Open, created_unix_ms: 1, stream_id: None, selection: None,
+        root_command_id: None, current_command_id: None, preparation_failed: false };
+    s.directs.push(direct.clone());
+    app.open_direct(&direct);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 750.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    draw(&mut app, vec![]);
+    let (id, button) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-direct-runner"))).unwrap();
+    draw(&mut app, click_events(button.center()));
+    for _ in 0..3 {
+        draw(&mut app, vec![]);
+        let (scrolling, content) = ctx.data(|d| d.get_temp::<(bool, egui::Rect)>(
+            egui::Id::new(("test-row-dropdown", id)))).unwrap();
+        assert!(!scrolling);
+        assert!((content.height() - design::LIST_ROW_HEIGHT).abs() <= 0.5, "{content:?}");
+    }
+}
+
+#[test]
+fn row_dropdowns_scroll_only_when_the_current_viewport_needs_it() {
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let app = fixture();
+        let ctx = app.backend.context().clone();
+        ctx.set_pixels_per_point(scale);
+        let mut selected = None;
+        // Reuse the same popup: cached small geometry must not limit later frames.
+        for (height, count) in [(420.0, 1), (900.0, 8), (420.0, 30), (900.0, 8), (420.0, 1)] {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, height));
+            let width = if count == 1 { 180.0 } else { 240.0 };
+            let mut draw = |events, open| {
+                let mut rows = vec![];
+                let mut id = egui::Id::NULL;
+                let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.add_space(height / 2.0);
+                        let response = design::row_dropdown(ui, "adaptive-picker",
+                            "Eine sehr lange Auswahl, die nur gekürzt in das Dropdown passt", width, count, |ui| {
+                            for index in 0..count {
+                                let row = design::navigation_row(ui, &format!("Option {index}"), selected == Some(index), None);
+                                rows.push((row.rect, ui.clip_rect()));
+                                if row.clicked() { selected = Some(index); ui.close(); }
+                            }
+                        });
+                        assert!(response.rect.width() <= width + 0.5, "{:?}", response.rect);
+                        id = response.id;
+                        if open { egui::Popup::open_id(ctx, id.with("popup")); }
+                    });
+                });
+                (id, rows)
+            };
+            draw(vec![], true);
+            for _ in 0..3 { draw(vec![], false); }
+            let (id, rows) = draw(vec![], false);
+            let (scrolling, _) = ctx.data(|d| d.get_temp::<(bool, egui::Rect)>(
+                egui::Id::new(("test-row-dropdown", id)))).unwrap();
+            let popup = ctx.memory(|m| m.area_rect(id.with("popup"))).unwrap();
+            assert!(screen.contains_rect(popup), "{popup:?} {screen:?}");
+            assert!((popup.width() - width).abs() <= 1.0, "{popup:?}, width={width}");
+            assert_eq!(scrolling, count == 30, "height={height}, count={count}");
+            if scrolling {
+                assert!(!rows.last().unwrap().1.contains_rect(rows.last().unwrap().0));
+                draw(vec![
+                    egui::Event::PointerMoved(popup.center()),
+                    egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, -180.0), modifiers: egui::Modifiers::NONE },
+                ], false);
+                let (_, after) = draw(vec![], false);
+                assert!(after[0].0.top() < rows[0].0.top());
+            } else {
+                for (row, clip) in &rows { assert!(clip.contains_rect(*row), "{row:?} {clip:?}"); }
+                draw(vec![
+                    egui::Event::PointerMoved(popup.center()),
+                    egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, -180.0), modifiers: egui::Modifiers::NONE },
+                ], false);
+                let (_, after) = draw(vec![], false);
+                assert_eq!(after[0].0, rows[0].0, "Fitting options must not scroll");
+                draw(click_events(after.last().unwrap().0.center()), false);
+                assert!(!egui::Popup::is_id_open(&ctx, id.with("popup")));
+            }
+            drop(draw);
+            if !scrolling { assert_eq!(selected, Some(count - 1)); }
+            egui::Popup::close_id(&ctx, id.with("popup"));
+        }
+    }
+}
+
+#[test]
 fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
     use factory_protocol::{desktop_reads::ViewQuery, directs::{Direct, DirectState, CAPABILITY}};
 

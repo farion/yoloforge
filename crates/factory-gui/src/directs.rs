@@ -352,11 +352,8 @@ fn initial_choices(controls: Option<[egui::Ui; 3]>, app: &mut App, index: usize,
             if factory_engineer {
                 runner_ui.label("Factory");
             } else { runner_ui.add_enabled_ui(blocked.is_none(), |ui| {
-                let runner = egui::ComboBox::from_id_salt(("direct-runner", direct.id))
-                    .selected_text(runner_name)
-                    .width(runner_width)
-                    .wrap_mode(egui::TextWrapMode::Truncate)
-                    .show_ui(ui, |ui| {
+                let runner = design::row_dropdown(ui, ("direct-runner", direct.id),
+                    runner_name, runner_width, runners.len(), |ui| {
                         for runner in &runners {
                             if design::navigation_row(ui, &runner.name, selected == Some(runner.id), None)
                                 .on_hover_text(&runner.name).clicked() {
@@ -364,7 +361,9 @@ fn initial_choices(controls: Option<[egui::Ui; 3]>, app: &mut App, index: usize,
                                 ui.close();
                             }
                         }
-                    }).response.on_hover_text(runner_name).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    });
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("test-direct-runner"), (runner.id, runner.rect)));
                 design::disabled_tooltip(runner, blocked);
             }); }
             let model_width = model_ui.available_width();
