@@ -75,10 +75,12 @@ fn stateless_integrator_cleanup_clears_projection_without_changing_intent_logs()
 }
 
 pub(super) fn prepared(db: &Transaction<'_>, project: ProjectId) -> Result<Option<(Workstream,RunnerCommand)>> {
-    let active: bool=db.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
-        JOIN command_agents a ON a.command_id=c.id WHERE s.project_id=$1 AND c.state IN ('pending','accepted') AND a.role=$2)
-        OR EXISTS(SELECT 1 FROM project_integrations WHERE project_id=$1 AND processing_token IS NOT NULL)",
-        params![project.to_string(),MERGER_ROLE],|r|r.get(0))?;
+    // Only the command using this shared agent worktree can occupy it.
+    // Snapshot uploads and bare-repository merges have independent storage.
+    let active: bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_mergers m
+        JOIN commands c ON c.id=m.command_id
+        WHERE m.project_id=$1 AND c.state IN ('pending','accepted'))",
+        [project.to_string()],|r|r.get(0))?;
     if active {return Ok(None);}
     if let Some((stream,prepare))=db.query_row("SELECT stream_id,prepare_id FROM project_mergers WHERE project_id=$1",
         [project.to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {
