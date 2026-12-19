@@ -423,30 +423,6 @@ fn create_bundle(repository: &Path, bundle: &str, reference: &str, _commit: &str
 }
 
 #[cfg(test)]
-// Historical bundle fixtures only. There is no Chat runtime snapshot producer.
-pub(crate) fn capture_direct(journal: &Journal, record: &mut Record, args: &Args) -> Result<()> {
-    let id = record.command.id;
-    let snapshot = crate::publication::prepared_snapshot(journal, id)?;
-    let workspace = record.command.workspace_spec.as_ref().context("Direct workspace missing")?;
-    let agent = record.command.agent_spec.as_ref().context("Direct agent missing")?;
-    let context = CheckpointContext {
-        project_id: workspace.project_id,
-        stream_id: record.command.stream_id,
-        goal: agent.user_prompt.as_ref().unwrap_or(&agent.prompt).clone(),
-        ticket_ids: vec![],
-        branch: workspace.branch.clone(),
-        predecessor_checkpoint: workspace.checkpoint.clone(),
-        profile: agent.profile.clone(),
-        knowledge: String::new(),
-        archives_may_be_incomplete: true,
-    };
-    let spec = CheckpointSpec { command_id: id, source_commands: vec![id], stopped_runtimes: vec![],
-        context: serde_json::to_value(context)?.to_string(), committed_only: true, project_result: None };
-    capture_snapshot(journal, record, args, &spec, Some(&snapshot))?;
-    Ok(())
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use clap::Parser;

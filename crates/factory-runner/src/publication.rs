@@ -839,6 +839,8 @@ pub(crate) fn cleanup_merged_worktree(j: &Journal, r: &Record, args: &Args) -> R
 }
 
 fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: &str, prepare_only: bool) -> Result<Option<PathBuf>> {
+    ensure!(!factory_protocol::directs::is_chat(&r.command),
+        "Chats have no automatic Git review, snapshot or publication");
     // Publication already journaled may be recovering after it advanced the
     // target. In that case the existing plan is the durable proof.
     let already_planned: bool = j.has_publication(r.command.id)?;
@@ -1350,11 +1352,6 @@ pub(crate) fn review_diff(journal: &Journal, id: CommandId) -> Result<String> {
     Ok(diff)
 }
 
-#[cfg(test)]
-pub(crate) fn prepared_snapshot(journal: &Journal, id: CommandId) -> Result<String> {
-    load(journal, id)?.and_then(|plan| plan.snapshot).context("Missing prepared snapshot")
-}
-
 /// A Direct confirmation covers the previewed tree, not edits made afterwards.
 pub(crate) fn verify_direct_discard_tree(journal: &Journal, command: CommandId, workspace: &Workspace,
     root: &Path) -> Result<()> {
@@ -1722,8 +1719,8 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn direct_portable_snapshot_is_journaled_and_replays_after_restart() {
-        let mut f = fixture_with(|command| {
+    async fn chat_cannot_prepare_or_publish_git_result() {
+        let f = fixture_with(|command| {
             command.agent_spec = Some(serde_json::from_value(serde_json::json!({
                 "role": factory_protocol::directs::ROLE,
                 "prompt": "Factory instructions",
@@ -1731,37 +1728,14 @@ mod tests {
                 "profile": ExecutionProfile::default()
             })).unwrap());
         }).await;
-        prepare_for_review(&f.journal, &f.record, &f.args, "Direct").unwrap().unwrap();
         let head = git(&f.work, &["rev-parse", "HEAD"]).unwrap();
         let status = git(&f.work, &["status", "--porcelain=v1"]).unwrap();
-        crate::checkpoint::capture_direct(&f.journal, &mut f.record, &f.args).unwrap();
-        let plan = f.record.checkpoint.as_ref().unwrap();
-        let context: CheckpointContext = serde_json::from_str(&plan.spec.context).unwrap();
-        let workspace = f.record.command.workspace_spec.as_ref().unwrap();
-        assert_eq!(context.goal, "Keep these edits");
-        assert_eq!(context.project_id, workspace.project_id);
-        assert_eq!(context.stream_id, f.record.command.stream_id);
-        assert_eq!(context.branch, workspace.branch);
-        assert_eq!(context.profile, f.record.command.agent_spec.as_ref().unwrap().profile);
-        let artifact = plan.artifact.clone().unwrap();
-        assert!(!crate::checkpoint::bundle_bytes(&artifact).unwrap().is_empty());
-        let reference = format!("refs/yoloforge/direct-snapshots/{}", f.record.command.id);
-        assert_eq!(git(&f.work, &["bundle", "list-heads", &git_path(Path::new(&artifact.bundle_path)).unwrap()]).unwrap(),
-            format!("{} {reference}", artifact.commit));
-        // The bundle must stand alone, with the original parent and result tree.
-        let imported = tempfile::tempdir().unwrap();
-        let imported_root = fs::canonicalize(imported.path()).unwrap();
-        crate::project_sync::init(&imported_root, &artifact.commit).unwrap();
-        workspace::git_bulk(&imported_root, &["bundle", "unbundle", &git_path(Path::new(&artifact.bundle_path)).unwrap()]).unwrap();
-        assert_eq!(git(&imported_root, &["rev-parse", &format!("{}^1", artifact.commit)]).unwrap(), artifact.parent);
-        assert_eq!(git(&imported_root, &["rev-parse", &format!("{}^{{tree}}", artifact.commit)]).unwrap(), artifact.tree);
+        assert!(prepare_for_review(&f.journal, &f.record, &f.args, "Direct").is_err());
+        assert!(publish_with_summary(&f.journal, &f.record, &f.args, "Direct").is_err());
+        assert!(!f.journal.has_publication(f.record.command.id).unwrap());
+        assert!(f.record.checkpoint.is_none());
         assert_eq!(git(&f.work, &["rev-parse", "HEAD"]).unwrap(), head);
         assert_eq!(git(&f.work, &["status", "--porcelain=v1"]).unwrap(), status);
-        drop(f.journal);
-        let reopened = Journal::open(f.args.journal.as_deref().unwrap(), &f.args.server, f.args.id).unwrap();
-        let mut restored = reopened.record(f.record.command.id).unwrap().unwrap();
-        crate::checkpoint::capture_direct(&reopened, &mut restored, &f.args).unwrap();
-        assert_eq!(restored.checkpoint.unwrap().artifact, Some(artifact));
     }
 
     #[tokio::test(flavor = "multi_thread")]

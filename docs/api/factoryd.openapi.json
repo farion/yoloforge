@@ -35327,6 +35327,17 @@
               }
             ]
           },
+          "own_process_memory_bytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "process_memory_bytes": {
             "type": "integer",
             "minimum": 0
