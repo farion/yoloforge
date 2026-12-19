@@ -33,13 +33,13 @@ Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich
 abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 
 Pill-Status (einschließlich Rahmen und Statusicons): ready = grün, working = blau,
-technical = lila, user = gelb, error = rot, inactive = grau.
+technical = gelb, user = lila, error = rot, inactive = grau.
 UI-Akzente, Log-Level und native OpenCode-Inhalte sind davon unabhängig.
 
 Die Intent-Kachel zeigt fünf Meilensteine: Eingereiht, Implementiert, Gereviewed,
 Integriert und Abgenommen. Ist nach dem Review keine Git-Übernahme nötig, gilt
 die Integrationsstufe als erledigt. Wartet ein Meilenstein auf eine Nutzeraktion,
-ist sein Icon gelb und animiert nicht.
+ist sein Icon lila und animiert nicht.
 
 | Kennung | Deutsch | English | Overview | Pill-Status |
 | --- | --- | --- | --- | --- |

@@ -62,4 +62,4 @@ weiterverarbeitet. Eine fehlgeschlagene Übernahme ohne solches Warteergebnis bl
 
 Diese Unterscheidung erfordert ein gemeinsames Server-/Runner-Update. Mit einem
 alten Runner bleiben dessen bisherigen Fehlermeldungen konservativ Fehler;
-die GUI darf sie nicht anhand von Freitext gelb umfärben.
+die GUI darf sie nicht anhand von Freitext als Nutzerinteraktion lila umfärben.

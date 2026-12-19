@@ -321,7 +321,7 @@ final class Infrastructure {
         var issues=records(runner.optJSONArray("issues"));
         boolean faulty=fresh&&issues.stream().anyMatch(issue->!isResultDeliveryIssue(issue));
         boolean deliveryPending=fresh&&issues.stream().anyMatch(Infrastructure::isResultDeliveryIssue);
-        int color=!online?MUTED:storageBlocked||faulty?RED:deliveryPending?PURPLE:fresh?GREEN:unreachable?RED:AMBER;
+        int color=!online?MUTED:storageBlocked||faulty?RED:deliveryPending?AMBER:fresh?GREEN:unreachable?RED:AMBER;
         String status=!online?"Stand veraltet":storageBlocked?"Arbeitsbereich nicht verfügbar":faulty?"Fehlerhaft":deliveryPending?RESULT_DELIVERY_PENDING:fresh?"Online":unreachable?"Nicht erreichbar":"Wartet auf Runner-Rückmeldung";
         JSONObject opencode=runner.optJSONObject("opencode");
         String runtimeVersion=field(opencode,"version");

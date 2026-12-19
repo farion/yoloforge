@@ -384,7 +384,7 @@ final class FactoryStyle {
 
     static int statusIcon(int color) {
         return color==GREEN?R.drawable.ic_check_circle:color==BLUE?R.drawable.ic_gear_six:
-            color==PURPLE?R.drawable.ic_clock:color==AMBER?R.drawable.ic_question:
+            color==AMBER?R.drawable.ic_clock:color==PURPLE?R.drawable.ic_question:
             color==RED?R.drawable.ic_warning_circle:R.drawable.ic_minus;
     }
 
@@ -394,7 +394,7 @@ final class FactoryStyle {
 
     static int labeledStatusIcon(String status,int color) {
         IntentState acceptance=IntentState.WaitingAcceptance;
-        return color==AMBER&&(acceptance.de.equals(status)||acceptance.en.equals(status))
+        return color==PURPLE&&(acceptance.de.equals(status)||acceptance.en.equals(status))
             ?R.drawable.ic_check_circle:statusIcon(color);
     }
 

@@ -137,7 +137,7 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Unicode-Zeichen als Icon-Ersatz. Icon-Aktionen erhalten lokalisierte Tooltips und
   zugängliche Namen. Icons nur einsetzen, wenn sie eine Funktion unterstützen.
   Die Statusuhr für Wartezustände ist im oberen Intent-Tab und in allen
-  Phasen-Tabs lila, unabhängig davon, welcher Tab ausgewählt ist.
+  Phasen-Tabs gelb, unabhängig davon, welcher Tab ausgewählt ist.
 - **Handlungsbedarf:** Wiederherstellungsaktionen und Factory-Rückfragen am
   betroffenen Intent anzeigen. Native OpenCode-Fragen bleiben in der Session.
   Fehlerdetails und Wiederherstellungsaktionen gehören in den scrollbaren
@@ -145,7 +145,7 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
 - Gemeinsame Abstände und Komponenten zentral ändern und mit Geometrie- und
   Interaktionstests absichern, statt einzelne Ansichten unterschiedlich zu stylen.
 - Toasts nutzen die Statusfarben der Pills: Erfolg grün, Fragen und Hinweise
-  mit Handlungsbedarf orange, Fehler rot und Informationen blau. Bei zugehörigem
+  mit Handlungsbedarf lila, allgemeine Warnungen gelb, Fehler rot und Informationen blau. Bei zugehörigem
   Projekt mit Logo steht dieses links im Toast; globale Toasts haben kein Logo.
 - **Hover und Linien:** Neutrale Buttons, Tabs und Menüs verwenden die Hoverfarbe
   aus `design::HOVER_FILL`. Blaue Primary Buttons einschließlich der Plus-Buttons

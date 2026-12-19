@@ -135,15 +135,15 @@ pub(crate) fn session_status(session: TabSessionStatus, online: bool) -> Session
     use TabSessionStatus::*;
     let (label, glyph, color) = match session {
         Idle => (None, TERMINAL_WINDOW, MUTED),
-        Queued => (Some(crate::tr!("Eingereiht")), CLOCK, PURPLE),
+        Queued => (Some(crate::tr!("Eingereiht")), CLOCK, AMBER),
         Working if online => (Some(crate::tr!("In Bearbeitung")), crate::design::status_icon(BLUE), BLUE),
         Working => (Some(crate::tr!("Keine Verbindung zur Factory.")), TERMINAL_WINDOW, MUTED),
-        NeedsAnswer => (Some(crate::tr!("Braucht Antwort")), QUESTION, AMBER),
-        Paused => (Some(crate::tr!("Pausiert")), WARNING, PURPLE),
+        NeedsAnswer => (Some(crate::tr!("Braucht Antwort")), QUESTION, PURPLE),
+        Paused => (Some(crate::tr!("Pausiert")), WARNING, AMBER),
         Closed => (Some(crate::tr!("Session geschlossen")), TERMINAL_WINDOW, MUTED),
         Stopped => (Some(crate::tr!("Runtime beendet")), TERMINAL_WINDOW, MUTED),
-        Stopping => (Some(crate::tr!("Beendigung angefordert")), WARNING, PURPLE),
-        WaitingRunner => (Some(crate::tr!("Wartet auf Runner-Rückmeldung")), CLOCK, PURPLE),
+        Stopping => (Some(crate::tr!("Beendigung angefordert")), WARNING, AMBER),
+        WaitingRunner => (Some(crate::tr!("Wartet auf Runner-Rückmeldung")), CLOCK, AMBER),
         Done => (Some(crate::tr!("Abgeschlossen")), CHECK, GREEN),
         Failed => (Some(crate::tr!("Fehlgeschlagen")), WARNING, RED),
     };
@@ -155,12 +155,12 @@ pub(crate) fn interactive_status(state: &factory_protocol::interactive::Interact
     let (label,color,working)=match state {
         Preparing=>(crate::tr!("Session wird vorbereitet"),BLUE,true),
         Delivering=>(crate::tr!("Sende Prompt an OpenCode"),BLUE,true),
-        WaitingTurn=>(crate::tr!("Prompt wartet auf den aktuellen Turn"),PURPLE,false),
+        WaitingTurn=>(crate::tr!("Prompt wartet auf den aktuellen Turn"),AMBER,false),
         Working=>(crate::tr!("Überlege …"),BLUE,true),
-        NeedsInput=>(crate::tr!("Eingabe nötig"),AMBER,false),
+        NeedsInput=>(crate::tr!("Eingabe nötig"),PURPLE,false),
         Finalizing=>(crate::tr!("Git-/Factory-Verarbeitung läuft"),BLUE,true),
         Recovering=>(crate::tr!("Session wird wiederhergestellt"),BLUE,true),
-        Paused=>(crate::tr!("Projekt pausiert"),PURPLE,false),
+        Paused=>(crate::tr!("Projekt pausiert"),AMBER,false),
         Retry(detail)=>return crate::directs::activity(
             crate::tr!("Automatischer Wiederholungsversuch: {reason}",reason=detail),RED,false),
         Failed=>(crate::tr!("Fehlgeschlagen"),RED,false),
@@ -322,7 +322,7 @@ mod tests {
         for (session, label, working, color) in [
             (TabSessionStatus::Working, crate::tr!("Überlege …"), true, BLUE),
             (TabSessionStatus::Queued, crate::tr!("Warte auf Runner"), true, BLUE),
-            (TabSessionStatus::NeedsAnswer, crate::tr!("Eingabe nötig"), false, AMBER),
+            (TabSessionStatus::NeedsAnswer, crate::tr!("Eingabe nötig"), false, PURPLE),
             (TabSessionStatus::Idle, crate::tr!("Leerlauf"), false, MUTED),
             (TabSessionStatus::Done, crate::tr!("Leerlauf"), false, MUTED),
         ] {
@@ -345,7 +345,7 @@ mod tests {
                 awaiting_title: false, session: TabSessionStatus::Queued })]);
             let status = icon(&app, 0);
             assert_eq!(status.3.as_deref(), Some(detail));
-            assert_eq!((status.2, status.1), (false, PURPLE));
+            assert_eq!((status.2, status.1), (false, AMBER));
         }
         for session in [TabSessionStatus::Idle,TabSessionStatus::Done,TabSessionStatus::Working] {
             let s=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -353,7 +353,7 @@ mod tests {
             receive(&mut app,request,vec![(key,TabStatus {intent_status:None,awaiting_title:false,session})]);
             let status=icon(&app,0);
             assert_eq!(status.3.as_deref(),Some(crate::tr!("Wartet auf Git-Übernahme")));
-            assert_eq!((status.2,status.1),(false,PURPLE));
+            assert_eq!((status.2,status.1),(false,AMBER));
         }
     }
 
@@ -395,7 +395,7 @@ mod tests {
             assert_eq!(dots.1, working);
             assert_eq!(icon(app, 0).2, working);
             assert_eq!(icon(app, 0).3.as_deref(), Some(label));
-            assert_eq!(icon(app, 0).1, if working { BLUE } else if label == crate::tr!("Leerlauf") { MUTED } else { AMBER });
+            assert_eq!(icon(app, 0).1, if working { BLUE } else if label == crate::tr!("Leerlauf") { MUTED } else { PURPLE });
         };
         app.queued_session_prompts.insert((direct.id, 1), (None, Some(root),
             crate::conversation::SubmittedPrompt::new("Hallo", std::iter::empty())));

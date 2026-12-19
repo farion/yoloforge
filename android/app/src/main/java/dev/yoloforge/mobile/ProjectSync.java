@@ -43,9 +43,9 @@ final class ProjectSync {
             return switch(this){
                 case CURRENT -> GREEN;
                 case RUNNING -> BLUE;
-                case RETRYING, QUEUED, UNKNOWN, LOCAL_BEHIND, UNAVAILABLE -> PURPLE;
-                case LOCAL_CHANGES -> PURPLE;
-                case NEEDS_INPUT -> AMBER;
+                case RETRYING, QUEUED, UNKNOWN, LOCAL_BEHIND, UNAVAILABLE -> AMBER;
+                case LOCAL_CHANGES -> AMBER;
+                case NEEDS_INPUT -> PURPLE;
                 case OFFLINE -> MUTED;
             };
         }

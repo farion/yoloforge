@@ -28,6 +28,8 @@
 
 ## Oberflächen
 
+- Statusfarben gelten einheitlich auf Desktop und Android: Rot = Fehler, Lila = Nutzerinteraktion erforderlich (Antwort, Entscheidung, Freigabe oder Abnahme), Gelb = wartend, Grün = in Ordnung/bereit, Blau = arbeitet. Grau bleibt für inaktive/neutrale Zustände. Allgemeine Warnungen und Hinweise bleiben gelb; dekorative Akzente und native OpenCode-Inhalte bleiben unverändert. Status zusätzlich durch Text und passende Symbole vermitteln, nicht allein durch Farbe.
+
 - Die OpenCode Ansicht stellt die Daten des OpenCode Servers möglichst genauso dar wie das echte OpenCode.
 - Es dürfen keine OpenCode Inhalte versteckt werden. Im Zweifel als Plaintext anzeigen.
 

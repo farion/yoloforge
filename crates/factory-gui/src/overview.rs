@@ -53,10 +53,10 @@ impl FactoryAttention {
     pub(crate) fn indicator(self) -> design::RowIndicator {
         let (icon, color, hint) = match self {
             Self::Working => return design::RowIndicator::Activity(BLUE, crate::tr!("Factory arbeitet")),
-            Self::Waiting => return design::RowIndicator::Activity(PURPLE, crate::tr!("Wartende Intents")),
+            Self::Waiting => return design::RowIndicator::Activity(AMBER, crate::tr!("Wartende Intents")),
             Self::Blocked => (icons::WARNING_CIRCLE, RED, crate::tr!("Blockierte oder fehlgeschlagene Intents")),
-            Self::Questions => (icons::QUESTION, AMBER, crate::tr!("Antwort oder Entscheidung erforderlich")),
-            Self::WaitingAcceptance => (design::ACCEPTANCE_ICON, AMBER, crate::tr!("Warten auf Abnahme")),
+            Self::Questions => (icons::QUESTION, PURPLE, crate::tr!("Antwort oder Entscheidung erforderlich")),
+            Self::WaitingAcceptance => (design::ACCEPTANCE_ICON, PURPLE, crate::tr!("Warten auf Abnahme")),
             Self::Completed => (icons::CHECK_CIRCLE, GREEN, crate::tr!("Nur erledigte Intents")),
         };
         design::RowIndicator::Status(icon, color, hint)
@@ -1661,8 +1661,8 @@ mod tests {
                         assert_eq!(tile.status_label(&s), label);
                         assert_eq!(intent_status_label(&s, &s.tickets[0]), label);
                         let tone_color = match status.pill_status() {
-                            "inactive" => MUTED, "working" => BLUE, "user" => AMBER, "error" => RED,
-                            "ready" => GREEN, "technical" => crate::app::PURPLE,
+                            "inactive" => MUTED, "working" => BLUE, "user" => crate::app::PURPLE, "error" => RED,
+                            "ready" => GREEN, "technical" => AMBER,
                             tone => panic!("Unknown canonical tone {tone}"),
                         };
                         assert_eq!(tile.color(&s), tone_color, "{} {language:?}", status.code());
@@ -2015,13 +2015,13 @@ mod tests {
         s.runners[0].capabilities.push(MERGER_CAPABILITY.into());
         let queued = card(&s, &s.tickets[0]);
         assert_eq!(queued.status_label(&s), TicketState::IntegrationQueued.label_de());
-        assert_eq!(queued.color(&s), crate::app::PURPLE);
+        assert_eq!(queued.color(&s), AMBER);
         let project = s.tickets[0].project_id;
         // The Intents navigation counts drafts only, not queued integrations.
         assert_eq!(crate::views::project_navigation_badges(&s, project, Page::Tasks),
             (vec![], String::new()));
         assert_eq!(crate::views::project_navigation_badges(&s, project, Page::Merger).0,
-            [(1, crate::app::PURPLE)]);
+            [(1, AMBER)]);
     }
 
     #[test]
@@ -2053,7 +2053,7 @@ mod tests {
         let result = card(&s, &s.tickets[0]);
         assert_eq!(result.stage, Stage::Result);
         assert!(result.success && result.failure.is_none() && !result.waiting && !result.active);
-        assert_eq!(result.color(&s), AMBER);
+        assert_eq!(result.color(&s), crate::app::PURPLE);
         let archived = Default::default();
         assert!(crate::model::session_archived_for_page(&s, &s.commands[0], Page::Merger, 0, &archived));
         assert_eq!(s.commands[0].state, CommandState::Failed);
@@ -2119,7 +2119,7 @@ mod tests {
         s.tickets[0].status = TicketState::ImplementationWaitingRunner;
         let tile = card(&s, &s.tickets[0]);
         assert_eq!(tile.status(&s), TicketState::ImplementationWaitingRunner.label_de());
-        assert_eq!(tile.color(&s), crate::app::PURPLE);
+        assert_eq!(tile.color(&s), AMBER);
 
         complete(&mut s);
         let tile = card(&s, &s.tickets[0]);
@@ -2213,7 +2213,7 @@ mod tests {
     }
 
     #[test]
-    fn session_wait_is_purple_in_intent_details_and_overview() {
+    fn session_wait_is_yellow_in_intent_details_and_overview() {
         let mut app = crate::tests::fixture();
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
         s.commands.clear();
@@ -2226,8 +2226,8 @@ mod tests {
 
         let label = TicketState::WaitingSession.label_de();
         let size = egui::vec2(1800.0, 1000.0);
-        for (page, fill) in [(Page::Tasks, crate::app::PURPLE.gamma_multiply(0.15)),
-            (Page::Overview, crate::app::PURPLE.gamma_multiply(0.45))] {
+        for (page, fill) in [(Page::Tasks, AMBER.gamma_multiply(0.15)),
+            (Page::Overview, AMBER.gamma_multiply(0.45))] {
             app.set_page(page);
             if page == Page::Tasks {
                 app.detail = Some(id);
@@ -2325,7 +2325,7 @@ mod tests {
     }
 
     #[test]
-    fn queued_intents_are_purple_and_active_orchestration_gets_a_gear() {
+    fn queued_intents_are_yellow_and_active_orchestration_gets_a_gear() {
         let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
         s.questions.clear();
         s.streams[0].ticket_ids.clear();
@@ -2795,7 +2795,7 @@ mod tests {
         };
         let selected = app.settings.project;
         let output = frame(&mut app, size, vec![]);
-        assert!(has_icon(&output, icons::QUESTION, AMBER));
+        assert!(has_icon(&output, icons::QUESTION, crate::app::PURPLE));
         assert!(ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-task", running.id)))).is_none());
         app.set_project(Some(running.project_id));
         // Let the shell observe the initial snapshot before populating the preview cache.
@@ -2819,7 +2819,7 @@ mod tests {
             egui::Shape::Rect(r) if failed_card.contains_rect(r.rect) && r.fill == RED.gamma_multiply(0.45))));
 
         app.set_project(selected);
-        assert!(has_icon(&frame(&mut app, size, vec![]), icons::QUESTION, AMBER));
+        assert!(has_icon(&frame(&mut app, size, vec![]), icons::QUESTION, crate::app::PURPLE));
     }
 
     #[test]
@@ -2962,14 +2962,14 @@ mod tests {
     }
 
     #[test]
-    fn overview_waiting_uses_a_purple_gear_unless_work_or_attention_takes_priority() {
+    fn overview_waiting_uses_a_yellow_gear_unless_work_or_attention_takes_priority() {
         let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
         let project = Some(s.tickets[0].project_id);
         let flow = FlowState::default();
         s.tickets[0].status = TicketState::WaitingRunner;
         assert_eq!(factory_attention(&s, &flow, project), Some(FactoryAttention::Waiting));
         assert!(matches!(FactoryAttention::Waiting.indicator(),
-            design::RowIndicator::Activity(color, _) if color == PURPLE));
+            design::RowIndicator::Activity(color, _) if color == AMBER));
 
         let mut other = s.tickets[0].clone();
         other.id = TicketId::new();
@@ -3400,7 +3400,7 @@ mod tests {
             "Identity stripe uses the card border color"
         );
         assert!(
-            fills.contains(&AMBER.gamma_multiply(0.45)),
+            fills.contains(&crate::app::PURPLE.gamma_multiply(0.45)),
             "Colored question pill"
         );
         assert_ne!(design::FLOW_TASK_FILL, design::FLOW_HEADER_FILL);

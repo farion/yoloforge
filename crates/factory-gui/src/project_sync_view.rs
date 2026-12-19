@@ -249,7 +249,7 @@ pub(crate) fn integrator_status(app: &App, project: ProjectId) -> Option<(&'stat
         return Some(if state.integrator.working {
             (crate::tr!("Integrator arbeitet"), BLUE)
         } else {
-            (crate::tr!("Integrator wartet"), crate::app::PURPLE)
+            (crate::tr!("Integrator wartet"), AMBER)
         });
     }
     Some(integrator_activity_status(activity,
@@ -257,7 +257,7 @@ pub(crate) fn integrator_status(app: &App, project: ProjectId) -> Option<(&'stat
 }
 
 fn integrator_activity_status(activity: &wire::IntegrationActivity, requires_input: bool) -> (&'static str, Color32) {
-    if requires_input { return (crate::tr!("Eingabe erforderlich"), AMBER); }
+    if requires_input { return (crate::tr!("Eingabe erforderlich"), crate::app::PURPLE); }
     let repairing = activity.check.as_ref().is_some_and(|check|
         matches!(check.state.as_str(), "failed" | "script_error") && check_working(check));
     if repairing || activity.working && activity.blocked {
@@ -267,7 +267,7 @@ fn integrator_activity_status(activity: &wire::IntegrationActivity, requires_inp
         return (crate::tr!("Synchronisieren"), BLUE);
     }
     if activity.blocked || activity.waiting > 0 {
-        return (crate::tr!("Warte auf Sync"), crate::app::PURPLE);
+        return (crate::tr!("Warte auf Sync"), AMBER);
     }
     (crate::tr!("Bereit"), GREEN)
 }
@@ -276,7 +276,7 @@ fn show_factory_head(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, stat
     let supports_integration = server_supports(snapshot, wire::INTEGRATION_CAPABILITY);
     // Candidates, preparation and validation do not change the current reference.
     let waiting = !state.conflict.is_empty();
-    let color = if !app.online {MUTED} else if waiting {crate::app::PURPLE}
+    let color = if !app.online {MUTED} else if waiting {AMBER}
         else if state.head.is_some() {GREEN} else {MUTED};
     let status = if !app.online {Status::Offline.label()}
         else if waiting {Status::Retrying.label()}
@@ -335,8 +335,8 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             let current=target.commit.is_some() && target.commit==state.head;
             let connected=app.online && crate::overview::now_ms().saturating_sub(target.seen_ms)<=wire::LOCAL_TARGET_FRESHNESS_MS;
             let color=if !connected {MUTED} else {match target.phase {
-                wire::TargetPhase::Syncing=>BLUE,wire::TargetPhase::LocalChanges=>crate::app::PURPLE,
-                wire::TargetPhase::Unavailable=>crate::app::PURPLE,_ if current=>GREEN,_=>crate::app::PURPLE,
+                wire::TargetPhase::Syncing=>BLUE,wire::TargetPhase::LocalChanges=>AMBER,
+                wire::TargetPhase::Unavailable=>AMBER,_ if current=>GREEN,_=>AMBER,
             }};
             let working = connected && target.phase == wire::TargetPhase::Syncing;
             let os = target.operating_system.as_deref().unwrap_or(crate::tr!("OS nicht gemeldet"));
@@ -470,9 +470,9 @@ impl Status {
     fn color(self) -> Color32 {
         match self {
             Self::NeedsInput => RED,
-            Self::LocalChanges => crate::app::PURPLE,
+            Self::LocalChanges => AMBER,
             Self::Syncing => BLUE,
-            Self::Retrying | Self::Queued | Self::Unknown | Self::LocalBehind => crate::app::PURPLE,
+            Self::Retrying | Self::Queued | Self::Unknown | Self::LocalBehind => AMBER,
             Self::Current => GREEN, Self::Offline => MUTED,
         }
     }
@@ -862,15 +862,15 @@ mod tests {
         activity.working = false;
         activity.blocked = false;
         assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Sync-Reparatur läuft"), BLUE));
-        assert_eq!(integrator_activity_status(&activity, true), (crate::tr!("Eingabe erforderlich"), AMBER));
+        assert_eq!(integrator_activity_status(&activity, true), (crate::tr!("Eingabe erforderlich"), crate::app::PURPLE));
         activity.check.as_mut().unwrap().state = "running".into();
         assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Synchronisieren"), BLUE));
         activity.check = None;
         activity.blocked = true;
-        assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Warte auf Sync"), crate::app::PURPLE));
+        assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Warte auf Sync"), AMBER));
         activity.blocked = false;
         activity.waiting = 1;
-        assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Warte auf Sync"), crate::app::PURPLE));
+        assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Warte auf Sync"), AMBER));
         activity.waiting = 0;
         assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Bereit"), GREEN));
     }
@@ -891,7 +891,7 @@ mod tests {
         assert_eq!(integrator_status(&app, project), Some((crate::tr!("Sync-Reparatur läuft"), BLUE)));
         view.requires_input = true;
         receive_status(&mut app, project, 0, Some(view));
-        assert_eq!(integrator_status(&app, project), Some((crate::tr!("Eingabe erforderlich"), AMBER)));
+        assert_eq!(integrator_status(&app, project), Some((crate::tr!("Eingabe erforderlich"), crate::app::PURPLE)));
     }
 
     #[test]
@@ -1746,20 +1746,20 @@ mod tests {
             name: "Desktop".into(), path: "/checkout".into(), commit: Some("b".repeat(40)),
             phase: wire::TargetPhase::LocalChanges,
         });
-        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, crate::app::PURPLE));
+        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, AMBER));
         app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Unavailable;
         assert!(contains(&draw(&app, 0.0), warning, RED));
         app.local_copy_status.remove(&project);
 
         let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets;
         *targets = wire::LocalTargetActivity {waiting: 1, ..Default::default()};
-        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, crate::app::PURPLE));
+        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, AMBER));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets = Default::default();
         assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CHECK_CIRCLE, GREEN));
 
         let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets;
         *targets = wire::LocalTargetActivity {waiting: 1, local_changes: true, ..Default::default()};
-        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, crate::app::PURPLE));
+        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, AMBER));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets.blocked = true;
         assert!(contains(&draw(&app, 0.0), warning, RED));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets = Default::default();
@@ -1769,7 +1769,7 @@ mod tests {
         evidence.syncing = true;
         let first = draw(&app, 0.0);
         assert!(contains(&first, egui_phosphor::regular::GEAR_SIX, BLUE));
-        assert!(!contains(&first, egui_phosphor::regular::CLOCK, AMBER));
+        assert!(!contains(&first, egui_phosphor::regular::CLOCK, crate::app::PURPLE));
         let angle = |output: &egui::FullOutput| output.shapes.iter().find_map(|s| match &s.shape {
             egui::Shape::Text(t) if t.galley.job.text == egui_phosphor::regular::GEAR_SIX => Some(t.angle),
             _ => None,
@@ -1813,7 +1813,7 @@ mod tests {
                 egui::CentralPanel::default().show(ctx, |ui| { navigation(ui, &app, false); });
             });
             assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
-                if t.galley.job.text == egui_phosphor::regular::CLOCK && t.fallback_color == crate::app::PURPLE)));
+                if t.galley.job.text == egui_phosphor::regular::CLOCK && t.fallback_color == AMBER)));
         }
         view.requires_input = true;
         receive_status(&mut app, project, 0, Some(view));
@@ -1839,7 +1839,7 @@ mod tests {
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets.blocked = true;
         assert_eq!(summary(&app), Status::NeedsInput);
         assert_eq!(Status::NeedsInput.color(), RED);
-        assert_eq!(Status::Retrying.color(), crate::app::PURPLE);
+        assert_eq!(Status::Retrying.color(), AMBER);
         assert_eq!(Status::Syncing.color(), BLUE);
         assert_eq!(Status::LocalChanges.icon(), egui_phosphor::regular::BOX_ARROW_UP);
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -1863,8 +1863,8 @@ mod tests {
             egui::Id::new(("test-sync-tile",crate::tr!("Projektstand"))))).unwrap();
         assert_eq!(color,GREEN);
         assert!(!shows(&output,crate::tr!("Wartet auf Integration")));
-        assert_eq!(Status::Retrying.color(),crate::app::PURPLE);
-        assert_eq!(Status::Queued.color(),crate::app::PURPLE);
+        assert_eq!(Status::Retrying.color(),AMBER);
+        assert_eq!(Status::Queued.color(),AMBER);
         let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
         let runner=snapshot.runners[0].id;
         snapshot.project_sync.get_mut(&project).unwrap().blocked.insert(runner.to_string(),"Earlier Git attempt".into());

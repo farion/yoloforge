@@ -1054,7 +1054,7 @@ impl App {
                 Some(Queued) => activity(crate::tr!("Warte auf Runner"), BLUE, true),
                 Some(Working) => activity(crate::tr!("Überlege …"), BLUE, true),
                 Some(Idle | Done) => activity(crate::tr!("Leerlauf"), MUTED, false),
-                Some(NeedsAnswer) => activity(crate::tr!("Eingabe nötig"), AMBER, false),
+                Some(NeedsAnswer) => activity(crate::tr!("Eingabe nötig"), crate::app::PURPLE, false),
                 Some(other) => crate::tab_activity::session_status(other, self.online),
                 None => activity(crate::tr!("Session wird geladen …"), MUTED, false),
             };
@@ -1101,12 +1101,12 @@ impl App {
                 use factory_protocol::desktop_reads::TabSessionStatus::*;
                 return match session {
                     Idle | Done => crate::directs::activity(crate::tr!("Leerlauf"), MUTED, false),
-                    NeedsAnswer => crate::directs::activity(crate::tr!("Eingabe nötig"), AMBER, false),
+                    NeedsAnswer => crate::directs::activity(crate::tr!("Eingabe nötig"), crate::app::PURPLE, false),
                     Queued => {
                         if let Some(command) = direct.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id))
                             .filter(|c| c.state == CommandState::Pending) {
                             if let Some(("runner_wait", detail)) = factory_protocol::directs::startup_step(command.agent_progress.as_ref()) {
-                                return crate::directs::activity(detail.to_owned(), crate::app::PURPLE, false);
+                                return crate::directs::activity(detail.to_owned(), AMBER, false);
                             }
                         }
                         crate::directs::activity(crate::tr!("Warte auf Runner"), BLUE, true)
@@ -1149,7 +1149,7 @@ impl App {
             if !label.is_some_and(|s| question.contains(&s)) {
                 status.label = execution_status.map(Into::into);
             }
-            status.color = AMBER;
+            status.color = crate::app::PURPLE;
             QUESTION
         } else if label == Some(crate::tr!("Diskussion: Entscheidung benötigt")) {
             ARROW_RIGHT
@@ -2847,7 +2847,7 @@ impl App {
         let stage = intent_run_stage(run);
         let status = session_status(snapshot, run);
         if stage == "Implementer" && status == crate::tr!("Braucht Antwort") {
-            return Glyph(QUESTION, AMBER, status);
+            return Glyph(QUESTION, PURPLE, status);
         }
         if self.online && stage == "Implementer" && run.state == CommandState::Accepted
             && !runner_offline_for_command(snapshot,run)
@@ -2855,12 +2855,12 @@ impl App {
             if let Some(state)=snapshot.session_states.get(&run.id) {
                 use factory_protocol::interactive::InteractiveState as I;
                 return match state {
-                    I::NeedsInput=>Glyph(QUESTION,AMBER,crate::tr!("Braucht Antwort")),
+                    I::NeedsInput=>Glyph(QUESTION,PURPLE,crate::tr!("Braucht Antwort")),
                     I::WaitingTurn=>design::RunTabStatus::waiting(crate::tr!("Prompt wartet auf den aktuellen Turn")),
                     I::Retry(_)=>design::RunTabStatus::waiting(crate::tr!("Wartet auf Runner-Rückmeldung")),
                     I::Failed=>Glyph(WARNING,RED,crate::tr!("Fehlgeschlagen")),
                     I::Idle=>Idle,
-                    I::Paused=>Glyph(PAUSE,PURPLE,crate::tr!("Projekt pausiert")),
+                    I::Paused=>Glyph(PAUSE,AMBER,crate::tr!("Projekt pausiert")),
                     _=>Working(BLUE),
                 };
             }
@@ -2905,7 +2905,7 @@ impl App {
             }
             if stage == "Implementer" {
                 if [crate::tr!("Pausiert"), crate::tr!("OpenCode-Turn pausiert"), crate::tr!("Unterbrochen")].contains(&status) {
-                    return Glyph(PAUSE, PURPLE, status);
+                    return Glyph(PAUSE, AMBER, status);
                 }
                 if runner_offline_for_command(snapshot, run) {
                     return design::RunTabStatus::waiting(crate::tr!("Wartet auf Runner-Rückmeldung"));
@@ -4180,7 +4180,7 @@ fn project_navigation_badges_with_archive(
     archived_intents: &std::collections::BTreeSet<TicketId>,
 ) -> (Vec<(usize, egui::Color32)>, String) {
     let now = crate::overview::now_ms();
-    let mut badges = [GREEN, BLUE, crate::app::PURPLE, AMBER, RED, MUTED].map(|color| (0, color));
+    let mut badges = [GREEN, BLUE, AMBER, crate::app::PURPLE, RED, MUTED].map(|color| (0, color));
     let mut statuses = BTreeMap::new();
     let mut count = |(status, color)| {
         if let Some((n, _)) = badges.iter_mut().find(|(_, badge_color)| *badge_color == color) {
@@ -4222,17 +4222,17 @@ fn session_query_role(page: Page) -> &'static str {
 
 pub(crate) fn project_activity_pill(c: &RunnerCommand) -> (&'static str, egui::Color32) {
     match c.state {
-        CommandState::Pending => (crate::tr!("Wartet auf Start"), crate::app::PURPLE),
+        CommandState::Pending => (crate::tr!("Wartet auf Start"), AMBER),
         CommandState::Succeeded => (crate::tr!("Abgeschlossen"), GREEN),
         CommandState::Failed if c.agent_progress.as_ref().is_some_and(|p|p.phase==AgentPhase::Interrupted) =>
             (crate::tr!("Abgebrochen"), MUTED),
         CommandState::Failed => (crate::tr!("Fehlgeschlagen"), MUTED),
         CommandState::Accepted => match c.agent_progress.as_ref().map(|p|p.phase) {
             Some(AgentPhase::Unknown | AgentPhase::Interrupted | AgentPhase::Failed | AgentPhase::WaitingInput) =>
-                (crate::tr!("Automatische Wiederherstellung"), crate::app::PURPLE),
+                (crate::tr!("Automatische Wiederherstellung"), AMBER),
             Some(AgentPhase::Starting) => (crate::tr!("Wird gestartet"), BLUE),
             Some(AgentPhase::Finalizing | AgentPhase::Succeeded) => (crate::tr!("Wird abgeschlossen"), BLUE),
-            None => (crate::tr!("Wartet auf Runner-Rückmeldung"), crate::app::PURPLE),
+            None => (crate::tr!("Wartet auf Runner-Rückmeldung"), AMBER),
             _ => (crate::tr!("In Bearbeitung"), BLUE),
         },
     }
@@ -4288,8 +4288,8 @@ pub(crate) fn intent_pill_color(state: TicketState) -> egui::Color32 {
     match state.pill_status() {
         "ready" => GREEN,
         "working" => BLUE,
-        "technical" => crate::app::PURPLE,
-        "user" => AMBER,
+        "technical" => AMBER,
+        "user" => crate::app::PURPLE,
         "error" => RED,
         "inactive" => MUTED,
         status => unreachable!("Invalid pill status: {status}"),
@@ -4316,25 +4316,34 @@ pub(crate) fn pill_status_color(status: &str) -> egui::Color32 {
         crate::tr!("Antwort gespeichert – wartet auf OpenCode"),crate::tr!("Merger eingereiht"),
         crate::tr!("Git Merge eingereiht"),crate::tr!("Merger wartet auf Runner"),
         crate::tr!("Git Merge wartet auf Runner"),crate::tr!("Warten auf Merger"),
-        crate::tr!("Wartet auf Ausführungsumgebung")].contains(&status) { crate::app::PURPLE }
-    else if [crate::tr!("Offen"),crate::tr!("Braucht Antwort"),
+        crate::tr!("Wartet auf Ausführungsumgebung")].contains(&status) { AMBER }
+    else if [crate::tr!("Offen"),crate::tr!("Braucht Antwort"),crate::tr!("Wartet auf Eingabe"),crate::tr!("Eingabe nötig"),
         crate::tr!("Antwort erforderlich"),crate::tr!("Unbeantwortet"),crate::tr!("Teilweise beantwortet"),
         crate::tr!("Diskussion: Antwort benötigt"),crate::tr!("Diskussion: Entscheidung benötigt"),
-        crate::tr!("Diskussion: Umsetzung einreihen"),crate::tr!("Warten auf Abnahme")].contains(&status) { AMBER }
+        crate::tr!("Diskussion: Umsetzung einreihen"),crate::tr!("Warten auf Abnahme")].contains(&status) { crate::app::PURPLE }
     else if [crate::tr!("Bereit"),crate::tr!("Fertig"),crate::tr!("Abgeschlossen"),
         crate::tr!("Beantwortet"),crate::tr!("Synchron"),crate::tr!("Verbunden")].contains(&status) { GREEN }
     else { BLUE }
 }
 
 pub(crate) fn status_color(status: &str) -> egui::Color32 {
+    if [crate::tr!("Braucht Antwort"), crate::tr!("Diskussion: Antwort benötigt"),
+        crate::tr!("Diskussion: Entscheidung benötigt"), crate::tr!("Diskussion: Umsetzung einreihen"),
+        crate::tr!("Offen"), crate::tr!("Antwort erforderlich"), crate::tr!("Antwort abgelehnt · erneut prüfen"),
+        crate::tr!("Eingabe nötig"), crate::tr!("Wartet auf Eingabe"), crate::tr!("Unbeantwortet"), crate::tr!("Teilweise beantwortet"),
+        crate::tr!("Warten auf Abnahme")].contains(&status) { return crate::app::PURPLE; }
+    if [crate::tr!("Wartend"), crate::tr!("Wartet auf Runner"), crate::tr!("Wartet auf Session"),
+        crate::tr!("Wartet auf Start"), crate::tr!("Merger wartet auf Runner"), crate::tr!("Git Merge wartet auf Runner"),
+        crate::tr!("Warten auf Session"), crate::tr!("Eingereiht"), crate::tr!("Antwort gespeichert – wartet auf OpenCode"),
+        crate::tr!("Merger eingereiht"), crate::tr!("Git Merge eingereiht"), crate::tr!("Warten auf Merger")]
+        .contains(&status) { return AMBER; }
     if [crate::tr!("Fehlgeschlagen"), crate::tr!("Git Merge fehlgeschlagen"), crate::tr!("Abgebrochen"), crate::tr!("Übernahme blockiert")].contains(&status) { RED }
     else if [
-        crate::tr!("Braucht Antwort"), crate::tr!("Diskussion: Antwort benötigt"), crate::tr!("Diskussion: Entscheidung benötigt"), crate::tr!("Diskussion: Umsetzung einreihen"), crate::tr!("Blockiert"), crate::tr!("Factory prüft den OpenCode-Lauf"),
+        crate::tr!("Blockiert"), crate::tr!("Factory prüft den OpenCode-Lauf"),
         crate::tr!("Wartet auf OpenCode"), crate::tr!("OpenCode-Modell prüfen"), crate::tr!("Wartet auf Ausführungsumgebung"),
         crate::tr!("Runner offline"), crate::tr!("Orchestrator · Runner offline"),
         crate::tr!("Unterbrochen"), crate::tr!("Pause angefordert – wartet auf Runner"),
-        crate::tr!("Offen"), crate::tr!("Abgelehnt"),
-        crate::tr!("Antwort erforderlich"), crate::tr!("Antwort abgelehnt · erneut prüfen"),
+        crate::tr!("Abgelehnt"),
         crate::tr!("Wartet auf Wiederholung"), crate::tr!("Orchestrator wartet"),
         crate::tr!("Merger-Wiederaufnahme braucht einen neueren Runner"),
         crate::tr!("Runner unterstützt Merger nicht"), crate::tr!("Runner unterstützt Git Merge nicht"),
@@ -4343,15 +4352,12 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
     else if [
         crate::tr!("In Bearbeitung"), crate::tr!("Wird gestartet"), crate::tr!("Abgeschlossen"),
         crate::tr!("Fertig"),
-        crate::tr!("Wartend"), crate::tr!("Wartet auf Runner"), crate::tr!("Wartet auf Session"),
-        crate::tr!("Wartet auf Start"), crate::tr!("Merger wartet auf Runner"), crate::tr!("Git Merge wartet auf Runner"), crate::tr!("Warten auf Session"),
     ].contains(&status) { GREEN }
     else if [
-        crate::tr!("Eingereiht"), crate::tr!("Antwort gespeichert – wartet auf OpenCode"), crate::tr!("Merger eingereiht"), crate::tr!("Git Merge eingereiht"),
         crate::tr!("Wird vorbereitet"), crate::tr!("Orchestrator prüft"), crate::tr!("Wird abgeschlossen"),
         crate::tr!("Wird fortgesetzt"), crate::tr!("In Validierung"), crate::tr!("Review"),
         crate::tr!("Dispatching"), crate::tr!("Initialisiere OpenCode"), crate::tr!("Implementieren"),
-        crate::tr!("Mergen"), crate::tr!("Git Merge läuft"), crate::tr!("Warten auf Merger"),
+        crate::tr!("Mergen"), crate::tr!("Git Merge läuft"),
     ].contains(&status) { BLUE }
     else { MUTED }
 }

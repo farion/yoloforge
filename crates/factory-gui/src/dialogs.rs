@@ -232,7 +232,7 @@ impl RunnerEditor {
                 let (deliveries, issues): (Vec<_>, Vec<_>) = issues.iter()
                     .partition(|issue| crate::infrastructure::is_result_delivery_issue(issue));
                 if !deliveries.is_empty() {
-                    ui.colored_label(crate::app::PURPLE, crate::tr!("Ergebnisübertragung ausstehend"));
+                    ui.colored_label(AMBER, crate::tr!("Ergebnisübertragung ausstehend"));
                     ui.label(crate::infrastructure::result_delivery_notice());
                     egui::CollapsingHeader::new(crate::tr!("Technische Details")).id_salt("result-delivery").show(ui, |ui| {
                         for issue in deliveries {
@@ -240,7 +240,7 @@ impl RunnerEditor {
                         }
                     });
                 }
-                let (read_failures, other): (Vec<_>, Vec<_>) = issues.iter()
+                let (read_failures, other): (Vec<&RunnerIssue>, Vec<&RunnerIssue>) = issues.into_iter()
                     .partition(|issue| crate::infrastructure::is_opencode_read_transport_issue(issue));
                 if !read_failures.is_empty() {
                     ui.colored_label(RED, crate::infrastructure::opencode_read_notice());

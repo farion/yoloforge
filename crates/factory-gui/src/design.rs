@@ -52,8 +52,8 @@ pub fn status_icon(color: Color32) -> &'static str {
     use egui_phosphor::regular as icons;
     if color == GREEN { icons::CHECK_CIRCLE }
     else if color == BLUE { icons::GEAR_SIX }
-    else if color == PURPLE { icons::CLOCK }
-    else if color == AMBER { icons::QUESTION }
+    else if color == AMBER { icons::CLOCK }
+    else if color == PURPLE { icons::QUESTION }
     else if color == RED { icons::WARNING_CIRCLE }
     else { icons::MINUS }
 }
@@ -63,7 +63,7 @@ pub(crate) const ACCEPTANCE_ICON: &str = egui_phosphor::regular::CHECK_CIRCLE;
 
 pub(crate) fn labeled_status_icon(label: &str, color: Color32) -> &'static str {
     let acceptance = factory_core::TicketState::WaitingAcceptance;
-    if color == crate::app::AMBER && [acceptance.label_de(), acceptance.label_en()].contains(&label) {
+    if color == crate::app::PURPLE && [acceptance.label_de(), acceptance.label_en()].contains(&label) {
         ACCEPTANCE_ICON
     } else {
         status_icon(color)
@@ -274,7 +274,7 @@ impl IntentMilestones {
     }
 
     fn color(&self, index: usize, pulse: f32) -> Color32 {
-        if self.input == Some(index) { crate::app::AMBER }
+        if self.input == Some(index) { crate::app::PURPLE }
         else if index < self.completed { crate::app::GREEN }
         else if index == self.completed && self.working { crate::app::BLUE.gamma_multiply(pulse) }
         else { Color32::from_gray(128) }
@@ -317,16 +317,16 @@ fn intent_milestone_active_icon_fades_blue() {
 #[cfg(test)]
 #[test]
 fn intent_milestone_input_overrides_gray_and_green_without_pulsing() {
-    use crate::app::{AMBER, GREEN};
+    use crate::app::{PURPLE, GREEN};
     use factory_core::TicketState::*;
     let gray = Color32::from_gray(128);
     for (state, colors) in [
-        (DispatchBlocked, [AMBER, gray, gray, gray, gray]),
-        (ImplementationNeedsReply, [GREEN, AMBER, gray, gray, gray]),
-        (ValidationNeedsReply, [GREEN, GREEN, AMBER, gray, gray]),
-        (MergerExhausted, [GREEN, GREEN, GREEN, AMBER, gray]),
-        (WaitingAcceptance, [GREEN, GREEN, GREEN, GREEN, AMBER]),
-        (TargetMainConfirmed, [GREEN, GREEN, GREEN, GREEN, AMBER]),
+        (DispatchBlocked, [PURPLE, gray, gray, gray, gray]),
+        (ImplementationNeedsReply, [GREEN, PURPLE, gray, gray, gray]),
+        (ValidationNeedsReply, [GREEN, GREEN, PURPLE, gray, gray]),
+        (MergerExhausted, [GREEN, GREEN, GREEN, PURPLE, gray]),
+        (WaitingAcceptance, [GREEN, GREEN, GREEN, GREEN, PURPLE]),
+        (TargetMainConfirmed, [GREEN, GREEN, GREEN, GREEN, PURPLE]),
         (Accepted, [GREEN; 5]),
         (ImplementationWaitingRunner, [GREEN, gray, gray, gray, gray]),
         (ValidationQueued, [GREEN, GREEN, gray, gray, gray]),
@@ -334,7 +334,7 @@ fn intent_milestone_input_overrides_gray_and_green_without_pulsing() {
         let milestones = IntentMilestones::new(state, false);
         assert_eq!(std::array::from_fn(|i| milestones.color(i, 0.35)), colors, "{state:?}");
         assert_eq!(milestones.summary().matches(crate::tr!("Nutzeraktion erforderlich")).count(),
-            usize::from(colors.contains(&AMBER)), "{state:?}");
+            usize::from(colors.contains(&PURPLE)), "{state:?}");
     }
     assert!(IntentMilestones::new(WaitingAcceptance, false).summary().contains(crate::tr!("Nicht nötig")));
 }
@@ -928,7 +928,7 @@ pub enum RunTabStatus {
 
 impl RunTabStatus {
     pub(crate) fn waiting(label: &'static str) -> Self {
-        let color = crate::app::PURPLE;
+        let color = crate::app::AMBER;
         Self::Glyph(status_icon(color), color, label)
     }
 
@@ -2919,8 +2919,8 @@ mod tests {
                 ("YOLO-269: Abgeschlossen", crate::app::GREEN),
                 ("In Bearbeitung", crate::app::BLUE),
                 ("Review", crate::app::BLUE),
-                ("Wartet auf Rückfrage", crate::app::AMBER),
-                ("Wartet auf Runner", crate::app::PURPLE),
+                ("Wartet auf Rückfrage", crate::app::PURPLE),
+                ("Wartet auf Runner", crate::app::AMBER),
                 ("Fehlgeschlagen", crate::app::RED),
                 ("Abgebrochen", crate::app::MUTED),
             ].into_iter().enumerate() {
@@ -3051,7 +3051,7 @@ mod tests {
                         session_choice(
                             ui,
                             "Kurz",
-                            Some(("Braucht Antwort", crate::app::AMBER)),
+                            Some(("Braucht Antwort", crate::app::PURPLE)),
                             true,
                         );
                     });

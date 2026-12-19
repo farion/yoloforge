@@ -320,7 +320,7 @@ final class ProjectAutomation {
             case "succeeded" -> FactoryStyle.GREEN;
             case "failed", "script_error" -> FactoryStyle.RED;
             case "running" -> FactoryStyle.BLUE;
-            default -> FactoryStyle.PURPLE;
+            default -> FactoryStyle.AMBER;
         };
     }
     static String details(JSONObject run) {

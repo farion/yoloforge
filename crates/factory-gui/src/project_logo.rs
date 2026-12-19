@@ -419,7 +419,7 @@ mod tests {
                         egui::Shape::Text(text) if row.contains(text.pos)
                             && text.galley.text() == design::ACCEPTANCE_ICON
                             // Popup fade applies to the shape; the layout stores the status color.
-                            && text.galley.job.sections.iter().any(|section| section.format.color == crate::app::AMBER))));
+                            && text.galley.job.sections.iter().any(|section| section.format.color == crate::app::PURPLE))));
                     break row.center();
                 }
                 assert!(std::time::Instant::now() < deadline, "Visible project logo was not painted: {row:?} vs {clip:?}");

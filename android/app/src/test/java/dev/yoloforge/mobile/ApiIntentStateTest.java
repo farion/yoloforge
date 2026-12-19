@@ -76,7 +76,7 @@ public final class ApiIntentStateTest {
         assertEquals("Waiting for release",state.label(false));
         assertEquals("Orchestrator",state.column);
         assertEquals("backlog",state.lifecycle);
-        assertEquals(FactoryStyle.PURPLE,IntentFlow.intentColor(ticket));
+        assertEquals(FactoryStyle.AMBER,IntentFlow.intentColor(ticket));
         assertFalse(state.requiresAttention());
         assertFalse(state.permits("answer"));
         Api.validateIntentResponse("POST","/v1/tasks",ticket);

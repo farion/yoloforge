@@ -364,13 +364,13 @@ fn prompt_targets_root(request: &PendingWrite, tab: &SessionTab, root: CommandId
 pub const AMBER: Color32 = Color32::from_rgb(244, 190, 84);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ToastKind { Info, Success, Warning, Error }
+pub(crate) enum ToastKind { Info, Success, Warning, Action, Error }
 
 impl ToastKind {
     fn severity(self) -> Severity {
         match self {
             Self::Info | Self::Success => Severity::Info,
-            Self::Warning => Severity::Warn,
+            Self::Warning | Self::Action => Severity::Warn,
             Self::Error => Severity::Error,
         }
     }
@@ -380,6 +380,7 @@ impl ToastKind {
             Self::Info => BLUE,
             Self::Success => GREEN,
             Self::Warning => AMBER,
+            Self::Action => PURPLE,
             Self::Error => RED,
         }
     }
@@ -3057,7 +3058,7 @@ impl App {
                                 {
                                     if !self.notification_needs_attention(n) { continue; }
                                     let label = self.notification_label(n);
-                                    self.project_notice(ToastKind::Warning, n.project_id, label);
+                                    self.project_notice(ToastKind::Action, n.project_id, label);
                                 }
                             }
                             self.latest_notification = self
@@ -5217,6 +5218,7 @@ mod remembered_connection_tests {
             (ToastKind::Info, Severity::Info, "info"),
             (ToastKind::Success, Severity::Info, "success"),
             (ToastKind::Warning, Severity::Warn, "warning"),
+            (ToastKind::Action, Severity::Warn, "action"),
             (ToastKind::Error, Severity::Error, "error"),
         ];
         for (kind, _, text) in cases {

@@ -46,7 +46,7 @@ final class IntentFlow {
     }
 
     enum MilestoneStatus {
-        INPUT(AMBER,R.string.milestone_input), COMPLETE(GREEN,R.string.milestone_complete),
+        INPUT(PURPLE,R.string.milestone_input), COMPLETE(GREEN,R.string.milestone_complete),
         NOT_NEEDED(GREEN,R.string.milestone_not_needed), WORKING(BLUE,R.string.milestone_working),
         OPEN(0xff808080,R.string.milestone_open);
         final int color,label;
@@ -489,13 +489,13 @@ final class IntentFlow {
     }
     enum PhaseStatus {
         WORKING(R.drawable.ic_gear_six,BLUE,R.string.phase_working),
-        ACCEPTANCE(R.drawable.ic_check_circle,AMBER,R.string.phase_acceptance),
+        ACCEPTANCE(R.drawable.ic_check_circle,PURPLE,R.string.phase_acceptance),
         FINISHED(R.drawable.ic_check_circle,GREEN,R.string.phase_finished),
         APPROVED(R.drawable.ic_check_circle,GREEN,R.string.phase_approved),
         NOT_APPROVED(R.drawable.ic_x,RED,R.string.phase_not_approved),
         FAILED(R.drawable.ic_x,RED,R.string.phase_failed),
-        QUESTION(R.drawable.ic_question,AMBER,R.string.phase_question),
-        PAUSED(R.drawable.ic_pause,PURPLE,R.string.phase_paused),
+        QUESTION(R.drawable.ic_question,PURPLE,R.string.phase_question),
+        PAUSED(R.drawable.ic_pause,AMBER,R.string.phase_paused),
         QUEUED(R.string.phase_queued),
         WAITING_RUNNER(R.string.phase_waiting_runner),
         WAITING_REVIEW(R.string.phase_waiting_review),
@@ -503,7 +503,7 @@ final class IntentFlow {
         BLOCKED(R.drawable.ic_warning_circle,RED,R.string.phase_blocked),
         IDLE(0,MUTED,R.string.phase_idle);
         final int icon,color,label;
-        PhaseStatus(int waitingLabel){this(R.drawable.ic_clock,PURPLE,waitingLabel);}
+        PhaseStatus(int waitingLabel){this(R.drawable.ic_clock,AMBER,waitingLabel);}
         PhaseStatus(int icon,int color,int label){this.icon=icon;this.color=color;this.label=label;}
     }
     PhaseStatus headerActivity(JSONObject ticket,boolean online,java.util.function.Predicate<JSONObject> turnEnded){
@@ -768,10 +768,10 @@ final class IntentFlow {
     }
     record DirectActivity(String label,boolean working,boolean failed) {
         DirectActivity(String label,boolean working){this(label,working,false);}
-        int color(){return failed?RED:working?BLUE:label.startsWith("Wartet auf ")?PURPLE:switch(label){
-            case "Eingabe nötig" -> AMBER;
-            case "Projekt pausiert" -> PURPLE;
-            case "Prompt wartet auf den aktuellen Turn" -> PURPLE;
+        int color(){return failed?RED:working?BLUE:label.startsWith("Wartet auf ")?AMBER:switch(label){
+            case "Eingabe nötig" -> PURPLE;
+            case "Projekt pausiert" -> AMBER;
+            case "Prompt wartet auf den aktuellen Turn" -> AMBER;
             case "Keine Verbindung zur Factory.","Leerlauf" -> MUTED;
             default -> pillColor(label);
         };}
@@ -783,8 +783,8 @@ final class IntentFlow {
 
     enum DirectsAttention {
         IDLE(0,BLUE,"Leerlauf"), WORKING(R.drawable.ic_gear_six,BLUE,"Arbeitende Sessions"),
-        WORKING_NEEDS_INPUT(R.drawable.ic_gear_six,AMBER,"Eingabe nötig"),
-        NEEDS_INPUT(R.drawable.ic_question,AMBER,"Eingabe nötig");
+        WORKING_NEEDS_INPUT(R.drawable.ic_gear_six,PURPLE,"Eingabe nötig"),
+        NEEDS_INPUT(R.drawable.ic_question,PURPLE,"Eingabe nötig");
         final int icon,color;
         final String hint;
         DirectsAttention(int icon,int color,String hint){this.icon=icon;this.color=color;this.hint=hint;}
@@ -1043,7 +1043,7 @@ final class IntentFlow {
     static int activityColor(JSONObject command){
         if("succeeded".equals(field(command,"state")))return GREEN;
         if("failed".equals(field(command,"state")))return MUTED;
-        return "pending".equals(field(command,"state"))||Set.of("","unknown","interrupted","failed","waiting_input").contains(phase(command))?PURPLE:BLUE;
+        return "pending".equals(field(command,"state"))||Set.of("","unknown","interrupted","failed","waiting_input").contains(phase(command))?AMBER:BLUE;
     }
     static int intentColor(JSONObject ticket){
         return stateColor(state(ticket));
@@ -1052,17 +1052,17 @@ final class IntentFlow {
         return switch(state.pillStatus()){
             case "ready" -> GREEN;
             case "working" -> BLUE;
-            case "technical" -> PURPLE;
-            case "user" -> AMBER;
+            case "technical" -> AMBER;
+            case "user" -> PURPLE;
             case "error" -> RED;
             case "inactive" -> MUTED;
             default -> throw new IncompatibleServer();
         };
     }
     enum OverviewAttention {
-        COMPLETED(GREEN,"Bereit"), WAITING_ACCEPTANCE(AMBER,IntentState.WaitingAcceptance.de),
-        WAITING(PURPLE,"Intents warten auf Technik"), WORKING(BLUE,"Factory arbeitet"),
-        QUESTIONS(AMBER,"Antwort oder Entscheidung erforderlich"),
+        COMPLETED(GREEN,"Bereit"), WAITING_ACCEPTANCE(PURPLE,IntentState.WaitingAcceptance.de),
+        WAITING(AMBER,"Intents warten auf Technik"), WORKING(BLUE,"Factory arbeitet"),
+        QUESTIONS(PURPLE,"Antwort oder Entscheidung erforderlich"),
         BLOCKED(RED,"Fehler beheben");
 
         final int color;
@@ -1107,7 +1107,13 @@ final class IntentFlow {
     // Technical execution/history/question labels are not canonical Intent state labels.
     static int color(String status){
         if(status.contains("blockiert")||status.equals("Blockiert")||status.contains("Fehlgeschlagen")||status.contains("unterstützt")||status.contains("nicht bestätigt"))return RED;
-        if(status.contains("Entscheidung")||status.contains("Antwort")||status.contains("offline")||status.contains("pausiert")||status.contains("ungeklärt"))return AMBER;
+        if(status.startsWith("Wartet auf ")&&!status.equals("Wartet auf Abnahme")&&!status.equals("Wartet auf Eingabe")||
+            status.startsWith("Antwort gespeichert")||Set.of("Wartend","Eingereiht","Orchestrator wartet",
+                "Merger eingereiht","Git Merge eingereiht","Warten auf Session","Warten auf Merger").contains(status))return AMBER;
+        if(status.contains("Entscheidung")||status.contains("Antwort")||status.contains("Abnahme")||
+            Set.of("Offen","Eingabe nötig","Wartet auf Eingabe","Unbeantwortet","Teilweise beantwortet",
+                "Diskussion: Umsetzung einreihen").contains(status))return PURPLE;
+        if(status.contains("offline")||status.contains("pausiert"))return AMBER;
         if(status.equals("Fertig")||status.equals("Abgeschlossen"))return GREEN;
         if(status.equals("Entwurf")||status.equals("Abgebrochen"))return MUTED;
         return BLUE;
@@ -1124,9 +1130,9 @@ final class IntentFlow {
             value.contains("wartet auf session")||value.contains("wartet auf start")||
             value.contains("orchestrator wartet")||value.contains("wartet auf laufzeit")||
             value.contains("wartet auf ausführungsumgebung")||value.contains("warte auf")||
-            value.equals("wartend"))return PURPLE;
-        if(value.contains("antwort")||value.contains("entscheidung")||value.contains("abnahme")||
-            value.contains("einreichen")||value.equals("offen"))return AMBER;
+            value.equals("wartend"))return AMBER;
+        if(value.contains("antwort")||value.contains("entscheidung")||value.contains("abnahme")||value.contains("eingabe")||
+            value.contains("einreichen")||value.equals("offen"))return PURPLE;
         return switch(status){
             case "Abgeschlossen", "Fertig", "Beantwortet", "Bereit", "Synchron", "Verbunden" -> GREEN;
             default -> BLUE;

@@ -62,9 +62,9 @@ pub(crate) fn navigation_indicator(s: &Snapshot, project: ProjectId, online: boo
             }))
     };
     match attention {
-        DirectsAttention::NeedsInput => Some(design::RowIndicator::Status(egui_phosphor::regular::QUESTION, AMBER, crate::tr!("Eingabe nötig"))),
+        DirectsAttention::NeedsInput => Some(design::RowIndicator::Status(egui_phosphor::regular::QUESTION, PURPLE, crate::tr!("Eingabe nötig"))),
         DirectsAttention::Working => Some(design::RowIndicator::Activity(BLUE, crate::tr!("Arbeitende Sessions"))),
-        DirectsAttention::WorkingNeedsInput => Some(design::RowIndicator::Activity(AMBER, crate::tr!("Eingabe nötig"))),
+        DirectsAttention::WorkingNeedsInput => Some(design::RowIndicator::Activity(PURPLE, crate::tr!("Eingabe nötig"))),
         DirectsAttention::Idle => None,
     }
 }
@@ -77,18 +77,18 @@ pub(crate) fn prompt_received(command: &RunnerCommand) -> bool {
 
 pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool, ended: bool) -> design::SessionTabStatus {
     let active = |label: &'static str| activity(label, BLUE, true);
-    let input = || activity(crate::tr!("Eingabe nötig"), AMBER, false);
+    let input = || activity(crate::tr!("Eingabe nötig"), PURPLE, false);
     let failed = || activity(crate::tr!("Fehlgeschlagen"), RED, false);
-    let wait = || activity(crate::tr!("Wartet auf Runner-Rückmeldung"), PURPLE, false);
+    let wait = || activity(crate::tr!("Wartet auf Runner-Rückmeldung"), AMBER, false);
     if !online { return activity(crate::tr!("Keine Verbindung zur Factory."), MUTED, false); }
     if direct.state == DirectState::Archived { return activity(crate::tr!("Archiviert"), MUTED, false); }
     if sending { return active(crate::tr!("Prüfe Startvoraussetzungen")); }
     if direct.decision_pending { return input(); }
     if let Some(wait) = &direct.queue_wait {
         return match wait {
-            DirectQueueWait::Publication => activity(crate::tr!("Wartet auf Git-Übernahme"), PURPLE, false),
-            DirectQueueWait::Paused => activity(crate::tr!("Projekt pausiert"), PURPLE, false),
-            DirectQueueWait::Admission => activity(crate::tr!("Wartet auf Startprüfung der Prompt-Queue"), PURPLE, false),
+            DirectQueueWait::Publication => activity(crate::tr!("Wartet auf Git-Übernahme"), AMBER, false),
+            DirectQueueWait::Paused => activity(crate::tr!("Projekt pausiert"), AMBER, false),
+            DirectQueueWait::Admission => activity(crate::tr!("Wartet auf Startprüfung der Prompt-Queue"), AMBER, false),
             DirectQueueWait::CurrentTurn => {
                 if let Some(state)=direct.current_command_id.and_then(|id|s.session_states.get(&id)) {
                     use factory_protocol::interactive::InteractiveState as I;
@@ -96,7 +96,7 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
                         return crate::tab_activity::interactive_status(state);
                     }
                 }
-                activity(crate::tr!("Prompt wartet auf den aktuellen Turn"), PURPLE, false)
+                activity(crate::tr!("Prompt wartet auf den aktuellen Turn"), AMBER, false)
             },
             DirectQueueWait::Retry(detail) => activity(crate::tr!("Automatischer Wiederholungsversuch: {reason}", reason = detail), RED, false),
         };
@@ -153,7 +153,7 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
     }
     if command.state == CommandState::Pending {
         if let Some(("runner_wait", detail)) = startup_step(command.agent_progress.as_ref()) {
-            return activity(detail.to_owned(), PURPLE, false);
+            return activity(detail.to_owned(), AMBER, false);
         }
         return active(crate::tr!("Warte auf Runner"));
     }
@@ -851,13 +851,13 @@ mod tests {
             "An idle chat must not mask another chat's work");
         s.directs.pop();
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
-        assert!(matches!(indicator(s), Some(design::RowIndicator::Status(_, AMBER, _))));
+        assert!(matches!(indicator(s), Some(design::RowIndicator::Status(_, PURPLE, _))));
         let mut other = s.commands[0].clone();
         other.id = CommandId::new();
         other.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         s.directs.push(Direct { id: CommandId::new(), current_command_id: Some(other.id), ..s.directs[0].clone() });
         s.commands.push(other);
-        assert!(matches!(indicator(s), Some(design::RowIndicator::Activity(AMBER, _))));
+        assert!(matches!(indicator(s), Some(design::RowIndicator::Activity(PURPLE, _))));
         s.directs.pop();
         s.commands.pop();
         s.commands[0].state = CommandState::Succeeded;
@@ -1068,10 +1068,10 @@ mod tests {
             current_command_id:Some(command.id),preparation_failed:false,
         };
         for (wait,label,color) in [
-            (DirectQueueWait::Publication,crate::tr!("Wartet auf Git-Übernahme").to_owned(),PURPLE),
-            (DirectQueueWait::Admission,crate::tr!("Wartet auf Startprüfung der Prompt-Queue").to_owned(),PURPLE),
-            (DirectQueueWait::CurrentTurn,crate::tr!("Prompt wartet auf den aktuellen Turn").to_owned(),PURPLE),
-            (DirectQueueWait::Paused,crate::tr!("Projekt pausiert").to_owned(),PURPLE),
+            (DirectQueueWait::Publication,crate::tr!("Wartet auf Git-Übernahme").to_owned(),AMBER),
+            (DirectQueueWait::Admission,crate::tr!("Wartet auf Startprüfung der Prompt-Queue").to_owned(),AMBER),
+            (DirectQueueWait::CurrentTurn,crate::tr!("Prompt wartet auf den aktuellen Turn").to_owned(),AMBER),
+            (DirectQueueWait::Paused,crate::tr!("Projekt pausiert").to_owned(),AMBER),
             (DirectQueueWait::Retry("Git fetch failed".into()),
                 crate::tr!("Automatischer Wiederholungsversuch: {reason}",reason="Git fetch failed"),RED),
         ] {
