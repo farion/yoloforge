@@ -96,6 +96,7 @@
     <string name="open_code_open_technical_details">Technische Details öffnen</string>
     <string name="open_code_close_technical_details">Technische Details schließen</string>
     <string name="open_code_empty_assistant">Modellantwort ohne Text · %1$s</string>
+    <string name="direct_action_executed">%1$s [ausgeführt]</string>
     <string name="open_code_full_tool">… Vollständigen Toolcall anzeigen</string>
     <string name="factory_full_log">… Vollständiges Log anzeigen</string>
     <string name="factory_log_title">Factory-Log</string>

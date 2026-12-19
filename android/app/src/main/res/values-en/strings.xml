@@ -102,6 +102,7 @@
     <string name="open_code_open_technical_details">Open technical details</string>
     <string name="open_code_close_technical_details">Close technical details</string>
     <string name="open_code_empty_assistant">Model response without text · %1$s</string>
+    <string name="direct_action_executed">%1$s [executed]</string>
     <string name="open_code_full_tool">… Show full tool call</string>
     <string name="factory_full_log">… View full log</string>
     <string name="factory_log_title">Factory log</string>

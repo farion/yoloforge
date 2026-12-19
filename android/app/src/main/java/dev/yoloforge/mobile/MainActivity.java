@@ -6706,7 +6706,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     sending||awaitingRun||reopeningPrompt!=null||follow&&"pending".equals(IntentFlow.field(deferred,"state"))),composerVisible);
             }
             String key=provisional+"\n"+provisional.stream().map(promptMarkers::get).collect(java.util.stream.Collectors.toList())+"\n"+array("prompt_deliveries"),
-                questionState=toolQuestions+"\n"+submittedAnswers+"\n"+manualDirectActions(direct);
+                questionState=toolQuestions+"\n"+submittedAnswers+"\n"+manualDirectActions(direct)
+                    +"/"+online+"/"+sending+"/"+awaitingRun+"/"+IntentFlow.field(direct,"queue_wait")
+                    +"/"+OpenCodeWorkingDots.isWorking(flow,run,follow,pending,submittedAnswers.keySet(),sending||awaitingRun);
             boolean newDirect=IntentFlow.directOpen(direct)&&direct.isNull("selection");
             boolean showEmpty=!hasOlder&&!finishedIntent(ticket)&&(newDirect||confirmedEmpty&&IntentFlow.agent(run)&&!IntentFlow.live(run)
                 &&(direct==null||IntentFlow.directOpen(direct)));
@@ -6740,6 +6742,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 (placement.before()?questionsBefore:questionsAfter).computeIfAbsent(placement.index(),i->new ArrayList<>()).add(q);
             }
             OpenCodeTranscript renderer=null;String source=null;
+            int latestAction=online&&provisional.isEmpty()&&!sending&&!awaitingRun&&direct!=null&&direct.isNull("queue_wait")
+                &&!OpenCodeWorkingDots.isWorking(flow,run,follow,pending,submittedAnswers.keySet(),false)
+                ?DirectAction.latestMessage(nativeRows.stream().map(row->row.value()).collect(java.util.stream.Collectors.toList())):-1;
             for(int i=0;i<nativeRows.size();i++){
                 var row=nativeRows.get(i);
                 renderer=factoryRows.before(row,renderer);
@@ -6753,9 +6758,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 String messageId=row.value().optString("id");
                 String promptCommand=direct!=null&&messageId.equals(TranscriptPrompt.messageId(row.source()))?row.source():null;
                 renderer.onBluePromptRendered(bluePromptLog(promptCommand));
-                DirectAction action=manualDirectActions(direct)?DirectAction.fromMessage(row.value()):null;
-                renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()),anchored,displayedPrompts.get(messageId),action,()->{
+                DirectAction action=i==latestAction&&manualDirectActions(direct)?DirectAction.fromMessage(row.value()):null;
+                String actionKey="direct-action/"+activeApiBase+"/"+IntentFlow.field(direct,"id")+"/"
+                    +row.value().optString("id",source+"/"+row.sequence());
+                renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()),anchored,displayedPrompts.get(messageId),action,
+                    getPreferences(MODE_PRIVATE).getBoolean(actionKey,false)?null:()->{
                     if(!manualDirectActions(direct)||action==null)return;
+                    getPreferences(MODE_PRIVATE).edit().putBoolean(actionKey,true).apply();
                     if(action.kind()==DirectAction.Kind.RELEASE)directRelease(direct);
                     else if(online)openDirectFollowUp(direct,"none",action.brief());
                     else toast("Keine Verbindung zur Factory.");

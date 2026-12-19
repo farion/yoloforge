@@ -1518,6 +1518,14 @@ pub(crate) fn direct_action(message: &Value) -> Option<(usize, crate::directs::A
     Some((index, action, brief))
 }
 
+/// Ignore transport/status rows, but never offer an action from an older turn
+/// or from an assistant message followed by more assistant output.
+fn latest_action_message<'a>(messages: impl DoubleEndedIterator<Item = &'a Value>) -> Option<&'a Value> {
+    messages.rev().find(|message| matches!(
+        message["type"].as_str().or(message["role"].as_str()), Some("user" | "assistant")))
+        .filter(|message| direct_action(message).is_some())
+}
+
 pub fn tool_name(part: &Value) -> &str {
     [&part["name"], &part["tool"]].into_iter().find_map(nonblank_string).unwrap_or("")
 }
@@ -1891,7 +1899,7 @@ fn render_markdown_links(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &
             if !text.trim().is_empty() {
                 let links: std::collections::BTreeSet<String> = pulldown_cmark::Parser::new(text).filter_map(|event| match event {
                     pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link { dest_url, .. })
-                        if factory_protocol::file_preview::is_local(&dest_url) => Some(dest_url.into_string()),
+                        if factory_protocol::file_preview::is_local(&dest_url) || dest_url.starts_with("yoloforge:") => Some(dest_url.into_string()),
                     _ => None,
                 }).collect();
                 // Preserve padded logs as wrapped plain text, but let CommonMark
@@ -1911,7 +1919,7 @@ fn render_markdown_links(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &
                             .explicit_image_uri_scheme(true)
                             .show(ui, cache, text);
                         for link in &links {
-                            if cache.remove_link_hook(link) == Some(true) { local(link); }
+                            if cache.remove_link_hook(link) == Some(true) && !link.starts_with("yoloforge:") { local(link); }
                         }
                     }
                 });
@@ -2366,10 +2374,20 @@ fn message_content(
     let user = role == "user";
     let direct_suggestion = (!preview && !versions).then(|| {
         let action = direct_action(value)?;
-        let tab = app.active_tab.checked_sub(1).and_then(|i| app.tabs.get(i))?;
+        let index = app.active_tab.checked_sub(1)?;
+        let tab = app.tabs.get(index)?;
         if !tab.archives.contains_key(&command) { return None; }
+        if app.tab_prompt_pending(index) { return None; }
+        let mut messages = ordered_messages(tab.archives.iter().flat_map(|(id, entries)|
+            entries.iter().map(move |entry| (*id, entry.clone()))), false, Some(&tab.message_positions));
+        place_direct_prompts(&mut messages);
+        if latest_action_message(messages.iter().map(|(_, entry)| &entry.message))
+            .is_none_or(|latest| latest["id"].as_str().filter(|id| !id.is_empty())
+                .map_or(latest != value, |id| value["id"] != id)) { return None; }
         let direct = app.snapshot.as_ref()?.directs.iter().find(|d| Some(d.id) == tab.direct_id)?;
-        if !crate::directs::accepts_actions(direct) { return None; }
+        if !crate::directs::accepts_actions(direct) || direct.queue_wait.is_some()
+            || crate::directs::status(app.snapshot.as_ref()?, direct, app.online, false, false).working
+        { return None; }
         Some((direct.clone(), action))
     }).flatten();
     let can_show_decision = !versions && role == "assistant" && value["error"].is_null()
@@ -2480,8 +2498,9 @@ fn message_content(
                                     // Render the original bytes, including key order and escapes.
                                     code_block(ui, text, Some("json"));
                                 } else {
-                                    let body = direct_suggestion.as_ref().filter(|(_, (i, _, _))| *i == index)
-                                        .map_or(*text, |(_, (_, _, brief))| *brief);
+                                    // Strip the action independently of availability. Otherwise
+                                    // archived/obsolete actions become external Markdown links.
+                                    let body = crate::directs::suggestion(text).map_or(*text, |(_, brief)| brief);
                                     render_markdown_links(ui, &mut app.markdown_cache, body, true, &mut local);
                                 }
                             });
@@ -2538,7 +2557,9 @@ fn message_content(
                         });
                     }
                     if let Some((direct, (_, action, brief))) = &direct_suggestion {
-                        log_line(ui, LOG_INSET, |ui| crate::directs::action_link(ui, app, direct, *action, brief));
+                        let message = value["id"].as_str().map(str::to_owned)
+                            .unwrap_or_else(|| format!("{command}/{}", entry.sequence));
+                        log_line(ui, LOG_INSET, |ui| crate::directs::action_link(ui, app, direct, &message, *action, brief));
                     }
                 }
             }
@@ -3259,6 +3280,91 @@ fn transcript_thumbnail(ui: &mut egui::Ui, app: &mut App, key: String, image: &P
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn action_lifecycle_hides_old_and_archived_links_but_keeps_answer_text() {
+        use super::*;
+        use factory_protocol::directs::{Direct, DirectState};
+        let mut app = crate::tests::fixture();
+        let command = app.snapshot.as_ref().unwrap().commands[0].id;
+        let direct = Direct {
+            queue_wait: None, decision_pending: true, reference: None, release_agent: false,
+            id: CommandId::new(), project_id: app.settings.project.unwrap(), state: DirectState::Open,
+            created_unix_ms: 1, stream_id: None, selection: None,
+            root_command_id: Some(command), current_command_id: None, preparation_failed: false,
+        };
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.push(direct.clone());
+        app.open_direct(&direct);
+        let entry = Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+            message: serde_json::json!({"id":"answer","type":"assistant","finish":"stop",
+                "text":"Briefing bleibt sichtbar.\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)"}) });
+        let index = app.active_tab - 1;
+        app.tabs[index].archives.insert(command, vec![entry.clone()]);
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App| ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                message_content(ui, app, command, &entry, false, None, true, false);
+            });
+        });
+        let texts = |output: &egui::FullOutput| output.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()), _ => None,
+        }).collect::<Vec<_>>().join("\n");
+        assert!(texts(&draw(&mut app)).contains(crate::tr!("Folge-Intent erstellen …")));
+        app.tabs[index].archives.get_mut(&command).unwrap().push(Arc::new(ArchivedMessage {
+            sequence: 2, sample_revision: 1, captured_unix_ms: 2,
+            message: serde_json::json!({"id":"next","type":"user","text":"Weiter"}),
+        }));
+        let output = draw(&mut app);
+        assert!(texts(&output).contains("Briefing bleibt sichtbar."));
+        assert!(!texts(&output).contains("Folge-Intent"));
+        app.tabs[index].archives.get_mut(&command).unwrap().pop();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].state = DirectState::Archived;
+        let output = draw(&mut app);
+        assert!(texts(&output).contains("Briefing bleibt sichtbar."));
+        assert!(!texts(&output).contains("Folge-Intent"));
+    }
+
+    #[test]
+    fn latest_action_message_excludes_previous_turns_and_partial_replies() {
+        use super::*;
+        let answer = serde_json::json!({"id":"answer","type":"assistant","finish":"stop",
+            "text":"Weiter.\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)"});
+        let user = serde_json::json!({"type":"user","text":"Weiter"});
+        let idle = serde_json::json!({"type":"idle"});
+        let partial = serde_json::json!({"type":"assistant","text":"Arbeite"});
+        assert_eq!(latest_action_message([&answer, &idle].into_iter()), Some(&answer));
+        assert!(latest_action_message([&answer, &user, &idle].into_iter()).is_none());
+        assert!(latest_action_message([&answer, &partial].into_iter()).is_none());
+        assert_eq!(latest_action_message([&user, &answer, &idle].into_iter()), Some(&answer));
+    }
+
+    #[test]
+    fn internal_action_links_never_open_a_browser() {
+        use super::*;
+        let ctx = egui::Context::default();
+        let mut cache = CommonMarkCache::default();
+        let mut targets = Vec::new();
+        let mut draw = |events| ctx.run(egui::RawInput {
+            events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0,720.0))), ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                render_markdown_links(ui, &mut cache, "[Veraltet](yoloforge://direct/follow-up)", false,
+                    &mut |target| targets.push(target.to_owned()));
+            });
+        });
+        let frame = draw(vec![]);
+        let pos = frame.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Veraltet" => Some(t.pos + t.galley.size() * 0.5),
+            _ => None,
+        }).expect("rendered internal link");
+        let click = |pressed| egui::Event::PointerButton {
+            pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
+        };
+        draw(vec![egui::Event::PointerMoved(pos), click(true)]);
+        let clicked = draw(vec![click(false)]);
+        assert!(targets.is_empty());
+        assert!(!clicked.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::OpenUrl(_))));
+    }
+
     #[test]
     fn worktree_file_link_calls_preview_instead_of_opening_a_browser() {
         use super::*;

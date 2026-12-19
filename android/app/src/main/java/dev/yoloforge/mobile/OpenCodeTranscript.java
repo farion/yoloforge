@@ -204,7 +204,20 @@ final class OpenCodeTranscript {
         if(action!=null){
             flushTools();
             String title=action.kind()==DirectAction.Kind.FOLLOW_UP?"Folge-Intent erstellen …":"Release anlegen";
-            addLogBlock(actionLink(title,openAction));
+            if(openAction==null)addLogBlock(mono(context.getString(R.string.direct_action_executed,title),MUTED));
+            else {
+                TextView link=actionLink(title,()->{});
+                link.setOnClickListener(v->{
+                    link.setOnClickListener(null);
+                    link.setClickable(false);
+                    link.setFocusable(false);
+                    link.setText(context.getString(R.string.direct_action_executed,title));
+                    link.setTextColor(MUTED);
+                    link.setPaintFlags(link.getPaintFlags()&~Paint.UNDERLINE_TEXT_FLAG);
+                    openAction.run();
+                });
+                addLogBlock(link);
+            }
         }
         if(preview==null)return;
         try{

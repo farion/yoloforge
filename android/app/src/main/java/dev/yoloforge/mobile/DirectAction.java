@@ -54,6 +54,17 @@ record DirectAction(Kind kind, String source, String brief) {
     }
 
     static String visible(String text,DirectAction action){
-        return action!=null&&action.source.equals(text)?action.brief:text;
+        // Rendering must not turn an unavailable action back into a URL.
+        DirectAction parsed=parse(text);
+        return parsed==null?text:parsed.brief;
+    }
+
+    static int latestMessage(java.util.List<JSONObject> messages){
+        for(int i=messages.size()-1;i>=0;i--){
+            JSONObject message=messages.get(i);
+            String role=message.optString("type",message.optString("role"));
+            if("user".equals(role)||"assistant".equals(role))return fromMessage(message)==null?-1:i;
+        }
+        return -1;
     }
 }
