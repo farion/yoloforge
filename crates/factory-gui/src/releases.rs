@@ -510,7 +510,7 @@ fn overview_error(app: &App, project: ProjectId) -> Option<&'static str> {
     })
 }
 
-pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
+pub(crate) fn new_release_button(ui: &mut egui::Ui, app: &mut App) {
     let Some(project) = app.settings.project else {
         return;
     };
@@ -520,9 +520,6 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         .and_then(|o| preferred(app, project, &o.runners))
         .cloned();
     let refresh_error = overview_error(app, project);
-    if let Some(message) = refresh_error {
-        ui.colored_label(RED, message);
-    }
     let start_blocked = unavailable.or(refresh_error).or_else(|| match overview {
         None => Some(crate::tr!("Die Release-Konfiguration liegt noch nicht vor.")),
         Some(o) if o.busy => busy_reason(o),
@@ -531,21 +528,24 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         )),
         Some(_) => None,
     });
-    ui.horizontal_wrapped(|ui| {
-        let button = design::button(
-            ui,
-            egui::Button::new(crate::tr!("Neues Release")),
-            start_blocked,
-        )
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if let Some(definition) = def.filter(|_| button.clicked()) {
-            open_new(app, project, definition);
-        }
-    });
+    let button = design::icon_button(
+        ui, egui_phosphor::regular::PLUS, crate::tr!("Neues Release"), start_blocked,
+    );
+    if let Some(definition) = def.filter(|_| button.clicked()) {
+        open_new(app, project, definition);
+    }
+}
+
+pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
+    let Some(project) = app.settings.project else {
+        return;
+    };
+    if let Some(message) = overview_error(app, project) {
+        ui.colored_label(RED, message);
+    }
     let Some(o) = app.releases.overviews.get(&project) else {
         return;
     };
-    ui.add_space(12.0);
     if o.history.is_empty() {
         design::list_empty_state_with_hint(ui, Page::Releases.icon(), crate::tr!("Noch keine Releases."),
             Some(crate::tr!("Bitte den Project Engineer, einen Release-Ablauf zu erstellen.")));
@@ -1287,16 +1287,25 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
+                    let header = egui::TopBottomPanel::top("release-header")
+                        .show(ctx, |ui| new_release_button(ui, app));
+                    let button = ctx.data_mut(|d| d.get_temp::<egui::Rect>(
+                        egui::Id::new(("test-icon-button", crate::tr!("Neues Release"))),
+                    )).unwrap();
+                    assert!(header.response.rect.contains_rect(button));
                     egui::CentralPanel::default().show(ctx, |ui| show(ui, app));
                 },
             )
         };
         let button_label_rect = |output: egui::FullOutput| {
+            assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.job.text == crate::tr!("Neues Release"))),
+                "The release list must not contain a second, text-labelled create button");
             output
                 .shapes
                 .into_iter()
                 .find_map(|shape| match shape.shape {
-                    egui::Shape::Text(text) if text.galley.job.text == crate::tr!("Neues Release") => {
+                    egui::Shape::Text(text) if text.galley.job.text == egui_phosphor::regular::PLUS => {
                         Some(text.galley.rect.translate(text.pos.to_vec2()))
                     }
                     _ => None,

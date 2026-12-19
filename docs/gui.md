@@ -990,6 +990,32 @@ gehören nicht zu dieser Version.
 
 ## Entwicklungsprüfungen
 
+### Gezielte GUI-Tests unter Windows
+
+Bei tief verschachtelten Runner-Verzeichnissen überschreiten Cargo-Artefakte
+und Rust-Sysroot-Dateien die Pfadgrenze von MSVC `link.exe` (`LNK1104` bzw.
+`LNK1181`). Ein `\\?\`-Präfix oder nur ein kürzeres `CARGO_TARGET_DIR` reicht
+nicht: native C-Abhängigkeiten müssen auch ihre Includes öffnen können.
+
+Mit installiertem x64 Visual Studio C++ Build Tools und Windows SDK:
+
+```powershell
+powershell.exe -NoProfile -File scripts/test-gui-windows.ps1 `
+  -TestFilter releases::tests::new_release_stays_visible_when_runner_is_temporarily_unavailable
+```
+
+Der Helfer lädt die MSVC-Umgebung, verwendet temporäre Laufwerkspfade für
+Worktree, bestehenden Cargo-Cache, Cargo-Home und Rust-Sysroot und wählt Rusts
+mitgelieferten LLVM-Linker. Für SDL verwendet er vorhandenes Ninja, sonst
+NMake; ein explizites `CMAKE_GENERATOR` bleibt erhalten. Er benötigt keine
+8.3-Dateinamen und verschiebt oder löscht keine Dateien.
+Laufwerkszuordnungen und Prozessumgebung werden im
+`finally`-Block zurückgenommen; der Exitcode des Testlaufs bleibt erhalten.
+Der angegebene egui-Test startet weder eine GUI noch Factory-Dienste oder eine
+Datenbank. Andere GUI-Tests können über `-TestFilter` gezielt ausgewählt werden.
+
+### Weitere Prüfungen
+
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings

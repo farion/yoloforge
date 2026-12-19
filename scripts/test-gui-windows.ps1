@@ -1,0 +1,137 @@
+# Run one stateless GUI test without MSVC's long-path failures.
+# Drive aliases point at existing directories and are removed after the run.
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$TestFilter
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$location = Get-Location
+$mounts = @{}
+$savedEnv = @{}
+$exitCode = 1
+
+function Native-Path([string]$path) {
+    if ($path.StartsWith('\\?\UNC\')) { return '\\' + $path.Substring(8) }
+    if ($path.StartsWith('\\?\')) { return $path.Substring(4) }
+    return $path
+}
+
+function Mount-BuildPath([string]$path) {
+    $path = Native-Path $path
+    $target = '\??\' + $path
+    if ($path.StartsWith('\\')) { $target = '\??\UNC\' + $path.Substring(2) }
+    foreach ($number in 90..68) {
+        $drive = ([char]$number).ToString() + ':'
+        if ([GuiBuildDrives]::GetLogicalDrives() -band (1 -shl ($number - 65))) { continue }
+        # Unlike legacy path parsers, the raw NT target supports long paths.
+        if (![GuiBuildDrives]::DefineDosDevice(1, $drive, $target)) {
+            throw [ComponentModel.Win32Exception]::new([Runtime.InteropServices.Marshal]::GetLastWin32Error())
+        }
+        $mounts[$drive] = $target
+        return "$drive\"
+    }
+    throw 'No free drive letter for Windows GUI tests.'
+}
+
+try {
+    # VS discovery also needs ProgramData in an isolated runner environment.
+    $savedEnv['ProgramData'] = $env:ProgramData
+    if (!$env:ProgramData) {
+        $env:ProgramData = [Environment]::GetFolderPath('CommonApplicationData')
+    }
+    # Windows PowerShell's .NET Framework compiler rejects extended TEMP paths.
+    foreach ($name in @('TEMP', 'TMP')) {
+        $value = [Environment]::GetEnvironmentVariable($name, 'Process')
+        $savedEnv[$name] = $value
+        if ($value) { [Environment]::SetEnvironmentVariable($name, (Native-Path $value), 'Process') }
+    }
+    Add-Type @'
+using System.Runtime.InteropServices;
+public static class GuiBuildDrives {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DefineDosDevice(uint flags, string drive, string target);
+    [DllImport("kernel32.dll")]
+    public static extern uint GetLogicalDrives();
+}
+'@
+    # Import the installed x64 C/C++ toolchain, not just link.exe on PATH:
+    # native dependencies also need cl.exe, rc.exe and Windows SDK libraries.
+    $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    $devcmd = $null
+    if ($installation) { $devcmd = Join-Path $installation 'Common7\Tools\VsDevCmd.bat' }
+    if (!$devcmd) {
+        # Isolated runner profiles may not expose vswhere's installation catalog.
+        $pattern = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\*\*\Common7\Tools\VsDevCmd.bat'
+        $devcmd = Get-ChildItem $pattern | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+    }
+    if (!$devcmd) { throw 'Visual Studio C++ Build Tools are required.' }
+    $toolEnv = & cmd.exe /d /c "`"$devcmd`" -no_logo -arch=x64 -host_arch=x64 >nul && set"
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot initialize Visual Studio C++ Build Tools.' }
+    foreach ($line in $toolEnv) {
+        if ($line -match '^([^=]+)=(.*)$') {
+            $name = $matches[1]
+            if (!$savedEnv.ContainsKey($name)) {
+                $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+            }
+            [Environment]::SetEnvironmentVariable($name, $matches[2], 'Process')
+        }
+    }
+
+    foreach ($name in @('CARGO_HOME', 'CARGO_TARGET_DIR', 'CARGO_ENCODED_RUSTFLAGS', 'CMAKE_GENERATOR')) {
+        if (!$savedEnv.ContainsKey($name)) {
+            $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        }
+    }
+    if (!$env:CMAKE_GENERATOR) {
+        # Native CMake generators do not depend on VS's per-profile COM catalog.
+        if (Get-Command ninja.exe -ErrorAction SilentlyContinue) { $env:CMAKE_GENERATOR = 'Ninja' }
+        else { $env:CMAKE_GENERATOR = 'NMake Makefiles' }
+    }
+    $sysroot = & rustc --print sysroot
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot locate the active Rust toolchain.' }
+    $cargoHome = $env:CARGO_HOME
+    if (!$cargoHome) { $cargoHome = [IO.Path]::Combine((Native-Path $env:USERPROFILE), '.cargo') }
+    $target = $env:CARGO_TARGET_DIR
+    if (!$target) {
+        $target = Join-Path $root 'target'
+        [IO.Directory]::CreateDirectory($target) | Out-Null
+    }
+    if (![IO.Path]::IsPathRooted($target)) { $target = Join-Path $root $target }
+
+    $workspaceDrive = Mount-BuildPath $root
+    $env:CARGO_TARGET_DIR = Mount-BuildPath $target
+    $env:CARGO_HOME = Mount-BuildPath $cargoHome
+    $rustDrive = Mount-BuildPath $sysroot.Trim()
+    $linker = Join-Path $rustDrive 'lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
+    if (!(Test-Path $linker)) { throw "Rust's bundled x64 MSVC linker is missing: $linker" }
+
+    # LLVM accepts canonical long paths embedded in existing Cargo artifacts.
+    # Short aliases alone do not repair those embedded paths or the sysroot.
+    $flags = $env:CARGO_ENCODED_RUSTFLAGS
+    if (!$flags -and $env:RUSTFLAGS) {
+        $flags = ($env:RUSTFLAGS -split '\s+' | Where-Object { $_ }) -join [char]31
+    }
+    if ($flags) { $flags += [char]31 }
+    $env:CARGO_ENCODED_RUSTFLAGS = $flags + '-C' + [char]31 + "linker=$linker"
+    Set-Location $workspaceDrive
+    & cargo test --locked -p factory-gui $TestFilter
+    $exitCode = $LASTEXITCODE
+}
+finally {
+    Set-Location $location
+    foreach ($drive in $mounts.Keys) {
+        # Remove only this invocation's exact alias, never another mapping.
+        if (![GuiBuildDrives]::DefineDosDevice(7, $drive, $mounts[$drive])) {
+            Write-Warning "Cannot remove temporary build drive $drive"
+            $exitCode = 1
+        }
+    }
+    foreach ($name in $savedEnv.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $savedEnv[$name], 'Process')
+    }
+}
+exit $exitCode
