@@ -2858,6 +2858,9 @@ mod tests {
         let size = egui::vec2(1680.0, 900.0);
         let rendered = |app: &mut App, label: &str| {
             let output = frame(app, size, vec![]);
+            if label == crate::tr!("Wird geladen …") {
+                return crate::skeleton::tests::overview_visible(&output);
+            }
             let mut text = vec![];
             for entry in &output.shapes { crate::tests::shape_text(&entry.shape, &mut text); }
             text.iter().any(|text| text == label)

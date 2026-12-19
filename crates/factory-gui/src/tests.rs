@@ -575,9 +575,7 @@ fn overview_is_the_start_destination_and_survives_offline_fallback() {
         ..Default::default()
     }, |ctx| app.draw_shell(ctx));
     assert_eq!(app.page(), Page::Overview);
-    let mut text = vec![];
-    for entry in &output.shapes { shape_text(&entry.shape, &mut text); }
-    assert!(text.iter().any(|text| text == crate::tr!("Wird geladen …")));
+    assert!(crate::skeleton::tests::overview_visible(&output));
     app.connecting = false;
     app.online = true;
     assert_eq!(app.page(), Page::Overview);
