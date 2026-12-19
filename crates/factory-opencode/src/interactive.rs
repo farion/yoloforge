@@ -70,7 +70,7 @@ pub fn interactive_turn(prompt: &Value, session: &Value, reply: Option<&Value>,
 
 impl OpenCodeClient {
     /// Wake only the oldest eligible user input, with its existing ID. PATCH is
-    /// idempotent and can be repeated after a service restart. It neither
+    /// reconciled by identity and can be repeated after a service restart. It neither
     /// interrupts execution nor re-submits a delivered message.
     pub async fn resume_interactive_inbox(&self, session: &str, waiting: usize,
         allowed: impl Fn(&str) -> bool) -> Result<bool> {
