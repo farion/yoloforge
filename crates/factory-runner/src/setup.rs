@@ -203,10 +203,13 @@ mod tests {
         assert!(workspace.base_commit.is_empty(), "Chat does not inspect or pin HEAD");
         assert!(!root.exists());
         assert!(!workspace::has_plan(&journal, &record.command).unwrap(), "Chat creates no worktree plan");
-        record.command.kind = CommandKind::RunAgent;
-        record.command.agent_spec = Some(serde_json::from_value(json!({
+        let mut command = record.command.clone();
+        command.id = CommandId::new();
+        command.kind = CommandKind::RunAgent;
+        command.agent_spec = Some(serde_json::from_value(json!({
             "role":factory_protocol::directs::ROLE,"prompt":"hello","profile":ExecutionProfile::default()
         })).unwrap());
+        record = journal.receive(command).unwrap();
         assert_eq!(crate::publication::execution_workspace(&journal, &record, &args, true).unwrap(), workspace);
         assert!(record.checkpoint.is_none());
         assert!(record.publication_notice.is_none());
