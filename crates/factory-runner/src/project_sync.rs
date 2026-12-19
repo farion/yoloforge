@@ -522,10 +522,11 @@ mod tests {
 
     fn workspace_command(project: ProjectId, oid: &str) -> RunnerCommand {
         let runner = RunnerId::new();
+        let stream = StreamId::new();
         serde_json::from_value(serde_json::json!({
-            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+            "id":CommandId::new(),"stream_id":stream,"runner_id":runner,
             "ownership_epoch":1,"kind":"prepare_workspace","state":"accepted","created_unix_ms":1,
-            "workspace_spec":{"project_id":project,"branch":"chat","base_branch":"main",
+            "workspace_spec":{"project_id":project,"branch":format!("factory/{stream}"),"base_branch":"main",
                 "setup":{"runner_id":runner,"repository_source":format!("{SYNC_REPOSITORY_PREFIX}{oid}"),
                     "repository_path":"","service_registration":""}}
         })).unwrap()
