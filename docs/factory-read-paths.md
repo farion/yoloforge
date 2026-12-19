@@ -9,6 +9,9 @@ preparations, take the writer lease, or synchronously probe a provider.
 * `desktop_view_with_online`: bounded list/context projection. Overview
   continuation requests negotiate `overview-page-context-v1` and set
   `overview_page_only`; the first page supplies picker/navigation/project counts.
+  Every page uses the same Overview visibility predicate, independently of
+  whether counts are requested. Context-only pages must not fall back to the
+  broader Intent-list membership.
   Desktop and Android combine the page context without discarding original
   content: inputs, logs and native messages remain on their detail endpoints.
 * Navigation decisions: one `DECISION_FACTS_SQL` over selected commands. Latest
@@ -78,6 +81,12 @@ missing/failed comparisons are not zero distances or missing scripts.
 The PostgreSQL statement wrapper owns the prepared driver handle and borrows its
 origin connection. Execution uses that handle on the same connection worker.
 It no longer prepares a handle, discards it and then executes the SQL string.
+Each connection now retains up to 128 least-recently-used handles, with a 2 MiB
+SQL-text budget. Both explicit prepares and `query_row` reuse these handles across
+read leases; results and bind values are never cached. Read transaction boundaries
+and pool health checks preserve the cache. Other batches clear it before execution
+so schema/session changes cannot reuse obsolete handles. Failed prepares are not
+inserted, and replacement connections start empty.
 Writer serialization for mutation statements is unchanged.
 
 ## SQL/index review
@@ -174,9 +183,47 @@ the same bounded request sample with one then four clients, report server and
 network timings separately, and inspect targeted plans. p95 ≤ 100 ms remains the
 proposed warm-server target, to be fixed against those representative conditions.
 
+## Follow-up: repeated Overview opening
+
+Code inspection after the continued latency report found a pagination regression:
+the Overview visibility predicate was inside `if let Some(overview_counts)`.
+Negotiated continuation pages omit these counts, inadvertently broadening their
+membership to include non-Overview states. Desktop and Android both await every
+transport page before publishing the board. Once a board exceeds 25 visible rows,
+the extra hidden rows could therefore cause additional serial requests and command,
+decision, and token work on each reopening. Membership is now constructed before
+the optional count branch, identically for the first page and every continuation.
+The separate Intent/history list remains unrestricted by Overview visibility.
+
+Two other repeated-request costs were removed:
+
+* Previously every explicit prepare created a new server statement, and
+  `query_row` used the driver's string path. Warm connection-local handles now
+  avoid that preparation work without caching or delaying any status updates.
+* Token version selection previously expanded `archive_messages` into a native
+  header join **before** its `MAX(sequence)` aggregation. It now groups only
+  indexed envelopes for each selected command. Native scalar expansion happens
+  only at the subsequent sequence-keyed lookup. Deduplication, native ordering,
+  user-turn attribution and numeric validation are unchanged.
+
+Offline regression tests check first/continuation membership (project-wide and
+global, with/without search), preservation of history access, handle reuse,
+connection isolation, LRU/byte limits, and native-free version selection.
+These are structural/work-count fixes, not a new HTTP timing measurement.
+The earlier microbenchmark does not measure them. Real repeated-open p50/p95,
+response bytes, SQL counts and parallel-client effects still need the authorized
+same-data server/client capture described above; no production speedup or
+100 ms p95 is asserted by these offline checks.
+
+Follow-up validation: `cargo test --locked --offline -p factoryd --lib stateless_`
+passed all 217 tests. `python3 scripts/preflight.py` passed (15 read-boundary
+tests, 11 API tests, syntax/contracts). `git diff --check` passed. Commands used
+the installed Rust 1.98 toolchain's `bin` directory on `PATH`; no service,
+database or user GUI was started.
+
 ## Regression protection
 
-Checks completed in the assigned worktree:
+Earlier implementation checks in the assigned worktree (follow-up results above):
 
 | Check | Result |
 |---|---|

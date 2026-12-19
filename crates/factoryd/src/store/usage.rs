@@ -152,7 +152,7 @@ pub(super) fn observed_token_totals(
     let prompt_ids=prompts.keys().cloned().collect::<Vec<_>>();
     let execution_roots=prompts.values().map(|(root,_)|root.to_string()).collect::<Vec<_>>();
     let executions=prompts.values().map(|(_,id)|id.to_string()).collect::<Vec<_>>();
-    let mut stmt = tx.prepare(&super::structured_storage::archive_header_query(OBSERVED_TOTALS_SQL))?;
+    let mut stmt = tx.prepare(&super::structured_storage::selected_archive_header_query(OBSERVED_TOTALS_SQL))?;
     let mut rows = stmt.query(params![roots,prompt_ids,execution_roots,executions])?;
     let mut totals = ObservedTokenTotals::default();
     while let Some(row) = rows.next()? {
@@ -180,15 +180,17 @@ command_roots AS MATERIALIZED (
     UNION SELECT c.id,c.rowid,a.continuation_root FROM roots r
         JOIN command_agents a ON a.continuation_root=r.root JOIN commands c ON c.id=a.command_id
 ), latest AS MATERIALIZED (
-    SELECT c.root,c.rowid AS command_order,MAX(m.sequence) AS sequence
-    FROM archive_messages m JOIN command_roots c ON c.id=m.command_id
-    GROUP BY c.root,c.rowid,m.command_id,m.message_id
+    SELECT c.root,c.rowid AS command_order,m.sequence
+    FROM command_roots c CROSS JOIN LATERAL (
+        SELECT MAX(sequence) AS sequence FROM archive_messages
+        WHERE command_id=c.id GROUP BY message_id
+    ) m
 ), samples AS (
     SELECT l.root,m.*,
         ROW_NUMBER() OVER (PARTITION BY l.root,m.message_id ORDER BY l.command_order DESC,m.sequence DESC) AS rank
     FROM latest l CROSS JOIN LATERAL (
         SELECT message_id,sequence,message_type,created_ms,tokens_present,tokens_input,tokens_output
-        FROM archive_messages WHERE sequence=l.sequence LIMIT 1
+        FROM archive_headers WHERE sequence=l.sequence LIMIT 1
     ) m WHERE m.message_type IN ('user','assistant')
 ), ordered AS (
     SELECT *,COUNT(*) FILTER(WHERE message_type='user') OVER (
@@ -226,16 +228,18 @@ command_roots AS MATERIALIZED (
     UNION SELECT c.id,c.rowid,a.continuation_root FROM roots r
         JOIN command_agents a ON a.continuation_root=r.root JOIN commands c ON c.id=a.command_id
 ), latest AS MATERIALIZED (
-    SELECT c.root,c.rowid AS command_order,MAX(m.sequence) AS sequence
-    FROM archive_messages m JOIN command_roots c ON c.id=m.command_id
-    GROUP BY c.root,c.rowid,m.command_id,m.message_id
+    SELECT c.root,c.rowid AS command_order,m.sequence
+    FROM command_roots c CROSS JOIN LATERAL (
+        SELECT MAX(sequence) AS sequence FROM archive_messages
+        WHERE command_id=c.id GROUP BY message_id
+    ) m
 ), samples AS (
     SELECT l.root,m.message_id,m.sequence,m.created_ms,m.message_type,m.tokens_present,
         m.tokens_input,m.tokens_output,
         ROW_NUMBER() OVER (PARTITION BY l.root,m.message_id ORDER BY l.command_order DESC,m.sequence DESC) AS rank
     FROM latest l CROSS JOIN LATERAL (
         SELECT message_id,sequence,created_ms,message_type,tokens_present,tokens_input,tokens_output
-        FROM archive_messages WHERE sequence=l.sequence LIMIT 1
+        FROM archive_headers WHERE sequence=l.sequence LIMIT 1
     ) m
     WHERE m.message_type IN ('user','assistant')
 ), ordered AS (
@@ -259,7 +263,7 @@ pub(super) fn execution_totals(db: &Connection, ids: &[CommandId]) -> Result<std
     if ids.is_empty() {return Ok(Default::default());}
     let commands=ids.iter().map(ToString::to_string).collect::<Vec<_>>();
     let prompts=ids.iter().map(|id|agent_message_id(*id)).collect::<Vec<_>>();
-    let mut statement=db.prepare(&super::structured_storage::archive_header_query(EXECUTION_TOTALS_SQL))?;
+    let mut statement=db.prepare(&super::structured_storage::selected_archive_header_query(EXECUTION_TOTALS_SQL))?;
     Ok(statement.query_map(params![commands,prompts],|row|Ok((
         row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
         row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
@@ -269,6 +273,20 @@ pub(super) fn execution_totals(db: &Connection, ids: &[CommandId]) -> Result<std
 #[cfg(test)]
 mod archive_total_tests {
     use super::*;
+    #[test]
+    fn stateless_token_version_selection_reads_only_selected_command_envelopes() {
+        for sql in [OBSERVED_TOTALS_SQL, EXECUTION_TOTALS_SQL] {
+            let expanded=super::super::structured_storage::selected_archive_header_query(sql);
+            let latest=expanded.split("latest AS MATERIALIZED (").nth(1).unwrap()
+                .split("), samples AS (").next().unwrap();
+            assert!(latest.contains("FROM command_roots c CROSS JOIN LATERAL"));
+            assert!(latest.contains("WHERE command_id=c.id GROUP BY message_id"));
+            assert!(!latest.contains("archive_native"));
+            assert!(!expanded.contains("archive_headers"));
+            assert!(expanded.contains("WHERE sequence=l.sequence LIMIT 1"));
+        }
+    }
+
     #[test]
     fn stateless_usage_accumulates_archived_values_and_distinguishes_absent_tokens() {
         let mut usage=UsageAccumulator::default();
