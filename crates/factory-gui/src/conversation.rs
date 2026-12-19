@@ -890,12 +890,18 @@ pub(crate) fn transcript_rows_for_sources(
         by_message.map(|index| matched.filter(|(i, _)| *i == index).unwrap_or((index, None)))
             .or(matched).or(provider_anchor.map(|index| (index, None))).map(|anchor| (q.id, anchor))
     }).collect();
-    // Deduplication can assign the source call to a continuation archive.
-    // Keep that native call in place, but append the receipt after its owner's
-    // final output instead of inserting a Factory block in the middle.
+    // Archive ownership can change when a continuation contains old messages.
+    // Anchor the receipt to its native turn, never to the archive's moving end.
     for q in questions.iter().filter(|q| q.is_factory_handoff()) {
-        let owner = anchors.get(&q.id).map(|(index, _)| entries[*index].0).unwrap_or(q.command_id);
-        if let Some(index) = last_entries.get(&owner) {
+        if let Some(&(start, _)) = anchors.get(&q.id) {
+            let owner = entries[start].0;
+            let end = entries.iter().enumerate().skip(start + 1)
+                .take_while(|(_, (command, entry))| *command == owner
+                    && entry.message["type"] != "user"
+                    && entry.message["type"] != PUBLICATION_ARCHIVE_TYPE)
+                .map(|(index, _)| index).last().unwrap_or(start);
+            anchors.insert(q.id, (end, None));
+        } else if let Some(index) = last_entries.get(&q.command_id) {
             anchors.insert(q.id, (*index, None));
         }
     }
@@ -3748,6 +3754,18 @@ mod tests {
             assert!(matches!(&display[0], DisplayRow::Activity(items) if items.len()==1
                 && tool_name(items[0].value)=="factory_handoff"));
             assert!(matches!(display.last(), Some(DisplayRow::Original(TranscriptRow::Question(_)))));
+            let followup = Arc::new(ArchivedMessage { sequence:3, sample_revision:2, captured_unix_ms:3,
+                message:json!({"id":"followup","type":"user","text":"Bitte weiterarbeiten"}) });
+            let working = Arc::new(ArchivedMessage { sequence:4, sample_revision:2, captured_unix_ms:4,
+                message:json!({"id":"working","type":"assistant","text":"Ich arbeite weiter"}) });
+            let rows = transcript_rows(vec![(owner,call.clone()),(owner,final_reply.clone()),
+                (owner,followup),(owner,working)],Some(&snapshot),root,None);
+            assert!(matches!(rows.as_slice(), [
+                TranscriptRow::Message(_, first), TranscriptRow::Message(_, last), TranscriptRow::Question(_),
+                TranscriptRow::Message(_, prompt), TranscriptRow::Message(_, active)
+            ] if first.message["id"]=="handoff-message" && last.message["id"]=="final"
+                && prompt.message["id"]=="followup" && active.message["id"]=="working"),
+                "A historical handoff must not move behind a running continuation");
         }
     }
 

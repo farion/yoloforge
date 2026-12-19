@@ -116,6 +116,12 @@ public class OpenCodeQuestionTest {
         assertEquals(new OpenCodeQuestion.Placement(1,false),handoff.placement(java.util.List.of(call,finalReply)));
         var next=new ConversationHistory.Message("next-agent",new JSONObject().put("id","review"),4,4);
         assertEquals(new OpenCodeQuestion.Placement(1,false),handoff.placement(java.util.List.of(call,finalReply,next)));
+        var followup=new ConversationHistory.Message("continued",new JSONObject()
+            .put("id","followup").put("type","user"),4,4);
+        var working=new ConversationHistory.Message("continued",new JSONObject()
+            .put("id","working").put("type","assistant"),5,5);
+        assertEquals(new OpenCodeQuestion.Placement(1,false),
+            handoff.placement(java.util.List.of(call,finalReply,followup,working)));
         assertEquals(new OpenCodeQuestion.Placement(-1,false),handoff.placement(java.util.List.of(next)));
         assertEquals(new OpenCodeQuestion.Placement(-1,false),handoff.placement(java.util.List.of()));
         handoff.row().put("observed_unix_ms",1);

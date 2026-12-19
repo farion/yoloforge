@@ -152,7 +152,18 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
     Placement placement(List<ConversationHistory.Message> rows){
         Placement nativePosition=nativePlacement(rows);
         if(!IntentFlow.factoryHandoff(row))return nativePosition;
-        String owner=nativePosition.index()>=0?rows.get(nativePosition.index()).source():command();
+        if(nativePosition.index()>=0){
+            int last=nativePosition.index();
+            String owner=rows.get(last).source();
+            for(int i=last+1;i<rows.size();i++){
+                var message=rows.get(i);
+                if(!owner.equals(message.source())||"user".equals(field(message.value(),"type"))
+                    ||"factory_publication".equals(field(message.value(),"type")))break;
+                last=i;
+            }
+            return new Placement(last,false);
+        }
+        String owner=command();
         int last=-1;
         for(int i=0;i<rows.size();i++)if(owner.equals(rows.get(i).source()))last=i;
         return new Placement(last,false);
