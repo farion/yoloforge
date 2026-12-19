@@ -462,7 +462,7 @@ impl Journal {
             JOIN agent_executions e ON e.command_id=c.id
             WHERE c.stream_id=(SELECT stream_id FROM commands WHERE id=?1)
               AND (c.id=?1 OR i.agent_continuation_root=?1)
-              AND e.workspace_path=?2 AND c.inputs_purged=0 AND c.id>?3
+              AND e.workspace_path=?2 AND e.prompt_attempted=1 AND c.inputs_purged=0 AND c.id>?3
               AND (EXISTS(SELECT 1 FROM command_agent_attachments f WHERE f.command_id=c.id AND f.kind='file')
                 OR EXISTS(SELECT 1 FROM agent_input_batches b WHERE b.command_id=c.id))
             ORDER BY c.id LIMIT 1",
