@@ -111,6 +111,9 @@ impl Store {
             validate_files(&body.files).map_err(StoreError::Invalid)?;
             let mut direct = super::workflow_storage::direct_by_root(tx, root)?
                 .map(|direct| super::workflow_storage::load_direct(tx, direct.id)).transpose()?;
+            if let Some(direct) = &direct {
+                super::directs::reconcile_current(tx, direct)?;
+            }
             let direct_deferred = if let Some(direct) = &direct {
                 if direct.state == factory_protocol::directs::DirectState::Archived {
                     return Err(StoreError::WorkConflict);

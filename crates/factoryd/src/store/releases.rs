@@ -645,7 +645,8 @@ mod tests {
         assert!(upgrade.contains("139_reconcile_release_and_merger.sql"));
         assert!(upgrade.contains("138_factory_merger_blockers.sql"));
         assert!(upgrade.contains("UPDATE factory_schema SET version=139"));
-        assert_eq!(super::super::SCHEMA_VERSION, 139);
+        // This historical upgrade stays valid when later migrations are added.
+        assert!(super::super::SCHEMA_VERSION >= 139);
     }
 
     #[test]

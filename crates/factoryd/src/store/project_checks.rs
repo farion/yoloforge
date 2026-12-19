@@ -597,7 +597,9 @@ mod tests {
             .split("async fn dispatch_engineer_release").next().unwrap();
         assert!(!listener.contains("integrator_observe"));
         assert!(!listener.contains("project_merger::enqueue"));
-        let source=include_str!("project_checks.rs").split("#[cfg(test)]").next().unwrap();
+        // include_str! preserves checkout line endings, including Windows CRLF.
+        let source=include_str!("project_checks.rs").replace("\r\n","\n");
+        let source=source.split("#[cfg(test)]").next().unwrap();
         assert!(!source.contains("fn integrator_observe"));
         assert!(!source.contains("SETUP_AUTOMATION"));
         assert!(source.contains("DELETE FROM project_engineer_requests\n            WHERE validation_run IS NULL AND release_id IS NULL"));

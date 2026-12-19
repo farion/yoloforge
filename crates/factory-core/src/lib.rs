@@ -14,6 +14,7 @@ pub use images::*;
 mod project_logo;
 pub use project_logo::*;
 pub mod prompts;
+pub mod direct_recovery;
 mod archive_files;
 pub use archive_files::*;
 mod input_purge;

@@ -2,8 +2,7 @@ use super::*;
 use factory_protocol::{directs::*, models::ModelSelection};
 use factory_protocol::releases as release_protocol;
 use std::collections::BTreeSet;
-mod logic;
-use logic::{next_prompt, terminal_stream_state, NextPrompt};
+use factory_core::direct_recovery::{next_prompt, terminal_command_state, terminal_stream_state, NextPrompt};
 
 
 // Project a title from the root turn, not from the latest prompt. The same
@@ -133,6 +132,7 @@ impl Store {
                     [direct.project_id.to_string()],|r|r.get(0))?;
                 direct=load(tx,canonical.parse().map_err(|_|StoreError::Internal)?)?;
             }
+            reconcile_current(tx, &direct)?;
             if require_idle && busy(tx,&direct)? {return Err(StoreError::WorkConflict);}
             if direct.state == DirectState::Archived && !direct.release_agent {
                 return Err(StoreError::WorkConflict);
@@ -660,11 +660,15 @@ pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
     let stale = super::command_storage::select(tx,
         "SELECT c.id FROM directs d JOIN commands c ON c.id=d.current_command_id
          JOIN streams s ON s.id=c.stream_id
-         WHERE NOT d.deleted AND d.stream_id=c.stream_id
-             AND c.state IN ('succeeded','failed') AND s.status IN ('queued','running','waiting_input')
-             AND NOT EXISTS(SELECT 1 FROM commands live WHERE live.stream_id=s.id AND live.state IN ('pending','accepted'))",
+          WHERE NOT d.deleted AND d.stream_id=c.stream_id
+              AND ((c.state IN ('succeeded','failed') AND s.status IN ('queued','running','waiting_input'))
+                  OR (c.state='accepted' AND EXISTS(SELECT 1 FROM command_results r
+                      WHERE r.command_id=c.id AND r.kind='agent' AND r.agent_phase IN ('succeeded','failed'))))
+              AND NOT EXISTS(SELECT 1 FROM commands live WHERE live.stream_id=s.id
+                  AND live.id<>c.id AND live.state IN ('pending','accepted'))",
         [])?;
-    for command in stale {
+    for mut command in stale {
+        reconcile_command(tx, &mut command)?;
         reconcile_terminal_stream(tx, &command)?;
     }
     let mut statement = tx.prepare("SELECT d.id FROM directs d JOIN commands c ON c.id=d.current_command_id
@@ -685,6 +689,43 @@ pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+/// Run under the same writer transaction as prompt admission. Both clients
+/// recover through this path; neither has to reset the chat or replay a prompt.
+pub(super) fn reconcile_current(tx: &Transaction<'_>, direct: &Direct) -> Result<()> {
+    let Some(id) = direct.current_command_id else { return Ok(()); };
+    let mut command = super::command_storage::load(tx, id)?;
+    if direct.stream_id != Some(command.stream_id) { return Ok(()); }
+    reconcile_command(tx, &mut command)?;
+    reconcile_terminal_stream(tx, &command)
+}
+
+fn reconcile_command(tx: &Transaction<'_>, command: &mut RunnerCommand) -> Result<()> {
+    if command.state != CommandState::Accepted || command.result.is_none() { return Ok(()); }
+    let owner = super::work::stream(tx, command.stream_id)?;
+    let protected = super::termination::active(tx, owner.id)?
+        || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
+        || super::compaction::latest(tx, command.id)?.is_some_and(|c| !c.state.terminal())
+        || tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1
+                AND id<>$2 AND state IN ('pending','accepted'))
+            OR EXISTS(SELECT 1 FROM questions WHERE command_id=$2
+                AND state IN ('pending','answer_queued','rejected','unknown'))
+            OR NOT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$2 AND final_scan_complete)",
+            params![owner.id.to_string(), command.id.to_string()], |r| r.get::<_, bool>(0))?;
+    let Some(state) = terminal_command_state(command, &owner, protected) else { return Ok(()); };
+    match super::session_prompt_queue::require_drained(tx, command.id) {
+        Ok(()) => {}
+        Err(StoreError::WorkConflict) => return Ok(()),
+        Err(error) => return Err(error),
+    }
+    command.state = state;
+    if let Some(CommandOutput::Agent { agent }) = &command.result {
+        command.agent_progress = Some(agent.clone());
+    }
+    super::command_storage::save_result(tx, command)?;
+    event(tx, "command.updated", command.id.to_string(), command)?;
+    Ok(())
+}
+
 fn reconcile_terminal_stream(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
     let mut owner = super::work::stream(tx, command.stream_id)?;
     let active = tx.query_row("SELECT EXISTS(SELECT 1 FROM commands
@@ -700,11 +741,11 @@ fn reconcile_terminal_stream(tx: &Transaction<'_>, command: &RunnerCommand) -> R
 
 pub(super) fn advance(tx: &Transaction<'_>, direct: &mut Direct) -> Result<bool> {
     use super::workflow_storage as storage;
+    reconcile_current(tx, direct)?;
     if direct.state == DirectState::Archived || busy(tx, direct)? { return Ok(false); }
     if tx.query_row("SELECT paused FROM active_projects WHERE id=$1",
         [direct.project_id.to_string()], |r| r.get::<_, bool>(0))? { return Ok(false); }
     let current = super::command_storage::load(tx, direct.current_command_id.ok_or(StoreError::Internal)?)?;
-    reconcile_terminal_stream(tx, &current)?;
     // At most one replacement preparation per batch. A second failed
     // preparation needs a new prompt before trying the same workspace again.
     let retry_preparation = current.kind == CommandKind::PrepareWorkspace && current.state == CommandState::Failed
