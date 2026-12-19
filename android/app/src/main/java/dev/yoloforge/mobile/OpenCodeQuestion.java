@@ -75,6 +75,53 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
         }
         return String.join("\n\n",lines);
     }
+    // Unknown shapes keep the generic, lossless tool renderer.
+    static List<JSONObject> presentationPrompts(JSONObject part){
+        if(!"question".equals(part.optString("name",part.optString("tool"))))return List.of();
+        JSONObject input=child(child(part,"state"),"input");
+        if(input==null)input=child(part,"input");
+        if(input==null||input.length()!=1||input.optJSONArray("questions")==null)return List.of();
+        JSONArray prompts=input.optJSONArray("questions");
+        List<JSONObject> result=new ArrayList<>();
+        for(int i=0;i<prompts.length();i++){
+            JSONObject prompt=prompts.optJSONObject(i);
+            if(prompt==null||!(prompt.opt("question") instanceof String)
+                ||prompt.has("header")&&!(prompt.opt("header") instanceof String)
+                ||prompt.optJSONArray("options")==null)return List.of();
+            var keys=prompt.keys();
+            while(keys.hasNext())if(!List.of("header","question","options","multiple","custom").contains(keys.next()))return List.of();
+            for(String key:List.of("multiple","custom"))
+                if(prompt.has(key)&&!(prompt.opt(key) instanceof Boolean))return List.of();
+            JSONArray options=prompt.optJSONArray("options");
+            for(int j=0;j<options.length();j++){
+                JSONObject option=options.optJSONObject(j);
+                if(option==null||!(option.opt("label") instanceof String)
+                    ||option.has("description")&&!(option.opt("description") instanceof String))return List.of();
+                keys=option.keys();
+                while(keys.hasNext())if(!List.of("label","description").contains(keys.next()))return List.of();
+            }
+            result.add(prompt);
+        }
+        return result;
+    }
+
+    static List<List<String>> presentationAnswers(JSONObject part,int count){
+        JSONObject metadata=child(child(part,"state"),"metadata");
+        JSONArray answers=metadata==null?null:metadata.optJSONArray("answers");
+        if(answers==null||answers.length()!=count)return null;
+        List<List<String>> result=new ArrayList<>();
+        for(int i=0;i<count;i++){
+            JSONArray answer=answers.optJSONArray(i);
+            if(answer==null)return null;
+            List<String> values=new ArrayList<>();
+            for(int j=0;j<answer.length();j++){
+                if(!(answer.opt(j) instanceof String value))return null;
+                values.add(value);
+            }
+            result.add(values);
+        }
+        return result;
+    }
     boolean matchesPart(JSONObject part){
         if(!"question".equals(part.optString("name",part.optString("tool"))))return false;
         return identifiesPart(part)||matchesPrompts(part);

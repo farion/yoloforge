@@ -219,6 +219,11 @@ fn answers(part: &Value,count: usize) -> Option<Vec<Vec<&str>>> {
     answers.iter().map(|answer|answer.as_array()?.iter().map(Value::as_str).collect()).collect()
 }
 
+fn question_text(ui: &mut egui::Ui, text: &str, color: Color32, strong: bool) {
+    let text=RichText::new(text).monospace().color(color);
+    ui.add(egui::Label::new(if strong {text.strong()} else {text}).wrap().selectable(true));
+}
+
 pub(super) fn question(ui: &mut egui::Ui,part: &Value) -> bool {
     let Some(questions)=questions(part) else {return false;};
     let output=tool_output(part);
@@ -238,24 +243,42 @@ pub(super) fn question(ui: &mut egui::Ui,part: &Value) -> bool {
             if index>0 {let line=line_height(ui);ui.add_space(line);}
             let active=index==0 && super::tool_running(part);
             if let Some(header)=question["header"].as_str() {
-                super::activity_prefix(ui,active,|ui|read_text(ui,header,true));
-                read_text(ui,question["question"].as_str().unwrap(),true);
+                super::activity_prefix(ui,active,|ui|question_text(ui,header,EMPHASIS,true));
+                ui.add_space(6.0);
+                question_text(ui,question["question"].as_str().unwrap(),TEXT,false);
             } else {
-                super::activity_prefix(ui,active,|ui|read_text(ui,question["question"].as_str().unwrap(),true));
+                super::activity_prefix(ui,active,|ui|question_text(ui,question["question"].as_str().unwrap(),TEXT,true));
             }
-            for option in question["options"].as_array().unwrap() {
-                read_text(ui,option["label"].as_str().unwrap(),true);
-                if let Some(description)=option["description"].as_str() {read_text(ui,description,true);}
-            }
-            for key in ["multiple","custom"] {
-                if let Some(value)=question.get(key) {read_text(ui,&format!("{key}: {value}"),true);}
-            }
+            ui.add_space(8.0);
+            question_text(ui,crate::tr!("Optionen"),MUTED,true);
+            ui.indent(("question-options",index),|ui| {
+                for option in question["options"].as_array().unwrap() {
+                    let label=option["label"].as_str().unwrap();
+                    let selected=answers.as_ref().is_some_and(|answers|answers[index].contains(&label));
+                    ui.horizontal_top(|ui| {
+                        if selected {
+                            ui.label(RichText::new(egui_phosphor::regular::CHECK).color(GREEN));
+                        } else {question_text(ui,"•",MUTED,false);}
+                        ui.vertical(|ui| {
+                            question_text(ui,label,if selected {GREEN} else {TEXT},true);
+                            if let Some(description)=option["description"].as_str() {
+                                question_text(ui,description,MUTED,false);
+                            }
+                        });
+                    });
+                    ui.add_space(6.0);
+                }
+                for key in ["multiple","custom"] {
+                    if let Some(value)=question.get(key) {read_text(ui,&format!("{key}: {value}"),true);}
+                }
+            });
             if let Some(answers)=&answers {
                 let answer=&answers[index];
-                ui.scope(|ui| {
-                    ui.visuals_mut().override_text_color=Some(Color32::WHITE);
-                    read_text(ui,&if answer.is_empty() {crate::tr!("Keine Antwort gespeichert.").into()}
-                        else {answer.join(", ")},true);
+                ui.add_space(8.0);
+                question_text(ui,crate::tr!("Antwort"),if answer.is_empty() {MUTED} else {GREEN},true);
+                ui.indent(("question-answer",index),|ui| {
+                    if answer.is_empty() {question_text(ui,crate::tr!("Keine Antwort gespeichert."),MUTED,false);}
+                    for text in answer {question_text(ui,text,Color32::WHITE,true);}
                 });
             }
         }
@@ -484,8 +507,8 @@ mod tests {
             "content":[{"type":"text","text":format!("User has answered your questions: \"{text}\"=\"Alle an dieser Factory\". You can now continue with the user's answers in mind.")}]}});
         for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,1000.0)] {
             let shown=painted(|ui|assert!(question(ui,&part)),size);
-            assert!(shown.iter().any(|shape|shape.galley.job.text==text
-                &&shape.galley.job.sections.iter().all(|section|section.format.color==MUTED)));
+             assert!(shown.iter().any(|shape|shape.galley.job.text==text
+                &&shape.galley.job.sections.iter().all(|section|section.format.color==TEXT)));
             assert!(shown.iter().any(|shape|shape.galley.job.text.contains("User has answered")
                 &&shape.galley.job.sections.iter().all(|section|section.format.color==Color32::WHITE)));
         }
@@ -508,7 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn native_question_uses_gray_question_and_white_structured_answer_without_losing_options() {
+    fn native_question_structures_heading_options_and_answer_without_losing_content() {
         let question_text="Offene Fälle nach dem Umstieg anzeigen?";
         let answer="Nur neue Fälle anzeigen";
         let output=format!("User has answered your questions: \"{question_text}\"=\"{answer}\". You can now continue with the user's answers in mind.");
@@ -518,12 +541,28 @@ mod tests {
                     {"label":"Offene Fälle wieder anzeigen","description":"Bestehende Fragen erhalten."},
                     {"label":answer,"description":"Vorhandene Historie bleibt erhalten."}]}]},
             "metadata":{"answers":[[answer]]},"content":[{"type":"text","text":output}]}});
-        for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,1000.0)] {
+        for size in [egui::vec2(360.0,1600.0),egui::vec2(820.0,900.0),egui::vec2(1440.0,1000.0)] {
             let text=painted(|ui|assert!(question(ui,&part)),size);
-            for expected in [question_text,"Offene Fälle beim Umstieg","Bestehende Fragen erhalten.",
-                "Vorhandene Historie bleibt erhalten."] {
+            for (expected,color) in [(question_text,TEXT),("Offene Fälle beim Umstieg",EMPHASIS),
+                ("Bestehende Fragen erhalten.",MUTED),("Vorhandene Historie bleibt erhalten.",MUTED)] {
                 let shape=text.iter().find(|text|text.galley.job.text==expected).unwrap();
-                assert!(shape.galley.job.sections.iter().all(|section|section.format.color==MUTED));
+                assert!(shape.galley.job.sections.iter().all(|section|section.format.color==color));
+            }
+            let find=|value:&str|text.iter().find(|shape|shape.galley.job.text==value).unwrap();
+            let heading=find("Offene Fälle beim Umstieg");
+            let body=find(question_text);
+            let options=find(crate::tr!("Optionen"));
+            let option=find("Offene Fälle wieder anzeigen");
+            let description=find("Bestehende Fragen erhalten.");
+            let reply=find(crate::tr!("Antwort"));
+            let selected=find(answer);
+            assert!(heading.pos.y<body.pos.y && body.pos.y<options.pos.y);
+            assert!(options.pos.y<option.pos.y && option.pos.y<description.pos.y);
+            assert!(option.pos.x>options.pos.x && description.pos.x==option.pos.x);
+            assert!(reply.pos.y>selected.pos.y);
+            assert!(selected.galley.job.sections.iter().all(|section|section.format.color==GREEN));
+            for shape in &text {
+                assert!(shape.pos.x+shape.galley.size().x<=size.x+1.0,"Text must wrap at {size:?}: {}",shape.galley.job.text);
             }
             assert!(text.iter().any(|text|text.galley.job.text==answer
                 && text.galley.job.sections.iter().all(|section|section.format.color==Color32::WHITE)));
@@ -536,6 +575,28 @@ mod tests {
         let mut unknown=part;
         unknown["state"]["input"]["future"]="Never hide unknown fields".into();
         painted(|ui|assert!(!question(ui,&unknown)),egui::vec2(820.0,560.0));
+    }
+
+    #[test]
+    fn native_question_keeps_custom_multiple_empty_answers_and_native_details() {
+        let part=serde_json::json!({"name":"question","state":{"status":"completed","input":{"questions":[
+            {"header":"Scope","question":"Which scope?","multiple":true,"custom":false,"options":[
+                {"label":"All","description":"Include everything."},{"label":"New","description":"Only new entries."}]},
+            {"question":"Anything else?","options":[]},
+            {"question":"Optional comment?","options":[]}
+        ]},"metadata":{"answers":[["All","New"],["My own answer"],[]],"truncated":true},
+            "error":"Original native error","content":[{"type":"text","text":"Original extra output"}]}});
+        for size in [egui::vec2(360.0,1600.0),egui::vec2(1440.0,1600.0)] {
+            let shown=painted(|ui|assert!(question(ui,&part)),size);
+            for expected in ["Which scope?","Anything else?","Optional comment?","My own answer",
+                "multiple: true","custom: false","Original extra output","\"Original native error\"",
+                crate::tr!("Keine Antwort gespeichert."),
+                crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln.")] {
+                assert!(shown.iter().any(|shape|shape.galley.job.text==expected),"Missing {expected}");
+            }
+            assert_eq!(shown.iter().filter(|shape|shape.galley.job.text==crate::tr!("Antwort")).count(),3);
+            assert_eq!(shown.iter().filter(|shape|shape.galley.job.text==egui_phosphor::regular::CHECK).count(),2);
+        }
     }
 
     #[test]

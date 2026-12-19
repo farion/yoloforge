@@ -33,6 +33,9 @@
     <string name="load_older_entries">Load older entries…</string>
     <string name="question_reply_title">%1$s · %2$s</string>
     <string name="question_reply_ready">Ready</string>
+    <string name="question_options">Options</string>
+    <string name="question_answer">Answer</string>
+    <string name="question_no_answer">No answer saved.</string>
     <string name="question_reply_open">Open</string>
     <string name="question_reply_optional">Optional</string>
     <string name="component_log_export">Export log</string>

@@ -6,6 +6,40 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class OpenCodeQuestionTest {
+    @Test public void answeredToolPreservesMultipleQuestionsOptionsAndCustomAnswers() throws Exception {
+        var part=new JSONObject("""
+            {"name":"question","state":{"input":{"questions":[
+              {"header":"Scope","question":"Which scope?","multiple":true,"custom":false,"options":[
+                {"label":"All","description":"Include everything."},{"label":"New","description":"Only new entries."}]},
+              {"question":"Anything else?","options":[]}
+            ]},"metadata":{"answers":[["All","New"],["My own answer"]]}}}
+            """);
+        var prompts=OpenCodeQuestion.presentationPrompts(part);
+        assertEquals(2,prompts.size());
+        assertEquals("Scope",prompts.get(0).getString("header"));
+        assertEquals("Include everything.",prompts.get(0).getJSONArray("options").getJSONObject(0).getString("description"));
+        assertEquals(java.util.List.of(java.util.List.of("All","New"),java.util.List.of("My own answer")),
+            OpenCodeQuestion.presentationAnswers(part,2));
+        assertNull(OpenCodeQuestion.presentationAnswers(part,1));
+        part.getJSONObject("state").getJSONObject("metadata").put("answers",new org.json.JSONArray("[[],[]]"));
+        assertEquals(java.util.List.of(java.util.List.of(),java.util.List.of()),OpenCodeQuestion.presentationAnswers(part,2));
+        prompts.get(0).put("future","Keep native extensions visible");
+        assertTrue(OpenCodeQuestion.presentationPrompts(part).isEmpty());
+    }
+
+    @Test public void missingAndMalformedAnswersNeverBecomeInventedSelections() throws Exception {
+        var part=new JSONObject("""
+            {"name":"question","state":{"input":{"questions":[{"question":"Choose","options":[{"label":"Yes"}]}]}}}
+            """);
+        assertEquals(1,OpenCodeQuestion.presentationPrompts(part).size());
+        assertNull(OpenCodeQuestion.presentationAnswers(part,1));
+        part.getJSONObject("state").put("metadata",new JSONObject().put("answers",new org.json.JSONArray("[[true]]")));
+        assertNull(OpenCodeQuestion.presentationAnswers(part,1));
+        part.getJSONObject("state").getJSONObject("input").getJSONArray("questions")
+            .getJSONObject(0).getJSONArray("options").getJSONObject(0).put("future",true);
+        assertTrue(OpenCodeQuestion.presentationPrompts(part).isEmpty());
+    }
+
     @Test public void searchProviderConsentAnchorsBeforeItsSearchInsteadOfTheFinalAnswer() throws Exception {
         JSONObject row=new JSONObject("""
             {"id":"provider","command_id":"run","state":"answered","answer":{"choice":"allow"},
