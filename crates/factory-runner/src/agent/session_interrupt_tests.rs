@@ -107,13 +107,16 @@ async fn api(State(state): State<Arc<Mutex<Native>>>, request: Request) -> axum:
 
 async fn cancellation_case(mode: &'static str) {
     let dir = tempfile::tempdir().unwrap();
+    // Persist the same canonical identity that execution_workspace returns.
+    // Temporary paths can be aliases on macOS and Windows.
+    let workspace = dir.path().canonicalize().unwrap();
     let runner = RunnerId::new();
     let command: RunnerCommand = serde_json::from_value(json!({
         "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
         "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,
         "workspace_spec":{"project_id":ProjectId::new(),"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
             "base_branch":"main","setup":{"runner_id":runner,"repository_source":"",
-                "repository_path":dir.path(),"service_registration":""}},
+                "repository_path":workspace,"service_registration":""}},
         "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"current",
             "profile":{"provider_id":"openai","model_id":"test","toolchain":"","start_command":"","test_command":""}}
     })).unwrap();
@@ -123,7 +126,7 @@ async fn cancellation_case(mode: &'static str) {
         request_id:RequestId::new(),prompt:"next prompt".into(),images:vec![],files:vec![],
     }};
     let state = Arc::new(Mutex::new(Native {
-        command:command.clone(),directory:dir.path().to_str().unwrap().into(),mode,
+        command:command.clone(),directory:workspace.to_str().unwrap().into(),mode,
         stop:(!matches!(mode,"slow-readiness"|"priority-slow-readiness"|"late-admission"|"normal-staging")).then(RequestId::new),
         settled:0,inbox:if matches!(mode,"native-inbox"|"priority-lane"|"lost-journal") { vec![json!({"id":message,"type":"user",
             "delivery":"steer","payload":{"text":"current"}}),other.clone()] } else { vec![] },
@@ -145,7 +148,7 @@ async fn cancellation_case(mode: &'static str) {
     journal.save(&record).unwrap();
     if !matches!(mode,"missing-registration"|"slow-readiness"|"priority-slow-readiness"|"lost-journal") {
         record.agent = Some(serde_json::from_value(json!({
-            "workspace":{"path":dir.path(),"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,"base_commit":""},
+            "workspace":{"path":workspace,"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,"base_commit":""},
             "endpoint":endpoint,"session_attempted":true,"prompt_attempted":matches!(mode,"native-inbox"|"priority-lane"),
             "model":["openai","test"]
         })).unwrap());
