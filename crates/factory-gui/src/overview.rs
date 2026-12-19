@@ -362,7 +362,7 @@ pub(crate) fn receive_activity(
     }
     let entries = crate::conversation::ordered_messages(windows.into_iter().flat_map(|(id, window)|
         window.entries.into_iter().map(move |entry| (id, std::sync::Arc::new(entry)))), false, Some(&positions));
-    let lines = crate::conversation::preview_lines(app, root, entries, TOOLTIP_ROWS);
+    let lines = crate::conversation::preview_lines(app, root, entries, TOOLTIP_ACTIVITY_ROWS);
     app.factory_flow.activity.get_mut(&execution).unwrap().lines = lines;
 }
 
@@ -1228,6 +1228,7 @@ fn card_border_color(
 
 const ACTIVITY_ROWS: usize = 3;
 const TOOLTIP_ROWS: usize = 5;
+const TOOLTIP_ACTIVITY_ROWS: usize = 10;
 const ACTIVITY_PADDING: f32 = 6.0;
 const ACTIVITY_HEADER_HEIGHT: f32 = 16.0;
 const ACTIVITY_BOTTOM_MARGIN: f32 = 28.0;
@@ -1349,7 +1350,6 @@ fn draw_card(
         let width = (ui.ctx().content_rect().width() - 24.0).clamp(64.0, 440.0);
         ui.set_width(width);
         design::tooltip_title(ui, if reference.is_empty() { crate::tr!("Intent") } else { reference });
-        design::tooltip_section(ui, crate::tr!("Status"));
         design::IntentCardPill::status(ui, reference, &status, status_pill_color, None, width).show(ui);
         ui.add(egui::Label::new(egui::RichText::new(
             intent_status_description(s,c.ticket)).color(status_pill_color)).wrap());
@@ -1358,9 +1358,7 @@ fn draw_card(
         }
         let prompt = task_intent_source(c.ticket);
         let prompt = if prompt.trim().is_empty() { c.ticket.title.as_str() } else { prompt };
-        design::tooltip_section(ui, crate::tr!("Prompt"));
         design::task_prompt_preview(ui, prompt, TOOLTIP_ROWS);
-        design::tooltip_section(ui, crate::tr!("Ausführung"));
         ui.horizontal(|ui| {
             let runner_width = ui.available_width() * 0.5;
             let font = egui::TextStyle::Body.resolve(ui.style());
@@ -1374,7 +1372,6 @@ fn draw_card(
             )));
         });
         if let Some(activity) = tooltip_activity {
-            design::tooltip_section(ui, crate::tr!("Letzte Aktivität"));
             tooltip_log(ui, activity);
         }
     });
@@ -3852,7 +3849,7 @@ mod tests {
         assert!(app.settings.pending.is_empty());
     }
     #[test]
-    fn tile_tooltip_shows_prompt_metadata_and_five_clipped_log_rows() {
+    fn tile_tooltip_shows_prompt_metadata_and_ten_clipped_log_rows_without_headings() {
         let routing_note = "Kein Runner mit bestätigtem Projektstand: Online-Runner und Git-Quelle prüfen.";
         for size in [egui::vec2(1100.0, 720.0), egui::vec2(1800.0, 1000.0)] {
             let mut app = crate::tests::fixture();
@@ -3873,7 +3870,9 @@ mod tests {
             s.commands[0].agent_spec.as_mut().unwrap().profile.model_id = "test-model".into();
             let status = card(s, &s.tickets[0]).status_label(s).into_owned();
             let milestones = intent_milestones(s, &s.tickets[0]).summary();
-            let long = format!("Log 5 {}", "long line ".repeat(100));
+            let long = format!("Log 10 {}", "long line ".repeat(100));
+            let log_text = (0..10).map(|row| format!("Log {row}"))
+                .chain(std::iter::once(long.clone())).collect::<Vec<_>>().join("\n\n");
             frame(&mut app, size, vec![]);
             app.factory_flow.activity.entry(root).or_default().request = Some(1);
             receive_activity(&mut app, root, 1, Ok(vec![(root, factory_protocol::ArchiveWindow {
@@ -3881,7 +3880,7 @@ mod tests {
                 entries: vec![ArchivedMessage {
                     sequence: 1, sample_revision: 1, captured_unix_ms: 1,
                     message: serde_json::json!({"id":"response", "type":"assistant",
-                        "text": format!("Log 0\n\n**Log 1**\n\nLog 2\n\nLog 3\n\nLog 4\n\n{long}")}),
+                        "text": log_text}),
                 }],
                 latest_sequence: 1, next_after: 1, next_before: None, more_newer: false, positions: Default::default(),
             })]));
@@ -3906,13 +3905,13 @@ mod tests {
                 _ => None,
             }).collect();
             let log: Vec<_> = text.iter().filter(|(t, clip)| panel.contains(t.pos) && *clip == panel.shrink(ACTIVITY_PADDING)).collect();
-            assert_eq!(log.len(), 5);
+            assert_eq!(log.len(), 10);
             for (row, (line, _)) in log.iter().enumerate() {
                 assert!(line.galley.job.text.starts_with(&format!("Log {}", row + 1)));
                 assert_eq!(line.galley.rows.len(), 1);
                 assert!(!line.galley.elided);
             }
-            let (last, clip) = log[4];
+            let (last, clip) = log[9];
             assert!(last.pos.x + last.galley.size().x > clip.right());
 
             let tooltip_text = |label: &str| text.iter().find(|(t, _)| {
@@ -3922,6 +3921,11 @@ mod tests {
             for omitted in [&milestones] {
                 assert!(text.iter().all(|(t, _)| !t.galley.job.text.contains(omitted)),
                     "Unexpected tooltip text: {omitted}");
+            }
+            for heading in [crate::tr!("Status"), crate::tr!("Prompt"),
+                crate::tr!("Ausführung"), crate::tr!("Letzte Aktivität")] {
+                assert!(text.iter().all(|(t, _)| tile.contains(t.pos) || t.galley.job.text != heading),
+                    "Unexpected tooltip heading: {heading}");
             }
             let status = tooltip_text(&format!("WOAI-7: {}", design::flow_status_text(&status)));
             let prompt = tooltip_text(&prompt);
