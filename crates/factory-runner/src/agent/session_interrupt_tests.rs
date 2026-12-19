@@ -109,7 +109,7 @@ async fn cancellation_case(mode: &'static str) {
     let dir = tempfile::tempdir().unwrap();
     // Persist the same canonical identity that execution_workspace returns.
     // Temporary paths can be aliases on macOS and Windows.
-    let workspace = dir.path().canonicalize().unwrap();
+    let workspace = crate::workspace::git_path(&dir.path().canonicalize().unwrap()).unwrap().into_owned();
     let runner = RunnerId::new();
     let command: RunnerCommand = serde_json::from_value(json!({
         "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
@@ -126,7 +126,7 @@ async fn cancellation_case(mode: &'static str) {
         request_id:RequestId::new(),prompt:"next prompt".into(),images:vec![],files:vec![],
     }};
     let state = Arc::new(Mutex::new(Native {
-        command:command.clone(),directory:workspace.to_str().unwrap().into(),mode,
+        command:command.clone(),directory:workspace.clone(),mode,
         stop:(!matches!(mode,"slow-readiness"|"priority-slow-readiness"|"late-admission"|"normal-staging")).then(RequestId::new),
         settled:0,inbox:if matches!(mode,"native-inbox"|"priority-lane"|"lost-journal") { vec![json!({"id":message,"type":"user",
             "delivery":"steer","payload":{"text":"current"}}),other.clone()] } else { vec![] },
