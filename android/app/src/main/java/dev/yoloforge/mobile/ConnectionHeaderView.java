@@ -1,8 +1,8 @@
 package dev.yoloforge.mobile;
 
 import android.content.Context;
+import android.text.TextUtils;
 import android.view.Gravity;
-import android.view.View;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import static dev.yoloforge.mobile.FactoryStyle.*;
 
-/** The desktop connection strip, with touch scrolling instead of hiding entries. */
+/** Four compact connection columns; additional runners remain reachable by touch scrolling. */
 final class ConnectionHeaderView extends HorizontalScrollView {
     private final LinearLayout row;
     private List<ConnectionHeader.Item> displayed=List.of();
@@ -25,6 +25,16 @@ final class ConnectionHeaderView extends HorizontalScrollView {
         addView(row,new LayoutParams(-2,-2));
     }
 
+    @Override protected void onMeasure(int widthMeasureSpec,int heightMeasureSpec){
+        int width=MeasureSpec.getSize(widthMeasureSpec)-getPaddingLeft()-getPaddingRight();
+        int column=Math.max(1,width/4);
+        for(int i=0;i<row.getChildCount();i++){
+            LinearLayout.LayoutParams params=(LinearLayout.LayoutParams)row.getChildAt(i).getLayoutParams();
+            if(params.width!=column){params.width=column;row.getChildAt(i).setLayoutParams(params);}
+        }
+        super.onMeasure(widthMeasureSpec,heightMeasureSpec);
+    }
+
     void render(List<ConnectionHeader.Item> items,Consumer<String> open){
         openAction=open;
         if(displayed.equals(items))return;
@@ -33,26 +43,24 @@ final class ConnectionHeaderView extends HorizontalScrollView {
         Context context=getContext();
         for(ConnectionHeader.Item item:items){
             LinearLayout card=new LinearLayout(context);card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dp(context,8),dp(context,6),dp(context,8),dp(context,6));
+            card.setGravity(Gravity.CENTER_HORIZONTAL);
+            card.setPadding(dp(context,3),dp(context,4),dp(context,3),dp(context,4));
             card.setMinimumHeight(dp(context,64));
             card.setBackground(interactive(context,0x00000000,4));
             card.setTag(item.key());
             card.setContentDescription(item.hint());card.setTooltipText(item.hint());
             card.setOnClickListener(v->openAction.accept(item.key()));
-            LinearLayout title=new LinearLayout(context);title.setGravity(Gravity.CENTER_VERTICAL);
             ImageView icon=new ImageView(context);icon.setImageResource(item.icon());icon.setColorFilter(item.color());
-            title.addView(icon,new LinearLayout.LayoutParams(dp(context,20),dp(context,20)));
-            TextView name=label(context,item.name(),12,item.color());name.setSingleLine(true);
-            LinearLayout.LayoutParams nameParams=new LinearLayout.LayoutParams(-2,-2);nameParams.setMarginStart(dp(context,6));
-            title.addView(name,nameParams);card.addView(title);
-            TextView detail=label(context,item.detail(),11,MUTED);detail.setSingleLine(true);card.addView(detail);
-            if(item.sync()!=null){
-                View bar=new View(context);bar.setBackgroundColor(item.sync().color());
-                LinearLayout.LayoutParams barParams=new LinearLayout.LayoutParams(-1,dp(context,3));
-                barParams.topMargin=dp(context,4);card.addView(bar,barParams);
+            card.addView(icon,new LinearLayout.LayoutParams(dp(context,16),dp(context,16)));
+            String[] lines={item.name(),item.detail(),item.sync()==null?"":item.sync().label};
+            int[] colors={item.color(),MUTED,item.sync()==null?MUTED:item.sync().color()};
+            for(int i=0;i<lines.length;i++){
+                TextView text=label(context,lines[i],i==0?10:9,colors[i]);
+                text.setSingleLine(true);text.setEllipsize(TextUtils.TruncateAt.END);
+                text.setGravity(Gravity.CENTER);
+                card.addView(text,new LinearLayout.LayoutParams(-1,-2));
             }
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);params.setMarginEnd(dp(context,8));
-            row.addView(card,params);
+            row.addView(card,new LinearLayout.LayoutParams(0,-2));
         }
     }
 }

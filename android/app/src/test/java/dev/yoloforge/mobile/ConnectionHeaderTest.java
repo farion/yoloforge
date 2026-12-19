@@ -6,10 +6,11 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ConnectionHeaderTest {
-    @Test public void showsFactoryEveryRunnerAndEveryCopyWithProjectSync() throws Exception {
+    @Test public void showsFactoryAndEveryRunnerWithoutLocalCopies() throws Exception {
         JSONArray runners=new JSONArray();
         for(int i=0;i<12;i++)runners.put(new JSONObject().put("id","r"+i).put("name","Runner "+i)
-            .put("version","2.3").put("connection",i==11?"offline":"online").put("last_seen_unix_ms",1000)
+            .put("version","2.3").put("location",i==0?"server":"local")
+            .put("connection",i==11?"offline":"online").put("last_seen_unix_ms",1000)
             .put("project_sync_status",new JSONObject().put("p",new JSONObject().put("applied","head").put("confirmed",true))));
         JSONArray copies=new JSONArray();
         for(int i=0;i<8;i++)copies.put(new JSONObject().put("desktop","c"+i).put("name","Copy "+i)
@@ -20,17 +21,16 @@ public class ConnectionHeaderTest {
         ProjectSync sync=ProjectSync.fromStatus(new JSONObject().put("state",new JSONObject().put("head","head"))
             .put("runners",runners).put("copies",new JSONObject().put("entries",copies)),"p",true);
         var items=ConnectionHeader.items(snapshot,snapshot,sync,"p",true,"Verbunden",FactoryStyle.GREEN,1000);
-        assertEquals(21,items.size());
+        assertEquals(13,items.size());
         assertEquals("factory",items.get(0).key());
         assertEquals("1.2",items.get(0).detail());
         assertEquals(ProjectSync.Status.CURRENT,items.get(0).sync());
         assertEquals(ProjectSync.Status.CURRENT,items.get(1).sync());
-        assertEquals(R.drawable.ic_gear_six,items.get(2).icon());
+        assertEquals(R.drawable.ic_cloud,items.get(1).icon());
+        assertEquals(R.drawable.ic_desktop,items.get(2).icon());
         assertEquals(FactoryStyle.BLUE,items.get(2).color());
         assertEquals(ProjectSync.Status.OFFLINE,items.get(12).sync());
-        assertEquals(ProjectSync.Status.RUNNING,items.get(20).sync());
-        assertEquals("copy:c7",items.get(20).key());
-        assertTrue(items.get(20).hint().contains("/work/7"));
+        assertTrue(items.stream().noneMatch(item->item.key().startsWith("cop")));
         var offline=ConnectionHeader.items(snapshot,snapshot,sync,"p",false,"Verbinde...",FactoryStyle.BLUE,1000);
         assertTrue(offline.stream().allMatch(item->item.sync()==ProjectSync.Status.OFFLINE));
         assertEquals("Verbinde...",offline.get(0).detail());
@@ -43,6 +43,21 @@ public class ConnectionHeaderTest {
         assertEquals("factory",items.get(0).key());
         assertNull(items.get(0).sync());
         assertTrue(items.get(0).hint().contains("Nicht verbunden"));
+    }
+
+    @Test public void missingEmptyAndFailedCopyReadsNeverAddHeaderPlaceholders() throws Exception {
+        JSONObject snapshot=new JSONObject().put("server_capabilities",
+            new JSONArray().put(ProjectSync.TARGETS_CAPABILITY));
+        for(boolean online:new boolean[]{false,true}){
+            for(int state=0;state<3;state++){
+                JSONObject view=new JSONObject().put("copies_read_failed",state==2);
+                if(state!=0)view.put("copies",new JSONObject().put("entries",new JSONArray()));
+                ProjectSync sync=ProjectSync.fromStatus(view,"p",online);
+                var items=ConnectionHeader.items(snapshot,snapshot,sync,"p",online,"Verbunden",FactoryStyle.GREEN,1000);
+                assertEquals(1,items.size());
+                assertEquals("factory",items.get(0).key());
+            }
+        }
     }
 
     @Test public void copyStatusMatchesSyncPageForAllPhasesAndStaleReports() throws Exception {
