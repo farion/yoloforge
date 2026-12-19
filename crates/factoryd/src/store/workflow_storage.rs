@@ -165,10 +165,33 @@ pub(super) fn direct_by_root(db: &Connection, root: CommandId) -> Result<Option<
     )?.pop())
 }
 
+fn lifecycle_direct_by_stream_sql() -> String {
+    // Tombstones retain the command and its result, but are not an active
+    // chat lifecycle. Completion must not advance their queue or reload them
+    // through load_direct, which correctly hides deleted chats.
+    format!("SELECT {DIRECT_COLS} FROM directs d WHERE d.stream_id=$1 AND NOT d.deleted")
+}
+
+#[test]
+fn stateless_result_delivery_does_not_reenter_deleted_chat_lifecycle() {
+    let sql = lifecycle_direct_by_stream_sql();
+    assert_eq!(sql.split(" FROM directs d ").nth(1),
+        Some("WHERE d.stream_id=$1 AND NOT d.deleted"));
+    // Both initial completion and receipt replay use the same active-only
+    // lookup. Neither may turn a retained tombstone into a visible chat.
+    for (source, marker) in [
+        (include_str!("directs.rs"), "pub(super) fn completed("),
+        (include_str!("work.rs"), "pub fn complete("),
+    ] {
+        let completion = source.split(marker).nth(1).expect("completion handler");
+        assert!(completion.contains("workflow_storage::direct_by_stream("));
+    }
+}
+
 pub(super) fn direct_by_stream(db: &Connection, stream: StreamId) -> Result<Option<Direct>> {
     Ok(query_directs(
         db,
-        &format!("SELECT {DIRECT_COLS} FROM directs d WHERE d.stream_id=$1"),
+        &lifecycle_direct_by_stream_sql(),
         [stream.to_string()],
     )?.pop())
 }

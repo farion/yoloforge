@@ -1,4 +1,32 @@
 use super::*;
+
+fn snapshot_receipt(previous: Option<(String, u64, Option<String>)>, snapshot: Option<&str>)
+    -> Result<Option<BundleReceipt>> {
+    previous.map(|(sha256, bytes, saved_snapshot)| {
+        if saved_snapshot.as_deref() != snapshot { return Err(StoreError::WorkConflict); }
+        Ok(BundleReceipt { sha256, bytes })
+    }).transpose()
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::*;
+
+    #[test]
+    fn stateless_snapshot_receipt_replays_only_the_immutable_snapshot_identity() {
+        assert!(snapshot_receipt(None, None).unwrap().is_none());
+        let saved=|| Some(("original digest".into(),29_764_311,None));
+        let receipt=snapshot_receipt(saved(),None).unwrap().unwrap();
+        assert_eq!(receipt.sha256,"original digest");
+        assert_eq!(receipt.bytes,29_764_311);
+        assert!(matches!(snapshot_receipt(saved(),Some("new snapshot")),Err(StoreError::WorkConflict)));
+        let direct=|| Some(("direct digest".into(),42,Some("commit".into())));
+        assert!(snapshot_receipt(direct(),Some("commit")).unwrap().is_some());
+        assert!(matches!(snapshot_receipt(direct(),None),Err(StoreError::WorkConflict)));
+        assert!(matches!(snapshot_receipt(direct(),Some("other")),Err(StoreError::WorkConflict)));
+    }
+}
+
 pub(super) fn load(tx: &Transaction<'_>, id: CommandId) -> Result<Option<CheckpointSpec>> {
     super::checkpoint_storage::load(tx,id)
 }
@@ -376,6 +404,27 @@ impl Store {
     ) -> Result<BundleReceipt> {
         self.upload_snapshot_bundle(runner, id, epoch, None, bytes)
     }
+    /// Metadata only, on reserved read capacity and without upload admission.
+    /// A replay remains valid after completion, but never across runner/epoch
+    /// or immutable snapshot identity changes.
+    pub(crate) fn snapshot_bundle_receipt(&self, runner: RunnerId, id: CommandId,
+        epoch: u64, snapshot: Option<&str>,
+    ) -> Result<Option<BundleReceipt>> {
+        let mut db = self.0.read()?;
+        let tx = db.read_transaction()?;
+        let (owner, saved_epoch): (String, u64) = tx.query_row(
+            "SELECT runner_id,ownership_epoch FROM commands WHERE id=$1",
+            [id.to_string()], |row| Ok((row.get(0)?,row.get(1)?)))
+            .optional()?.ok_or(StoreError::NotFound)?;
+        if owner != runner.to_string() || saved_epoch != epoch {
+            return Err(StoreError::WorkConflict);
+        }
+        let previous: Option<(String, u64, Option<String>)> = tx.query_row(
+            "SELECT b.sha256,b.size,s.commit_oid FROM checkpoint_bundles b
+             LEFT JOIN direct_snapshot_bundles s USING(command_id) WHERE b.command_id=$1",
+            [id.to_string()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
+        snapshot_receipt(previous, snapshot)
+    }
     pub fn upload_snapshot_bundle(&self, runner: RunnerId, id: CommandId, epoch: u64, snapshot: Option<&str>, bytes: Vec<u8>) -> Result<BundleReceipt> {
         self.upload_snapshot_bytes(runner,id,epoch,snapshot,bytes.into())
     }
@@ -389,8 +438,13 @@ impl Store {
             sha256: format!("{:x}", Sha256::digest(&bytes)),
             bytes: bytes.len() as u64,
         };
-        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Admission belongs to this worker until commit/rollback. Bound SQL
+        // itself, not just its HTTP waiter: detaching a timed-out worker would
+        // otherwise keep the sole upload slot occupied.
+        tx.execute_batch("SET LOCAL statement_timeout='60s'; SET LOCAL lock_timeout='15s';
+            SET LOCAL idle_in_transaction_session_timeout='60s'")?;
         let c=super::command_storage::outcome(&tx,id)?;
         let authorized = if let Some(commit) = snapshot {
             matches!(commit.len(),40|64) && commit.bytes().all(|b|b.is_ascii_hexdigit()) && tx.query_row(
