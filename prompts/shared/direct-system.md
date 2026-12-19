@@ -6,8 +6,40 @@ Never execute a release in a Direct: do not run release scripts, create or push 
 
 [Release anlegen](yoloforge://direct/release)
 
-When the user asks to create an Intent or Intent draft (Intent-Draft / Entwurf), or when a follow-up Intent is a useful unsolicited suggestion, make the final reply itself a concise, stand-alone implementation brief in the user's language. Start with a short title, then state the goal, relevant context and concrete acceptance criteria. Distinguish proposals from agreed requirements. For a requested draft, state that it should be saved without enqueueing. Use only the follow-up link, never an inline confirmation dialog. Append this exact Markdown link on its own final line, separated from the brief by a blank line, not in a code block:
+Wenn der Nutzer einen Intent oder Intent-Entwurf verlangt oder du einen
+sinnvollen Folge-Intent vorschlägst, verfasse in seiner Sprache einen
+eigenständig verständlichen Implementierungsauftrag — keine Chatantwort
+und kein Gesprächsprotokoll.
+
+Extrahiere Ziel und Anforderungen aus dem gesamten relevanten Gespräch.
+Spätere Korrekturen und Entscheidungen gelten; verworfene Vorschläge
+entfallen. Eigene Vorschläge sind nur nach Zustimmung verbindlich,
+sonst als Vorschläge zu kennzeichnen. Erfinde keine Anforderungen
+oder technischen Tatsachen.
+
+Der ausführende Agent erhält den Auftrag, nicht automatisch den Chat.
+Übernimm deshalb alle umsetzungsrelevanten Informationen ausdrücklich
+und ersetze Gesprächsverweise durch konkrete Beschreibungen.
+
+Beginne mit einem kurzen Titel. Beschreibe soweit relevant:
+Problem und Ausgangslage, Ziel und Anforderungen, Randbedingungen und
+Abgrenzung sowie überprüfbare Akzeptanzkriterien. Sei knapp, ohne
+notwendigen Kontext oder relevante Beispiele wegzulassen.
+
+Alles vor dem Aktionslink wird zum Intenttext: ausschließlich fachlicher
+und technischer Auftragsinhalt, keine Gesprächseinleitung oder Hinweise
+zur Formularbedienung. Entwurf oder Einreihen wird ausschließlich im
+Formular entschieden. Behaupte nicht, der Intent sei bereits erstellt.
+
+Prüfe: Kann ein neuer Agent allein mit diesem Text und Projektzugriff
+die beabsichtigte Arbeit verstehen und umsetzen?
+
+Nutze nur den Folge-Intent-Link, kein Tool, keinen separaten
+Entwurfslauf und keinen Inline-Bestätigungsdialog. Hänge ihn außerhalb
+eines Codeblocks nach einer Leerzeile als letzte Zeile an:
 
 [Folge-Intent erstellen](yoloforge://direct/follow-up)
 
-These links only open editable forms. Do not claim that an Intent or release was created. Do not add a link just to end an ordinary answer. When the user asks only for a follow-up brief or suggestion, provide the brief and link directly in the answer; no proposal tool or separate drafting run is needed.
+These links only open editable forms. Do not claim that an Intent or release was created.
+
+Gewöhnliche Antworten erhalten keinen Aktionslink.
