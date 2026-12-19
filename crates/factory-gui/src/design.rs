@@ -1810,15 +1810,20 @@ pub fn navigation_row_with_status_icon(
 }
 
 const NAVIGATION_ACTION_SIZE: egui::Vec2 = egui::vec2(88.0, ICON_BUTTON_SIZE);
+const NAVIGATION_TEXT_PADDING: f32 = 14.0;
+const NAVIGATION_GLYPH_WIDTH: f32 = 28.0;
+pub(crate) const NAVIGATION_CHILD_INSET: f32 = NAVIGATION_TEXT_PADDING + NAVIGATION_GLYPH_WIDTH;
+const AGENT_NAVIGATION_HEIGHT: f32 = 32.0;
 
 pub(crate) fn agent_navigation_button(
     ui: &mut egui::Ui, width: f32, icon: &str, label: &str, working: bool, animate: bool, blocked: Option<&str>,
 ) -> egui::Response {
     let response = ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = AGENT_NAVIGATION_HEIGHT;
         let hovered = &mut ui.visuals_mut().widgets.hovered;
         hovered.bg_fill = NESTED_ACTION_HOVER_FILL;
         hovered.weak_bg_fill = NESTED_ACTION_HOVER_FILL;
-        button(ui, egui::Button::new(()).min_size(egui::vec2(width, ICON_BUTTON_SIZE)), blocked)
+        button(ui, egui::Button::new(()).min_size(egui::vec2(width, AGENT_NAVIGATION_HEIGHT)), blocked)
     }).inner;
     let center = response.rect.center();
     let color = if working {
@@ -1830,7 +1835,7 @@ pub(crate) fn agent_navigation_button(
     } else {
         ui.style().interact(&response).text_color()
     };
-    let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(18.0), color);
+    let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(16.0), color);
     ui.painter().galley(center - glyph.mesh_bounds.center().to_vec2(), glyph, color);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
     #[cfg(test)]
@@ -1979,7 +1984,7 @@ fn navigation_row_content(
                 egui::pos2(rect.left() + 23.0, rect.center().y),
                 egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(20.0), color,
             );
-            28.0
+            NAVIGATION_GLYPH_WIDTH
         }
         Some(RowIcon::Logo(logo)) => {
             const SIDE: f32 = 24.0;
@@ -2001,7 +2006,7 @@ fn navigation_row_content(
         1,
     );
     let galley = ui.painter().layout_job(job);
-    let text_pos = egui::pos2(rect.left() + 14.0 + icon_width,
+    let text_pos = egui::pos2(rect.left() + NAVIGATION_TEXT_PADDING + icon_width,
         rect.center().y - galley.size().y / 2.0);
     ui.painter().galley(text_pos, galley, color);
     let mut right = rect.right() - 14.0 - trailing_width;
