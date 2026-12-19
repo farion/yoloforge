@@ -44,7 +44,7 @@ final class PhaseSelectorView extends LinearLayout {
     private void populate(OverflowMenu menu,List<Entry> entries){
         for(Entry entry:entries){
             menu.choice(entry.title(),entry.selected(),entry.icon(),entry.color(),entry.open());
-            if(!entry.attempts().isEmpty())menu.submenu(entry.title()+" · Versuche",
+            if(entry.open()!=null&&!entry.attempts().isEmpty())menu.submenu(entry.title()+" · Versuche",
                 parent->populate(parent,entries),children->populate(children,entry.attempts()));
         }
     }

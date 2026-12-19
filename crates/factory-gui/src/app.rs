@@ -30,6 +30,41 @@ mod indexed_context_tests {
     use super::*;
 
     #[test]
+    fn intent_tabs_keep_empty_phases_visible_and_disabled() {
+        for draft in [false, true] {
+            let mut app = crate::tests::fixture();
+            let ticket = app.snapshot.as_ref().unwrap().tickets[0].id;
+            let source = app.snapshot.as_ref().unwrap().commands[0].clone();
+            app.view_intent(ticket);
+            app.tabs[0].phase_commands.clear();
+            let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.commands.clear();
+            snapshot.tickets[0].execution_command = None;
+            snapshot.tickets[0].draft = draft;
+            snapshot.tickets[0].status = if draft { TicketState::Draft } else { TicketState::Ready };
+            let ctx = app.backend.context().clone();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx));
+            for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Integrator"] {
+                let rect = ctx.data(|data| data.get_temp::<egui::Rect>(
+                    egui::Id::new(("test-session-role", role)))).expect(role);
+                let enabled = ctx.data(|data| data.get_temp::<bool>(
+                    egui::Id::new(("test-session-role-enabled", role)))).expect(role);
+                assert!(rect.is_positive(), "{role}");
+                assert_eq!(enabled, !draft && role == "Orchestrator", "{role}");
+            }
+            if !draft {
+                app.tabs[0].remember_phases([source]);
+                let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx));
+                for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Integrator"] {
+                    let enabled = ctx.data(|data| data.get_temp::<bool>(
+                        egui::Id::new(("test-session-role-enabled", role)))).expect(role);
+                    assert_eq!(enabled, matches!(role, "Orchestrator" | "Implementer"), "{role}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn phase_refresh_restores_implementer_tab_and_cache_keeps_each_role() {
         let mut app = crate::tests::fixture();
         let original = app.snapshot.as_ref().unwrap().as_ref().clone();
