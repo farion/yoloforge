@@ -37,7 +37,9 @@ mod indexed_context_tests {
         app.view_intent_run(snapshot.tickets[0].id, Some(command.id));
         app.tabs[0].remember_phases([command.clone()]);
         // The compact poll now contains the Reviewer/Integrator, not this run.
-        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.clear();
+        let compact = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        compact.commands.clear();
+        compact.tickets[0].status = TicketState::WaitingAcceptance;
         let tool = |status| serde_json::json!({"id":"native-tool","type":"assistant","content":[
             {"type":"tool","id":"call","name":"shell","state":{"status":status,"input":{"command":"cargo check"}}}
         ]});
@@ -96,6 +98,7 @@ mod indexed_context_tests {
         let mut ended = source.clone();
         ended.state = CommandState::Succeeded;
         ended.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::WaitingAcceptance;
         app.backend.emit_for_test(refresh(ended));
         app.receive();
         assert_eq!(viewed_execution(app.snapshot.as_ref().unwrap(), source.session_root(), Some(source.id))
