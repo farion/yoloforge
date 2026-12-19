@@ -5,12 +5,30 @@ use egui::{Color32, Rect, Sense, Ui, Vec2};
 pub(crate) enum Kind {
     Rows,
     Cards,
+    Intents,
+    Chats,
     Overview,
+    Infrastructure,
     Form,
     History,
 }
 
 pub(crate) fn show(ui: &mut Ui, kind: Kind) {
+    if matches!(kind, Kind::Overview | Kind::Infrastructure) {
+        egui::ScrollArea::both().id_salt(("loading-layout", format!("{kind:?}")))
+            .auto_shrink([false, false]).show(ui, |ui| {
+                let min_width = if matches!(kind, Kind::Overview) {
+                    4.0 * crate::design::FLOW_MIN_CARD_WIDTH + 64.0 + 3.0 * crate::design::FLOW_COLUMN_GAP
+                } else { 780.0 };
+                let (rect, response) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width().max(min_width), ui.available_height().max(330.0)),
+                    Sense::hover());
+                response.widget_info(|| egui::WidgetInfo::labeled(
+                    egui::WidgetType::ProgressIndicator, false, crate::tr!("Wird geladen …")));
+                paint(ui, rect, kind);
+            });
+        return;
+    }
     let height: f32 = match kind {
         Kind::History => 112.0,
         Kind::Rows => 240.0,
@@ -26,20 +44,26 @@ pub(crate) fn show(ui: &mut Ui, kind: Kind) {
     paint(ui, rect, kind);
 }
 
-pub(crate) fn tail(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::hover());
-    paint(ui, rect, Kind::Rows);
+pub(crate) fn tail(ui: &mut Ui, kind: Kind) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 112.0), Sense::hover());
+    paint(ui, rect, kind);
 }
 
 pub(crate) fn paint(ui: &Ui, rect: Rect, kind: Kind) {
-    let rect = rect.intersect(ui.clip_rect());
-    if !rect.is_positive() || !rect.is_finite() { return; }
+    // Clip the paint, not the layout: scrolling must not reshape placeholders.
+    let clip = rect.intersect(ui.clip_rect());
+    if !clip.is_positive() || !rect.is_finite() { return; }
     let motion = ui.style().animation_time > 0.0;
     let pulse = if motion { ui.input(|i| (i.time * std::f64::consts::TAU / 2.4).sin() as f32 * 0.5 + 0.5) } else { 0.5 };
     let tone = (43.0 + pulse * 10.0) as u8;
     let color = Color32::from_rgb(tone, tone + 5, tone + 12);
-    let painter = ui.painter().with_clip_rect(rect);
-    let columns = if matches!(kind, Kind::Overview) { 3 } else { 1 };
+    let painter = ui.painter().with_clip_rect(clip);
+    if motion { ui.ctx().request_repaint_after(std::time::Duration::from_millis(40)); }
+    if matches!(kind, Kind::Overview | Kind::Infrastructure) {
+        paint_structure(&painter, rect, kind, color);
+        return;
+    }
+    let columns = 1;
     let gap = 16.0;
     let width = ((rect.width() - gap * (columns - 1) as f32) / columns as f32).max(0.0);
     let step = match kind { Kind::History => 24.0, Kind::Rows => 64.0, Kind::Form => 84.0, _ => 112.0 };
@@ -51,7 +75,9 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, kind: Kind) {
             let line = |x, y, w, h| {
                 painter.rect_filled(Rect::from_min_size(egui::pos2(x, y), Vec2::new(w, h)), 4, color);
             };
-            if matches!(kind, Kind::Cards | Kind::Overview) {
+            if matches!(kind, Kind::Intents | Kind::Chats) {
+                paint_list_card(&painter, Rect::from_min_size(egui::pos2(x, y), Vec2::new(width, 96.0)), kind, color);
+            } else if matches!(kind, Kind::Cards) {
                 painter.rect_filled(Rect::from_min_size(egui::pos2(x, y), Vec2::new(width, 96.0)), 8,
                     Color32::from_rgb(27, 31, 39));
                 line(x + 16.0, y + 16.0, (width - 32.0).max(0.0) * 0.7, 12.0);
@@ -65,7 +91,75 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, kind: Kind) {
             }
         }
     }
-    if motion { ui.ctx().request_repaint_after(std::time::Duration::from_millis(40)); }
+}
+
+fn paint_list_card(painter: &egui::Painter, rect: Rect, kind: Kind, color: Color32) {
+    painter.rect_filled(rect, 8, Color32::from_rgb(27, 31, 39));
+    let inset = 16.0_f32.min(rect.width() * 0.5);
+    let inner = (rect.width() - 2.0 * inset).max(0.0);
+    let pill_width = (inner * 0.42).min(90.0);
+    let pill = |x| {
+        painter.rect_filled(Rect::from_min_size(egui::pos2(x, rect.top() + 14.0),
+            Vec2::new(pill_width, 18.0)), 9, color);
+    };
+    pill(rect.left() + inset);
+    if matches!(kind, Kind::Chats) {
+        pill(rect.right() - inset - pill_width);
+    }
+    for (top, width, height) in [(44.0, inner * 0.9, 10.0), (64.0, inner * 0.6, 8.0)] {
+        painter.rect_filled(Rect::from_min_size(egui::pos2(rect.left() + inset, rect.top() + top),
+            Vec2::new(width, height)), 4, color);
+    }
+    if matches!(kind, Kind::Intents) {
+        let radius = (inner / 14.0).min(8.0);
+        for index in 0..5 {
+            painter.circle_filled(egui::pos2(rect.right() - inset - radius - index as f32 * radius * 3.0,
+                rect.top() + 80.0), radius, color);
+        }
+    }
+}
+
+fn paint_structure(painter: &egui::Painter, rect: Rect, kind: Kind, color: Color32) {
+    let overview = matches!(kind, Kind::Overview);
+    let columns = if overview { 4 } else { 3 };
+    let inset = if overview { 32.0 } else { 24.0 };
+    let gap = if overview { crate::design::FLOW_COLUMN_GAP } else { 48.0 };
+    let width = ((rect.width() - 2.0 * inset - gap * (columns - 1) as f32) / columns as f32).max(0.0);
+    let bar = |x, y, w: f32, h| {
+        painter.rect_filled(Rect::from_min_size(egui::pos2(x, y), Vec2::new(w.max(0.0), h)), 4, color);
+    };
+    for column in 0..columns {
+        let x = rect.left() + inset + column as f32 * (width + gap);
+        let y = rect.top() + 12.0;
+        if overview {
+            painter.rect_filled(Rect::from_min_size(egui::pos2(x, y), Vec2::new(width, 54.0)),
+                8, crate::design::FLOW_HEADER_FILL);
+            bar(x + 12.0, y + 17.0, 20.0, 20.0);
+            bar(x + 42.0, y + 21.0, (width - 58.0) * 0.7, 12.0);
+        } else {
+            bar(x + width * 0.3, y + 4.0, width * 0.4, 12.0);
+        }
+        let top = y + if overview { 68.0 } else { 42.0 };
+        let height = if overview { 96.0 } else { 244.0 };
+        for row in 0..if overview { 2 } else { 1 } {
+            let y = top + row as f32 * (height + crate::design::FLOW_CARD_GAP);
+            painter.rect_filled(Rect::from_min_size(egui::pos2(x, y), Vec2::new(width, height)),
+                8, Color32::from_rgb(27, 31, 39));
+            let inner = (width - 32.0).max(0.0);
+            if overview {
+                bar(x + 16.0, y + 16.0, inner.min(90.0), 16.0);
+                bar(x + 16.0, y + 44.0, inner * 0.9, 10.0);
+                bar(x + 16.0, y + 66.0, inner * 0.65, 10.0);
+            } else {
+                bar(x + 16.0, y + 16.0, 24.0, 24.0);
+                bar(x + 52.0, y + 22.0, (width - 68.0) * 0.8, 12.0);
+                bar(x + 16.0, y + 58.0, inner.min(100.0), 18.0);
+                for (line, fraction) in [0.85, 0.6, 0.75, 0.5, 0.65].into_iter().enumerate() {
+                    bar(x + 16.0, y + 96.0 + line as f32 * 26.0, inner * fraction, 10.0);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -73,8 +167,100 @@ mod tests {
     use super::*;
 
     #[test]
+    fn intent_and_chat_cards_match_their_pills_and_icon_positions() {
+        for width in [96.0, 240.0, 900.0] {
+            for kind in [Kind::Intents, Kind::Chats] {
+                let ctx = egui::Context::default();
+                let card = Rect::from_min_size(egui::pos2(10.0, 10.0), Vec2::new(width, 96.0));
+                let output = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| paint(ui, card, kind));
+                });
+                let pills: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.rect.height() == 18.0 => Some(r.rect),
+                    _ => None,
+                }).collect();
+                let circles: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) => Some(c),
+                    _ => None,
+                }).collect();
+                let chat = matches!(kind, Kind::Chats);
+                assert_eq!(pills.len(), if chat { 2 } else { 1 });
+                assert_eq!(circles.len(), if chat { 0 } else { 5 });
+                assert_eq!(pills[0].left(), card.left() + 16.0);
+                assert_eq!(pills[0].top(), card.top() + 14.0);
+                if chat {
+                    assert!((pills[1].right() - (card.right() - 16.0)).abs() < 0.01);
+                    assert!(pills[0].right() < pills[1].left());
+                }
+                for circle in &circles {
+                    assert_eq!(circle.center.y, card.top() + 80.0);
+                    assert!(circle.center.x - circle.radius >= card.left() + 16.0 - 0.01);
+                    assert!(circle.center.x + circle.radius <= card.right() - 16.0 + 0.01);
+                }
+                for pair in circles.windows(2) {
+                    assert!(pair[0].center.x - pair[1].center.x > pair[0].radius * 2.0);
+                }
+                assert!(!output.shapes.iter().any(|s| matches!(&s.shape,
+                    egui::Shape::Rect(r) if r.rect.top() >= card.top() + 40.0 && r.rect.height() > 10.0)),
+                    "the card body must contain thin text lines, not a bottom status bar");
+            }
+        }
+    }
+
+    #[test]
+    fn structured_layouts_have_aligned_headers_and_component_cards() {
+        for (kind, columns, card_height, header_height) in [
+            (Kind::Overview, 4, 96.0, 54.0),
+            (Kind::Infrastructure, 3, 244.0, 12.0),
+        ] {
+            let ctx = egui::Context::default();
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    paint(ui, Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(1200.0, 500.0)), kind);
+                });
+            });
+            let rectangles: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Rect(rect) => Some(rect.rect),
+                _ => None,
+            }).collect();
+            let cards: Vec<_> = rectangles.iter().filter(|r| r.height() == card_height && r.top() < 100.0).collect();
+            let headers: Vec<_> = rectangles.iter().filter(|r| r.height() == header_height && r.top() < 40.0).collect();
+            assert_eq!(cards.len(), columns);
+            assert_eq!(headers.len(), columns);
+            for (header, card) in headers.iter().zip(&cards) {
+                assert!(header.bottom() < card.top());
+                assert!((header.center().x - card.center().x).abs() < 0.01);
+            }
+            for pair in cards.windows(2) {
+                assert!(pair[0].right() < pair[1].left());
+                assert!((pair[0].width() - pair[1].width()).abs() < 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn clipping_does_not_move_or_resize_structured_placeholders() {
+        let ctx = egui::Context::default();
+        let mut layouts = Vec::new();
+        for left in [0.0, 150.0] {
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.set_clip_rect(Rect::from_min_max(egui::pos2(left, 0.0), egui::pos2(800.0, 500.0)));
+                    paint(ui, Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1200.0, 500.0)), Kind::Overview);
+                });
+            });
+            layouts.push(output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Rect(rect) if rect.rect.height() == 54.0 => Some(rect.rect),
+                _ => None,
+            }).collect::<Vec<_>>());
+        }
+        assert_eq!(layouts[0], layouts[1]);
+        assert_eq!(layouts[0].len(), 4);
+    }
+
+    #[test]
     fn skeletons_are_neutral_clipped_and_noninteractive_from_first_frame() {
-        for kind in [Kind::Rows, Kind::Cards, Kind::Overview, Kind::Form, Kind::History] {
+        for kind in [Kind::Rows, Kind::Cards, Kind::Intents, Kind::Chats, Kind::Overview, Kind::Infrastructure, Kind::Form, Kind::History] {
             for width in [24.0, 240.0, 1200.0] {
                 let ctx = egui::Context::default();
                 let output = ctx.run(egui::RawInput {

@@ -10,6 +10,35 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PageLoadingOverlayTest {
+    @Test public void structuredSkeletonsPaintHeadersAboveEveryColumn(){
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
+            var context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+            float density=context.getResources().getDisplayMetrics().density;
+            int width=Math.round(1000*density),height=Math.round(400*density);
+            for(ContentSkeleton.Kind kind:new ContentSkeleton.Kind[]{
+                ContentSkeleton.Kind.OVERVIEW,ContentSkeleton.Kind.INFRASTRUCTURE}){
+                ContentSkeleton skeleton=new ContentSkeleton(context,kind);
+                skeleton.layout(0,0,width,height);
+                var bitmap=android.graphics.Bitmap.createBitmap(width,height,android.graphics.Bitmap.Config.ARGB_8888);
+                skeleton.draw(new android.graphics.Canvas(bitmap));
+                int columns=kind==ContentSkeleton.Kind.OVERVIEW?4:3;
+                float columnWidth=(1000-32-16*(columns-1))/(float)columns;
+                for(int column=0;column<columns;column++){
+                    float x=16+column*(columnWidth+16);
+                    // Header and card are distinct, with a transparent gap between them.
+                    assertTrue(android.graphics.Color.alpha(bitmap.getPixel(
+                        Math.round((x+columnWidth/2)*density),Math.round(30*density)))>0);
+                    float cardTop=kind==ContentSkeleton.Kind.OVERVIEW?88:62;
+                    assertEquals(FactoryStyle.CELL,bitmap.getPixel(
+                        Math.round((x+8)*density),Math.round((cardTop+32)*density)));
+                    assertEquals(0,android.graphics.Color.alpha(bitmap.getPixel(
+                        Math.round((x+columnWidth/2)*density),Math.round((cardTop-6)*density))));
+                }
+                bitmap.recycle();
+            }
+        });
+    }
+
     @Test public void contentLoadingIsOpaqueAndNeutralForEveryLayout(){
         InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
             var context=InstrumentationRegistry.getInstrumentation().getTargetContext();

@@ -745,7 +745,8 @@ impl App {
                 if self.connecting && self.error.is_none() && self.snapshot.is_none() && self.page()!=Page::Diagnostics {
                     use crate::skeleton::{self, Kind};
                     skeleton::show(ui, match self.page() {
-                        Page::Tasks=>Kind::Cards, Page::Overview=>Kind::Overview, _=>Kind::Rows,
+                        Page::Tasks=>Kind::Intents, Page::Sessions=>Kind::Chats, Page::Overview=>Kind::Overview,
+                        Page::Infrastructure=>Kind::Infrastructure, _=>Kind::Rows,
                     });
                     return;
                 }
@@ -772,7 +773,9 @@ impl App {
                     use crate::skeleton::{self, Kind};
                     skeleton::show(ui, if session_visible { Kind::History } else { match self.page() {
                         Page::Overview => Kind::Overview,
-                        Page::Tasks => Kind::Cards,
+                        Page::Infrastructure => Kind::Infrastructure,
+                        Page::Tasks => Kind::Intents,
+                        Page::Sessions => Kind::Chats,
                         Page::Settings => Kind::Form,
                         _ => Kind::Rows,
                     } });
@@ -1395,7 +1398,7 @@ impl App {
             } || query.q!=self.query) {
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-view-loading"), true));
-            crate::skeleton::show(ui, crate::skeleton::Kind::Cards);
+            crate::skeleton::show(ui, crate::skeleton::Kind::Intents);
             return;
         }
         if indexed && self.task_filter==TaskBucket::Archive.index() {
@@ -1507,7 +1510,7 @@ impl App {
                     1
                 });
                 if visible.item_range.end==tasks.len() && self.backend.loading_more_desktop_rows() {
-                    crate::skeleton::tail(ui);
+                    crate::skeleton::tail(ui, crate::skeleton::Kind::Intents);
                 }
             });
         let edge=scroll.finish(ui,&output);
@@ -1583,7 +1586,7 @@ impl App {
             for index in range {
                 if index==rows.len() {
                     let (_,rect)=ui.allocate_space(egui::vec2(ui.available_width(),112.0));
-                    if more {crate::skeleton::paint(ui,rect,crate::skeleton::Kind::Rows);}
+                    if more {crate::skeleton::paint(ui,rect,crate::skeleton::Kind::Intents);}
                     continue;
                 }
                 let start=ui.next_widget_position().y;
@@ -1631,11 +1634,11 @@ impl App {
             }
         }
         if !self.intent_archive.rows.is_empty() && self.intent_archive.pending.is_some() {
-            crate::skeleton::tail(ui);
+            crate::skeleton::tail(ui, crate::skeleton::Kind::Intents);
         }
         if self.intent_archive.rows.is_empty() {
             if self.intent_archive.pending.is_some() || self.intent_archive.debounce_remaining(now).is_some() {
-                crate::skeleton::show(ui, crate::skeleton::Kind::Cards);
+                crate::skeleton::show(ui, crate::skeleton::Kind::Intents);
             } else if !self.intent_archive.failed {
                 let message = if !self.online {
                     crate::tr!("Keine Treffer im lokalen Archiv-Cache")
@@ -2076,7 +2079,7 @@ impl App {
             {
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-view-loading"), true));
-                crate::skeleton::show(ui, crate::skeleton::Kind::Rows);
+                crate::skeleton::show(ui, crate::skeleton::Kind::Chats);
                 return;
             }
              let needle = if indexed {
@@ -2297,7 +2300,7 @@ impl App {
                       1
               });
                   if visible_rows.item_range.end==rows.len() && self.backend.loading_more_desktop_rows() {
-                      crate::skeleton::tail(ui);
+                      crate::skeleton::tail(ui, crate::skeleton::Kind::Chats);
                   }
                   #[cfg(test)]
                  ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-session-list-range"), visible_rows.item_range));
