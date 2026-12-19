@@ -520,6 +520,91 @@ async fn apply_base(client: &FactoryClient, runner: RunnerId, reg: RegistrationI
 mod tests {
     use super::*;
 
+    fn workspace_command(project: ProjectId, oid: &str) -> RunnerCommand {
+        let runner = RunnerId::new();
+        serde_json::from_value(serde_json::json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+            "ownership_epoch":1,"kind":"prepare_workspace","state":"accepted","created_unix_ms":1,
+            "workspace_spec":{"project_id":project,"branch":"chat","base_branch":"main",
+                "setup":{"runner_id":runner,"repository_source":format!("{SYNC_REPOSITORY_PREFIX}{oid}"),
+                    "repository_path":"","service_registration":""}}
+        })).unwrap()
+    }
+
+    #[test]
+    fn workspace_base_is_pinned_and_never_relocates_an_existing_session_or_engineer() {
+        let project = ProjectId::new();
+        let oid = "a".repeat(40);
+        let mut command = workspace_command(project, &oid);
+        assert_eq!(workspace_base(&command), Some((project, oid.as_str())));
+        command.kind = CommandKind::RunAgent;
+        assert_eq!(workspace_base(&command), None);
+        command.kind = CommandKind::PrepareWorkspace;
+        command.workspace_spec.as_mut().unwrap().branch = factory_protocol::releases::AGENT_WORKSPACE.into();
+        assert_eq!(workspace_base(&command), None);
+        command.workspace_spec.as_mut().unwrap().branch = "chat".into();
+        command.workspace_spec.as_mut().unwrap().setup.as_mut().unwrap().repository_source = "factory:sync:invalid".into();
+        assert_eq!(workspace_base(&command), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn manual_workspace_downloads_pinned_base_without_background_sync_and_retries_network_errors() {
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        use axum::{routing::get, Router, response::IntoResponse};
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let source = root.join("source");
+        let oid = checkout(&source);
+        git(&source, &["update-ref", &format!("refs/factory/commits/{oid}"), &oid]).unwrap();
+        let bundle_path = root.join("base.bundle");
+        git(&source, &["bundle", "create", git_path(&bundle_path).unwrap().as_ref(),
+            &format!("refs/factory/commits/{oid}")]).unwrap();
+        let bytes = fs::read(&bundle_path).unwrap();
+        let project = ProjectId::new();
+        let command = workspace_command(project, &oid);
+        let requests = Arc::new(AtomicUsize::new(0));
+        let count = requests.clone();
+        let requested_oid = oid.clone();
+        let app = Router::new().route(
+            &format!("/v1/runners/{}/project-sync/{project}", command.runner_id),
+            get(move |axum::extract::Query(query): axum::extract::Query<wire::Download>| {
+                let count = count.clone();
+                let bytes = bytes.clone();
+                let expected = requested_oid.clone();
+                async move {
+                    assert_eq!(query.oid, expected);
+                    assert!(query.from.is_none(), "A cold cache needs a self-contained bundle");
+                    if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                        return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
+                    bytes.into_response()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = FactoryClient::new(&format!("http://{}", listener.local_addr().unwrap()), "test").unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+        let registration = RegistrationId::new();
+        assert!(fetch_workspace_base(&client, command.runner_id, registration, &command, &root).await.is_err());
+        assert!(tip(&repo(&root, project), &oid).is_none());
+        fetch_workspace_base(&client, command.runner_id, registration, &command, &root).await.unwrap();
+        // The base can be used without syncing a main branch or publishing a
+        // readiness receipt. Repeating preparation does not download it again.
+        fetch_workspace_base(&client, command.runner_id, registration, &command, &root).await.unwrap();
+        assert_eq!(requests.load(Ordering::SeqCst), 2);
+        let cache = repo(&root, project);
+        assert_eq!(tip(&cache, &format!("refs/factory/commits/{oid}")), Some(oid.clone()));
+        assert!(tip(&cache, APPLIED).is_none());
+        assert!(tip(&cache, "refs/heads/main").is_none());
+        let journal = crate::journal::Journal::open(&root.join("runner.db"), "http://test", command.runner_id).unwrap();
+        let output = crate::workspace::prepare(&journal, &command, None, &root);
+        let CommandOutput::Workspace { workspace } = output else {panic!("Preparation failed: {output:?}")};
+        assert_eq!(workspace.base_commit, oid);
+        assert_eq!(tip(Path::new(&workspace.path), "HEAD"), Some(oid));
+        assert_eq!(fs::read(source.join("base")).unwrap(), b"base\n");
+        server.abort();
+    }
+
     fn checkout(path: &Path) -> String {
         fs::create_dir(path).unwrap();
         git(path, &["init", "-b", "main"]).unwrap();
