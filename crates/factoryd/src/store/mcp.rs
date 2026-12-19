@@ -131,48 +131,6 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn require_local_mcp_support(
-        &self,
-        runner: RunnerId,
-        id: CommandId,
-        epoch: u64,
-        supported: bool,
-    ) -> Result<()> {
-        if !supported {
-            let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
-            let tx = db.read_transaction()?;
-            let command = super::work::command(&tx, id, runner, epoch)?;
-            if command
-                .agent_spec
-                .as_ref()
-                .is_some_and(|s| !s.local_mcps.is_empty())
-            {
-                return Err(StoreError::WorkConflict);
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn require_remote_mcp_support(
-        &self,
-        runner: RunnerId,
-        id: CommandId,
-        epoch: u64,
-        supported: bool,
-    ) -> Result<()> {
-        if !supported {
-            let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
-            let tx = db.read_transaction()?;
-            if super::work::command(&tx, id, runner, epoch)?
-                .agent_spec
-                .as_ref()
-                .is_some_and(|s| !s.remote_mcps.is_empty())
-            {
-                return Err(StoreError::WorkConflict);
-            }
-        }
-        Ok(())
-    }
 }
 
 pub(super) fn selected(db: &Connection, id: ProjectId) -> Result<McpProfile> {
@@ -193,8 +151,6 @@ pub(super) fn resolve(db: &Connection, id: ProjectId, optional: &[String]) -> Re
             result.local.push(m.clone());
         } else if let Some(m) = remote.iter().find(|e| e.reference.id == id) {
             result.remote.push(m.reference.clone());
-        } else {
-            return Err(StoreError::Internal);
         }
     }
     Ok(result)
@@ -305,21 +261,6 @@ pub(super) fn title_choices(db: &Connection, project_id: ProjectId) -> Result<BT
         .filter(|(id, _)| optional.contains(id)).collect())
 }
 
-pub(super) fn allowed_for_ticket(db: &Connection, ticket: &Ticket, pinned: &McpProfile) -> Result<bool> {
-    // Missing catalog entries must not disappear as hard requirements.
-    let ids = inferred_ids(db, ticket.id)?;
-    if ids.iter().any(|id| !pinned.local.iter().any(|e| &e.id == id) && !pinned.remote.iter().any(|e| &e.id == id)) {
-        return Ok(false);
-    }
-    allowed(db, ticket.project_id, pinned)
-}
-
-pub(super) fn waiting_note(profile: &McpProfile) -> String {
-    let names = profile.local.iter().map(|e| e.name.as_str())
-        .chain(profile.remote.iter().map(|e| e.name.as_str())).collect::<Vec<_>>();
-    format!("Wartet auf einen Runner mit den benötigten MCPs: {}.", names.join(", "))
-}
-
 pub(super) fn task_optional(db: &Connection, ticket: TicketId) -> Result<Vec<String>> {
     let project_id = db.query_row("SELECT project_id FROM tickets WHERE id=$1",
         [ticket.to_string()], |row| row.get::<_, String>(0))?;
@@ -342,22 +283,28 @@ pub(super) fn default_optional(db: &Connection, project_id: ProjectId) -> Result
         .any(|entry| entry == id))
 }
 
-pub(super) fn allowed(db: &Connection, id: ProjectId, pinned: &McpProfile) -> Result<bool> {
+pub(super) fn runtime_profile(db: &Connection, id: ProjectId, runner: RunnerId, pinned: &McpProfile) -> Result<McpProfile> {
     if pinned.is_empty() {
-        return Ok(true);
+        return Ok(McpProfile::default());
     }
     let grants = project(db, id)?;
     let active = catalog(db)?;
     let remote = super::remote_mcp::entries(db)?;
-    Ok(pinned.local.iter().all(|e| {
-        (grants.required.contains(&e.id) || grants.optional.contains(&e.id))
-            && active.entries.contains(e)
-    }) && pinned.remote.iter().all(|e| {
-        (grants.required.contains(&e.id) || grants.optional.contains(&e.id))
-            && remote.iter().any(|m| &m.reference == e)
-    }))
+    Ok(filter_runtime_profile(pinned, &grants, &active, &remote, runner))
 }
 
+fn filter_runtime_profile(pinned: &McpProfile, grants: &ProjectLocalMcps,
+    active: &LocalMcpCatalog, remote: &[RemoteMcp], runner: RunnerId) -> McpProfile {
+    McpProfile { local: pinned.local.iter().filter(|e| {
+        (grants.required.contains(&e.id) || grants.optional.contains(&e.id))
+            && active.entries.contains(e) && e.enabled_on(runner)
+    }).cloned().collect(), remote: pinned.remote.iter().filter(|e| {
+        (grants.required.contains(&e.id) || grants.optional.contains(&e.id))
+            && remote.iter().any(|m| &m.reference == *e)
+    }).cloned().collect() }
+}
+
+#[cfg(test)]
 pub(super) fn runner_ready(db: &Connection, runner: RunnerId, pinned: &McpProfile) -> Result<bool> {
     if pinned.is_empty() {
         return Ok(true);
@@ -380,6 +327,7 @@ pub(super) fn runner_ready(db: &Connection, runner: RunnerId, pinned: &McpProfil
     )?)
 }
 
+#[cfg(test)]
 fn local_mcps_enabled_on(profile: &McpProfile, runner: RunnerId) -> bool {
     profile.local.iter().all(|mcp| mcp.enabled_on(runner))
 }
@@ -745,9 +693,6 @@ mod tests {
             command.agent_spec.as_ref().unwrap().local_mcps,
             [blender.clone()]
         );
-        assert!(store
-            .require_local_mcp_support(runner, command.id, command.ownership_epoch, false)
-            .is_err());
         assert!(store.pending(another).unwrap().is_empty());
         complete(&store, &command, CommandOutput::Agent { agent: AgentProgress {
             session_id: command.session_id(), message_id: agent_message_id(command.id),

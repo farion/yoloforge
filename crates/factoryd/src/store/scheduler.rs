@@ -1880,7 +1880,6 @@ impl Store {
                      }
                      continue;
                  }
-                 let local_mcps = super::mcp::for_ticket(&tx, t.id, t.project_id)?;
                  let conversion_seed = super::directs::conversion_seed(&tx, t.id)?;
                 let local_only = super::models::ticket_requires_local(&tx, &t)?;
                  let portable = if sync.is_none() && conversion_seed.is_none() && (automatic || t.requested_runner.is_some()) {
@@ -2019,11 +2018,6 @@ impl Store {
                 tx.execute_batch("SAVEPOINT routing_evaluation")?;
                  let route = (|| {
                       if !super::routing::prepare_title(&tx, &routing_policy, &mut t, seed.as_ref())? {
-                          return Ok(super::routing::Route::Pending);
-                      }
-                      // The same reply can add MCP requirements. Do not assign
-                      // using candidates computed before that reply was applied.
-                      if super::mcp::for_ticket(&tx, t.id, t.project_id)? != local_mcps {
                           return Ok(super::routing::Route::Pending);
                       }
                      super::routing::route(&tx, &mut t)

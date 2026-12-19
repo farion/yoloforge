@@ -559,7 +559,7 @@ fn evaluate(
     for c in available.iter().filter(|c| !cannot_continue(c)).take(16) {
         if c.agent_spec
             .as_ref()
-            .is_none_or(|a| a.profile != implementer_profile || !repo_skills.matches(a) || !local_mcps.matches(a))
+            .is_none_or(|a| a.profile != implementer_profile || !repo_skills.matches(a))
         {
             continue;
         }

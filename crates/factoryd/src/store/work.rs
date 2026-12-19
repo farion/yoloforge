@@ -958,7 +958,6 @@ impl Store {
                 }
                 let settings_root = (direct || manual_turn || project_merger).then(|| parent.session_root());
                 let model_override = settings_root.map(|root|super::session_options::model(tx,root)).transpose()?.flatten();
-                let mcp_override = settings_root.map(|root|super::session_options::mcps(tx,root,owner.project_id)).transpose()?.flatten();
                 if !(can_continue_after(&parent, direct || intent_recovery || project_merger)
                         || deferred && matches!(parent.state, CommandState::Pending | CommandState::Accepted))
                     || parent.runner_id != owner.runner_id
@@ -967,12 +966,11 @@ impl Store {
                         .agent_spec
                         .as_ref()
                         .is_none_or(|s| {
-                            // Only the explicit session settings path may change
-                            // a continuation's model or MCP profile.
+                             // Optional integrations may disappear without
+                             // invalidating the native session continuation.
                             let mut prior = s.profile.clone();
                             if let Some(model) = &model_override {super::models::apply(&mut prior, model);}
-                            prior != project.profile || !repo_skills.can_continue(s)
-                                || (!local_mcps.matches(s) && mcp_override.as_ref() != Some(&local_mcps))
+                             prior != project.profile || !repo_skills.can_continue(s)
                         })
                 {
                     return Err(StoreError::WorkConflict);
@@ -1048,6 +1046,7 @@ impl Store {
             validate_files(&files).map_err(StoreError::Invalid)?;
             let factory_handoff = !supervised && !direct && !publication && role.is_empty()
                 && workspace_spec.as_ref().is_some_and(|w| w.target_git.is_none());
+            let local_mcps = super::mcp::runtime_profile(tx, owner.project_id, owner.runner_id, &local_mcps)?;
             Some(AgentSpec {
                 factory_handoff,
                 user_prompt: if intent_recovery && !manual_turn { Some(String::new()) }
