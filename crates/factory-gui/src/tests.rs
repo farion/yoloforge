@@ -3460,6 +3460,46 @@ fn runner_failures_remain_in_diagnostics_after_successful_factory_polls() {
 }
 
 #[test]
+fn local_runner_restore_runs_on_startup_and_after_each_factory_reconnection() {
+    use crate::backend::Event;
+    use std::time::Instant;
+
+    let mut app = fixture();
+    let snapshot = app.snapshot.as_deref().unwrap().clone();
+    app.backend.use_manual_snapshots_for_test();
+    app.online = false;
+    app.connect("http://127.0.0.1:9".into(), "test-runner-start-".repeat(3)).unwrap();
+    assert!(app.restore_local_runners_at.is_some());
+    assert!(!app.take_due_local_runner_restore(Instant::now()), "startup waits for the Factory");
+    app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
+    app.receive();
+    assert!(app.take_due_local_runner_restore(Instant::now()), "startup restores saved local runners");
+    assert!(!app.take_due_local_runner_restore(Instant::now()));
+
+    for _ in 0..2 {
+        app.backend.emit_for_test(Event::Snapshot(Err("Factory offline".into())));
+        app.receive();
+        assert!(!app.take_due_local_runner_restore(Instant::now()));
+        app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
+        app.receive();
+        assert!(app.take_due_local_runner_restore(Instant::now()), "reconnection restores runners again");
+        assert!(!app.take_due_local_runner_restore(Instant::now()));
+        app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
+        app.receive();
+        assert!(!app.take_due_local_runner_restore(Instant::now()), "normal updates must not restart restoration");
+    }
+
+    app.local_runners_busy = true;
+    app.backend.emit_for_test(Event::Snapshot(Err("Factory offline during restore".into())));
+    app.receive();
+    app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
+    app.receive();
+    assert!(!app.take_due_local_runner_restore(Instant::now()), "never run concurrent process operations");
+    app.local_runners_busy = false;
+    assert!(app.take_due_local_runner_restore(Instant::now()), "reconnection stays scheduled while busy");
+}
+
+#[test]
 fn runner_start_waits_without_error_and_automatic_restore_retries_for_the_same_factory() {
     use crate::{app::ToastKind, backend::Event, local_runners::{Outcome, Report}};
 

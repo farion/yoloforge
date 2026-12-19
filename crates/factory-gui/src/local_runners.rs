@@ -525,7 +525,7 @@ async fn start_and_confirm(client: &FactoryClient, runner: &LocalRunner) -> Resu
 
 fn factory_temporarily_unavailable(error: &anyhow::Error) -> bool {
     match error.downcast_ref::<ClientError>() {
-        Some(ClientError::Transport | ClientError::DesktopSnapshotTimeout) => true,
+        Some(ClientError::Transport | ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout) => true,
         Some(ClientError::Http { status, .. }) => status.is_server_error() || status.as_u16() == 429,
         _ => false,
     }
@@ -854,7 +854,7 @@ async fn remove(
 ) -> Result<()> {
     ensure!(
         !client.runner_work_status(runners[index].id).await?.busy,
-        crate::tr!("Runner hat laufende oder ungeklärte Aufträge. Diese zuerst abschließen.")
+        crate::tr!("Runner hat noch Aufträge abzuschließen. Bitte deren Abschluss abwarten.")
     );
     // Persist removal intent before touching the process, so a GUI crash cannot
     // resurrect a runner whose removal was confirmed.
@@ -1043,7 +1043,7 @@ fn action_outcome(result: Result<Option<String>>, server: &str, restoring: bool,
 
 fn runner_action_message(starts_runner: bool, error: &anyhow::Error) -> Option<String> {
     if matches!(error.downcast_ref::<ClientError>(), Some(ClientError::Http { code: Some(ErrorCode::WorkConflict), .. })) {
-        return Some(crate::tr!("Runner hat laufende oder ungeklärte Aufträge. Diese zuerst abschließen.").into());
+        return Some(crate::tr!("Runner hat noch Aufträge abzuschließen. Bitte deren Abschluss abwarten.").into());
     }
     if let Some(error) = error.downcast_ref::<CatalogBusy>() {
         return Some(error.to_string());
@@ -1368,7 +1368,8 @@ mod tests {
             ClientError::Http { status: code.try_into().unwrap(), code: None, current_revision: None }.into()
         }
 
-        for error in [ClientError::Transport.into(), response(429), response(503)] {
+        for error in [ClientError::Transport.into(), ClientError::RequestTimeout.into(),
+            ClientError::DesktopSnapshotTimeout.into(), response(429), response(503)] {
             assert!(factory_temporarily_unavailable(&error));
             assert!(builtin_start_error(error).is_none());
         }

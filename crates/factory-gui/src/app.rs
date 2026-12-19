@@ -3094,6 +3094,11 @@ impl App {
                     }
                     self.updated = Some(Instant::now());
                     self.online = true;
+                    // Reconcile on every actual connection, not only when the
+                    // user configures it. A Factory outage can outlive a runner.
+                    if became_online {
+                        self.restore_local_runners_at = Some(Instant::now());
+                    }
                     self.connecting = false;
                     if let Some(progress) = self.local_startup.as_mut().filter(|progress|
                         progress.current == crate::local_startup::Step::Connection

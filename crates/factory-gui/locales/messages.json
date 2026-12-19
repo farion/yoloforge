@@ -4113,9 +4113,9 @@
     "Runner beendet sich noch nicht; keine erzwungene Beendigung. Erneut entfernen versuchen.",
     "Runner has not exited yet; no forced termination. Try removing it again."
   ],
-  "Runner hat laufende oder ungeklärte Aufträge. Diese zuerst abschließen.": [
-    "Runner hat laufende oder ungeklärte Aufträge. Diese zuerst abschließen.",
-    "Runner has running or unresolved jobs. Complete them first."
+  "Runner hat noch Aufträge abzuschließen. Bitte deren Abschluss abwarten.": [
+    "Runner hat noch Aufträge abzuschließen. Bitte deren Abschluss abwarten.",
+    "Runner still has jobs to complete. Please wait for them to finish."
   ],
   "Lokaler Runner {}": [
     "Lokaler Runner {}",
