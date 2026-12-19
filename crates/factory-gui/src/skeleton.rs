@@ -163,8 +163,19 @@ fn paint_structure(painter: &egui::Painter, rect: Rect, kind: Kind, color: Color
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn overview_visible(output: &egui::FullOutput) -> bool {
+        output.shapes.iter().filter(|entry| matches!(&entry.shape,
+            egui::Shape::Rect(rect) if rect.rect.height() == 54.0
+                && rect.fill == crate::design::FLOW_HEADER_FILL)).count() == 4
+            && output.shapes.iter().any(|entry| matches!(&entry.shape,
+                egui::Shape::Rect(rect) if rect.rect.height() == 12.0
+                    && (43..=53).contains(&rect.fill.r())
+                    && rect.fill.g() == rect.fill.r() + 5
+                    && rect.fill.b() == rect.fill.r() + 12))
+    }
 
     #[test]
     fn intent_and_chat_cards_match_their_pills_and_icon_positions() {
