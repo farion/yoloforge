@@ -74,6 +74,8 @@ where
     let mut pages = Vec::new();
     let mut next = head.next.take();
     let mut request = query.clone();
+    request.overview_page_only = head.snapshot.server_capabilities.iter()
+        .any(|capability|capability==desktop_reads::PAGE_CONTEXT_CAPABILITY);
     while let Some(cursor) = next {
         request.before_key = Some(cursor.sort_key);
         request.before_id = Some(cursor.id.clone());
@@ -818,15 +820,18 @@ impl Backend {
             sender.send(Event::LocalCopyFolder(project,folder));
         });
     }
-    pub(crate) fn project_merger(&self, project: ProjectId, requests: Vec<RequestId>, git_before: Option<u64>) {
-        self.project_merger_page(project,requests,git_before,None);
-    }
     pub(crate) fn project_merger_page(&self, project: ProjectId, requests: Vec<RequestId>, git_before: Option<u64>, git_integration: Option<u64>) {
+        self.project_merger_read(project,requests,git_before,git_integration,None);
+    }
+    pub(crate) fn project_merger_tasks(&self,project:ProjectId,requests:Vec<RequestId>,git_before:Option<u64>,tasks_before:Option<u64>) {
+        self.project_merger_read(project,requests,git_before,None,tasks_before);
+    }
+    fn project_merger_read(&self, project: ProjectId, requests: Vec<RequestId>, git_before: Option<u64>, git_integration: Option<u64>, tasks_before:Option<u64>) {
         let Some(client)=self.client.clone() else {return;};
         let sender=self.sender();
         self.runtime.spawn(async move {
             let result=perform_request(&client,"POST",&format!("/v1/projects/{project}/merger/open"),
-                &serde_json::json!(project_sync::MergerQuery {requests,git_before,timeline:true,git_integration}))
+                &serde_json::json!(project_sync::MergerQuery {requests,git_before,timeline:true,git_integration,tasks_before}))
                 .await.and_then(|value|serde_json::from_value(value)
                     .map_err(|e|Failure {message:e.to_string(),uncertain:false}));
             sender.send(match git_integration {

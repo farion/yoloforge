@@ -139,15 +139,18 @@ fn invalid() -> Response {
     )
 }
 
-pub(super) async fn overview(State(app): State<App>, Path(project): Path<ProjectId>) -> Response {
+#[derive(Default,serde::Deserialize)]
+pub(super) struct HistoryQuery { before: Option<RequestId> }
+
+pub(super) async fn overview(State(app): State<App>, Path(project): Path<ProjectId>,
+    axum::extract::Query(query): axum::extract::Query<HistoryQuery>) -> Response {
     let runners = app.releases.lock().await;
     let registry = app.registry.read().await;
     let choices = available(&registry, &runners, project);
     drop(registry);
     drop(runners);
     db_call(RequestId::new(), move || {
-        app.store.expire_releases()?;
-        app.store.release_overview(project, choices)
+        app.store.release_overview_page(project, choices,query.before)
     })
     .await
 }
@@ -205,7 +208,6 @@ pub(super) async fn detail(
     Path((project, id)): Path<(ProjectId, RequestId)>,
 ) -> Response {
     db_call(RequestId::new(), move || {
-        app.store.expire_releases()?;
         app.store.release_detail(project, id)
     })
     .await
@@ -338,11 +340,12 @@ async fn dispatch_engineer_release(app: &App,runner: RunnerId) {
 #[derive(serde::Deserialize)]
 pub(super) struct ValidationRunQuery {
     run: Option<RequestId>,
+    before: Option<RequestId>,
 }
 
 pub(super) async fn validation_runs(State(app): State<App>,Path(project): Path<ProjectId>,
     Query(query): Query<ValidationRunQuery>) -> Response {
-    db_call(RequestId::new(),move ||app.store.project_check_runs(project,query.run)).await
+    db_call(RequestId::new(),move ||app.store.project_check_runs(project,query.run,query.before)).await
 }
 
 pub(super) async fn runner_validation_runs(State(app): State<App>,

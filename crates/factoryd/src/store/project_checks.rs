@@ -38,8 +38,8 @@ fn stateless_project_validation_is_independent_of_checkout_placement_and_intent_
 /// A failed Git read must not be reported as a missing script.
 pub(super) fn validation_script(repository: &std::path::Path, head: &str) -> Option<bool> {
     if !valid_git_oid(head) { return None; }
-    let listing = super::project_sync::checked(repository,
-        &["ls-tree", head, "--", wire::SCRIPT]).ok()?;
+    let listing = super::read_observations::git_output(repository,
+        &["ls-tree", head, "--", wire::SCRIPT])?;
     Some(listing.lines().any(|entry| entry.split_once('\t').is_some_and(|(object, path)|
         path == wire::SCRIPT && (object.starts_with("100644 blob ") || object.starts_with("100755 blob ")))))
 }
@@ -196,18 +196,25 @@ pub(super) fn succeeded(db: &Connection, integration: u64, commit: &str) -> Resu
 }
 
 pub(super) fn runs(db: &Connection, project: ProjectId) -> Result<Vec<wire::Run>> {
-    runs_matching(db,project,None)
+    runs_matching(db,project,None,true,None,None)
 }
 
-fn runs_matching(db: &Connection, project: ProjectId, run: Option<RequestId>) -> Result<Vec<wire::Run>> {
+pub(super) fn runs_metadata(db: &Connection, project: ProjectId, through: Option<u64>) -> Result<Vec<wire::Run>> {
+    runs_matching(db,project,None,false,through,None)
+}
+
+fn runs_matching(db: &Connection, project: ProjectId, run: Option<RequestId>, detail: bool, through: Option<u64>, before:Option<RequestId>) -> Result<Vec<wire::Run>> {
     let rows=db.prepare("SELECT v.id,v.integration,v.commit_oid,v.state,v.runner_id,v.started_ms,
-        v.finished_ms,v.exit_code,v.log_utf8,d.direct_id,v.repair_command,v.engineer_command,
+        v.finished_ms,v.exit_code,CASE WHEN $3 THEN v.log_utf8 ELSE ''::bytea END,d.direct_id,v.repair_command,v.engineer_command,
         (i.status='integrated' OR EXISTS(SELECT 1 FROM project_validation_runs newer
             WHERE newer.integration=v.integration AND newer.sequence>v.sequence)),v.queued_ms
         FROM project_validation_runs v JOIN project_integrations i ON i.sequence=v.integration
         LEFT JOIN release_agents d ON d.project_id=i.project_id AND v.engineer_command IS NOT NULL
-         WHERE i.project_id=$1 AND ($2::text IS NULL OR v.id=$2) ORDER BY v.sequence DESC LIMIT 32")?
-         .query_map(params![project.to_string(),run.map(|id|id.to_string())],|r| {
+          WHERE i.project_id=$1 AND ($2::text IS NULL OR v.id=$2)
+            AND ($4::numeric IS NULL OR v.state IN ('queued','running') OR COALESCE(v.finished_ms,v.started_ms)>$4)
+            AND ($5::text IS NULL OR v.sequence<(SELECT sequence FROM project_validation_runs WHERE id=$5))
+          ORDER BY v.sequence DESC LIMIT 32")?
+          .query_map(params![project.to_string(),run.map(|id|id.to_string()),detail,through,before.map(|id|id.to_string())],|r| {
             let state:String=r.get(3)?;
             let engineer:Option<String>=r.get(9)?;
             let repair:Option<String>=r.get(10)?;
@@ -491,10 +498,10 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn project_check_runs(&self, project: ProjectId, run: Option<RequestId>) -> Result<Vec<wire::Run>> {
+    pub(crate) fn project_check_runs(&self, project: ProjectId, run: Option<RequestId>, before:Option<RequestId>) -> Result<Vec<wire::Run>> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         super::relational::load_project(&db,project)?;
-        runs_matching(&db,project,run)
+        runs_matching(&db,project,run,run.is_some(),None,before)
     }
 
     pub(crate) fn runner_project_check_runs(&self, runner: RunnerId, id: CommandId) -> Result<Vec<wire::Run>> {

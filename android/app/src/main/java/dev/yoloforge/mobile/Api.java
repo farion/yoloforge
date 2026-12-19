@@ -141,6 +141,9 @@ final class Api {
             new PageRows(snapshot,"session_closures","root_command_id"),new PageRows(snapshot,"prompt_deliveries","prompt_request_id"),new PageRows(snapshot,"compactions","command_id"),
             new PageRows(snapshot,"runtime_terminations","command_id"),new PageRows(snapshot,"manual_sessions",null)};
         JSONObject request=new JSONObject(query.toString());
+        JSONArray capabilities=snapshot.optJSONArray("server_capabilities");
+        if(capabilities!=null)for(int i=0;i<capabilities.length();i++)
+            if("overview-page-context-v1".equals(capabilities.optString(i)))request.put("overview_page_only",true);
         JSONObject next=head.getJSONObject("next");
         while(next!=null){
             if(Thread.currentThread().isInterrupted())throw new InterruptedException();

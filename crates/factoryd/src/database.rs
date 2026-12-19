@@ -329,6 +329,7 @@ impl Connection {
         receive.recv().map_err(|_| Error::Closed)?
     }
     pub fn execute_batch(&self, sql: &str) -> Result<()> {
+        let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
         let sql = sql.to_owned();
         self.call(move |client| Ok(client.batch_execute(&sql)?))
     }
@@ -363,6 +364,7 @@ impl Connection {
         Ok(value)
     }
     pub fn execute(&self, sql: &str, params: impl Params) -> Result<usize> {
+        let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
         #[cfg(test)]
         self.statement_counts.set((self.statement_counts.get().0+1,self.statement_counts.get().1));
         let sql = sql.to_owned();
@@ -377,6 +379,7 @@ impl Connection {
         })
     }
     fn rows(&self, sql: &str, params: impl Params) -> Result<Vec<Row>> {
+        let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
         #[cfg(test)]
         self.statement_counts.set((self.statement_counts.get().0+1,self.statement_counts.get().1));
         let sql = sql.to_owned();
@@ -404,16 +407,15 @@ impl Connection {
         map(rows.first().ok_or(Error::MissingRow)?)
     }
     pub fn prepare<'a>(&'a self, sql: &str) -> Result<Statement<'a>> {
+        let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Prepare);
         #[cfg(test)]
         self.statement_counts.set((self.statement_counts.get().0,self.statement_counts.get().1+1));
         let query = sql.to_owned();
-        self.call(move |client| {
-            client.prepare(&query)?;
-            Ok(())
-        })?;
+        let handle = self.call(move |client| Ok(client.prepare(&query)?))?;
         Ok(Statement {
             connection: self,
-            sql: sql.to_owned(),
+            handle,
+            standalone_write: matches!(sql.split_whitespace().next(), Some("INSERT" | "UPDATE" | "DELETE")),
         })
     }
     /// Driver query/execute calls and explicit prepare calls, not protocol
@@ -553,15 +555,34 @@ impl Drop for Transaction<'_> {
 }
 pub struct Statement<'a> {
     connection: &'a Connection,
-    sql: String,
+    // This handle can only be executed through the connection that prepared it.
+    // Statement's borrow prevents returning the pool lease before its last use.
+    handle: postgres::Statement,
+    standalone_write: bool,
 }
 impl Statement<'_> {
+    fn rows(&self, params: impl Params) -> Result<Vec<Row>> {
+        let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
+        #[cfg(test)]
+        self.connection.statement_counts.set((self.connection.statement_counts.get().0+1,
+            self.connection.statement_counts.get().1));
+        let handle = self.handle.clone();
+        let values = params.values();
+        let standalone_write = self.standalone_write && !self.connection.in_transaction.get();
+        self.connection.call(move |client| {
+            let refs: Vec<&(dyn postgres::types::ToSql + Sync)> =
+                values.iter().map(|value| value as _).collect();
+            serialized(client, standalone_write, |client|
+                Ok(client.query(&handle, &refs)?.into_iter().map(Row).collect()))
+        })
+    }
     pub fn query_row<T>(
         &mut self,
         params: impl Params,
         map: impl FnOnce(&Row) -> Result<T>,
     ) -> Result<T> {
-        self.connection.query_row(&self.sql, params, map)
+        let rows = self.rows(params)?;
+        map(rows.first().ok_or(Error::MissingRow)?)
     }
     pub fn query_map<T>(
         &mut self,
@@ -569,8 +590,7 @@ impl Statement<'_> {
         mut map: impl FnMut(&Row) -> Result<T>,
     ) -> Result<std::vec::IntoIter<Result<T>>> {
         Ok(self
-            .connection
-            .rows(&self.sql, params)?
+            .rows(params)?
             .iter()
             .map(&mut map)
             .collect::<Vec<_>>()
@@ -578,7 +598,7 @@ impl Statement<'_> {
     }
     pub fn query(&mut self, params: impl Params) -> Result<Rows> {
         Ok(Rows {
-            rows: self.connection.rows(&self.sql, params)?.into_iter(),
+            rows: self.rows(params)?.into_iter(),
             current: None,
         })
     }

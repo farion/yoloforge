@@ -160,6 +160,28 @@ async fn main() -> Result<()> {
             }
         })
     };
+    let observation_worker = {
+        let store = store.clone();
+        let stopping = stopping.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                if stopping.load(std::sync::atomic::Ordering::Relaxed) {break;}
+                let store = store.clone();
+                if !matches!(tokio::task::spawn_blocking(move || {
+                    // Failures in one maintenance unit must not starve the other.
+                    let sync=store.refresh_project_sync_step();
+                    let observations=store.refresh_read_observations();
+                    let merger=store.prepare_project_merger_step();
+                    sync.and(observations).and(merger)
+                }).await,Ok(Ok(()))) {
+                    eprintln!("Read observation worker failed; automatic retry follows");
+                }
+            }
+        })
+    };
     let scheduler_wakeup = store.scheduler_wakeup();
     let supervisor_stopping = stopping.clone();
     let supervisor = tokio::spawn(async move {
@@ -232,6 +254,7 @@ async fn main() -> Result<()> {
     let _ = supervisor.await;
     if !merger.is_finished() {let _ = merger.await;}
     let _ = purge_worker.await;
+    let _ = observation_worker.await;
     if let Some(push) = push {
         push.abort();
         let _ = push.await;

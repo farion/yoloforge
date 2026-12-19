@@ -235,6 +235,7 @@ fn stateless_engineer_cleanup_trims_only_old_factory_timeline_rows() {
     let history = vec![release(Status::Succeeded), release(Status::Running)];
     let handoff = |sequence, at_ms, reason, release| Handoff { sequence, at_ms, reason, release, integration: None };
     let mut overview = Overview {
+        next_before:None,
         validations: vec![run(1, "succeeded", Some(80)), run(2, "failed", Some(100)),
             run(3, "running", None), run(4, "queued", None), run(5, "succeeded", Some(101))],
         handoffs: vec![handoff(1, 80, HandoffReason::ProductRepair, None),
@@ -290,34 +291,40 @@ impl Store {
         Ok(checkouts)
     }
 
+    #[cfg(test)]
     pub(crate) fn release_overview(
         &self,
         id: ProjectId,
         runners: Vec<AvailableRunner>,
     ) -> Result<Overview> {
+        self.release_overview_page(id,runners,None)
+    }
+
+    pub(crate) fn release_overview_page(&self,id:ProjectId,runners:Vec<AvailableRunner>,before:Option<RequestId>) -> Result<Overview> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let p = project(&db, id)?;
         let verified_head = db.query_row("SELECT head FROM project_sync WHERE project_id=$1",
             [id.to_string()], |r| r.get::<_,Option<String>>(0)).optional()?.flatten();
-        let rows = super::catalog_storage::query_releases(
+        let mut rows = super::catalog_storage::release_metadata(
             &db,
-            "WHERE project_id=$1 ORDER BY rowid DESC NULLS LAST",
-            [id.to_string()],
+            "WHERE project_id=$1 AND ($2::text IS NULL OR rowid<
+                (SELECT rowid FROM project_releases WHERE id=$2 AND project_id=$1))
+             ORDER BY rowid DESC NULLS LAST LIMIT 33",
+            params![id.to_string(),before.map(|id|id.to_string())],
         )?;
+        let next_before=if rows.len()>32 {rows.pop();rows.last().map(|row|row.id)} else {None};
         let through = timeline_cutoff(&db, id)?;
         let mut overview = Overview {
+            next_before,
             handoffs:super::project_checks::handoffs(&db,id,true)?,
-            validations:super::project_checks::runs(&db,id)?,
+            validations:super::project_checks::runs_metadata(&db,id,through)?,
             busy: p.paused || busy(&db, id)?,
             runners: runners
                 .into_iter()
                 .filter(|r| release_checkout(&p) == r.checkout
                     && pinned_commit(&r.checks.commit, verified_head.as_deref()).is_some())
                 .collect(),
-            history: rows.into_iter().map(|(mut release, log, _)| {
-                release.tag = reported_tag(&log).map(str::to_owned);
-                release
-            }).collect(),
+            history: rows,
         };
         if let Some(through) = through { trim_engineer_timeline(&mut overview, through); }
         Ok(overview)

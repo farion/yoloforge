@@ -112,9 +112,9 @@ public class ProjectSyncTest {
         assertEquals("Abgezweigt: +2 / −1",sync.distance("fork",sync.comparison));
         assertEquals("Voraus: 4",sync.distance("ahead",sync.comparison));
         assertEquals("Aktuell",sync.distance("main",null));
-        assertEquals("Git-Abstand nicht verfügbar",sync.distance("unreported",sync.comparison));
+        assertEquals("Git-Vergleich wartet auf Hintergrundverarbeitung",sync.distance("unreported",sync.comparison));
         comparison.put("head","different");
-        assertEquals("Git-Abstand nicht verfügbar",sync.distance("old",sync.comparison));
+        assertEquals("Git-Vergleich wartet auf Hintergrundverarbeitung",sync.distance("old",sync.comparison));
     }
 
     @Test public void localChangesNeverHidePendingFactoryCheckoutEvenWithCurrentRunners() throws Exception {

@@ -8,6 +8,7 @@ pub const CAPABILITY: &str = "indexed-desktop-reads-v1";
 pub const SCROLL_CAPABILITY: &str = "bidirectional-desktop-scroll-v1";
 pub const TAB_ACTIVITY_CAPABILITY: &str = "desktop-tab-activity-v1";
 pub const TAB_STATUS_CAPABILITY: &str = "desktop-tab-status-v1";
+pub const PAGE_CONTEXT_CAPABILITY: &str = "overview-page-context-v1";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -287,6 +288,9 @@ pub struct IntentCounts {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ViewQuery {
+    /// Continuation of an Overview whose shared metadata was already fetched.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub overview_page_only: bool,
     /// Only clients that actively read /sync-status may omit legacy snapshot
     /// synchronization metadata. A server capability is not client consent.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -434,6 +438,8 @@ pub struct ProjectPickerEntry {
     /// commit. Omitted when that repository cannot yet be inspected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub validation_script: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validation_script_observation: Option<crate::project_sync::ObservationStatus>,
     pub has_logo: bool,
     pub overview_attention: Option<OverviewAttention>,
     pub overview_waiting_acceptance: bool,
@@ -458,9 +464,90 @@ pub fn encode_view_response(response: &ViewResponse) -> Result<Vec<u8>, Response
     Ok(bytes)
 }
 
+/// Shrink an already computed Intent page without rerunning SQL, navigation or
+/// token evaluation. The keyset edge follows the retained rows in either direction.
+pub fn shrink_intent_page(response: &mut ViewResponse, reverse: bool) -> bool {
+    if response.rows.len() <= 1 {return false;}
+    let keep=response.rows.len()/2;
+    if reverse {response.rows.drain(..response.rows.len()-keep);} else {response.rows.truncate(keep);}
+    let edge=if reverse {response.rows.first()} else {response.rows.last()}.unwrap();
+    let cursor=Some(PageCursor {sort_key:edge.created_unix_ms,id:edge.id.to_string()});
+    if reverse {response.previous=cursor;} else {response.next=cursor;}
+    let tickets=response.rows.iter().map(|row|row.id).collect::<std::collections::BTreeSet<_>>();
+    let snapshot=&mut response.snapshot;
+    snapshot.intent_routing_commands.retain(|id,_|tickets.contains(id));
+    let mut commands=response.rows.iter().flat_map(|row|[row.execution_command,row.requested_session])
+        .flatten().chain(snapshot.intent_routing_commands.values().copied())
+        .collect::<std::collections::BTreeSet<_>>();
+    // Reviewers and the previous turn are part of the retained Intent's context.
+    for command in &snapshot.commands {
+        if command.agent_spec.as_ref().and_then(|spec|spec.review_of).is_some_and(|id|tickets.contains(&id)) {
+            commands.insert(command.id);
+        }
+    }
+    loop {
+        let before=commands.len();
+        for command in &snapshot.commands {
+            if commands.contains(&command.id) {
+                if let Some(continuation)=command.agent_spec.as_ref().and_then(|spec|spec.continuation.as_ref()) {
+                    commands.insert(continuation.previous_command_id);
+                }
+            }
+        }
+        if before==commands.len() {break;}
+    }
+    snapshot.commands.retain(|command|commands.contains(&command.id));
+    let streams=snapshot.commands.iter().map(|command|command.stream_id).collect::<std::collections::BTreeSet<_>>();
+    snapshot.streams.retain(|stream|streams.contains(&stream.id));
+    snapshot.questions.retain(|question|commands.contains(&question.command_id));
+    snapshot.prompt_deliveries.retain(|delivery|commands.contains(&delivery.command_id));
+    snapshot.token_totals.by_execution.retain(|id,_|commands.contains(id));
+    snapshot.intent_session_activity.retain(|id,_|tickets.contains(id));
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn byte_budget_reuses_shared_facts_and_preserves_keyset_edges_both_ways() {
+        let project=ProjectId::new();
+        let make=|| {
+            let snapshot=serde_json::from_value(serde_json::json!({
+                "protocol_version":crate::PROTOCOL_VERSION,"server_version":"test",
+                "boot_id":factory_core::BootId::new(),"revision":7,"runners":[],
+            })).unwrap();
+            let rows=(1..=4).rev().map(|time| {
+                let ticket:factory_core::Ticket=serde_json::from_value(serde_json::json!({
+                    "id":TicketId::new(),"project_id":project,"revision":1,"key":"INT-1",
+                    "title":"row","description":"","acceptance_criteria":"","priority":1,
+                    "status":"backlog","created_unix_ms":time,"updated_unix_ms":time,
+                })).unwrap();
+                IntentRow::from_ticket(&ticket)
+            }).collect::<Vec<_>>();
+            ViewResponse {runner_offline:false,overview_counts:Some(OverviewCounts {orchestrator:100,..Default::default()}),
+                activity_counts:None,direct_counts:None,navigation:None,project_picker:Default::default(),
+                previous:None,next:None,next_sequence:None,counts:vec![],snapshot,rows}
+        };
+        for reverse in [false,true] {
+            let mut page=make();
+            let rows=page.rows.clone();
+            let counts=page.overview_counts;
+            let revision=page.snapshot.revision;
+            assert!(shrink_intent_page(&mut page,reverse));
+            let expected=if reverse {&rows[2..]} else {&rows[..2]};
+            assert_eq!(page.rows,expected);
+            let edge=if reverse {page.rows.first()} else {page.rows.last()}.unwrap();
+            let cursor=if reverse {&page.previous} else {&page.next};
+            assert_eq!(cursor.as_ref().unwrap().id,edge.id.to_string());
+            assert_eq!(cursor.as_ref().unwrap().sort_key,edge.created_unix_ms);
+            assert_eq!(page.overview_counts,counts);
+            assert_eq!(page.snapshot.revision,revision);
+            assert!(shrink_intent_page(&mut page,reverse));
+            assert!(!shrink_intent_page(&mut page,reverse));
+        }
+    }
+
     #[test]
     fn legacy_desktop_queries_keep_snapshot_sync_metadata() {
         let query: ViewQuery = serde_json::from_str("{}").unwrap();

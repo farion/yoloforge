@@ -154,7 +154,13 @@ pub struct StatusView {
 pub struct CommitComparison {
     pub head: String,
     pub distances: BTreeMap<String, CommitDistance>,
+    #[serde(default)]
+    pub observations: BTreeMap<String, ObservationStatus>,
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservationStatus { #[default] Pending, Running, Ready, Failed }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommitDistance {
@@ -254,6 +260,10 @@ pub struct CheckoutState {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct MergerView {
+    #[serde(default)]
+    pub tasks_before: Option<u64>,
+    #[serde(default)]
+    pub tasks_next_before: Option<u64>,
     /// Invalidates cached project timeline pages after a confirmed clear request.
     #[serde(default)]
     pub cleared_through_ms: Option<u64>,
@@ -299,6 +309,8 @@ pub struct MergerTask {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct MergerQuery {
+    #[serde(default)]
+    pub tasks_before: Option<u64>,
     #[serde(default)]
     pub requests: Vec<RequestId>,
     #[serde(default)]

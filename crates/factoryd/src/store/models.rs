@@ -801,6 +801,17 @@ impl Store {
         }))
     }
 
+    pub(crate) fn model_usage_inputs(&self) -> Result<(FactoryModelSettings,std::collections::BTreeMap<String,String>)> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let settings=factory(&db)?.unwrap_or(FactoryModelSettings {
+            revision:Revision(0),default_model:None,roles:RoleModels::default(),accesses:vec![],
+        });
+        let mut statement=db.prepare("SELECT access_id,credential_id FROM model_access_bindings")?;
+        let bindings=statement.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?
+            .collect::<pg::Result<_>>()?;
+        Ok((settings,bindings))
+    }
+
     pub fn set_factory_models(&self, body: SetFactoryModels) -> Result<FactoryModelSettings> {
         self.mutate(body.request_id, "models.factory", &body, |tx| {
             let previous = factory(tx)?;

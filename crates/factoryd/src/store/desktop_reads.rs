@@ -146,11 +146,11 @@ fn intent_rows_sql(selected: &str) -> String {
         ) text ORDER BY t.created_ms DESC,t.id DESC")
 }
 const QUESTION_META_COLS: &str = "q.id,q.command_id,q.session_id,q.revision::text AS revision,
-    q.state,q.answer_request,q.orchestration_note,q.external_id,q.kind,
-    (SELECT factory_native_text(header) FROM question_legacy_items WHERE question_id=q.id AND question_position=0) AS first_header,
-    COALESCE((SELECT factory_native_text(question_text) FROM question_legacy_items WHERE question_id=q.id AND question_position=0),
+    q.state,q.answer_request,left(q.orchestration_note,161) AS orchestration_note,q.external_id,q.kind,
+    (SELECT left(factory_native_text(header),161) FROM question_legacy_items WHERE question_id=q.id AND question_position=0) AS first_header,
+    left(COALESCE((SELECT factory_native_text(question_text) FROM question_legacy_items WHERE question_id=q.id AND question_position=0),
         (SELECT factory_native_text(title) FROM question_native WHERE question_id=q.id),
-        (SELECT factory_native_text(title) FROM question_form_fields WHERE question_id=q.id AND field_position=0)) AS first_question";
+        (SELECT factory_native_text(title) FROM question_form_fields WHERE question_id=q.id AND field_position=0)),321) AS first_question";
 
 pub struct DesktopRead {
     pub runner_offline: bool,
@@ -179,6 +179,7 @@ impl Store {
             || query.page_size.is_some_and(|size|size==0 || size>PAGE_SIZE)
             || !matches!((query.before_key,query.before_id.as_ref()),(None,None)|(Some(0..=9223372036854775807),Some(_)))
              || query.before_sequence.is_some_and(|id|id>i64::MAX as u64)
+             || query.overview_page_only && (query.view!="overview" || query.before_id.is_none())
              || (query.reverse && if query.view=="infrastructure" {query.before_sequence.is_none()} else {query.before_id.is_none()})
             || query.before_id.as_ref().is_some_and(|id|id.parse::<CommandId>().is_err())
             || !matches!(query.view.as_str(),""|"metadata"|"overview"|"tasks"|"sessions"|"infrastructure"|"intent")
@@ -192,13 +193,13 @@ impl Store {
         let mut counts = Vec::new();
         let mut list_rows=Vec::new();
         let mut runner_offline = false;
-        let mut overview_counts = (query.view == "overview").then(OverviewCounts::default);
+        let mut overview_counts = (query.view == "overview" && !query.overview_page_only).then(OverviewCounts::default);
         let mut activity_counts = None;
         let mut direct_counts = None;
         let mut snapshot = DurableSnapshot::default();
-        let navigation;
+        let mut navigation=None;
         let mut project_picker = std::collections::BTreeMap::new();
-        {
+        if !query.overview_page_only {
             let db = self.0.read().map_err(|_| StoreError::Internal)?;
             timing.acquired();
             snapshot.cursor = db.query_row("SELECT COALESCE(MAX(sequence),0) FROM events",[],|row| row.get(0))?;
@@ -235,7 +236,7 @@ impl Store {
         }
         let project = query.project.or_else(|| (!matches!(query.view.as_str(),"overview"|"infrastructure"))
             .then(||snapshot.projects.first().map(|p|p.id)).flatten());
-        if query.view == "overview" {
+        if query.view == "overview" && !query.overview_page_only {
             if let Some(project) = project {
                 let head: Option<String> = {
                     let db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -244,7 +245,9 @@ impl Store {
                 };
                 if let Some(entry) = project_picker.get_mut(&project) {
                     entry.validation_script = head.as_deref().and_then(|head|
-                        super::project_checks::validation_script(&self.2.join(project.to_string()), head));
+                        self.observed_script(project, head));
+                    entry.validation_script_observation = head.as_deref().map(|head|
+                        self.script_observation(project, head));
                 }
             }
         }
@@ -275,7 +278,7 @@ impl Store {
                 }
                 snapshot.tickets = page.rows.iter().map(IntentRow::list_ticket).collect();
                 list_rows=page.rows;
-                if let Some(project)=project { counts.push(self.intent_list_counts(project)?); }
+                if let Some(project)=project.filter(|_|!query.overview_page_only) { counts.push(self.intent_list_counts(project)?); }
             }
         }
         // Archived list rows need no live execution/profile/question/history
@@ -399,7 +402,9 @@ impl Store {
                     snapshot.directs = super::workflow_storage::directs_for_ids(&tx, ids)?;
                 }
                 for command in super::command_storage::list_select(&tx,&format!("SELECT c.id FROM commands c
-                    LEFT JOIN command_agents a ON a.command_id=c.id WHERE COALESCE(a.continuation_root,c.id)=$1
+                    WHERE c.id IN (SELECT root.id FROM commands root LEFT JOIN command_agents a ON a.command_id=root.id
+                        WHERE root.id=$1 AND (a.continuation_root IS NULL OR a.continuation_root=$1)
+                        UNION SELECT command_id FROM command_agents WHERE continuation_root=$1)
                     ORDER BY c.rowid DESC LIMIT {limit}"),[root.to_string()])? {
                     if !snapshot.commands.iter().any(|c| c.id==command.id) { snapshot.commands.push(command); }
                 }
@@ -451,7 +456,11 @@ impl Store {
                     .collect::<pg::Result<Vec<_>>>()?;
             }
             snapshot.runtime_terminations=super::termination_storage::metadata(&tx,command_ids.clone())?;
-            snapshot.prompt_deliveries=super::session_prompt_queue::delivery_states(&tx,Some(&command_ids))?;
+            snapshot.prompt_deliveries=if query.view=="intent" {
+                super::session_prompt_queue::delivery_states(&tx,Some(&command_ids))?
+            } else {
+                super::session_prompt_queue::delivery_metadata(&tx,&command_ids)?
+            };
             snapshot.controls=super::controls::query(&tx,"WHERE stream_id=ANY($1::text[])",
                 [snapshot.streams.iter().map(|stream|stream.id.to_string()).collect::<Vec<_>>()])?;
             let mut statement=tx.prepare("SELECT root_id FROM manual_sessions WHERE held=1 AND root_id=ANY($1::text[])")?;
@@ -465,14 +474,14 @@ impl Store {
             snapshot.token_totals=usage::observed_token_totals(&tx,&snapshot.commands)?;
             let ticket_ids=snapshot.tickets.iter().map(|t|t.id).collect::<Vec<_>>();
             snapshot.intent_session_activity=excerpts::intent_activity(&tx,Some(&ticket_ids))?;
-            if let Some(project)=query.navigation_project.or(project) {
+            if let Some(project)=query.navigation_project.or(project).filter(|_|!query.overview_page_only) {
                 snapshot.scheduler_policies=super::scheduler_policy::load(&tx,project)?.into_iter().collect();
                 snapshot.token_budgets=super::token_budgets::query(&tx,"WHERE project_id=$1",[project.to_string()])?;
             }
-            snapshot.release_failures=releases::failure_notices(&tx)?;
+            if !query.overview_page_only {snapshot.release_failures=releases::failure_notices(&tx)?;}
             tx.commit()?;
         }
-        if counts.is_empty() {
+        if counts.is_empty() && !query.overview_page_only {
             if let Some(project)=project { counts.push(self.intent_list_counts(project)?); }
         }
         snapshot.tickets.clear();
@@ -490,7 +499,9 @@ impl Store {
         let tx=db.read_transaction()?;
         let mut statement=tx.prepare("SELECT c.rowid,c.id FROM commands c
             JOIN streams s ON s.id=c.stream_id JOIN active_projects p ON p.id=s.project_id
-            LEFT JOIN command_agents a ON a.command_id=c.id WHERE COALESCE(a.continuation_root,c.id)=$1
+            WHERE c.id IN (SELECT root.id FROM commands root LEFT JOIN command_agents a ON a.command_id=root.id
+                WHERE root.id=$1 AND (a.continuation_root IS NULL OR a.continuation_root=$1)
+                UNION SELECT command_id FROM command_agents WHERE continuation_root=$1)
             AND c.rowid<$2 ORDER BY c.rowid DESC LIMIT 26")?;
         let mut rows=statement.query_map(params![root.to_string(),before.unwrap_or(i64::MAX as u64)],
             |row|Ok((row.get::<_,u64>(0)?,row.get::<_,String>(1)?)))?
@@ -671,6 +682,7 @@ impl Store {
 
 fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Option<ProjectId>,
     picker_entry: Option<&ProjectPickerEntry>, online: &[String]) -> Result<NavigationCounts> {
+    let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Navigation);
     let (intents,drafts)=db.query_row(&format!(
         "SELECT count(*) FILTER(WHERE bucket='active'),count(*) FILTER(WHERE bucket='draft')
          FROM (SELECT {BUCKET_SQL} AS bucket FROM tickets t

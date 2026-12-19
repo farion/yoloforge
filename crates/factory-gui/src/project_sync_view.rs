@@ -441,7 +441,11 @@ fn distance_label(state: &wire::State, commit: Option<&str>, comparison: Option<
         Some(wire::CommitDistance { ahead: 0, behind }) => crate::tr!("{count} Commits zurück", count=behind),
         Some(wire::CommitDistance { ahead, behind: 0 }) => crate::tr!("Voraus: {count}", count=ahead),
         Some(wire::CommitDistance { ahead, behind }) => crate::tr!("Abgezweigt: +{ahead} / −{behind}", ahead=ahead, behind=behind),
-        None => crate::tr!("Git-Abstand nicht verfügbar").into(),
+        None => match comparison.filter(|c|c.head==head).and_then(|c|c.observations.get(commit)) {
+            Some(wire::ObservationStatus::Failed) => crate::tr!("Git-Vergleich fehlgeschlagen; automatische Wiederholung folgt").into(),
+            Some(wire::ObservationStatus::Running) => crate::tr!("Git-Abstand wird berechnet").into(),
+            _ => crate::tr!("Git-Vergleich wartet auf Hintergrundverarbeitung").into(),
+        },
     }
 }
 
@@ -959,12 +963,12 @@ mod tests {
         let mut comparison = wire::CommitComparison { head: "head".into(), distances: BTreeMap::from([
             ("copy".into(), wire::CommitDistance { ahead: 0, behind: 3 }),
             ("fork".into(), wire::CommitDistance { ahead: 2, behind: 1 }),
-        ]) };
+        ]), ..Default::default() };
         assert_eq!(distance_label(&state, Some("copy"), Some(&comparison)), crate::tr!("{count} Commits zurück", count=3));
         assert_eq!(distance_label(&state, Some("fork"), Some(&comparison)), crate::tr!("Abgezweigt: +{ahead} / −{behind}", ahead=2, behind=1));
         assert_eq!(distance_label(&state, Some("head"), None), crate::tr!("Aktuell"));
         comparison.head = "old".into();
-        assert_eq!(distance_label(&state, Some("copy"), Some(&comparison)), crate::tr!("Git-Abstand nicht verfügbar"));
+        assert_eq!(distance_label(&state, Some("copy"), Some(&comparison)), crate::tr!("Git-Vergleich wartet auf Hintergrundverarbeitung"));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 pub mod database;
 pub mod orchestration;
+mod read_diagnostics;
 use axum::{
     extract::{rejection::JsonRejection, Path, Query, Request, State},
     http::{HeaderMap, StatusCode},
@@ -1292,20 +1293,20 @@ async fn indexed_desktop_view_json(
     indexed_desktop_response(app,query).await
 }
 async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_reads::ViewQuery) -> Response {
+    let started=std::time::Instant::now();
     let gate = app.snapshot_work.clone();
     match gate.run(move || {
-        let mut query=query;
+        let _diagnostics=read_diagnostics::Request::new("desktop_view",started);
         let online = app.registry.blocking_read().entries.iter()
             .filter(|(_, entry)| entry.connection() == ConnectionState::Online)
             .map(|(id, _)| id.to_string()).collect::<Vec<_>>();
-        loop {
         let read = match app.store.desktop_view_with_online(&query, &online) {
             Ok(value) => value, Err(error) => return db_error(error,RequestId::new()),
         };
         let mut snapshot = snapshot_value(&app,read.snapshot,true);
         // Existing desktop/Android clients still consume snapshot.project_sync.
         // Advertising the new endpoint cannot silently retire their read path.
-        if !query.independent_sync_status {
+        if !query.independent_sync_status && !query.overview_page_only {
             if let Some(project) = query.navigation_project.or(query.project)
                 .or_else(|| snapshot.projects.first().map(|project| project.id)) {
                 let (state, overview, _) = match app.store.project_sync_status(project) {
@@ -1319,26 +1320,35 @@ async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_read
             }
         }
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
+        snapshot.server_capabilities.push(factory_protocol::desktop_reads::PAGE_CONTEXT_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::SCROLL_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::TAB_ACTIVITY_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::INTEGRATION_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::TARGETS_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::REMOVE_TARGET_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::STATUS_CAPABILITY.into());
-        let response = factory_protocol::desktop_reads::ViewResponse { overview_counts:read.overview_counts,activity_counts:read.activity_counts,direct_counts:read.direct_counts,navigation:read.navigation,snapshot,rows:read.rows,next:read.next,
+        let mut response = factory_protocol::desktop_reads::ViewResponse { overview_counts:read.overview_counts,activity_counts:read.activity_counts,direct_counts:read.direct_counts,navigation:read.navigation,snapshot,rows:read.rows,next:read.next,
             previous:read.previous,next_sequence:read.next_sequence,counts:read.counts,runner_offline:read.runner_offline,project_picker:read.project_picker };
-        match factory_protocol::desktop_reads::encode_view_response(&response) {
-            Ok(body) =>
-                return ([(axum::http::header::CONTENT_TYPE,"application/json")],body).into_response(),
-            Err(factory_protocol::desktop_reads::ResponseEncodingError::TooLarge(_)) => {
-                let limit=query.page_size.unwrap_or(factory_protocol::desktop_reads::PAGE_SIZE);
-                if limit<=1 {
+        loop {
+        let encoded={
+            let _serialization=read_diagnostics::span(read_diagnostics::Phase::Serialization);
+            factory_protocol::desktop_reads::encode_view_response(&response)
+        };
+        match encoded {
+            Ok(body) => {
+                read_diagnostics::response(body.len(),false);
+                return ([(axum::http::header::CONTENT_TYPE,"application/json")],body).into_response();
+            },
+            Err(factory_protocol::desktop_reads::ResponseEncodingError::TooLarge(bytes)) => {
+                read_diagnostics::response(bytes,false);
+                if !matches!(query.view.as_str(),""|"overview"|"tasks")
+                    || !factory_protocol::desktop_reads::shrink_intent_page(&mut response,query.reverse) {
                     return error(StatusCode::INTERNAL_SERVER_ERROR,ErrorCode::Internal,
                         "Desktop metadata exceeds its byte budget; no detail payload was returned");
                 }
-                // Retry a smaller SQL page with the same keyset cursor. The
-                // returned cursor follows its actual last row, so no rows vanish.
-                query.page_size=Some(limit/2);
+                // Only serialize a smaller in-memory projection. Shared facts,
+                // SQL and token totals are never recomputed for the byte budget.
+                read_diagnostics::response(bytes,true);
                 continue;
             }
             Err(_) => return db_error(StoreError::Internal,RequestId::new()),
@@ -1484,8 +1494,18 @@ where
     T: serde::Serialize + Send + 'static,
     F: FnOnce() -> Result<T, StoreError> + Send + 'static,
 {
-    match tokio::task::spawn_blocking(change).await {
-        Ok(Ok(value)) => Json(value).into_response(),
+    let started=std::time::Instant::now();
+    match tokio::task::spawn_blocking(move || {
+        let _diagnostics=read_diagnostics::Request::new(std::any::type_name::<F>(),started);
+        let value=change()?;
+        let body={
+            let _serialization=read_diagnostics::span(read_diagnostics::Phase::Serialization);
+            serde_json::to_vec(&value).map_err(|_|StoreError::Internal)?
+        };
+        read_diagnostics::response(body.len(),false);
+        Ok::<_,StoreError>(body)
+    }).await {
+        Ok(Ok(body)) => ([(axum::http::header::CONTENT_TYPE,"application/json")],body).into_response(),
         Ok(Err(err)) => db_error(err, request),
         Err(_) => db_error(StoreError::Internal, request),
     }

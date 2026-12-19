@@ -14,6 +14,8 @@ use std::{
 #[derive(Default)]
 pub(crate) struct State {
     pub overviews: BTreeMap<ProjectId, Overview>,
+    history_pages: BTreeMap<ProjectId, Overview>,
+    history_cursors: BTreeMap<ProjectId, RequestId>,
     details: BTreeMap<(ProjectId, RequestId), Detail>,
     output: Option<(ProjectId, RequestId)>,
     drafts: BTreeMap<ProjectId, Draft>,
@@ -38,6 +40,7 @@ fn busy_reason(overview: &Overview) -> Option<&'static str> {
 #[test]
 fn release_admission_reason_tracks_publication_and_automatically_clears() {
     let mut overview = Overview {
+        next_before: None,
         runners: vec![], history: vec![], busy: false, validations: vec![], handoffs: vec![],
     };
     assert_eq!(busy_reason(&overview), None);
@@ -64,6 +67,7 @@ pub(crate) fn is_running(app: &App, project: ProjectId) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Operation {
     Overview(ProjectId),
+    History(ProjectId, RequestId),
     Detail(ProjectId, RequestId),
     Agent(ProjectId),
 }
@@ -309,6 +313,15 @@ pub(crate) fn response(
         return false;
     };
     let (project, message, received) = match op {
+        Operation::History(project,before) => {
+            if app.releases.history_cursors.get(&project)!=Some(&before) {return true;}
+            match result.as_ref().map_err(|error|error.message.clone())
+                .and_then(|value|serde_json::from_value::<Overview>(value.clone()).map_err(|error|error.to_string())) {
+                Ok(page)=>{app.releases.history_pages.insert(project,page);},
+                Err(error)=>app.notice_error(error),
+            }
+            return true;
+        },
         Operation::Overview(project) => {
             // This read also feeds the sidebar and Engineer timeline. Report failures in
             // the Releases view, not as notifications from background polling.
@@ -543,7 +556,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     if let Some(message) = overview_error(app, project) {
         ui.colored_label(RED, message);
     }
-    let Some(o) = app.releases.overviews.get(&project) else {
+    let Some(o) = app.releases.history_pages.get(&project).or_else(||app.releases.overviews.get(&project)) else {
         return;
     };
     if o.history.is_empty() {
@@ -552,6 +565,8 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         return;
     }
     let mut picked = None;
+    let next=o.next_before;
+    let historical=app.releases.history_pages.contains_key(&project);
     egui::ScrollArea::vertical()
         .id_salt(("release-list", project))
         .auto_shrink([false, true])
@@ -572,6 +587,16 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
                 }
             }
         });
+    if historical && ui.button(crate::tr!("Neueste Releases")).clicked() {
+        app.releases.history_pages.remove(&project);
+        app.releases.history_cursors.remove(&project);
+    }
+    if let Some(before)=next {
+        if ui.button(crate::tr!("Ältere Releases")).clicked() {
+            app.releases.history_cursors.insert(project,before);
+            request(app,Operation::History(project,before),"GET",format!("{}?before={before}",start_path(project)),Value::Null);
+        }
+    }
     if let Some(id) = picked {
         app.releases.output = Some((project, id));
         app.releases.next = None;
@@ -920,6 +945,23 @@ fn compact_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn historical_pages_do_not_replace_live_admission_state_or_resurrect_cancelled_selection() {
+        let mut app=crate::tests::fixture();
+        let project=app.settings.project.unwrap();
+        let before=RequestId::new();
+        app.releases.overviews.insert(project,Overview {busy:true,..Default::default()});
+        app.releases.history_cursors.insert(project,before);
+        app.releases.pending.insert(100,Operation::History(project,before));
+        assert!(response(&mut app,100,&Ok(json!(Overview::default()))));
+        assert!(app.releases.overviews[&project].busy);
+        assert!(app.releases.history_pages.contains_key(&project));
+        app.releases.history_cursors.remove(&project);
+        app.releases.history_pages.remove(&project);
+        app.releases.pending.insert(101,Operation::History(project,before));
+        assert!(response(&mut app,101,&Ok(json!(Overview::default()))));
+        assert!(!app.releases.history_pages.contains_key(&project),"A late page cannot undo Latest releases");
+    }
 
     #[test]
     fn engineer_timeline_excludes_integrations_without_removing_integrator_records() {
@@ -942,7 +984,7 @@ mod tests {
             state: "failed".into(), runner: Some(runner), started_ms: 10, queued_ms: Some(5),
             finished_ms: Some(20), exit_code: Some(1), log: "test failure".into(),
             engineer: None, next_action: "repair_product".into() };
-        app.releases.overviews.insert(project, Overview { runners: vec![], busy: false,
+        app.releases.overviews.insert(project, Overview { next_before:None, runners: vec![], busy: false,
             history: vec![release(owned), release(unrelated)], handoffs: handoffs.clone(),
             validations: vec![validation.clone()] });
         let steps = engineer_steps(&app, project);
@@ -973,7 +1015,7 @@ mod tests {
             assert!(app.releases.pending.get(&id) == Some(&Operation::Overview(project)));
             assert!(response(app, id, &result));
         };
-        let overview = json!(Overview { runners: vec![], history: vec![], busy: false,
+        let overview = json!(Overview { next_before:None, runners: vec![], history: vec![], busy: false,
             validations: vec![], handoffs: vec![] });
         let failure = || Err(crate::backend::Failure { message: "HTTP 503".into(), uncertain: false });
         let notices = app.notices.len();
@@ -1187,7 +1229,7 @@ mod tests {
             let request = app.next_request;
             poll(app);
             assert!(app.releases.pending.get(&request) == Some(&Operation::Overview(project)));
-            assert!(response(app, request, &Ok(json!(Overview { runners: vec![], history, busy,validations:vec![],handoffs:vec![] }))));
+            assert!(response(app, request, &Ok(json!(Overview { next_before:None,runners: vec![], history, busy,validations:vec![],handoffs:vec![] }))));
         };
 
         let _ = draw(&mut app, 0.0);
@@ -1239,7 +1281,7 @@ mod tests {
         assert!(app.releases.pending.get(&request) == Some(&Operation::Overview(project)));
         assert!(app.releases.modal.is_none());
         let definition = Definition { script: "test-script".into(), manifest_blob: None, manifest: Manifest::default() };
-        let overview = Overview { runners: vec![AvailableRunner {
+        let overview = Overview { next_before:None,runners: vec![AvailableRunner {
             checks: Default::default(), id: runner, name: "Runner".into(), agent_ready: true,
             checkout: Checkout { project, branch: "main".into(), path: "/checkout".into() },
             configuration: Configuration::Ready(definition.clone()),
@@ -1317,6 +1359,7 @@ mod tests {
         app.releases.overviews.insert(
             project,
             Overview {
+                next_before:None,
                 validations:vec![],
                 handoffs:vec![],
                 runners: vec![runner.clone()],

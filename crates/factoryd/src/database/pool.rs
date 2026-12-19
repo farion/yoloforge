@@ -188,11 +188,13 @@ impl Pool {
     }
 
     pub fn read(&self) -> Result<Lease> {
+        let timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Pool);
         let connection = self.readers.get().map_err(|_| {
             Error::Configuration(
                 "PostgreSQL read pool unavailable (30-second acquisition limit)".into(),
             )
         })?;
+        drop(timing);
         let lease = Lease {
             connection,
             writer: false,

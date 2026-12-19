@@ -153,7 +153,7 @@ class PreflightTests(unittest.TestCase):
     def test_integration_keeps_source_checks_without_java(self):
         fast = preflight.source_checks()
         self.assertEqual([cmd[1] for cmd in fast], [
-            "docs/api/generate.py", "-m", "scripts/generate-intent-states.py",
+            "scripts/test-read-boundaries.py", "docs/api/generate.py", "-m", "scripts/generate-intent-states.py",
         ])
         self.assertTrue(all(cmd[0] == preflight.sys.executable for cmd in fast))
         self.assertNotIn("--verify-java", fast[-1])
@@ -333,7 +333,7 @@ class PreflightTests(unittest.TestCase):
         # A sequential implementation breaks the barrier rather than relying
         # on machine-dependent sleeps or elapsed-time assertions.
         commands = []
-        barrier = threading.Barrier(5, timeout=3)
+        barrier = threading.Barrier(len(preflight.source_checks()) + 2, timeout=3)
         lock = threading.Lock()
 
         def run(command, **kwargs):
@@ -346,7 +346,7 @@ class PreflightTests(unittest.TestCase):
              patch.object(preflight.subprocess, "run", side_effect=run), \
              patch("sys.stdout", new_callable=io.StringIO):
             self.assertEqual(preflight.run_quick(Path(raw), {}), 0)
-        self.assertEqual(len(commands), 5)
+        self.assertEqual(len(commands), len(preflight.source_checks()) + 2)
         self.assertEqual(sum(cmd[0] == "rustfmt" for cmd in commands), 1)
         for command in preflight.source_checks():
             self.assertIn(command, commands)
@@ -362,23 +362,24 @@ class PreflightTests(unittest.TestCase):
             root = Path(raw)
             self.assertEqual(preflight.run_quick(root, {}), 0)
         cwd.assert_called_once_with(root)
-        self.assertEqual(run.call_count, 5)
+        self.assertEqual(run.call_count, len(preflight.source_checks()) + 2)
         for call in run.call_args_list:
             self.assertEqual(call.kwargs["cwd"], "native-cwd")
             self.assertEqual(call.kwargs["stdin"], preflight.subprocess.DEVNULL)
 
     def test_quick_failure_or_missing_tool_never_skips_another_check(self):
-        for failed_index in range(5):
+        command_count = len(preflight.source_checks()) + 2
+        for failed_index in range(command_count):
             for missing in (False, True):
                 with self.subTest(failed_index=failed_index, missing=missing):
-                    results = [preflight.subprocess.CompletedProcess([], 0) for _ in range(5)]
+                    results = [preflight.subprocess.CompletedProcess([], 0) for _ in range(command_count)]
                     results[failed_index] = (FileNotFoundError("missing tool") if missing
                                             else preflight.subprocess.CompletedProcess([], 7, stderr="failure\n"))
                     with tempfile.TemporaryDirectory() as raw, \
                          patch.object(preflight.subprocess, "run", side_effect=results) as run, \
                          patch("sys.stdout", new_callable=io.StringIO) as log:
                         self.assertEqual(preflight.run_quick(Path(raw), {}), 1 if missing else 7)
-                    self.assertEqual(run.call_count, 5)
+                    self.assertEqual(run.call_count, command_count)
                     self.assertIn("QUICK CHECK FAILED:", log.getvalue())
                     self.assertIn("missing tool" if missing else "failure", log.getvalue())
                     self.assertNotIn("QUICK CHECK PASSED", log.getvalue())
@@ -407,7 +408,7 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(preflight.run_quick(root, {}), 42)
         self.assertCountEqual(parsed, names)
         self.assertEqual(sum(cmd[0] == "rustfmt" for cmd in commands), 4)
-        self.assertEqual(len(commands), 8)
+        self.assertEqual(len(commands), len(preflight.source_checks()) + 5)
         self.assertNotIn("QUICK CHECK PASSED", log.getvalue())
 
     def test_all_targets_are_compiled_and_gui_tests_are_not_name_filtered(self):

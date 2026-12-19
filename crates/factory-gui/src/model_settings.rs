@@ -145,9 +145,15 @@ impl Models {
                 }
             }
             if let Some(settings) = &self.factory.value {
+                let checking=pane.status.values().any(|status|
+                    status.value.as_ref().is_some_and(|status|status.state=="checking"));
+                if checking {
+                    let soon=Instant::now()+Duration::from_secs(1);
+                    self.next_status=Some(self.next_status.map_or(soon,|at|at.min(soon)));
+                }
                 let refresh = app.online && self.next_status.is_none_or(|at| at <= Instant::now());
                 if refresh {
-                    self.next_status = Some(Instant::now() + Duration::from_secs(30));
+                    self.next_status = Some(Instant::now() + Duration::from_secs(if checking {1} else {30}));
                 }
                 for access in &settings.accesses {
                     let status = pane.status.entry(access.id.clone()).or_default();
@@ -188,7 +194,7 @@ impl Models {
                     .status
                     .get(&access.id)
                     .and_then(|s| s.value.as_ref())
-                    .is_some_and(|status| matches!(status.state.as_str(), "ready" | "local_only"))
+                    .is_some_and(|status| matches!(status.state.as_str(), "ready" | "local_only" | "checking"))
             })
             .cloned()
             .collect()
@@ -1288,7 +1294,8 @@ impl FactoryPane {
                         };
                         ui.add(egui::Label::new(egui::RichText::new(&label).color(MUTED)).truncate())
                             .on_hover_text(format!("{}\n{}", label, access.models.join(", ")));
-                    } else { match status.value.as_ref().map(|status| status.state.as_str()) {
+                     } else { match status.value.as_ref().map(|status| status.state.as_str()) {
+                         Some("checking") => {ui.colored_label(MUTED,crate::tr!("Wird geprüft …"));}
                         Some("local_only") => { ui.colored_label(MUTED, crate::tr!("Nur lokale Runner")); }
                         Some("ready") => {
                             ui.colored_label(crate::app::GREEN, crate::tr!("Verbunden"));
@@ -1351,7 +1358,7 @@ impl FactoryPane {
         let ready: Vec<_> = saved
             .accesses
             .iter()
-            .filter(|a| matches!(state(a), Some("ready" | "local_only")))
+            .filter(|a| matches!(state(a), Some("ready" | "local_only" | "checking")))
             .cloned()
             .collect();
         egui::ScrollArea::vertical()

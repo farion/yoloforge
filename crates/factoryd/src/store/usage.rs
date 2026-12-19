@@ -138,6 +138,7 @@ pub(super) fn observed_token_totals(
     tx: &Transaction<'_>,
     commands: &[RunnerCommand],
 ) -> Result<ObservedTokenTotals> {
+    let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Tokens);
     use std::collections::BTreeMap;
     if commands.is_empty() { return Ok(ObservedTokenTotals::default()); }
     let roots = commands.iter().map(|c|c.session_root().to_string())
@@ -148,73 +149,65 @@ pub(super) fn observed_token_totals(
         .filter(|c| c.kind == CommandKind::RunAgent)
         .map(|c| (agent_message_id(c.id), (c.session_root(), c.id)))
         .collect();
-    let mut stmt = tx.prepare(
-        &super::structured_storage::archive_header_query("WITH command_roots AS MATERIALIZED (
-            SELECT c.id,c.rowid,COALESCE(a.continuation_root,c.id) AS root
-              FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
-              WHERE COALESCE(a.continuation_root,c.id)=ANY($1::text[])
-          ), latest AS (
-             SELECT MAX(a.sequence) AS sequence FROM archive_messages a
-             JOIN command_roots c ON c.id=a.command_id GROUP BY a.command_id,a.message_id
-          ), messages AS (
-            SELECT c.root,
-                a.message_id,a.sequence,c.rowid AS command_order,
-                a.message_type AS kind,
-                a.created_ms AS created,
-                a.tokens_present,
-                a.tokens_input::text AS tokens_input,
-                a.tokens_output::text AS tokens_output
-            FROM latest JOIN archive_messages a USING(sequence)
-            JOIN command_roots c ON c.id=a.command_id
-         ), samples AS (
-            SELECT *, ROW_NUMBER() OVER (PARTITION BY root,message_id ORDER BY command_order DESC NULLS LAST,sequence DESC NULLS LAST) AS rank
-            FROM messages WHERE kind IN ('user','assistant')
-         )
-         SELECT root,message_id,kind,created,tokens_present,tokens_input,tokens_output FROM samples WHERE rank=1
-          ORDER BY root NULLS FIRST,created NULLS FIRST,(kind!='user') NULLS FIRST,sequence NULLS FIRST"),
-    )?;
-    let mut rows = stmt.query([roots])?;
+    let prompt_ids=prompts.keys().cloned().collect::<Vec<_>>();
+    let execution_roots=prompts.values().map(|(root,_)|root.to_string()).collect::<Vec<_>>();
+    let executions=prompts.values().map(|(_,id)|id.to_string()).collect::<Vec<_>>();
+    let mut stmt = tx.prepare(&super::structured_storage::archive_header_query(OBSERVED_TOTALS_SQL))?;
+    let mut rows = stmt.query(params![roots,prompt_ids,execution_roots,executions])?;
     let mut totals = ObservedTokenTotals::default();
-    let mut session = None;
-    let mut execution = None;
     while let Some(row) = rows.next()? {
         let Ok(root) = row.get::<_, String>(0)?.parse::<CommandId>() else {
             continue;
         };
-        if session != Some(root) {
-            session = Some(root);
-            execution = None;
-        }
-        let kind = row.get::<_, String>(2)?;
-        let has_time = row.get::<_, Option<i64>>(3)?.is_some_and(|t| t >= 0);
-        if kind == "user" {
-            let id = row.get::<_, String>(1)?;
-            execution = prompts
-                .get(&id)
-                .filter(|(session, _)| has_time && *session == root)
-                .map(|(_, command)| *command);
-            continue;
-        }
-        let tokens_present = row.get::<_, bool>(4)?;
-        let Some(tokens) = tokens_present
-            .then(|| {
-                let inp = row.get::<_, Option<String>>(5).ok().flatten()?.parse::<u64>().ok()?;
-                let out = row.get::<_, Option<String>>(6).ok().flatten()?.parse::<u64>().ok()?;
-                inp.checked_add(out)
-            })
-            .flatten()
-        else {
-            continue;
-        };
+        let tokens=row.get::<_,String>(2)?.parse::<u64>().map_err(|_|StoreError::Internal)?;
         let total = totals.by_session.entry(root).or_default();
         *total = total.saturating_add(tokens);
-        if let Some(id) = execution.filter(|_| has_time) {
-            let total = totals.by_execution.entry(id).or_default();
-            *total = total.saturating_add(tokens);
+        if let (Some(id),Some(tokens))=(row.get::<_,Option<String>>(1)?,row.get::<_,Option<String>>(3)?) {
+            let id=id.parse().map_err(|_|StoreError::Internal)?;
+            totals.by_execution.insert(id,tokens.parse().map_err(|_|StoreError::Internal)?);
         }
     }
     Ok(totals)
 }
+
+// Preserve native ordering, newest-command deduplication, user-turn attribution
+// and saturating totals, but transfer only grouped counters to Rust.
+const OBSERVED_TOTALS_SQL: &str = "WITH roots AS (SELECT unnest($1::text[]) AS root),
+selected AS (SELECT * FROM unnest($2::text[],$3::text[],$4::text[]) AS s(prompt,root,id)),
+command_roots AS MATERIALIZED (
+    SELECT c.id,c.rowid,r.root FROM roots r JOIN commands c ON c.id=r.root
+        LEFT JOIN command_agents a ON a.command_id=c.id WHERE COALESCE(a.continuation_root,c.id)=r.root
+    UNION SELECT c.id,c.rowid,a.continuation_root FROM roots r
+        JOIN command_agents a ON a.continuation_root=r.root JOIN commands c ON c.id=a.command_id
+), latest AS MATERIALIZED (
+    SELECT c.root,c.rowid AS command_order,MAX(m.sequence) AS sequence
+    FROM archive_messages m JOIN command_roots c ON c.id=m.command_id
+    GROUP BY c.root,c.rowid,m.command_id,m.message_id
+), samples AS (
+    SELECT l.root,m.*,
+        ROW_NUMBER() OVER (PARTITION BY l.root,m.message_id ORDER BY l.command_order DESC,m.sequence DESC) AS rank
+    FROM latest l CROSS JOIN LATERAL (
+        SELECT message_id,sequence,message_type,created_ms,tokens_present,tokens_input,tokens_output
+        FROM archive_messages WHERE sequence=l.sequence LIMIT 1
+    ) m WHERE m.message_type IN ('user','assistant')
+), ordered AS (
+    SELECT *,COUNT(*) FILTER(WHERE message_type='user') OVER (
+        PARTITION BY root ORDER BY created_ms NULLS FIRST,(message_type!='user'),sequence
+        ROWS UNBOUNDED PRECEDING) AS turn
+    FROM samples WHERE rank=1
+), turns AS (
+    SELECT o.root,o.turn,s.id FROM ordered o JOIN selected s ON s.root=o.root AND s.prompt=o.message_id
+    WHERE o.message_type='user' AND o.created_ms>=0
+)
+SELECT o.root,t.id,LEAST(SUM(o.tokens_input+o.tokens_output),18446744073709551615::numeric)::text,
+    CASE WHEN COUNT(*) FILTER(WHERE o.created_ms>=0)>0 THEN
+        LEAST(SUM(o.tokens_input+o.tokens_output) FILTER(WHERE o.created_ms>=0),
+            18446744073709551615::numeric)::text END
+FROM ordered o LEFT JOIN turns t USING(root,turn)
+WHERE o.message_type='assistant' AND o.tokens_present
+    AND o.tokens_input>=0 AND o.tokens_output>=0
+    AND o.tokens_input+o.tokens_output<=18446744073709551615::numeric
+GROUP BY o.root,t.id";
 
 // Archive lists need only totals for their selected executions, not a transfer
 // of every historical message followed by an application-side aggregation.

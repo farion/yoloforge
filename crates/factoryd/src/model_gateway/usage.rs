@@ -9,6 +9,38 @@ pub(super) struct Cached {
     value: ProviderUsage,
 }
 
+#[derive(Default)]
+pub(super) struct UsageView {
+    // Opaque binding IDs, never credential values. A reconnect fences late data.
+    identity: Option<(factory_core::Revision,BTreeMap<String,String>)>,
+    sampled: Option<Instant>,
+    loading: bool,
+    rows: Vec<ProviderUsage>,
+    failed: bool,
+}
+
+type UsageIdentity=(factory_core::Revision,BTreeMap<String,String>);
+impl UsageView {
+    fn begin(&mut self, identity: &UsageIdentity) -> bool {
+        if self.identity.as_ref()!=Some(identity) {
+            *self=Self {identity:Some(identity.clone()),..Default::default()};
+        }
+        let interval=Duration::from_secs(if self.failed || self.rows.is_empty()
+            || self.rows.iter().any(|row|row.checked_unix_ms.is_none() && row.issue.is_none()) {2} else {30});
+        if self.loading || self.sampled.is_some_and(|sampled|sampled.elapsed()<interval) {return false;}
+        self.loading=true;
+        true
+    }
+
+    fn finish(&mut self, identity:&UsageIdentity, rows:Option<Vec<ProviderUsage>>) -> bool {
+        if self.identity.as_ref()!=Some(identity) {return false;}
+        if let Some(rows)=rows {self.rows=rows;self.failed=false;} else {self.failed=true;}
+        self.loading=false;
+        self.sampled=Some(Instant::now());
+        true
+    }
+}
+
 fn refresh_interval(value: &ProviderUsage) -> Duration {
     Duration::from_secs(if matches!(value.issue,
         Some(UsageIssue::RequestFailed | UsageIssue::AuthenticationRequired)) {2} else {30})
@@ -69,6 +101,39 @@ impl Gateway {
     }
 
     pub(crate) async fn provider_usage(&self, store: Store, claude: Option<ProviderUsage>) -> Result<Vec<ProviderUsage>> {
+        let (catalog,bindings)=tokio::task::spawn_blocking({
+            let store=store.clone();
+            move ||store.model_usage_inputs()
+        }).await?.map_err(|error|anyhow::anyhow!("Model catalog: {error:?}"))?;
+        let mut view=self.0.usage_view.lock().await;
+        let identity=(catalog.revision,bindings);
+        if view.begin(&identity) {
+            let gateway=self.clone();
+            tokio::spawn(async move {
+                let started=Instant::now();
+                let result=tokio::time::timeout(Duration::from_secs(15),gateway.load_provider_usage(store,None)).await;
+                if crate::read_diagnostics::enabled() {
+                    eprintln!("factory_read_work operation=provider_usage duration_us={} succeeded={}",
+                        started.elapsed().as_micros(),matches!(&result,Ok(Ok(_))));
+                }
+                let mut view=gateway.0.usage_view.lock().await;
+                view.finish(&identity,result.ok().and_then(Result::ok));
+            });
+        }
+        Ok(catalog.accesses.into_iter().map(|access| {
+            let mut row=view.rows.iter().find(|row|row.access_id==access.id).cloned().unwrap_or_default();
+            row.access_id=access.id.clone();row.name=access.name;
+            if row.provider_id.is_empty() {row.provider_id=access.id.clone();}
+            if access.id==CLAUDE_AGENT_ACCESS {
+                let sample=claude.clone().unwrap_or_else(||ProviderUsage {issue:Some(UsageIssue::RequestFailed),..Default::default()});
+                row.plan=sample.plan;row.windows=sample.windows;row.checked_unix_ms=sample.checked_unix_ms;row.issue=sample.issue;
+            } else if access.id==OPENCODE_FREE_ACCESS {row.issue=Some(UsageIssue::NotReported);}
+            else if view.failed {row.issue=Some(UsageIssue::RequestFailed);}
+            row
+        }).collect())
+    }
+
+    async fn load_provider_usage(&self, store: Store, claude: Option<ProviderUsage>) -> Result<Vec<ProviderUsage>> {
         let catalog=tokio::task::spawn_blocking({
             let store=store.clone();
             move ||store.factory_models()
@@ -151,6 +216,27 @@ async fn fetch_usage(client: &reqwest::Client, endpoint: &str, access: &str, acc
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stateless_quota_inventory_is_single_flight_and_reconnect_fences_old_results() {
+        let old=(factory_core::Revision(1),BTreeMap::from([("alias".into(),"binding-old".into())]));
+        let new=(factory_core::Revision(1),BTreeMap::from([("alias".into(),"binding-new".into())]));
+        let mut view=UsageView::default();
+        assert!(view.begin(&old));
+        assert!(!view.begin(&old),"Concurrent clients cannot repeat inventory work");
+        assert!(view.begin(&new));
+        assert!(!view.finish(&old,Some(vec![ProviderUsage::default()])));
+        assert!(view.loading);
+        assert!(view.rows.is_empty(),"Never display another connection's quota");
+        assert!(view.finish(&new,None));
+        assert!(!view.loading);
+        assert!(view.failed);
+        assert!(!view.begin(&new),"Failures use automatic retry backoff");
+        view.sampled=Some(Instant::now()-Duration::from_secs(3));
+        assert!(view.begin(&new));
+        assert!(view.finish(&new,Some(vec![ProviderUsage {checked_unix_ms:Some(1),..Default::default()}])));
+        view.sampled=Some(Instant::now()-Duration::from_secs(3));
+        assert!(!view.begin(&new),"The inventory shares the warm quota cache lifetime");
+    }
     #[test]
     fn stateless_provider_usage_retries_startup_failures_without_caching_them_for_thirty_seconds() {
         let mut value=ProviderUsage::default();

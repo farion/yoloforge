@@ -29,7 +29,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 142;
+pub const SCHEMA_VERSION: u32 = 143;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -46,7 +46,8 @@ impl From<serde_json::Error> for StoreError {
 }
 
 #[derive(Clone)]
-pub struct Store(Arc<pg::Pool>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>, Option<Arc<settings_values::Vault>>);
+pub struct Store(Arc<pg::Pool>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>, Option<Arc<settings_values::Vault>>,
+    Arc<std::sync::Mutex<read_observations::Observations>>);
 
 #[derive(Default)]
 pub struct DurableSnapshot {
@@ -587,6 +588,11 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=142")?;
             version=142;
         }
+        if version == 142 {
+            tx.execute_batch(include_str!("../postgres/143_integration_merger_ownership.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=143")?;
+            version=143;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
         // and zero legacy document columns anywhere in PostgreSQL.
@@ -631,7 +637,8 @@ impl Store {
         }
         let mut sync_path = path.as_os_str().to_os_string();
         sync_path.push(".project-sync");
-        Ok(Self(Arc::new(pool), Arc::new(tokio::sync::Notify::new()), Arc::new(sync_path.into()), Some(Arc::new(vault))))
+        Ok(Self(Arc::new(pool), Arc::new(tokio::sync::Notify::new()), Arc::new(sync_path.into()), Some(Arc::new(vault)),
+            Default::default()))
     }
 
     fn mutate<T: Serialize + DeserializeOwned>(
@@ -1256,6 +1263,7 @@ mod command_storage;
 mod controls;
 mod desktop;
 mod desktop_reads;
+mod read_observations;
 pub use desktop_reads::DesktopRead;
 mod relational;
 mod harness_storage;
