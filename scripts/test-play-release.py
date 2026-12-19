@@ -85,7 +85,8 @@ class PublisherTests(unittest.TestCase):
 
 
 class ReleaseSetupTests(unittest.TestCase):
-    def run_fixture(self, play, failure="", resume=False, signing=None):
+    def run_fixture(self, play, failure="", resume=False, signing=None,
+                    release_identity=("fixture", "fixture")):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             (root / "scripts").mkdir()
@@ -147,7 +148,8 @@ else:
                        '#!/bin/bash\nprintf "prepare\\n" >> "$CALL_LOG"\n')
             env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}",
                        CALL_LOG=str(log), FAIL=failure,
-                       FACTORY_RELEASE_ID="fixture", FACTORY_RELEASE_RUNNER_ID="fixture",
+                       FACTORY_RELEASE_ID=release_identity[0],
+                       FACTORY_RELEASE_RUNNER_ID=release_identity[1],
                        FACTORY_RELEASE_DEPLOY_RS9TM="false",
                        FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL="false",
                        FACTORY_RELEASE_DEPLOY_PLAY_INTERNAL=str(play).lower(),
@@ -166,6 +168,16 @@ else:
             result = subprocess.run(["bash", str(ROOT / ".factory/release.sh")],
                                     cwd=root, env=env, capture_output=True, timeout=10)
             return result, log.read_text()
+
+    def test_missing_release_identity_still_blocks_new_and_resumed_paths(self):
+        for resume in (False, True):
+            for identity in (("", ""), ("fixture", ""), ("", "fixture")):
+                with self.subTest(resume=resume, identity=identity):
+                    result, calls = self.run_fixture(
+                        True, resume=resume, release_identity=identity)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("Dieses Skript über Factory".encode(), result.stderr)
+                    self.assertEqual(calls, "", "No setup, preparation or publication")
 
     def test_new_and_resumed_release_use_isolated_tools_before_gate(self):
         for resume in (False, True):

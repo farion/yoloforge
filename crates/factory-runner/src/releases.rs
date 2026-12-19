@@ -356,6 +356,43 @@ fn release_command(checkout: &Path, file: &Path) -> Result<Command> {
     Ok(command)
 }
 
+// bash.exe may be the Windows WSL launcher rather than Git Bash. WSL imports
+// custom Windows environment variables only when WSLENV explicitly names them.
+// Forward names, never values in argv or the temporary script; do not revive
+// inherited Factory credentials removed by the release environment sanitizer.
+#[cfg(any(windows, test))]
+fn release_wslenv(command: &std::process::Command, inherited: &str) -> String {
+    let overrides: Vec<_> = command.get_envs()
+        .map(|(key, value)| (key.to_string_lossy().into_owned(), value.is_some()))
+        .collect();
+    let mut entries: Vec<String> = inherited.split(':')
+        .filter(|entry| !entry.is_empty())
+        .filter(|entry| {
+            let name = entry.split('/').next().unwrap_or_default();
+            !overrides.iter().any(|(key, _)| key.eq_ignore_ascii_case(name))
+        })
+        .map(str::to_owned)
+        .collect();
+    for (key, present) in overrides {
+        if present && (key.starts_with("FACTORY_RELEASE_")
+            || key.starts_with("FACTORY_INPUT_") || key == "FACTORY_PROJECT_CACHE")
+        {
+            // Only the cache is a path. Secrets and attribute strings must not
+            // undergo WSL path/list conversion, even if stale flags requested it.
+            let flags = if key == "FACTORY_PROJECT_CACHE" { "pu" } else { "u" };
+            entries.push(format!("{key}/{flags}"));
+        }
+    }
+    entries.join(":")
+}
+
+#[cfg(any(windows, test))]
+fn forward_release_environment(command: &mut Command) {
+    let inherited = std::env::var("WSLENV").unwrap_or_default();
+    let forwarded = release_wslenv(command.as_std(), &inherited);
+    command.env("WSLENV", forwarded);
+}
+
 async fn execute(client: &FactoryClient, runner: RunnerId, registration: RegistrationId, job: Job,cache_root:&Path) {
     let id = job.run.id;
     let report = |update| async move {
@@ -481,6 +518,8 @@ where
         );
     }
     for (key, value) in &job.script_inputs { command.env(format!("FACTORY_INPUT_{key}"), value); }
+    #[cfg(windows)]
+    forward_release_environment(&mut command);
     #[cfg(unix)]
     command.process_group(0);
     let child = command
@@ -585,6 +624,48 @@ async fn copy_output(mut pipe: impl AsyncRead + Unpin, tx: mpsc::Sender<String>)
 mod script_tests {
     use super::*;
 
+    #[test]
+    fn release_wsl_environment_forwards_only_fresh_values_without_stale_flags() {
+        let mut command = std::process::Command::new("bash");
+        command
+            .env("FACTORY_RELEASE_ID", "release-fixture")
+            .env("FACTORY_RELEASE_RUNNER_ID", "runner-fixture")
+            .env("FACTORY_RELEASE_DEPLOY_PLAY_INTERNAL", "true")
+            .env("FACTORY_RELEASE_RESUME_TAG", "")
+            .env("FACTORY_INPUT_ANDROID_PLAY_PUBLISHING", "private:\njson/value")
+            .env("FACTORY_PROJECT_CACHE", "C:/cache with spaces")
+            .env_remove("FACTORY_INPUT_OLD_SECRET")
+            .env_remove("FACTORY_RELEASE_OLD_ATTRIBUTE")
+            .env_remove("FACTORY_TOKEN")
+            .env_remove("BASH_ENV")
+            .env_remove("ENV");
+        let forwarded = release_wslenv(&command,
+            "CUSTOM/p:factory_release_id/lp:FACTORY_INPUT_ANDROID_PLAY_PUBLISHING/p:\
+             FACTORY_INPUT_OLD_SECRET/u:FACTORY_RELEASE_OLD_ATTRIBUTE:FACTORY_TOKEN:\
+             BASH_ENV:ENV::");
+        let entries: Vec<_> = forwarded.split(':').collect();
+        for expected in [
+            "CUSTOM/p", "FACTORY_RELEASE_ID/u", "FACTORY_RELEASE_RUNNER_ID/u",
+            "FACTORY_RELEASE_DEPLOY_PLAY_INTERNAL/u", "FACTORY_RELEASE_RESUME_TAG/u",
+            "FACTORY_INPUT_ANDROID_PLAY_PUBLISHING/u", "FACTORY_PROJECT_CACHE/pu",
+        ] {
+            assert!(entries.contains(&expected), "{forwarded}");
+        }
+        assert_eq!(entries.len(), 7, "{forwarded}");
+        assert!(!forwarded.contains("private"));
+        assert_eq!(command.get_args().count(), 0, "Never put secrets in argv");
+    }
+
+    #[test]
+    fn release_wsl_environment_also_supports_new_releases_without_inputs_or_cache() {
+        let mut command = std::process::Command::new("bash");
+        command.env("FACTORY_RELEASE_ID", "release").env("FACTORY_RELEASE_RUNNER_ID", "runner");
+        assert_eq!(release_wslenv(&command, ""),
+            "FACTORY_RELEASE_ID/u:FACTORY_RELEASE_RUNNER_ID/u");
+        assert_eq!(release_wslenv(&std::process::Command::new("bash"), "CUSTOM/p"),
+            "CUSTOM/p");
+    }
+
     #[tokio::test]
     async fn release_bash_uses_relative_script_and_preserves_failures() {
         let directory = tempfile::tempdir().unwrap();
@@ -594,12 +675,21 @@ mod script_tests {
         for code in [0, 7] {
             let file = release_script(&checkout, &format!(
                 "test -f checkout-marker || exit 99\n\
+                 test \"$FACTORY_RELEASE_ID\" = fixture || exit 98\n\
+                 test \"$FACTORY_RELEASE_RUNNER_ID\" = runner || exit 97\n\
+                 test \"$FACTORY_RELEASE_DEPLOY_PLAY_INTERNAL\" = true || exit 96\n\
+                 test \"$FACTORY_INPUT_CHANNEL\" = 'private: value/with spaces' || exit 95\n\
                  printf 'release fixture\\n'\nprintf 'diagnostic\\n' >&2\nexit {code}\n"
             )).unwrap();
             assert_eq!(std::fs::read_dir(&checkout).unwrap().count(), 1,
                 "Release script must not dirty the checkout");
             let script_path = file.path().to_owned();
             let mut command = release_command(&checkout, &script_path).unwrap();
+            command.env("FACTORY_RELEASE_ID", "fixture")
+                .env("FACTORY_RELEASE_RUNNER_ID", "runner")
+                .env("FACTORY_RELEASE_DEPLOY_PLAY_INTERNAL", "true")
+                .env("FACTORY_INPUT_CHANNEL", "private: value/with spaces");
+            forward_release_environment(&mut command);
             let expected = format!("../{}", script_path.file_name().unwrap().to_str().unwrap());
             assert_eq!(command.as_std().get_args().collect::<Vec<_>>(),
                 vec![std::ffi::OsStr::new("--"), std::ffi::OsStr::new(&expected)]);
