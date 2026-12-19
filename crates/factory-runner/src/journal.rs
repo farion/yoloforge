@@ -452,6 +452,25 @@ impl Journal {
         id.map(|id|storage::load_record_by_str(&self.db,&id)).transpose().map(Option::flatten)
     }
 
+    /// A chat only references files from its own native session. Filter before
+    /// decoding records: unrelated prompts, images and archives can be large.
+    pub(crate) fn session_input_source(&self, workspace: &Path, root: CommandId,
+        after: Option<CommandId>) -> Result<Option<Record>> {
+        let path = workspace.to_str().context("Non-UTF8 input workspace")?;
+        let id = self.db.query_row("SELECT c.id FROM commands c
+            JOIN command_inputs i ON i.command_id=c.id
+            JOIN agent_executions e ON e.command_id=c.id
+            WHERE c.stream_id=(SELECT stream_id FROM commands WHERE id=?1)
+              AND (c.id=?1 OR i.agent_continuation_root=?1)
+              AND e.workspace_path=?2 AND c.inputs_purged=0 AND c.id>?3
+              AND (EXISTS(SELECT 1 FROM command_agent_attachments f WHERE f.command_id=c.id AND f.kind='file')
+                OR EXISTS(SELECT 1 FROM agent_input_batches b WHERE b.command_id=c.id))
+            ORDER BY c.id LIMIT 1",
+            params![root.to_string(),path,after.map(|id|id.to_string()).unwrap_or_default()],
+            |r|r.get::<_,String>(0)).optional()?;
+        id.map(|id|storage::load_record_by_str(&self.db,&id)).transpose().map(Option::flatten)
+    }
+
     pub fn has_live_input_neighbor(&self, workspace:&Path, exclude:CommandId)->Result<bool> {
         let path=workspace.to_str().context("Non-UTF8 input workspace")?;
         Ok(self.db.query_row("SELECT EXISTS(SELECT 1 FROM agent_executions e JOIN commands c ON c.id=e.command_id

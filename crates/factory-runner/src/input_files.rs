@@ -116,24 +116,28 @@ fn local_name(index: usize, file: &PromptFile) -> String {
 /// Reopening a completed session restores earlier paths, including queued attachments.
 #[cfg(test)]
 pub fn restore(journal: &crate::journal::Journal, workspace: &Path) -> Result<()> {
-    restore_inner(journal, workspace, true)
+    restore_inner(journal, workspace, None)
 }
 
 pub(crate) fn restore_for_command(journal: &crate::journal::Journal, workspace: &Path,
     command: &factory_core::RunnerCommand) -> Result<()> {
-    restore_inner(journal, workspace, !factory_protocol::directs::is_chat(command))
+    let session = factory_protocol::directs::is_chat(command).then(||command.session_root());
+    restore_inner(journal, workspace, session)
 }
 
-fn restore_inner(journal: &crate::journal::Journal, workspace: &Path, factory: bool) -> Result<()> {
+fn restore_inner(journal: &crate::journal::Journal, workspace: &Path, session: Option<CommandId>) -> Result<()> {
     let mut after=None;
-    while let Some(mut record)=journal.input_source(workspace,after)? {
+    while let Some(mut record)=match session {
+        Some(root)=>journal.session_input_source(workspace,root,after)?,
+        None=>journal.input_source(workspace,after)?,
+    } {
         after=Some(record.command.id);
         let Some(execution) = &record.agent else { continue; };
         if let Some(spec) = &record.command.agent_spec {
-            prepare_inner(workspace, record.command.id, "", &spec.files, factory)?;
+            prepare_inner(workspace, record.command.id, "", &spec.files, session.is_none())?;
         }
         for files in execution.input_batches.values() {
-            prepare_inner(workspace, record.command.id, "", files, factory)?;
+            prepare_inner(workspace, record.command.id, "", files, session.is_none())?;
         }
         if execution.inputs_cleaned {
             record.agent.as_mut().unwrap().inputs_cleaned = false;
