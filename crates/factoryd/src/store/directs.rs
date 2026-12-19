@@ -212,9 +212,9 @@ impl Store {
             }
             let turn = Turn { request_id: Some(body.request_id), prompt: body.prompt.clone(),
                 images: body.images.clone(), files: body.files.clone(), mcps: pinned_mcps };
-            let stream_id = direct.stream_id.ok_or(StoreError::Internal)?;
-            prepare_turn(tx, &mut direct, stream_id, body.request_id)?;
-            super::workflow_storage::save_direct_pending_turn(tx, id, &turn)?;
+            // Chats start a native session directly in the existing checkout.
+            // Workspace preparation and its pending-turn handoff are Factory work.
+            enqueue_turn(tx, &mut direct, turn)?;
             save(tx, &direct)?;
             event(tx, "direct.prompted", id.to_string(), &direct)?;
             Ok(direct)

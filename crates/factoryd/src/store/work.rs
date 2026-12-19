@@ -13,6 +13,24 @@ fn requires_synced_runner_receipt(role: &str) -> bool {
     !factory_protocol::directs::is_manual_role(role)
 }
 
+fn requires_prepared_workspace(role: &str) -> bool {
+    role != factory_protocol::directs::ROLE
+}
+
+#[test]
+fn stateless_chat_starts_without_factory_workspace_preparation() {
+    assert!(!requires_prepared_workspace(factory_protocol::directs::ROLE));
+    for role in ["", "implementer", "reviewer", "orchestrator", MERGER_ROLE, factory_protocol::releases::AGENT_ROLE] {
+        assert!(requires_prepared_workspace(role), "{role}: Factory execution retains workspace preparation");
+    }
+    let source = include_str!("directs.rs");
+    let admission = source.split("let turn = Turn { request_id: Some(body.request_id)").nth(1).unwrap()
+        .split("event(tx, \"direct.prompted\"").next().unwrap();
+    assert!(admission.contains("enqueue_turn(tx, &mut direct, turn)?"));
+    assert!(!admission.contains("prepare_turn("));
+    assert!(!admission.contains("save_direct_pending_turn("));
+}
+
 fn valid_workspace_result(command: &RunnerCommand, workspace: &Workspace) -> bool {
     let Some(spec) = command.workspace_spec.as_ref() else { return false; };
     let valid_base = if factory_protocol::directs::uses_checkout(command) {
@@ -710,9 +728,9 @@ impl Store {
             [owner.project_id.to_string()],
             |r| r.get(0),
         )?;
-        // A new manual Direct can retain its first prompt while paused. The
-        // pending workspace command cannot be claimed until the project resumes.
-        if paused && !(direct && body.kind == CommandKind::PrepareWorkspace) {
+        // Accept Chat prompts durably while paused. Pending commands are picked
+        // up only after resume; no workspace preparation is needed for a Chat.
+        if paused && !chat && !(direct && body.kind == CommandKind::PrepareWorkspace) {
             return Err(StoreError::WorkConflict);
         }
         if super::termination::active(tx, id)? {
@@ -839,7 +857,8 @@ impl Store {
         };
         // The Release Agent validates the live target checkout on every turn.
         // Copying a historical preparation here would silently undo a corrected binding.
-        if !release_agent && reviewed_workspace.is_none() && workspace_spec.is_some() && body.kind != CommandKind::PrepareWorkspace {
+        if requires_prepared_workspace(role) && !release_agent && reviewed_workspace.is_none()
+            && workspace_spec.is_some() && body.kind != CommandKind::PrepareWorkspace {
             let prepared=super::command_storage::select(tx,"SELECT id FROM commands WHERE stream_id=$1
                 AND state='succeeded' AND kind='prepare_workspace' AND ownership_epoch=$2
                 ORDER BY rowid DESC NULLS LAST,id DESC LIMIT 1",params![id.to_string(),owner.ownership_epoch])?.pop();
@@ -879,13 +898,15 @@ impl Store {
             {
                 return Err(StoreError::Invalid("Invalid agent prompt"));
             }
-            let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1
+            if requires_prepared_workspace(role) {
+                let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1
                 AND state='succeeded' AND kind='prepare_workspace' AND ownership_epoch=$2)",
                 params![id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
-            if !prepared {
-                return Err(StoreError::Invalid(
-                    "Prepare workspace before starting an agent",
-                ));
+                if !prepared {
+                    return Err(StoreError::Invalid(
+                        "Prepare workspace before starting an agent",
+                    ));
+                }
             }
             let mut project=super::relational::load_project(tx,owner.project_id)?;
             if let Some(previous) = previous.filter(|_| direct || manual_turn) {

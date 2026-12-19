@@ -263,7 +263,7 @@ mod tests {
             "id": CommandId::new(), "stream_id": StreamId::new(), "runner_id": RunnerId::new(),
             "ownership_epoch": 1, "kind": "run_agent", "state": "pending", "created_unix_ms": 1,
             "workspace_spec": {"project_id": project, "branch": path, "base_branch": "main"},
-            "agent_spec": {"role": "direct", "prompt": "Hello", "profile": ExecutionProfile::default()}
+            "agent_spec": {"role": "implementer", "prompt": "Hello", "profile": ExecutionProfile::default()}
         })).unwrap();
         let plan = workspace::Plan { spec: command.workspace_spec.clone().unwrap(),
             repository: "repo".into(), common_dir: "repo/.git".into(),
@@ -280,6 +280,7 @@ mod tests {
             repository_path: "/personal/project".into(), service_registration: String::new(), harness: None,
         });
         chat.plan = None;
+        chat.command.agent_spec.as_mut().unwrap().role = factory_protocol::directs::ROLE.into();
         chat
     }
 
@@ -305,17 +306,16 @@ mod tests {
         assert_eq!(factory.blocker(&chat), None);
 
         factory.command.stream_id = chat.command.stream_id;
-        assert_eq!(chat.blocker(&factory), Some(policy::Blocker::Session),
-            "One Chat waits only for its session, never a worktree release");
-        assert_eq!(factory.blocker(&chat), Some(policy::Blocker::Session));
+        assert_eq!(chat.blocker(&factory), None, "Chats have no Factory admission, even for the same stream");
+        assert_eq!(factory.blocker(&chat), None);
         factory.command.stream_id = StreamId::new();
         chat.command.kind = CommandKind::RunAgent;
         factory.command.kind = CommandKind::RunAgent;
         factory.command.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
             root_command_id: chat.command.id, previous_command_id: chat.command.id,
         });
-        assert_eq!(chat.blocker(&factory), Some(policy::Blocker::Session));
-        assert_eq!(factory.blocker(&chat), Some(policy::Blocker::Session));
+        assert_eq!(chat.blocker(&factory), None);
+        assert_eq!(factory.blocker(&chat), None);
     }
 
     #[tokio::test]
