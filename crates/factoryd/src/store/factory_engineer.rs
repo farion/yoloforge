@@ -56,6 +56,7 @@ fn admit(tx: &Transaction<'_>, direct: &mut Direct, body: Option<&PromptDirect>)
         if let Some(body)=body {queue(tx,direct,body)?;}
         directs::advance(tx,direct)?;
         workflow_storage::save_direct(tx,direct)?;
+        direct.queue_wait=workflow_storage::load_direct(tx,direct.id)?.queue_wait;
         event(tx,"direct.prompted",direct.id.to_string(),direct)?;
         return Ok(());
     }
@@ -135,6 +136,7 @@ fn admit(tx: &Transaction<'_>, direct: &mut Direct, body: Option<&PromptDirect>)
         directs::advance(tx,direct)?;
     }
     workflow_storage::save_direct(tx,direct)?;
+    direct.queue_wait=workflow_storage::load_direct(tx,direct.id)?.queue_wait;
     event(tx,"direct.prompted",direct.id.to_string(),direct)?;
     Ok(())
 }
@@ -172,18 +174,22 @@ pub(super) fn migrate_queued(tx: &Transaction<'_>) -> Result<()> {
         AND (EXISTS(SELECT 1 FROM session_prompt_queue q WHERE q.deferred_direct_id=d.id)
             OR EXISTS(SELECT 1 FROM direct_pending_turns turn WHERE turn.direct_id=d.id)
             OR (current.state='pending' AND current.kind='run_agent'))
-        ORDER BY d.created_ms LIMIT 16")?.query_map([FACTORY_EXECUTOR_ID],|r|r.get::<_,String>(0))?
+        AND NOT EXISTS(SELECT 1 FROM direct_queue_retries retry WHERE retry.command_id=d.current_command_id AND retry.retry_after_ms>$2)
+        ORDER BY d.created_ms LIMIT 16")?.query_map(params![FACTORY_EXECUTOR_ID,crate::unix_ms()],|r|r.get::<_,String>(0))?
         .collect::<pg::Result<Vec<_>>>()?;
     for id in ids {
         let mut direct=workflow_storage::load_direct(tx,id.parse().map_err(|_|StoreError::Internal)?)?;
+        let retry_command=direct.current_command_id;
         tx.execute_batch("SAVEPOINT factory_engineer_admit")?;
         match admit(tx,&mut direct,None) {
             Ok(())=>tx.execute_batch("RELEASE factory_engineer_admit")?,
-            Err(error @ (StoreError::Invalid(_) | StoreError::WorkConflict))=>{
+            Err(error)=>{
                 tx.execute_batch("ROLLBACK TO factory_engineer_admit; RELEASE factory_engineer_admit")?;
                 eprintln!("Project Engineer {id}: Factory-Start wird erneut versucht: {error:?}");
+                if let Some(command)=retry_command {
+                    directs::record_queue_retry(tx,command,&format!("{error:?}"))?;
+                }
             }
-            Err(error)=>return Err(error),
         }
     }
     Ok(())

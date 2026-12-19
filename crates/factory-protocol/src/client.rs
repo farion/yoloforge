@@ -293,6 +293,20 @@ impl FactoryClient {
             .header(header::CONTENT_LENGTH,len).body(file).send().await).await
     }
 
+    pub async fn engineer_publication_for_checkout(&self, runner: RunnerId, registration: RegistrationId,
+        checkout:&releases::Checkout) -> Result<Option<CommandId>,ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/project-engineer/{}",self.base,checkout.project))
+            .header(RUNNER_HEADER,registration.to_string())
+            .query(&crate::project_checks::PublicationSource {path:Some(checkout.path.clone()),branch:Some(checkout.branch.clone())})
+            .send().await).await
+    }
+
+    pub async fn engineer_publication_error(&self,runner:RunnerId,registration:RegistrationId,project:ProjectId,
+        input:&crate::project_checks::PublicationError) -> Result<(),ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/project-engineer/{project}",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).json(input).send().await).await
+    }
+
     pub async fn listen_for_release(&self, runner: RunnerId, registration: RegistrationId, observations: &[releases::Observation]) -> Result<Option<releases::Job>, ClientError> {
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/releases/listen", self.base))
             .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(5)).json(observations).send().await).await

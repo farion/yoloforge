@@ -2782,7 +2782,7 @@ fn direct_composer_can_send_while_workspace_is_preparing() {
     prepare.kind = CommandKind::PrepareWorkspace;
     prepare.state = CommandState::Accepted;
     prepare.agent_spec = None;
-    let direct = Direct { decision_pending: false, id: CommandId::new(), reference: None, project_id: s.projects[0].id,
+    let direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id: s.projects[0].id,
         state: DirectState::Open, created_unix_ms: 1, release_agent: false, stream_id: Some(prepare.stream_id),
         selection: Some(DirectSelection { runner_id: prepare.runner_id, model: None, optional_mcps: None }),
         root_command_id: None, current_command_id: Some(prepare.id), preparation_failed: false };
@@ -2820,7 +2820,7 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
     project.runner_bindings.insert(runner, ProjectLocation {
         repository_path: "/repo/test".into(), service_registration: Default::default(),
     });
-    let direct = Direct { decision_pending: false,
+    let direct = Direct { queue_wait: None, decision_pending: false,
         reference: None, id: CommandId::new(), project_id: project.id, release_agent: false,
         state: DirectState::Open, created_unix_ms: 1, stream_id: None, selection: None,
         root_command_id: None, current_command_id: None, preparation_failed: false,
@@ -2937,7 +2937,7 @@ fn engineer_history_tab_reuses_the_direct_composer_while_busy() {
     let root = command.session_root();
     let project = snapshot.projects[0].id;
     snapshot.session_titles.insert(agent_session_id(root), "Release Agent".into());
-    let direct = Direct { decision_pending: false,
+    let direct = Direct { queue_wait: None, decision_pending: false,
         id: CommandId::new(), project_id: project, reference: None, release_agent: true,
         state: DirectState::Open, created_unix_ms: 1, stream_id: Some(command.stream_id),
         selection: Some(DirectSelection { runner_id: command.runner_id, model: None, optional_mcps: None }),
@@ -2974,7 +2974,7 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     snapshot.questions.clear();
     snapshot.server_capabilities.push(CAPABILITY.into());
     let command = snapshot.commands[0].clone();
-    let mut direct = Direct { decision_pending: false,
+    let mut direct = Direct { queue_wait: None, decision_pending: false,
         reference: None,
         id: CommandId::new(), project_id: snapshot.projects[0].id, release_agent: true,
         state: DirectState::Open, created_unix_ms: 1, stream_id: Some(command.stream_id),
@@ -4751,7 +4751,7 @@ fn agent_navigation_opens_engineer_and_integrator_without_switching_the_page() {
     let mut app = fixture();
     let project = app.settings.project.unwrap();
     let root = CommandId::new();
-    let direct = Direct { decision_pending: false, id: CommandId::new(), reference: None,
+    let direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None,
         project_id: project, release_agent: true, state: DirectState::Open, created_unix_ms: 1,
         stream_id: None, selection: None, root_command_id: Some(root),
         current_command_id: Some(root), preparation_failed: false };
@@ -4818,7 +4818,7 @@ fn engineer_entrypoints_reuse_the_direct_not_the_agents_cached_session() {
     let mut app=fixture();
     let project=app.settings.project.unwrap();
     let root=CommandId::new();
-    let direct=Direct { decision_pending: false,id:CommandId::new(),reference:None,project_id:project,
+    let direct=Direct { queue_wait: None, decision_pending: false,id:CommandId::new(),reference:None,project_id:project,
         release_agent:true,state:DirectState::Open,created_unix_ms:1,stream_id:None,
         selection:None,root_command_id:Some(root),current_command_id:Some(root),preparation_failed:false};
     std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.push(direct.clone());
@@ -4872,7 +4872,7 @@ fn engineer_survives_partial_snapshots_and_ignores_delayed_pre_clear_roots() {
     use crate::backend::Event;
     let mut app=fixture();
     let project=app.settings.project.unwrap();
-    let direct=Direct { decision_pending: false,id:CommandId::new(),reference:None,project_id:project,
+    let direct=Direct { queue_wait: None, decision_pending: false,id:CommandId::new(),reference:None,project_id:project,
         release_agent:true,state:DirectState::Open,created_unix_ms:1,stream_id:None,
         selection:None,root_command_id:None,current_command_id:None,preparation_failed:false};
     let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -4905,7 +4905,7 @@ fn engineer_cleanup_snapshot_switches_the_open_tab_to_an_empty_session() {
     let mut app = fixture();
     let project = app.settings.project.unwrap();
     let root = CommandId::new();
-    let mut direct = Direct { decision_pending: false, id: CommandId::new(), reference: None, project_id: project,
+    let mut direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id: project,
         release_agent: true, state: DirectState::Open, created_unix_ms: 10,
         stream_id: None, selection: None, root_command_id: Some(root),
         current_command_id: Some(root), preparation_failed: false };
@@ -9765,7 +9765,7 @@ fn session_list_index_preserves_activity_and_last_task_semantics() {
     let mut missing_review = template.clone();
     missing_review.agent_spec.as_mut().unwrap().review_of = Some(TicketId::new());
     assert!(index.last_task(&missing_review).is_none());
-    let mut direct = factory_protocol::directs::Direct { decision_pending: false,
+    let mut direct = factory_protocol::directs::Direct { queue_wait: None, decision_pending: false,
         reference: None,
         id: CommandId::new(), project_id: s.projects[0].id, release_agent: false,
         state: factory_protocol::directs::DirectState::Open, created_unix_ms: 42,
@@ -9842,7 +9842,7 @@ fn direct_list_large_snapshot_only_renders_visible_rows() {
         let mut app = fixture();
         let mut snapshot = large_session_list_snapshot(300);
         for command in snapshot.commands.iter().step_by(4) {
-            snapshot.directs.push(factory_protocol::directs::Direct { decision_pending: false,
+            snapshot.directs.push(factory_protocol::directs::Direct { queue_wait: None, decision_pending: false,
                 id: command.id, reference: None, release_agent: false, project_id: snapshot.projects[0].id,
                 state: factory_protocol::directs::DirectState::Open,
                 created_unix_ms: command.created_unix_ms, stream_id: Some(command.stream_id), selection: None,
@@ -9883,7 +9883,7 @@ fn direct_row_opens_its_session_without_legacy_intent_actions() {
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let command = s.commands[0].clone();
     let root = command.session_root();
-    s.directs.push(factory_protocol::directs::Direct { decision_pending: false,
+    s.directs.push(factory_protocol::directs::Direct { queue_wait: None, decision_pending: false,
         id: root, reference: Some("DEMO-17".into()), release_agent: false, project_id: s.projects[0].id,
         state: factory_protocol::directs::DirectState::Open, created_unix_ms: 10,
         stream_id: Some(command.stream_id), selection: None, root_command_id: Some(root),

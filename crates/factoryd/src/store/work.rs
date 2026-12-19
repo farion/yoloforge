@@ -713,6 +713,14 @@ impl Store {
         if busy && !deferred {
             return Err(StoreError::WorkConflict);
         }
+        // A persistent native Engineer stays in its original checkout even if
+        // project Runner bindings are removed. A new session still uses current
+        // configuration; a continuation must not relocate the native context.
+        let engineer_workspace=if release_agent && previous.is_some() && reviewed_workspace.is_none() {
+            previous.map(|id|super::command_storage::load(tx,id)).transpose()?
+                .and_then(|command|command.workspace_spec)
+        } else {None};
+        let reviewed_workspace=reviewed_workspace.or(engineer_workspace.as_ref());
         let mut workspace_spec = if let Some(workspace) = reviewed_workspace {
             Some(workspace.clone())
         } else if matches!(

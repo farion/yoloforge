@@ -292,7 +292,7 @@ mod tests {
         s.questions.clear();
         let command = &mut s.commands[0];
         command.state = CommandState::Pending;
-        let direct = Direct { decision_pending: false, id: CommandId::new(), project_id: s.projects[0].id,
+        let direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(), project_id: s.projects[0].id,
             state: DirectState::Open, stream_id: Some(command.stream_id), created_unix_ms: 1,
             root_command_id: Some(command.id), current_command_id: Some(command.id), reference: None,
             selection: None, preparation_failed: false, release_agent: false };
@@ -328,6 +328,14 @@ mod tests {
             assert_eq!(status.3.as_deref(), Some(detail));
             assert_eq!((status.2, status.1), (false, PURPLE));
         }
+        for session in [TabSessionStatus::Idle,TabSessionStatus::Done,TabSessionStatus::Working] {
+            let s=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+            s.directs[0].queue_wait=Some(factory_protocol::directs::DirectQueueWait::Publication);
+            receive(&mut app,request,vec![(key,TabStatus {intent_status:None,awaiting_title:false,session})]);
+            let status=icon(&app,0);
+            assert_eq!(status.3.as_deref(),Some(crate::tr!("Wartet auf Git-Übernahme")));
+            assert_eq!((status.2,status.1),(false,PURPLE));
+        }
     }
 
     #[test]
@@ -345,7 +353,7 @@ mod tests {
         command.agent_spec.as_mut().unwrap().role = factory_protocol::directs::ROLE.into();
         command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         let root = command.id;
-        let direct = Direct { decision_pending: false, id: CommandId::new(), project_id: s.projects[0].id,
+        let direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(), project_id: s.projects[0].id,
             state: DirectState::Open, stream_id: Some(command.stream_id), created_unix_ms: 1,
             root_command_id: Some(root), current_command_id: Some(root), reference: None,
             selection: None, preparation_failed: false, release_agent: false };

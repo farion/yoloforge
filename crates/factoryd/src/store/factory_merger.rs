@@ -156,6 +156,7 @@ pub struct Execution {
     pub prompt_admitted: bool,
     pub prompt_attempted: bool,
     pub archive_complete: bool,
+    pub publication_pending: bool,
     pub rowid: u64,
 }
 
@@ -256,25 +257,33 @@ impl Store {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         let (after_row,after_id)=after.unwrap_or_default();
         let records=db.prepare("SELECT e.command_id,e.workspace_path,e.archive_cursor,
-            COALESCE(a.revision,0)::text,e.prompt_admitted,e.project_id,c.stream_id,COALESCE(a.final_scan_complete,false),e.prompt_attempted,c.rowid
+            COALESCE(a.revision,0)::text,e.prompt_admitted,e.project_id,c.stream_id,COALESCE(a.final_scan_complete,false),e.prompt_attempted,c.rowid,
+            EXISTS(SELECT 1 FROM release_agents owner JOIN directs d ON d.id=owner.direct_id
+                WHERE d.current_command_id=c.id AND c.kind='run_agent' AND c.state='succeeded'
+                AND NOT EXISTS(SELECT 1 FROM project_engineer_publications pub WHERE pub.command_id=c.id))
             FROM factory_merger_executions e JOIN commands c ON c.id=e.command_id
             LEFT JOIN archive_status a ON a.command_id=c.id
             JOIN active_projects p ON p.id=e.project_id
             WHERE c.runner_id=$4 AND (c.state IN ('pending','accepted')
                 OR (c.kind='run_agent' AND c.state IN ('succeeded','failed') AND e.prompt_admitted
-                    AND NOT COALESCE(a.final_scan_complete,false)))
+                    AND NOT COALESCE(a.final_scan_complete,false))
+                OR (c.kind='run_agent' AND c.state='succeeded' AND EXISTS(SELECT 1 FROM release_agents owner
+                    JOIN directs d ON d.id=owner.direct_id WHERE d.current_command_id=c.id
+                    AND NOT EXISTS(SELECT 1 FROM project_engineer_publications pub WHERE pub.command_id=c.id))))
               AND (c.state='accepted' OR NOT p.paused)
-              AND e.retry_after_ms<=$1 AND (c.rowid,c.id)>($2,$3)
+              AND e.retry_after_ms<=$1
+              AND NOT EXISTS(SELECT 1 FROM direct_queue_retries retry WHERE retry.command_id=c.id AND retry.retry_after_ms>$1)
+              AND (c.rowid,c.id)>($2,$3)
             ORDER BY c.rowid,c.id LIMIT 4")?
             .query_map(params![crate::unix_ms(),after_row,after_id,actor().to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,
                 r.get::<_,Option<String>>(2)?,r.get::<_,String>(3)?.parse::<u64>().map_err(|_|pg::Error::Conversion)?,r.get::<_,bool>(4)?,
-                r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,bool>(7)?,r.get::<_,bool>(8)?,r.get::<_,u64>(9)?)))?
+                r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,bool>(7)?,r.get::<_,bool>(8)?,r.get::<_,u64>(9)?,r.get::<_,bool>(10)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
         let ids=records.iter().map(|r|r.0.parse().map_err(|_|StoreError::Internal))
             .collect::<Result<Vec<CommandId>>>()?;
         let commands=super::command_storage::for_ids(&db,&ids)?.into_iter()
             .map(|c|(c.id.to_string(),c)).collect::<BTreeMap<_,_>>();
-        records.into_iter().map(|(id,path,cursor,revision,admitted,project,stream,complete,attempted,rowid)| {
+        records.into_iter().map(|(id,path,cursor,revision,admitted,project,stream,complete,attempted,rowid,publication_pending)| {
             let command=commands.get(&id).cloned().ok_or(StoreError::Internal)?;
             let directory=if super::factory_engineer::is_factory(&command) {
                 self.2.join("factory-engineer").join(&project).join("repository")
@@ -283,7 +292,7 @@ impl Store {
             } else {PathBuf::from(path)};
             Ok(Execution {command,directory,repository:self.2.join(project),
                 archive_cursor:cursor,archive_revision:revision,prompt_admitted:admitted,
-                prompt_attempted:attempted,archive_complete:complete,rowid})
+                prompt_attempted:attempted,archive_complete:complete,publication_pending,rowid})
         }).collect()
     }
 

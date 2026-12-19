@@ -758,6 +758,7 @@ final class IntentFlow {
         DirectActivity(String label,boolean working){this(label,working,false);}
         int color(){return failed?RED:working?BLUE:label.startsWith("Wartet auf ")?PURPLE:switch(label){
             case "Eingabe nötig" -> AMBER;
+            case "Projekt pausiert" -> PURPLE;
             case "Keine Verbindung zur Factory.","Leerlauf" -> MUTED;
             default -> pillColor(label);
         };}
@@ -812,6 +813,13 @@ final class IntentFlow {
         if("archived".equals(field(direct,"state")))return new DirectActivity("Archiviert",false);
         if(sending)return new DirectActivity("Prüfe Startvoraussetzungen",true);
         if(direct.optBoolean("decision_pending"))return new DirectActivity("Eingabe nötig",false);
+        JSONObject queueWait=child(direct,"queue_wait");
+        switch(field(queueWait,"kind")){
+            case "publication": return new DirectActivity("Wartet auf Git-Übernahme",false);
+            case "paused": return new DirectActivity("Projekt pausiert",false);
+            case "admission": return new DirectActivity("Wartet auf Startprüfung der Prompt-Queue",false);
+            case "retry": return new DirectActivity("Automatischer Wiederholungsversuch: "+field(queueWait,"detail"),false,true);
+        }
         if(ended&&("failed".equals(outcome)||"error".equals(outcome)))return new DirectActivity("Fehlgeschlagen",false);
         if(field(direct,"current_command_id").isEmpty())return new DirectActivity("Leerlauf",false);
         String state=field(run,"state");
@@ -827,6 +835,9 @@ final class IntentFlow {
         if(failure.isBlank()&&"failed".equals(field(result(run),"phase")))failure=field(result(run),"summary");
         if(!failure.isBlank())return new DirectActivity(failure,false,true);
         if(direct.optBoolean("preparation_failed"))return new DirectActivity("Fehlgeschlagen",false);
+        String retrySummary=field(child(run,"agent_progress"),"summary");
+        if("accepted".equals(state)&&"unknown".equals(phase(run))&&retrySummary.startsWith("Project Engineer:"))
+            return new DirectActivity(retrySummary,false,true);
         String status=sessionStatus(run);
         if("Braucht Antwort".equals(status))return new DirectActivity("Eingabe nötig",false);
         if("Fehlgeschlagen".equals(status))return new DirectActivity(status,false);

@@ -1080,6 +1080,11 @@ impl App {
         let ended = index.is_some_and(|index| direct.current_command_id.and_then(|id|
             s.commands.iter().find(|c| c.id == id)).is_some_and(|c| self.session_turn_has_ended(index, c, true)));
         let sending = index.is_some_and(|index| self.tab_prompt_pending(index));
+        // Native idle only describes the finished OpenCode turn. The Factory
+        // may still be capturing Git or admitting an accepted follow-up.
+        if direct.queue_wait.is_some() {
+            return crate::directs::status(s,direct,self.online,sending,ended);
+        }
         if self.online && !sending && direct.state != factory_protocol::directs::DirectState::Archived {
             if ended && index.and_then(|index| direct.current_command_id
                 .and_then(|id| self.tabs[index].archives.get(&id))

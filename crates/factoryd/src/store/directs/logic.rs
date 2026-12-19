@@ -1,4 +1,80 @@
 use factory_core::{CommandKind, CommandState, RunnerCommand, StreamState, Workstream};
+use factory_protocol::directs::DirectQueueWait;
+
+pub(in crate::store) fn engineer_checkout(command: &RunnerCommand) -> Option<factory_protocol::releases::Checkout> {
+    let spec=command.workspace_spec.as_ref()?;
+    let path=spec.setup.as_ref()?.repository_path.clone();
+    if path.is_empty() {return None;}
+    Some(factory_protocol::releases::Checkout {project:spec.project_id,branch:spec.base_branch.clone(),path})
+}
+
+pub(in crate::store) fn publication_source_matches(command: &RunnerCommand,
+    source: &factory_protocol::project_checks::PublicationSource) -> bool {
+    if source.path.is_none() && source.branch.is_none() {return true;}
+    engineer_checkout(command).is_some_and(|checkout|
+        source.path.as_deref()==Some(checkout.path.as_str()) && source.branch.as_deref()==Some(checkout.branch.as_str()))
+}
+
+#[test]
+fn stateless_engineer_publication_uses_the_completed_commands_pinned_checkout() {
+    use factory_core::{CommandId,ProjectId,RunnerId,StreamId};
+    use factory_protocol::releases::{Checkout,AGENT_WORKSPACE};
+    let project=ProjectId::new();
+    let runner=RunnerId::new();
+    let mut command:RunnerCommand=serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+        "ownership_epoch":1,"kind":"run_agent","state":"succeeded","created_unix_ms":1,
+        "workspace_spec":{"project_id":project,"branch":AGENT_WORKSPACE,"base_branch":"original",
+            "setup":{"runner_id":runner,"repository_source":"original-source","repository_path":"/original/engineer",
+                "service_registration":""}}
+    })).unwrap();
+    assert_eq!(engineer_checkout(&command),Some(Checkout {
+        project,branch:"original".into(),path:"/original/engineer".into(),
+    }));
+    use factory_protocol::project_checks::PublicationSource;
+    assert!(publication_source_matches(&command,&PublicationSource::default()));
+    assert!(publication_source_matches(&command,&PublicationSource {
+        path:Some("/original/engineer".into()),branch:Some("original".into()),
+    }));
+    for (path,branch) in [
+        (Some("/different/engineer"),Some("original")),
+        (Some("/original/engineer"),Some("different")),
+        (Some("/original/engineer"),None),
+        (None,Some("original")),
+    ] {
+        assert!(!publication_source_matches(&command,&PublicationSource {
+            path:path.map(str::to_owned),branch:branch.map(str::to_owned),
+        }),"Discovery races must not capture another turn's checkout");
+    }
+    command.workspace_spec.as_mut().unwrap().setup=None;
+    assert!(engineer_checkout(&command).is_none());
+}
+
+pub(in crate::store) fn queue_wait(paused: bool, queued: bool, publication: bool, terminal: bool,
+    error: Option<String>) -> Option<DirectQueueWait> {
+    if paused && queued { return Some(DirectQueueWait::Paused); }
+    if !terminal || publication || queued {
+        if let Some(error)=error {return Some(DirectQueueWait::Retry(error));}
+    }
+    if publication || queued && terminal {
+        return Some(if publication { DirectQueueWait::Publication } else { DirectQueueWait::Admission });
+    }
+    None
+}
+
+#[test]
+fn stateless_direct_queue_wait_reports_the_actual_gate_not_idle() {
+    use DirectQueueWait::*;
+    assert_eq!(queue_wait(false,true,true,true,None),Some(Publication));
+    assert_eq!(queue_wait(false,false,true,true,None),Some(Publication));
+    assert_eq!(queue_wait(true,true,true,true,None),Some(Paused));
+    assert_eq!(queue_wait(false,true,false,true,None),Some(Admission));
+    assert_eq!(queue_wait(false,true,false,true,Some("MCP unavailable".into())),Some(Retry("MCP unavailable".into())));
+    assert_eq!(queue_wait(false,true,true,true,Some("Git fetch failed".into())),Some(Retry("Git fetch failed".into())));
+    assert_eq!(queue_wait(false,true,false,false,None),None);
+    assert_eq!(queue_wait(false,false,false,false,Some("Git capture failed".into())),Some(Retry("Git capture failed".into())));
+    assert_eq!(queue_wait(false,false,false,true,Some("old error".into())),None);
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum NextPrompt { Wait, RetryPreparation, StartFirst, StartFollowup }
@@ -45,6 +121,34 @@ fn stateless_direct_queue_only_admits_after_the_current_turn() {
     assert_eq!(next_prompt(RunAgent, Succeeded, false, true), Wait);
     assert_eq!(next_prompt(RunAgent, Succeeded, false, false), StartFollowup);
     assert_eq!(next_prompt(RunAgent, Failed, false, false), StartFollowup);
+}
+
+#[test]
+fn stateless_engineer_fifo_retries_capture_without_replaying_prompts() {
+    use factory_core::{CommandId, RequestId};
+    use factory_protocol::directs::prompt_command_id;
+    use std::collections::{BTreeSet, VecDeque};
+    let first=prompt_command_id(RequestId::new());
+    let second=prompt_command_id(RequestId::new());
+    let mut queue=VecDeque::from([first,second]);
+    let mut executed=BTreeSet::<CommandId>::new();
+    for _ in 0..5 {
+        assert_eq!(next_prompt(CommandKind::RunAgent,CommandState::Succeeded,false,true),NextPrompt::Wait);
+        assert_eq!(queue.front(),Some(&first));
+    }
+    assert_eq!(next_prompt(CommandKind::RunAgent,CommandState::Succeeded,false,false),NextPrompt::StartFollowup);
+    assert_eq!(queue.len(),2);
+    for expected in [first,second] {
+        assert_eq!(queue.front(),Some(&expected),"Admission retries retain the request identity");
+        assert!(executed.insert(queue.pop_front().unwrap()));
+        for state in [CommandState::Pending,CommandState::Accepted] {
+            assert_eq!(next_prompt(CommandKind::RunAgent,state,false,false),NextPrompt::Wait);
+        }
+        assert_eq!(next_prompt(CommandKind::RunAgent,CommandState::Succeeded,false,true),NextPrompt::Wait);
+        assert_eq!(next_prompt(CommandKind::RunAgent,CommandState::Succeeded,false,false),NextPrompt::StartFollowup);
+    }
+    assert!(queue.is_empty());
+    assert_eq!(executed.len(),2);
 }
 
 #[test]
