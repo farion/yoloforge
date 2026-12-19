@@ -1054,6 +1054,57 @@ fn target_title(branch: Option<&str>) -> &'static str {
 mod tests {
     use super::*;
     #[test]
+    fn sync_queue_distinguishes_waiting_from_running_and_finished_work() {
+        use crate::conversation::TaskStatus;
+        let mut job=task(7,CommandId::new());
+        job.progress.status=IntegrationStatus::Queued;
+        job.progress.working=false;
+        assert_eq!(progress_task_status(&job.progress),TaskStatus::Waiting);
+        assert_eq!(progress_status(&job.progress),crate::tr!("Wartet auf Git Merge"));
+        job.progress.working=true;
+        assert_eq!(progress_task_status(&job.progress),TaskStatus::Running);
+        for validation in ["queued","succeeded","interrupted"] {
+            job.progress.status=IntegrationStatus::Proposed;
+            job.progress.validation_state=Some(validation.into());
+            job.progress.working=false;
+            assert_eq!(progress_task_status(&job.progress),TaskStatus::Waiting);
+        }
+        job.progress.validation_state=Some("running".into());
+        job.progress.working=true;
+        assert_eq!(progress_task_status(&job.progress),TaskStatus::Running);
+        job.progress.blocker=Some("git_failed".into());
+        assert_eq!(progress_task_status(&job.progress),TaskStatus::Failed);
+        job.progress.status=IntegrationStatus::Integrated;
+        assert_eq!(progress_task_status(&job.progress),TaskStatus::Succeeded);
+    }
+
+    #[test]
+    fn sync_queue_renders_waiting_clock_and_status_in_yellow() {
+        let mut app=crate::tests::fixture();
+        let project=app.settings.project.unwrap();open(&mut app,project);
+        let mut running=task(7,CommandId::new());
+        running.title=None;running.source="desktop/id".into();running.source_name=Some("Desktop".into());
+        running.progress.status=IntegrationStatus::Proposed;
+        running.progress.validation_state=Some("running".into());
+        let mut waiting=running.clone();
+        waiting.integration=8;waiting.progress.integration=8;
+        waiting.progress.status=IntegrationStatus::Queued;waiting.progress.working=false;
+        waiting.commands.clear();
+        assert_ne!(task_title(&running),task_title(&waiting));
+        app.tabs[0].merger_tasks=vec![running,waiting];
+        let ctx=app.backend.context().clone();
+        let output=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{show_tasks(ui,&mut app,0,&[]);});
+        });
+        for label in [egui_phosphor::regular::CLOCK,crate::tr!("Wartet auf Git Merge")] {
+            assert!(output.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(text)
+                if text.galley.job.text.contains(label)
+                && text.galley.job.sections.iter().all(|section|section.format.color==crate::app::AMBER))),
+                "waiting clock and label must be yellow: {label}");
+        }
+    }
+
+    #[test]
     fn concise_task_titles_use_server_intent_numbers_and_named_sync_endpoints() {
         let mut job=task(7,CommandId::new());
         job.intent_key=Some("YOLO-123".into());job.title=Some("foobar".into());

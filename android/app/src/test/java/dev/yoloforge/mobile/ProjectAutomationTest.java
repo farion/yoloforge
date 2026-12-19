@@ -56,6 +56,29 @@ public class ProjectAutomationTest {
         assertEquals("Sync reparieren · Desktop (Linux) · #7",a.title());
     }
 
+    @Test public void syncQueueOnlyAnimatesActualWork() throws Exception {
+        var running=new ProjectAutomation.Task("integration/7");
+        running.metadata=task(7,"command","proposed").put("source","desktop/id").put("source_name","Desktop");
+        running.metadata.remove("title");
+        running.metadata.getJSONObject("progress").put("validation_state","running");
+        var waiting=new ProjectAutomation.Task("integration/8");
+        waiting.metadata=new JSONObject(running.metadata.toString()).put("integration",8);
+        waiting.metadata.getJSONObject("progress").put("integration",8).put("status","queued").put("working",false);
+        assertNotEquals(running.title(),waiting.title());
+        assertFalse(running.waiting());
+        assertTrue(waiting.waiting());
+        assertEquals("Wartet auf Git Merge",waiting.current());
+        for(String validation:java.util.List.of("queued","succeeded","interrupted")){
+            waiting.metadata.getJSONObject("progress").put("status","proposed").put("validation_state",validation);
+            assertTrue(waiting.waiting());
+        }
+        waiting.metadata.getJSONObject("progress").put("blocker","git_failed");
+        assertFalse(waiting.waiting());
+        waiting.metadata.getJSONObject("progress").remove("blocker");
+        waiting.metadata.getJSONObject("progress").put("status","integrated");
+        assertFalse(waiting.waiting());
+    }
+
     @Test public void lazyGitPagesStayWithTheirIntentAndDeduplicate() throws Exception {
         var list=new ProjectAutomation.TaskList();
         JSONObject metadata=task(7,"a","integrated");
