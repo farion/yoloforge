@@ -19,17 +19,17 @@ pub(crate) fn handle(ui: &mut egui::Ui, app: &mut App, command: Option<RunnerCom
         ui.ctx().data_mut(|d| d.remove::<(factory_core::CommandId, f64)>(key));
         return false;
     };
-    let (escape, now) = ui.input(|i| (
-        i.events.iter().any(|e| matches!(e, egui::Event::Key {
+    let (escapes, now) = ui.input(|i| (
+        i.events.iter().filter(|e| matches!(e, egui::Event::Key {
             key: egui::Key::Escape, pressed: true, repeat: false, modifiers, ..
-        } if *modifiers == egui::Modifiers::NONE)),
+        } if *modifiers == egui::Modifiers::NONE)).count(),
         i.time,
     ));
     let previous = ui.ctx().data(|d| d.get_temp::<(factory_core::CommandId, f64)>(key));
     if previous.is_some_and(|(id, time)| id != command.id || now - time >= 2.0) {
         ui.ctx().data_mut(|d| d.remove::<(factory_core::CommandId, f64)>(key));
     }
-    if !escape {
+    if escapes == 0 {
         let remaining = ui.ctx().data(|d| d.get_temp::<(factory_core::CommandId, f64)>(key))
             .map(|(_, time)| 2.0 - (now - time));
         if let Some(remaining) = remaining {
@@ -43,7 +43,9 @@ pub(crate) fn handle(ui: &mut egui::Ui, app: &mut App, command: Option<RunnerCom
         d.remove::<(factory_core::CommandId, f64)>(key);
         previous
     });
-    if previous.is_some_and(|(id, time)| id == command.id && (0.0..2.0).contains(&(now - time))) {
+    // SDL can deliver both physical presses in one frame. Do not collapse them
+    // into a single boolean: the gesture must not depend on rendering speed.
+    if escapes >= 2 || previous.is_some_and(|(id, time)| id == command.id && (0.0..2.0).contains(&(now - time))) {
         app.write(crate::tr!("Prompt abbrechen"), "POST",
             format!("/v1/commands/{}/interrupt", command.session_root()),
             serde_json::json!(InterruptSession { request_id: factory_core::RequestId::new(), command_id: command.id }));
@@ -62,7 +64,7 @@ mod tests {
 
     #[test]
     fn double_escape_in_opencode_view_preserves_prompt_draft() {
-        for direct in [false, true] {
+        for (direct, batched) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut app = crate::tests::fixture();
         let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
         s.questions.clear();
@@ -95,30 +97,34 @@ mod tests {
                 time: Some(time), events,
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
                 ..Default::default()
-            }, |ctx| app.draw_shell(ctx))
+            }, |ctx| app.update(ctx))
         };
         draw(&mut app, 0.0, vec![]);
         app.session_prompts.get_mut(&draft_root).expect("visible composer").draft.prompt = "Keep my draft".into();
-        let output = draw(&mut app, 0.1, escape(false));
-        let mut text = vec![];
-        for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
-        assert!(text.iter().any(|t| t.contains("esc nochmal") || t.contains("press esc again")), "{text:?}");
-        assert!(app.settings.pending.is_empty());
-        draw(&mut app, 1.9, escape(false));
+        let editor = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
+        ctx.memory_mut(|m| m.request_focus(editor));
+        if batched {
+            draw(&mut app, 0.1, [escape(false), escape(false)].concat());
+        } else {
+            let output = draw(&mut app, 0.1, escape(false));
+            let mut text = vec![];
+            for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+            assert!(text.iter().any(|t| t.contains("esc nochmal") || t.contains("press esc again")), "{text:?}");
+            assert!(app.settings.pending.is_empty());
+            draw(&mut app, 1.9, escape(false));
+        }
         assert_eq!(app.settings.pending.len(), 1);
         assert!(app.settings.pending[0].path.ends_with("/interrupt"));
+        assert_eq!(app.settings.pending[0].body["command_id"], serde_json::json!(root));
         assert_eq!(app.session_prompts[&draft_root].draft.prompt, "Keep my draft");
         assert_eq!(app.tabs[app.active_tab - 1].root, root);
         }
     }
 
     fn escape(repeat: bool) -> Vec<egui::Event> {
-        let mut events = Vec::new();
-        if !repeat {
-            events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE });
-        }
-        events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat, modifiers: egui::Modifiers::NONE });
-        events
+        crate::native::enter_key_events(
+            sdl3::keyboard::Keycode::Escape, sdl3::keyboard::Mod::NOMOD, repeat,
+        )
     }
 
     #[test]
