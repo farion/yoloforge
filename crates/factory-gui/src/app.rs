@@ -30,6 +30,77 @@ mod indexed_context_tests {
     use super::*;
 
     #[test]
+    fn historical_implementer_keeps_receiving_the_final_native_archive() {
+        let mut app = crate::tests::fixture();
+        let snapshot = app.snapshot.as_ref().unwrap().clone();
+        let command = snapshot.commands[0].clone();
+        app.view_intent_run(snapshot.tickets[0].id, Some(command.id));
+        app.tabs[0].remember_phases([command.clone()]);
+        // The compact poll now contains the Reviewer/Integrator, not this run.
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.clear();
+        let tool = |status| serde_json::json!({"id":"native-tool","type":"assistant","content":[
+            {"type":"tool","id":"call","name":"shell","state":{"status":status,"input":{"command":"cargo check"}}}
+        ]});
+        let tab = &mut app.tabs[0];
+        tab.initialized.insert(command.id);
+        tab.cursors.insert(command.id, 1);
+        tab.archives.insert(command.id, vec![std::sync::Arc::new(ArchivedMessage {
+            sequence: 1, sample_revision: 1, captured_unix_ms: 1, message: tool("running"),
+        })]);
+        tab.next_poll = Instant::now();
+        app.poll_tabs();
+        let (request, mode) = *app.tabs[0].loading.get(&command.id)
+            .expect("Historical phases must keep reading until their final archive arrives");
+        assert_eq!(mode, ArchiveRead::Newer(1));
+        app.backend.emit_for_test(Event::Archive(command.id, request, mode, Ok(Box::new(ArchiveWindow {
+            status: Some(ArchiveStatus { session_id: command.session_id(), revision: 2,
+                captured_unix_ms: 2, final_scan_complete: true }),
+            entries: vec![
+                ArchivedMessage { sequence: 2, sample_revision: 2, captured_unix_ms: 2, message: tool("completed") },
+                ArchivedMessage { sequence: 3, sample_revision: 2, captured_unix_ms: 2,
+                    message: serde_json::json!({"id":"native-idle","type":"idle","outcome":"succeeded"}) },
+            ],
+            positions: BTreeMap::from([(2, 1), (3, 3)]),
+            next_after: 3, latest_sequence: 3, next_before: None, more_newer: false,
+        }))));
+        app.receive();
+        assert_eq!(app.tabs[0].archives[&command.id][0].message, tool("completed"));
+        assert!(crate::conversation::current_turn_ended(&app.tabs[0].archives[&command.id]));
+        assert_eq!(app.tabs[0].cursors[&command.id], 3);
+        app.tabs[0].next_poll = Instant::now();
+        app.poll_tabs();
+        assert!(!app.tabs[0].loading.contains_key(&command.id), "A fully read final archive needs no polling");
+    }
+
+    #[test]
+    fn phase_refresh_updates_the_execution_used_by_the_activity_display() {
+        let mut app = crate::tests::fixture();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        let source = snapshot.commands[0].clone();
+        let intent = snapshot.tickets[0].clone();
+        app.view_intent_run(intent.id, Some(source.id));
+        let refresh = |command| Event::IntentPhaseRefresh(intent.id, Ok(Box::new(desktop_reads::IntentContext {
+            intent: desktop_reads::IntentRow::from_ticket(&intent), commands: vec![command],
+            streams: vec![], questions: vec![], next_before: None, problem: None, runner_offline: false,
+            integration: None, review_outcomes: Default::default(),
+        })));
+        let mut ended = source.clone();
+        ended.state = CommandState::Succeeded;
+        ended.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        app.backend.emit_for_test(refresh(ended));
+        app.receive();
+        assert_eq!(viewed_execution(app.snapshot.as_ref().unwrap(), source.session_root(), Some(source.id))
+            .unwrap().state, CommandState::Succeeded);
+        // A delayed active response must not revive an immutable terminal run.
+        app.backend.emit_for_test(refresh(source.clone()));
+        app.receive();
+        assert_eq!(app.tabs[0].phase_commands[&source.id].state, CommandState::Succeeded);
+        assert_eq!(app.snapshot.as_ref().unwrap().commands[0].state, CommandState::Succeeded);
+    }
+
+    #[test]
     fn intent_tabs_keep_empty_phases_visible_and_disabled() {
         for draft in [false, true] {
             let mut app = crate::tests::fixture();
