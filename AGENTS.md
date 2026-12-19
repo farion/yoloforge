@@ -8,6 +8,8 @@
 
 - Ein Status muss sagen, was gerade passiert, worauf gewartet wird oder welcher konkrete Fehler den nächsten Schritt verhindert. Interne Unklarheit darf nicht als angebliche Aufgabe an den Nutzer weitergereicht werden.
 
+- MCPs sind immer optionale Zusatzwerkzeuge, niemals Ausführungsvoraussetzungen. Fehlende, nicht erreichbare, nicht unterstützte, nicht freigegebene oder fehlerhafte MCPs dürfen NIE Chats, Intents, Runner-Auswahl, Session-Fortsetzungen oder die Zustellung einer Nachricht blockieren. Das gilt auch für historisch als „required“ gespeicherte MCPs. MCP-Anbindung läuft unabhängig im Hintergrund; nicht nutzbare MCPs werden ausgelassen, ohne Wiederholungsschleife oder Nutzerfreigabe für den eigentlichen Auftrag. Zugriffsrechte der MCPs bleiben dabei wirksam.
+
 ## Chats und Intents
 
 - Chats sind direkte Unterhaltungen mit dem Agenten, keine Factory-Umsetzungsaufträge. Sie arbeiten im vorhandenen Projekt-Checkout mit dessen aktuellem Branch und vorhandenen Änderungen. Direkte Dateiänderungen bleiben dort; sie lösen keinen automatischen Factory-Workflow aus.

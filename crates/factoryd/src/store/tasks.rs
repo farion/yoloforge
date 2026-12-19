@@ -1134,9 +1134,6 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
     let pins = super::models::ticket(tx, ticket.id)?;
     let skills = super::skills::for_ticket(tx, ticket.id, ticket.project_id)?;
     let mcps = super::mcp::for_ticket(tx, ticket.id, ticket.project_id)?;
-    if !super::mcp::allowed_for_ticket(tx, ticket, &mcps)? {
-        return Err(StoreError::Invalid("Projektfreigabe der benötigten MCPs fehlt"));
-    }
     let mut next = Store::enqueue_intent_recovery(tx, owner.id, &EnqueueCommand {
         request_id: RequestId::new(), expected_revision: owner.revision, kind: CommandKind::RunAgent,
         prompt: Some(INTENT_RECOVERY_PROMPT.into()),
@@ -1214,9 +1211,6 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     let pins = super::models::ticket(tx, id)?;
     let skills = super::skills::for_ticket(tx, id, ticket.project_id)?;
     let mcps = super::mcp::for_ticket(tx, id, ticket.project_id)?;
-    if !super::mcp::allowed_for_ticket(tx, &ticket, &mcps)? {
-        return Err(StoreError::Invalid("Projektfreigabe der benötigten MCPs fehlt"));
-    }
     let mut git = failed.workspace_spec.as_ref().and_then(|s| s.target_git.clone());
     let legacy_outage = automatic
         && matches!(&failed.result, Some(CommandOutput::Agent { agent }) if agent.summary == LEGACY_EXECUTION_FAILED)

@@ -703,10 +703,6 @@ pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -
         let pins = super::models::ticket(tx, ticket.id)?;
         let skills = super::skills::for_ticket(tx, ticket.id, project)?;
         let mcps = super::mcp::for_ticket(tx, ticket.id, project)?;
-        if !super::mcp::allowed_for_ticket(tx, &ticket, &mcps)? {
-            super::routing::note(tx, &mut ticket, "Überarbeitung wartet auf die Projektfreigabe der benötigten MCPs.")?;
-            continue;
-        }
         tx.execute_batch("SAVEPOINT priority_rework")?;
         // Release the session fence only inside this savepoint. No other task
         // can slip in between the review decision and its exact continuation.

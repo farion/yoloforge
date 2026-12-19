@@ -389,15 +389,11 @@ fn automatic_target(
     tx: &Transaction<'_>, exclude: Option<RunnerId>, ticket: &Ticket,
     live: &BTreeMap<RunnerId, (logic::Hardware, bool)>, counts: &BTreeMap<RunnerId, usize>,
 ) -> Result<Option<RunnerId>> {
-    let mcps = super::mcp::for_ticket(tx, ticket.id, ticket.project_id)?;
     let local_only = super::models::ticket_requires_local(tx, ticket)?;
-    if !super::mcp::allowed_for_ticket(tx, ticket, &mcps)? {
-        return Ok(None);
-    }
     let mut eligible = Vec::new();
     for (&id, &(_, checkpoint)) in live {
         if Some(id) == exclude || !checkpoint { continue; }
-        if (!local_only || super::models::claude_ticket_ready(tx, ticket, id)?) && super::mcp::runner_ready(tx, id, &mcps)? {
+        if !local_only || super::models::claude_ticket_ready(tx, ticket, id)? {
             eligible.push(id);
         }
     }
@@ -481,9 +477,7 @@ fn restart_on_runner(
 }
 
 fn restart_source_runner(tx: &Transaction<'_>, project: &Project, ticket: &Ticket, previous: RunnerId, since: u64) -> Result<Option<RunnerId>> {
-    let mcps = super::mcp::for_ticket(tx, ticket.id, project.id)?;
     let local_only = super::models::ticket_requires_local(tx, ticket)?;
-    if !super::mcp::allowed_for_ticket(tx, ticket, &mcps)? { return Ok(None); }
     let sync = super::project_sync::state(tx, project.id)?;
     let mut candidates = tx.prepare("SELECT runner_id FROM live_automatic_runners l
         WHERE runner_id<>$1 AND seen_ms>=$2 AND NOT EXISTS(SELECT 1 FROM runner_restart_holds h
@@ -498,7 +492,7 @@ fn restart_source_runner(tx: &Transaction<'_>, project: &Project, ticket: &Ticke
         } else {
             project.runner_bindings.contains_key(&runner) && has_runner_repository_source(tx, project, runner)?
         };
-        if usable && super::mcp::runner_ready(tx, runner, &mcps)? { return Ok(Some(runner)); }
+        if usable { return Ok(Some(runner)); }
     }
     Ok(None)
 }
@@ -1737,16 +1731,6 @@ impl Store {
                     continue;
                 }
                  let local_mcps = super::mcp::for_ticket(&tx, tid, t.project_id)?;
-                 if !super::mcp::allowed_for_ticket(&tx, t, &local_mcps)? {
-                     let mut ticket = t.clone();
-                     super::routing::note(&tx, &mut ticket, "Implementer wartet auf die Projektfreigabe der benötigten MCPs.")?;
-                     continue;
-                 }
-                 if !super::mcp::runner_ready(&tx, owner.runner_id, &local_mcps)? {
-                     let mut ticket = t.clone();
-                     super::routing::note(&tx, &mut ticket, &super::mcp::waiting_note(&local_mcps))?;
-                     continue;
-                 }
                  // A rejected transition must not prevent other projects from advancing.
                  tx.execute_batch("SAVEPOINT scheduled_start")?;
                  let pins = super::models::ticket(&tx, tid)?;
@@ -1896,12 +1880,6 @@ impl Store {
                      }
                      continue;
                  }
-                let local_mcps = super::mcp::for_ticket(&tx, t.id, t.project_id)?;
-                 if !super::mcp::allowed_for_ticket(&tx, &t, &local_mcps)? {
-                     t.status=TicketState::McpProblem;
-                     super::routing::note(&tx, &mut t, &super::mcp::waiting_note(&local_mcps))?;
-                    continue;
-                }
                 let conversion_seed = super::directs::conversion_seed(&tx, t.id)?;
                 let local_only = super::models::ticket_requires_local(&tx, &t)?;
                  let portable = if sync.is_none() && conversion_seed.is_none() && (automatic || t.requested_runner.is_some()) {
@@ -1918,14 +1896,13 @@ impl Store {
                          WHERE r.runner_id=$1 AND r.seen_ms>=$2 AND NOT EXISTS(
                              SELECT 1 FROM runner_restart_holds h WHERE h.runner_id=r.runner_id AND h.expires_ms>$3))",
                          params![runner.to_string(),since,super::super::unix_ms()],|r|r.get(0))?;
-                     if !ready || !super::mcp::runner_ready(&tx, runner, &local_mcps)? {
+                      if !ready {
                            let removed:bool=tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM runner_identities WHERE id=$1 AND NOT removed)",
                                [runner.to_string()],|r|r.get(0))?;
-                           t.status=if removed {TicketState::RunnerUnavailable}
-                               else if !ready {TicketState::WaitingRunner} else {TicketState::McpProblem};
+                            t.status=if removed {TicketState::RunnerUnavailable}
+                                else {TicketState::WaitingRunner};
                            let note = if removed {"Der fest zugeordnete Runner wurde entfernt; einen anderen Runner oder Auto Runner wählen.".into()}
-                               else if !ready {format!("Die Ausführung wartet auf die Verbindung mit Runner {runner}.")}
-                               else { format!("Gewählter Runner: {}", super::mcp::waiting_note(&local_mcps)) };
+                                else {format!("Die Ausführung wartet auf die Verbindung mit Runner {runner}.")};
                           super::routing::note(&tx,&mut t,&note)?;
                          continue;
                      }
@@ -1970,9 +1947,7 @@ impl Store {
                      let runner = automatic_target(&tx, offline.then_some(source.runner_id), &t, &live, &counts)?;
                     let Some(runner) = runner else {
                         t.status=TicketState::WaitingRunner;
-                          let note = if local_mcps.is_empty() { String::new() }
-                             else { super::mcp::waiting_note(&local_mcps) };
-                         super::routing::note(&tx, &mut t, &note)?;
+                          super::routing::note(&tx, &mut t, "")?;
                         continue;
                     };
                     (runner, Some(seed))
@@ -1994,7 +1969,6 @@ impl Store {
                              continue;
                          }
                          if (local_only && !super::models::claude_ticket_ready(&tx, &t, runner)?)
-                             || !super::mcp::runner_ready(&tx, runner, &local_mcps)?
                              || (conversion_seed.is_some() && !checkpoint_runner_ready(&tx, runner, since)?) {
                              continue;
                          }
@@ -2012,10 +1986,8 @@ impl Store {
                           t.status=if missing_source { TicketState::SourceUnavailable }
                              else if live.is_empty() {TicketState::WaitingRunner}
                              else if local_only {TicketState::ModelProblem}
-                             else if !local_mcps.is_empty() {TicketState::McpProblem}
                              else {TicketState::WaitingRunner};
                           let note = if missing_source { "Projektquelle für die verfügbaren Runner fehlt. Repository in den Projekteinstellungen anbinden.".into() }
-                             else if !local_mcps.is_empty() { super::mcp::waiting_note(&local_mcps) }
                               else if local_only { "Wartet auf einen Runner mit dem ausgewählten Claude-Modell.".into() }
                               else { String::new() };
                          super::routing::note(&tx, &mut t, &note)?;

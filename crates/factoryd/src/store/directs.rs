@@ -195,9 +195,6 @@ impl Store {
                     None => super::mcp::default_optional(tx, project.id)?,
                 };
                 let mcps = super::mcp::resolve(tx, project.id, &optional)?;
-                if !super::mcp::runner_ready(tx, selection.runner_id, &mcps)? {
-                    return Err(StoreError::Invalid("Runner cannot use the selected MCPs"));
-                }
                 pinned_mcps = Some(mcps);
                 let owner = Store::create_stream_in(tx, &CreateStream {
                     request_id: body.request_id,

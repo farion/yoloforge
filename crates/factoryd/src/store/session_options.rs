@@ -94,10 +94,7 @@ impl Store {
                     if !options(tx,&command,owner.project_id)?.mcp_editable {
                         return Err(StoreError::Invalid("This session does not allow MCP tools"));
                     }
-                    let profile = super::mcp::resolve(tx,owner.project_id,ids)?;
-                    if !super::mcp::runner_ready(tx,owner.runner_id,&profile)? {
-                        return Err(StoreError::Invalid("Runner cannot use the selected MCPs"));
-                    }
+                    super::mcp::resolve(tx,owner.project_id,ids)?;
                     tx.execute("INSERT INTO session_mcp_overrides(root_id) VALUES($1) ON CONFLICT DO NOTHING",[root.to_string()])?;
                     tx.execute("DELETE FROM session_optional_mcps WHERE root_id=$1",[root.to_string()])?;
                     for id in ids {

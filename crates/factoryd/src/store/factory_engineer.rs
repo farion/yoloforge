@@ -103,9 +103,6 @@ fn admit(tx: &Transaction<'_>, direct: &mut Direct, body: Option<&PromptDirect>)
             Some(ids)=>ids, None=>mcp::default_optional(tx,project.id)?,
         };
         let mcps = mcp::resolve(tx,project.id,&optional)?;
-        if !mcp::runner_ready(tx,actor,&mcps)? {
-            return Err(StoreError::Invalid("Die gewählten MCPs sind auf der Factory nicht verfügbar; MCP-Freigaben für die Factory prüfen"));
-        }
         let owner = Store::create_stream_in(tx,&CreateStream {
             request_id:RequestId::new(),project_id:project.id,runner_id:actor,
             goal:"Project Engineer".into(),ticket_ids:vec![],

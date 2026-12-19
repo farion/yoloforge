@@ -900,11 +900,6 @@ impl Store {
             } else {
                 (super::skills::selected(tx, owner.project_id)?, super::mcp::selected(tx, owner.project_id)?)
             };
-            if !super::mcp::allowed(tx, owner.project_id, &local_mcps)?
-                || !super::mcp::runner_ready(tx, owner.runner_id, &local_mcps)?
-            {
-                return Err(StoreError::Invalid("Kein verfügbarer Runner für die freigegebenen MCPs"));
-            }
             let model = match pinned {
                 _ if publication => None,
                 Some(model) => Some(model.clone()),
@@ -1195,12 +1190,6 @@ impl Store {
                          let owner=stream(tx,value.stream_id)?;
                          if let Some(agent) = &value.agent_spec {
                              if !agent.read_only && !super::checkpoints::offline_seed_is_current(tx, &owner)? {
-                                 return Err(StoreError::WorkConflict);
-                             }
-                             let profile = McpProfile::from_agent(agent);
-                             if !super::mcp::allowed(tx, owner.project_id, &profile)?
-                                 || !super::mcp::runner_ready(tx, runner, &profile)?
-                             {
                                  return Err(StoreError::WorkConflict);
                              }
                          }

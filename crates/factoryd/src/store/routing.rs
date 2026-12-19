@@ -568,9 +568,6 @@ fn evaluate(
         if super::manual_sessions::held(tx, owner.id)? || super::validation::awaiting(tx, owner.id)? {
             continue;
         }
-        if !super::mcp::runner_ready(tx, owner.runner_id, &local_mcps)? {
-            continue;
-        }
         if super::sessions::closed(tx, c.session_root())?
             || super::termination::load(tx, c.id)?.is_some()
         {
@@ -1022,12 +1019,6 @@ pub(super) fn continue_task(
     let pins = super::models::ticket(tx, t.id)?;
     let repo_skills = super::skills::for_ticket(tx, t.id, t.project_id)?;
     let local_mcps = super::mcp::for_ticket(tx, t.id, t.project_id)?;
-    if !super::mcp::allowed_for_ticket(tx, t, &local_mcps)?
-        || !super::mcp::runner_ready(tx, owner.runner_id, &local_mcps)? {
-        tx.execute_batch("RELEASE routed_continue")?;
-        note(tx, t, "Wartet auf den Runner der gewählten Session mit passendem MCP-Profil")?;
-        return Ok(None);
-    }
     match Store::enqueue_with_pins(
         tx,
         owner.id,
