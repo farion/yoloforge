@@ -2230,7 +2230,7 @@ pub fn show_display_row(
 
 /// Project painted transcript text instead of maintaining a second set of
 /// Markdown, tool, and message formatting rules for the Overview.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct PreviewLine {
     pub job: egui::text::LayoutJob,
     pub active: bool,
@@ -5602,6 +5602,35 @@ mod tests {
         let mut text = vec![];
         for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
         assert!(!text.contains(&timestamp(at)));
+    }
+
+    #[test]
+    fn successful_result_does_not_repeat_an_archived_answer_with_delayed_finish() {
+        let app=crate::tests::fixture();
+        let mut command=app.snapshot.as_ref().unwrap().commands[0].clone();
+        command.state=CommandState::Succeeded;
+        command.result=Some(CommandOutput::Agent {agent:AgentProgress {
+            session_id:command.session_id(),message_id:agent_message_id(command.id),
+            phase:AgentPhase::Succeeded,summary:"Hallo, ich bin da.".into(),
+        }});
+        assert!(execution_outcome(&command,&[],false).is_some());
+        let mut answer=Arc::new(ArchivedMessage {
+            sequence:1,sample_revision:1,captured_unix_ms:1,
+            message:json!({"id":"reply","type":"assistant","model":{"id":"gpt-6.1-sol"},
+                "time":{"created":1000},"content":[{"type":"text","text":"Hallo, ich bin da."}]}),
+        });
+        assert!(execution_outcome(&command,&[answer.clone()],false).is_none());
+        assert!(response_footer(&answer.message,&parts(&answer.message)).is_none());
+        Arc::make_mut(&mut answer).message["time"]["completed"]=json!(2000);
+        assert_eq!(response_footer(&answer.message,&parts(&answer.message)).as_deref(),Some("gpt-6.1-sol · 1.0s"));
+        let idle=Arc::new(ArchivedMessage {
+            sequence:2,sample_revision:2,captured_unix_ms:2,
+            message:json!({"id":"idle","type":"idle","time":{"created":2000},"outcome":"succeeded"}),
+        });
+        let mut entries=vec![(command.id,answer),(command.id,idle)];
+        fold_turn_outcomes(&mut entries);
+        assert_eq!(entries.len(),1);
+        assert_eq!(entries[0].1.message["_factory_turn_marker"]["outcome"],"succeeded");
     }
 
     #[test]

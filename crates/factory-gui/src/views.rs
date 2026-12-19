@@ -192,9 +192,73 @@ pub(crate) struct SubagentView {
     list: Option<factory_protocol::subagents::SubagentPage>,
     selected: Option<String>,
     page: Option<factory_protocol::subagents::SubagentWindow>,
-    request: Option<(u64, bool)>,
+    request: Option<(u64, bool, String)>,
+    retry: Option<(bool, String)>,
+    read_failed: bool,
     refresh_after: Option<std::time::Instant>,
     keyboard_row: usize,
+}
+
+#[cfg(test)]
+mod subagent_retry_tests {
+    use super::*;
+
+    #[test]
+    fn subagent_reads_retry_the_exact_page_without_toasts() {
+        for child in [false, true] {
+            let mut app = crate::tests::fixture();
+            let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.server_capabilities.push(factory_protocol::subagents::CAPABILITY.into());
+            let command = snapshot.commands[0].id;
+            let project = snapshot.projects[0].id;
+            app.open_session(project, command);
+            let ctx = app.backend.context().clone();
+            let draw = |app: &mut App| {
+                let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        app.session_subagents(ui, 0, 400.0);
+                    });
+                });
+            };
+            let path = if child {
+                format!("/v1/commands/{command}/subagents/child?before=42")
+            } else {
+                format!("/v1/commands/{command}/subagents?after=child")
+            };
+            app.subagents.owner = Some((app.server.to_string(), command));
+            app.subagents.request = Some((900, child, path.clone()));
+            app.responses.insert(900, Err(crate::backend::Failure { message: "timeout".into(), uncertain: true }));
+            draw(&mut app);
+            assert_eq!(app.subagents.retry, Some((child, path.clone())));
+            assert!(app.subagents.request.is_none(), "Retries must wait, not run every frame");
+            assert!(app.notices.is_empty(), "Background retries need no user action");
+            app.subagents.refresh_after = Some(std::time::Instant::now());
+            app.online = false;
+            draw(&mut app);
+            assert!(app.subagents.request.is_none(), "Wait for connectivity");
+            app.online = true;
+            draw(&mut app);
+            let (id, actual_child, actual_path) = app.subagents.request.clone().unwrap();
+            assert_eq!((actual_child, actual_path), (child, path.clone()));
+            app.responses.insert(id, Err(crate::backend::Failure { message: "timeout again".into(), uncertain: true }));
+            draw(&mut app);
+            assert!(app.notices.is_empty(), "Do not notify on automatic retries");
+            assert_eq!(app.subagents.retry, Some((child, path)));
+            app.subagents.refresh_after = Some(std::time::Instant::now());
+            draw(&mut app);
+            let id = app.subagents.request.as_ref().unwrap().0;
+            let page = if child {
+                json!({"entries":[],"next_after":0,"latest_sequence":0,"more_newer":false})
+            } else {
+                json!({"count":0,"entries":[]})
+            };
+            app.responses.insert(id, Ok(page));
+            draw(&mut app);
+            assert!(!app.subagents.read_failed);
+            assert!(app.subagents.retry.is_none(), "Successful reads end the retry cycle");
+            assert!(app.notices.is_empty());
+        }
+    }
 }
 
 impl App {
@@ -203,8 +267,8 @@ impl App {
         let id = self.next_request;
         self.next_request += 1;
         self.in_flight.insert(id);
-        self.backend.request(id, "GET".into(), path, serde_json::Value::Null);
-        view.request = Some((id, child));
+        self.backend.request(id, "GET".into(), path.clone(), serde_json::Value::Null);
+        view.request = Some((id, child, path));
     }
 
     fn session_subagents(&mut self, ui: &mut egui::Ui, index: usize, height: f32) -> bool {
@@ -215,15 +279,26 @@ impl App {
         let owner = (self.server.to_string(), command);
         let mut view = std::mem::take(&mut self.subagents);
         // Keep at most one page per read type, and never apply a response to a different command.
-        if let Some((id, child)) = view.request {
+        if let Some((id, child, path)) = view.request.clone() {
             if let Some(result) = self.responses.remove(&id) {
                 view.request = None;
                 if view.owner.as_ref() == Some(&owner) {
+                    let result = result.map_err(|error| error.message).and_then(|value| {
+                        if child {
+                            serde_json::from_value(value).map(|page| view.page = Some(page))
+                        } else {
+                            serde_json::from_value(value).map(|list| view.list = Some(list))
+                        }.map_err(|error| error.to_string())
+                    });
                     match result {
-                        Ok(value) if child => view.page = serde_json::from_value(value).ok(),
-                        Ok(value) => view.list = serde_json::from_value(value).ok(),
-                        Err(_) => self.project_notice(crate::app::ToastKind::Error, Some(self.tabs[index].project),
-                            crate::tr!("Subagent-Verlauf konnte nicht geladen werden.")),
+                        Ok(()) => { view.read_failed = false; view.retry = None; }
+                        Err(error) => {
+                            view.retry = Some((child, path));
+                            view.refresh_after = Some(std::time::Instant::now() + std::time::Duration::from_secs(8));
+                            self.action_errors.push((crate::overview::now_ms(), error));
+                            if self.action_errors.len() > 50 { self.action_errors.remove(0); }
+                            view.read_failed = true;
+                        }
                     }
                 }
             }
@@ -234,7 +309,12 @@ impl App {
         }
         let path = format!("/v1/commands/{command}/subagents");
         let now = std::time::Instant::now();
-        if view.request.is_none() && view.list.as_ref().is_none_or(|page| page.count == 0)
+        if view.request.is_none() && self.online && view.refresh_after.is_none_or(|t| t <= now) {
+            if let Some((child, path)) = view.retry.take() {
+                self.subagent_read(&mut view, child, path);
+            }
+        }
+        if view.request.is_none() && view.retry.is_none() && view.list.as_ref().is_none_or(|page| page.count == 0)
             && view.refresh_after.is_none_or(|t| t <= now) && self.online {
             view.refresh_after = Some(now + std::time::Duration::from_secs(8));
             self.subagent_read(&mut view, false, path.clone());
@@ -307,6 +387,8 @@ impl App {
             });
             if let Some(url) = list_page { self.subagent_read(&mut view, false, url); }
             if let Some(selection) = next.filter(|_| view.request.is_none()) {
+                view.retry = None;
+                view.read_failed = false;
                 view.page = None;
                 view.selected = selection;
                 if let Some(child) = view.selected.clone() {
@@ -3047,9 +3129,11 @@ impl App {
     }
 
     fn accept_intent(&mut self, ticket: &Ticket) {
-        self.write(intent_action_label(IntentAction::Accept), "POST", format!("/v1/tasks/{}/action", ticket.id),
+        let request = self.write(intent_action_label(IntentAction::Accept), "POST", format!("/v1/tasks/{}/action", ticket.id),
             json!(RunIntentAction { request_id: RequestId::new(), expected_revision: ticket.revision,
                 action: IntentAction::Accept }));
+        self.factory_flow.accept_started(ticket.id, request);
+        self.backend.context().request_repaint();
     }
 
     fn intent_accept_control(&self, snapshot: &Snapshot, ticket: &Ticket) -> Option<(&'static str, &'static str, Option<&'static str>)> {
@@ -3561,8 +3645,12 @@ impl App {
                 .and_then(|spec| factory_core::factory_agent_name(&spec.role))
         };
         let panel_id = ui.make_persistent_id(("session-prompt", root));
-        let interrupt_target = execution.filter(|_| factory_agent.is_none()).cloned();
-        crate::session_interrupt::handle(ui, self, interrupt_target);
+        let interrupt_target = self.snapshot.as_deref().and_then(|s| {
+            let session_root = direct.as_ref().and_then(|d| d.root_command_id).unwrap_or(root);
+            s.commands.iter().rev().find(|c| c.session_root() == session_root
+                && factory_protocol::session_interruptible(c))
+        }).filter(|_| factory_agent.is_none()).cloned();
+        footer.interrupt_hint = crate::session_interrupt::handle(ui, self, interrupt_target);
         let footer_height = crate::dialogs::SessionPromptFooter::ROW_HEIGHT + conversation::SURFACE_INSET.sum().y + 8.0;
         let previous_height = egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
             .map_or(footer_height, |state| state.rect.height());
@@ -4779,7 +4867,6 @@ mod tests {
         for (level, message) in [
             ("INFO", "Connecting to the Factory…"),
             ("ERROR", "test connection timeout"),
-            ("ERROR", crate::tr!("Verbindung zur Factory fehlgeschlagen.")),
         ] {
             assert!(text.iter().any(|line| line.contains(&format!("[{level}]  [GUI]")) && line.contains(message)), "{text:?}");
         }

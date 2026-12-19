@@ -169,21 +169,48 @@ pub(super) fn recover_lease_interruptions(db:&Transaction<'_>)->Result<()> {
     Ok(())
 }
 
+fn validation_required(current: bool, validated: bool, latest: Option<&str>) -> bool {
+    current && !validated && matches!(latest,None|Some("interrupted"))
+}
+
 pub(super) fn queue(db: &Transaction<'_>, integration: u64, commit: &str) -> Result<()> {
-    if succeeded(db,integration,commit)? {return Ok(());}
+    let (current,latest)=db.query_row("SELECT
+        EXISTS(SELECT 1 FROM project_integrations WHERE sequence=$1 AND status='proposed' AND resolution_oid=$2),
+        (SELECT v.state FROM project_validation_runs v
+            JOIN project_integrations checked ON checked.sequence=v.integration
+            JOIN project_integrations owner ON owner.project_id=checked.project_id
+            WHERE owner.sequence=$1 AND v.commit_oid=$2 ORDER BY v.sequence DESC LIMIT 1)",
+        params![integration,commit],|r|Ok((r.get::<_,bool>(0)?,r.get::<_,Option<String>>(1)?)))?;
+    if !validation_required(current,succeeded(db,integration,commit)?,latest.as_deref()) {return Ok(());}
     db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms,queued_ms)
-        SELECT $1,$2,$3,'queued',$4,$4 WHERE COALESCE((SELECT state='interrupted' FROM project_validation_runs
-            WHERE integration=$2 AND commit_oid=$3 ORDER BY sequence DESC LIMIT 1),true)
+        VALUES($1,$2,$3,'queued',$4,$4)
         ON CONFLICT(integration,commit_oid) WHERE state IN ('queued','running','succeeded') DO NOTHING",
         params![RequestId::new().to_string(),integration,commit,crate::unix_ms()])?;
     Ok(())
+}
+
+#[test]
+fn stateless_shared_candidate_validation_has_one_run_and_only_interruptions_are_repeated() {
+    for current in [false,true] {
+        for validated in [false,true] {
+            for latest in [None,Some("queued"),Some("running"),Some("succeeded"),
+                Some("failed"),Some("script_error"),Some("interrupted")] {
+                assert_eq!(validation_required(current,validated,latest),
+                    current && !validated && (latest.is_none() || latest==Some("interrupted")));
+            }
+        }
+    }
+    // A disconnected runner retries the same candidate, not an agent prompt.
+    assert!(validation_required(true,false,Some("interrupted")));
+    assert!(!validation_required(true,false,Some("running")));
+    assert!(!validation_required(false,false,Some("interrupted")));
 }
 
 // Validation belongs to the immutable candidate, not to the submission that
 // happened to introduce it. Reuse its latest completed result within this
 // project; a later failure invalidates an earlier success. Keep the original
 // run and log rather than manufacturing duplicate successful runs.
-const CANDIDATE_SUCCEEDED:&str="SELECT COALESCE((SELECT v.state='succeeded'
+pub(super) const CANDIDATE_SUCCEEDED:&str="SELECT COALESCE((SELECT v.state='succeeded'
     FROM project_integrations candidate
     JOIN project_integrations checked ON checked.project_id=candidate.project_id
     JOIN project_validation_runs v ON v.integration=checked.sequence
@@ -227,7 +254,7 @@ fn runs_matching(db: &Connection, project: ProjectId, run: Option<RequestId>, de
                 "succeeded"=>"validated",
                 "failed"|"script_error" if repair.is_some() && script_repair.is_some()=>"repair_integration",
                 "failed"|"script_error" if repair.is_some()=>"repair_product",
-                 "failed"|"script_error"=>"diagnosing",
+                 "failed"|"script_error"=>"validation_failed",
                 "interrupted"=>"runner_reconnect",
                 _=>"diagnosing",
             }.to_owned();
@@ -574,6 +601,7 @@ impl Store {
             params![state,log,input.exit_code,(state!="running").then(crate::unix_ms),crate::unix_ms()+LEASE,id.to_string()])?;
         if state=="interrupted" {queue(&db,integration,&commit)?;}
         let project:ProjectId=project.parse().map_err(|_|StoreError::Internal)?;
+        super::intent_state::integration_transition(&db,project,integration)?;
         super::sync_targets::changed(&db,project)?;
         db.commit()?;
         self.wake_scheduler();

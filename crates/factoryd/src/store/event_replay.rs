@@ -70,19 +70,16 @@ fn at<'a>(value: &'a V, path: &[&str]) -> Option<&'a V> {
     for key in path { value = value.get(*key)?; }
     Some(value)
 }
+fn at_mut<'a>(mut value: &'a mut V, path: &[&str]) -> Option<&'a mut V> {
+    for key in path { value=value.get_mut(*key)?; }
+    Some(value)
+}
 
 fn put(value: &mut V, path: &[&str], item: V) {
     if path.is_empty() { *value = item; return; }
     if !value.is_object() { *value = serde_json::json!({}); }
     let next = value.as_object_mut().unwrap().entry(path[0]).or_insert(V::Null);
     put(next, &path[1..], item);
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut result = String::with_capacity(bytes.len() * 2);
-    for b in bytes { write!(result, "{b:02x}").expect("String write"); }
-    result
 }
 
 fn cells(column: &Column) -> Vec<(String, &'static str)> {
@@ -111,17 +108,17 @@ fn encode(column: &Column, value: Option<&V>) -> Result<Vec<Option<String>>> {
     if value.is_null() { return Ok(out); }
     let bad = || invalid(column.name, format_args!("expected historical {:?}",column.kind));
     match column.kind {
-        Kind::Text => out[1] = Some(hex(value.as_str().ok_or_else(bad)?.as_bytes())),
+        Kind::Text => out[1] = Some(value.as_str().ok_or_else(bad)?.to_owned()),
         Kind::Boolean => out[1] = Some(value.as_bool().ok_or_else(bad)?.to_string()),
         Kind::Unsigned => out[1] = Some(value.as_u64().ok_or_else(bad)?.to_string()),
         Kind::Signed => out[1] = Some(value.as_i64().ok_or_else(bad)?.to_string()),
         Kind::Object | Kind::Map if value.is_object() => {},
         Kind::Array if value.is_array() => {},
         Kind::Mixed if value.is_object() => {},
-        Kind::Mixed if value.is_string() => out[1] = Some(hex(value.as_str().unwrap().as_bytes())),
+        Kind::Mixed if value.is_string() => out[1] = Some(value.as_str().unwrap().to_owned()),
         Kind::Answer | Kind::Number | Kind::Scalar => match value {
             V::String(s) if !matches!(column.kind, Kind::Number) || matches!(s.as_str(),"NaN"|"Infinity"|"-Infinity") =>
-                out[1] = Some(hex(s.as_bytes())),
+                out[1] = Some(s.to_owned()),
             V::Bool(b) if !matches!(column.kind, Kind::Number) => out[2] = Some(b.to_string()),
             V::Number(n) => {
                 if let Some(n) = n.as_i64() { out[3] = Some(n.to_string()); }
@@ -140,13 +137,7 @@ fn encode(column: &Column, value: Option<&V>) -> Result<Vec<Option<String>>> {
 fn decode(column: &Column, values: &[Option<String>]) -> Result<Option<V>> {
     let Some(present) = &values[0] else { return Ok(None); };
     if present == "false" || present == "f" || present == "0" { return Ok(Some(V::Null)); }
-    let text = |s: &str| -> Result<V> {
-        if s.len() % 2 != 0 { return Err(StoreError::Internal); }
-        let bytes = (0..s.len()).step_by(2)
-            .map(|i| u8::from_str_radix(&s[i..i+2],16).map_err(|_|StoreError::Internal))
-            .collect::<Result<Vec<_>>>()?;
-        Ok(V::String(String::from_utf8(bytes).map_err(|_|StoreError::Internal)?))
-    };
+    let text = |s: &str| -> Result<V> { Ok(V::String(s.to_owned())) };
     let number = |s: &str| serde_json::from_str::<V>(s).map_err(|_|StoreError::Internal);
     let required = || values.get(1).and_then(Option::as_deref).ok_or(StoreError::Internal);
     Ok(Some(match column.kind {
@@ -186,23 +177,23 @@ fn records(schema: &Schema, value: &V) -> Result<Vec<Vec<Record>>> {
         let table = &TABLES[index];
         let mut rows = Vec::new();
         if let Some(parent) = table.parent {
-            for record in &groups[parent-schema.start] {
-                let Some(items) = at(&record.value,table.path) else { continue; };
+            for record in &mut groups[parent-schema.start] {
+                let Some(items) = at_mut(&mut record.value,table.path) else { continue; };
                 if items.is_null() { continue; }
                 if table.named {
-                    for (ordinal,(key,value)) in items.as_object()
-                        .ok_or(StoreError::Invalid("Historical domain members must be named"))?.iter().enumerate() {
+                    for (ordinal,(key,value)) in std::mem::take(items.as_object_mut()
+                        .ok_or(StoreError::Invalid("Historical domain members must be named"))?).into_iter().enumerate() {
                         let mut ordinals = record.ordinals.clone();
                         ordinals.push(ordinal.try_into().map_err(|_|StoreError::Internal)?);
-                        rows.push(Record {version:0,ordinals,key:Some(key.clone()),value:value.clone()});
+                        rows.push(Record {version:0,ordinals,key:Some(key),value});
                     }
                 } else {
                     // Question answer/default values have an optional string-selection relation.
                     if !items.is_array() { continue; }
-                    for (ordinal,value) in items.as_array().unwrap().iter().enumerate() {
+                    for (ordinal,value) in std::mem::take(items.as_array_mut().unwrap()).into_iter().enumerate() {
                         let mut ordinals=record.ordinals.clone();
                         ordinals.push(ordinal.try_into().map_err(|_|StoreError::Internal)?);
-                        rows.push(Record {version:0,ordinals,key:None,value:value.clone()});
+                        rows.push(Record {version:0,ordinals,key:None,value});
                     }
                 }
             }
@@ -638,10 +629,10 @@ fn save(db: &Connection, schema: &Schema, event: Option<u64>, request: Option<&s
                 }
                 for ((name,ty),value) in cells(column).into_iter().zip(encoded) {
                     let parameter=values.len()+1;
-                    assignments.push(format!("{name}={}",if ty=="bytea" {
-                        format!("decode(${parameter}::text,'hex')")
-                    } else {format!("${parameter}::{ty}")}));
-                    values.push(value.to_value());
+                    assignments.push(format!("{name}=${parameter}::{ty}"));
+                    values.push(if ty=="bytea" {
+                        value.as_deref().map(str::as_bytes).to_value()
+                    } else {value.to_value()});
                 }
             }
             db.execute(&format!("UPDATE {} SET {} WHERE version_id=$1",table.name,assignments.join(",")),values)?;
@@ -669,16 +660,16 @@ fn save(db: &Connection, schema: &Schema, event: Option<u64>, request: Option<&s
             for row in &rows[start..end] {
                 let mut values=vec![Some(version.to_string())];
                 values.extend(row.ordinals.iter().map(|v|Some(v.to_string())));
-                if table.named {values.push(row.key.as_ref().map(|s|hex(s.as_bytes())));}
+                if table.named {values.push(row.key.clone());}
                 for column in table.columns {values.extend(encode(column,at(&row.value,column.path))?);}
                 for (array,value) in arrays.iter_mut().zip(values) {array.push(value);}
             }
-            let parameters=arrays.iter().map(pg::ToValue::to_value).collect::<Vec<_>>();
-            let casts=types.iter().enumerate().map(|(i,ty)|format!("${}::{}[]",i+1,if *ty=="bytea" {"text"}else{ty})).collect::<Vec<_>>();
+            let parameters=arrays.iter().zip(&types).map(|(array,ty)|if *ty=="bytea" {
+                pg::bytea_array(array.iter().map(|v|v.as_deref().map(str::as_bytes)))
+            } else {pg::ToValue::to_value(array)}).collect::<Vec<_>>();
+            let casts=types.iter().enumerate().map(|(i,ty)|format!("${i}::{ty}[]",i=i+1)).collect::<Vec<_>>();
             let columns=(0..names.len()).map(|i|format!("c{i}")).collect::<Vec<_>>();
-            let selections=types.iter().zip(&columns).map(|(ty,col)|if *ty=="bytea" {
-                format!("decode({col},'hex')")
-            } else {col.clone()}).collect::<Vec<_>>();
+            let selections=columns.clone();
             db.execute(&format!("INSERT INTO {}({}) SELECT {} FROM unnest({}) AS u({})",
                 table.name,names.join(","),selections.join(","),casts.join(","),columns.join(",")),parameters)?;
             start=end;
@@ -813,6 +804,23 @@ fn write_event_metadata(db: &Connection, sequence: u64, kind: &str, value: &V)
     Ok(sources)
 }
 
+fn attachment_table(table: &Table) -> bool {
+    table.name.starts_with("history_") && (table.name.ends_with("_images") || table.name.ends_with("_files"))
+        && table.columns.iter().any(|column|column.name=="data" && matches!(column.kind,Kind::Text))
+}
+
+pub(super) fn normalize_attachment_step(db: &Connection) -> Result<bool> {
+    for table in TABLES.iter().filter(|table|attachment_table(table)) {
+        // The partial index is also the durable work queue: committing removes
+        // the converted row from it. Restarts need neither a copied cursor nor
+        // another table describing which original has already been migrated.
+        if db.execute(&format!("UPDATE {} SET data_value=data_value WHERE ctid IN
+            (SELECT ctid FROM {} WHERE data_value IS NOT NULL ORDER BY version_id LIMIT 1)",
+            table.name,table.name),[])? > 0 {return Ok(true);}
+    }
+    Ok(false)
+}
+
 fn load(db: &Connection, schema: &Schema, predicate: &str, ids: &[String]) -> Result<BTreeMap<String,V>> {
     let root=&TABLES[schema.start];
     let mut selected=db.prepare(&format!("SELECT version_id,{} FROM {} WHERE {predicate}",
@@ -823,24 +831,29 @@ fn load(db: &Connection, schema: &Schema, predicate: &str, ids: &[String]) -> Re
     let versions=owners.keys().map(ToString::to_string).collect::<Vec<_>>();
     let mut groups=Vec::new();
     for table in &TABLES[schema.start..schema.end] {
+        let shared_attachment=db.normalized_history.get() && attachment_table(table);
         let mut columns=vec!["h.version_id".into()];
         for n in 0..table.depth {columns.push(format!("ordinal_{n}"));}
-        if table.named {columns.push("encode(member_key,'hex')".into());}
+        if table.named {columns.push("member_key".into());}
         for col in table.columns {
             for (name,ty) in cells(col) {
-                let expression=if name.ends_with("_value") && col.source.is_some() {
+                let expression=if shared_attachment && name=="data_value" {
+                    "COALESCE(h.data_value,attachment.content)".to_owned()
+                } else if name.ends_with("_value") && col.source.is_some() {
                     let source=col.source.unwrap();
                     let original=if source=="reason" || ty!="bytea" {format!("e.{source}")} else {
                         format!("convert_to(e.{source},'UTF8')")
                     };
                     format!("CASE WHEN h.{}_event_source THEN {original} ELSE h.{name} END",col.name)
                 } else {format!("h.{name}")};
-                columns.push(if ty=="bytea" {format!("encode({expression},'hex')")}else{format!("({expression})::text")});
+                columns.push(if ty=="bytea" {expression}else{format!("({expression})::text")});
             }
         }
         let mut order=vec!["version_id".into()];
         for n in 0..table.depth {order.push(format!("ordinal_{n}"));}
-        let join=if table.parent.is_none() {" LEFT JOIN events e ON e.sequence=h.event_sequence"}else{""};
+        let join=if table.parent.is_none() {" LEFT JOIN events e ON e.sequence=h.event_sequence"}
+            else if shared_attachment {" LEFT JOIN history_attachment_blobs attachment ON attachment.digest=h.data_digest"}
+            else{""};
         let mut stmt=db.prepare(&format!("SELECT {} FROM {} h{join} WHERE h.version_id=ANY($1::bigint[]) ORDER BY {}",
             columns.join(","),table.name,order.join(",")))?;
         let rows=stmt.query_map([versions.clone()],|r| {
@@ -848,7 +861,7 @@ fn load(db: &Connection, schema: &Schema, predicate: &str, ids: &[String]) -> Re
             let mut ordinals=Vec::new();
             for _ in 0..table.depth {ordinals.push(r.get(offset)?);offset+=1;}
             let key=if table.named {
-                let s:String=r.get(offset)?;offset+=1;
+                let s=String::from_utf8(r.get::<_,Vec<u8>>(offset)?).map_err(|_|pg::Error::Conversion)?;offset+=1;
                 let c=Column{path:&[],name:"key",kind:Kind::Text,source:None,scope:false};
                 Some(decode(&c,&[Some("true".into()),Some(s)]).map_err(|_|pg::Error::Conversion)?
                     .and_then(|v|v.as_str().map(str::to_owned)).ok_or(pg::Error::Conversion)?)
@@ -856,7 +869,10 @@ fn load(db: &Connection, schema: &Schema, predicate: &str, ids: &[String]) -> Re
             let mut value=V::Null;
             for col in table.columns {
                 let count=cells(col).len();
-                let values=(offset..offset+count).map(|i|r.get::<_,Option<String>>(i)).collect::<pg::Result<Vec<_>>>()?;
+                let values=cells(col).iter().enumerate().map(|(i,(_,ty))|if *ty=="bytea" {
+                    r.get::<_,Option<Vec<u8>>>(offset+i)?.map(|bytes|String::from_utf8(bytes)
+                        .map_err(|_|pg::Error::Conversion)).transpose()
+                } else {r.get::<_,Option<String>>(offset+i)}).collect::<pg::Result<Vec<_>>>()?;
                 offset+=count;
                 if let Some(v)=decode(col,&values).map_err(|_|pg::Error::Conversion)? {put(&mut value,col.path,v);}
             }

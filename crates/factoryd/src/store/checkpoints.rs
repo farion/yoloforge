@@ -377,6 +377,9 @@ impl Store {
         self.upload_snapshot_bundle(runner, id, epoch, None, bytes)
     }
     pub fn upload_snapshot_bundle(&self, runner: RunnerId, id: CommandId, epoch: u64, snapshot: Option<&str>, bytes: Vec<u8>) -> Result<BundleReceipt> {
+        self.upload_snapshot_bytes(runner,id,epoch,snapshot,bytes.into())
+    }
+    pub(crate) fn upload_snapshot_bytes(&self, runner: RunnerId, id: CommandId, epoch: u64, snapshot: Option<&str>, bytes: bytes::Bytes) -> Result<BundleReceipt> {
         if bytes.is_empty() || bytes.len() > CHECKPOINT_BUNDLE_LIMIT {
             return Err(StoreError::Invalid(
                 "Checkpoint bundle exceeds 64 MiB limit",
@@ -414,7 +417,11 @@ impl Store {
                 Err(StoreError::WorkConflict)
             };
         }
-        if c.state != CommandState::Accepted {
+        // Direct snapshots are captured locally before the conversational
+        // result; their immutable bundle may arrive after a later turn starts.
+        // Checkpoint operations still require the normal accepted lifecycle.
+        if c.state != CommandState::Accepted
+            && !(snapshot.is_some() && matches!(c.state, CommandState::Succeeded | CommandState::Failed)) {
             return Err(StoreError::WorkConflict);
         }
         // Existing matching bytes are a read-only receipt replay even after

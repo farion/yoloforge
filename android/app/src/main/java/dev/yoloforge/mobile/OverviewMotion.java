@@ -21,15 +21,17 @@ import java.util.Map;
 /** Animates a live board update without changing the selected pager page. */
 final class OverviewMotion {
     record Position(int lane, int x, int y) {}
-    record Snapshot(Map<String, Integer> lanes, Map<String, Position> positions) {}
+    record Snapshot(Map<String, Integer> lanes, Map<String, Position> positions, Map<String, View> views,
+                    Map<String, Float> opacity) {}
     private record Card(int lane, View view) {}
-    private record Move(View view, Position from, Position to, Ghost ghost) {}
+    private record Move(View view, Position from, Position to, Ghost ghost, float fromAlpha, float toAlpha) {}
 
     private final ViewGroup board;
     private final int laneCount;
     private final Map<String, Integer> lanes = new HashMap<>();
     private final Map<String, Card> cards = new LinkedHashMap<>();
     private final Map<String, Ghost> ghosts = new HashMap<>();
+    private final java.util.Set<String> entering = new java.util.HashSet<>();
     private OneShotPreDrawListener pending;
     private ValueAnimator animator;
 
@@ -46,14 +48,22 @@ final class OverviewMotion {
     void track(String id, int lane) { lanes.put(id, lane); }
 
     void add(String id, int lane, View view) { cards.put(id, new Card(lane, view)); }
+    void enter(String id) { entering.add(id); }
 
     void clear() {
         finish();
         lanes.clear();
         cards.clear();
+        entering.clear();
     }
 
-    Snapshot capture() { return new Snapshot(new HashMap<>(lanes), positions()); }
+    Snapshot capture() {
+        Map<String, View> views = new HashMap<>();
+        Map<String, Float> opacity = new HashMap<>();
+        cards.forEach((id, card) -> { views.put(id, card.view); opacity.put(id, card.view.getAlpha()); });
+        ghosts.forEach((id, ghost) -> { views.put(id, ghost.card); opacity.put(id, ghost.alpha / 255f); });
+        return new Snapshot(new HashMap<>(lanes), positions(), views, opacity);
+    }
 
     private Map<String, Position> positions() {
         if (!board.isLaidOut()) return Map.of();
@@ -72,6 +82,10 @@ final class OverviewMotion {
                 positions.put(id, new Position(card.lane, location[0] - origin[0], location[1] - origin[1]));
             }
         });
+        ghosts.forEach((id, ghost) -> {
+            Rect bounds = ghost.getBounds();
+            positions.put(id, new Position(ghost.lane, bounds.left, bounds.top));
+        });
         return positions;
     }
 
@@ -81,6 +95,7 @@ final class OverviewMotion {
             Integer from = previous.get(id);
             if (from != null && !from.equals(to)) changed[from] = changed[to] = true;
         });
+        previous.forEach((id, from) -> { if (!next.containsKey(id)) changed[from] = true; });
         return changed;
     }
 
@@ -90,6 +105,7 @@ final class OverviewMotion {
             pending = null;
             Map<String, Position> next = positions();
             boolean[] changed = changedLanes(previous.lanes, lanes, laneCount);
+            for (String id : entering) if (lanes.containsKey(id)) changed[lanes.get(id)] = true;
             int[] viewport = new int[2], origin = new int[2];
             laneViewport.getLocationInWindow(viewport);
             board.getLocationInWindow(origin);
@@ -97,17 +113,30 @@ final class OverviewMotion {
             List<Move> moves = new ArrayList<>();
             next.forEach((id, to) -> {
                 Position from = previous.positions.get(id);
-                if (!changed[to.lane] || from == null || from.equals(to)) return;
                 View view = cards.get(id).view;
+                boolean enter = entering.contains(id) && from == null;
+                if (enter) from = new Position(to.lane, to.x + view.getWidth(), to.y);
+                if (from == null || !enter && !changed[to.lane] && previous.opacity.getOrDefault(id, 1f) == 1f
+                    || from.equals(to) && previous.opacity.getOrDefault(id, 1f) == 1f) return;
                 Ghost ghost = null;
-                if (from.lane != to.lane) {
+                if (enter || from.lane != to.lane || previous.opacity.getOrDefault(id, 1f) < 1f) {
                     // The lane or pager would clip a view translated across columns.
-                    ghost = new Ghost(view, top);
+                    ghost = new Ghost(view, top, to.lane);
                     ghosts.put(id, ghost);
                     board.getOverlay().add(ghost);
                     view.setVisibility(View.INVISIBLE);
                 }
-                moves.add(new Move(view, from, to, ghost));
+                moves.add(new Move(view, from, to, ghost, enter ? 0f : previous.opacity.getOrDefault(id, 1f), 1f));
+            });
+            previous.positions.forEach((id, from) -> {
+                if (next.containsKey(id) || lanes.containsKey(id)) return;
+                View view = previous.views.get(id);
+                if (view == null) return;
+                Ghost ghost = new Ghost(view, top, from.lane);
+                ghosts.put(id, ghost);
+                board.getOverlay().add(ghost);
+                moves.add(new Move(view, from, new Position(from.lane, from.x + view.getWidth(), from.y),
+                    ghost, previous.opacity.getOrDefault(id, 1f), 0f));
             });
             if (moves.isEmpty()) return;
             place(moves, 0f);
@@ -120,7 +149,7 @@ final class OverviewMotion {
                     for (Move move : moves) {
                         if (move.ghost != null) {
                             board.getOverlay().remove(move.ghost);
-                            move.view.setVisibility(View.VISIBLE);
+                             if (move.toAlpha == 1f) move.view.setVisibility(View.VISIBLE);
                         } else {
                             move.view.setTranslationX(0);
                             move.view.setTranslationY(0);
@@ -141,6 +170,7 @@ final class OverviewMotion {
             if (move.ghost != null) {
                 int x = move.to.x + Math.round(dx), y = move.to.y + Math.round(dy);
                 move.ghost.setBounds(x, y, x + move.view.getWidth(), y + move.view.getHeight());
+                move.ghost.setAlpha(Math.round(255 * (move.fromAlpha + (move.toAlpha - move.fromAlpha) * t)));
                 move.ghost.invalidateSelf();
             } else {
                 move.view.setTranslationX(dx);
@@ -162,20 +192,24 @@ final class OverviewMotion {
     private static final class Ghost extends Drawable {
         private final View card;
         private final int top;
+        private final int lane;
+        private int alpha = 255;
 
-        Ghost(View card, int top) { this.card = card; this.top = top; }
+        Ghost(View card, int top, int lane) { this.card = card; this.top = top; this.lane = lane; }
 
         @Override public void draw(Canvas canvas) {
             Rect bounds = getBounds();
             int save = canvas.save();
             if (canvas.clipRect(bounds.left, Math.max(top, bounds.top), bounds.right, bounds.bottom)) {
                 canvas.translate(bounds.left, bounds.top);
+                int layer = canvas.saveLayerAlpha(0, 0, card.getWidth(), card.getHeight(), alpha);
                 card.draw(canvas);
+                canvas.restoreToCount(layer);
             }
             canvas.restoreToCount(save);
         }
 
-        @Override public void setAlpha(int alpha) {}
+        @Override public void setAlpha(int alpha) { this.alpha = alpha; invalidateSelf(); }
         @Override public void setColorFilter(ColorFilter filter) {}
         // Still abstract on Drawable; required even though Android no longer uses it.
         @SuppressWarnings("deprecation")

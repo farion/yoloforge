@@ -1828,7 +1828,7 @@ impl App {
                             .stroke(egui::Stroke::new(1.0_f32, color))
                             .inner_margin(egui::Margin::symmetric(14, 8))
                             .show(ui, |ui| {
-                                ui.set_max_width((ctx.content_rect().width() - 68.0).clamp(80.0, 400.0));
+                                ui.set_width((ctx.content_rect().width() - 68.0).clamp(80.0, 400.0));
                                 ui.spacing_mut().interact_size.y = CLOSE_SIZE;
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = GAP;
@@ -1836,7 +1836,7 @@ impl App {
                                         crate::project_logo::show_image(ui, logo, 24.0);
                                     }
                                     ui.scope(|ui| {
-                                        ui.set_max_width((ui.available_width() - CLOSE_SIZE - GAP).max(1.0));
+                                        ui.set_width((ui.available_width() - CLOSE_SIZE - GAP).max(1.0));
                                         ui.add(egui::Label::new(message).wrap());
                                     });
                                     ui.spacing_mut().button_padding = egui::vec2(3.0, 3.0);
@@ -1875,11 +1875,12 @@ impl App {
         } else if self.error.as_deref() != Some(&error) {
             self.record_gui_log(Severity::Error, format!("Factory connection attempt failed: {error}"));
         }
-        if self.online {
+        if !self.backend.is_connected() && matches!(self.dialog, Some(Dialog::Connection { .. })) {
+            self.project_notice(ToastKind::Action, None, crate::tr!("Die Factory hat den Zugang abgelehnt. Bitte im Verbindungsdialog einen gültigen Zugangstoken eingeben."));
+        } else if self.online {
             egui::Popup::close_all(self.backend.context());
-            self.project_notice(ToastKind::Warning, None, crate::tr!("Verbindung zur Factory unterbrochen."));
-        } else if self.error.is_none() || (!self.backend.is_connected() && self.connecting) {
-            self.notice_error(crate::tr!("Verbindung zur Factory fehlgeschlagen."));
+        } else if !self.backend.is_connected() && (self.error.is_none() || self.connecting) {
+            self.notice_error(crate::tr!("Verbindung zur Factory fehlgeschlagen. Bitte die Factory-Adresse und den Zugangstoken im Verbindungsdialog prüfen."));
         }
         self.online = false;
         self.error = Some(error);
@@ -3013,7 +3014,7 @@ impl App {
                     }
                     self.error = None;
                     if restored {
-                        self.notice_success(crate::tr!("Wieder mit der Factory verbunden."));
+                        self.record_gui_log(Severity::Info, crate::tr!("Wieder mit der Factory verbunden.").into());
                     } else if became_online {
                         self.record_gui_log(Severity::Info, "Factory connection established.".into());
                     }
@@ -4001,6 +4002,8 @@ impl App {
                         self.discussion_implementation_requests.remove(&id);
                         self.settings_dirty = true;
                     }
+                    self.factory_flow.accept_result(id, result.as_ref().err().map(|error| error.message.as_str()),
+                        result.as_ref().is_err_and(|error| error.uncertain));
                     self.responses.insert(id, result);
                     if let Some(ticket) = retry_draft_admission {
                         self.enqueue_draft(ticket);
@@ -4126,9 +4129,9 @@ impl App {
                                 if matches!(mode, ArchiveRead::Older(_)) {
                                     self.action_errors.push((crate::overview::now_ms(), e));
                                     if self.action_errors.len() > 50 { self.action_errors.remove(0); }
-                                    failed_history = Some((tab.project, true));
-                                } else if tab.archive_errors.insert(id, e).is_none() {
-                                    failed_history = Some((tab.project, false));
+                                    failed_history = Some(tab.project);
+                                } else {
+                                    tab.archive_errors.insert(id, e);
                                 }
                             }
                         }
@@ -4136,10 +4139,9 @@ impl App {
                             tab.start_requested_older(snapshot, &self.backend, &mut self.next_request);
                         }
                     }
-                    if let Some((project, older)) = failed_history {
-                        self.project_notice(ToastKind::Error, Some(project),
-                            if older { crate::tr!("Ältere OpenCode-Einträge konnten nicht geladen werden.") }
-                            else { crate::tr!("OpenCode-Verlauf konnte nicht geladen werden. Die App versucht es erneut.") });
+                    if let Some(project) = failed_history {
+                        self.project_notice(ToastKind::Warning, Some(project),
+                            crate::tr!("Ältere OpenCode-Einträge konnten nicht geladen werden. Bitte „Ältere Einträge laden“ erneut wählen. Der bisherige Verlauf bleibt erhalten."));
                     }
                 }
                 Event::QuestionImage(server, question, result) if server == self.server => {
@@ -4979,6 +4981,53 @@ mod toast_tests {
     }
 
     #[test]
+    fn desktop_toasts_have_equal_width_and_aligned_close_buttons() {
+        fn frames(shape: &egui::Shape, rects: &mut Vec<egui::Rect>) {
+            match shape {
+                egui::Shape::Rect(rect) if rect.stroke.color == BLUE => rects.push(rect.rect),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| frames(shape, rects)),
+                _ => {}
+            }
+        }
+        for width in [280.0, 1200.0] {
+            let mut app = crate::tests::fixture();
+            app.notice("OK");
+            app.notice("A notification with a longer message that wraps onto several lines.");
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgba8(1, 1).write_to(&mut png, image::ImageFormat::Png).unwrap();
+            let logo = ProjectLogo {
+                png_base64: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png.get_ref()),
+            };
+            app.push_toast(ToastKind::Info, Some(logo), "Project notice".into());
+            let ctx = app.backend.context().clone();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 560.0));
+            for time in [0.0, 1.0, 2.0] {
+                let output = ctx.run(egui::RawInput {
+                    screen_rect: Some(screen), time: Some(time), ..Default::default()
+                }, |ctx| app.draw_toasts(ctx));
+                if time == 0.0 { continue; } // Area sizing pass is not painted.
+                let mut rects = Vec::new();
+                for shape in &output.shapes {
+                    frames(&shape.shape, &mut rects);
+                }
+                assert_eq!(rects.len(), 3);
+                let expected_width = (width - 68.0).clamp(80.0, 400.0) + 30.0;
+                let close = close_rect(&ctx, app.notices[0].4);
+                for (rect, toast) in rects.iter().zip(app.notices.iter().rev()) {
+                    assert!((rect.width() - expected_width).abs() <= 1.0, "{rect:?}, expected width {expected_width}");
+                    let other = close_rect(&ctx, toast.4);
+                    assert!((other.left() - close.left()).abs() <= 1.0);
+                    assert!((other.right() - close.right()).abs() <= 1.0);
+                    if time > 0.0 {
+                        assert!(screen.contains_rect(*rect));
+                        assert!(screen.contains_rect(other));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn desktop_toast_close_dismisses_only_the_clicked_notice_even_over_a_modal() {
         for width in [280.0, 1200.0] {
             let mut app = crate::tests::fixture();
@@ -5255,6 +5304,8 @@ mod remembered_connection_tests {
         assert!(!app.connecting);
         assert_eq!(app.error.as_deref(), Some("HTTP 401"));
         assert!(matches!(&app.dialog, Some(Dialog::Connection { server, .. }) if server == "https://remote.example"));
+        assert!(app.notices.iter().any(|toast| toast.2 == ToastKind::Action
+            && toast.0 == crate::tr!("Die Factory hat den Zugang abgelehnt. Bitte im Verbindungsdialog einen gültigen Zugangstoken eingeben.")));
         assert!(app.gui_log.iter().any(|(_, level, line)| *level == Severity::Error && line.contains("HTTP 401")));
     }
 
@@ -5279,10 +5330,8 @@ mod remembered_connection_tests {
         assert_eq!(relevant, [
             (Severity::Info, "Connecting to the Factory…"),
             (Severity::Error, "Factory connection attempt failed: timeout"),
-            (Severity::Error, crate::tr!("Verbindung zur Factory fehlgeschlagen.")),
             (Severity::Info, "Factory connection established."),
             (Severity::Warn, "Factory connection lost: network down"),
-            (Severity::Warn, crate::tr!("Verbindung zur Factory unterbrochen.")),
             (Severity::Info, "Connecting to the Factory…"),
             (Severity::Info, crate::tr!("Wieder mit der Factory verbunden.")),
             (Severity::Info, crate::tr!("Verbindung zur Factory getrennt.")),

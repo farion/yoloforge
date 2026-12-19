@@ -56,6 +56,30 @@ public class ProjectAutomationTest {
         assertEquals("Sync reparieren · Desktop (Linux) · #7",a.title());
     }
 
+    @Test public void validationTitlesNameTheIntentWithoutClaimingARepair() throws Exception {
+        var a=new ProjectAutomation.Task("integration/7");
+        a.metadata=task(7,"command","proposed").put("intent_key","YOLO-123");
+        for(String state:java.util.List.of("queued","running")){
+            a.metadata.getJSONObject("progress").put("validation_state",state);
+            assertEquals("YOLO-123 für die Integration validieren",a.title());
+        }
+        a.metadata.remove("intent_key");
+        assertEquals("Integration #7 validieren",a.title());
+        a.metadata=null;
+        assertEquals("Integration #7 verarbeiten",a.title());
+        assertEquals("Integrator-Auftrag",new ProjectAutomation.Task("command/test").title());
+    }
+
+    @Test public void standaloneValidationsNeverClaimToRepairSync() throws Exception {
+        for(String state:java.util.List.of("queued","running","succeeded","failed","script_error","interrupted")){
+            var view=new JSONObject().put("validations",new JSONArray().put(new JSONObject()
+                .put("id","run").put("integration",1232).put("state",state).put("started_ms",10)));
+            var rows=new ProjectAutomation.TaskList().update(view,ProjectAutomation.timeline(view),java.util.List.of());
+            assertEquals(1,rows.size());
+            assertEquals("Integration #1232 validieren",rows.get(0).title());
+        }
+    }
+
     @Test public void syncQueueOnlyAnimatesActualWork() throws Exception {
         var running=new ProjectAutomation.Task("integration/7");
         running.metadata=task(7,"command","proposed").put("source","desktop/id").put("source_name","Desktop");
@@ -227,7 +251,8 @@ public class ProjectAutomationTest {
         var nativeRow=new ConversationHistory.Message("command",message,2,2,99);
         var later=new ConversationHistory.Message("command",new JSONObject(),1,1,80);
         assertEquals(java.util.List.of(nativeRow,later),ProjectAutomation.chronological(java.util.List.of(later,nativeRow)));
-        JSONObject run=new JSONObject().put("state","script_error").put("queued_ms",20).put("started_ms",27).put("finished_ms",30);
+        JSONObject run=new JSONObject().put("state","script_error").put("queued_ms",20).put("started_ms",27).put("finished_ms",30)
+            .put("next_action","repair_product");
         JSONObject view=new JSONObject().put("validations",new JSONArray().put(run));
         var rows=ProjectAutomation.withNativeScripts(ProjectAutomation.timeline(view),java.util.List.of(nativeRow));
         assertEquals(java.util.List.of("validations","native_script","validation_handoff"),rows.stream().map(row->row.kind).collect(java.util.stream.Collectors.toList()));
@@ -238,6 +263,16 @@ public class ProjectAutomationTest {
         tool.getJSONObject("state").getJSONObject("input").put("command","cat .factory/validate.sh");
         assertEquals("",ProjectAutomation.scriptCommand(tool));
         assertTrue(ProjectAutomation.handoff("product_repair").contains("→ Integrator"));
+    }
+    @Test public void failedValidationDoesNotInventAnAgentHandoff() throws Exception {
+        for(String state:java.util.List.of("failed","script_error")){
+            JSONObject run=new JSONObject().put("state",state).put("started_ms",10).put("finished_ms",20)
+                .put("next_action","validation_failed");
+            JSONObject view=new JSONObject().put("validations",new JSONArray().put(run));
+            assertEquals(1,ProjectAutomation.timeline(view).size());
+            assertEquals("validations",ProjectAutomation.timeline(view).get(0).kind);
+            assertEquals("Validierung fehlgeschlagen",ProjectAutomation.action("validation_failed"));
+        }
     }
     @Test public void validationShortcutSelectsNewestRunOfTheDisplayedIntegration() throws Exception {
         JSONObject expected=new JSONObject().put("id","expected").put("integration",4).put("started_ms",20);

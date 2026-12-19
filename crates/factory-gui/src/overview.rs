@@ -113,9 +113,27 @@ pub struct FlowState {
     stages: BTreeMap<TicketId, Stage>,
     layout: Option<(Option<ProjectId>, u32)>,
     clock: u64,
+    dismissal_clock: u64,
     last_wall: Option<u64>,
     was_online: bool,
     activity: BTreeMap<CommandId, ActivityPreview>,
+    visible: BTreeMap<TicketId, DepartingCard>,
+    departures: BTreeMap<TicketId, DepartingCard>,
+    hidden: BTreeSet<TicketId>,
+    accept_requests: BTreeMap<u64, TicketId>,
+    close_errors: BTreeMap<TicketId, String>,
+    returning: BTreeMap<TicketId, (u64, f32)>,
+    accepted: BTreeSet<TicketId>,
+    dismissal_lanes: [bool; 4],
+}
+
+#[derive(Clone)]
+struct DepartingCard {
+    ticket: Ticket,
+    position: Vec2,
+    size: Vec2,
+    since: u64,
+    activity: Option<(String, Vec<PreviewLine>)>,
 }
 
 #[derive(Default)]
@@ -138,9 +156,18 @@ impl Default for FlowState {
             stages: BTreeMap::new(),
             layout: None,
             clock: 0,
+            dismissal_clock: 0,
             last_wall: None,
             was_online: false,
             activity: BTreeMap::new(),
+            visible: BTreeMap::new(),
+            departures: BTreeMap::new(),
+            hidden: BTreeSet::new(),
+            accept_requests: BTreeMap::new(),
+            close_errors: BTreeMap::new(),
+            returning: BTreeMap::new(),
+            accepted: BTreeSet::new(),
+            dismissal_lanes: [false; 4],
         }
     }
 }
@@ -151,6 +178,7 @@ struct Motion {
     from: Vec2,
     to: Vec2,
     since: u64,
+    realtime: bool,
 }
 impl Motion {
     fn at(&self, clock: u64) -> Vec2 {
@@ -197,15 +225,63 @@ impl FlowState {
         if online && self.was_online {
             self.clock += wall.saturating_sub(self.last_wall.unwrap_or(wall));
         }
+        // Closing and restoring user actions must finish even when the connection drops.
+        self.dismissal_clock += wall.saturating_sub(self.last_wall.unwrap_or(wall));
         self.last_wall = Some(wall);
         self.was_online = online;
-        let present: BTreeSet<_> = s.tickets.iter().map(|t| t.id).collect();
-        self.positions.retain(|id, _| present.contains(id));
     }
 
     pub(crate) fn reset_card_positions(&mut self) {
         self.positions.clear();
         self.stages.clear();
+        self.visible.clear();
+        self.departures.clear();
+        self.returning.clear();
+    }
+
+    pub(crate) fn accept_started(&mut self, id: TicketId, request: u64) {
+        self.hidden.insert(id);
+        self.close_errors.remove(&id);
+        self.accept_requests.insert(request, id);
+    }
+
+    pub(crate) fn accept_result(&mut self, request: u64, error: Option<&str>, retrying: bool) {
+        let Some(&id) = self.accept_requests.get(&request) else { return };
+        if let Some(error) = error {
+            let was_hidden = self.hidden.remove(&id);
+            self.close_errors.insert(id, error.to_owned());
+            if was_hidden {
+                let progress = self.departures.remove(&id)
+                    .map(|card| self.progress(card.since)).unwrap_or(1.0);
+                self.returning.insert(id, (self.dismissal_clock, progress));
+            }
+        } else {
+            self.hidden.insert(id);
+            self.close_errors.remove(&id);
+            self.accepted.insert(id);
+        }
+        if !retrying { self.accept_requests.remove(&request); }
+    }
+
+    fn progress(&self, since: u64) -> f32 {
+        if !self.animations_enabled() { return 1.0; }
+        let t = (self.dismissal_clock.saturating_sub(since) as f32 / design::FLOW_TRANSITION_MS).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    fn reconcile_cards(&mut self, present: &BTreeSet<TicketId>) {
+        for (&id, card) in &self.visible {
+            if !present.contains(&id) {
+                self.departures.entry(id).or_insert_with(|| DepartingCard {
+                    since: self.dismissal_clock, ..card.clone()
+                });
+            }
+        }
+        self.visible.retain(|id, _| present.contains(id));
+        let clock = self.dismissal_clock;
+        self.departures.retain(|id, card| !present.contains(id)
+            && clock.saturating_sub(card.since) < design::FLOW_TRANSITION_MS as u64);
+        self.returning.retain(|_, (since, _)| clock.saturating_sub(*since) < design::FLOW_TRANSITION_MS as u64);
     }
 
     fn changed_lanes(&mut self, lanes: &[Lane<'_>]) -> [bool; 4] {
@@ -213,10 +289,23 @@ impl FlowState {
             lane.cards.iter().map(|card| (card.ticket.id, lane.stage))
         }).collect();
         let mut changed = [false; 4];
+        self.dismissal_lanes = [false; 4];
         for (&id, &stage) in &stages {
             if let Some(&previous) = self.stages.get(&id).filter(|&&previous| previous != stage) {
                 changed[previous as usize] = true;
                 changed[stage as usize] = true;
+            }
+        }
+        for (&id, &stage) in &self.stages {
+            if !stages.contains_key(&id) {
+                changed[stage as usize] = true;
+                self.dismissal_lanes[stage as usize] = true;
+            }
+        }
+        for (&id, &stage) in &stages {
+            if self.returning.contains_key(&id) {
+                changed[stage as usize] = true;
+                self.dismissal_lanes[stage as usize] = true;
             }
         }
         self.stages = stages;
@@ -230,17 +319,20 @@ impl FlowState {
             from: target,
             to: target,
             since: self.clock,
+            realtime: false,
         });
         if !animate || entry.stage != stage || (reflow && entry.to != target) {
-            let from = if animate { entry.at(self.clock) } else { target };
-            *entry = Motion { stage, from, to: target, since: self.clock };
+            let from = if animate { entry.at(if entry.realtime { self.dismissal_clock } else { self.clock }) } else { target };
+            let realtime = self.dismissal_lanes[stage as usize];
+            *entry = Motion { stage, from, to: target,
+                since: if realtime { self.dismissal_clock } else { self.clock }, realtime };
         } else if entry.to != target {
             // Unrelated changes (such as an inline preview resizing) aren't
             // phase transitions. Preserve any motion already in progress.
             entry.from = target + (entry.from - entry.to);
             entry.to = target;
         }
-        entry.at(self.clock)
+        entry.at(if entry.realtime { self.dismissal_clock } else { self.clock })
     }
 }
 
@@ -539,7 +631,7 @@ fn flow_cards<'a>(
     })
 }
 
-fn lanes<'a>(s: &'a Snapshot, _state: &FlowState, project: Option<ProjectId>) -> [Lane<'a>; 4] {
+fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<ProjectId>) -> [Lane<'a>; 4] {
     let mut result = [
         Lane {
             key: "routing".into(),
@@ -571,6 +663,7 @@ fn lanes<'a>(s: &'a Snapshot, _state: &FlowState, project: Option<ProjectId>) ->
         },
     ];
     for card in flow_cards(s, project) {
+        if state.hidden.contains(&card.ticket.id) { continue; }
         result[card.stage as usize].cards.push(card);
     }
     for lane in &mut result {
@@ -674,7 +767,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         app.factory_flow.reset_card_positions();
         app.factory_flow.layout = Some(layout);
     }
+    let confirmed: Vec<_> = app.factory_flow.accepted.iter().copied().filter(|id|
+        !s.tickets.iter().any(|ticket| ticket.id == *id && ticket.status.visible_overview_column().is_some())).collect();
+    for id in confirmed {
+        app.factory_flow.hidden.remove(&id);
+        app.factory_flow.accepted.remove(&id);
+    }
     let lanes = lanes(&s, &app.factory_flow, project);
+    app.factory_flow.reconcile_cards(&lanes.iter().flat_map(|lane| lane.cards.iter().map(|c| c.ticket.id)).collect());
     let changed = app.factory_flow.changed_lanes(&lanes);
     let runs: BTreeMap<_, _> = lanes.iter()
         .flat_map(|lane| lane.cards.iter().take(lane.shown_count(&app.factory_flow)))
@@ -692,7 +792,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     ui.add_space(12.0);
     let mut task = None;
     let mut sync_project = None;
-    egui::ScrollArea::both()
+    let _scroll = egui::ScrollArea::both()
         .id_salt(("factory-flow", project))
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -710,9 +810,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 .flat_map(|lane| lane.cards.iter().take(lane.shown_count(&app.factory_flow)))
                 .map(|card| (card.ticket.id, card_height(ui, card, card_width)
                      + if runs.get(&card.ticket.id).is_some_and(|run| inline_activity(&app.factory_flow, run))
-                    { preview_height } else { 0.0 }))
-                .collect();
+                     { preview_height } else { 0.0 }
+                     + app.factory_flow.close_errors.get(&card.ticket.id)
+                         .map_or(0.0, |error| close_error_height(ui, error, card_width))))
+                 .collect();
             app.factory_flow.positions.retain(|id, _| card_heights.contains_key(id));
+            app.factory_flow.visible.retain(|id, _| card_heights.contains_key(id));
             let lane_height = |lane: &Lane<'_>| {
                 let count = lane.shown_count(&app.factory_flow);
                 let cards_height = if count == 0 {
@@ -734,6 +837,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 .map(&lane_height)
                 .fold(0.0, f32::max)
                 + CANVAS_TOP + 8.0;
+            let height = app.factory_flow.departures.values()
+                .map(|ghost| ghost.position.y + ghost.size.y + design::FLOW_CARD_GAP + 8.0)
+                .fold(height, f32::max);
             let (canvas, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
             let placements = lanes.each_ref().map(|lane| {
                 let origin = canvas.min + egui::vec2(
@@ -818,10 +924,16 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     row_top += card_height + design::FLOW_CARD_GAP;
                     let position = app.factory_flow.position(c.ticket.id, lane.stage, target,
                         changed[lane.stage as usize]);
-                    let rect = Rect::from_min_size(
+                    let mut rect = Rect::from_min_size(
                         canvas.min + position,
                         egui::vec2(card_width, card_height),
                     );
+                    app.factory_flow.visible.insert(c.ticket.id, DepartingCard {
+                        ticket: c.ticket.clone(), position, size: rect.size(), since: clock, activity: None,
+                    });
+                    if let Some(&(since, amount)) = app.factory_flow.returning.get(&c.ticket.id) {
+                        rect = rect.translate(egui::vec2(card_width * amount * (1.0 - app.factory_flow.progress(since)), 0.0));
+                    }
                     if !ui.is_rect_visible(rect) {
                         continue;
                     }
@@ -898,13 +1010,33 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 let activity = app.factory_flow.activity_lines(run.map(|r| r.id));
                 let inline = run.filter(|run| inline_activity(&app.factory_flow, run)).map(|run|
                     (intent_run_role(run), last_lines(activity.unwrap_or_default(), ACTIVITY_ROWS)));
-                let response = draw_card(ui, &s, c, accesses, rect, card_width, inline, activity, animate, clock);
+                let visual_activity = inline.map(|(role, lines)| (role.to_owned(), lines.to_vec()));
+                // Child bounds never contribute translated animation geometry to the scroll area.
+                let mut card_ui = ui.new_child(egui::UiBuilder::new().id_salt(("flow-card", c.ticket.id)).max_rect(rect));
+                card_ui.set_clip_rect(ui.clip_rect().intersect(canvas));
+                if let Some(&(since, amount)) = app.factory_flow.returning.get(&c.ticket.id) {
+                    card_ui.set_opacity(1.0 - amount * (1.0 - app.factory_flow.progress(since)));
+                }
+                let mut body_rect = rect;
+                if let Some(error) = app.factory_flow.close_errors.get(&c.ticket.id) {
+                    body_rect.max.y -= close_error_height(&card_ui, error, card_width);
+                }
+                let response = draw_card(&mut card_ui, &s, c, accesses, body_rect, card_width, inline, activity, animate, clock);
+                if let Some(visual) = app.factory_flow.visible.get_mut(&c.ticket.id) {
+                    visual.activity = visual_activity;
+                }
+                if let Some(error) = app.factory_flow.close_errors.get(&c.ticket.id) {
+                    let error_rect = Rect::from_min_max(body_rect.left_bottom(), rect.right_bottom());
+                    card_ui.painter().rect_filled(error_rect, 4, design::FLOW_TASK_FILL);
+                    text(&card_ui, error_rect.min + egui::vec2(8.0, 4.0), error, 12.0, RED, error_rect.width() - 16.0);
+                    card_ui.interact(error_rect, card_ui.id().with("close-error"), Sense::hover()).on_hover_text(error);
+                }
                 if c.ticket.status.permits("accept") {
                     let button_rect = Rect::from_min_size(
                         rect.right_top() + egui::vec2(-CARD_INSET - design::FLOW_PILL_ACTION_SIZE.x, CARD_PILL_TOP),
                         design::FLOW_PILL_ACTION_SIZE,
                     );
-                    let mut action_ui = ui.new_child(egui::UiBuilder::new()
+                    let mut action_ui = card_ui.new_child(egui::UiBuilder::new()
                         .id_salt(("flow-accept", c.ticket.id)).max_rect(button_rect));
                     app.intent_accept_button(&mut action_ui, &s, c.ticket);
                 }
@@ -923,8 +1055,40 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     task = Some(c.ticket.id);
                 }
             }
+            for ghost in app.factory_flow.departures.values() {
+                let progress = app.factory_flow.progress(ghost.since);
+                let rect = Rect::from_min_size(canvas.min + ghost.position
+                    + egui::vec2(ghost.size.x * progress, 0.0), ghost.size);
+                let mut ghost_ui = ui.new_child(egui::UiBuilder::new()
+                    .id_salt(("flow-departure", ghost.ticket.id)).max_rect(rect));
+                ghost_ui.set_clip_rect(ui.clip_rect().intersect(canvas));
+                ghost_ui.disable();
+                ghost_ui.set_opacity(1.0 - progress);
+                draw_card(&mut ghost_ui, &s, &card(&s, &ghost.ticket), &[], rect,
+                    ghost.size.x, ghost.activity.as_ref().map(|(role, lines)| (role.as_str(), lines.as_slice())),
+                    None, false, clock);
+                if ghost.ticket.status.permits("accept") {
+                    let button = Rect::from_min_size(
+                        rect.right_top() + egui::vec2(-CARD_INSET - design::FLOW_PILL_ACTION_SIZE.x, CARD_PILL_TOP),
+                        design::FLOW_PILL_ACTION_SIZE);
+                    ghost_ui.painter().rect_filled(button, design::FLOW_PILL_RADIUS, design::FLOW_ACTION_FILL);
+                    let glyph = ghost_ui.painter().layout_no_wrap(icons::CHECK.into(),
+                        FontId::proportional(14.0), design::FLOW_ACTION_TEXT);
+                    ghost_ui.painter().galley(button.center() - glyph.mesh_bounds.center().to_vec2(),
+                        glyph, design::FLOW_ACTION_TEXT);
+                }
+                ui.ctx().request_repaint();
+            }
         });
+    #[cfg(test)]
+    ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-flow-scroll-size"),
+        (_scroll.content_size, _scroll.inner_rect.size())));
     poll_activity(ui, app, &s, activity_runs);
+    if !app.factory_flow.returning.is_empty() { ui.ctx().request_repaint(); }
+    if app.factory_flow.positions.values().any(|motion| motion.realtime
+        && motion.at(app.factory_flow.dismissal_clock) != motion.to) {
+        ui.ctx().request_repaint();
+    }
     if let Some(project) = sync_project {
         app.set_project(Some(project));
         app.set_page(crate::model::Page::Synchronization);
@@ -972,6 +1136,10 @@ fn overview_activity_run<'a>(s: &'a Snapshot, ticket: &Ticket) -> Option<&'a Run
         s.commands.iter().find(|c| c.id == id && c.kind == CommandKind::RunAgent
             && matches!(c.state, CommandState::Pending | CommandState::Accepted))
     })
+}
+
+fn close_error_height(ui: &egui::Ui, error: &str, width: f32) -> f32 {
+    ui.painter().layout(error.to_owned(), FontId::proportional(12.0), RED, width - 16.0).size().y + 12.0
 }
 
 fn text(ui: &egui::Ui, position: Pos2, value: &str, size: f32, color: Color32, width: f32) {
@@ -1460,7 +1628,7 @@ mod tests {
         // Card movement is applied by the lane layout, not draw_card's clock
         // (which only animates status icons). Exercise that actual translation.
         let motion=Motion {stage:Stage::Execution,from:egui::vec2(950.1,100.0),
-            to:egui::vec2(951.4,100.0),since:0};
+            to:egui::vec2(951.4,100.0),since:0,realtime:false};
         let render=|width,clock|{
             let output=ctx.run(egui::RawInput {
                 screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(1600.0,900.0))),
@@ -2619,6 +2787,128 @@ mod tests {
     }
 
     #[test]
+    fn optimistic_close_reflows_immediately_and_reverses_with_a_visible_error() {
+        let mut app = crate::tests::fixture();
+        app.settings.page = Page::Overview;
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(factory_protocol::INTENT_ACTION_CAPABILITY.into());
+        snapshot.commands.clear();
+        snapshot.questions.clear();
+        snapshot.tickets[0].status = TicketState::WaitingAcceptance;
+        snapshot.tickets[0].created_unix_ms = 2;
+        let id = snapshot.tickets[0].id;
+        let mut next = snapshot.tickets[0].clone();
+        next.id = TicketId::new();
+        next.created_unix_ms -= 1;
+        let next_id = next.id;
+        snapshot.tickets.push(next);
+        let size = egui::vec2(1800.0, 1000.0);
+        let ctx = app.backend.context().clone();
+        let rect = |id| ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-task", id)))).unwrap();
+        let scroll = || ctx.data(|d| d.get_temp::<(Vec2, Vec2)>(egui::Id::new("test-flow-scroll-size"))).unwrap();
+        for _ in 0..2 { frame(&mut app, size, vec![]); }
+        let before = rect(id);
+        let neighbor = rect(next_id);
+        let original_scroll = scroll();
+        let button = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("test-intent-accept", id)))).unwrap();
+        click(&mut app, size, button);
+        assert!(app.factory_flow.hidden.contains(&id), "click must hide before a response arrives");
+        let request = app.settings.pending[0].id;
+        app.factory_flow.last_wall = Some(u64::MAX);
+        frame(&mut app, size, vec![]);
+        assert!(!app.factory_flow.visible.contains_key(&id));
+        app.factory_flow.clock += design::FLOW_TRANSITION_MS as u64 / 2;
+        app.factory_flow.dismissal_clock += design::FLOW_TRANSITION_MS as u64 / 2;
+        app.factory_flow.last_wall = Some(u64::MAX);
+        frame(&mut app, size, vec![]);
+        let departing = rect(id);
+        assert!(departing.left() > before.left());
+        assert!(rect(next_id).top() < neighbor.top());
+        assert!(rect(next_id).top() > before.top());
+        assert_eq!(scroll().0.x, original_scroll.0.x, "animation cannot widen scroll content");
+        assert_eq!(scroll().1.x, original_scroll.1.x, "animation cannot add a vertical scrollbar");
+        app.backend.emit_for_test(crate::backend::Event::Request(request, Err(crate::backend::Failure {
+            message: "Acceptance rejected by server".into(), uncertain: false,
+        })));
+        app.receive();
+        app.factory_flow.last_wall = Some(u64::MAX);
+        let output = frame(&mut app, size, vec![]);
+        assert!(!app.factory_flow.hidden.contains(&id));
+        assert!((rect(id).left() - departing.left()).abs() < 0.1, "reverse from the current position");
+        let mut texts = Vec::new();
+        for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut texts); }
+        assert!(texts.iter().any(|text| text.contains("Acceptance rejected by server")));
+        app.factory_flow.clock += design::FLOW_TRANSITION_MS as u64;
+        app.factory_flow.dismissal_clock += design::FLOW_TRANSITION_MS as u64;
+        app.factory_flow.last_wall = Some(u64::MAX);
+        frame(&mut app, size, vec![]);
+        assert_eq!(rect(id).left(), before.left());
+        assert!(app.factory_flow.close_errors.contains_key(&id));
+    }
+
+    #[test]
+    fn failed_close_returns_even_offline_and_repeated_delivery_errors_do_not_restart_it() {
+        let snapshot = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        let id = snapshot.tickets[0].id;
+        let mut state = FlowState::default();
+        state.observe("factory", &snapshot, true, 100);
+        state.position(id, Stage::Result, Vec2::ZERO, false);
+        state.dismissal_lanes[Stage::Result as usize] = true;
+        state.position(id, Stage::Result, egui::vec2(0.0, 100.0), true);
+        state.accept_started(id, 17);
+        state.accept_result(17, Some("Connection failed"), true);
+        let (since, _) = state.returning[&id];
+        state.observe("factory", &snapshot, false, 100 + design::FLOW_TRANSITION_MS as u64);
+        assert_eq!(state.progress(since), 1.0, "offline restoration must complete");
+        assert_eq!(state.clock, 0, "agent animation still freezes offline");
+        assert_eq!(state.position(id, Stage::Result, egui::vec2(0.0, 100.0), false),
+            egui::vec2(0.0, 100.0), "neighbor reflow must also finish offline");
+        state.accept_result(17, Some("Still offline"), true);
+        assert_eq!(state.returning[&id].0, since);
+        assert_eq!(state.close_errors[&id], "Still offline");
+        state.accept_result(17, None, false);
+        assert!(state.hidden.contains(&id));
+        assert!(!state.close_errors.contains_key(&id));
+    }
+
+    #[test]
+    fn successful_close_stays_hidden_until_the_snapshot_catches_up() {
+        let snapshot = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        let id = snapshot.tickets[0].id;
+        let mut state = FlowState::default();
+        state.accept_started(id, 17);
+        state.accept_result(17, None, false);
+        for _ in 0..3 {
+            assert!(lanes(&snapshot, &state, None).iter().all(|lane|
+                lane.cards.iter().all(|card| card.ticket.id != id)));
+        }
+        assert!(!state.accept_requests.contains_key(&17));
+        assert!(state.close_errors.is_empty());
+    }
+
+    #[test]
+    fn externally_removed_card_keeps_an_exit_visual_and_reflows_its_lane() {
+        let mut snapshot = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        snapshot.tickets[0].status = TicketState::WaitingAcceptance;
+        let ticket = snapshot.tickets[0].clone();
+        let mut state = FlowState::default();
+        state.changed_lanes(&lanes(&snapshot, &state, None));
+        state.visible.insert(ticket.id, DepartingCard {
+            ticket: ticket.clone(), position: egui::vec2(800.0, 100.0),
+            size: design::FLOW_CARD_SIZE, since: 0,
+            activity: None,
+        });
+        snapshot.tickets.clear();
+        state.reconcile_cards(&BTreeSet::new());
+        assert!(state.departures.contains_key(&ticket.id));
+        assert!(state.changed_lanes(&lanes(&snapshot, &state, None))[Stage::Result as usize]);
+        state.clock = design::FLOW_TRANSITION_MS as u64;
+        state.dismissal_clock = design::FLOW_TRANSITION_MS as u64;
+        state.reconcile_cards(&BTreeSet::new());
+        assert!(state.departures.is_empty());
+    }
+
+    #[test]
     fn acceptance_checkmark_submits_once_from_overview_and_list_without_opening_the_intent() {
         for page in [Page::Overview, Page::Tasks] {
             let mut app = crate::tests::fixture();
@@ -2838,6 +3128,59 @@ mod tests {
         // The accepted result leaves; the older result's priority does not move it up.
         s.tickets[1].status = TicketState::Accepted;
         assert_eq!(order(&s), [second.id, third.id]);
+    }
+
+    #[test]
+    fn overview_loading_shell_stays_still_without_scrollbars() {
+        use egui::emath::GuiRounding;
+        for pixels_per_point in [1.0, 1.25, 1.5, 2.0] {
+            let mut app = crate::tests::fixture();
+            app.settings.page = Page::Overview;
+            app.connecting = true;
+            app.online = false;
+            app.error = None;
+            let ctx = app.backend.context().clone();
+            let mut previous = None;
+            for index in 0..8 {
+                // Exercise both initial connection and reconnecting with old data.
+                if index == 4 { app.snapshot = None; }
+                let mut input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(973.3, 617.7))),
+                    events: vec![egui::Event::PointerMoved(egui::pos2(950.0, 590.0))],
+                    time: Some(index as f64 * 0.04),
+                    ..Default::default()
+                };
+                input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap()
+                    .native_pixels_per_point = Some(pixels_per_point);
+                let output = ctx.run(input, |ctx| app.draw_shell(ctx));
+                assert!(crate::skeleton::tests::overview_visible(&output));
+                let viewport = output.shapes.iter().find_map(|entry| match &entry.shape {
+                    egui::Shape::Rect(rect) if rect.rect.height() == 54.0
+                        && rect.fill == design::FLOW_HEADER_FILL => Some(entry.clip_rect),
+                    _ => None,
+                }).unwrap();
+                let mut geometry = Vec::new();
+                for entry in &output.shapes {
+                    let egui::Shape::Rect(rect) = &entry.shape else { continue };
+                    if !rect.rect.intersect(entry.clip_rect).intersect(viewport).is_positive()
+                        || rect.rect.contains_rect(viewport) { continue; }
+                    let fill = rect.fill;
+                    assert!(fill == design::FLOW_HEADER_FILL
+                        || fill == Color32::from_rgb(27, 31, 39)
+                        || ((43..=53).contains(&fill.r())
+                            && fill.g() == fill.r() + 5 && fill.b() == fill.r() + 12),
+                        "unexpected non-placeholder rectangle in loading viewport: {rect:?}");
+                    // Header font metrics can settle on the first scaled frame.
+                    // The placeholders must stay fixed within the content viewport.
+                    geometry.push(rect.rect.translate(-viewport.min.to_vec2())
+                        .round_to_pixels(pixels_per_point));
+                }
+                if let Some(previous) = &previous {
+                    assert_eq!(&geometry, previous, "loading shell must not shift between frames");
+                }
+                previous = Some(geometry);
+            }
+        }
     }
 
     #[test]

@@ -150,7 +150,12 @@ async fn main() -> Result<()> {
                 tokio::time::sleep(delay).await;
                 if stopping.load(std::sync::atomic::Ordering::Relaxed) { break; }
                 let store = store.clone();
-                match tokio::task::spawn_blocking(move || store.advance_input_purges_step()).await {
+                match tokio::task::spawn_blocking(move || {
+                    // Run both maintenance units even if one must retry.
+                    let purge=store.advance_input_purges_step();
+                    let normalization=store.advance_history_attachment_normalization();
+                    purge.and_then(|active|normalization.map(|converted|active || converted))
+                }).await {
                     Ok(Ok(active)) => delay = if active { active_delay } else { idle_delay },
                     _ => {
                         delay = idle_delay;

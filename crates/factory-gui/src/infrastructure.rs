@@ -36,7 +36,8 @@ fn opencode_version(status: &OpenCodeStatus) -> Option<&str> {
 
 pub(crate) fn is_opencode_read_transport_issue(issue: &RunnerIssue) -> bool {
     // Runner health formats error chains with `: ` between causes.
-    issue.message.rsplit(": ").next() == Some("OpenCode read transport unavailable")
+    issue.automatically_retried()
+        && issue.message.rsplit(": ").next() == Some("OpenCode read transport unavailable")
 }
 
 pub(crate) fn opencode_read_notice() -> &'static str {
@@ -44,7 +45,7 @@ pub(crate) fn opencode_read_notice() -> &'static str {
 }
 
 pub(crate) fn is_result_delivery_issue(issue: &RunnerIssue) -> bool {
-    issue.is_result_delivery()
+    issue.is_result_delivery() && issue.automatically_retried()
 }
 
 pub(crate) fn result_delivery_notice() -> &'static str {
@@ -1186,15 +1187,19 @@ mod tests {
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let id = snapshot.runners[0].id;
         snapshot.runners[0].issues = vec![factory_protocol::RunnerIssue {
+            retrying: None,
             operation: "Command 123".into(),
             message: "OpenCode read transport unavailable".into(),
         }, factory_protocol::RunnerIssue {
+            retrying: None,
             operation: "Command polling and maintenance".into(),
             message: "Reading session: OpenCode read transport unavailable".into(),
         }, factory_protocol::RunnerIssue {
+            retrying: None,
             operation: "Result delivery 123".into(),
             message: "Snapshot upload failed: HTTP 500".into(),
         }, factory_protocol::RunnerIssue {
+            retrying: None,
             operation: "Command 123".into(),
             message: "Uploading snapshot bundle for command 123: Factory nicht erreichbar".into(),
         }];
@@ -1235,6 +1240,7 @@ mod tests {
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let id = snapshot.runners[0].id;
         snapshot.runners[0].issues = vec![factory_protocol::RunnerIssue {
+            retrying: Some(false),
             operation: "Command 123".into(), message: "Workspace storage full".into(),
         }];
         let graph = workers(&app, app.settings.project, false, now_ms());
@@ -1256,8 +1262,10 @@ mod tests {
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let id = snapshot.runners[0].id;
         snapshot.runners[0].issues = vec![RunnerIssue {
+            retrying: None,
             operation: "Result delivery 123".into(), message: "Factory nicht erreichbar".into(),
         }, RunnerIssue {
+            retrying: None,
             operation: "Command 123".into(),
             message: "Uploading snapshot bundle for command 123: Factory nicht erreichbar".into(),
         }];
@@ -1271,6 +1279,7 @@ mod tests {
         assert_eq!(node.status, crate::tr!("Ergebnisübertragung ausstehend"));
         assert!(node.service.as_ref().unwrap().contains(result_delivery_notice()));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.push(RunnerIssue {
+            retrying: Some(false),
             operation: "Command 456".into(), message: "Workspace storage full".into(),
         });
         assert_eq!(read(&app).color, RED);
@@ -1282,14 +1291,43 @@ mod tests {
     }
 
     #[test]
-    fn automatic_runner_retries_are_yellow_but_execution_errors_stay_red() {
-        let mut issues = vec![RunnerIssue { operation: "Direct cleanup".into(), message: "HTTP 503".into() },
-            RunnerIssue { operation: "Command 123".into(), message: "OpenCode read transport unavailable".into() }];
+    fn automatic_runner_retries_are_yellow_but_stopped_recovery_stays_red() {
+        let mut issues = vec![RunnerIssue { retrying: None, operation: "Direct cleanup".into(), message: "HTTP 503".into() },
+            RunnerIssue { retrying: None, operation: "Command 123".into(), message: "OpenCode read transport unavailable".into() }];
         assert_eq!(runner_issue_status(&issues).unwrap().1, AMBER);
-        issues.push(RunnerIssue { operation: "Command 456".into(), message: "Workspace storage full".into() });
+        issues.push(RunnerIssue { retrying: Some(false), operation: "Command 456".into(), message: "Workspace storage full".into() });
         assert_eq!(runner_issue_status(&issues).unwrap().1, RED);
         issues.clear();
         assert!(runner_issue_status(&issues).is_none());
+        for (operation, message) in [("Result delivery 123", "Factory nicht erreichbar"),
+            ("Command 123", "OpenCode read transport unavailable")] {
+            let issue = RunnerIssue { operation: operation.into(), message: message.into(), retrying: Some(false) };
+            assert!(!is_result_delivery_issue(&issue));
+            assert!(!is_opencode_read_transport_issue(&issue));
+            assert_eq!(runner_issue_status(&[issue]).unwrap().1, RED);
+        }
+    }
+
+    #[test]
+    fn retry_recovery_cycles_never_show_a_red_runner() {
+        let mut app = live_fixture();
+        let id = app.snapshot.as_ref().unwrap().runners[0].id;
+        let read = |app: &App| {
+            let graph = workers(app, app.settings.project, false, now_ms());
+            graph.columns.iter().flat_map(|(_, nodes)| nodes)
+                .find(|node| node.id == runner_key(id)).unwrap().color
+        };
+        for (operation, retrying) in [("Command receive", None), ("Command wait 123", None),
+            ("Command 123", None), ("New retry operation", Some(true))] {
+            for _ in 0..10 {
+                Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues = vec![RunnerIssue {
+                    operation: operation.into(), message: "Factory nicht erreichbar".into(), retrying,
+                }];
+                assert_eq!(read(&app), AMBER);
+                Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.clear();
+                assert_eq!(read(&app), GREEN);
+            }
+        }
     }
 
     #[test]
@@ -1323,7 +1361,7 @@ mod tests {
         let project = app.settings.project.unwrap();
         for (frame, (behind, blocked, syncing, color, label)) in [
             (3, 0, false, AMBER, "3 Projekte hinterher"),
-            (3, 1, false, RED, "3 Projekte hinterher · Sync blockiert"),
+            (3, 1, false, AMBER, "3 Projekte hinterher · Sync blockiert"),
             (3, 1, true, BLUE, "3 Projekte hinterher · Sync blockiert · Andere Syncs laufen"),
             (3, 0, true, BLUE, "3 Projekte hinterher · Sync läuft"),
             (0, 0, false, GREEN, "Sync aktuell"),

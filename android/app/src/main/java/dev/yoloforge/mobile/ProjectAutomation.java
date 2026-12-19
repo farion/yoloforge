@@ -34,6 +34,7 @@ final class ProjectAutomation {
             case "opencode_unavailable" -> "Die Factory erreicht OpenCode nicht. Ein automatischer Wiederholungsversuch folgt.";
             case "archive_failed" -> "Der Integrator-Verlauf konnte nicht gespeichert werden. Prüfe Factory-Speicher und Log.";
             case "git_failed" -> "Git-Integration fehlgeschlagen. Prüfe Factory-Log und Git-Speicher. Ein automatischer Wiederholungsversuch folgt.";
+            case "validation_failed" -> "Validierung fehlgeschlagen";
             default -> "Integrator meldet: "+code;
         };
     }
@@ -54,15 +55,21 @@ final class ProjectAutomation {
         boolean complete(){return metadata!=null&&"integrated".equals(IntentFlow.child(metadata,"progress").optString("status"));}
         String title(){
             if(metadata==null){
+                for(TimelineEntry step:steps.values())
+                    if("validations".equals(step.kind))return validationTitle("",step.value.optLong("integration"));
                 if(!steps.isEmpty()&&"git_operations".equals(steps.values().iterator().next().kind))
                     return "Sync durchführen";
-                return "Sync reparieren";
+                if(key.startsWith("integration/"))return "Integration #"+key.substring(12)+" verarbeiten";
+                return "Integrator-Auftrag";
             }
             String title=IntentFlow.field(metadata,"title");
             String source=metadata.optString("source");
             String name=IntentFlow.field(metadata,"source_name");
             if(name.isEmpty())name=source.substring(source.indexOf('/')+1);
             String intentKey=IntentFlow.field(metadata,"intent_key");
+            String validation=IntentFlow.child(metadata,"progress").optString("validation_state");
+            if("queued".equals(validation)||"running".equals(validation))
+                return validationTitle(intentKey,metadata.optLong("integration"));
             if(!title.isEmpty()||!intentKey.isEmpty())return (intentKey.isEmpty()?"Intent":intentKey)+" „"+title+"“ integrieren";
             if(source.startsWith("desktop/")||source.startsWith("personal/")||source.startsWith("merger/"))
                 return ("conflict".equals(IntentFlow.child(metadata,"progress").optString("status"))?"Sync reparieren":"Sync durchführen")+" · "+name+" · #"+metadata.optLong("integration");
@@ -86,6 +93,9 @@ final class ProjectAutomation {
                 &&IntentFlow.field(IntentFlow.child(metadata,"progress"),"blocker").isEmpty()
                 &&!IntentFlow.child(metadata,"progress").optBoolean("working");
         }
+    }
+    private static String validationTitle(String intentKey,long integration){
+        return intentKey.isEmpty()?"Integration #"+integration+" validieren":intentKey+" für die Integration validieren";
     }
     /** Insertion-ordered presentation cache. Updates replace facts, never parent rows. */
     static final class TaskList {
@@ -177,7 +187,8 @@ final class ProjectAutomation {
                 });
                 if("validations".equals(kind))time=value.optLong("queued_ms",time);
                 entries.add(new TimelineEntry(kind,value,time));
-                if("validations".equals(kind)&&List.of("failed","script_error").contains(value.optString("state"))&&!value.isNull("finished_ms"))
+                if("validations".equals(kind)&&List.of("failed","script_error").contains(value.optString("state"))&&!value.isNull("finished_ms")
+                    &&List.of("repair_product","repair_scripts","repair_integration").contains(value.optString("next_action")))
                     entries.add(new TimelineEntry("validation_handoff",value,value.optLong("finished_ms")));
             }
         }
@@ -320,6 +331,7 @@ final class ProjectAutomation {
             case "repair_integration" -> "Integrator integriert die Skriptreparatur";
             case "repair_scripts" -> "Integrator repariert die fehlgeschlagene Validierung";
             case "runner_reconnect" -> "Runner-Verbindung unterbrochen; Validierung wird erneut ausgeführt";
+            case "validation_failed" -> "Validierung fehlgeschlagen";
             case "diagnosing" -> "Wartet auf den Integrator";
             default -> action;
         };

@@ -29,6 +29,7 @@ impl r2d2::ManageConnection for Manager {
         let mut connection = Connection::connect(self.0.url.clone())?;
         connection.work_wakeups = Some(self.0.work_wakeups.clone());
         connection.execute_batch(&self.0.setup)?;
+        connection.normalized_history.set(true);
         if self.1 {
             connection.execute_batch("SET default_transaction_read_only=on")?;
         }

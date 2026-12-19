@@ -91,7 +91,13 @@ impl Lease {
                         runner,
                         &Heartbeat {
                             claude_usage: registration.claude_usage.then(|| quota.borrow().clone()).flatten(),
-                            issues: registration.runner_health.then(|| health.issues()),
+                            issues: registration.runner_health.then(|| {
+                                let mut issues = health.issues();
+                                if !registration.runner_health_retrying {
+                                    for issue in &mut issues { issue.retrying = None; }
+                                }
+                                issues
+                            }),
                             claude_catalog,
                             resources: registration.resource_telemetry.then(factory_platform::resources::latest).flatten(),
                             registration_id: registration.registration_id,
@@ -275,6 +281,7 @@ mod tests {
 
     fn registration() -> Registration {
         Registration {
+            runner_health_retrying: false,
             runner_health: false,
             claude_catalog: false,
             claude_usage: false,
@@ -290,6 +297,7 @@ mod tests {
         let mut server = Server::start().await;
         let mut registration = registration();
         registration.runner_health = true;
+        registration.runner_health_retrying = true;
         let health = super::super::health::Health::default();
         health.record("Snapshot upload", &Err::<(), _>(anyhow::anyhow!("HTTP 500: bundle rejected")));
         let _lease = Lease::spawn(server.client.clone(), RunnerId::new(), None, true,
@@ -300,6 +308,26 @@ mod tests {
         health.record("Snapshot upload", &Ok::<_, anyhow::Error>(()));
         let (body, reply) = timeout(TEST_TIMEOUT, server.requests.recv()).await.unwrap().unwrap();
         assert_eq!(body.issues, Some(vec![]));
+        reply.send(Ok(registration)).unwrap();
+    }
+
+    #[tokio::test]
+    async fn retry_state_is_omitted_until_server_supports_it() {
+        let mut server = Server::start().await;
+        let mut registration = registration();
+        registration.runner_health = true;
+        let health = super::super::health::Health::default();
+        health.command("Command receive", &Err::<(), _>(anyhow::anyhow!("Factory nicht erreichbar")));
+        let _lease = Lease::spawn(server.client.clone(), RunnerId::new(), None, true,
+            registration.clone(), health, TEST_INTERVAL, TEST_INTERVAL);
+        let (body, reply) = timeout(TEST_TIMEOUT, server.requests.recv()).await.unwrap().unwrap();
+        let issue = body.issues.unwrap().pop().unwrap();
+        assert_eq!(issue.retrying, None);
+        assert!(serde_json::to_value(issue).unwrap().get("retrying").is_none());
+        registration.runner_health_retrying = true;
+        reply.send(Ok(registration.clone())).unwrap();
+        let (body, reply) = timeout(TEST_TIMEOUT, server.requests.recv()).await.unwrap().unwrap();
+        assert_eq!(body.issues.unwrap()[0].retrying, Some(true));
         reply.send(Ok(registration)).unwrap();
     }
 

@@ -117,6 +117,7 @@ async fn discard(journal: &Journal, args: &Args, job: InputPurgeJob) -> Result<(
                 tokio::task::block_in_place(|| crate::input_files::cleanup(Path::new(&execution.workspace.path), item.id))?;
             }
             tokio::task::block_in_place(|| purge_spool(&effective, item.id))?;
+            tokio::task::block_in_place(|| journal.remove_conversation_archive(item.id))?;
         }
         tokio::task::block_in_place(|| {
             journal.db.execute_batch("PRAGMA secure_delete=ON;")?;

@@ -184,14 +184,26 @@ pub(super) fn try_documented_form(tx: &Transaction<'_>, q: &Question) -> Result<
     }
 }
 
+fn needs_tick(state: QuestionState, outcome: Option<&str>) -> bool {
+    match outcome {
+        Some("pending") => true, // Also settle evaluations whose question was answered meanwhile.
+        Some(_) => false,
+        None => state==QuestionState::Pending,
+    }
+}
+
 pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     let questions = super::structured_storage::query_questions(
         tx,
         &format!(
             "SELECT {} FROM questions q JOIN commands c ON c.id=q.command_id
              LEFT JOIN command_agents ca ON ca.command_id=c.id JOIN streams s ON s.id=c.stream_id
-             WHERE s.project_id=$1 AND NOT COALESCE(ca.read_only,false) AND COALESCE(ca.role,'')<>'merger'
-               AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
+              WHERE s.project_id=$1 AND NOT COALESCE(ca.read_only,false) AND COALESCE(ca.role,'')<>'merger'
+                AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
+                AND NOT EXISTS(SELECT 1 FROM question_evaluations e
+                    WHERE e.question_id=q.id AND e.outcome<>'pending')
+                AND (q.state='pending' OR EXISTS(SELECT 1 FROM question_evaluations e
+                    WHERE e.question_id=q.id AND e.outcome='pending'))
              ORDER BY q.rowid NULLS FIRST",
             super::structured_storage::QUESTION_HEADER_COLS,
         ),
@@ -220,13 +232,16 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         }
     }
     for q in questions {
+        let previous = evals.remove(&q.id.to_string());
+        if !needs_tick(q.state,previous.as_ref().map(|evaluation|evaluation.outcome.as_str())) {
+            continue;
+        }
         let target=command(tx,q.command_id)?;
         // Fixed auxiliary postprocessing and question evaluators must never
         // recursively launch other model jobs through their own questions.
         if !target.agent_spec.as_ref().is_some_and(|spec|super::agent_policy::question_source(&spec.role)) {
             continue;
         }
-        let previous = evals.remove(&q.id.to_string());
         if super::agent_handoff::is_request(&q.external) { continue; }
         if q.orchestration_note == "human: automatic question evaluation timed out" {
             continue;
@@ -359,6 +374,18 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         return Ok(());
     }
     Ok(())
+}
+
+#[test]
+fn stateless_question_tick_skips_finished_history_but_settles_pending_evaluations() {
+    for state in [QuestionState::Pending,QuestionState::AnswerQueued,QuestionState::Answered,
+        QuestionState::Unknown,QuestionState::Rejected] {
+        assert_eq!(needs_tick(state,None),state==QuestionState::Pending);
+        assert!(needs_tick(state,Some("pending")));
+        for outcome in ["human: approval required","discarded: permission no longer pending","answer queued"] {
+            assert!(!needs_tick(state,Some(outcome)));
+        }
+    }
 }
 fn valid_reason(reason: &str) -> bool {
     !reason.trim().is_empty() && reason.len() <= 512 && !reason.chars().any(|c| c.is_control())

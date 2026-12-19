@@ -2798,6 +2798,7 @@ impl QuestionAnswer {
 
 #[derive(Default)]
 pub(crate) struct SessionPromptFooter {
+    pub(crate) interrupt_hint: bool,
     offer_delivery: bool,
     delivery: Option<PromptDelivery>,
     pub(crate) details: String,
@@ -2867,6 +2868,15 @@ impl SessionPromptFooter {
                 }
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                if self.interrupt_hint {
+                    ui.label(egui::RichText::new(crate::tr!("esc nochmal drücken für Abbruch"))
+                        .monospace().color(crate::app::PURPLE));
+                    if !self.details.is_empty() {
+                        ui.add(egui::Label::new(egui::RichText::new(&self.details).monospace().color(MUTED)).truncate())
+                            .on_hover_text(&self.details);
+                    }
+                    return;
+                }
                 self.indicator = Some(crate::conversation::WorkingIndicator::reserve(ui));
                 if let Some((label, color)) = self.status.as_ref() {
                     let mut details = egui::text::LayoutJob::default();
@@ -2887,7 +2897,7 @@ impl SessionPromptFooter {
     }
 
     pub(crate) fn ensure_visible(&mut self, ui: &mut egui::Ui) {
-        if self.indicator.is_none() {
+        if self.indicator.is_none() && !self.interrupt_hint {
             egui::Frame::new().inner_margin(crate::conversation::SURFACE_INSET)
                 .show(ui, |ui| self.row(ui, None));
         }
