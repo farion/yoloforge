@@ -57,6 +57,28 @@ Desktop and Android tests use the same
 `shared/interactive-session-states.json` protocol fixtures. Desktop checks
 German and English labels; native message content remains untouched.
 
+## Conversational completion and background delivery
+
+Runner Chats, Intent discussions and manually continued Implementer turns
+release their native session after local finalization and a terminal Factory
+result receipt. They do not wait for remote archive, attachment or Git-bundle
+delivery. Initial workspace preparation and explicit review/integration keep
+their own safety checks.
+
+Before reporting that receipt, the Runner captures the idle native session
+and its child sessions into an immutable local SQLite archive. It uses the
+existing typed native archive adapter and spools media before another turn
+can change the worktree. Pre-send failures capture an empty archive instead
+of reading an older turn. Local capture failures retain the turn and report
+the concrete error for automatic retry.
+
+The existing archive backfill worker sends bounded pages from this immutable
+source, retaining the exact delivery outbox across lost receipts and restarts.
+It does not reread the continuing native conversation. Archive delivery owns
+only the old command, not the live session or stream, so slow transfers cannot
+block the next command. Snapshot conversion still waits for the required bundle;
+ordinary chat input does not. Input purges include the local archive source.
+
 ## Role-specific responsibilities
 
 Agent instructions, permissions, models, MCP access, repository choice,
