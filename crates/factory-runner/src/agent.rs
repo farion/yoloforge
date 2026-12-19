@@ -905,7 +905,9 @@ async fn advance(
         }
         let rules = permissions.as_mut().and_then(|rules| rules.as_array_mut())
             .context("Session permissions must be an array")?;
-        rules.push(serde_json::json!({"action":"question","resource":"*","effect":"deny"}));
+        if reviewed_merger(&command) {
+            rules.push(serde_json::json!({"action":"question","resource":"*","effect":"deny"}));
+        }
         if spec.role == factory_protocol::directs::ROLE {
             rules.push(serde_json::json!({"action":factory_protocol::directs::INTENT_APPROVAL,"resource":"*","effect":"ask"}));
             rules.push(serde_json::json!({"action":factory_protocol::directs::PROPOSE_FINISH,"resource":"*","effect":"ask"}));
@@ -1640,7 +1642,8 @@ async fn advance(
             if client.active(&session_id).await? {
                 return Ok(progress(&command, AgentPhase::Running, "OpenCode execution active"));
             }
-            if manual_session || spec.manual_turn || spec.discussion {
+            if !factory_protocol::directs::is_chat(&command)
+                && (manual_session || spec.manual_turn || spec.discussion) {
                 let session = client.session(&session_id).await?.context("OpenCode session missing")?;
                 let signal = factory_opencode::turn_signal::TurnSignal::parse(&session["metadata"]["factory_turn_signal"]);
                 let mut valid = None;
@@ -2961,18 +2964,21 @@ mod tests {
             }
             assert_eq!(info_reads.load(Ordering::SeqCst), 4, "after a failed pass the next attempt checks OpenCode again");
             assert_eq!(posts.load(Ordering::SeqCst), 0);
+            let native_chat = role == Some(factory_protocol::directs::ROLE);
+            let signal_repairs = if native_chat { 0 } else { 3 };
             for repair_mode in [29, 32, 33] {
                 mode.store(repair_mode, Ordering::SeqCst);
                 let repaired = step(&journal, &mut record, &args, None).await.unwrap();
-                assert_eq!(repaired.phase, AgentPhase::Running, "Missing, invalid and stale signals must trigger repair, never idle");
-                assert!(repaired.summary.contains("automatisch"));
+                assert_eq!(repaired.phase, if native_chat { AgentPhase::Succeeded } else { AgentPhase::Running },
+                    "A Chat ends with its native answer; Factory metadata applies only to Factory roles");
+                if !native_chat { assert!(repaired.summary.contains("automatisch")); }
                 let completed = step(&journal, &mut record, &args, None).await.unwrap();
                 assert_eq!(completed.phase, AgentPhase::Succeeded,
                     "A completed response asking for input must release the command, not block archiving");
                 assert_eq!(completed.summary, "Finished and tested",
                     "Attention metadata must not replace the completed answer");
             }
-            assert_eq!(posts.load(Ordering::SeqCst), 3);
+            assert_eq!(posts.load(Ordering::SeqCst), signal_repairs);
             // A legacy/deferred send waits for the current command's final
             // archive. Its completed needs_input turn must not wait for that
             // same send forever. No new OpenCode prompt is posted here.
@@ -3001,13 +3007,13 @@ mod tests {
             let settled = step(&journal, &mut record, &args, Some((&factory, registration))).await.unwrap();
             assert_eq!(settled.phase, AgentPhase::Succeeded, "Finalize the old turn to unblock the accepted message");
             assert_eq!(settled.summary, "Finished and tested");
-            assert_eq!(posts.load(Ordering::SeqCst), 3, "Do not replay or invent an OpenCode prompt");
+            assert_eq!(posts.load(Ordering::SeqCst), signal_repairs, "Do not replay or invent an OpenCode prompt");
             factory_server.abort();
             mode.store(31, Ordering::SeqCst);
             let idle = step(&journal, &mut record, &args, None).await.unwrap();
             assert_eq!(idle.phase, AgentPhase::Succeeded);
             assert_eq!(idle.summary, "Finished and tested", "The signal must not alter the original answer");
-            assert_eq!(posts.load(Ordering::SeqCst), 3);
+            assert_eq!(posts.load(Ordering::SeqCst), signal_repairs);
             // Existing runners may have persisted the old, nonterminal
             // WaitingInput projection for this already completed response.
             record.command.agent_progress = Some(progress(&record.command,
@@ -3025,7 +3031,7 @@ mod tests {
             mode.store(35, Ordering::SeqCst);
             assert_eq!(step(&journal, &mut restored, &args, None).await.unwrap().phase,
                 AgentPhase::WaitingInput, "A native form still owns an unfinished turn");
-            assert_eq!(posts.load(Ordering::SeqCst), 3,
+            assert_eq!(posts.load(Ordering::SeqCst), signal_repairs,
                 "Recovery must not replay prompts, repair valid metadata or invent form answers");
             server.abort();
             return;
