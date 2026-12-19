@@ -2936,6 +2936,17 @@ mod tests {
             assert_eq!(button.left() - card.right(), design::INTENT_ACCEPT_GAP);
             assert_eq!(button.top(), card.top());
             assert_eq!(button.bottom(), card.bottom());
+            let check = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == egui_phosphor::regular::CHECK
+                    && button.contains(text.pos) => Some(text),
+                _ => None,
+            }).unwrap();
+            let ink = check.galley.mesh_bounds.translate(check.pos.to_vec2());
+            assert!((ink.center().x - button.center().x).abs() < 0.01);
+            assert!((ink.center().y - button.center().y).abs() < 0.01);
+            assert_eq!(check.fallback_color, crate::app::PURPLE);
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(rect) if rect.rect == card && rect.stroke.color == check.fallback_color)));
             if page == Page::Overview {
                 let card: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-flow-task", id)))).unwrap();
                 assert!(!card.intersects(button));
