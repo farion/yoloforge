@@ -1155,6 +1155,8 @@
   "Intent abgeschlossen": ["Intent abgeschlossen", "Intent completed"],
   "Ergebnis liegt vor. Der Session-Verlauf wird noch gespeichert.": ["Ergebnis liegt vor. Der Session-Verlauf wird noch gespeichert.", "The result is available. The session history is still being saved."],
   "Wartend": ["Wartend", "Waiting"],
+  "Aktivität": ["Aktivität", "Activity"],
+  "Handlungsbedarf": ["Handlungsbedarf", "Action required"],
   "{queue} eingereiht · {waiting} wartend": ["{queue} eingereiht · {waiting} wartend", "{queue} queued · {waiting} waiting"],
   "Bilder": ["Bilder", "Images"],
   "Die Bildauswahl ist noch geöffnet.": ["Die Bildauswahl ist noch geöffnet.", "The image picker is still open."],

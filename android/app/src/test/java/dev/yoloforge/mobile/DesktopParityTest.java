@@ -11,10 +11,10 @@ public final class DesktopParityTest {
     @Test public void resourceMemorySeparatesOwnProcessAndChildrenWithoutInventingLegacyValues() throws Exception {
         JSONObject usage=new JSONObject().put("process_memory_bytes",358L*1024*1024)
             .put("own_process_memory_bytes",98L*1024*1024);
-        assertEquals(java.util.List.of("RAM 98 MiB (358 MiB)"),
+        assertEquals(java.util.List.of("CPU — · Host —","RAM 98 MiB (358 MiB)","Host-RAM: — / —"),
             Infrastructure.resourceFacts(java.util.List.of(),usage,true));
         usage.remove("own_process_memory_bytes");
-        assertEquals(java.util.List.of("RAM — (358 MiB)"),
+        assertEquals(java.util.List.of("CPU — · Host —","RAM — (358 MiB)","Host-RAM: — / —"),
             Infrastructure.resourceFacts(java.util.List.of(),usage,true));
         assertEquals(java.util.List.of("RAM: Stand veraltet"),
             Infrastructure.resourceFacts(java.util.List.of(),usage,false));
