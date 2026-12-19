@@ -608,22 +608,7 @@ final class OpenCodeTranscript {
         String note=string(row,"orchestration_note");
         boolean completed=transferred&&"succeeded".equals(string(command,"state"));
         if(!completed&&!note.isEmpty())line(block,note,MUTED);
-        StringBuilder details=new StringBuilder();
-        JSONObject external=row.optJSONObject("external");
-        if(external!=null)handoffFields(details,context.getString(R.string.open_code_handoff_request),external.opt("payload"),0);
-        if(!row.isNull("answer"))handoffFields(details,context.getString(R.string.open_code_handoff_decision),row.opt("answer"),0);
-        if(details.length()>0){
-            block.addView(collapsible(context.getString(R.string.open_code_details),true,messageKey+"/details",null,
-                body->{
-                    if(completed&&!note.isEmpty())line(body,note,MUTED);
-                    line(body,details.toString(),MUTED);
-                }));
-        }
         addLogBlock(block);
-    }
-
-    private static void handoffFields(StringBuilder text,String label,Object value,int depth){
-        payloadFields(text,label,value,depth,false);
     }
 
     static String diagnosticFields(Object payload){

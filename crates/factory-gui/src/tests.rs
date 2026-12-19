@@ -2283,35 +2283,10 @@ fn factory_handoff_control_never_asks_the_user_for_an_answer_or_a_second_click()
         assert!(!text.contains("Berechtigung"));
         assert!(!text.contains("Antwort gespeichert"));
 
-        let pos=output.shapes.iter().find_map(|s|match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == crate::tr!("OpenCode-Details") =>
-                Some(t.pos + t.galley.rect.center().to_vec2()),
-            _ => None,
-        }).expect("Handoff details disclosure");
-        let click=||{
-            render(vec![egui::Event::PointerMoved(pos)]);
-            for pressed in [true,false] {
-                render(vec![egui::Event::PointerButton {
-                    pos, button:egui::PointerButton::Primary, pressed, modifiers:egui::Modifiers::NONE,
-                }]);
-            }
-            transcript_text(&render(vec![]))
-        };
-        let text=click();
-        assert!(text.contains(factory_handoff_status(&question)));
-        if !note.is_empty() { assert!(text.contains(note)); }
-        assert!(text.contains("action: factory_handoff"));
-        assert!(text.contains("id: call_native"));
-        assert!(text.contains("1: call_native"));
-        if let Some(decision)=decision {
-            assert!(text.contains(&format!("decision: {decision}")));
-        } else {
-            assert!(!text.contains("decision:"));
-        }
-        assert!(!text.contains("\"action\":"));
-        let text=click();
-        assert!(!text.contains("call_native"));
-        assert!(text.contains(factory_handoff_status(&question)));
+        assert!(!text.contains(crate::tr!("OpenCode-Details")));
+        assert!(!text.contains("action: factory_handoff"));
+        assert!(!text.contains(crate::tr!("OpenCode-Anfrage")));
+        assert!(!text.contains(crate::tr!("Factory-Entscheidung")));
     }
 }
 

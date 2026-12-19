@@ -979,10 +979,6 @@ pub fn question(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>) {
     question_with_composer(ui, question, app, None);
 }
 
-fn handoff_fields(text: &mut String, label: &str, value: &Value, depth: usize) {
-    payload_fields(text, label, value, depth, false);
-}
-
 fn payload_fields(text: &mut String, label: &str, value: &Value, depth: usize, decode_body: bool) {
     if decode_body && matches!(label, "body" | "responseBody") {
         if let Some(body) = value.as_str().and_then(|body| serde_json::from_str::<Value>(body).ok())
@@ -1051,11 +1047,6 @@ pub(crate) fn question_with_composer(ui: &mut egui::Ui, question: &Question, app
         let transferred = snapshot.is_some_and(|snapshot| snapshot.commands.iter().any(|next|
             next.agent_spec.as_ref().is_some_and(|spec| spec.role == "reviewer" && spec.review_source == Some(question.command_id))));
         let status = crate::model::factory_handoff_receipt(question, command, transferred);
-        let mut details = String::new();
-        handoff_fields(&mut details, crate::tr!("OpenCode-Anfrage"), &question.external.payload, 0);
-        if let Some(answer) = &question.answer {
-            handoff_fields(&mut details, crate::tr!("Factory-Entscheidung"), answer, 0);
-        }
         let completed = transferred && command.is_some_and(|c| c.state == CommandState::Succeeded);
         let active = command.is_none_or(|c| matches!(c.state,CommandState::Pending | CommandState::Accepted))
             && matches!(question.state, QuestionState::Pending | QuestionState::AnswerQueued | QuestionState::Rejected)
@@ -1072,19 +1063,10 @@ pub(crate) fn question_with_composer(ui: &mut egui::Ui, question: &Question, app
             if !completed && !question.orchestration_note.is_empty() {
                 read_text(ui, &question.orchestration_note, true);
             }
-            egui::CollapsingHeader::new(RichText::new(crate::tr!("OpenCode-Details")).monospace().color(MUTED))
-                .id_salt(("factory-handoff-details", question.id))
-                .show(ui, |ui| {
-                    ui.visuals_mut().override_text_color = Some(MUTED);
-                    if completed && !question.orchestration_note.is_empty() {
-                        read_text(ui, &question.orchestration_note, true);
-                    }
-                    read_text(ui, &details, true);
-                });
             ui.add_space(line);
         }).response;
         paint_factory_background(ui, background, block.rect, true);
-        copy_block(ui, &block, || [status.as_str(), &question.orchestration_note, &details]
+        copy_block(ui, &block, || [status.as_str(), if completed { "" } else { &question.orchestration_note }]
             .into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n"));
         return;
     }
