@@ -13811,7 +13811,6 @@ fn opencode_long_factory_prompt_keeps_manual_scroll_position() {
     snapshot.tickets[0].execution_command = Some(root);
     let ticket = snapshot.tickets[0].id;
     app.view_intent_run(ticket, Some(root));
-    app.tabs[0].follow = false;
     let prompt = (0..220).map(|n| format!("Reviewer instruction {n}: Review the current intent and supplied evidence.\n")).collect::<String>();
     app.tabs[0].archives.insert(root, vec![
         Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
@@ -13829,7 +13828,7 @@ fn opencode_long_factory_prompt_keeps_manual_scroll_position() {
     let _ = draw(&mut app, vec![
         egui::Event::PointerMoved(pane.center()),
         egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, -900.0), modifiers: egui::Modifiers::NONE },
+            delta: egui::vec2(0.0, 900.0), modifiers: egui::Modifiers::NONE },
     ]);
     for _ in 0..40 { let _ = draw(&mut app, vec![]); }
     let offset = egui::scroll_area::State::load(&ctx, id).unwrap().offset.y;
