@@ -377,6 +377,9 @@ impl Store {
         self.upload_snapshot_bundle(runner, id, epoch, None, bytes)
     }
     pub fn upload_snapshot_bundle(&self, runner: RunnerId, id: CommandId, epoch: u64, snapshot: Option<&str>, bytes: Vec<u8>) -> Result<BundleReceipt> {
+        self.upload_snapshot_bytes(runner,id,epoch,snapshot,bytes.into())
+    }
+    pub(crate) fn upload_snapshot_bytes(&self, runner: RunnerId, id: CommandId, epoch: u64, snapshot: Option<&str>, bytes: bytes::Bytes) -> Result<BundleReceipt> {
         if bytes.is_empty() || bytes.len() > CHECKPOINT_BUNDLE_LIMIT {
             return Err(StoreError::Invalid(
                 "Checkpoint bundle exceeds 64 MiB limit",
