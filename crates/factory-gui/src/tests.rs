@@ -11034,7 +11034,7 @@ fn overview_menu_shows_activity_only_for_the_selected_project() {
 }
 
 #[test]
-fn sidebar_version_stays_bottom_left_or_scrolls_after_the_menu() {
+fn sidebar_settings_and_version_stay_bottom_left_or_scroll_after_the_menu() {
     let mut app = fixture();
     let ctx = app.backend.context().clone();
     let time = std::cell::Cell::new(0.0);
@@ -11046,6 +11046,7 @@ fn sidebar_version_stays_bottom_left_or_scrolls_after_the_menu() {
     }, |ctx| app.draw_shell(ctx));
     let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
     let version = || rect(egui::Id::new("test-sidebar-version"));
+    let settings = || rect(egui::Id::new(("test-icon-button", Page::Settings.title())));
     let viewport = || rect(egui::Id::new("test-sidebar-viewport"));
     let content_height = || ctx.data(|d| d.get_temp::<f32>(egui::Id::new("test-sidebar-content-height"))).unwrap();
     let last = || rect(egui::Id::new(("test-factory-navigation", Page::Diagnostics)));
@@ -11064,8 +11065,18 @@ fn sidebar_version_stays_bottom_left_or_scrolls_after_the_menu() {
     let _ = draw(&mut app, 900.0, vec![]);
     let output = draw(&mut app, 900.0, vec![]);
     assert!(version().top() > last().bottom());
-    assert_eq!(version().left(), last().left());
-    assert!((viewport().bottom() - version().bottom()).abs() < 1.0, "{:?} {:?}", viewport(), version());
+    assert_eq!(settings().left(), last().left());
+    assert!(settings().right() < version().left());
+    assert!((settings().center().y - version().center().y).abs() < 1.0);
+    assert!((viewport().bottom() - settings().bottom()).abs() < 1.0, "{:?} {:?}", viewport(), settings());
+    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(
+        egui::Id::new(("test-factory-navigation", Page::Settings)))).is_none());
+    let mut text = Vec::new();
+    for shape in &output.shapes {
+        shape_text(&shape.shape, &mut text);
+    }
+    assert!(!text.iter().any(|value| value == Page::Settings.title()));
+    assert!(text.iter().any(|value| value == Page::Settings.icon()));
     assert!((900.0 - viewport().bottom() - 18.0).abs() < 1.0);
     assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
         if version().contains(t.pos) && t.galley.job.text == concat!("YoloForge GUI ", env!("CARGO_PKG_VERSION")))));
@@ -11084,7 +11095,39 @@ fn sidebar_version_stays_bottom_left_or_scrolls_after_the_menu() {
     ]);
     for _ in 0..30 { let _ = draw(&mut app, 360.0, vec![]); }
     assert!(viewport().contains_rect(version()));
+    assert!(viewport().contains_rect(settings()));
     assert!((version().top() - last().bottom() - relative_y).abs() < 1.0);
+
+    let pos = settings().center();
+    let _ = draw(&mut app, 360.0, vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos, button: egui::PointerButton::Primary, pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos, button: egui::PointerButton::Primary, pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    assert!(matches!(app.dialog, Some(Dialog::FactorySettings)));
+    app.dialog = None;
+
+    let _ = draw(&mut app, 900.0, vec![]);
+    let _ = draw(&mut app, 900.0, vec![]);
+    let pos = version().center();
+    let _ = draw(&mut app, 900.0, vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos, button: egui::PointerButton::Primary, pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos, button: egui::PointerButton::Primary, pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    assert!(matches!(app.dialog, Some(Dialog::About)));
 }
 
 #[test]
@@ -12191,7 +12234,7 @@ fn settings_menu_and_copy_use_normal_body_size_and_sidebar_hover_style() {
         text.iter().filter(|label| label.as_str() == title).count()
     };
     let background_titles = count_title(&draw(&mut app, vec![]));
-    assert_eq!(background_titles, 1, "The shell has a single Settings navigation entry");
+    assert_eq!(background_titles, 0, "The shell uses an icon-only Settings button");
     app.set_page(Page::Settings);
     for _ in 0..4 { let _ = draw(&mut app, vec![]); }
     let row = ctx
@@ -12249,8 +12292,7 @@ fn settings_menu_and_copy_use_normal_body_size_and_sidebar_hover_style() {
         1,
         "Section name belongs in the sidebar only"
     );
-    // The background navigation also has a Factory Settings entry. Count the
-    // heading inside the dialog, not the matching label behind the modal.
+    // The Settings title belongs only to the dialog's shared header.
     let modal = ctx.memory(|m| m.area_rect(egui::Id::new("factory-settings-dialog"))).unwrap();
     assert_eq!(
         output.shapes.iter().filter(|shape| matches!(&shape.shape,
@@ -12292,10 +12334,13 @@ fn sidebar_settings_open_a_trimmed_dialog_and_keep_navigation_when_reopened() {
         let _ = draw(&mut app, vec![]);
     }
     let nav = |page| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-factory-navigation", page)))).unwrap();
-    let row = nav(Page::Settings);
+    let row = ctx.data(|d| d.get_temp::<egui::Rect>(
+        egui::Id::new(("test-icon-button", Page::Settings.title())))).unwrap();
     let infrastructure = nav(Page::Infrastructure);
-    assert!(infrastructure.bottom() < row.top() && row.bottom() < nav(Page::Diagnostics).top());
-    assert_eq!(row.x_range(), infrastructure.x_range());
+    assert!(infrastructure.bottom() < nav(Page::Diagnostics).top());
+    assert!(nav(Page::Diagnostics).bottom() < row.top());
+    assert_eq!(row.left(), infrastructure.left());
+    assert_eq!(row.size(), egui::Vec2::splat(design::ICON_BUTTON_SIZE));
     let pos = row.center();
     let _ = draw(
         &mut app,
