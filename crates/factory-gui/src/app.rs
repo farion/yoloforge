@@ -1320,8 +1320,8 @@ impl App {
 
     pub(crate) fn native_prompt_queue(&self, root: CommandId) -> bool {
         self.snapshot.as_ref().is_some_and(|s| server_supports(s, SESSION_PROMPT_QUEUE_CAPABILITY)
-            && s.commands.iter().any(|c| c.session_root() == root && c.state == CommandState::Accepted
-                && c.agent_progress.as_ref().is_some_and(|p| matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput))
+            && s.commands.iter().any(|c| c.session_root() == root && matches!(c.state, CommandState::Pending | CommandState::Accepted)
+                && c.agent_progress.as_ref().is_none_or(|p| matches!(p.phase, AgentPhase::Starting | AgentPhase::Running | AgentPhase::WaitingInput))
                 && (implementer_needs_review_snapshot(c) || c.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn || spec.discussion
                     || factory_protocol::directs::is_manual_role(&spec.role)))
                 && s.runners.iter().any(|runner| runner.id == c.runner_id

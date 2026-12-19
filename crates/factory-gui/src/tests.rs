@@ -2319,6 +2319,19 @@ fn factory_handoff_control_never_asks_the_user_for_an_answer_or_a_second_click()
 
 #[test]
 fn running_session_accepts_multiple_native_followups_without_creating_intents() {
+    session_accepts_multiple_native_followups(CommandState::Accepted, Some(AgentPhase::Running));
+}
+
+#[test]
+fn starting_session_accepts_multiple_native_followups_without_waiting_for_runner() {
+    for state in [CommandState::Pending, CommandState::Accepted] {
+        for phase in [None, Some(AgentPhase::Starting)] {
+            session_accepts_multiple_native_followups(state, phase);
+        }
+    }
+}
+
+fn session_accepts_multiple_native_followups(state: CommandState, phase: Option<AgentPhase>) {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let project=snapshot.projects[0].id;
@@ -2331,7 +2344,9 @@ fn running_session_accepts_multiple_native_followups_without_creating_intents() 
     let root = command.session_root();
     command.agent_spec.as_mut().unwrap().manual_turn = false;
     command.agent_spec.as_mut().unwrap().factory_handoff = true;
-    command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    command.state = state;
+    if let Some(phase) = phase { command.agent_progress.as_mut().unwrap().phase = phase; }
+    else { command.agent_progress = None; }
     snapshot.questions.clear();
     snapshot.server_capabilities.extend([SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into(), SESSION_PROMPT_STEERING_CAPABILITY.into()]);
     snapshot.runners[0].capabilities.extend([SESSION_PROMPT_QUEUE_CAPABILITY.into(), SESSION_PROMPT_STEERING_CAPABILITY.into()]);

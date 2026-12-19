@@ -10,6 +10,36 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void nativePromptQueueAcceptsFollowupsBeforeRunnerStarts() throws Exception {
+        String capability="session-prompt-queue-v1";
+        JSONObject runner=new JSONObject().put("id","runner").put("capabilities",new JSONArray().put(capability));
+        JSONObject run=new JSONObject().put("id","run").put("runner_id","runner").put("kind","run_agent")
+            .put("agent_spec",new JSONObject().put("role","implementer").put("factory_handoff",true));
+        JSONObject snapshot=new JSONObject().put("server_capabilities",new JSONArray().put(capability))
+            .put("commands",new JSONArray().put(run)).put("runners",new JSONArray().put(runner));
+        IntentFlow flow=new IntentFlow(snapshot);
+        for(String state:List.of("pending","accepted")){
+            run.put("state",state);
+            for(String phase:List.of("","starting","running","waiting_input")){
+                if(phase.isEmpty())run.remove("agent_progress");
+                else run.put("agent_progress",new JSONObject().put("phase",phase));
+                assertTrue(state+" "+phase,flow.nativePromptQueue(run));
+            }
+            for(String phase:List.of("finalizing","succeeded","failed","interrupted","unknown")){
+                run.put("agent_progress",new JSONObject().put("phase",phase));
+                assertFalse(flow.nativePromptQueue(run));
+            }
+        }
+        run.put("state","succeeded").put("agent_progress",new JSONObject().put("phase","running"));
+        assertFalse(flow.nativePromptQueue(run));
+        run.put("state","accepted");
+        runner.put("capabilities",new JSONArray());
+        assertFalse(flow.nativePromptQueue(run));
+        runner.put("capabilities",new JSONArray().put(capability));
+        snapshot.put("server_capabilities",new JSONArray());
+        assertFalse(flow.nativePromptQueue(run));
+    }
+
     @Test public void queueWaitOutranksNativeIdleAndExposesRetryDetails() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject());
         JSONObject direct=new JSONObject().put("state","open").put("current_command_id","turn").put("release_agent",true);
