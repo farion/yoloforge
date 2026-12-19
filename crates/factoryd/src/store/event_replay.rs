@@ -70,6 +70,10 @@ fn at<'a>(value: &'a V, path: &[&str]) -> Option<&'a V> {
     for key in path { value = value.get(*key)?; }
     Some(value)
 }
+fn at_mut<'a>(mut value: &'a mut V, path: &[&str]) -> Option<&'a mut V> {
+    for key in path { value=value.get_mut(*key)?; }
+    Some(value)
+}
 
 fn put(value: &mut V, path: &[&str], item: V) {
     if path.is_empty() { *value = item; return; }
@@ -173,23 +177,23 @@ fn records(schema: &Schema, value: &V) -> Result<Vec<Vec<Record>>> {
         let table = &TABLES[index];
         let mut rows = Vec::new();
         if let Some(parent) = table.parent {
-            for record in &groups[parent-schema.start] {
-                let Some(items) = at(&record.value,table.path) else { continue; };
+            for record in &mut groups[parent-schema.start] {
+                let Some(items) = at_mut(&mut record.value,table.path) else { continue; };
                 if items.is_null() { continue; }
                 if table.named {
-                    for (ordinal,(key,value)) in items.as_object()
-                        .ok_or(StoreError::Invalid("Historical domain members must be named"))?.iter().enumerate() {
+                    for (ordinal,(key,value)) in std::mem::take(items.as_object_mut()
+                        .ok_or(StoreError::Invalid("Historical domain members must be named"))?).into_iter().enumerate() {
                         let mut ordinals = record.ordinals.clone();
                         ordinals.push(ordinal.try_into().map_err(|_|StoreError::Internal)?);
-                        rows.push(Record {version:0,ordinals,key:Some(key.clone()),value:value.clone()});
+                        rows.push(Record {version:0,ordinals,key:Some(key),value});
                     }
                 } else {
                     // Question answer/default values have an optional string-selection relation.
                     if !items.is_array() { continue; }
-                    for (ordinal,value) in items.as_array().unwrap().iter().enumerate() {
+                    for (ordinal,value) in std::mem::take(items.as_array_mut().unwrap()).into_iter().enumerate() {
                         let mut ordinals=record.ordinals.clone();
                         ordinals.push(ordinal.try_into().map_err(|_|StoreError::Internal)?);
-                        rows.push(Record {version:0,ordinals,key:None,value:value.clone()});
+                        rows.push(Record {version:0,ordinals,key:None,value});
                     }
                 }
             }
