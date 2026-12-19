@@ -33,16 +33,12 @@ impl Scope {
     }
 
     fn blocker(&self, other: &Self) -> Option<policy::Blocker> {
-        // Chats never enter Factory Git/worktree admission. Their only shared
-        // execution resource is the native session/stream, including while
-        // binding its existing directory before the first prompt.
-        if factory_protocol::directs::uses_checkout(&self.command)
-            || factory_protocol::directs::uses_checkout(&other.command) {
-            return if !independent_sessions(&self.command, &other.command)
-                || self.command.stream_id == other.command.stream_id {
-                Some(policy::Blocker::Session)
-            } else { None };
-        }
+        // Only Factory execution owns Factory workspace reservations. A Chat
+        // starts its own native session directly; it has no Factory access to
+        // admit or reserve. Journal claims serialize passes of that same command.
+        let (Some(left), Some(right)) = (self.factory_access(), other.factory_access()) else {
+            return None;
+        };
         // Recovery without an execution journal only observes/reports; it
         // never opens a worktree or sends a prompt. Its missing Git binding
         // must not reserve the whole runner while unrelated reviews wait.
@@ -52,11 +48,13 @@ impl Scope {
             return None;
         }
         policy::blocker(independent_sessions(&self.command, &other.command),
-            self.command.stream_id == other.command.stream_id, self.access(), other.access())
+            self.command.stream_id == other.command.stream_id, left, right)
     }
 
-    fn access(&self) -> policy::Access<'_> {
-        policy::Access {
+    fn factory_access(&self) -> Option<policy::Access<'_>> {
+        if factory_protocol::directs::is_chat(&self.command)
+            || factory_protocol::directs::uses_checkout(&self.command) { return None; }
+        Some(policy::Access {
             parallel: self.chat() || self.isolated_agent(),
             preparation: self.command.kind == CommandKind::PrepareWorkspace,
             agent: self.isolated_agent(),
@@ -64,7 +62,7 @@ impl Scope {
             plan: self.plan.as_ref().map(|plan| policy::Plan {
                 ready: plan.ready, path: &plan.path, common_dir: &plan.common_dir,
             }),
-        }
+        })
     }
 }
 
@@ -156,7 +154,8 @@ impl Lanes {
             return Ok(());
         }
         let scope = Scope { command: command.clone(),
-            plan: if factory_protocol::directs::uses_checkout(command) { None }
+            plan: if factory_protocol::directs::is_chat(command)
+                || factory_protocol::directs::uses_checkout(command) { None }
                 else { journal.workspace_plan(&workspace::key(command))? },
             observation_only: journal.record(command.id)?.is_some_and(|r| r.recovery_required) };
         if let Some(reason) = self.blocker(&scope) {
