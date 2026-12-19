@@ -635,9 +635,8 @@ impl App {
                               ui.add_space(10.0);
                                ui.colored_label(MUTED, "FACTORY");
                                for page in [
-                                 Page::Infrastructure,
-                                 Page::Settings,
-                                 Page::Diagnostics,
+                                  Page::Infrastructure,
+                                  Page::Diagnostics,
                               ] {
                                   let blocked = design::offline(self.online || page.available_offline());
                                   let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
@@ -662,24 +661,35 @@ impl App {
                              let version = egui::WidgetText::from(RichText::new(
                                 concat!("YoloForge GUI ", env!("CARGO_PKG_VERSION")),
                              ).color(ui.visuals().hyperlink_color))
-                            .into_galley(ui, None, ui.available_width(), egui::TextStyle::Body);
+                             .into_galley(ui, None,
+                                 ui.available_width() - design::ICON_BUTTON_SIZE - ui.spacing().item_spacing.x,
+                                 egui::TextStyle::Body);
                             // Round the available space down so egui's layout rounding
                             // can't introduce overflow. With no spare room, scroll the
-                            // version together with the menu.
-                            let used_height = ui.next_widget_position().y - ui.min_rect().top();
-                            let extra = (viewport_height - used_height - version.size().y.round_ui())
-                                .floor_ui();
+                             // footer together with the menu.
+                             let used_height = ui.next_widget_position().y - ui.min_rect().top();
+                             let footer_height = version.size().y.max(design::ICON_BUTTON_SIZE).round_ui();
+                             let extra = (viewport_height - used_height - footer_height)
+                                 .floor_ui();
                             if extra > 0.0 {
                                 ui.add_space(extra);
                             }
-                             let version = ui.link(version).on_hover_text(crate::tr!("About"));
-                             #[cfg(test)]
-                             ui.ctx().data_mut(|d| d.insert_temp(
-                                 egui::Id::new("test-sidebar-version"), version.rect,
-                             ));
-                             if version.clicked() {
-                                 self.dialog = Some(Dialog::About);
-                             }
+                              ui.horizontal(|ui| {
+                                  let blocked = design::offline(self.online || Page::Settings.available_offline());
+                                  let settings = design::flat_icon_button(
+                                      ui, Page::Settings.icon(), Page::Settings.title(), blocked);
+                                  if settings.clicked() {
+                                      self.set_page(Page::Settings);
+                                  }
+                                  let version = ui.link(version).on_hover_text(crate::tr!("About"));
+                                  #[cfg(test)]
+                                  ui.ctx().data_mut(|d| d.insert_temp(
+                                      egui::Id::new("test-sidebar-version"), version.rect,
+                                  ));
+                                  if version.clicked() {
+                                      self.dialog = Some(Dialog::About);
+                                  }
+                              });
                         });
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| {
