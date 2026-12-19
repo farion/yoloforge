@@ -143,26 +143,7 @@ impl ProcessGroup {
 impl Drop for ProcessGroup {fn drop(&mut self) {self.stop();}}
 
 fn validation_command(root:&Path) -> Command {
-    let bash=std::path::PathBuf::from("bash");
-    #[cfg(windows)]
-    let bash={
-        let mut bash=bash;
-        // System32/bash.exe is a WSL launcher, not a native interpreter.
-        // Prefer the Bash shipped with the Git installation on PATH.
-        if let Some(paths)=std::env::var_os("PATH") {
-            for directory in std::env::split_paths(&paths) {
-                if !directory.join("git.exe").is_file() {continue;}
-                if let Some(candidate)=[directory.join("bash.exe"),
-                    directory.join("../bin/bash.exe"),directory.join("../../bin/bash.exe")]
-                    .into_iter().find(|path|path.is_file()) {
-                    bash=candidate;
-                    break;
-                }
-            }
-        }
-        bash
-    };
-    let mut command=Command::from(factory_platform::background_command(&bash));
+    let mut command=Command::from(factory_platform::background_bash());
     // Let the OS set cwd and pass the tracked relative script path to MSYS.
     command.arg("--").arg(wire::SCRIPT).current_dir(root);
     command

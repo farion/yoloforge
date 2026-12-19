@@ -351,7 +351,7 @@ fn release_command(checkout: &Path, file: &Path) -> Result<Command> {
     let relative = Path::new("..").join(file.strip_prefix(parent)?);
     // A native Windows C:/... path is not a Bash path (notably under WSL).
     // Relative arguments work with both Git Bash and WSL without translation.
-    let mut command = Command::from(factory_platform::background_command("bash"));
+    let mut command = Command::from(factory_platform::background_bash());
     command.arg("--").arg(git_path(&relative)?.as_ref()).current_dir(checkout);
     Ok(command)
 }

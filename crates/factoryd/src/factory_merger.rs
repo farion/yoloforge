@@ -697,7 +697,8 @@ mod tests {
             assert_eq!(interactive_turn(&prompt,&native,None,false,false,true,30100.0),InteractiveTurn::NeedsInput);
             assert_eq!(interactive_turn(&prompt,&native,None,false,true,false,30100.0),InteractiveTurn::Delivering);
         }
-        let production=include_str!("factory_merger.rs").split("#[cfg(test)]\nmod tests").next().unwrap();
+        let source=include_str!("factory_merger.rs").replace("\r\n","\n");
+        let production=source.split("#[cfg(test)]\nmod tests").next().unwrap();
         assert!(production.contains("client.observe_interactive_turn"));
         assert!(production.contains("client.resume_interactive_inbox"));
         assert!(!production.contains("stalled && !engineer"));
