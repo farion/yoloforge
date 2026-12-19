@@ -16,11 +16,14 @@ fn stateless_history_attachment_relations_share_exact_bytes_and_collect_after_pu
             .contains(&("data_value".into(),"bytea")));
     }
     for invariant in ["sha256(content)=digest","REFERENCES history_attachment_blobs(digest)",
-        "data_value IS NULL","data_digest IS NOT NULL","LIMIT 1",
+        "data_value IS NULL","data_digest IS NOT NULL","WHERE data_value IS NOT NULL",
         "AFTER DELETE OR UPDATE OF data_digest","WHERE data_digest=$1"] {
         assert!(sql.contains(invariant),"{invariant}");
     }
     assert!(sql.contains("original IS DISTINCT FROM NEW.data_value"));
+    let runtime=include_str!("../event_replay.rs");
+    assert!(runtime.contains("ORDER BY version_id LIMIT 1"));
+    assert!(runtime.contains("COALESCE(h.data_value,attachment.content)"));
     assert!(!sql.contains("json"));
 }
 

@@ -809,6 +809,18 @@ fn attachment_table(table: &Table) -> bool {
         && table.columns.iter().any(|column|column.name=="data" && matches!(column.kind,Kind::Text))
 }
 
+pub(super) fn normalize_attachment_step(db: &Connection) -> Result<bool> {
+    for table in TABLES.iter().filter(|table|attachment_table(table)) {
+        // The partial index is also the durable work queue: committing removes
+        // the converted row from it. Restarts need neither a copied cursor nor
+        // another table describing which original has already been migrated.
+        if db.execute(&format!("UPDATE {} SET data_value=data_value WHERE ctid IN
+            (SELECT ctid FROM {} WHERE data_value IS NOT NULL ORDER BY version_id LIMIT 1)",
+            table.name,table.name),[])? > 0 {return Ok(true);}
+    }
+    Ok(false)
+}
+
 fn load(db: &Connection, schema: &Schema, predicate: &str, ids: &[String]) -> Result<BTreeMap<String,V>> {
     let root=&TABLES[schema.start];
     let mut selected=db.prepare(&format!("SELECT version_id,{} FROM {} WHERE {predicate}",
@@ -826,7 +838,7 @@ fn load(db: &Connection, schema: &Schema, predicate: &str, ids: &[String]) -> Re
         for col in table.columns {
             for (name,ty) in cells(col) {
                 let expression=if shared_attachment && name=="data_value" {
-                    "attachment.content".to_owned()
+                    "COALESCE(h.data_value,attachment.content)".to_owned()
                 } else if name.ends_with("_value") && col.source.is_some() {
                     let source=col.source.unwrap();
                     let original=if source=="reason" || ty!="bytea" {format!("e.{source}")} else {

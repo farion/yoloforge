@@ -49,7 +49,7 @@ BEGIN
 END $$;
 
 DO $$
-DECLARE relation record; changed integer;
+DECLARE relation record;
 BEGIN
     FOR relation IN SELECT table_name FROM information_schema.columns
         WHERE table_schema=current_schema() AND column_name='data_value'
@@ -60,20 +60,17 @@ BEGIN
             REFERENCES history_attachment_blobs(digest)',relation.table_name);
         EXECUTE format('CREATE INDEX %I ON %I(data_digest)',
             'history_attachment_'||md5(relation.table_name),relation.table_name);
+        EXECUTE format('CREATE INDEX %I ON %I(version_id) WHERE data_value IS NOT NULL',
+            'history_attachment_pending_'||md5(relation.table_name),relation.table_name);
         EXECUTE format('CREATE TRIGGER history_attachment_intern
             BEFORE INSERT OR UPDATE OF data_value,data_digest ON %I
             FOR EACH ROW EXECUTE FUNCTION factory_history_attachment_intern()',relation.table_name);
-        -- One potentially large original at a time; never load the multi-GiB
-        -- history into factoryd or accumulate an unbounded page in PostgreSQL.
-        LOOP
-            EXECUTE format('UPDATE %I SET data_value=data_value WHERE ctid IN
-                (SELECT ctid FROM %I WHERE data_value IS NOT NULL LIMIT 1)',
-                relation.table_name,relation.table_name);
-            GET DIAGNOSTICS changed = ROW_COUNT;
-            EXIT WHEN changed=0;
-        END LOOP;
+        -- Old rows remain readable until the automatic, bounded background
+        -- normalizer visits them. Startup never rewrites multi-GiB histories.
+        -- A row contains either original bytes OR a foreign key, never both.
         EXECUTE format('ALTER TABLE %I ADD CONSTRAINT history_attachment_single_copy
-            CHECK (data_value IS NULL AND (data_digest IS NOT NULL)=COALESCE(data_present,false))',
+            CHECK ((data_value IS NULL OR data_digest IS NULL) AND
+                (data_value IS NOT NULL OR data_digest IS NOT NULL)=COALESCE(data_present,false))',
             relation.table_name);
         EXECUTE format('CREATE TRIGGER history_attachment_collect
             AFTER DELETE OR UPDATE OF data_digest ON %I
