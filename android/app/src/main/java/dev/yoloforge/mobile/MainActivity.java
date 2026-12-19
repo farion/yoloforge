@@ -805,7 +805,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void agentNavigationButton(LinearLayout parent,int resource,String label,Runnable open){
         LinearLayout button=new LinearLayout(this);
         button.setGravity(Gravity.CENTER);
-        button.setBackground(FactoryStyle.navigationActionBackground(this));
+        button.setBackground(FactoryStyle.agentNavigationBackground(this));
         button.setContentDescription(label);button.setTooltipText(label);
         button.setOnClickListener(v->open.run());
         LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,dp(40),1);
@@ -824,12 +824,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         &&Arrays.asList("accepted","finalizing").contains(session.optString("state")))working=true;
             LinearLayout button=(LinearLayout)buttons.getChildAt(i);
             ImageView agent=(ImageView)button.getChildAt(0);
-            if(!Boolean.valueOf(working).equals(agent.getTag())){
-                agent.clearAnimation();
-                agent.setColorFilter(working?BLUE:TEXT);
-                if(working)pulseWorkIcon(agent);
-                agent.setTag(working);
-            }
+            FactoryStyle.updateAgentNavigationIcon(agent,working);
             actionAvailability(button,online?null:"Keine Verbindung zur Factory.",button.getContentDescription().toString());
         }
     }
