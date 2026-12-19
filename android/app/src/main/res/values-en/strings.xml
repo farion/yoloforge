@@ -44,6 +44,7 @@
     <string name="component_log_export_picker_missing">No file picker available. Enable an app that can save documents.</string>
     <string name="component_log_export_retry">The app restarted. Start the log export again.</string>
     <string name="project_agent_steerable">Accepts direct prompts</string>
+    <string name="prompt_transfer_retry">Prompt transfer failed: %1$s. The request is reconciled automatically; text and attachments remain saved.</string>
     <string name="project_agent_direct_description">Shows this project’s working chats.</string>
     <string name="project_agent_loading">Loading …</string>
     <string name="project_agent_load_failed">Could not load agents.</string>

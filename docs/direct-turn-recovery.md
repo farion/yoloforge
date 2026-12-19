@@ -33,10 +33,30 @@ Es gibt keinen Timeout, der einen tatsächlich laufenden Chat zwangsweise freigi
 Beide Clients verwenden dieselbe serverseitige Korrektur. Es werden weder Chats
 noch Historien gelöscht oder zusätzliche Zustandskopien eingeführt.
 
+## Fehlgeschlagene Engineer-Turns und Prompt-Übertragung
+
+Ein fehlgeschlagener Direct-/Engineer-Turn schließt seine native Session nicht.
+Eine neue Fortsetzung derselben Rolle darf auf dessen Fehlerergebnis folgen;
+Ownership, Arbeitsbereich, abgeschlossene Archivierung und offene native Fragen
+werden weiterhin vor dem Start geprüft. Ein einzelner Skriptfehler im Verlauf
+ist weder ein Session-Abschluss noch eine Sendesperre.
+
+Ein im Runner gespeicherter HTTP-Versuch ist keine native Prompt-Annahme. Fehlt
+die Nachricht auch beim erneuten erfolgreichen Lesen von Verlauf und Inbox,
+wird sie bei inaktiver Session mit derselben Nachrichten-ID und denselben
+vorbereiteten Anhängen erneut zugestellt. OpenCode dedupliziert diese ID.
+Lesefehler erlauben keinen Sendeversuch; ein laufender Turn wird nicht unterbrochen.
+
+Beide Clients behalten bei Übertragungsfehlern Eingabe, Anhänge und den
+gespeicherten Request. Sie zeigen den konkreten Fehler an und gleichen die
+Annahme automatisch ab, statt eine zweite Eingabe zu verlangen.
+
 ## Datenbankfreie Regressionstests
 
 ```sh
 cargo test --locked -p factoryd --lib stateless_direct
+cargo test --locked -p factory-protocol --lib direct_and_engineer_continue_after_failure
+cargo test --locked -p factory-opencode --lib manual_prompt_recovery
 ```
 
 Die Tests kombinieren Befehlsstatus, Fortschrittsphase, Inbox-Seal,

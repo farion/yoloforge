@@ -16,6 +16,32 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ApiEngineerTest {
+    @Test public void failedEngineerPromptPreservesTheRequestAndAttachmentsForRetry() throws Exception {
+        String path="/v1/directs/engineer/prompt";
+        JSONObject body=new JSONObject("{\"request_id\":\"same-request\",\"prompt\":\"continue after exit code: 1\","
+            +"\"selection\":null,\"images\":[],\"files\":[{\"name\":\"note.txt\",\"mime\":\"text/plain\",\"data\":\"dGVzdA==\"}]}");
+        String original=body.toString();
+        try(Server server=new Server(503,"{\"message\":\"Factory temporarily unavailable\"}",2)){
+            for(int attempt=0;attempt<2;attempt++){
+                try{
+                    server.api().requestJson("POST",path,Outbox.requestBody("POST",path,Outbox.wireBody(path,body)));
+                    fail("Expected transfer failure");
+                }catch(Api.HttpFailure failure){
+                    assertEquals(503,failure.status);
+                    assertEquals("Factory temporarily unavailable",failure.getMessage());
+                    assertFalse(Outbox.rejected(failure.status));
+                }
+                assertEquals(original,body.toString());
+            }
+            List<String> requests=server.requests.get(5,TimeUnit.SECONDS);
+            assertEquals(2,requests.size());
+            assertEquals(requests.get(0),requests.get(1));
+            JSONObject sent=new JSONObject(requests.get(0).substring(("POST "+path+" HTTP/1.1:").length()));
+            assertEquals("same-request",sent.getString("request_id"));
+            assertEquals("note.txt",sent.getJSONArray("files").getJSONObject(0).getString("name"));
+        }
+    }
+
     @Test public void openingUsesABodylessPostAndReturnsTheCanonicalDirect() throws Exception {
         try(Server server=new Server(200,"{\"id\":\"canonical\",\"release_agent\":true}",1)){
             Api api=server.api();

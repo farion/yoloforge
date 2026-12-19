@@ -171,6 +171,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final android.os.Handler connectionHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean deliveryInFlight;
     private String deliveryAuthNotice;
+    private String deliveryPromptNotice;
     private long nextDeliveryAttempt;
     private int connectionWatch;
     private final Runnable connectionProbe=this::probeConnection;
@@ -2376,7 +2377,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         internetRoute=false;online=false;connecting=false;
         overviewText.clear();releaseCache.clear();
         sentSessionPrompts.clear();preparingDirectPrompts.clear();
-        deliveryAuthNotice=null;nextDeliveryAttempt=0;
+        deliveryAuthNotice=null;deliveryPromptNotice=null;nextDeliveryAttempt=0;
         onboarding(endpoint);
         toast("Von der Factory getrennt.");
     }
@@ -7513,7 +7514,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                          refresh();
                       }
                      if(liveConversation!=null&&path.startsWith("/v1/questions/"))liveConversation.answerRejected(path);
-                }else if(!reconcile)deliveryNotice();
+                }else if(sessionPromptPath(path)){
+                    if(!requestId.equals(deliveryPromptNotice)){
+                        deliveryPromptNotice=requestId;
+                        toast(getString(R.string.prompt_transfer_retry,failure.getMessage()));
+                    }
+                }else if(!reconcile){
+                    deliveryNotice();
+                }
             });
             return;
         }

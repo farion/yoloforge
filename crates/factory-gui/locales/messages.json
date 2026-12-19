@@ -861,6 +861,7 @@
   "Keine Chats in Arbeit.": ["Keine Chats in Arbeit.", "No chats are working."],
   "Chat-Aktivität nicht verfügbar.": ["Chat-Aktivität nicht verfügbar.", "Chat activity is unavailable."],
   "Nimmt Prompts an": ["Nimmt Prompts an", "Accepts direct prompts"],
+  "Prompt-Übertragung fehlgeschlagen: {}. Die Anfrage wird automatisch abgeglichen; Text und Anhänge bleiben gespeichert.": ["Prompt-Übertragung fehlgeschlagen: {}. Die Anfrage wird automatisch abgeglichen; Text und Anhänge bleiben gespeichert.", "Prompt transfer failed: {}. The request is reconciled automatically; text and attachments remain saved."],
   "In Arbeit": ["In Arbeit", "Working"],
   "Wartet auf Eingabe": ["Wartet auf Eingabe", "Waiting for input"],
   "Letzter Lauf fehlgeschlagen": ["Letzter Lauf fehlgeschlagen", "Last run failed"],

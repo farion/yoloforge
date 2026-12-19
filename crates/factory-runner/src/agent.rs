@@ -1,4 +1,4 @@
-//! Persist intent before external writes. After uncertain delivery, only read and reconcile.
+//! Persist intent before external writes. Reconcile delivery with immutable native IDs.
 use crate::{
     journal::{Journal, Record},
     Args,
@@ -7,6 +7,7 @@ use anyhow::{ensure, Context, Result};
 use factory_core::*;
 use factory_opencode::OpenCodeClient;
 use factory_protocol::client::FactoryClient;
+use factory_protocol::directs::allows_failed_predecessor;
 use factory_protocol::{queued_prompt_message_id, ObserveAgent, QueuedSessionPrompt, SessionPromptQueuePoll, SessionPromptSteeringPoll,
     PromptDelivery, PromptDeliveryState, PromptDeliveryPoll};
 use serde::{Deserialize, Serialize};
@@ -1524,6 +1525,27 @@ async fn advance(
         return Ok(progress(&command, AgentPhase::Unknown,
             "Controller-Prompt fehlt in der inaktiven Session; automatische Wiederherstellung"));
     }
+    if !admitted && factory_protocol::directs::is_manual_role(&spec.role) {
+        // A persisted HTTP attempt is not native admission. In particular a
+        // continuation has older history, so pristine-worker recovery cannot
+        // recover it. Reconcile again immediately before retrying the SAME ID.
+        record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::DeliverPrompt);
+        let restored = client.reconcile_materialized_prompt(&session_id, &message_id,
+            execution.input_prompt.as_deref().unwrap_or(&spec.prompt), &spec.images, &spec.files).await;
+        record_idle_observation(journal, record, false)?;
+        return match restored {
+            Ok(delivered) => {
+                record.agent.as_mut().unwrap().recovery=None;
+                Ok(progress(&command, AgentPhase::Starting, if delivered {
+                    factory_protocol::directs::PROMPT_DELIVERY_WAIT
+                } else {
+                    "OpenCode bearbeitet noch einen Turn; der gespeicherte Prompt wird danach erneut zugestellt"
+                }))
+            }
+            Err(error) => Ok(progress(&command, AgentPhase::Starting,
+                format!("Prompt-Zustellung fehlgeschlagen: {error:#}. Automatische Wiederholung mit derselben Nachrichten-ID; Text und Anhänge bleiben gespeichert."))),
+        };
+    }
     if !admitted {
         record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::WaitForPromptReceipt);
         if pristine_worker(spec, &execution, &session)
@@ -1750,13 +1772,6 @@ fn same_review_intent(spec: &AgentSpec, previous: &RunnerCommand) -> bool {
         && spec.review_of.is_some() && previous.agent_spec.as_ref().is_some_and(|prior|
             prior.role == spec.role && prior.read_only && !prior.discussion && !prior.manual_turn
                 && prior.review_of == spec.review_of)
-}
-
-fn allows_failed_predecessor(spec: &AgentSpec, previous: &RunnerCommand, result: &Option<CommandOutput>) -> bool {
-    (spec.manual_turn || spec.prompt == INTENT_RECOVERY_PROMPT)
-        && matches!(result, Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Failed)
-        && !previous.requires_target_git()
-        && previous.agent_spec.as_ref().is_some_and(|spec| !spec.read_only && spec.role.is_empty())
 }
 
 #[test]

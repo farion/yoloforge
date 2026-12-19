@@ -2576,6 +2576,8 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     let _ = render(&mut app, vec![]);
     let prompt = "Bitte sofort im Verlauf anzeigen.";
     app.session_prompts.get_mut(&root).unwrap().draft.prompt = prompt.into();
+    app.session_prompts.get_mut(&root).unwrap().draft.files =
+        vec![PromptFile::from_bytes("note.txt".into(),b"keep this attachment").unwrap()];
     for _ in 0..3 { let _ = render(&mut app, vec![]); }
     let editor_id = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
     ctx.memory_mut(|m| m.request_focus(editor_id));
@@ -2589,6 +2591,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     let turn = manual_command_receipt(&snapshot.commands[0], prompt);
     let command = turn.id;
     let request = app.settings.pending[0].id;
+    let original_body=app.settings.pending[0].body.clone();
     let notices = app.notices.len();
     app.backend.emit_for_test(Event::Request(request, Err(crate::backend::Failure {
         message: "Network timeout".into(), uncertain: true,
@@ -2598,6 +2601,10 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     assert_eq!(markers, [crate::conversation::PENDING_PROMPT_MARKER]);
     assert!(!text.iter().any(|line| line == crate::tr!("Die App gleicht die Zustellung automatisch ab.")));
     assert_eq!(app.notices.len(), notices + 1);
+    assert!(app.notices.last().unwrap().0.contains("Network timeout"));
+    assert_eq!(app.settings.pending[0].body,original_body);
+    assert_eq!(app.session_prompts[&root].draft.prompt,prompt);
+    assert_eq!(app.session_prompts[&root].draft.files[0].name,"note.txt");
     app.backend.emit_for_test(Event::Request(request, Err(crate::backend::Failure {
         message: "Network timeout again".into(), uncertain: true,
     })));
