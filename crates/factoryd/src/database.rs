@@ -52,6 +52,12 @@ impl Error {
 pub enum Value {
     Text(Option<String>),
     Binary(bytes::Bytes),
+    BinaryArray(std::sync::Arc<Vec<Option<Vec<u8>>>>),
+}
+/// Typed bytea[] parameters for the set-wise relational writers. Empty values,
+/// SQL NULL and embedded NUL bytes remain distinct without hex/text escaping.
+pub fn bytea_array<'a>(values: impl IntoIterator<Item=Option<&'a [u8]>>) -> Value {
+    Value::BinaryArray(std::sync::Arc::new(values.into_iter().map(|v|v.map(<[u8]>::to_vec)).collect()))
 }
 pub trait ToValue {
     fn to_value(&self) -> Value;
@@ -123,7 +129,7 @@ numbers!(i8, i16, i32, i64, u8, u16, u32, u64, usize, isize, f32, f64);
 impl postgres::types::ToSql for Value {
     fn to_sql(
         &self,
-        _: &postgres::types::Type,
+        ty: &postgres::types::Type,
         out: &mut bytes::BytesMut,
     ) -> std::result::Result<postgres::types::IsNull, Box<dyn std::error::Error + Sync + Send>>
     {
@@ -137,6 +143,7 @@ impl postgres::types::ToSql for Value {
                 out.extend_from_slice(value);
                 Ok(postgres::types::IsNull::No)
             }
+            Self::BinaryArray(values) => values.as_ref().to_sql(ty, out),
         }
     }
     fn accepts(_: &postgres::types::Type) -> bool {
@@ -145,7 +152,7 @@ impl postgres::types::ToSql for Value {
     fn encode_format(&self, _: &postgres::types::Type) -> postgres::types::Format {
         match self {
             Self::Text(_) => postgres::types::Format::Text,
-            Self::Binary(_) => postgres::types::Format::Binary,
+            Self::Binary(_) | Self::BinaryArray(_) => postgres::types::Format::Binary,
         }
     }
     postgres::types::to_sql_checked!();
@@ -188,6 +195,20 @@ mod array_parameter_tests {
             assert_eq!(&encoded[..], bytes);
         }
         assert!(matches!(Option::<Vec<u8>>::None.to_value(), Value::Text(None)));
+    }
+
+    #[test]
+    fn stateless_bytea_array_parameters_use_native_binary_encoding() {
+        use postgres::types::{ToSql, Type, FromSql};
+        let originals=vec![None,Some(vec![]),Some(vec![0,255,b'\\',b'"'])];
+        let value=bytea_array(originals.iter().map(|v|v.as_deref()));
+        let mut encoded=bytes::BytesMut::new();
+        value.to_sql(&Type::BYTEA_ARRAY,&mut encoded).unwrap();
+        let decoded=Vec::<Option<Vec<u8>>>::from_sql(&Type::BYTEA_ARRAY,&encoded).unwrap();
+        assert_eq!(decoded,originals);
+        let Value::BinaryArray(values)=value.clone() else {panic!("Array expected")};
+        let Value::BinaryArray(original)=value else {panic!("Array expected")};
+        assert!(std::sync::Arc::ptr_eq(&values,&original));
     }
 }
 pub trait Params {
