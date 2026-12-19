@@ -234,7 +234,7 @@ impl RunnerEditor {
                 if !deliveries.is_empty() {
                     ui.colored_label(crate::app::PURPLE, crate::tr!("Ergebnisübertragung ausstehend"));
                     ui.label(crate::infrastructure::result_delivery_notice());
-                    ui.collapsing(crate::tr!("Technische Details"), |ui| {
+                    egui::CollapsingHeader::new(crate::tr!("Technische Details")).id_salt("result-delivery").show(ui, |ui| {
                         for issue in deliveries {
                             ui.label(format!("{}: {}", issue.operation, issue.message));
                         }

@@ -15,8 +15,11 @@ import static dev.yoloforge.mobile.IntentFlow.records;
 final class Infrastructure {
     static final String OPENCODE_READ_NOTICE=
         "Der Runner kann gerade keine Session-Daten von OpenCode abrufen und versucht es automatisch erneut.";
-    record RunnerWork(List<String> lines,List<String> readFailures) {
-        RunnerWork(List<String> lines){this(lines,List.of());}
+    static final String RESULT_DELIVERY_PENDING="Ergebnisübertragung ausstehend";
+    static final String RESULT_DELIVERY_NOTICE=
+        "Ergebnis lokal gespeichert. Die Übertragung an die Factory wird automatisch erneut versucht. Andere Aufträge können weiterlaufen.";
+    record RunnerWork(List<String> lines,List<String> readFailures,List<String> deliveryFailures) {
+        RunnerWork(List<String> lines){this(lines,List.of(),List.of());}
     }
     enum Kind { SERVER, THIS_DEVICE, CLIENT, RUNNER }
     record Node(Kind kind,String title,int icon,String status,int color,int linkColor,
@@ -150,13 +153,15 @@ final class Infrastructure {
         long age=age(now,runner.optLong("last_seen_unix_ms"));
         if("unreachable".equals(field(runner,"connection"))||age>=60)return new RunnerWork(List.of("Runner nicht erreichbar"));
         if(!"online".equals(field(runner,"connection"))||age>=30)return new RunnerWork(List.of("Wartet auf Runner-Rückmeldung"));
-        List<String> lines=new ArrayList<>(),readFailures=new ArrayList<>();
+        List<String> lines=new ArrayList<>(),readFailures=new ArrayList<>(),deliveryFailures=new ArrayList<>();
         for(JSONObject issue:records(runner.optJSONArray("issues"))){
             String message=field(issue,"message"),detail=field(issue,"operation")+": "+message;
-            if(message.equals("OpenCode read transport unavailable")
+            if(isResultDeliveryIssue(issue))deliveryFailures.add(detail);
+            else if(message.equals("OpenCode read transport unavailable")
                 ||message.endsWith(": OpenCode read transport unavailable"))readFailures.add(detail);
             else lines.add("Fehlerhaft · "+detail+"\nAutomatischer Wiederholungsversuch folgt.");
         }
+        if(!deliveryFailures.isEmpty())lines.add(0,RESULT_DELIVERY_PENDING+"\n"+RESULT_DELIVERY_NOTICE);
         if(!readFailures.isEmpty())lines.add(0,OPENCODE_READ_NOTICE);
         if(runner.optBoolean("release_running"))lines.add("Release läuft");
         if(syncing(runner))lines.add("Sync läuft");
@@ -172,7 +177,7 @@ final class Infrastructure {
             }else if(snapshot.has("_legacy_runner_error"))lines.add("Agentenaufträge konnten nicht geladen werden: "+field(snapshot,"_legacy_runner_error"));
             else lines.add("Laufende Agentenaufträge werden geladen …");
         }
-        return new RunnerWork(lines.isEmpty()?List.of("Keine laufenden Tätigkeiten."):lines,readFailures);
+        return new RunnerWork(lines.isEmpty()?List.of("Keine laufenden Tätigkeiten."):lines,readFailures,deliveryFailures);
     }
 
     private static String workLabel(JSONObject work){
@@ -301,6 +306,10 @@ final class Infrastructure {
         return false;
     }
 
+    static boolean isResultDeliveryIssue(JSONObject issue){
+        return field(issue,"operation").startsWith("Result delivery ");
+    }
+
     private static Node runner(JSONObject runner,Activity activity,boolean online,long now){
         long observed=runner.optLong("last_seen_unix_ms");
         long age=age(now,observed);
@@ -309,9 +318,11 @@ final class Infrastructure {
         boolean unreachable="unreachable".equals(connection)||observed>0&&age>=60;
         String workspaceError=field(runner.optJSONObject("resources"),"workspace_error");
         boolean storageBlocked=fresh&&!workspaceError.isEmpty();
-        boolean faulty=fresh&&runner.optJSONArray("issues")!=null&&runner.optJSONArray("issues").length()>0;
-        int color=!online?MUTED:storageBlocked||faulty?RED:fresh?GREEN:unreachable?RED:AMBER;
-        String status=!online?"Stand veraltet":faulty?"Fehlerhaft":storageBlocked?"Arbeitsbereich nicht verfügbar":fresh?"Online":unreachable?"Nicht erreichbar":"Wartet auf Runner-Rückmeldung";
+        var issues=records(runner.optJSONArray("issues"));
+        boolean faulty=fresh&&issues.stream().anyMatch(issue->!isResultDeliveryIssue(issue));
+        boolean deliveryPending=fresh&&issues.stream().anyMatch(Infrastructure::isResultDeliveryIssue);
+        int color=!online?MUTED:storageBlocked||faulty?RED:deliveryPending?PURPLE:fresh?GREEN:unreachable?RED:AMBER;
+        String status=!online?"Stand veraltet":storageBlocked?"Arbeitsbereich nicht verfügbar":faulty?"Fehlerhaft":deliveryPending?RESULT_DELIVERY_PENDING:fresh?"Online":unreachable?"Nicht erreichbar":"Wartet auf Runner-Rückmeldung";
         JSONObject opencode=runner.optJSONObject("opencode");
         String runtimeVersion=field(opencode,"version");
         String runtime=switch(field(opencode,"status")){
@@ -333,7 +344,7 @@ final class Infrastructure {
         if(work.isEmpty()||activity!=null&&activity.hasCommands())work.add(activity==null?"Leerlauf":activity.text());
         String workText=String.join(" · ",work)+(fresh?"":" (letzter Stand)");
         return new Node(Kind.RUNNER,runner.optString("name","Runner"),R.drawable.ic_cpu,status,color,
-             fresh&&!faulty&&!storageBlocked&&"unsupported".equals(field(opencode,"status"))?AMBER:color,
+             fresh&&!faulty&&!storageBlocked&&!deliveryPending&&"unsupported".equals(field(opencode,"status"))?AMBER:color,
             List.of(address(runner,fresh),location,version(field(runner,"version"),-1),
                 storageBlocked?workspaceError:"OpenCode: "+(fresh?runtime:"Stand veraltet")+(runtimeVersion.isEmpty()?"":" · "+runtimeVersion),
                      workText),observed,fresh&&(releasing||syncing||activity!=null&&activity.active>0),field(runner,"id"));
