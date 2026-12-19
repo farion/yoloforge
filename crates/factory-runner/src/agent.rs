@@ -2329,13 +2329,14 @@ mod tests {
 
     #[tokio::test]
     async fn followup_resumes_after_turn_end_and_restart_without_resubmitting() {
-        use axum::{extract::Path, http::StatusCode, routing::{get, patch}};
+        use axum::{extract::Path, http::StatusCode, routing::{get, patch, post}};
         #[derive(Default)]
         struct Native {
             active: bool,
             inbox: Vec<serde_json::Value>,
             delivered: Vec<serde_json::Value>,
             patches: usize,
+            wakes: usize,
             fail_before: bool,
             fail_after: bool,
             deliver_race: bool,
@@ -2346,8 +2347,8 @@ mod tests {
             active: true,
             inbox: vec![
                 json!({"id":"msg_unrelated","type":"user","delivery":"queue"}),
-                json!({"id":first,"type":"user","delivery":"queue"}),
-                json!({"id":second,"type":"user","delivery":"queue"}),
+                json!({"id":first,"type":"user","delivery":"queue","payload":{"text":"first"}}),
+                json!({"id":second,"type":"user","delivery":"queue","payload":{"text":"second"}}),
             ],
             ..Default::default()
         }));
@@ -2366,6 +2367,19 @@ mod tests {
             }))
             .route("/api/session/ses_test/form", get(||async {Json(json!({"data":[]}))}))
             .route("/api/session/ses_test/permission", get(||async {Json(json!({"data":[]}))}))
+            .route("/api/session/ses_test/prompt", post({
+                let native = native.clone();
+                move |Json(body): Json<serde_json::Value>| async move {
+                    let mut state = native.lock().unwrap();
+                    let item = state.inbox.iter().find(|item| item["id"] == body["id"])
+                        .expect("Wake must reconcile an existing prompt").clone();
+                    assert_eq!(item["payload"]["text"], body["text"]);
+                    assert_eq!(body["resume"], true);
+                    state.wakes += 1;
+                    state.active = true;
+                    Json(json!({"data":item}))
+                }
+            }))
             .route("/api/session/ses_test/message/{id}", get({
                 let native = native.clone();
                 move |Path(id): Path<String>| { let item = native.lock().unwrap().delivered.iter()
@@ -2385,6 +2399,7 @@ mod tests {
                     state.patches += 1;
                     if std::mem::take(&mut state.fail_before) { return StatusCode::SERVICE_UNAVAILABLE; }
                     let index = state.inbox.iter().position(|m| m["id"] == id).unwrap();
+                    if state.inbox[index]["delivery"] == "steer" { return StatusCode::CONFLICT; }
                     if std::mem::take(&mut state.deliver_race) {
                         let item = state.inbox.remove(index);
                         state.delivered.push(item);
@@ -2419,7 +2434,8 @@ mod tests {
         assert!(resume_followups(&client, "ses_test", 0).await.unwrap());
         {
             let mut state = native.lock().unwrap();
-            assert_eq!(state.patches, 3, "Retry both failed delivery and lost wake acknowledgement");
+            assert_eq!(state.patches, 2, "Only queue -> steer is a native transition");
+            assert_eq!(state.wakes, 1, "A lost transition receipt resumes the existing prompt by ID");
             assert_eq!(state.inbox[1]["id"], first);
             assert_eq!(state.inbox[2]["delivery"], "queue", "Do not promote later prompts");
             let item = state.inbox.remove(1);

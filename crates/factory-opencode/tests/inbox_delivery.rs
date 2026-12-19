@@ -25,6 +25,10 @@ async fn staged_chat_delivery_and_restart_recovery_obey_native_transitions() {
             ..Native::default()
         }));
         let router = Router::new()
+            .route("/api/session/ses_chat/message/msg_chat", get(|| async { StatusCode::NOT_FOUND }))
+            .route("/api/session/active", get(|| async { Json(json!({"data":{}})) }))
+            .route("/api/session/ses_chat/form", get(|| async { Json(json!({"data":[]})) }))
+            .route("/api/session/ses_chat/permission", get(|| async { Json(json!({"data":[]})) }))
             .route("/api/session/ses_chat/inbox", get(|State(n): State<Arc<Mutex<Native>>>| async move {
                 Json(json!({"data": n.lock().unwrap().item.iter().collect::<Vec<_>>()}))
             }))
@@ -56,7 +60,11 @@ async fn staged_chat_delivery_and_restart_recovery_obey_native_transitions() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = OpenCodeClient::from_credentials(format!("http://{}", listener.local_addr().unwrap()), "test".into()).unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        client.stage_materialized_prompt("ses_chat", "msg_chat", "hello", &[], &[]).await.unwrap();
+        if scenario == "new" {
+            assert!(client.reconcile_staged_prompt("ses_chat", "msg_chat", "hello", &[], &[], true).await.unwrap());
+        } else {
+            client.stage_materialized_prompt("ses_chat", "msg_chat", "hello", &[], &[]).await.unwrap();
+        }
         {
             let mut n = native.lock().unwrap();
             assert_eq!(n.item.as_ref().unwrap()["delivery"], "queue", "Staging must permit queue -> steer");
