@@ -185,7 +185,7 @@ mod tests {
         let app = Router::new()
             .route("/v1/runners/{runner}/project-sync", get(move || missing("Runner must register")))
             .route("/v1/runners/{runner}/project-sync/{project}", post(move || missing("Command not found")))
-            .route("/v1/runners/{runner}/commands/{command}/result", post(|| async { reqwest::StatusCode::NOT_FOUND }))
+            .route("/v1/runners/{runner}/sync-events", get(|| async { reqwest::StatusCode::NOT_FOUND }))
             .fallback(move || missing("Route not found"));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = FactoryClient::new(&format!("http://{}", listener.local_addr().unwrap()), &"t".repeat(32)).unwrap();
@@ -205,7 +205,7 @@ mod tests {
     }
 
     #[test]
-    fn bare_404_delivery_keeps_registration_and_background_sync_alive() {
+    fn bare_404_delivery_does_not_request_registration_renewal() {
         let health = Health::default();
         let error = factory_protocol::client::ClientError::Http {
             status: reqwest::StatusCode::NOT_FOUND, code: None, current_revision: None,
