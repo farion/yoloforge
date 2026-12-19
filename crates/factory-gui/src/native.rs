@@ -513,6 +513,11 @@ impl NativeInput {
                     {
                         return;
                     }
+                    // egui recomputes `repeat` from its own key state. A native
+                    // repeat after focus changes must never become a second ESC.
+                    if key == egui::Key::Escape && pressed && *repeat {
+                        return;
+                    }
                     self.raw.events.push(egui::Event::Key {
                         key,
                         physical_key: None,
@@ -719,6 +724,34 @@ mod tests {
         assert_eq!(paste_shortcut(&event(1, command | Mod::LSHIFTMOD, false), 1), Some(true));
         assert_eq!(paste_shortcut(&event(2, command, false), 1), None);
         assert_eq!(paste_shortcut(&event(1, command, true), 1), None);
+    }
+
+    #[test]
+    fn escape_forwards_physical_presses_but_not_native_repeats() {
+        let mut input = NativeInput::default();
+        let down = |window_id, repeat| Event::KeyDown {
+            timestamp: 0, window_id, keycode: Some(Keycode::Escape), scancode: None,
+            keymod: Mod::NOMOD, repeat, which: 0, raw: 0,
+        };
+        // A held key can first reach this window as a repeat after a focus change.
+        input.event(&down(1, true), 1, 1.0);
+        input.event(&down(2, false), 1, 1.0);
+        assert!(input.raw.events.is_empty());
+        let up = Event::KeyUp {
+            timestamp: 0, window_id: 1, keycode: Some(Keycode::Escape), scancode: None,
+            keymod: Mod::NOMOD, repeat: false, which: 0, raw: 0,
+        };
+        for _ in 0..2 {
+            input.event(&down(1, false), 1, 1.0);
+            input.event(&down(1, true), 1, 1.0);
+            input.event(&up, 1, 1.0);
+        }
+        assert_eq!(input.raw.events.len(), 4);
+        for (index, event) in input.raw.events.iter().enumerate() {
+            assert!(matches!(event, egui::Event::Key {
+                key: egui::Key::Escape, pressed, repeat: false, modifiers, ..
+            } if *pressed == (index % 2 == 0) && *modifiers == egui::Modifiers::NONE));
+        }
     }
 
     #[test]
