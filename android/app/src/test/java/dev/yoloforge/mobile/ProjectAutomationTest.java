@@ -56,6 +56,30 @@ public class ProjectAutomationTest {
         assertEquals("Sync reparieren · Desktop (Linux) · #7",a.title());
     }
 
+    @Test public void validationTitlesNameTheIntentWithoutClaimingARepair() throws Exception {
+        var a=new ProjectAutomation.Task("integration/7");
+        a.metadata=task(7,"command","proposed").put("intent_key","YOLO-123");
+        for(String state:java.util.List.of("queued","running")){
+            a.metadata.getJSONObject("progress").put("validation_state",state);
+            assertEquals("YOLO-123 für die Integration validieren",a.title());
+        }
+        a.metadata.remove("intent_key");
+        assertEquals("Integration #7 validieren",a.title());
+        a.metadata=null;
+        assertEquals("Integration #7 verarbeiten",a.title());
+        assertEquals("Integrator-Auftrag",new ProjectAutomation.Task("command/test").title());
+    }
+
+    @Test public void standaloneValidationsNeverClaimToRepairSync() throws Exception {
+        for(String state:java.util.List.of("queued","running","succeeded","failed","script_error","interrupted")){
+            var view=new JSONObject().put("validations",new JSONArray().put(new JSONObject()
+                .put("id","run").put("integration",1232).put("state",state).put("started_ms",10)));
+            var rows=new ProjectAutomation.TaskList().update(view,ProjectAutomation.timeline(view),java.util.List.of());
+            assertEquals(1,rows.size());
+            assertEquals("Integration #1232 validieren",rows.get(0).title());
+        }
+    }
+
     @Test public void syncQueueOnlyAnimatesActualWork() throws Exception {
         var running=new ProjectAutomation.Task("integration/7");
         running.metadata=task(7,"command","proposed").put("source","desktop/id").put("source_name","Desktop");
