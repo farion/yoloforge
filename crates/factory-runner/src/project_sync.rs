@@ -1187,7 +1187,22 @@ mod tests {
     }
 }
 
-pub(crate) async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path) -> Result<()> {
+pub(crate) async fn maintain(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path) {
+    loop {
+        match run(client, args, reg, journal).await {
+            Ok(()) => return,
+            Err(error) => {
+                eprintln!("Projekt-Sync fehlgeschlagen; automatischer Neuversuch folgt: {error:#}");
+                report_worker_failure(client, args, reg, &error).await;
+            }
+        }
+        // The enclosing connection task cancels this wait when the heartbeat
+        // goes offline. Only failed attempts retry; idle keepalives never run Git.
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    }
+}
+
+async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path) -> Result<()> {
     let configured = args.workspace_root.as_deref().context("Workspace root missing")?;
     fs::create_dir_all(configured)?;
     let root = fs::canonicalize(configured)?;

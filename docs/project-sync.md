@@ -48,6 +48,10 @@ Keepalives mit unverändertem Cursor erneuern ausschließlich die Verbindung,
 nicht die Git-Prüfung. Checkout-Statusmeldungen lösen keine Rückkopplung zu
 erneuten Client-Prüfungen aus. Ein bestätigter Runner-Commit bleibt innerhalb
 seiner Registrierung gültig; eine neue Registrierung verwirft alte Quittungen.
+Fehlgeschlagene Runner-Syncversuche werden bei bestehender Heartbeat-Verbindung
+automatisch erneut gestartet. Ein fehlender Sync-Endpunkt nennt das erforderliche
+Factory-Update; sobald dieses verfügbar ist, setzt der Runner den Abgleich fort.
+Ein fehlender Command oder eine fehlende Route erneuert keine Runner-Registrierung.
 Die Anwesenheit eines Desktop-Abonnenten bleibt von seinen Git-Prüfungen
 getrennt, damit ein ruhender, verbundener Checkout nicht nach 30 Sekunden
 fälschlich als offline erscheint.
