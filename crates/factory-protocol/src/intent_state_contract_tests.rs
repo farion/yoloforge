@@ -60,39 +60,12 @@ fn row(state:TicketState)->IntentRow {
 }
 
 #[test]
-fn pause_and_resume_always_target_the_intents_own_session_or_current_review_source() {
-    let mut ticket=row(TicketState::ExecutionPaused).list_ticket();
-    let source=CommandId::new();
-    ticket.execution_command=Some(source);
-    let mut commands:Vec<RunnerCommand>=vec![serde_json::from_value(serde_json::json!({
-        "id":source,"stream_id":StreamId::new(),"runner_id":RunnerId::new(),"ownership_epoch":1,
-        "kind":"run_agent","state":"accepted","created_unix_ms":1,
-        "agent_spec":{"prompt":"work","profile":ExecutionProfile::default()}
-    })).unwrap()];
-    assert_eq!(crate::intent_resume_command(&ticket,&commands).unwrap().id,source);
-    assert!(crate::intent_pause_command(&ticket,&commands).is_none());
-    ticket.status=TicketState::InProgress;
-    assert_eq!(crate::intent_pause_command(&ticket,&commands).unwrap().id,source);
-    assert!(crate::intent_resume_command(&ticket,&commands).is_none());
-    ticket.status=TicketState::ExecutionResuming;
-    assert!(crate::intent_pause_command(&ticket,&commands).is_none());
-    assert!(crate::intent_resume_command(&ticket,&commands).is_none());
-    let reviewer=CommandId::new();
-    for (id,review_source,created) in [(reviewer,source,2),(CommandId::new(),CommandId::new(),3)] {
-        commands.push(serde_json::from_value(serde_json::json!({
-            "id":id,"stream_id":StreamId::new(),"runner_id":RunnerId::new(),"ownership_epoch":1,
-            "kind":"run_agent","state":"accepted","created_unix_ms":created,
-            "agent_spec":{"role":"reviewer","read_only":true,"review_of":ticket.id,
-                "review_source":review_source,"prompt":"review","profile":ExecutionProfile::default()}
-        })).unwrap());
+fn legacy_paused_intents_wait_for_automatic_release_without_manual_actions() {
+    for state in [TicketState::ExecutionPaused,TicketState::ValidationPaused] {
+        assert!(!state.permits("resume"));
+        assert!(!state.permits("pause"));
+        assert_eq!(state.pill_status(),"technical");
     }
-    ticket.status=TicketState::ValidationPaused;
-    assert_eq!(crate::intent_resume_command(&ticket,&commands).unwrap().id,reviewer,
-        "A newer review for another source is not the paused Intent's execution");
-    ticket.status=TicketState::Validating;
-    assert_eq!(crate::intent_pause_command(&ticket,&commands).unwrap().id,reviewer);
-    ticket.execution_command=Some(CommandId::new());
-    assert!(crate::intent_pause_command(&ticket,&commands).is_none());
 }
 
 #[test]

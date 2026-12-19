@@ -158,33 +158,6 @@ final class IntentFlow {
         }
         return (detail.isBlank()?status.explanation(true):detail).trim().replaceAll("\\s+"," ");
     }
-    JSONObject resumeStream(JSONObject ticket){
-        if(!state(ticket).permits("resume"))return null;
-        return sessionControlStream(ticket,false);
-    }
-    JSONObject pauseStream(JSONObject ticket){
-        IntentState status=state(ticket);
-        if(!"working".equals(status.pillStatus())||List.of(IntentState.ExecutionPausing,IntentState.ExecutionResuming,
-            IntentState.ValidationPausing,IntentState.ValidationResuming).contains(status))return null;
-        return sessionControlStream(ticket,true);
-    }
-    private JSONObject sessionControlStream(JSONObject ticket,boolean pause){
-        JSONObject command=null;
-        if("validating".equals(state(ticket).lifecycle)){
-            for(JSONObject candidate:list("commands")){
-                if(!field(ticket,"id").equals(field(spec(candidate),"review_of"))
-                    ||!field(ticket,"execution_command").equals(field(spec(candidate),"review_source")))continue;
-                if(command==null||candidate.optLong("created_unix_ms")>command.optLong("created_unix_ms")
-                    ||candidate.optLong("created_unix_ms")==command.optLong("created_unix_ms")
-                    &&field(candidate,"id").compareTo(field(command,"id"))>0)command=candidate;
-            }
-        }else command=find("commands",field(ticket,"execution_command"));
-        if(pause&&(!"run_agent".equals(field(command,"kind"))||!List.of("pending","accepted").contains(field(command,"state"))))return null;
-        JSONObject stream=find("streams",field(command,"stream_id"));
-        return command!=null&&stream!=null
-            &&field(command,"runner_id").equals(field(stream,"runner_id"))
-            &&command.optLong("ownership_epoch")==stream.optLong("ownership_epoch")?stream:null;
-    }
     static JSONObject child(JSONObject object,String key){return object==null?null:object.optJSONObject(key);}
     static JSONObject spec(JSONObject command){return child(command,"agent_spec");}
     static String role(JSONObject command){return field(spec(command),"role");}

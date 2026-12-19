@@ -1577,6 +1577,7 @@ impl Store {
         let memory_inputs = super::memory::inputs(self)?;
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        super::controls::release_manual_intent_pauses(&tx)?;
         super::controller_lifecycle::retire_superseded(&tx)?;
         super::controller_lifecycle::retire_offline(&tx, super::super::unix_ms().saturating_sub(30_000))?;
         super::question_orchestrator::expire_checks(&tx, super::super::unix_ms())?;

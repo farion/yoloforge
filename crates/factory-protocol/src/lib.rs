@@ -751,32 +751,6 @@ pub struct RunIntentAction {
     pub action: IntentAction,
 }
 
-/// Select only the paused Intent's own execution (or its current Reviewer).
-/// Never resume an unrelated latest command in a shared stream.
-pub fn intent_resume_command<'a>(ticket:&Ticket,commands:&'a [RunnerCommand])->Option<&'a RunnerCommand> {
-    if !ticket.status.permits("resume") {return None;}
-    intent_session_command(ticket,commands)
-}
-
-pub fn intent_pause_command<'a>(ticket:&Ticket,commands:&'a [RunnerCommand])->Option<&'a RunnerCommand> {
-    if ticket.status.pill_status()!="working" || matches!(ticket.status,
-        TicketState::ExecutionPausing|TicketState::ExecutionResuming|TicketState::ValidationPausing|TicketState::ValidationResuming) {
-        return None;
-    }
-    intent_session_command(ticket,commands).filter(|command|command.kind==CommandKind::RunAgent
-        && matches!(command.state,CommandState::Pending|CommandState::Accepted))
-}
-
-fn intent_session_command<'a>(ticket:&Ticket,commands:&'a [RunnerCommand])->Option<&'a RunnerCommand> {
-    if ticket.status.lifecycle()==TicketState::Validating {
-        commands.iter().filter(|command|command.agent_spec.as_ref().is_some_and(|spec|
-            spec.review_of==Some(ticket.id) && spec.review_source==ticket.execution_command))
-            .max_by_key(|command|(command.created_unix_ms,command.id))
-    } else {
-        commands.iter().find(|command|Some(command.id)==ticket.execution_command)
-    }
-}
-
 pub const DELETE_FAILED_TASK_CAPABILITY: &str = "delete-failed-intent-v1";
 pub const CANCEL_INTENT_CAPABILITY: &str = "cancel-intent-v1";
 pub const DELETE_INACTIVE_TASK_CAPABILITY: &str = "delete-inactive-intent-v1";
