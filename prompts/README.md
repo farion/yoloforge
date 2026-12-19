@@ -16,5 +16,10 @@ locations, the current call sites and the preserved assembly order.
   by name at the call site, and write literal braces as `{{` and `}}` in templates
   (for example, in JSON examples). Plain files need no brace escaping.
 - Leading and internal whitespace is significant. Preserve delimiters used by
-  existing sessions, including the `Project execution profile:` heading in
-  `implementer/worktree.md`. Technical merger markers are assembled in Rust.
+  existing sessions, including the `Project execution profile:` heading when
+  execution details are configured. Empty profile fields are omitted.
+  Technical merger markers are assembled in Rust.
+
+- Implementer handoffs select `factory-handoff.md` for automatic runs or
+  `manual-handoff.md` for manually led turns, followed by the shared
+  `handoff-result.md`. Ordinary chats receive neither handoff policy.

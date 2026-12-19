@@ -5180,9 +5180,12 @@ mod tests {
         let mut spec = app.snapshot.as_ref().unwrap().commands[0].agent_spec.clone().unwrap();
         spec.factory_handoff = true;
         spec.prompt = "Bitte prüfen".into();
-        let handoff = embedded_prompt!("implementer/factory-handoff.md");
-        let text = format!("{}\n{handoff}", spec.prompt);
-        assert_native_prompt_visible(&text,&spec);
+        for manual in [false, true] {
+            spec.manual_turn = manual;
+            let handoff = factory_core::prompts::implementer_handoff(manual);
+            let text = format!("{}\n{handoff}", spec.prompt);
+            assert_native_prompt_visible(&text,&spec);
+        }
         let other = format!("{}\nEin anderer Zusatz", spec.prompt);
         assert_native_prompt_visible(&other,&spec);
     }

@@ -1012,10 +1012,8 @@ impl Store {
                 } else {
                     embedded_prompt!("implementer/worktree-tag-policy.md")
                 };
-                let mut prompt = embedded_prompt!("implementer/worktree.md",
-                    prompt = prompt, toolchain = project.profile.toolchain,
-                    start_command = project.profile.start_command, test_command = project.profile.test_command,
-                    git = git);
+                let mut prompt = factory_core::prompts::implementer_prompt(
+                    prompt, &project.profile, git);
                 if role.is_empty() && previous.is_none() {
                     if let [ticket] = owner.ticket_ids.as_slice() {
                         if super::tasks::interview_enabled(tx, *ticket)? {
