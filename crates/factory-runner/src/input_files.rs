@@ -26,6 +26,7 @@ fn directory(path: &Path) -> Result<()> {
 }
 
 /// Deterministic paths and atomic admission make lost prompt receipts retry-safe.
+#[cfg(test)]
 pub fn prepare(workspace: &Path, command: CommandId, text: &str, files: &[PromptFile]) -> Result<String> {
     prepare_inner(workspace, command, text, files, true)
 }
@@ -55,22 +56,22 @@ fn prepare_inner(workspace: &Path, command: CommandId, text: &str, files: &[Prom
     // Only Factory publication needs Git exclusion rules. Chats never inspect
     // the index or modify Git metadata to materialize a user's attachment.
     if factory {
-    let common = crate::workspace::common_dir(&workspace)?;
-    let info = common.join("info");
-    directory(&info)?;
-    let exclude = info.join("exclude");
-    match fs::symlink_metadata(&exclude) {
-        Ok(meta) => ensure!(meta.is_file() && exclude.canonicalize()? == exclude,
-            "Git-Ausschlussdatei ist nicht regulär"),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-    }
-    let rule = format!("/{ROOT}/");
-    if !fs::read_to_string(&exclude).unwrap_or_default().lines().any(|line| line == rule) {
-        let mut exclusions = fs::OpenOptions::new().create(true).append(true).open(exclude)?;
-        writeln!(exclusions, "\n{rule}")?;
-        exclusions.sync_all()?;
-    }
+        let common = crate::workspace::common_dir(&workspace)?;
+        let info = common.join("info");
+        directory(&info)?;
+        let exclude = info.join("exclude");
+        match fs::symlink_metadata(&exclude) {
+            Ok(meta) => ensure!(meta.is_file() && exclude.canonicalize()? == exclude,
+                "Git-Ausschlussdatei ist nicht regulär"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        let rule = format!("/{ROOT}/");
+        if !fs::read_to_string(&exclude).unwrap_or_default().lines().any(|line| line == rule) {
+            let mut exclusions = fs::OpenOptions::new().create(true).append(true).open(exclude)?;
+            writeln!(exclusions, "\n{rule}")?;
+            exclusions.sync_all()?;
+        }
     }
     let owner = root.join(command.to_string());
     directory(&owner)?;
@@ -113,6 +114,7 @@ fn local_name(index: usize, file: &PromptFile) -> String {
 }
 
 /// Reopening a completed session restores earlier paths, including queued attachments.
+#[cfg(test)]
 pub fn restore(journal: &crate::journal::Journal, workspace: &Path) -> Result<()> {
     restore_inner(journal, workspace, true)
 }
@@ -212,6 +214,42 @@ fn verify_owner(root: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_attachments_and_restoration_never_probe_or_modify_git() {
+        use factory_core::{ProjectId, RunnerId, StreamId};
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let checkout = dir.path().join("checkout");
+        fs::create_dir(&checkout).unwrap();
+        fs::write(checkout.join(".git"), "No Git access allowed").unwrap();
+        let runner = RunnerId::new();
+        let journal = crate::journal::Journal::open(&dir.path().join("journal"), "http://127.0.0.1:1", runner).unwrap();
+        let file = PromptFile::from_bytes("notes.txt".into(), b"original attachment").unwrap();
+        let mut record = journal.receive(serde_json::from_value(json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+            "ownership_epoch":1,"kind":"run_agent","state":"pending","created_unix_ms":1,
+            "workspace_spec":{"project_id":ProjectId::new(),"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,"base_branch":"main"},
+            "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"Read notes","files":[file],
+                "profile":factory_core::ExecutionProfile::default()}
+        })).unwrap()).unwrap();
+        let files = &record.command.agent_spec.as_ref().unwrap().files;
+        let prompt = prepare_for_command(&checkout, &record.command, "Read notes", files).unwrap();
+        let canonical = checkout.canonicalize().unwrap();
+        record.agent = Some(serde_json::from_value(json!({
+            "workspace":{"path":crate::workspace::git_path(&canonical).unwrap(),
+                "branch":factory_protocol::directs::CHECKOUT_WORKSPACE,"base_commit":""},
+            "endpoint":"http://127.0.0.1:1","session_attempted":true,"prompt_attempted":true
+        })).unwrap());
+        journal.save(&record).unwrap();
+        cleanup(&canonical, record.command.id).unwrap();
+        restore_for_command(&journal, &canonical, &record.command).unwrap();
+        let files = &record.command.agent_spec.as_ref().unwrap().files;
+        assert_eq!(prepare_for_command(&checkout, &record.command, "Read notes", files).unwrap(), prompt);
+        let attachment = canonical.join(ROOT).join(record.command.id.to_string()).join(files_digest(files)).join("00.txt");
+        assert_eq!(fs::read(attachment).unwrap(), b"original attachment");
+        assert_eq!(fs::read_to_string(checkout.join(".git")).unwrap(), "No Git access allowed");
+    }
 
     fn workspace() -> tempfile::TempDir {
         // Match production's canonical workspace paths: macOS temp roots can
