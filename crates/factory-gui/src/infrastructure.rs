@@ -91,8 +91,8 @@ struct Node {
 }
 
 #[derive(Clone, Debug)]
-struct ResourceDisplay {
-    lines: [String; 3],
+pub(crate) struct ResourceDisplay {
+    pub(crate) lines: [String; 3],
     detail: String,
     color: Color32,
 }
@@ -102,7 +102,7 @@ fn memory_text(bytes: u64) -> String {
     else { format!("{:.0} MiB", bytes as f64 / (1024.0 * 1024.0)) }
 }
 
-fn resource_display(usage: Option<&factory_core::resources::ResourceUsage>, online: bool) -> ResourceDisplay {
+pub(crate) fn resource_display(usage: Option<&factory_core::resources::ResourceUsage>, online: bool) -> ResourceDisplay {
     let Some(usage) = usage.filter(|usage| usage.valid()) else {
         return ResourceDisplay {
             lines: [crate::tr!("CPU / RAM: nicht verfügbar").into(), String::new(), String::new()],

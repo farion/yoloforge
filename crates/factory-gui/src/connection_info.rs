@@ -235,7 +235,7 @@ impl RunnerDetails<'_> {
         }
     }
 
-    fn tooltip(&self) -> design::InfoTooltip {
+    fn tooltip(&self) -> ComponentTooltip {
         let sync = match self.sync {
             Some(RunnerSync::Current) if self.online() => crate::tr!("Sync aktuell"),
             Some(RunnerSync::Current) => crate::tr!("Sync zuletzt aktuell"),
@@ -246,27 +246,39 @@ impl RunnerDetails<'_> {
         };
         let mut activity = Vec::new();
         if self.runner.release_running { activity.push(crate::tr!("Release läuft").into()); }
-        if self.runner.syncing() { activity.push(crate::tr!("Sync läuft").into()); }
-        if activity.is_empty() || self.activity.running + self.activity.waiting + self.activity.queued > 0 {
+        if self.runner.syncing() && (!self.show_sync || self.sync != Some(RunnerSync::Syncing)) {
+            activity.push(crate::tr!("Sync läuft").into());
+        }
+        if self.activity.running + self.activity.waiting + self.activity.queued > 0 {
             activity.push(self.activity.text());
         }
         let activity = activity.join(" · ");
-        let activity = if self.online() { activity } else {
+        let activity = if self.online() || activity.is_empty() { activity } else {
             crate::tr!("{activity} (letzter Stand)", activity = activity)
-        };
-        let details = if self.show_sync {
-            crate::tr!("Sync: {sync}\nAktivität: {activity}", sync = sync, activity = activity)
-        } else {
-            crate::tr!("Aktivität: {}", activity)
         };
         let mut issues: Vec<_> = crate::infrastructure::runner_issue_lines(&self.runner.issues).collect();
         if let Some(issue) = self.opencode_issue() {
             issues.push(issue.to_owned());
         }
-        design::InfoTooltip::new(&self.runner.name,
-            format!("{} · {}", version_text(Some(&self.runner.version), None), self.connection_label()))
-            .section(crate::tr!("Status"), details)
-            .section(crate::tr!("Hinweise"), issues.join("\n"))
+        if let Some(error) = self.runner.resources.as_ref().and_then(|r| r.workspace_error.as_ref()) {
+            issues.push(error.clone());
+        }
+        ComponentTooltip {
+            name: self.runner.name.clone(),
+            status: self.connection_label().into(),
+            status_color: match self.connection {
+                ConnectionState::Online if self.runner.resources.as_ref().is_some_and(|r| r.workspace_error.is_some())
+                    || !self.runner.issues.is_empty() => self.icon_color(),
+                ConnectionState::Online => GREEN,
+                ConnectionState::Suspect => AMBER,
+                ConnectionState::Unreachable => MUTED,
+            },
+            version: version_text(Some(&self.runner.version), None),
+            sync: if self.show_sync { sync.into() } else { String::new() },
+            resources: resource_lines(self.runner.resources.as_ref(), self.online()),
+            activity,
+            notes: issues.join("\n"),
+        }
     }
 
     fn icon_color(&self) -> Color32 {
@@ -326,7 +338,63 @@ pub(crate) struct HeaderItem {
     sync: Option<SyncBar>,
     name: Arc<Galley>,
     detail: Arc<Galley>,
-    tooltip: design::InfoTooltip,
+    tooltip: ComponentTooltip,
+}
+
+/// Header components share one compact, passive information layout.
+struct ComponentTooltip {
+    name: String,
+    status: String,
+    status_color: Color32,
+    version: String,
+    sync: String,
+    resources: Vec<String>,
+    activity: String,
+    notes: String,
+}
+
+fn resource_lines(usage: Option<&factory_core::resources::ResourceUsage>, online: bool) -> Vec<String> {
+    usage.filter(|usage| usage.valid()).map(|usage|
+        crate::infrastructure::resource_display(Some(usage), online).lines.into_iter()
+            .filter(|line| !line.is_empty()).collect()).unwrap_or_default()
+}
+
+impl ComponentTooltip {
+    fn plain_text(&self) -> String {
+        [&self.name, &self.status, &self.version, &self.sync]
+            .into_iter().chain(self.resources.iter()).chain([&self.activity, &self.notes])
+            .filter(|text| !text.is_empty()).cloned().collect::<Vec<_>>().join("\n")
+    }
+
+    fn ui(&self, ui: &mut egui::Ui) {
+        ui.set_max_width((ui.ctx().content_rect().width() - 32.0).clamp(64.0, 440.0));
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::Label::new(egui::RichText::new(&self.name).strong()).wrap());
+            design::compact_status_pill(ui, &self.status, self.status_color, ui.available_width().max(80.0));
+        });
+        if !self.version.is_empty() {
+            ui.add(egui::Label::new(egui::RichText::new(&self.version).small().color(MUTED)).wrap());
+        }
+        if !self.sync.is_empty() { ui.add(egui::Label::new(&self.sync).wrap()); }
+        if !self.resources.is_empty() {
+            ui.add_space(6.0);
+            for line in &self.resources {
+                ui.add(egui::Label::new(egui::RichText::new(line).small()).wrap());
+            }
+        }
+        if !self.activity.is_empty() {
+            design::tooltip_section(ui, crate::tr!("Aktivität"));
+            ui.add(egui::Label::new(&self.activity).wrap());
+        }
+        if !self.notes.is_empty() {
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(egui::RichText::new(&self.notes).small().color(MUTED)).wrap());
+        }
+    }
+
+    fn show(&self, response: egui::Response) -> egui::Response {
+        response.on_hover_ui(|ui| self.ui(ui))
+    }
 }
 
 pub(crate) fn header_runners(ui: &egui::Ui, app: &App, project: Option<ProjectId>) -> Vec<(RunnerId, HeaderItem)> {
@@ -377,12 +445,22 @@ pub(crate) fn header_factory(ui: &egui::Ui, app: &App, project: Option<ProjectId
         SyncBar::Technical => crate::tr!("Wartet auf Integration"),
         SyncBar::Unknown => crate::tr!("Abgleich ausstehend"),
     };
-    let title = crate::tr!("Verbindungsübersicht");
     let detail_color = if app.online { MUTED } else { color };
-    let overview = if detail == status { status.to_owned() } else { format!("{detail}\n{status}") };
-    let tooltip = design::InfoTooltip::new("Factory", overview)
-        .section(crate::tr!("Sync"), if project.is_some() && app.online { sync_text } else { "" })
-        .section(crate::tr!("Aktion"), title);
+    let activity = runners(app, None).filter(|runner| runner.online()).fold(Activity::default(), |mut total, runner| {
+        total.running += runner.activity.running;
+        total.waiting += runner.activity.waiting;
+        total.queued += runner.activity.queued;
+        total
+    });
+    let tooltip = ComponentTooltip {
+        name: "Factory".into(), status: status.into(),
+        status_color: if app.online { GREEN } else if app.connecting { BLUE } else { MUTED },
+        version: app.snapshot.as_ref().map(|s| version_text(Some(&s.server_version), None)).unwrap_or_default(),
+        sync: if project.is_some() && app.online { sync_text.into() } else { String::new() },
+        resources: resource_lines(app.snapshot.as_ref().and_then(|s| s.server_resources.as_ref()), app.online),
+        activity: if activity.running + activity.waiting + activity.queued > 0 { activity.text() } else { String::new() },
+        notes: String::new(),
+    };
     HeaderItem::new(ui, icons::FACTORY, color, project.map(|_| sync), "Factory", (&detail, detail_color), width, tooltip)
 }
 
@@ -391,7 +469,23 @@ pub(crate) fn header_personal(ui: &egui::Ui, app: &App, project: &Project, width
     let (sync, status) = crate::project_sync_view::personal_status(app, project.id);
     let scope = &project.name;
     HeaderItem::new(ui, icons::HARD_DRIVE, MUTED, Some(sync), name, (scope, MUTED), width,
-        design::InfoTooltip::new(name, scope).section(crate::tr!("Status"), status))
+        ComponentTooltip {
+            name: name.into(),
+            status: match sync {
+                SyncBar::Current => crate::tr!("Bereit"),
+                SyncBar::Syncing => crate::tr!("Sync läuft"),
+                SyncBar::Failed => crate::tr!("Fehler"),
+                SyncBar::Action => crate::tr!("Handlungsbedarf"),
+                _ if !app.online => crate::tr!("Offline"),
+                _ => crate::tr!("Wartend"),
+            }.into(),
+            status_color: match sync {
+                SyncBar::Current => GREEN, SyncBar::Syncing => BLUE, SyncBar::Failed => RED,
+                SyncBar::Action => crate::app::PURPLE, SyncBar::Technical => AMBER, SyncBar::Unknown => MUTED,
+            },
+            version: String::new(), sync: status.into(), resources: Vec::new(),
+            activity: String::new(), notes: scope.clone(),
+        })
 }
 
 #[cfg(test)]
@@ -399,6 +493,97 @@ mod tests {
     use super::*;
     use crate::{backend::Event, persistence::LocalCopy};
     use factory_protocol::DesktopPresence;
+
+    #[test]
+    fn component_tooltips_keep_status_version_sync_resources_and_optional_activity_separate() {
+        let mut app = crate::tests::fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.commands.clear();
+        snapshot.questions.clear();
+        snapshot.runners[0].release_running = false;
+        snapshot.runners[0].project_sync_status.clear();
+        let details = runners(&app, None).next().unwrap();
+        let info = details.tooltip();
+        assert_eq!(info.status_color, GREEN);
+        assert!(info.activity.is_empty());
+        assert!(info.sync.is_empty());
+        assert!(info.resources.is_empty());
+        assert!(!info.plain_text().contains(crate::tr!("Aktion")));
+        assert!(!info.plain_text().contains(crate::tr!("Leerlauf")));
+        app.online = false;
+        assert_eq!(runners(&app, None).next().unwrap().tooltip().status_color, MUTED);
+        let ctx = egui::Context::default();
+        app.connecting = true;
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let info = header_factory(ui, &app, None, connecting_label(), BLUE, 120.0).tooltip;
+                assert_eq!(info.status_color, BLUE);
+                assert!(!info.version.is_empty());
+                assert!(info.activity.is_empty());
+                let project = app.project().unwrap();
+                let personal = header_personal(ui, &app, project, 120.0).tooltip;
+                assert!(personal.version.is_empty());
+                assert!(personal.resources.is_empty());
+                assert!(!personal.sync.is_empty());
+            });
+        });
+    }
+
+    #[test]
+    fn component_tooltip_layout_uses_a_title_pill_muted_small_version_and_no_sync_heading() {
+        for width in [280.0, 900.0] {
+            let ctx = egui::Context::default();
+            let info = ComponentTooltip {
+                name: "Test Runner".into(), status: "Online".into(), status_color: GREEN,
+                version: "v1.2.3".into(), sync: "Sync aktuell".into(),
+                resources: vec!["CPU 12 % · Host 30 %".into(), "RAM 98 MiB (358 MiB)".into()],
+                activity: "Reviewer".into(), notes: "Example notice".into(),
+            };
+            let draw = |ctx: &egui::Context| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    info.ui(ui);
+                    assert!(ui.min_rect().right() <= width);
+                });
+            };
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0))),
+                ..Default::default()
+            }, draw);
+            let output = ctx.run(Default::default(), draw);
+            let text: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t), _ => None,
+            }).collect();
+            let find = |label: &str| *text.iter().find(|t| t.galley.text() == label).unwrap();
+            let title = find("Test Runner");
+            let version = find("v1.2.3");
+            let status = find("Online");
+            assert!(status.pos.x > title.pos.x);
+            assert!(version.pos.y > title.pos.y);
+            assert!(find("Sync aktuell").pos.y > version.pos.y);
+            assert!(find("CPU 12 % · Host 30 %").pos.y > find("Sync aktuell").pos.y);
+            assert!(find("Reviewer").pos.y > find("RAM 98 MiB (358 MiB)").pos.y);
+            assert!(version.galley.job.sections.iter().all(|s| s.format.color == MUTED));
+            assert!(version.galley.job.sections[0].format.font_id.size < title.galley.job.sections[0].format.font_id.size);
+            assert!(find("Example notice").galley.job.sections.iter().all(|s| s.format.color == MUTED));
+            assert!(!text.iter().any(|t| matches!(t.galley.text(), "Sync" | "Status" | "Aktion")));
+        }
+    }
+
+    #[test]
+    fn component_resources_reuse_infrastructure_and_never_present_offline_samples_as_live() {
+        let usage = factory_core::resources::ResourceUsage {
+            logical_cpus: None, captured_unix_ms: 1000, host_cpu_percent: Some(30.0),
+            host_memory_used_bytes: 6 * 1024 * 1024 * 1024,
+            host_memory_total_bytes: 16 * 1024 * 1024 * 1024,
+            process_cpu_percent: Some(12.0), process_memory_bytes: 358 * 1024 * 1024,
+            own_process_memory_bytes: Some(98 * 1024 * 1024),
+            workspace_error: None,
+        };
+        assert_eq!(resource_lines(Some(&usage), true),
+            crate::infrastructure::resource_display(Some(&usage), true).lines);
+        assert_eq!(resource_lines(Some(&usage), false), [crate::tr!("CPU / RAM: Stand veraltet")]);
+        assert!(resource_lines(None, true).is_empty());
+    }
 
     #[test]
     fn runner_header_work_survives_synchronization_without_using_scoped_commands() {
@@ -737,7 +922,7 @@ impl HeaderItem {
     }
 
     fn new(ui: &egui::Ui, icon: &'static str, icon_color: Color32, sync: Option<SyncBar>,
-        name: &str, (detail, detail_color): (&str, Color32), width: f32, tooltip: design::InfoTooltip) -> Self {
+        name: &str, (detail, detail_color): (&str, Color32), width: f32, tooltip: ComponentTooltip) -> Self {
         let text_width = (width - Self::MIN_WIDTH).max(0.0);
         Self { icon, icon_color, pulse_icon: false, detail_color, sync, tooltip,
             name: Self::line(ui, name.into(), 12.0, ui.visuals().text_color(), text_width),

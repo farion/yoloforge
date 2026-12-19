@@ -117,24 +117,64 @@ final class FactoryStyle {
     }
 
     static void infoTooltip(View view,InfoTooltip info){
+        if(info.component()!=null){
+            view.setContentDescription(info.plainText());
+            passiveTooltip(view,()->componentTooltipContent(view.getContext(),info));
+            return;
+        }
         view.setTooltipText(infoText(info));
         view.setContentDescription(info.plainText());
     }
 
+    static LinearLayout componentTooltipContent(Context context,InfoTooltip info){
+        var component=info.component();
+        LinearLayout content=new LinearLayout(context);content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(context,12),dp(context,8),dp(context,12),dp(context,8));
+        content.setBackground(fill(context,INPUT,4));
+        LinearLayout heading=new LinearLayout(context);heading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title=label(context,info.title(),14,TEXT);title.setTypeface(null,android.graphics.Typeface.BOLD);
+        heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        TextView status=statusPill(context,component.status(),component.color());
+        LinearLayout.LayoutParams pillParams=new LinearLayout.LayoutParams(-2,-2);pillParams.leftMargin=dp(context,8);
+        heading.addView(status,pillParams);content.addView(heading);
+        if(!info.description().isEmpty())content.addView(label(context,info.description(),11,MUTED));
+        if(!component.sync().isEmpty())content.addView(label(context,component.sync(),13,TEXT));
+        for(String line:component.resources())content.addView(label(context,line,11,TEXT));
+        if(!component.activity().isEmpty()){
+            TextView activity=label(context,"Aktivität",13,TEXT);activity.setTypeface(null,android.graphics.Typeface.BOLD);
+            activity.setPadding(0,dp(context,8),0,0);content.addView(activity);
+            content.addView(label(context,component.activity(),13,TEXT));
+        }
+        if(!component.notes().isEmpty()){
+            TextView notes=label(context,component.notes(),11,MUTED);
+            notes.setPadding(0,dp(context,6),0,0);content.addView(notes);
+        }
+        return content;
+    }
+
     /** Native tooltips cannot color their text; use an accessible status popup. */
     static void statusTooltip(View view,String detail,int color){
-        view.setTooltipText(null);
         if(android.os.Build.VERSION.SDK_INT>=30)view.setStateDescription(detail);
+        passiveTooltip(view,()->{
+            TextView label=label(view.getContext(),detail,14,color);
+            label.setPadding(dp(view.getContext(),12),dp(view.getContext(),8),dp(view.getContext(),12),dp(view.getContext(),8));
+            label.setBackground(fill(view.getContext(),INPUT,4));
+            return label;
+        });
+    }
+
+    private static void passiveTooltip(View view,java.util.function.Supplier<View> content){
+        view.setTooltipText(null);
         final android.widget.PopupWindow[] current={null};
         Runnable dismiss=()->{if(current[0]!=null){current[0].dismiss();current[0]=null;}};
         Runnable show=()->{
             dismiss.run();
-            android.widget.TextView label=new android.widget.TextView(view.getContext());
-            label.setText(detail);label.setTextColor(color);label.setTextSize(14);
-            label.setPadding(dp(view.getContext(),12),dp(view.getContext(),8),dp(view.getContext(),12),dp(view.getContext(),8));
-            label.setMaxWidth(Math.min(dp(view.getContext(),360),view.getResources().getDisplayMetrics().widthPixels-dp(view.getContext(),32)));
-            label.setBackground(fill(view.getContext(),INPUT,4));
+            View label=content.get();
+            int maxWidth=Math.min(dp(view.getContext(),360),view.getResources().getDisplayMetrics().widthPixels-dp(view.getContext(),32));
+            label.measure(View.MeasureSpec.makeMeasureSpec(maxWidth,View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
             android.widget.PopupWindow popup=new android.widget.PopupWindow(label,-2,-2,false);
+            popup.setWidth(label.getMeasuredWidth());
             popup.setTouchable(false);popup.setElevation(dp(view.getContext(),4));
             popup.showAsDropDown(view,0,dp(view.getContext(),4),Gravity.CENTER_HORIZONTAL);
             current[0]=popup;

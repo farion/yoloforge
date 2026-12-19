@@ -14,6 +14,38 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class ConnectionHeaderViewTest {
+    @Test public void componentTooltipPlacesPillBesideBoldNameThenMutedVersionAndUnheadedSync(){
+        var instrumentation=InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(()->{
+            var context=instrumentation.getTargetContext();
+            var info=new InfoTooltip("Runner","v1.2.3",java.util.List.of(),
+                new InfoTooltip.Component("Online",FactoryStyle.GREEN,"Sync aktuell",
+                    java.util.List.of("CPU 12 % · Host 30 %","RAM 98 MiB (358 MiB)"),"Reviewer","Example notice"));
+            for(int width:new int[]{240,360}){
+                var content=FactoryStyle.componentTooltipContent(context,info);
+                int pixels=FactoryStyle.dp(context,width);
+                content.measure(View.MeasureSpec.makeMeasureSpec(pixels,View.MeasureSpec.AT_MOST),
+                    View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+                content.layout(0,0,content.getMeasuredWidth(),content.getMeasuredHeight());
+                assertTrue(content.getMeasuredWidth()<=pixels);
+                var heading=(LinearLayout)content.getChildAt(0);
+                var name=(TextView)heading.getChildAt(0);
+                var pill=(TextView)heading.getChildAt(1);
+                assertTrue(name.getTypeface().isBold());
+                assertTrue(pill.getLeft()>=name.getRight());
+                assertEquals("Online",pill.getText().toString());
+                var version=(TextView)content.getChildAt(1);
+                assertEquals("v1.2.3",version.getText().toString());
+                assertEquals(FactoryStyle.MUTED,version.getCurrentTextColor());
+                assertTrue(version.getTextSize()<name.getTextSize());
+                assertTrue(version.getTop()>=heading.getBottom());
+                assertEquals("Sync aktuell",((TextView)content.getChildAt(2)).getText().toString());
+                assertEquals("CPU 12 % · Host 30 %",((TextView)content.getChildAt(3)).getText().toString());
+                assertEquals(FactoryStyle.MUTED,((TextView)content.getChildAt(content.getChildCount()-1)).getCurrentTextColor());
+            }
+        });
+    }
+
     @Test public void fourColumnsFitAfterResizeAndKeepAllRunnersAndActions(){
         var instrumentation=InstrumentationRegistry.getInstrumentation();
         instrumentation.runOnMainSync(()->{
