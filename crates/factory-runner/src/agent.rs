@@ -1270,8 +1270,8 @@ async fn advance(
         record.agent.as_mut().unwrap().input_prompt = Some(input_prompt.clone());
         tokio::task::block_in_place(|| journal.save(record))?;
         let prompt = match tokio::task::block_in_place(|| {
-            crate::input_files::restore(journal, std::path::Path::new(&current.path))?;
-            crate::input_files::prepare(std::path::Path::new(&current.path), command.id, &input_prompt, &spec.files)
+            crate::input_files::restore_for_command(journal, std::path::Path::new(&current.path), &command)?;
+            crate::input_files::prepare_for_command(std::path::Path::new(&current.path), &command, &input_prompt, &spec.files)
         }) {
             Ok(prompt) => prompt,
             Err(error) => {
@@ -1404,8 +1404,8 @@ async fn advance(
                     tokio::task::block_in_place(|| journal.save(record))?;
                 }
                 let prepared = match tokio::task::block_in_place(|| {
-                    crate::input_files::restore(journal, std::path::Path::new(&current.path))?;
-                    crate::input_files::prepare(std::path::Path::new(&current.path), command.id, &next.input.prompt, &next.input.files)
+                    crate::input_files::restore_for_command(journal, std::path::Path::new(&current.path), &command)?;
+                    crate::input_files::prepare_for_command(std::path::Path::new(&current.path), &command, &next.input.prompt, &next.input.files)
                 }) {
                     Ok(prompt) => prompt,
                     Err(error) => {

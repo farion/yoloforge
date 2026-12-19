@@ -27,10 +27,19 @@ fn directory(path: &Path) -> Result<()> {
 
 /// Deterministic paths and atomic admission make lost prompt receipts retry-safe.
 pub fn prepare(workspace: &Path, command: CommandId, text: &str, files: &[PromptFile]) -> Result<String> {
+    prepare_inner(workspace, command, text, files, true)
+}
+
+pub(crate) fn prepare_for_command(workspace: &Path, command: &factory_core::RunnerCommand,
+    text: &str, files: &[PromptFile]) -> Result<String> {
+    prepare_inner(workspace, command.id, text, files, !factory_protocol::directs::is_chat(command))
+}
+
+fn prepare_inner(workspace: &Path, command: CommandId, text: &str, files: &[PromptFile], factory: bool) -> Result<String> {
     if files.is_empty() { return Ok(text.into()); }
     validate_files(files).map_err(anyhow::Error::msg)?;
     let workspace = workspace.canonicalize()?;
-    verify_untracked(&workspace)?;
+    if factory { verify_untracked(&workspace)?; }
     let root = workspace.join(ROOT);
     match fs::symlink_metadata(&root) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -43,7 +52,9 @@ pub fn prepare(workspace: &Path, command: CommandId, text: &str, files: &[Prompt
         Ok(_) => directory(&root)?,
     }
     verify_owner(&root)?;
-    // Keep inputs out of every publication index, without modifying tracked .gitignore.
+    // Only Factory publication needs Git exclusion rules. Chats never inspect
+    // the index or modify Git metadata to materialize a user's attachment.
+    if factory {
     let common = crate::workspace::common_dir(&workspace)?;
     let info = common.join("info");
     directory(&info)?;
@@ -59,6 +70,7 @@ pub fn prepare(workspace: &Path, command: CommandId, text: &str, files: &[Prompt
         let mut exclusions = fs::OpenOptions::new().create(true).append(true).open(exclude)?;
         writeln!(exclusions, "\n{rule}")?;
         exclusions.sync_all()?;
+    }
     }
     let owner = root.join(command.to_string());
     directory(&owner)?;
@@ -102,15 +114,24 @@ fn local_name(index: usize, file: &PromptFile) -> String {
 
 /// Reopening a completed session restores earlier paths, including queued attachments.
 pub fn restore(journal: &crate::journal::Journal, workspace: &Path) -> Result<()> {
+    restore_inner(journal, workspace, true)
+}
+
+pub(crate) fn restore_for_command(journal: &crate::journal::Journal, workspace: &Path,
+    command: &factory_core::RunnerCommand) -> Result<()> {
+    restore_inner(journal, workspace, !factory_protocol::directs::is_chat(command))
+}
+
+fn restore_inner(journal: &crate::journal::Journal, workspace: &Path, factory: bool) -> Result<()> {
     let mut after=None;
     while let Some(mut record)=journal.input_source(workspace,after)? {
         after=Some(record.command.id);
         let Some(execution) = &record.agent else { continue; };
         if let Some(spec) = &record.command.agent_spec {
-            prepare(workspace, record.command.id, "", &spec.files)?;
+            prepare_inner(workspace, record.command.id, "", &spec.files, factory)?;
         }
         for files in execution.input_batches.values() {
-            prepare(workspace, record.command.id, "", files)?;
+            prepare_inner(workspace, record.command.id, "", files, factory)?;
         }
         if execution.inputs_cleaned {
             record.agent.as_mut().unwrap().inputs_cleaned = false;
