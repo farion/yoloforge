@@ -548,6 +548,34 @@ mod tests {
     }
 
     #[test]
+    fn runner_header_delivery_wait_clears_on_fresh_presence_and_preserves_real_failures() {
+        let mut app = crate::tests::fixture();
+        let mut presence = crate::tests::presence(app.snapshot.as_ref().unwrap());
+        presence.runners[0].issues = vec![factory_protocol::RunnerIssue {
+            operation: "Result delivery 123".into(), message: "Factory nicht erreichbar".into(),
+        }];
+        app.backend.emit_for_test(Event::Presence(presence.clone()));
+        app.receive();
+        let read = |app: &App| {
+            let details = runners(app, app.settings.project).next().unwrap();
+            (details.icon_color(), details.tooltip())
+        };
+        assert_eq!(read(&app).0, crate::app::PURPLE);
+        assert!(read(&app).1.contains(crate::tr!("Ergebnisübertragung ausstehend")));
+        presence.runners[0].issues.push(factory_protocol::RunnerIssue {
+            operation: "Command 456".into(), message: "Workspace storage full".into(),
+        });
+        app.backend.emit_for_test(Event::Presence(presence.clone()));
+        app.receive();
+        assert_eq!(read(&app).0, RED);
+        presence.runners[0].issues.clear();
+        app.backend.emit_for_test(Event::Presence(presence));
+        app.receive();
+        assert_ne!(read(&app).0, crate::app::PURPLE);
+        assert!(!read(&app).1.contains(crate::tr!("Ergebnisübertragung ausstehend")));
+    }
+
+    #[test]
     fn runner_header_marks_a_checkpoint_and_sync_in_another_project() {
         let mut app = crate::tests::fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());

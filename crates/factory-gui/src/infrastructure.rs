@@ -1193,7 +1193,7 @@ mod tests {
             message: "Snapshot upload failed: HTTP 500".into(),
         }];
         assert_eq!(runner_issue_lines(&snapshot.runners[0].issues).collect::<Vec<_>>(), [
-            opencode_read_notice(), "Result delivery 123: Snapshot upload failed: HTTP 500",
+            opencode_read_notice(), &format!("{}: {}", crate::tr!("Ergebnisübertragung ausstehend"), result_delivery_notice()),
         ]);
         crate::dialogs::RunnerEditor::open(&mut app, id, "Laptop".into(), "Online".into());
         let ctx = app.backend.context().clone();
@@ -1207,7 +1207,9 @@ mod tests {
             egui::Shape::Text(text) => Some(text.galley.job.text.as_str()), _ => None,
         }).collect::<Vec<_>>();
         assert_eq!(visible.iter().filter(|&&line| line == opencode_read_notice()).count(), 1, "{visible:?}");
-        assert!(visible.contains(&"Snapshot upload failed: HTTP 500"), "{visible:?}");
+        assert!(visible.contains(&crate::tr!("Ergebnisübertragung ausstehend")), "{visible:?}");
+        assert!(visible.contains(&result_delivery_notice()), "{visible:?}");
+        assert!(!visible.iter().any(|line| line.contains("Snapshot upload failed")), "{visible:?}");
         assert!(!visible.iter().any(|line| line.contains("OpenCode read transport unavailable")), "{visible:?}");
     }
 
@@ -1217,19 +1219,47 @@ mod tests {
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let id = snapshot.runners[0].id;
         snapshot.runners[0].issues = vec![factory_protocol::RunnerIssue {
-            operation: "Result delivery 123".into(), message: "Snapshot upload: HTTP 500".into(),
+            operation: "Command 123".into(), message: "Workspace storage full".into(),
         }];
         let graph = workers(&app, app.settings.project, false, now_ms());
         let node = graph.columns.iter().flat_map(|(_, nodes)| nodes)
             .find(|node| node.id == runner_key(id)).unwrap();
         assert_eq!(node.color, RED);
         assert_eq!(node.status, crate::tr!("Fehlerhaft"));
-        assert!(node.service.as_ref().unwrap().contains("Snapshot upload: HTTP 500"));
+        assert!(node.service.as_ref().unwrap().contains("Workspace storage full"));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.clear();
         let graph = workers(&app, app.settings.project, false, now_ms());
         let node = graph.columns.iter().flat_map(|(_, nodes)| nodes)
             .find(|node| node.id == runner_key(id)).unwrap();
         assert_eq!(node.status, "Online");
+    }
+
+    #[test]
+    fn pending_delivery_is_purple_and_clears_after_recovery_without_hiding_other_errors() {
+        let mut app = live_fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let id = snapshot.runners[0].id;
+        snapshot.runners[0].issues = vec![RunnerIssue {
+            operation: "Result delivery 123".into(), message: "Factory nicht erreichbar".into(),
+        }];
+        let read = |app: &App| {
+            let graph = workers(app, app.settings.project, false, now_ms());
+            graph.columns.iter().flat_map(|(_, nodes)| nodes)
+                .find(|node| node.id == runner_key(id)).unwrap().clone()
+        };
+        let node = read(&app);
+        assert_eq!(node.color, crate::app::PURPLE);
+        assert_eq!(node.status, crate::tr!("Ergebnisübertragung ausstehend"));
+        assert!(node.service.as_ref().unwrap().contains(result_delivery_notice()));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.push(RunnerIssue {
+            operation: "Command 456".into(), message: "Workspace storage full".into(),
+        });
+        assert_eq!(read(&app).color, RED);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.remove(0);
+        assert_eq!(read(&app).color, RED);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.clear();
+        assert_eq!(read(&app).color, GREEN);
+        assert_eq!(read(&app).status, "Online");
     }
 
     #[test]
