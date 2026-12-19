@@ -10,7 +10,18 @@ pub(in crate::store) fn validate_follow_up(with_changes: bool) -> Result<(), &'s
 
 pub(in crate::store) fn chat_workspace(project: &factory_core::Project,
     runner: factory_core::RunnerId) -> Option<factory_core::WorkspaceSpec> {
-    let checkout = super::super::releases::checkout(project, runner)?;
+    let binding = project.runner_bindings.get(&runner);
+    let setup = project.setup.as_ref().filter(|setup| setup.runner_id == runner);
+    // Chat executes in the user's local project directory. Mirrors are valid
+    // Chat directories even though Factory/Release execution cannot use them.
+    // Legacy setup paths belong only to their own Runner.
+    let path = binding.map(|binding| binding.repository_path.as_str()).filter(|path| !path.is_empty())
+        .or_else(|| project.mirrors.get(&runner).map(|mirror| mirror.path.as_str()))
+        .or_else(|| setup.map(|setup| setup.repository_path.as_str()).filter(|path| !path.is_empty()))
+        .or_else(|| setup.map(|setup| setup.repository_source.as_str())
+            .filter(|path| super::super::work::absolute_runner_path(path)))
+        .or_else(|| setup.map(|_| project.repository.as_str()))?;
+    if !super::super::work::absolute_runner_path(path) { return None; }
     Some(factory_core::WorkspaceSpec {
         project_id: project.id,
         branch: factory_protocol::directs::CHECKOUT_WORKSPACE.into(),
@@ -19,8 +30,9 @@ pub(in crate::store) fn chat_workspace(project: &factory_core::Project,
         target_git: None,
         setup: Some(factory_core::ProjectSetup {
             runner_id: runner, repository_source: String::new(),
-            repository_path: checkout.path,
-            service_registration: project.runner_bindings.get(&runner)?.service_registration.clone(),
+            repository_path: path.into(),
+            service_registration: binding.map(|binding| binding.service_registration.clone())
+                .or_else(|| setup.map(|setup| setup.service_registration.clone())).unwrap_or_default(),
             harness: None,
         }),
     })
@@ -79,6 +91,52 @@ fn stateless_chat_uses_existing_checkout_without_git_artifacts_or_harness_writes
     assert!(chat_workspace(&project, RunnerId::new()).is_none());
     assert!(validate_follow_up(false).is_ok());
     assert!(validate_follow_up(true).is_err(), "A follow-up cannot import a Chat Git snapshot");
+}
+
+#[test]
+fn stateless_chat_resolves_runner_local_mirrors_and_legacy_setup_without_release_bindings() {
+    use factory_core::{Project, ProjectId, RunnerId};
+    let runner = RunnerId::new();
+    let other = RunnerId::new();
+    let mut project: Project = serde_json::from_value(serde_json::json!({
+        "id":ProjectId::new(),"revision":1,"name":"Chat","repository":"factory:managed",
+        "base_branch":"main","created_unix_ms":1,
+        "mirrors":{runner.to_string():{"path":"C:/users/project"}},
+        "setup":{"runner_id":other,"repository_source":"/other/source",
+            "repository_path":"/other/checkout","service_registration":"other-service"}
+    })).unwrap();
+    let before = project.clone();
+    let workspace = chat_workspace(&project, runner).unwrap();
+    let setup = workspace.setup.unwrap();
+    assert_eq!(setup.repository_path, "C:/users/project");
+    assert!(setup.service_registration.is_empty());
+    assert!(setup.repository_source.is_empty());
+    assert!(setup.harness.is_none());
+    assert_eq!(project, before, "Chat resolution must not modify project configuration");
+    assert!(chat_workspace(&project, RunnerId::new()).is_none());
+
+    project.runner_bindings.insert(runner, factory_core::ProjectLocation {
+        repository_path: "/explicit/checkout".into(), service_registration: "native-service".into(),
+    });
+    assert_eq!(chat_workspace(&project, runner).unwrap().setup.unwrap().repository_path, "/explicit/checkout");
+    project.runner_bindings.get_mut(&runner).unwrap().repository_path.clear();
+    assert_eq!(chat_workspace(&project, runner).unwrap().setup.unwrap().repository_path, "C:/users/project");
+    project.runner_bindings.clear();
+    project.mirrors.clear();
+    assert!(chat_workspace(&project, runner).is_none(), "Never use another Runner's setup source");
+
+    project.setup.as_mut().unwrap().runner_id = runner;
+    assert_eq!(chat_workspace(&project, runner).unwrap().setup.unwrap().repository_path, "/other/checkout");
+    project.setup.as_mut().unwrap().repository_path.clear();
+    let setup = chat_workspace(&project, runner).unwrap().setup.unwrap();
+    assert_eq!(setup.repository_path, "/other/source");
+    assert_eq!(setup.service_registration, "other-service");
+    project.setup.as_mut().unwrap().repository_source = "https://example.invalid/repo.git".into();
+    assert!(chat_workspace(&project, runner).is_none(), "A remote source is not an existing checkout");
+    project.repository = "/legacy/project".into();
+    assert_eq!(chat_workspace(&project, runner).unwrap().setup.unwrap().repository_path, "/legacy/project");
+    project.mirrors.insert(runner, factory_core::ProjectMirror { path: "relative/project".into() });
+    assert!(chat_workspace(&project, runner).is_none(), "Configured checkout paths must be absolute");
 }
 
 pub(in crate::store) fn turn_prompt(user_prompt: &str) -> String {

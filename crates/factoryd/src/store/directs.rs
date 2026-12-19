@@ -998,6 +998,10 @@ fn stateless_chat_runner_selection_requires_its_existing_checkout_without_changi
     project.runner_bindings.clear();
     assert!(validate_chat_runner(&project, server, false, true).is_err());
     assert!(validate_chat_runner(&project, server, true, true).is_err());
+    project.mirrors.insert(server, ProjectMirror { path: "/server/personal-project".into() });
+    assert!(validate_chat_runner(&project, server, false, true).is_ok(), "A local project mirror is a Chat checkout");
+    assert!(validate_chat_runner(&project, server, false, false).is_err());
+    assert!(validate_chat_runner(&project, server, true, true).is_err(), "Chat paths must not change Release admission");
 }
 
 #[test]
