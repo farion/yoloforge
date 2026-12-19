@@ -10,6 +10,8 @@
 
 ## Git
 
+- Chats arbeiten direkt im vorhandenen Projekt-Checkout. Kein automatischer Git-Aufruf, Fetch, Branchwechsel, Worktree, Snapshot, Commit, Checkpoint, Review oder Ergebnis-Publish im Chat-Lebenszyklus. Git im Chat nur auf ausdrücklichen Nutzerauftrag. Folge-Intents übernehmen ausschließlich den Auftragstext, keinen automatisch erzeugten Git-Arbeitsstand. Der Chatabschluss darf weder von Git noch von einem vollständigen Historienexport abhängen.
+
 - In YoloForge ist es nie ein Problem wenn Dateien geändert worden sind. Diese Situation darf nie einen Git Commit o.Ä. blockieren. Es gibt immer einen Weg zu mergen. Einzig valide Ausrede warum etwas nicht gemerged werden kann ist wenn nachweislich die Festplatte brennt.
 
 ## Datenbank
