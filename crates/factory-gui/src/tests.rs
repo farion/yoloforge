@@ -13992,6 +13992,33 @@ fn long_task_prompt_uses_the_dialog_scroll_instead_of_a_nested_editor_scroll() {
 }
 
 #[test]
+fn task_dialog_backdrop_covers_window_edges() {
+    for size in [egui::vec2(800.0, 600.0), egui::vec2(2000.0, 1335.0)] {
+        let mut app = fixture();
+        let ctx = app.backend.context().clone();
+        let mut dialog = Dialog::task(app.server.clone(), app.settings.project.unwrap(), None);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        for frame in 0..3 {
+            let output = ctx.run(
+                egui::RawInput { screen_rect: Some(screen), ..Default::default() },
+                |ctx| { dialog.show(ctx, &mut app); },
+            );
+            // egui's first Area sizing pass is invisible.
+            if frame == 0 { continue; }
+            let backdrop = output.shapes.iter().find(|shape| matches!(
+                &shape.shape,
+                egui::epaint::Shape::Rect(rect)
+                    if rect.rect == screen && rect.fill.r() == 0 && rect.fill.g() == 0
+                        && rect.fill.b() == 0 && rect.fill.a() > 0
+            )).expect("The modal must paint a full-window backdrop");
+            assert!(backdrop.clip_rect.contains_rect(screen),
+                "The backdrop must not be clipped at the dialog's outer margin: {:?}", backdrop.clip_rect);
+        }
+        assert!(app.settings.pending.is_empty());
+    }
+}
+
+#[test]
 fn task_dialog_grows_before_scrolling_and_keeps_actions_below_the_viewport() {
     let mut app = fixture();
     let ctx = app.backend.context().clone();
