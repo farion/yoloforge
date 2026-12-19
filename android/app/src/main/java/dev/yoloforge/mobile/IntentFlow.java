@@ -623,6 +623,9 @@ final class IntentFlow {
         }
         return null;
     }
+    JSONObject overviewActivityRun(JSONObject ticket){
+        return permits(ticket,"accept")?null:currentRun(ticket);
+    }
     JSONObject currentRun(JSONObject ticket){
         if(state(ticket)==IntentState.Draft)return null;
         String status=lifecycle(ticket);

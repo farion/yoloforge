@@ -1104,6 +1104,9 @@ fn overview_question_command<'a>(s: &'a Snapshot, ticket: &Ticket) -> Option<&'a
 }
 
 fn overview_activity_run<'a>(s: &'a Snapshot, ticket: &Ticket) -> Option<&'a RunnerCommand> {
+    if ticket.status.permits("accept") {
+        return None;
+    }
     current_intent_run(s, ticket).or_else(|| {
         // A newly assigned Implementer may not yet have reported OpenCode progress.
         let id = ticket.execution_command?;
@@ -1870,6 +1873,19 @@ mod tests {
             }
         }
         set_language(Language::German);
+    }
+
+    #[test]
+    fn acceptance_never_exposes_overview_activity_but_keeps_the_session() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        s.tickets[0].execution_command = Some(s.commands[0].id);
+        s.tickets[0].status = TicketState::InProgress;
+        assert!(overview_activity_run(&s, &s.tickets[0]).is_some());
+        for status in [TicketState::WaitingAcceptance, TicketState::TargetMainConfirmed] {
+            s.tickets[0].status = status;
+            assert!(current_intent_run(&s, &s.tickets[0]).is_some());
+            assert!(overview_activity_run(&s, &s.tickets[0]).is_none());
+        }
     }
 
     #[test]

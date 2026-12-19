@@ -10,6 +10,19 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void acceptanceNeverExposesOverviewActivityButKeepsTheSession() throws Exception {
+        JSONObject run=new JSONObject().put("id","run").put("kind","run_agent").put("state","accepted")
+            .put("agent_spec",new JSONObject().put("role","implementer"));
+        JSONObject ticket=new JSONObject().put("execution_command","run").put("status","in_progress");
+        IntentFlow flow=new IntentFlow(new JSONObject().put("commands",new JSONArray().put(run)));
+        assertSame(run,flow.overviewActivityRun(ticket));
+        for(String status:List.of("waiting_acceptance","target_main_confirmed")){
+            ticket.put("status",status);
+            assertSame(run,flow.currentRun(ticket));
+            assertNull(flow.overviewActivityRun(ticket));
+        }
+    }
+
     @Test public void nativePromptQueueAcceptsFollowupsBeforeRunnerStarts() throws Exception {
         String capability="session-prompt-queue-v1";
         JSONObject runner=new JSONObject().put("id","runner").put("capabilities",new JSONArray().put(capability));
