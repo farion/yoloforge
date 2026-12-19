@@ -387,7 +387,7 @@ mod tests {
             let menu = crate::directs::navigation_indicator(&indexed, direct.project_id, true, Some(&counts));
             assert_eq!(menu.is_some(), pending);
             if pending {
-                assert!(matches!(menu, Some(crate::design::RowIndicator::Status(_, PURPLE, _))));
+                assert!(matches!(menu, Some(crate::design::RowIndicator::Status(_, crate::app::PURPLE, _))));
             }
         };
 
@@ -396,7 +396,7 @@ mod tests {
             Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].decision_pending = pending;
             let s = app.snapshot.as_deref().unwrap();
             let row = app.direct_current_activity(s, &s.directs[0], None);
-            assert_eq!(row.color, if pending { PURPLE } else { MUTED });
+            assert_eq!(row.color, if pending { crate::app::PURPLE } else { MUTED });
             assert!(!row.working);
             check_menu(s, pending);
             assert!(app.tabs.is_empty());
@@ -413,8 +413,8 @@ mod tests {
                 Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].decision_pending = pending;
                 let s = app.snapshot.as_deref().unwrap();
                 let row = app.direct_current_activity(s, &s.directs[0], Some(0));
-                assert_eq!(row.color == PURPLE, pending);
-                assert_eq!(icon(&app, 0).1 == PURPLE, pending);
+                assert_eq!(row.color == crate::app::PURPLE, pending);
+                assert_eq!(icon(&app, 0).1 == crate::app::PURPLE, pending);
                 check_menu(s, pending);
                 if pending {
                     assert_eq!(row.label.as_deref(), Some(crate::tr!("Eingabe nötig")));
