@@ -1,4 +1,4 @@
-use crate::workspace::{git, git_blob, git_path};
+use crate::workspace::{git, git_blob, git_bulk, git_path};
 use anyhow::{Context, Result, ensure};
 use factory_core::*;
 use factory_protocol::{client::FactoryClient, releases::*};
@@ -121,6 +121,14 @@ fn checked_source(checkout: &Checkout, workspace_root: &Path) -> Result<(PathBuf
 /// Keep each execution's checkout, including failed release tags and artifacts.
 /// A later release must never reset a previous execution or a personal workspace.
 fn snapshot_job(job: &Job, workspace_root: &Path) -> Result<Job> {
+    snapshot_job_with_bulk_git(job, workspace_root, git_bulk)
+}
+
+fn snapshot_job_with_bulk_git(
+    job: &Job,
+    workspace_root: &Path,
+    mut bulk_git: impl FnMut(&Path, &[&str]) -> Result<String>,
+) -> Result<Job> {
     ensure!(job.checkout.path == PROJECT_CHECKOUT, "Release requires a confirmed Factory project snapshot");
     // Admission pins the object, not the mutable branch or synchronization ref.
     // A concurrent integration may already have advanced both by dispatch time.
@@ -136,13 +144,15 @@ fn snapshot_job(job: &Job, workspace_root: &Path) -> Result<Job> {
     factory_platform::private_dir(&parent)?;
     let path = parent.join(job.run.id.to_string());
     ensure!(!path.exists(), "Release execution checkout already exists; inspect the previous execution before retrying");
-    git(&parent, &["clone", "--no-checkout", "--no-hardlinks", "--",
+    // Object copies, pack ingestion and full checkouts are bulk operations, not
+    // five-second ref probes. Keep the existing bounded process-tree cleanup.
+    bulk_git(&parent, &["clone", "--no-checkout", "--no-hardlinks", "--",
         git_path(&source)?.as_ref(), git_path(&path)?.as_ref()])?;
     // The pinned object can have become unreachable from the cloned branch refs.
-    git(&path, &["fetch", "--no-tags", "--", git_path(&source)?.as_ref(), &commit])?;
+    bulk_git(&path, &["fetch", "--no-tags", "--", git_path(&source)?.as_ref(), &commit])?;
     // The local cache is an object source, never a publication destination.
     git(&path, &["remote", "remove", "origin"])?;
-    git(&path, &["checkout", "-B", &job.checkout.branch, &commit])?;
+    bulk_git(&path, &["checkout", "-B", &job.checkout.branch, &commit])?;
     let mut resolved = job.clone();
     resolved.checkout.path = git_path(&path.canonicalize()?)?.into_owned();
     Ok(resolved)
@@ -668,7 +678,12 @@ mod tests {
             "commit", "-m", "Concurrent intent merge"]).unwrap();
         let next = git(&personal, &["rev-parse", "HEAD"]).unwrap();
         git(&source, &["fetch", "--", personal.to_str().unwrap(), "main:refs/heads/main"]).unwrap();
-        let resolved = snapshot_job(&job, &workspace).unwrap();
+        let mut bulk_operations = Vec::new();
+        let resolved = snapshot_job_with_bulk_git(&job, &workspace, |path, args| {
+            bulk_operations.push(args[0].to_owned());
+            git_bulk(path, args)
+        }).unwrap();
+        assert_eq!(bulk_operations, ["clone", "fetch", "checkout"]);
         assert_eq!(git(Path::new(&resolved.checkout.path), &["rev-parse", "HEAD"]).unwrap(), commit);
         assert_eq!(git(&source, &["rev-parse", "refs/heads/main"]).unwrap(), next);
         // Writes to a release branch cannot compete with the project target.
@@ -686,6 +701,26 @@ mod tests {
         assert!(updates.iter().any(|u| u.log.contains("project snapshot")));
         assert!(snapshot_job(&job, &workspace).is_err(), "never overwrite an earlier release execution");
         assert!(Path::new(&resolved.checkout.path).is_dir(), "retain execution checkout");
+        // A failed bulk operation must stop preparation without deleting its
+        // checkout or allowing a retry to overwrite the previous execution.
+        let mut failed = job.clone();
+        failed.run.id = RequestId::new();
+        let failed_path = workspace.join(".project-releases")
+            .join(failed.run.project.to_string()).join(failed.run.id.to_string());
+        let mut bulk_operations = Vec::new();
+        let error = snapshot_job_with_bulk_git(&failed, &workspace, |path, args| {
+            bulk_operations.push(args[0].to_owned());
+            if args[0] == "fetch" {
+                anyhow::bail!("injected bulk fetch failure");
+            }
+            git_bulk(path, args)
+        }).unwrap_err();
+        assert!(error.to_string().contains("injected bulk fetch failure"));
+        assert_eq!(bulk_operations, ["clone", "fetch"]);
+        assert!(failed_path.join(".git").is_dir());
+        assert!(!failed_path.join(SCRIPT).exists(), "no checkout or release script after failure");
+        assert!(snapshot_job(&failed, &workspace).is_err());
+        assert!(failed_path.join(".git").is_dir(), "retain failed execution");
         assert_eq!(std::fs::read_to_string(personal.join(SCRIPT)).unwrap(), "exit 99\n");
         assert_eq!(std::fs::read_to_string(personal.join("personal-only")).unwrap(), "leave untouched");
     }
