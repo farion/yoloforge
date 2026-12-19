@@ -1212,6 +1212,15 @@ mod tests {
         assert!(visible.contains(&result_delivery_notice()), "{visible:?}");
         assert!(!visible.iter().any(|line| line.contains("Snapshot upload failed")), "{visible:?}");
         assert!(!visible.iter().any(|line| line.contains("OpenCode read transport unavailable")), "{visible:?}");
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues
+            .retain(|issue| !is_result_delivery_issue(issue));
+        let output = render(&mut app);
+        let visible = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some(text.galley.job.text.as_str()), _ => None,
+        }).collect::<Vec<_>>();
+        assert!(!visible.iter().any(|line| line.contains(crate::tr!("Ergebnisübertragung ausstehend"))), "{visible:?}");
+        assert!(!visible.contains(&result_delivery_notice()), "{visible:?}");
+        assert!(visible.contains(&opencode_read_notice()), "{visible:?}");
     }
 
     #[test]
