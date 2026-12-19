@@ -43,10 +43,30 @@ pub(crate) fn opencode_read_notice() -> &'static str {
     crate::tr!("Der Runner kann gerade keine Session-Daten von OpenCode abrufen und versucht es automatisch erneut.")
 }
 
+pub(crate) fn is_result_delivery_issue(issue: &RunnerIssue) -> bool {
+    issue.operation.starts_with("Result delivery ")
+}
+
+pub(crate) fn result_delivery_notice() -> &'static str {
+    crate::tr!("Ergebnis lokal gespeichert. Die Übertragung an die Factory wird automatisch erneut versucht. Andere Aufträge können weiterlaufen.")
+}
+
+pub(crate) fn runner_issue_status(issues: &[RunnerIssue]) -> Option<(&'static str, Color32)> {
+    if issues.iter().any(|issue| !is_result_delivery_issue(issue)) {
+        Some((crate::tr!("Fehlerhaft"), RED))
+    } else if !issues.is_empty() {
+        Some((crate::tr!("Ergebnisübertragung ausstehend"), crate::app::PURPLE))
+    } else {
+        None
+    }
+}
+
 pub(crate) fn runner_issue_lines(issues: &[RunnerIssue]) -> impl Iterator<Item = String> + '_ {
     issues.iter().any(is_opencode_read_transport_issue).then(opencode_read_notice)
         .into_iter().map(str::to_owned)
-        .chain(issues.iter().filter(|issue| !is_opencode_read_transport_issue(issue))
+        .chain(issues.iter().any(is_result_delivery_issue).then(|| format!("{}: {}",
+            crate::tr!("Ergebnisübertragung ausstehend"), result_delivery_notice())))
+        .chain(issues.iter().filter(|issue| !is_opencode_read_transport_issue(issue) && !is_result_delivery_issue(issue))
             .map(|issue| format!("{}: {}", issue.operation, issue.message)))
 }
 
@@ -441,10 +461,10 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         };
         let (status, color) = if !app.online {
             (crate::tr!("Stand veraltet"), MUTED)
-        } else if healthy && !r.issues.is_empty() {
-            (crate::tr!("Fehlerhaft"), RED)
         } else if healthy && workspace_error.is_some() {
             (crate::tr!("Arbeitsbereich nicht verfügbar"), RED)
+        } else if let Some(status) = runner_issue_status(&r.issues).filter(|_| healthy) {
+            status
         } else if healthy {
             ("Online", GREEN)
         } else if r.connection == ConnectionState::Unreachable || age >= 60_000 {

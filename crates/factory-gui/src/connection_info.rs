@@ -200,7 +200,10 @@ impl RunnerDetails<'_> {
     fn metadata(&self) -> String {
         let version = version_text(Some(&self.runner.version), None);
         let connection = match self.connection {
-            ConnectionState::Online if !self.runner.issues.is_empty() => crate::tr!("Fehlerhaft"),
+            ConnectionState::Online if self.runner.resources.as_ref().is_some_and(|r| r.workspace_error.is_some()) =>
+                crate::tr!("Arbeitsbereich nicht verfügbar"),
+            ConnectionState::Online if !self.runner.issues.is_empty() =>
+                crate::infrastructure::runner_issue_status(&self.runner.issues).unwrap().0,
             ConnectionState::Online => "Online",
             ConnectionState::Suspect => crate::tr!("Wartet auf Runner-Rückmeldung"),
             ConnectionState::Unreachable => crate::tr!("Offline"),
@@ -260,8 +263,10 @@ impl RunnerDetails<'_> {
             ConnectionState::Suspect => return AMBER,
             ConnectionState::Online => {}
         }
-        if !self.runner.issues.is_empty() {
+        if self.runner.resources.as_ref().is_some_and(|r| r.workspace_error.is_some()) {
             RED
+        } else if let Some((_, color)) = crate::infrastructure::runner_issue_status(&self.runner.issues) {
+            color
         } else if self.working() {
             BLUE
         } else if self.sync == Some(RunnerSync::Blocked) || matches!(self.runner.opencode,

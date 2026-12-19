@@ -210,6 +210,11 @@
   "Überschreibt Factory-Eintrag": ["Überschreibt Factory-Eintrag", "Overrides Factory entry"],
   "Gespeichert (verdeckt)": ["Gespeichert (verdeckt)", "Stored (hidden)"],
   "Fehlerhaft": ["Fehlerhaft", "Faulty"],
+  "Ergebnisübertragung ausstehend": ["Ergebnisübertragung ausstehend", "Result delivery pending"],
+  "Ergebnis lokal gespeichert. Die Übertragung an die Factory wird automatisch erneut versucht. Andere Aufträge können weiterlaufen.": [
+    "Ergebnis lokal gespeichert. Die Übertragung an die Factory wird automatisch erneut versucht. Andere Aufträge können weiterlaufen.",
+    "Result saved locally. Delivery to the Factory will be retried automatically. Other commands can continue."
+  ],
   "Automatischer Wiederholungsversuch folgt.": ["Automatischer Wiederholungsversuch folgt.", "An automatic retry will follow."],
   "Der Runner kann gerade keine Session-Daten von OpenCode abrufen und versucht es automatisch erneut.": [
     "Der Runner kann gerade keine Session-Daten von OpenCode abrufen und versucht es automatisch erneut.",

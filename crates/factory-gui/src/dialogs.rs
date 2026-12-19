@@ -229,6 +229,17 @@ impl RunnerEditor {
                     ui.add(egui::Label::new(egui::RichText::new(error).color(RED)).wrap());
                 }
                 let issues = runner.map_or(self.issues.as_slice(), |runner| runner.issues.as_slice());
+                let (deliveries, issues): (Vec<_>, Vec<_>) = issues.iter()
+                    .partition(|issue| crate::infrastructure::is_result_delivery_issue(issue));
+                if !deliveries.is_empty() {
+                    ui.colored_label(crate::app::PURPLE, crate::tr!("Ergebnisübertragung ausstehend"));
+                    ui.label(crate::infrastructure::result_delivery_notice());
+                    ui.collapsing(crate::tr!("Technische Details"), |ui| {
+                        for issue in deliveries {
+                            ui.label(format!("{}: {}", issue.operation, issue.message));
+                        }
+                    });
+                }
                 let (read_failures, other): (Vec<_>, Vec<_>) = issues.iter()
                     .partition(|issue| crate::infrastructure::is_opencode_read_transport_issue(issue));
                 if !read_failures.is_empty() {
