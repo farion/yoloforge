@@ -506,6 +506,52 @@ pub(super) fn advance_queued_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -
     Ok(())
 }
 
+/// Title runs of a project are serial. While its Orchestrator is occupied, an
+/// Intent without a finished title run of its own cannot advance, so the pass
+/// over a long queue must not load every Intent's models, skills and MCPs.
+fn title_must_wait(tx: &Transaction<'_>, p: &SchedulerPolicy, id: TicketId) -> Result<bool> {
+    let occupied: Option<(bool, bool, bool, bool)> = tx.query_row(
+        "SELECT c.state='accepted', s.runner_id=ANY($2::text[]),
+            EXISTS(SELECT 1 FROM live_automatic_runners l WHERE l.runner_id=s.runner_id AND l.seen_ms>=$4),
+            EXISTS(SELECT 1 FROM task_title_runs r LEFT JOIN commands own ON own.id=r.command_id
+                WHERE r.ticket_id=$3 AND r.resolved IS NOT TRUE
+                    AND COALESCE(own.state,'') NOT IN ('pending','accepted'))
+         FROM orchestrators o JOIN streams s ON s.id=o.stream_id
+         JOIN commands c ON c.stream_id=s.id AND c.state IN ('pending','accepted')
+         WHERE o.project_id=$1",
+        params![p.project_id.to_string(),
+            p.runner_ids.iter().map(ToString::to_string).collect::<Vec<_>>(), id.to_string(),
+            super::super::unix_ms().saturating_sub(30_000)],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
+    Ok(occupied.is_some_and(|(accepted, policy_runner, connected, own_result)|
+        waits_for_occupied_orchestrator(accepted, policy_runner, connected, own_result)))
+}
+
+/// `evaluate` keeps an occupied Orchestrator on a runner of the policy. On
+/// another connected runner it keeps it unless a Claude model is not ready
+/// there. That model is not loaded here, so there only an accepted command
+/// counts: a pending one may never be delivered and must stay replaceable.
+fn waits_for_occupied_orchestrator(accepted: bool, policy_runner: bool, connected: bool, own_result: bool) -> bool {
+    !own_result && (policy_runner || (connected && accepted))
+}
+
+#[test]
+fn stateless_title_waits_only_for_an_orchestrator_that_evaluate_would_keep() {
+    for accepted in [false, true] {
+        for connected in [false, true] {
+            assert!(waits_for_occupied_orchestrator(accepted, true, connected, false));
+            assert!(!waits_for_occupied_orchestrator(accepted, true, connected, true),
+                "A finished title run of the Intent is resolved first");
+        }
+    }
+    assert!(waits_for_occupied_orchestrator(true, false, true, false));
+    assert!(!waits_for_occupied_orchestrator(false, false, true, false),
+        "A pending command on a runner outside the policy may never be delivered");
+    assert!(!waits_for_occupied_orchestrator(true, false, false, false),
+        "An Orchestrator on a disconnected runner outside the policy is replaced");
+    assert!(!waits_for_occupied_orchestrator(true, false, true, true));
+}
+
 pub(super) fn title_input_event(db: &Connection, id: TicketId) -> Result<Option<u64>> {
     Ok(db.query_row("SELECT title_input_event FROM tickets WHERE id=$1", [id.to_string()], |r| r.get(0))?)
 }
@@ -523,6 +569,7 @@ fn evaluate(
     let note = |tx: &Transaction<'_>, t: &mut Ticket, text: &str| {
         if title_only { Ok(()) } else { note(tx, t, text) }
     };
+    if title_only && title_must_wait(tx, p, t.id)? { return Ok(Route::Pending); }
     let project=super::relational::load_project(tx,t.project_id)?;
     let pins = super::models::ticket(tx, t.id)?;
     let repo_skills = super::skills::for_ticket(tx, t.id, t.project_id)?;
