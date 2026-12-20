@@ -56,6 +56,9 @@ pub struct Manifest {
     pub attributes: Vec<Attribute>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<crate::settings_values::Input>,
+    /// Resolve an input only when its checkbox attribute is selected.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub input_when: BTreeMap<String,String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github_publish: Option<GithubStep>,
 }
@@ -148,6 +151,12 @@ impl Manifest {
         {
             return Err("Invalid release attribute definitions");
         }
+        for (input,attribute) in &self.input_when {
+            if !self.inputs.iter().any(|entry|&entry.key==input)
+                || !self.attributes.iter().any(|field|&field.key==attribute && field.kind==AttributeKind::Checkbox) {
+                return Err("Release input condition must reference a declared input and checkbox");
+            }
+        }
         Ok(())
     }
 
@@ -167,6 +176,11 @@ impl Manifest {
             return Err("Unknown release attribute");
         }
         Ok(out)
+    }
+
+    pub fn selected_inputs(&self, values: &Values) -> Vec<crate::settings_values::Input> {
+        self.inputs.iter().filter(|input|self.input_when.get(&input.key).is_none_or(|attribute|
+            values.get(attribute).and_then(Value::as_bool)==Some(true))).cloned().collect()
     }
 }
 

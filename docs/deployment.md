@@ -7,6 +7,18 @@ keine Deployments aus. Ein GitHub Release veröffentlicht lediglich Artefakte.
 
 ## Factory-Release auf rs9tm
 
+### Git-Tags gehören zum Projektabgleich
+
+Factory-Git, persönliche Desktop-Kopien und Runner gleichen Tags unabhängig von
+Main-Commits im Hintergrund ab. Ein neuer Tag auf demselben Main-Commit wird
+ebenfalls übertragen. Annotierte Tags behalten ihr vollständiges Tag-Objekt;
+abweichende gleichnamige Tags werden nicht still überschrieben. Git bleibt der
+einzige Tag-Speicher. Weder GitHub noch ein externer Remote ist dafür erforderlich.
+Release-Snapshots übernehmen die Factory-Tags vor der Skriptausführung.
+Migration 150 trennt die Tag-Rückführungsquittung von der Commit-Quittung, damit
+Tags bereits abgeschlossener Releases aus erhaltenen Checkouts nachgeholt werden.
+Factory, Runner und Desktop gemeinsam aktualisieren.
+
 ### Versionscommits nach Factory main zurückführen
 
 Release-Skripte laufen in einem erhaltenen, isolierten Release-Checkout. Ein
@@ -234,10 +246,11 @@ ihres bekannten lokalen Runners, niemals Pfade entfernter Runner.
 
 Unter **Releases → Neues Release** einen Linux-Runner mit lokalem, sauberem
 `main` und mindestens ein Ziel auswählen. Alle drei Ziele sind standardmäßig
-ausgeschaltet und frei kombinierbar. Der Versionscommit und die vollständige
-Release-Prüfung erfolgen vor dem Tag; Workspace-Build und signierte Android-APK
-und -AAB bleiben für alle Ziele Pflicht. Der Runner braucht Cargo, Python ≥ 3.11
-sowie das [Android-SDK, JDK und den Release-Schlüssel](android.md#stabile-release-signierung).
+ausgeschaltet und frei kombinierbar. Der Versionscommit und die zum gewählten
+Ziel passende Release-Prüfung erfolgen vor dem Tag. Der Runner braucht Cargo und
+Python ≥ 3.11. Android-Build, Android-SDK und
+[Signierung](android.md#stabile-release-signierung) werden ausschließlich bei
+gewähltem Play-Ziel benötigt, nicht für Server- oder Runner-Deployments.
 
 - **Deploy factory and runner on rs9tm** baut und überträgt die geprüften
   Server- und Runner-Pakete und plant `ansible-playbook -i inventory.ini
@@ -266,8 +279,10 @@ sowie das [Android-SDK, JDK und den Release-Schlüssel](android.md#stabile-relea
   sie nicht angelegt. Store-Metadaten bleiben unverändert. Dieses Secret ersetzt
   nicht den bestehenden Android-Signaturschlüssel.
 
-Alle fünf Schlüssel müssen dem Workflow `release` für YoloForge freigegeben
-sein: Die Factory löst die Manifest-Eingaben vor der Zielausführung auf. Diese
+Nur Eingaben der gewählten Ziele müssen dem Workflow `release` für YoloForge
+freigegeben sein. Die Manifest-Zuordnung `input_when` bindet jede bedingte Eingabe
+an ihre Ziel-Checkbox; ungewählte Secrets werden weder gelesen noch entschlüsselt.
+Diese
 drei Optionen pushen nichts zu GitHub.
 
 Auf `rs9tm` muss der SSH-Benutzer den Timer mit `sudo -n systemd-run` einplanen
@@ -281,8 +296,10 @@ auf `rs9tm` im Journal prüfen:
 `journalctl -u yoloforge-release-vX.Y.Z.service`.
 
 Bei einem Fehler nach dem Tag den Blocker beheben und dasselbe Release mit dem
-angebotenen Feld für den vorhandenen Tag erneut starten. Der Tag muss weiterhin
-auf `HEAD` von `main` zeigen.
+angebotenen Feld für den vorhandenen Tag erneut starten. Der Tag muss in Factory
+main enthalten sein; neuere Main-Commits verändern das wiederholte Release nicht.
+Auf einem anderen Runner wird der unveränderte Tag-Commit neu geprüft, statt eine
+lokale Prüfdatei des ursprünglichen Runners vorauszusetzen.
 Nach einer unterbrochenen Übergabe oder einem Ansible-Fehler zuerst Timer und
 Journal auf `rs9tm` prüfen, bevor derselbe Tag erneut eingeplant wird.
 Bei einem Teilfehler nur die noch offenen Ziele auswählen und vor einem Retry
@@ -292,8 +309,11 @@ bei Google Play prüfen, ob der interne Track den VersionCode bereits enthält.
 
 Vor jedem neuen Release-Tag muss `python3 scripts/release-check.py` für den
 exakten finalen Commit erfolgreich sein. Das Gate exportiert diesen Commit
-isoliert und führt die vollständigen Preflight-Gruppen `source`, `native` und
+isoliert und führt standardmäßig die Preflight-Gruppen `source`, `native` und
 `android` sowie die optimierten Builds für Server, Runner und Desktop aus.
+Der Factory-Workflow wählt für reine Server-/Runner-Ziele nur `source` und
+`native`; die Prüfquittung enthält ihre Scopes. Eine solche Quittung erlaubt
+keinen späteren Android-Rollout ohne dessen zusätzliche Prüfung.
 Das kurze Zeitlimit der Factory-Integration gilt hier nicht. GitHub prüft
 zusätzlich die plattformspezifischen Builds und Release-Pakete.
 Der Beleg ist an die Commit-ID gebunden; jede Änderung erfordert einen neuen
