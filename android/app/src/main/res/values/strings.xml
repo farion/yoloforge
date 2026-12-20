@@ -1,9 +1,9 @@
 <resources>
     <string name="infrastructure_ram_tooltip">RAM: Summe des residenten Speichers (RSS) des Dienstprozesses inklusive Kindprozessen (z. B. OpenCode), in MiB. Gemeinsam genutzte Seiten können in der Summe mehrfach enthalten sein. Messung alle 5 Sekunden. Dies sind keine Containerlimits.</string>
     <string name="content_loading">Inhalte werden geladen …</string>
-    <string name="engineer_clear_title">Engineer-Verlauf leeren</string>
-    <string name="engineer_clear_action">Leeren</string>
-    <string name="engineer_clear_confirmation">Der gesamte Engineer-Gesprächskontext einschließlich früherer Sessions wird dauerhaft gelöscht. Leeren ist bei laufender Arbeit, wartenden Nachrichten oder ausstehenden Veröffentlichungen gesperrt. Intent-, Prüf- und Release-Protokolle bleiben erhalten.</string>
+    <string name="engineer_clear_title">Neue Engineer-Session</string>
+    <string name="engineer_clear_action">Neue Session</string>
+    <string name="engineer_clear_confirmation">Die laufende Engineer-Arbeit wird beendet und wartende Nachrichten werden verworfen. Die neue Session nutzt denselben Workspace. Bisherige Sessions sowie Dateien, Prüf- und Release-Protokolle bleiben erhalten.</string>
     <string name="prompt_delivery_action">Zustellaktion</string>
     <string name="prompt_delivery_pending">Die Zustellaktion wird verarbeitet.</string>
     <string name="prompt_delivery_queue">Nach Abschluss senden</string>

@@ -270,6 +270,13 @@ pub(super) fn reset(tx: &Transaction<'_>, project: ProjectId, request: RequestId
 }
 
 impl Store {
+    pub fn reset_project_engineer(&self, project: ProjectId, body: factory_protocol::project_agents::DeleteSessions) -> Result<()> {
+        self.mutate(body.request_id,&format!("project.engineer.reset/{project}"),&body,|tx| {
+            relational::load_project(tx,project)?;
+            reset(tx,project,body.request_id)
+        })
+    }
+
     pub fn factory_engineer_start_ready(&self, id: CommandId) -> Result<bool> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         Ok(!db.query_row("SELECT EXISTS(SELECT 1 FROM commands current

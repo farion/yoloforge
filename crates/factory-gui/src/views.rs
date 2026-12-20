@@ -2815,18 +2815,10 @@ impl App {
                     ui.label(RichText::new(egui_phosphor::regular::CARET_RIGHT).color(MUTED));
                 }
                 if let Some(role) = agent_actions {
-                    if role == "engineer" {
-                        let [more, delete] = design::session_content_header(ui, &title, [
-                            (more_action.0, more_action.1, None),
-                            (egui_phosphor::regular::TRASH, crate::project_agents::cleanup_title(role), (!self.online).then_some(crate::tr!("Offline"))),
-                        ], status);
-                        // Keep the shared confirmation, without a session picker.
-                        crate::project_agents::show_session_actions(self, ui, index, role, None, delete);
-                        return Some((more, None, false, false));
-                    }
                     let [more, delete, choose] = design::session_content_header(ui, &title, [
                         (more_action.0, more_action.1, None),
-                        (egui_phosphor::regular::TRASH, crate::project_agents::cleanup_title(role), (!self.online).then_some(crate::tr!("Offline"))),
+                        (if role=="engineer" {egui_phosphor::regular::PLUS} else {egui_phosphor::regular::TRASH},
+                            crate::project_agents::cleanup_title(role), (!self.online).then_some(crate::tr!("Offline"))),
                         (egui_phosphor::regular::LIST_CHECKS, crate::tr!("Sessions auswählen"), None),
                     ], status);
                     crate::project_agents::show_session_actions(self, ui, index, role, Some(choose), delete);

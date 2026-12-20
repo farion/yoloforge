@@ -2,9 +2,9 @@
     <string name="infrastructure_ram_tooltip">RAM: total resident memory (RSS) of the service process including child processes (e.g. OpenCode), in MiB. Shared pages may be counted multiple times in the sum. Sampled every 5 seconds. These are not container limits.</string>
     <string name="content_loading">Loading content …</string>
     <string name="select_mcps">Select MCPs</string>
-    <string name="engineer_clear_title">Clear Engineer history</string>
-    <string name="engineer_clear_action">Clear</string>
-    <string name="engineer_clear_confirmation">The entire Engineer conversation context, including earlier sessions, will be permanently deleted. Clearing is blocked by running work, queued messages or pending publications. Intent, validation and release logs are preserved.</string>
+    <string name="engineer_clear_title">New Engineer session</string>
+    <string name="engineer_clear_action">New session</string>
+    <string name="engineer_clear_confirmation">Running Engineer work is stopped and queued messages are discarded. The new session uses the same workspace. Previous sessions, files, validation and release logs are preserved.</string>
     <string name="prompt_delivery_action">Delivery action</string>
     <string name="prompt_delivery_pending">Processing delivery action.</string>
     <string name="prompt_delivery_queue">Send after completion</string>

@@ -1591,9 +1591,8 @@ impl App {
     }
 
     fn open_session_view(&mut self, project: ProjectId, root: CommandId, execution: Option<CommandId>) {
-        if self.snapshot.as_ref().is_some_and(|s|s.commands.iter().any(|c|
-            c.session_root()==root && command_project(s,c)==Some(project)
-                && c.agent_spec.as_ref().is_some_and(|a|a.role==factory_protocol::releases::AGENT_ROLE))) {
+        if self.snapshot.as_ref().is_some_and(|s|s.directs.iter().any(|d|
+            d.project_id==project && d.release_agent && d.root_command_id==Some(root))) {
             crate::releases::open_engineer(self,project);
             return;
         }
@@ -3258,7 +3257,7 @@ impl App {
                     if crate::project_agents::response(self, id, &result) { continue; }
                     if crate::releases::response(self, id, &result) { continue; }
                     if result.is_ok() && self.settings.pending.iter().any(|r| r.id == id && r.server == self.server
-                        && r.path.starts_with("/v1/projects/") && r.path.ends_with("/agents/engineer/cleanup")) {
+                        && r.path.starts_with("/v1/projects/") && (r.path.ends_with("/agents/engineer/cleanup") || r.path.ends_with("/agents/engineer/reset"))) {
                         crate::releases::refresh_engineer_timeline(self);
                         crate::project_agents::refresh_sessions_after_cleanup(self);
                     }
@@ -3297,7 +3296,7 @@ impl App {
                     // here before removing the durable write, just as on Android.
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id && r.server == self.server
                         && r.method == "POST" && r.path.starts_with("/v1/projects/")
-                        && r.path.contains("/agents/") && r.path.ends_with("/cleanup")) {
+                        && r.path.contains("/agents/") && (r.path.ends_with("/cleanup") || r.path.ends_with("/engineer/reset"))) {
                         if let Err(error) = &result {
                             self.action_errors.push((crate::overview::now_ms(), format!("{}: {}", request.label, error.message)));
                             if self.action_errors.len() > 50 { self.action_errors.remove(0); }

@@ -406,6 +406,13 @@ pub(super) async fn delete_project_agent_sessions(
     let Ok(Json(body)) = body else { return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid agent cleanup request"); };
     db_call(body.request_id, move || app.store.delete_project_agent_sessions(id, &role, body)).await
 }
+pub(super) async fn reset_project_engineer(
+    State(app): State<App>, Path(id): Path<ProjectId>,
+    body: Result<Json<factory_protocol::project_agents::DeleteSessions>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else { return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid Engineer session reset request"); };
+    db_call(body.request_id, move || app.store.reset_project_engineer(id,body)).await
+}
 pub(super) async fn begin_task_edit(
     State(app): State<App>,
     Path(id): Path<TicketId>,

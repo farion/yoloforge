@@ -208,6 +208,7 @@ pub fn router_with_shutdown(
         .route("/v1/tasks/{id}/agent-log/{role}", get(desktop::intent_agent_log))
         .route("/v1/projects/{id}/agents", get(desktop::project_agents))
         .route("/v1/projects/{id}/agents/{role}/cleanup", post(desktop::delete_project_agent_sessions))
+        .route("/v1/projects/{id}/agents/engineer/reset", post(desktop::reset_project_engineer))
         .route("/v1/tasks/{id}/models", get(model_routes::task))
         .route(
             "/v1/model-settings",

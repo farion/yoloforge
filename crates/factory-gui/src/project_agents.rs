@@ -495,7 +495,8 @@ fn show_direct_assignments(app: &mut App, ctx: &egui::Context, project: ProjectI
 }
 
 fn open_session(app: &mut App, project: ProjectId, role: &'static str, session: &AgentSession) {
-    if role == "engineer" {
+    if role == "engineer" && app.snapshot.as_ref().is_some_and(|s| s.directs.iter()
+        .any(|d| d.project_id == project && d.release_agent && d.root_command_id == Some(session.root))) {
         crate::releases::open_engineer(app, project);
         return;
     }
@@ -541,7 +542,7 @@ pub(crate) fn session_actions(app: &mut App, ui: &egui::Ui, index: usize) -> Opt
 }
 
 pub(crate) fn cleanup_title(role: &str) -> &'static str {
-    if role == "engineer" { crate::tr!("Engineer-Verlauf leeren") }
+    if role == "engineer" { crate::tr!("Neue Engineer-Session") }
     else if role == "merger" { crate::tr!("Integrator-Verlauf leeren") }
     else { crate::tr!("Alte Sessions löschen") }
 }
@@ -573,18 +574,15 @@ pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, r
         let modal = egui::Modal::new(egui::Id::new("project-agent-session-cleanup")).show(ui.ctx(), |ui| {
             ui.heading(cleanup_title(role));
             if role == "engineer" {
-                ui.label(crate::tr!("Der gesamte Engineer-Gesprächskontext einschließlich früherer Sessions wird dauerhaft gelöscht. Leeren ist bei laufender Arbeit, wartenden Nachrichten oder ausstehenden Veröffentlichungen gesperrt. Intent-, Prüf- und Release-Protokolle bleiben erhalten."));
+                ui.label(crate::tr!("Die laufende Engineer-Arbeit wird beendet und wartende Nachrichten werden verworfen. Die neue Session nutzt denselben Workspace. Bisherige Sessions sowie Dateien, Prüf- und Release-Protokolle bleiben erhalten."));
             } else if role == "merger" {
                 ui.label(crate::tr!("Beendete Integrator-Sessions und der Projektverlauf werden geleert. Laufende Arbeit ist geschützt. Intent-, Prüf- und Git-Protokolle bleiben erhalten."));
             } else {
                 ui.label(crate::tr!("Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten."));
             }
-            if role == "engineer" {
-                ui.label(crate::tr!("Frühere Factory-Schritte werden aus dem Engineer-Verlauf entfernt. Die Prüf- und Release-Protokolle bleiben gespeichert."));
-            }
             ui.horizontal(|ui| {
                 let cancel = ui.button(crate::tr!("Abbrechen"));
-                let confirm = ui.button(if role=="engineer" {crate::tr!("Leeren")} else {crate::tr!("Löschen")});
+                let confirm = ui.button(if role=="engineer" {crate::tr!("Neue Engineer-Session")} else {crate::tr!("Löschen")});
                 #[cfg(test)]
                 ui.data_mut(|d| d.insert_temp(egui::Id::new("test-agent-session-confirm-cleanup"), confirm.rect));
                 (cancel.clicked(), confirm.clicked())
@@ -592,7 +590,8 @@ pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, r
         });
         if modal.should_close() || modal.inner.0 || modal.inner.1 { app.agents.confirm_cleanup = false; }
         if modal.inner.1 {
-            app.write(cleanup_title(role), "POST", format!("/v1/projects/{project}/agents/{role}/cleanup"),
+            let action=if role=="engineer" {"reset"} else {"cleanup"};
+            app.write(cleanup_title(role), "POST", format!("/v1/projects/{project}/agents/{role}/{action}"),
                 serde_json::json!(DeleteSessions { request_id: RequestId::new() }));
             if role != "engineer" { app.agents.refresh = None; }
         }
