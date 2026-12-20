@@ -36,6 +36,8 @@ public final class IntentFlowTest {
         var active=flow.directActivity(direct,run,true,false,false);
         assertEquals("Antwort entsteht …",active.label());
         assertTrue(active.working());
+        assertEquals("Loading transcript completion must not change live activity",
+            active,flow.directActivity(direct,run,true,false,true,"failed"));
         assertEquals(active,IntentFlow.acceptedPromptActivity(active,true));
     }
 

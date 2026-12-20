@@ -109,7 +109,7 @@ pub fn project(snapshot: &Snapshot) -> std::collections::BTreeMap<CommandId, Int
 
 /// One stored-facts projection for background tab polling and session views.
 pub fn direct_state(direct: &directs::Direct, command: Option<&RunnerCommand>, queued: bool, questions: bool) -> InteractiveState {
-        if direct.decision_pending || questions {return InteractiveState::NeedsInput;}
+        if direct.decision_pending {return InteractiveState::NeedsInput;}
         if direct.preparation_failed {return InteractiveState::Failed;}
         let mut current=command.map_or_else(|| if direct.current_command_id.is_some() {
             InteractiveState::Preparing

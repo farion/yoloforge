@@ -750,6 +750,14 @@ impl Store {
                     && !matches!(d.actual.as_str(),"delivered"|"cancelled"));
                 let state=factory_protocol::interactive::direct_state(direct,command,queued,
                     command.is_some_and(|c|questions.contains(&c.id.to_string())));
+                use factory_protocol::{desktop_reads::TabSessionStatus as S,interactive::InteractiveState as I};
+                if !matches!(status.session,S::Closed|S::Stopped|S::Stopping|S::Paused|S::WaitingRunner) {
+                    status.session=match &state {
+                        I::Idle=>S::Idle,I::NeedsInput=>S::NeedsAnswer,I::Failed|I::Retry(_)=>S::Failed,
+                        I::Paused=>S::Paused,I::Preparing|I::Delivering|I::WaitingTurn=>S::Queued,
+                        I::Working|I::Finalizing|I::Recovering=>S::Working,
+                    };
+                }
                 status.direct=Some(factory_protocol::desktop_reads::DirectTabActivity {command_id:direct.current_command_id,state});
             }
             Ok(statuses)
