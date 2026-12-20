@@ -36,8 +36,9 @@ pub struct Settings {
     pub desktop_notifications: bool,
     pub task_drafts: Vec<TaskDraft>,
     pub direct_intent_drafts: Vec<DirectIntentDraft>,
-    /// Local presentation state: an action opens its dialog at most once.
+    /// Local presentation state: successfully confirmed actions.
     pub executed_direct_actions: std::collections::BTreeSet<(String, CommandId, String)>,
+    pub pending_direct_actions: std::collections::BTreeMap<u64, (String, CommandId, String)>,
     pub pending: Vec<PendingWrite>,
     pub question_drafts: Vec<QuestionDraft>,
     pub form_drafts: Vec<FormDraft>,

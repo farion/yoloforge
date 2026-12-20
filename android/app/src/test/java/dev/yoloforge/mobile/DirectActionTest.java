@@ -10,6 +10,18 @@ public final class DirectActionTest {
     private static final String INTENT="[Folge-Intent erstellen](yoloforge://direct/follow-up)";
     private static final String RELEASE="[Release anlegen](yoloforge://direct/release)";
 
+    @Test public void followUpOpeningDoesNotConsumeTheLinkAndDeliveryKeepsItsOwnIdentity() throws Exception {
+        DirectAction action=DirectAction.parse("Auftrag\n\n"+INTENT);
+        assertFalse(action.consumeOnOpen());
+        JSONObject pending=new JSONObject().put("path","/v1/directs/chat/finish/intent/none/without-changes")
+            .put("direct_action","direct-action/server/chat/message");
+        JSONObject restored=new JSONObject(pending.toString());
+        assertEquals("direct-action/server/chat/message",DirectAction.confirmedFollowUp(restored));
+        assertEquals("",DirectAction.confirmedFollowUp(new JSONObject()));
+        assertEquals("",DirectAction.confirmedFollowUp(new JSONObject(pending.toString()).put("path","/v1/tasks/submit")));
+        assertEquals("",DirectAction.confirmedFollowUp(new JSONObject().put("path",pending.getString("path"))));
+    }
+
     @Test public void unavailableActionsAreRemovedAndOnlyLatestReplyCanOfferOne() throws Exception {
         String text="Weiter.\n\n"+INTENT;
         JSONObject answer=new JSONObject().put("type","assistant").put("finish","stop").put("text",text);

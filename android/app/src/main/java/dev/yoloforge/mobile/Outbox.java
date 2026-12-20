@@ -16,11 +16,15 @@ final class Outbox {
         prepare(api,method,path,body,draftPath,false);
     }
     void prepare(Api api,String method,String path,JSONObject body,String draftPath,boolean nextIntent)throws Exception{
+        prepare(api,method,path,body,draftPath,nextIntent,null);
+    }
+    void prepare(Api api,String method,String path,JSONObject body,String draftPath,boolean nextIntent,String directAction)throws Exception{
         synchronized(Vault.class){
             if(vault.get("pending")!=null)throw new Exception("Ein gespeicherter Auftrag muss zuerst zugestellt werden");
             body.getString("request_id");
             JSONObject pending=new JSONObject().put("base",api.base).put("method",method).put("path",path).put("body",body).put("draft_path",draftPath);
             if(nextIntent)pending.put("next_intent",true);
+            if(directAction!=null)pending.put("direct_action",directAction);
             vault.put("pending",pending);
         }
     }

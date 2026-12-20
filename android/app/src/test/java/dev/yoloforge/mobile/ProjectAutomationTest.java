@@ -277,6 +277,30 @@ public class ProjectAutomationTest {
         ProjectAutomation.withNativeScripts(ProjectAutomation.timeline(new JSONObject()),nativeRows);
         assertEquals(expected,nativeRows);
     }
+    @Test public void taskAgentMessagesUseArchivePositionsPerCommandAfterOlderPagesAndUpdates() throws Exception {
+        var prompt=new ConversationHistory.Message("first",
+            new JSONObject("{\"id\":\"prompt\",\"type\":\"user\",\"time\":{\"created\":30}}"),1,1,80);
+        var instruction=new ConversationHistory.Message("first",
+            new JSONObject("{\"id\":\"instruction\",\"type\":\"synthetic\",\"time\":{\"created\":10}}"),2,2,80);
+        var reply=new ConversationHistory.Message("first",
+            new JSONObject("{\"id\":\"reply\",\"type\":\"assistant\"}"),3,3,80);
+        var updatedReply=new ConversationHistory.Message("first",
+            new JSONObject("{\"id\":\"reply\",\"type\":\"assistant\",\"text\":\"Updated\"}"),9,3,100);
+        var next=new ConversationHistory.Message("second",
+            new JSONObject("{\"id\":\"next\",\"type\":\"user\",\"time\":{\"created\":5}}"),1,1,90);
+        var tasks=new ProjectAutomation.TaskList();
+        JSONObject view=new JSONObject().put("tasks",new JSONArray().put(new JSONObject()
+            .put("integration",1).put("commands",new JSONArray().put("first").put("second"))));
+        tasks.update(view,java.util.List.of(),java.util.List.of(reply,next));
+        var task=tasks.update(view,java.util.List.of(),java.util.List.of(prompt,instruction,updatedReply)).get(0);
+        var jobs=task.agentMessages();
+        assertEquals(java.util.List.of("first","second"),new java.util.ArrayList<>(jobs.keySet()));
+        assertEquals(java.util.List.of(prompt,instruction,updatedReply),jobs.get("first"));
+        assertEquals(java.util.List.of(next),jobs.get("second"));
+        assertEquals(java.util.List.of(reply.value().getString("id"),next.value().getString("id"),
+            prompt.value().getString("id"),instruction.value().getString("id")),
+            task.messages.values().stream().map(row->row.value().optString("id")).toList());
+    }
     @Test public void failedValidationDoesNotInventAnAgentHandoff() throws Exception {
         for(String state:java.util.List.of("failed","script_error")){
             JSONObject run=new JSONObject().put("state",state).put("started_ms",10).put("finished_ms",20)

@@ -66,6 +66,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private JSONObject editTicket;
     private String editToken;
     private String convertingDirect, convertingSource;
+    private String composeDirectAction;
     private JSONArray editFiles;
     private String restoreEdit;
     private boolean restoreCompose;
@@ -3905,9 +3906,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 List<ProjectAutomation.TimelineEntry> steps=new ArrayList<>(task.steps.values());
                 steps.sort(java.util.Comparator.comparingLong(entry->entry.time));
                 AutomationRows factoryRows=new AutomationRows(steps,body,expanded,project);
-                Map<String,List<ConversationHistory.Message>> jobs=new java.util.LinkedHashMap<>();
-                for(var row:ProjectAutomation.chronological(new ArrayList<>(task.messages.values())))
-                    jobs.computeIfAbsent(row.source(),key->new ArrayList<>()).add(row);
+                Map<String,List<ConversationHistory.Message>> jobs=task.agentMessages();
                 for(var job:jobs.entrySet()){
                     factoryRows.before(job.getValue().get(0),null);
                     LinearLayout transcript=column();String source=job.getKey();
@@ -5037,6 +5036,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout header=screen(ticket==null?"neuer Intent":queued?"Intent bearbeiten":"Entwurf bearbeiten",back,
             find("projects",ticket==null?projectId:ticket.optString("project_id")));images.clear();promptFiles.clear();
         convertingDirect=direct==null?null:direct.optString("id");convertingSource=source;
+        composeDirectAction=null;
         if(ticket!=null)bindIntentTitle(screenHeading,ticket,true);
         editTicket=ticket;editToken=token;editFiles=ticket==null?null:ticket.optJSONArray("files");
         JSONObject draft=null;try{if(direct==null||summary==null)draft=vault.get(draftKey());}catch(Exception e){toast("Gespeicherter Entwurf nicht lesbar");}
@@ -5137,6 +5137,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 .put("local_mcps",composeMcps==null?JSONObject.NULL:composeMcps);
         }
         body.put("request_id",task.getString("request_id"));
+        String directAction=composeDirectAction;
         if(body.optJSONArray("local_mcps")!=null){
             JSONObject prepared=body;String target=path;Api client=api();int started=generation;
             mcpSubmitChecking=true;loading("MCPs werden geladen …");
@@ -5144,7 +5145,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 try{
                     DirectOptions fresh=DirectOptions.loadMcps(client,task.getString("project_id"));
                     prepared.put("local_mcps",fresh.reconcile(prepared.getJSONArray("local_mcps")));
-                    new Outbox(vault).prepare(client,"POST",target,prepared,null,mode.next);
+                    new Outbox(vault).prepare(client,"POST",target,prepared,null,mode.next,directAction);
                     ui(()->{mcpSubmitChecking=false;if(generation==started){loading(false);retry("Der Intent wird gerade übermittelt.");}});
                 }catch(Exception failure){
                     android.util.Log.w("YoloForge","MCP submission refresh failed",failure);
@@ -5153,7 +5154,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             });
             return;
         }
-        new Outbox(vault).prepare(api(),"POST",path,body,null,mode.next);
+        new Outbox(vault).prepare(api(),"POST",path,body,null,mode.next,directAction);
         retry("Der Intent wird gerade übermittelt.");
     }catch(Exception e){android.util.Log.w("YoloForge","Intent submission failed",e);toast("Intent konnte nicht gespeichert werden.");}}
     private void launchDocument(Intent intent,int request){
@@ -6907,9 +6908,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()),anchored,displayedPrompts.get(messageId),action,
                     getPreferences(MODE_PRIVATE).getBoolean(actionKey,false)?null:()->{
                     if(!manualDirectActions(direct)||action==null)return;
-                    getPreferences(MODE_PRIVATE).edit().putBoolean(actionKey,true).apply();
-                    if(action.kind()==DirectAction.Kind.RELEASE)directRelease(direct);
-                    else if(online)openDirectFollowUp(direct,"none",action.brief());
+                    if(action.kind()==DirectAction.Kind.RELEASE){
+                        getPreferences(MODE_PRIVATE).edit().putBoolean(actionKey,true).apply();
+                        directRelease(direct);
+                    }
+                    else if(online){
+                        openDirectFollowUp(direct,"none",action.brief());
+                        composeDirectAction=actionKey;
+                    }
                     else toast("Keine Verbindung zur Factory.");
                 });
                 renderQuestions(renderer,anchored);
@@ -7843,6 +7849,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return;
         }
         if("/v1/tasks/submit".equals(path)||"/v1/tasks/submit-with-model".equals(path)||converting){
+            String directAction=DirectAction.confirmedFollowUp(pending);
+            if(!directAction.isEmpty())getPreferences(MODE_PRIVATE).edit().putBoolean(directAction,true).apply();
             JSONObject submitted=pending.getJSONObject("body");
             JSONObject submission=submitted.has("submission")?submitted.getJSONObject("submission"):submitted,task=submission.getJSONObject("task");
             JSONObject attachments=new JSONObject().put("images",task.optJSONArray("images")).put("files",submission.optJSONArray("files"));
