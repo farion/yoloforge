@@ -911,8 +911,7 @@ impl Dialog {
                       .max_height((body_height - 72.0).max(24.0)).auto_shrink([false, true])
                       .show(ui, |ui| {
                           ui.label(crate::tr!("„{name}“ mit der installierten Runner-Version neben dieser GUI neu starten?", name = name));
-                          ui.label(crate::tr!("Runner-Identität, Zugang, Journal und Arbeitsdaten bleiben erhalten. Eingereihte Aufträge werden danach fortgesetzt."));
-                           ui.label(crate::tr!("Laufende Arbeit wird beim Neustart unterbrochen und danach aus dem vorhandenen Journal wieder aufgenommen."));
+                           ui.label(crate::tr!("Identität, Zugang und Journal bleiben erhalten. Laufende Arbeit wird unterbrochen und danach fortgesetzt."));
                        });
                    #[cfg(test)]
                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-runner-restart-body"), (_body.inner_rect, _body.content_size)));

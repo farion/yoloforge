@@ -156,7 +156,7 @@ fn save_claude_consent(root: &Path, login: &Path) -> Result<()> {
 // catalog availability: a missing Claude login must not cause restart loops.
 fn claude_restart_pending(root: &Path, id: RunnerId, running: bool) -> Result<bool> {
     // A stopped process loads saved consent on startup. Its old configuration
-    // must not force a restart fence that unfinished sessions could block.
+    // must not interrupt running sessions merely to apply provider configuration.
     if !running { return Ok(false); }
     let settings = root.join("managed-opencode.json");
     if !settings.is_file() { return Ok(false); }
@@ -203,7 +203,7 @@ fn claude_consent_restarts_only_until_process_configuration_matches() {
     fs::create_dir_all(config.parent().unwrap()).unwrap();
     atomic_json(&config, &serde_json::json!({})).unwrap();
     assert!(claude_restart_pending(root.path(), id, true).unwrap(), "old saved consent is discovered");
-    assert!(!claude_restart_pending(root.path(), id, false).unwrap(), "a stopped runner loads consent without a restart fence");
+    assert!(!claude_restart_pending(root.path(), id, false).unwrap(), "a stopped runner loads consent on startup");
     let mut active = serde_json::json!({
         "providers":{"claude-agent":{"settings":{"configDir":login}}},
         "policies":[{"action":"provider.use","resource":"claude-agent","effect":"allow"}]

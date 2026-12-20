@@ -114,7 +114,7 @@ struct Args {
     /// Factory-owned OpenCode v2.4.1 runtime; JSON with binary, port, and optional config.
     #[arg(long, conflicts_with = "opencode_registration")]
     managed_opencode: Option<PathBuf>,
-    /// Replace a verified orphan instead of adopting it (desktop holds the restart fence).
+    /// Replace a verified orphan instead of adopting it during an explicit restart.
     #[arg(long, requires = "managed_opencode")]
     replace_managed_opencode: bool,
     #[arg(long)]
