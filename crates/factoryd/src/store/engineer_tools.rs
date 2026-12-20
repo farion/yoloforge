@@ -17,7 +17,7 @@ fn same_project(expected: ProjectId, actual: ProjectId)->Result<()> {
 
 impl Store {
     pub(crate) fn engineer_tool_project(&self, runner: RunnerId, command: CommandId, token: &str)->Result<ProjectId> {
-        if runner!=FACTORY_EXECUTOR_ID {return Err(StoreError::NotFound);}
+        if runner!=super::factory_merger::actor() {return Err(StoreError::NotFound);}
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         let (project,role)=super::settings_values::authenticated_context(&db,runner,None,command,token)?;
         if role!=factory_protocol::releases::AGENT_ROLE {return Err(StoreError::NotFound);}
@@ -27,8 +27,9 @@ impl Store {
     fn engineer_command_scope(&self, project: ProjectId, command: CommandId)->Result<RunnerCommand> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         let command=command_storage::load(&db,command)?;
-        let owner=work::stream(&db,command.stream_id)?;
-        same_project(project,owner.project_id)?;
+        let owner:String=db.query_row("SELECT project_id FROM streams WHERE id=$1",
+            [command.stream_id.to_string()],|r|r.get(0))?;
+        same_project(project,owner.parse().map_err(|_|StoreError::Internal)?)?;
         Ok(command)
     }
 
@@ -75,7 +76,7 @@ impl Store {
             },
             Tool::ProjectLog {before}=>{
                 let db=self.0.read().map_err(|_|StoreError::Internal)?;
-                let mut rows=db.prepare("SELECT e.sequence,e.kind,e.aggregate_id,e.occurred_ms
+                let mut rows=db.prepare("SELECT e.sequence,e.kind,e.aggregate_id,e.created_unix_ms
                     FROM events e WHERE e.sequence<$2 AND (
                         e.aggregate_id=$1
                         OR EXISTS(SELECT 1 FROM streams s WHERE s.project_id=$1 AND s.id=e.aggregate_id)
@@ -86,7 +87,7 @@ impl Store {
                     .query_map(params![project.to_string(),before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64)],|r|
                         Ok((r.get::<_,u64>(0)?,json!({"sequence":r.get::<_,u64>(0)?,
                             "kind":r.get::<_,String>(1)?,"aggregate_id":r.get::<_,String>(2)?,
-                            "occurred_ms":r.get::<_,u64>(3)?}))))?
+                            "created_unix_ms":r.get::<_,u64>(3)?}))))?
                     .collect::<pg::Result<Vec<_>>>()?;
                 let more=rows.len()>100;
                 rows.truncate(100);
