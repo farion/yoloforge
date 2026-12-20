@@ -1069,11 +1069,15 @@ mod tests {
         let base = checkout(&local);
         let head = commit_file(&local, "next", "new shared main\n");
         for already_pinned in [false, true] {
-            let mut cache = root.join(format!("cache-{already_pinned}"));
+            let cache = root.join(format!("cache-{already_pinned}"));
             #[cfg(windows)]
-            while cache.as_os_str().len() < 260 {
-                cache.push("runner-private-project-cache");
-            }
+            let cache = {
+                let mut path = cache;
+                while path.as_os_str().len() < 210 {
+                    path.push("runner-private-project-cache");
+                }
+                path
+            };
             init(&cache, &head).unwrap();
             fetch(&cache, &local, &format!("{head}:refs/heads/main")).unwrap();
             git(&cache, &["update-ref", "refs/heads/main", &base]).unwrap();
