@@ -296,11 +296,6 @@ final class ProjectAutomation {
         JSONObject time=value==null?null:value.optJSONObject("time");
         return time==null?fallback:time.optLong(field,fallback);
     }
-    static List<ConversationHistory.Message> chronological(List<ConversationHistory.Message> messages){
-        List<ConversationHistory.Message> rows=new ArrayList<>(messages);
-        rows.sort(Comparator.comparingLong(ProjectAutomation::messageTime));
-        return rows;
-    }
     static String handoff(String reason){
         return switch(reason){
             case "release_failed" -> "Factory → Integrator: Fehlgeschlagenes Release untersuchen.";

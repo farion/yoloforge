@@ -6871,7 +6871,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             renderedMessages=lastMessages;provisionalKey=key;renderedQuestions=questionState;renderedEmpty=showEmpty;
             renderedAutomation=automationKey;renderedPrompts=displayedPrompts;messages.removeAllViews();
             boolean engineer=direct!=null&&direct.optBoolean("release_agent");
-            var nativeRows=engineer||integrator?ProjectAutomation.chronological(lastMessages)
+            var nativeRows=engineer||integrator?lastMessages
                 :direct!=null?ConversationHistory.placeDirectPrompts(lastMessages):lastMessages;
             List<ProjectAutomation.TimelineEntry> timeline=engineer?ProjectAutomation.withNativeScripts(automation,nativeRows):automation;
             if(nativeScriptOutput!=null)nativeScriptOutput.refresh(timeline);

@@ -3181,6 +3181,46 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
 }
 
 #[test]
+fn engineer_transcript_keeps_instructions_after_their_prompt_despite_conflicting_clocks() {
+    use factory_protocol::directs::{Direct, DirectSelection, DirectState};
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    snapshot.server_capabilities.push(factory_protocol::directs::CAPABILITY.into());
+    let command = snapshot.commands[0].clone();
+    let project = snapshot.projects[0].id;
+    let direct = Direct { queue_wait: None, decision_pending: false,
+        id: CommandId::new(), project_id: project, reference: None, release_agent: true,
+        state: DirectState::Open, created_unix_ms: 1, stream_id: Some(command.stream_id),
+        selection: Some(DirectSelection { runner_id: command.runner_id, model: None, optional_mcps: None }),
+        root_command_id: Some(command.session_root()), current_command_id: Some(command.id), preparation_failed: false,
+    };
+    snapshot.directs.push(direct.clone());
+    app.open_direct(&direct);
+    app.tabs[0].archives.insert(command.id, [
+        json!({"id":"prompt","type":"user","text":"Skip Tests","time":{"created":30}}),
+        json!({"id":"instruction","type":"synthetic","text":"Instructions from: AGENTS.md","time":{"created":10}}),
+        json!({"id":"reply","type":"assistant","text":"Done","time":{"created":40}}),
+    ].into_iter().enumerate().map(|(index, message)| Arc::new(ArchivedMessage {
+        sequence: index as u64 + 1, sample_revision: 1, captured_unix_ms: 80, message,
+    })).collect());
+    let ctx = app.backend.context().clone();
+    let mut text = Vec::new();
+    for _ in 0..3 {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        text.clear();
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+    }
+    let position = |needle: &str| text.iter().position(|line| line == needle)
+        .unwrap_or_else(|| panic!("Missing {needle}: {text:?}"));
+    assert!(position("Skip Tests") < position(&format!("+ {}", crate::tr!("1 Anweisung"))), "{text:?}");
+    assert!(position(&format!("+ {}", crate::tr!("1 Anweisung"))) < position("Done"), "{text:?}");
+}
+
+#[test]
 fn engineer_history_tab_reuses_the_direct_composer_while_busy() {
     use factory_protocol::{directs::{Direct, DirectSelection, DirectState}, releases};
     let mut app = fixture();

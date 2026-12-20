@@ -3747,9 +3747,8 @@ impl App {
         let older = self.snapshot.as_ref().and_then(|s| tab.older_archive(s));
         let older_blocked = design::offline(self.online);
         let engineer_tab=direct.as_ref().is_some_and(|d|d.release_agent);
-        if merger_tab || engineer_tab || integrator.is_some() {
-            entries.sort_by_key(|(_, entry)|conversation::automation_message_time(entry));
-        }
+        // Native archive positions define conversation order. Message clocks
+        // are only used to insert Factory steps, never to reorder native rows.
         let native_scripts=if (merger_tab || engineer_tab) && !show_versions {conversation::project_script_steps(&entries)} else {Vec::new()};
         let sources = integrator.map(|_| tab.intent_integrator_runs(self.snapshot.as_deref()).iter()
             .map(|run| run.id).collect());

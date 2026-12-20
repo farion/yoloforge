@@ -793,7 +793,7 @@ pub(crate) fn archived_tool(entry:&ArchivedMessage,index:usize)->Option<&Value> 
     match parts(&entry.message).into_iter().nth(index)? {Part::Tool(tool)=>Some(tool),_=>None}
 }
 
-/// Native rows arrive in timestamp order here, with tool questions still anchored to their message.
+/// Preserve native conversation order and anchored questions; only Factory steps use clocks.
 pub(crate) fn interleave_factory_steps(rows: Vec<TranscriptRow>, mut steps: Vec<crate::project_merger_view::TimelineStep>) -> Vec<TranscriptRow> {
     steps.sort_by_cached_key(|step| (step.order(),step.key()));
     let mut steps=steps.into_iter().peekable();

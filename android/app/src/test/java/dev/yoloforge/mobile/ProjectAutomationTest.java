@@ -251,8 +251,6 @@ public class ProjectAutomationTest {
         JSONObject message=new JSONObject().put("id","native").put("role","assistant")
             .put("time",new JSONObject().put("created",10)).put("parts",new JSONArray().put(tool));
         var nativeRow=new ConversationHistory.Message("command",message,2,2,99);
-        var later=new ConversationHistory.Message("command",new JSONObject(),1,1,80);
-        assertEquals(java.util.List.of(nativeRow,later),ProjectAutomation.chronological(java.util.List.of(later,nativeRow)));
         JSONObject run=new JSONObject().put("state","script_error").put("queued_ms",20).put("started_ms",27).put("finished_ms",30)
             .put("next_action","repair_product");
         JSONObject view=new JSONObject().put("validations",new JSONArray().put(run));
@@ -265,6 +263,19 @@ public class ProjectAutomationTest {
         tool.getJSONObject("state").getJSONObject("input").put("command","cat .factory/validate.sh");
         assertEquals("",ProjectAutomation.scriptCommand(tool));
         assertTrue(ProjectAutomation.handoff("product_repair").contains("→ Integrator"));
+    }
+    @Test public void automationKeepsPromptBeforeInstructionsDespiteConflictingClocks() throws Exception {
+        var prompt=new ConversationHistory.Message("command",
+            new JSONObject("{\"id\":\"prompt\",\"type\":\"user\",\"text\":\"Skip Tests\",\"time\":{\"created\":30}}"),1,1,80);
+        var instruction=new ConversationHistory.Message("command",
+            new JSONObject("{\"id\":\"instruction\",\"type\":\"synthetic\",\"text\":\"Instructions from: AGENTS.md\",\"time\":{\"created\":10}}"),2,2,80);
+        var reply=new ConversationHistory.Message("command",
+            new JSONObject("{\"id\":\"reply\",\"type\":\"assistant\",\"text\":\"Done\"}"),3,3,80);
+        var nativeRows=ConversationHistory.orderedWindow(java.util.List.of(java.util.List.of(reply,instruction,prompt)));
+        var expected=java.util.List.of(prompt,instruction,reply);
+        assertEquals(expected,nativeRows);
+        ProjectAutomation.withNativeScripts(ProjectAutomation.timeline(new JSONObject()),nativeRows);
+        assertEquals(expected,nativeRows);
     }
     @Test public void failedValidationDoesNotInventAnAgentHandoff() throws Exception {
         for(String state:java.util.List.of("failed","script_error")){
