@@ -352,6 +352,32 @@ async fn switches_model_and_checks_the_native_session_receipt() {
 }
 
 #[tokio::test]
+async fn engineer_readiness_requires_native_registration_at_the_exact_location() {
+    use axum::{extract::Query, http::StatusCode, response::IntoResponse, routing::get, Json, Router};
+    use std::sync::{Arc,Mutex};
+    let registered=Arc::new(Mutex::new(false));
+    let selected=registered.clone();
+    let app=Router::new().route("/api/agent/factory-project-engineer",get(move |Query(query):Query<std::collections::HashMap<String,String>>| {
+        assert_eq!(query.get("location[directory]").unwrap(),"/factory/project");
+        let active=*selected.lock().unwrap();
+        async move {
+            if !active {return StatusCode::NOT_FOUND.into_response();}
+            Json(serde_json::json!({"location":{"directory":"/factory/project"},"data":{
+                "id":factory_protocol::releases::ENGINEER_AGENT,"mode":"primary"
+            }})).into_response()
+        }
+    }));
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client=OpenCodeClient::from_credentials(format!("http://{}",listener.local_addr().unwrap()),"test".into()).unwrap();
+    let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
+    let error=client.require_engineer_agent("/factory/project").await.unwrap_err();
+    assert!(error.to_string().contains("kein Prompt gesendet"));
+    *registered.lock().unwrap()=true;
+    client.require_engineer_agent("/factory/project").await.unwrap();
+    server.abort();
+}
+
+#[tokio::test]
 async fn unchanged_session_permissions_are_read_only() {
     use axum::{routing::get, Json, Router};
     let rules=serde_json::json!([{"action":"read","resource":"*","decision":"allow"}]);
