@@ -449,13 +449,19 @@ bleiben in den jeweiligen Details zugänglich.
 offenen Chats des ausgewählten Projekts. Das blaue `+` neben **Chats** legt
 einen Chat an und öffnet seinen Tab. Bis zum
 ersten Prompt sind Runner, Modell und MCPs wählbar. Der Runner braucht eine
-Projektzuordnung und eine aktualisierte, verwaltete OpenCode-Installation.
+aktualisierte, verwaltete OpenCode-Installation und meldet sein Arbeitsverzeichnis.
 
-Ein Chat arbeitet direkt im vorhandenen Projekt-Checkout des gewählten Runners
+Ein Chat arbeitet direkt in der Main-Arbeitskopie des gewählten Runners
 und erzeugt für seine Prompts keine Intents und keine Worktrees. Die Factory
 führt dafür keine Git-Befehle aus: kein Fetch, Branchwechsel, Snapshot, Commit,
 Checkpoint, Review oder Ergebnis-Publish. Der Agent darf Git nur auf ausdrücklichen
 Nutzerauftrag verwenden. Berechtigungen werden direkt im Tab entschieden.
+Die unabhängige Projektsynchronisierung verwaltet diese Arbeitskopie unter
+`<Runner-Arbeitsverzeichnis>/.project-main/<Projekt-ID>`. Sie ist pro Runner und
+Projekt eindeutig, nicht pro Chat. Persönliche GUI-Kopien und alte
+Repository-/Mirror-Zuordnungen werden dafür nicht verwendet. Solange die
+Main-Arbeitskopie eingerichtet wird, bleibt der gesendete Prompt automatisch
+zur Ausführung vorgemerkt. Vorhandene Änderungen bleiben erhalten.
 Bei größerem Umsetzungsbedarf bietet der Agent **Folge-Intent erstellen …** unter
 seiner Antwort an. Der Link öffnet das normale Intent-Formular mit dem Briefing
 aus dieser Antwort. Aktionslinks stehen nur unter der letzten abgeschlossenen

@@ -157,8 +157,11 @@ impl Lanes {
         // Keep the accepted prompt pending until that directory is available;
         // Chat execution itself never clones or creates a Factory worktree.
         if command.state == CommandState::Pending && factory_protocol::directs::is_chat(command)
-            && command.workspace_spec.as_ref().and_then(|spec|spec.setup.as_ref())
-                .is_some_and(|setup|!Path::new(&setup.repository_path).join(".git").is_dir())
+            && command.workspace_spec.as_ref().is_some_and(|spec|
+                args.workspace_root.as_deref().is_some_and(|root|
+                    spec.setup.as_ref().is_some_and(|setup|
+                        Path::new(&setup.repository_path) == project_sync::main_checkout(root, spec.project_id)
+                            && !Path::new(&setup.repository_path).join(".git").is_dir())))
         {
             let detail = "Wartet auf die Main-Arbeitskopie im Runner; Projektsynchronisierung läuft im Hintergrund";
             let progress = factory_protocol::directs::startup_progress(command, "runner_wait", detail);

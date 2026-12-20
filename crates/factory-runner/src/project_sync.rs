@@ -739,6 +739,64 @@ mod tests {
     }
 
     #[test]
+    fn runner_main_checkout_is_shared_by_chats_and_never_uses_personal_copies_or_worktrees() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let source = root.join("personal");
+        let first = checkout(&source);
+        let project = ProjectId::new();
+        let cache = repo(&root, project);
+        init(&cache, &first).unwrap();
+        fetch(&cache, &source, &first).unwrap();
+        let directory = main_checkout(&root, project);
+        let personal_head = tip(&source, "HEAD");
+        fs::write(source.join("private"), "personal draft\n").unwrap();
+
+        maintain_main_checkout(&root, project, "main", &first).unwrap();
+        assert!(directory.join(".git").is_dir(), "An ordinary main checkout, not a linked worktree");
+        assert_eq!(git(&directory, &["symbolic-ref", "--short", "HEAD"]).unwrap(), "main");
+        assert_eq!(tip(&directory, "HEAD"), Some(first.clone()));
+        assert!(!directory.join("private").exists());
+        assert_eq!(Path::new(&factory_protocol::directs::runner_checkout(&git_path(&root).unwrap(), project)), directory);
+
+        let second = commit_file(&source, "second", "confirmed\n");
+        fetch(&cache, &source, &second).unwrap();
+        maintain_main_checkout(&root, project, "main", &second).unwrap();
+        assert_eq!(tip(&directory, "HEAD"), Some(second.clone()), "Clean main follows confirmed Factory main");
+        fs::write(directory.join("base"), "staged\n").unwrap();
+        git(&directory, &["add", "base"]).unwrap();
+        fs::write(directory.join("base"), "chat draft\n").unwrap();
+        fs::write(directory.join("untracked"), "keep\n").unwrap();
+        let index = git(&directory, &["diff", "--cached"]).unwrap();
+        let third = commit_file(&source, "third", "new confirmed\n");
+        fetch(&cache, &source, &third).unwrap();
+        for _ in 0..2 {
+            maintain_main_checkout(&root, project, "main", &third).unwrap();
+            assert_eq!(tip(&directory, "HEAD"), Some(second.clone()));
+            assert_eq!(tip(&directory, "refs/remotes/factory/main"), Some(third.clone()));
+            assert_eq!(git(&directory, &["diff", "--cached"]).unwrap(), index);
+            assert_eq!(fs::read(directory.join("base")).unwrap(), b"chat draft\n");
+            assert_eq!(fs::read(directory.join("untracked")).unwrap(), b"keep\n");
+        }
+        assert_ne!(tip(&source, "HEAD"), personal_head);
+        assert_eq!(fs::read(source.join("private")).unwrap(), b"personal draft\n");
+        assert!(!root.join("worktrees").exists());
+    }
+
+    #[test]
+    fn runner_main_checkout_never_adopts_an_occupied_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let project = ProjectId::new();
+        let directory = main_checkout(&root, project);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("keep"), "existing\n").unwrap();
+        assert!(maintain_main_checkout(&root, project, "main", &"a".repeat(40)).is_err());
+        assert_eq!(fs::read(directory.join("keep")).unwrap(), b"existing\n");
+        assert!(!directory.join(".git").exists());
+    }
+
+    #[test]
     fn path_verification_accepts_a_moved_dirty_checkout_without_writing_it() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
