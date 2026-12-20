@@ -1048,10 +1048,16 @@ const STOPPED_RECOVERY_CANDIDATES: &str =
                     AND (t.status IS DISTINCT FROM $2 OR cr.unsent_continuation)
                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
                AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=c.stream_id)
+               AND NOT EXISTS(SELECT 1 FROM session_interrupts WHERE command_id=c.id)
+               AND NOT EXISTS(SELECT 1 FROM runtime_terminations WHERE command_id=c.id)
+               AND NOT EXISTS(SELECT 1 FROM session_closures WHERE root_command_id=COALESCE(ca.continuation_root,c.id))
+               AND NOT EXISTS(SELECT 1 FROM controls WHERE stream_id=c.stream_id AND state!='released')
+               AND NOT EXISTS(SELECT 1 FROM cancelled_prompts_without_session WHERE command_id=c.id)
               ORDER BY c.rowid NULLS FIRST,c.id LIMIT 25";
 
 fn automatic_retry_allowed(failed: &RunnerCommand, legacy_outage: bool, explicitly_stopped: bool) -> bool {
-    !explicitly_stopped && (resumable_interrupted_implementation(failed)
+    !explicitly_stopped && failed.state==CommandState::Failed && failed.kind==CommandKind::RunAgent
+        && (resumable_interrupted_implementation(failed)
         || legacy_outage && !failed.requires_target_git() && is_implementer(failed)
             && failed.agent_spec.as_ref().is_some_and(|spec| !spec.read_only))
 }
@@ -1065,10 +1071,97 @@ const STOPPED_RECOVERY_BLOCKED: &str =
         OR EXISTS(SELECT 1 FROM controls WHERE stream_id=$3 AND state!='released')
         OR EXISTS(SELECT 1 FROM cancelled_prompts_without_session WHERE command_id=$1)";
 
-fn stopped_recovery_blocked(tx: &Transaction<'_>, failed: &RunnerCommand) -> Result<bool> {
+pub(super) fn stopped_recovery_blocked(tx: &Transaction<'_>, failed: &RunnerCommand) -> Result<bool> {
     Ok(tx.query_row(STOPPED_RECOVERY_BLOCKED,
         params![failed.id.to_string(),failed.session_root().to_string(),failed.stream_id.to_string()],
         |r|r.get(0))?)
+}
+
+#[cfg(test)]
+mod stopped_recovery_tests {
+    use super::*;
+
+    fn interrupted() -> RunnerCommand {
+        let id=CommandId::new();
+        let mut command: RunnerCommand=serde_json::from_value(serde_json::json!({
+            "id":id,"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+            "ownership_epoch":1,"kind":"run_agent","state":"failed","created_unix_ms":1,
+            "agent_spec":{"role":"","manual_turn":true,"defer_publication":true,
+                "prompt":"Continue the implementation","profile":ExecutionProfile::default(),
+                "continuation":{"root_command_id":CommandId::new(),"previous_command_id":CommandId::new()}}
+        })).unwrap();
+        command.result=Some(CommandOutput::Agent {agent:AgentProgress {
+            session_id:command.session_id(),message_id:agent_message_id(id),phase:AgentPhase::Failed,
+            summary:format!("{SESSION_STOPPED_PREFIX}\nOpenCode execution stopped; session, history and worktree retained. Queued prompts continue automatically."),
+        }});
+        command
+    }
+
+    #[test]
+    fn stateless_stopped_manual_implementer_recovers_without_archive_or_provider_error() {
+        let mut command=interrupted();
+        for manual in [true,false] {
+            for role in ["","implementer"] {
+                let spec=command.agent_spec.as_mut().unwrap();
+                spec.manual_turn=manual;
+                spec.role=role.into();
+                assert!(automatic_retry_allowed(&command,false,false),
+                    "Manual ownership is not a stop request");
+                assert!(!automatic_retry_allowed(&command,false,true),
+                    "Even a recoverable interruption cannot override the user's stop");
+            }
+        }
+        if let Some(CommandOutput::Agent {agent})=&mut command.result {
+            agent.summary=PROVIDER_INTERRUPTED_SUMMARY.into();
+        }
+        assert!(automatic_retry_allowed(&command,false,false));
+        assert!(!automatic_retry_allowed(&command,false,true));
+    }
+
+    #[test]
+    fn stateless_stopped_recovery_does_not_repeat_completed_or_permanent_failures() {
+        let original=interrupted();
+        for role in ["reviewer","orchestrator",factory_protocol::directs::ROLE] {
+            let mut command=original.clone();
+            command.agent_spec.as_mut().unwrap().role=role.into();
+            assert!(!automatic_retry_allowed(&command,false,false));
+        }
+        for state in [CommandState::Pending,CommandState::Accepted,CommandState::Succeeded] {
+            let mut command=original.clone();
+            command.state=state;
+            assert!(!automatic_retry_allowed(&command,false,false));
+        }
+        let mut command=original.clone();
+        command.agent_spec.as_mut().unwrap().read_only=true;
+        assert!(!automatic_retry_allowed(&command,false,false));
+        let mut command=original;
+        if let Some(CommandOutput::Agent {agent})=&mut command.result {
+            agent.summary="Invalid model configuration".into();
+        }
+        assert!(!automatic_retry_allowed(&command,false,false));
+        assert!(automatic_retry_allowed(&command,true,false),"A separately verified legacy outage can resume");
+        assert!(!automatic_retry_allowed(&command,true,true));
+    }
+
+    #[test]
+    fn stateless_stopped_recovery_selection_is_archive_independent_and_fences_before_limit() {
+        assert!(!STOPPED_RECOVERY_CANDIDATES.contains("archive_status"));
+        assert!(!STOPPED_RECOVERY_CANDIDATES.contains("final_scan_complete"));
+        let before_limit=STOPPED_RECOVERY_CANDIDATES.split("LIMIT 25").next().unwrap();
+        for table in ["session_interrupts","runtime_terminations","session_closures","controls",
+            "cancelled_prompts_without_session"] {
+            assert!(before_limit.contains(table),"Stopped rows must not starve automatic recovery: {table}");
+            assert!(STOPPED_RECOVERY_BLOCKED.contains(table),"Recheck user authority during admission: {table}");
+        }
+        let source=include_str!("tasks.rs");
+        let admission=source.split("fn retry_failed_inner(").nth(1).unwrap();
+        assert!(admission.contains("automatic_retry_allowed(&failed,legacy_outage,stopped_recovery_blocked(tx,&failed)?)"));
+        let manual=admission.split("if automatic && continue_session").nth(1).unwrap()
+            .split("if let Some(plan)").next().unwrap();
+        assert!(manual.contains("Store::prompt_manual_session_in"));
+        assert!(!manual.contains("PROVIDER_INTERRUPTED_SUMMARY"),
+            "Manual conversations must use the same technical-interruption policy");
+    }
 }
 
 pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {

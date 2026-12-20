@@ -160,6 +160,11 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
                 if unsent {TicketState::DiscussionNeedsDecision} else {TicketState::DiscussionWaitingRunner}
             },
         }
+    } else if manually_held && command.state==CommandState::Failed
+        && session_stopped_without_result(&command.result)
+        && tasks::stopped_recovery_blocked(tx,&command)? {
+        ticket.routing_note="Session auf Nutzerauftrag gestoppt; wartet auf einen neuen Prompt.".into();
+        TicketState::ManualHeld
     } else {
         implementation_state(command.kind, command.state, manually_held, followup_queued)
     };
