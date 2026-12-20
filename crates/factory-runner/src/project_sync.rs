@@ -39,6 +39,9 @@ fn maintain_main_checkout(root: &Path, project: ProjectId, branch: &str, head: &
     }
     ensure!(fs::canonicalize(&directory)? == directory && directory.join(".git").is_dir(),
         "Runner main checkout path is occupied or changed; existing files remain untouched");
+    let origin = git(&directory, &["config", "--get", "remote.origin.url"])?;
+    ensure!(fs::canonicalize(&origin)? == cache,
+        "Runner main checkout belongs to another repository; existing files remain untouched");
     if tip(&directory, head).is_none() {
         fetch(&directory, &cache, head)?;
     }
@@ -757,7 +760,8 @@ mod tests {
         assert_eq!(git(&directory, &["symbolic-ref", "--short", "HEAD"]).unwrap(), "main");
         assert_eq!(tip(&directory, "HEAD"), Some(first.clone()));
         assert!(!directory.join("private").exists());
-        assert_eq!(Path::new(&factory_protocol::directs::runner_checkout(&git_path(&root).unwrap(), project)), directory);
+        assert_eq!(factory_protocol::directs::runner_checkout(&git_path(&root).unwrap(), project),
+            git_path(&directory).unwrap());
 
         let second = commit_file(&source, "second", "confirmed\n");
         fetch(&cache, &source, &second).unwrap();
