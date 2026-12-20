@@ -1,4 +1,6 @@
-//! Integrator and Engineer execution on the Factory's existing native service.
+//! Native conversational execution on the Factory's existing OpenCode service.
+//! Engineer and Integrator have independent workers and role-specific completion:
+//! Engineer answers never depend on Git capture, integration or publication.
 //! No device credential, runner registration, journal DB or child worker exists.
 use anyhow::{Context,Result,ensure};
 use factory_core::*;
@@ -130,20 +132,12 @@ fn prepare_engineer_with(spec: &WorkspaceSpec, repository: &Path, directory: &Pa
         factory_platform::rename_noreplace(stage.path(),directory)?;
         factory_platform::sync_dir(parent)?;
     }
-    // This is the Engineer's persistent repository. Never reset it to Factory
-    // head or demand a clean checkout before the user can ask for repairs.
-    let branch=git(directory,&["symbolic-ref","--short","HEAD"])?;
-    ensure!(branch==spec.base_branch,"Engineer repository is on another branch; switch it back without discarding changes");
-    // Keep authoritative Factory main visible even during unfinished repairs.
-    // Only the tracking ref changes in that case, never the branch or files.
-    let head=git(repository,&["rev-parse",&format!("refs/heads/{}",spec.base_branch)])?;
-    git(directory,&["fetch","--no-tags","--no-write-fetch-head","--",
-        repository.to_str().context("Git path encoding")?,&head])?;
-    factory_platform::git_tags::copy(directory,repository,|path,args|git(path,args))?;
-    factory_platform::git_tags::copy(repository,directory,|path,args|git(path,args))?;
-    git(directory,&["update-ref",&format!("refs/remotes/factory/{}",spec.base_branch),&head])?;
-    advance_maintenance_base(directory,&spec.base_branch,&head,|path,args|git(path,args))?;
-    let base_commit=git(directory,&["rev-parse","HEAD"])?;
+    // This is the fixed Factory project workspace. Existing branches, files and
+    // staged changes are the conversation's working state, not a sync target.
+    // Opening or continuing the Engineer performs no Git operations here.
+    ensure!(directory.canonicalize()?==directory,"Factory project workspace path changed");
+    let base_commit=spec.setup.as_ref().and_then(|setup|
+        setup.repository_source.strip_prefix(SYNC_REPOSITORY_PREFIX)).unwrap_or("").to_owned();
     Ok(Workspace {path:directory.to_str().context("Engineer path encoding")?.into(),
         branch:spec.branch.clone(),base_commit})
 }
@@ -376,14 +370,6 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
     // Historical pages are recovered after publication too. Backfill never
     // delivers a prompt or changes a terminal native result.
     if matches!(command.state,CommandState::Succeeded|CommandState::Failed) {
-        // Repair old completed Engineer turns stuck at the publication fence.
-        // This only captures Git; it never replays their native prompt/result.
-        if execution.publication_pending {
-            if let Err(error)=tokio::task::block_in_place(||capture_engineer(store,execution)) {
-                store.factory_engineer_capture_error(command.id,&format!("{error:#}")).map_err(store_error)?;
-                return Err(error);
-            }
-        }
         return archive_execution(store,client,execution,true,None).await;
     }
     let initial_cancelled = store.factory_initial_prompt_cancelled(command.id).map_err(store_error)?;
@@ -527,21 +513,10 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
             } else {vec![]};
             if let Some((_,base,source))=personal_merger(command) {commits.extend([base,source]);commits.extend(repairs.iter().map(String::as_str));}
             else if let Some(base)=project_merger_base(command) {commits.push(base);}
-            else if engineer {
-                if let Some(base)=spec.setup.as_ref().and_then(|setup|setup.repository_source.strip_prefix(SYNC_REPOSITORY_PREFIX)) {
-                    commits.push(base);
-                }
-            }
             for oid in commits {
                 git(store,execution,&execution.directory,&["fetch","--no-tags","--no-write-fetch-head","--",
                     execution.repository.to_str().context("Factory Git path encoding")?,
                     &format!("{oid}:refs/factory/inputs/{oid}")])?;
-            }
-            if engineer {
-                factory_platform::git_tags::copy(&execution.directory,&execution.repository,
-                    |path,args|git(store,execution,path,args))?;
-                factory_platform::git_tags::copy(&execution.repository,&execution.directory,
-                    |path,args|git(store,execution,path,args))?;
             }
             if let Some(base)=project_merger_base(command) {
                 advance_maintenance_base(&execution.directory,&spec.branch,base,
@@ -626,19 +601,6 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
     }
     let success=turn==InteractiveTurn::Succeeded;
     if engineer {
-        // The native turn is done. Capture its committed result on this same
-        // executor, without waiting for another Runner or integration/archival.
-        // Uncommitted files stay in this persistent repo for the next prompt.
-        let captured=if success {tokio::task::block_in_place(||capture_engineer(store,execution))} else {Ok(())};
-        if let Err(error)=&captured {
-            // Retry only capture of this completed native turn. Do not mark the
-            // turn failed and admit another prompt into its live checkout.
-            store.factory_engineer_capture_error(command.id,&format!("{error:#}")).map_err(store_error)?;
-            store.factory_merger_progress(command.id,AgentPhase::Finalizing,
-                &format!("Git-Übernahme fehlgeschlagen: {error:#}. Automatischer Wiederholungsversuch folgt."))
-                .map_err(store_error)?;
-            return Err(anyhow::anyhow!("Engineer Git capture: {error:#}"));
-        }
         let (messages,_,_)=client.excerpt(&session,&message).await?;
         let fallback=if success {"Engineer-Auftrag beendet."} else {"OpenCode-Ausführung beendet; Session, Verlauf und Arbeitsstand bleiben erhalten. Wartende Prompts werden automatisch fortgesetzt."};
         let summary=if matches!(turn,InteractiveTurn::Interrupted|InteractiveTurn::Stopped) {fallback.into()}
@@ -647,7 +609,7 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
                 .unwrap_or_else(||fallback.into())
         } else {fallback.into()};
         store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
-            session_id:session,message_id:message,phase:if success && captured.is_ok() {AgentPhase::Succeeded} else {AgentPhase::Failed},
+            session_id:session,message_id:message,phase:if success {AgentPhase::Succeeded} else {AgentPhase::Failed},
             summary,
         }},None).map_err(store_error)?;
         return Ok(());
@@ -702,24 +664,13 @@ fn interactive_progress(turn: factory_opencode::InteractiveTurn, waiting: bool) 
     }
 }
 
-fn capture_engineer(store: &Store, execution: &Execution) -> Result<()> {
-    let path=execution.directory.to_str().context("Workspace path encoding")?;
-    let oid=git(store,execution,&execution.directory,&["rev-parse","HEAD"])?;
-    ensure!(valid_git_oid(&oid),"Invalid Engineer commit");
-    git(store,execution,&execution.repository,&["fetch","--no-tags","--no-write-fetch-head","--",path,
-        &format!("{oid}:refs/factory/commits/{oid}")])?;
-    store.capture_factory_engineer(execution.command.id,&oid).map_err(store_error)?;
-    Ok(())
-}
-
-
 pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Arc<AtomicBool>, claude: Option<std::path::PathBuf>,
-    gateway: factoryd::model_gateway::Gateway, mcp_gateway: factoryd::remote_mcp::Gateway) {
+    gateway: factoryd::model_gateway::Gateway, mcp_gateway: factoryd::remote_mcp::Gateway, engineer_lane: bool) {
     let interrupts = {
         let (store,client,stopping) = (store.clone(),client.clone(),stopping.clone());
         tokio::spawn(async move {
             let channel = store.session_interrupt_wakeup(factoryd::store::factory_merger::actor());
-            while !stopping.load(Ordering::Relaxed) {
+            while !engineer_lane && !stopping.load(Ordering::Relaxed) {
                 let changed = channel.notified();
                 let pending = tokio::task::block_in_place(||store.pending_session_interrupts(factoryd::store::factory_merger::actor()));
                 let retry = pending.as_ref().map_or(true,|ids|!ids.is_empty());
@@ -744,6 +695,7 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
     while !stopping.load(Ordering::Relaxed) {
         interval.tick().await;
         let runner = factoryd::store::factory_merger::actor();
+        if !engineer_lane {
         if let Ok(Some(job)) = tokio::task::block_in_place(|| store.next_project_agent_session_deletion(runner)) {
             let result = async {
                 if job.may_have_native_session {
@@ -763,7 +715,8 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
                 eprintln!("Integrator session deletion deferred: {error:?}");
             }
         }
-        let jobs=tokio::task::block_in_place(||store.factory_merger_executions(after.clone()));
+        }
+        let jobs=tokio::task::block_in_place(||store.factory_session_executions(after.clone(),engineer_lane));
         let Ok(jobs)=jobs else {eprintln!("Factory Merger queue unavailable");continue;};
         after=jobs.last().map(|e|(e.rowid,e.command.id.to_string()));
         for execution in jobs {
