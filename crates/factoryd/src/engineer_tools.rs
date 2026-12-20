@@ -1,0 +1,49 @@
+//! Native Engineer bridge. No device/admin credentials enter the workspace.
+use super::*;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
+pub(crate) enum Tool {
+    ListIntents { #[serde(default)] query: factory_protocol::desktop_reads::IntentQuery },
+    ListSessions { before: Option<u64> },
+    ReadIntent { intent: TicketId, before: Option<u64> },
+    IntentHistory { intent: TicketId, before: Option<u64> },
+    ReadSession { root: CommandId, before: Option<u64> },
+    SessionLog { command: CommandId, after: Option<u64>, before: Option<u64> },
+    ProjectLog { before: Option<u64> },
+    IntentAction { intent: TicketId, body: RunIntentAction },
+    CreateIntent { body: CreateTicket },
+    PromptSession { root: CommandId, body: PromptSession },
+    InterruptSession { root: CommandId, body: InterruptSession },
+    ValidationRuns { before: Option<RequestId> },
+    ReleaseDetail { release: RequestId },
+    StartRelease { body: factory_protocol::releases::Start },
+}
+
+pub(super) async fn agent(State(app): State<App>,
+    Path((runner,command)): Path<(RunnerId,CommandId)>, headers: HeaderMap,
+    body: Result<Json<Tool>,JsonRejection>) -> Response {
+    let Some(token)=headers.get("authorization").and_then(|v|v.to_str().ok())
+        .and_then(|v|v.strip_prefix("Bearer "))
+        .filter(|s|s.len()==64 && s.bytes().all(|b|b.is_ascii_hexdigit())).map(str::to_owned)
+    else {return error(StatusCode::UNAUTHORIZED,ErrorCode::Unauthorized,"Active Engineer grant required");};
+    let Ok(Json(tool))=body else {
+        return error(StatusCode::BAD_REQUEST,ErrorCode::InvalidRequest,"Invalid Engineer tool input");
+    };
+    let store=app.store.clone();
+    let scope=tokio::task::spawn_blocking(move ||store.engineer_tool_project(runner,command,&token)).await;
+    let project=match scope {
+        Ok(Ok(project))=>project,
+        Ok(Err(e))=>return db_error(e,RequestId::new()),
+        Err(_)=>return db_error(StoreError::Internal,RequestId::new()),
+    };
+    let response=match tool {
+        Tool::StartRelease {body}=>super::releases::start(State(app),Path(project),Ok(Json(body))).await,
+        tool=>db_call(RequestId::new(),move ||app.store.engineer_tool(project,command,tool)).await,
+    };
+    let mut response=response;
+    response.headers_mut().insert(axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"));
+    response
+}

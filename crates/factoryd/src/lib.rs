@@ -34,6 +34,7 @@ mod desktop;
 mod knowledge_routes;
 mod project_knowledge_tool;
 mod runner_diagnostics;
+mod engineer_tools;
 mod settings_values;
 mod live;
 mod mcp_probe;
@@ -455,6 +456,7 @@ pub fn router_with_shutdown(
         .route("/v1/runners/{runner}/diagnostics", get(runner_diagnostics::poll))
         .route("/v1/runners/{runner}/diagnostics/{id}", post(runner_diagnostics::report))
         .route("/runner-diagnostics-runtime/{runner}/{command}", post(runner_diagnostics::agent))
+        .route("/engineer-runtime/{runner}/{command}", post(engineer_tools::agent))
         .route("/v1/runners/{runner}/file-preview/{id}", post(file_preview::report))
         .route("/v1/commands/{id}/subagents", get(archive_routes::subagents))
         .route("/v1/commands/{id}/subagents/{child}", get(archive_routes::subagent_window))
