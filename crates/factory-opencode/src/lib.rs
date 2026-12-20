@@ -1098,15 +1098,15 @@ impl OpenCodeClient {
         self.location_get("/api/skill", directory).await
     }
 
-    /// Reconcile Engineer rules without rewriting an already matching session.
+    /// Reconcile rules without rewriting an already matching session.
     pub async fn ensure_session_permissions(&self, id: &str, permissions: &serde_json::Value) -> Result<()> {
         safe_id(id)?;
         if self.session(id).await?.as_ref().is_some_and(|session|
             session["id"] == id && session.get("permissions") == Some(permissions)) { return Ok(()); }
-        self.set_session_permissions(id,permissions).await
+        self.set_session_permissions(id, permissions).await
     }
 
-    /// Explicit update: a rejected write must fail even if existing rules match.
+    /// Explicit updates must be acknowledged even if existing rules match.
     pub async fn set_session_permissions(&self, id: &str, permissions: &serde_json::Value) -> Result<()> {
         safe_id(id)?;
         // Native V2 session.update acknowledges with 204 No Content. Confirm
