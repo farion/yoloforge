@@ -55,14 +55,12 @@ fn stateless_engineer_cleanup_and_worker_share_canonical_publication_sources() {
 const CLAIM_CHECK: &str = "SELECT v.id,i.project_id,v.commit_oid,p.base_branch FROM project_validation_runs v
     JOIN project_integrations i ON i.sequence=v.integration JOIN active_projects p ON p.id=i.project_id
     WHERE v.state='queued' AND NOT p.paused AND i.status='proposed' AND i.resolution_oid=v.commit_oid
-    AND NOT EXISTS(SELECT 1 FROM runner_restart_holds h WHERE h.runner_id=$1 AND h.expires_ms>$2)
     ORDER BY v.started_ms LIMIT 1 FOR UPDATE OF v SKIP LOCKED";
 
 #[test]
 fn stateless_project_validation_is_independent_of_checkout_placement_and_intent_capacity() {
     assert!(CLAIM_CHECK.contains("i.resolution_oid=v.commit_oid"));
     assert!(CLAIM_CHECK.contains("NOT p.paused"));
-    assert!(CLAIM_CHECK.contains("runner_restart_holds"));
     assert!(CLAIM_CHECK.contains("FOR UPDATE OF v SKIP LOCKED"));
     for dependency in ["project_runner_bindings", "project_mirrors", "scheduler_policies",
         "streams", "commands", "execution_command"] {
@@ -589,7 +587,7 @@ impl Store {
             .collect::<pg::Result<Vec<_>>>()?;
         for (integration,commit) in expired {queue(&db,integration,&commit)?;}
         let row=db.query_row(CLAIM_CHECK,
-            params![runner.to_string(),crate::unix_ms()],|r|Ok(wire::Job {
+            [],|r|Ok(wire::Job {
                 id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 project:r.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
                 commit:r.get(2)?,branch:r.get(3)?})).optional()?;

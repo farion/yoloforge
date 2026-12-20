@@ -102,14 +102,8 @@ fn pinned_commit(observed: &str, confirmed: Option<&str>) -> Option<String> {
 
 pub(crate) const WAIT_RUNNER: &str = "No connected Runner refreshed its release observation within the release-start retry window";
 pub(crate) const WAIT_SYNC: &str = "Runner project cache has not synchronized the confirmed commit within the release-start retry window";
-pub(crate) const WAIT_RESTART: &str = "Runner restart reservation still blocks release start after the automatic retries";
-
-fn restart_error(held: bool) -> Option<&'static str> {
-    held.then_some(WAIT_RESTART)
-}
-
 pub(crate) fn retry_admission(message: &str) -> bool {
-    matches!(message, WAIT_RUNNER | WAIT_SYNC | WAIT_RESTART)
+    matches!(message, WAIT_RUNNER | WAIT_SYNC)
 }
 
 fn candidate_error(candidate: &AvailableRunner, body: &Start, bound: &Checkout,
@@ -129,7 +123,7 @@ fn candidate_error(candidate: &AvailableRunner, body: &Start, bound: &Checkout,
 }
 
 #[test]
-fn stateless_release_admission_distinguishes_sync_script_manifest_and_restart() {
+fn stateless_release_admission_distinguishes_sync_script_and_manifest() {
     let project = ProjectId::new();
     let checkout = Checkout { project, branch: "main".into(), path: PROJECT_CHECKOUT.into() };
     let head = "b".repeat(40);
@@ -154,7 +148,7 @@ fn stateless_release_admission_distinguishes_sync_script_manifest_and_restart() 
     assert!(candidate_error(&candidate, &body, &checkout, Some(&head)).unwrap().contains("script changed"));
     candidate.configuration = Configuration::Invalid;
     assert!(candidate_error(&candidate, &body, &checkout, Some(&head)).unwrap().contains("invalid"));
-    for transient in [WAIT_RUNNER, WAIT_SYNC, WAIT_RESTART] { assert!(retry_admission(transient)); }
+    for transient in [WAIT_RUNNER, WAIT_SYNC] { assert!(retry_admission(transient)); }
     assert_eq!(restart_error(true), Some(WAIT_RESTART));
     assert_eq!(restart_error(false), None, "expired/released restart reservations must unblock admission");
 }
@@ -367,9 +361,6 @@ impl Store {
                 p.setup.as_ref().is_none_or(|s| s.runner_id != *runner), *runner,
             ));
             for (runner, registration, definition, checkout,observed_commit) in candidates {
-                let held: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_restart_holds WHERE runner_id=$1 AND expires_ms>$2)",
-                    params![runner.to_string(), crate::unix_ms()], |r| r.get(0))?;
-                if let Some(message) = restart_error(held) { reason = message; continue; }
                 definition.manifest.validate().map_err(StoreError::Invalid)?;
                 let mut run = Release { id: body.request_id, project: id, runner, status: Status::Running, cancel_requested: false,
                     started_unix_ms: crate::unix_ms(), script: definition.script.clone(), checkout_commit: observed_commit,

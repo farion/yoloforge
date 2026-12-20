@@ -361,10 +361,6 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some((_, owner)) = recoverable_publication(&tx, runner, id, review_snapshot)? else { return Ok(false); };
         let now = super::super::unix_ms();
-        if tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_restart_holds WHERE runner_id=$1 AND expires_ms>$2)",
-            params![runner.to_string(), now], |row| row.get::<_, bool>(0))? {
-            return Ok(false);
-        }
         tx.execute("DELETE FROM publication_recovery_holds WHERE expires_ms<=$1", [now])?;
         let acquired = tx.execute("INSERT INTO publication_recovery_holds
             (project_id,command_id,runner_id,grant_id,expires_ms) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",

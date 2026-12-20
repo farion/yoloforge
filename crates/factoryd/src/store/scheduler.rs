@@ -321,9 +321,8 @@ fn save_policy(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
 
 fn live_runner_hardware(tx: &Transaction<'_>, since: u64) -> Result<BTreeMap<RunnerId, (logic::Hardware, bool)>> {
     let mut statement = tx.prepare("SELECT l.runner_id,l.logical_cpus,l.memory_bytes,l.checkpoint
-        FROM live_automatic_runners l WHERE l.seen_ms>=$1
-          AND NOT EXISTS(SELECT 1 FROM runner_restart_holds h WHERE h.runner_id=l.runner_id AND h.expires_ms>$2)")?;
-    statement.query_map(params![since, super::super::unix_ms()], |row| {
+        FROM live_automatic_runners l WHERE l.seen_ms>=$1")?;
+    statement.query_map([since], |row| {
         Ok((row.get::<_, String>(0)?, logic::Hardware { cpus: row.get(1)?, memory: row.get(2)? }, row.get::<_, bool>(3)?))
     })?.map(|row| {
         let (id, hardware, checkpoint) = row?;
@@ -480,9 +479,8 @@ fn restart_source_runner(tx: &Transaction<'_>, project: &Project, ticket: &Ticke
     let local_only = super::models::ticket_requires_local(tx, ticket)?;
     let sync = super::project_sync::state(tx, project.id)?;
     let mut candidates = tx.prepare("SELECT runner_id FROM live_automatic_runners l
-        WHERE runner_id<>$1 AND seen_ms>=$2 AND NOT EXISTS(SELECT 1 FROM runner_restart_holds h
-            WHERE h.runner_id=l.runner_id AND h.expires_ms>$3) ORDER BY server_runner DESC,runner_id")?;
-    let rows = candidates.query_map(params![previous.to_string(),since,super::super::unix_ms()], |r|r.get::<_,String>(0))?;
+        WHERE runner_id<>$1 AND seen_ms>=$2 ORDER BY server_runner DESC,runner_id")?;
+    let rows = candidates.query_map(params![previous.to_string(),since], |r|r.get::<_,String>(0))?;
     for row in rows {
         let runner = row?.parse().map_err(|_| StoreError::Internal)?;
         if local_only && !super::models::claude_ticket_ready(tx, ticket, runner)? { continue; }
@@ -1894,9 +1892,8 @@ impl Store {
                      }
                      let ready: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM live_automatic_runners r
                          JOIN runner_identities i ON i.id=r.runner_id AND NOT i.removed
-                         WHERE r.runner_id=$1 AND r.seen_ms>=$2 AND NOT EXISTS(
-                             SELECT 1 FROM runner_restart_holds h WHERE h.runner_id=r.runner_id AND h.expires_ms>$3))",
-                         params![runner.to_string(),since,super::super::unix_ms()],|r|r.get(0))?;
+                          WHERE r.runner_id=$1 AND r.seen_ms>=$2)",
+                          params![runner.to_string(),since],|r|r.get(0))?;
                       if !ready {
                            let removed:bool=tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM runner_identities WHERE id=$1 AND NOT removed)",
                                [runner.to_string()],|r|r.get(0))?;
