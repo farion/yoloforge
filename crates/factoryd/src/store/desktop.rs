@@ -727,8 +727,33 @@ impl Store {
                 intent_status: intent.as_deref().map(super::relational::read_status).transpose()?,
                 awaiting_title: awaiting_title.unwrap_or_default(),
                 session: serde_json::from_value(serde_json::Value::String(session))?,
+                direct: None,
             })
-        }).collect()
+        }).collect::<Result<Vec<_>>>().and_then(|mut statuses| {
+            // Read only persisted facts. Never fetch native status or transcript
+            // data from a view request, and do not infer activity from archives.
+            let directs=super::workflow_storage::directs_for_ids(&db,roots)?;
+            let ids=directs.iter().filter_map(|d|d.current_command_id).collect::<Vec<_>>();
+            let commands=super::command_storage::for_ids(&db,&ids)?;
+            let keys=ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+            let deliveries=super::session_prompt_queue::delivery_metadata(&db,&keys)?;
+            let questions=db.prepare("SELECT DISTINCT q.command_id FROM questions q
+                WHERE q.command_id=ANY($1::text[]) AND q.state IN ('pending','rejected')
+                AND NOT EXISTS(SELECT 1 FROM question_native n WHERE n.question_id=q.id
+                    AND n.permission_action=convert_to($2,'UTF8'))")?
+                .query_map(params![keys,FACTORY_HANDOFF_ACTION],|r|r.get::<_,String>(0))?
+                .collect::<pg::Result<Vec<_>>>()?;
+            for (tab,status) in tabs.iter().zip(&mut statuses) {
+                let Some(direct)=directs.iter().find(|d|d.id==tab.root && d.project_id==tab.project) else {continue;};
+                let command=commands.iter().find(|c|Some(c.id)==direct.current_command_id);
+                let queued=deliveries.iter().any(|d|Some(d.command_id)==direct.current_command_id
+                    && !matches!(d.actual.as_str(),"delivered"|"cancelled"));
+                let state=factory_protocol::interactive::direct_state(direct,command,queued,
+                    command.is_some_and(|c|questions.contains(&c.id.to_string())));
+                status.direct=Some(factory_protocol::desktop_reads::DirectTabActivity {command_id:direct.current_command_id,state});
+            }
+            Ok(statuses)
+        })
     }
 
     pub fn running_agent_count(&self, online: Vec<String>) -> Result<u64> {

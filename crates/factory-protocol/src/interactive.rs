@@ -100,9 +100,21 @@ pub fn project(snapshot: &Snapshot) -> std::collections::BTreeMap<CommandId, Int
             && !q.is_factory_handoff());
         let queued = snapshot.prompt_deliveries.iter().any(|p| p.command_id == command.id
             && !matches!(p.actual.as_str(), "delivered" | "cancelled"));
-        let mut current = state(command, queued, questions);
-        if let Some(wait)=snapshot.directs.iter().find(|d| d.current_command_id==Some(command.id))
-            .and_then(|d|d.queue_wait.as_ref()) {
+        let current = if let Some(direct)=snapshot.directs.iter().find(|d| d.current_command_id==Some(command.id)) {
+            direct_state(direct,Some(command),queued,questions)
+        } else {state(command,queued,questions)};
+        (command.id, current)
+    }).collect()
+}
+
+/// One stored-facts projection for background tab polling and session views.
+pub fn direct_state(direct: &directs::Direct, command: Option<&RunnerCommand>, queued: bool, questions: bool) -> InteractiveState {
+        if direct.decision_pending || questions {return InteractiveState::NeedsInput;}
+        if direct.preparation_failed {return InteractiveState::Failed;}
+        let mut current=command.map_or_else(|| if direct.current_command_id.is_some() {
+            InteractiveState::Preparing
+        } else {InteractiveState::Idle},|command|state(command,queued,questions));
+        if let Some(wait)=direct.queue_wait.as_ref() {
             use directs::DirectQueueWait as Q;
             current=match wait {
                 Q::Publication=>InteractiveState::Finalizing,
@@ -114,8 +126,7 @@ pub fn project(snapshot: &Snapshot) -> std::collections::BTreeMap<CommandId, Int
                 Q::Retry(detail)=>InteractiveState::Retry(detail.clone()),
             };
         }
-        (command.id, current)
-    }).collect()
+        current
 }
 
 #[test]

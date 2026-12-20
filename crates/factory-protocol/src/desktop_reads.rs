@@ -30,11 +30,19 @@ pub struct TabStatusQuery {
 }
 
 /// A compact status summary, returned in the order of the requested tabs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabStatus {
     pub intent_status: Option<TicketState>,
     pub awaiting_title: bool,
     pub session: TabSessionStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct: Option<DirectTabActivity>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectTabActivity {
+    pub command_id: Option<CommandId>,
+    pub state: crate::interactive::InteractiveState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
