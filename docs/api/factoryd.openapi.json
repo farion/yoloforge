@@ -41496,6 +41496,16 @@
             "items": {
               "$ref": "#/components/schemas/protocol.desktop_reads.IntentIntegrationStep"
             }
+          },
+          "timeline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.project_sync.MergerView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
