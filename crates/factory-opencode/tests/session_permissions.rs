@@ -84,6 +84,7 @@ async fn check_update(
     apply_update: bool,
     missing: bool,
     wrong_identity: bool,
+    reconcile: bool,
 ) -> (anyhow::Result<()>, Vec<String>) {
     let state = NativeSession {
         session: Arc::new(Mutex::new(json!({
@@ -111,7 +112,11 @@ async fn check_update(
     .unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let client = OpenCodeClient::from_registration(&registration).unwrap();
-    let result = client.set_session_permissions("ses_test", &expected).await;
+    let result = if reconcile {
+        client.ensure_session_permissions("ses_test", &expected).await
+    } else {
+        client.set_session_permissions("ses_test", &expected).await
+    };
     server.abort();
     let requests = state.requests.lock().unwrap().clone();
     (result, requests)
@@ -134,6 +139,7 @@ async fn native_no_content_update_is_confirmed_by_reading_exact_session_rules() 
             expected,
             StatusCode::NO_CONTENT,
             true,
+            false,
             false,
             false,
         )
@@ -164,6 +170,7 @@ async fn successful_http_status_does_not_confirm_missing_wrong_or_unchanged_rule
             apply,
             missing,
             wrong_identity,
+            false,
         )
         .await;
         assert!(result.is_err());
@@ -180,8 +187,29 @@ async fn rejected_update_is_not_hidden_by_matching_existing_permissions() {
         StatusCode::INTERNAL_SERVER_ERROR,
     ] {
         let (result, requests) =
-            check_update(rules.clone(), rules.clone(), status, false, false, false).await;
+            check_update(rules.clone(), rules.clone(), status, false, false, false, false).await;
         assert!(result.is_err());
         assert_eq!(requests, ["PATCH"]);
+    }
+}
+
+#[tokio::test]
+async fn engineer_reconciliation_reads_matching_rules_without_attempting_a_write() {
+    let rules = json!([{"action":"factory_handoff","resource":"*","effect":"ask"}]);
+    let (result,requests)=check_update(rules.clone(),rules,StatusCode::FORBIDDEN,false,false,false,true).await;
+    result.unwrap();
+    assert_eq!(requests,["GET"]);
+}
+
+#[tokio::test]
+async fn engineer_reconciliation_updates_changed_rules_and_preserves_write_failures() {
+    let rules = json!([{"action":"factory_handoff","resource":"*","effect":"ask"}]);
+    let (result,requests)=check_update(json!([]),rules.clone(),StatusCode::NO_CONTENT,true,false,false,true).await;
+    result.unwrap();
+    assert_eq!(requests,["GET","PATCH","GET"]);
+    for status in [StatusCode::FORBIDDEN,StatusCode::NOT_FOUND,StatusCode::INTERNAL_SERVER_ERROR] {
+        let (result,requests)=check_update(json!([]),rules.clone(),status,false,false,false,true).await;
+        assert!(result.is_err());
+        assert_eq!(requests,["GET","PATCH"]);
     }
 }
