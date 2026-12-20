@@ -35377,8 +35377,8 @@
             "code": "rework_queued",
             "overview": "Orchestrator",
             "labels": {
-              "de": "Nacharbeit eingereiht",
-              "en": "Rework queued"
+              "de": "Wartet auf Implementer (Nacharbeit)",
+              "en": "Waiting for Implementer (rework)"
             },
             "actions": [
               "manual",
@@ -36234,8 +36234,8 @@
             "code": "waiting_capacity",
             "overview": "Orchestrator",
             "labels": {
-              "de": "Wartet auf Kapazität",
-              "en": "Waiting for capacity"
+              "de": "Wartet auf freien Implementer",
+              "en": "Waiting for available Implementer"
             },
             "actions": [
               "cancel"
