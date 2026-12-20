@@ -151,11 +151,13 @@ mod relational_scheduler_query_tests {
 
     #[test]
     fn stateless_busy_implementers_take_precedence_over_pending_synchronization() {
-        let sync=factory_protocol::project_sync::State::default();
-        let (state,note)=synchronization_blocker(&sync,true);
-        assert_eq!(state,TicketState::WaitingCapacity);
-        assert_eq!(note,TicketState::WaitingCapacity.explanation(true));
-        assert_eq!(synchronization_blocker(&sync,false).0,TicketState::WaitingSynchronization);
+        for head in [None,Some("a".repeat(40))] {
+            let sync=factory_protocol::project_sync::State { head, ..Default::default() };
+            let (state,note)=synchronization_blocker(&sync,true);
+            assert_eq!(state,TicketState::WaitingCapacity);
+            assert_eq!(note,TicketState::WaitingCapacity.explanation(true));
+            assert_eq!(synchronization_blocker(&sync,false).0,TicketState::WaitingSynchronization);
+        }
     }
 
     #[test]
