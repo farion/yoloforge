@@ -154,7 +154,7 @@ pub fn question_intent<'a>(s: &'a Snapshot, question: &Question) -> Option<&'a T
 }
 
 pub fn task_tokens(s: &Snapshot, t: &Ticket) -> Option<u64> {
-    t.execution_command.and_then(|id| s.token_totals.by_execution.get(&id).copied())
+    s.token_totals.by_intent.get(&t.id).copied()
 }
 
 pub fn task_session_command<'a>(s: &'a Snapshot, t: &Ticket) -> Option<&'a RunnerCommand> {

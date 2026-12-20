@@ -513,6 +513,7 @@ pub fn shrink_intent_page(response: &mut ViewResponse, reverse: bool) -> bool {
     snapshot.questions.retain(|question|commands.contains(&question.command_id));
     snapshot.prompt_deliveries.retain(|delivery|commands.contains(&delivery.command_id));
     snapshot.token_totals.by_execution.retain(|id,_|commands.contains(id));
+    snapshot.token_totals.by_intent.retain(|id,_|tickets.contains(id));
     snapshot.intent_session_activity.retain(|id,_|tickets.contains(id));
     true
 }

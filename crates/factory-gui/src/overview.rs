@@ -1351,6 +1351,7 @@ fn draw_card(
         ui.set_width(width);
         design::tooltip_title(ui, if reference.is_empty() { crate::tr!("Intent") } else { reference });
         design::IntentCardPill::status(ui, reference, &status, status_pill_color, None, width).show(ui);
+        design::token_pill(ui, design::token_label(crate::model::task_tokens(s,c.ticket)).as_deref());
         ui.add(egui::Label::new(egui::RichText::new(
             intent_status_description(s,c.ticket)).color(status_pill_color)).wrap());
         if let Some(activity) = c.merge_activity() {
@@ -3866,6 +3867,7 @@ mod tests {
             let prompt = format!("Original prompt {}\nSecond paragraph", "long text ".repeat(60));
             ticket.prompt = Some(prompt.clone());
             let id = ticket.id;
+            s.token_totals.by_intent.insert(id,987654);
             let root = s.commands[0].id;
             s.commands[0].agent_spec.as_mut().unwrap().profile.model_id = "test-model".into();
             let status = card(s, &s.tickets[0]).status_label(s).into_owned();
@@ -3928,6 +3930,7 @@ mod tests {
                     "Unexpected tooltip heading: {heading}");
             }
             let status = tooltip_text(&format!("WOAI-7: {}", design::flow_status_text(&status)));
+            tooltip_text("987.654 Tks");
             let prompt = tooltip_text(&prompt);
             assert_eq!(prompt.galley.rows.len(), 5);
             assert!(prompt.galley.elided);

@@ -50,12 +50,6 @@ pub(super) fn query(sql:&str)->String {
     query_relation(sql, "archive_messages")
 }
 
-/// Token aggregation first selects latest versions using only the indexed
-/// archive envelope. Expand native scalars only at its bounded sequence lookup.
-pub(super) fn selected_headers(sql: &str) -> String {
-    query_relation(sql, "archive_headers")
-}
-
 fn query_relation(sql: &str, relation: &str) -> String {
     let token_names=["tokens_input","tokens_output","tokens_reasoning","tokens_cache_read","tokens_cache_write"];
     let valid=token_names.iter().map(|n|format!("{} BETWEEN 0 AND 18446744073709551615",integer(n))).collect::<Vec<_>>().join(" AND ");
@@ -65,6 +59,7 @@ fn query_relation(sql: &str, relation: &str) -> String {
     let source=format!("(SELECT h.sequence,h.command_id,h.message_id,h.fingerprint,h.sample_revision,
         h.captured_unix_ms,h.estimated_bytes,
         convert_from(n.type_utf8,'UTF8') AS message_type,
+        n.session_id_utf8 AS native_session,
         CASE WHEN {created} BETWEEN -9223372036854775808 AND 9223372036854775807 THEN {created}::bigint END AS created_ms,
         (n.time_completed_signed IS NOT NULL OR n.time_completed_unsigned IS NOT NULL) AS completed,
         n.model_provider_id_utf8 AS provider_id,n.model_id_utf8 AS model_id,
@@ -95,17 +90,6 @@ mod tests {
         assert!(sql.contains("JOIN archive_native n ON n.sequence=h.sequence"));
     }
 
-    #[test]
-    fn stateless_selected_headers_leave_envelope_selection_native_free() {
-        let sql=selected_headers("WITH latest AS (
-            SELECT MAX(sequence) FROM archive_messages GROUP BY command_id,message_id)
-            SELECT tokens_input FROM archive_headers WHERE sequence=$1");
-        let (envelopes, scalars)=sql.split_once("SELECT tokens_input").unwrap();
-        assert!(envelopes.contains("FROM archive_messages"));
-        assert!(!envelopes.contains("archive_native"));
-        assert!(scalars.contains("JOIN archive_native n ON n.sequence=h.sequence"));
-        assert!(!sql.contains("archive_headers"));
-    }
 }
 
 pub(super) fn file_reference_sql()->String {

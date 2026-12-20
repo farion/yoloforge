@@ -598,10 +598,6 @@ pub(super) fn archive_header_query(sql: &str) -> String {
     native_archive_reads::query(sql)
 }
 
-pub(super) fn selected_archive_header_query(sql: &str) -> String {
-    native_archive_reads::selected_headers(sql)
-}
-
 pub(super) fn archive_file_reference_query() -> String {
     native_archive_reads::file_reference_sql()
 }

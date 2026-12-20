@@ -328,9 +328,8 @@ impl Store {
         // Archived list rows need no live execution/profile/question/history
         // context. Opening an entry uses the explicit intent-context endpoint.
         if query.view=="tasks" && query.bucket==Bucket::Archive {
-            let db=self.0.read().map_err(|_|StoreError::Internal)?;
-            snapshot.token_totals.by_execution=usage::execution_totals(&db,
-                &list_rows.iter().filter_map(|row|row.execution_command).collect::<Vec<_>>())?;
+            snapshot.token_totals=self.list_token_totals(
+                &list_rows.iter().map(|row|row.id).collect::<Vec<_>>(),&[])?;
             snapshot.tickets.clear();
             return Ok(DesktopRead {overview_counts,activity_counts,direct_counts,navigation,project_picker,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline});
         }
@@ -515,7 +514,8 @@ impl Store {
                 WHERE c.id=ANY($1::text[]) AND c.state='failed' GROUP BY c.id")?;
             snapshot.command_failed_unix_ms=statement.query_map([command_ids],|row|Ok((row.get::<_,String>(0)?,row.get::<_,u64>(1)?)))?
                 .map(|row|{let(id,time)=row?;Ok((id.parse().map_err(|_|StoreError::Internal)?,time))}).collect::<Result<_>>()?;
-            snapshot.token_totals=usage::observed_token_totals(&tx,&snapshot.commands)?;
+            snapshot.token_totals=self.list_token_totals(
+                &list_rows.iter().map(|row|row.id).collect::<Vec<_>>(),&snapshot.commands)?;
             let ticket_ids=snapshot.tickets.iter().map(|t|t.id).collect::<Vec<_>>();
             snapshot.intent_session_activity=excerpts::intent_activity(&tx,Some(&ticket_ids))?;
             if let Some(project)=query.navigation_project.or(project).filter(|_|!query.overview_page_only) {

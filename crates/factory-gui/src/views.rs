@@ -1543,7 +1543,7 @@ impl App {
                             ui.set_width(width);
                             design::intent_list_card(ui, border, true, |ui| {
                                 let status = task_display_status(&s, t);
-                                let tokens = if draft { None } else { task_tokens(&s, t) };
+                                let tokens = task_tokens(&s, t);
                                 let (_title, _pills) = design::intent_list_header(ui, &task_intent_text(t), tokens, false,
                                     |ui, width| design::IntentCardPill::status(ui, &t.key, status, color, gear_angle, width),
                                     |_| {});
@@ -1747,7 +1747,7 @@ impl App {
             else { row.title.clone() }
         });
         let status = if crate::i18n::is_german() { row.status.label_de() } else { row.status.label_en() };
-        let tokens = row.execution_command.and_then(|id| snapshot.token_totals.by_execution.get(&id).copied());
+        let tokens = snapshot.token_totals.by_intent.get(&row.id).copied();
         let clickable = self.online && self.opening_archived_intent.is_none();
         let color = intent_pill_color(row.status);
         let card = design::intent_list_card(&mut inner, color.gamma_multiply(0.8), clickable, |ui| {
