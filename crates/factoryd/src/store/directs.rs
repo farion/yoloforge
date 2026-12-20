@@ -3,7 +3,7 @@ use factory_protocol::{directs::*, models::ModelSelection};
 use factory_protocol::releases as release_protocol;
 use std::collections::BTreeSet;
 pub(super) mod logic;
-use factory_core::direct_recovery::{next_prompt, terminal_agent_progress, terminal_command_state, terminal_stream_state, NextPrompt};
+use factory_core::direct_recovery::{terminal_agent_progress, terminal_command_state, terminal_stream_state, NextPrompt};
 
 
 // Project a title from the root turn, not from the latest prompt. The same
@@ -775,10 +775,11 @@ pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
         JOIN active_projects p ON p.id=d.project_id
         WHERE NOT d.deleted AND d.state!='archived' AND NOT p.paused AND c.state IN ('succeeded','failed')
         AND (EXISTS(SELECT 1 FROM session_prompt_queue q WHERE q.deferred_direct_id=d.id)
-            OR (((c.kind='prepare_workspace' AND c.state='succeeded')
+            OR (((c.kind='prepare_workspace' AND (c.state='succeeded'
+                    OR (d.release_agent AND d.root_command_id IS NULL AND c.runner_id=$1)))
                 OR (d.release_agent AND d.root_command_id IS NULL AND c.kind='run_agent' AND c.state='failed')) AND EXISTS
-                (SELECT 1 FROM direct_pending_turns t WHERE t.direct_id=d.id)))")?;
-    let ids = statement.query_map([], |r| r.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
+                 (SELECT 1 FROM direct_pending_turns t WHERE t.direct_id=d.id)))")?;
+    let ids = statement.query_map([FACTORY_EXECUTOR_ID], |r| r.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
     for id in ids {
         let mut direct = load(tx, id.parse().map_err(|_| StoreError::Internal)?)?;
         if advance(tx, &mut direct)? {
@@ -913,7 +914,8 @@ pub(super) fn advance(tx: &Transaction<'_>, direct: &mut Direct) -> Result<bool>
     let mut next = direct.clone();
     tx.execute_batch("SAVEPOINT direct_admit")?;
     let result: Result<bool> = (|| {
-        match next_prompt(current.kind, current.state, retry_preparation, awaiting_publication) {
+        match logic::next_turn(current.kind, current.state, retry_preparation, awaiting_publication,
+            next.release_agent && next.root_command_id.is_none() && super::factory_engineer::is_factory(&current)) {
             NextPrompt::Wait => return Ok(false),
             NextPrompt::RetryPreparation => {
                 prepare_turn(tx, &mut next, current.stream_id, RequestId::new())?;

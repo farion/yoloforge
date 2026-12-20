@@ -1,6 +1,6 @@
-use factory_core::RunnerCommand;
+use factory_core::{direct_recovery::{next_prompt, NextPrompt}, CommandKind, CommandState, RunnerCommand};
 #[cfg(test)]
-use factory_core::{direct_recovery::{next_prompt, terminal_stream_state, NextPrompt}, CommandKind, CommandState, StreamState, Workstream};
+use factory_core::{direct_recovery::terminal_stream_state, StreamState, Workstream};
 use factory_protocol::directs::DirectQueueWait;
 
 pub(in crate::store) fn validate_follow_up(with_changes: bool) -> Result<(), &'static str> {
@@ -42,6 +42,34 @@ pub(in crate::store) fn predecessor_after_cancellation(command: &RunnerCommand, 
     if without_session {
         command.agent_spec.as_ref().and_then(|spec|spec.continuation.as_ref()).map(|c|c.previous_command_id)
     } else {Some(command.id)}
+}
+
+pub(in crate::store) fn next_turn(kind: CommandKind, state: CommandState, retry: bool,
+    publication: bool, engineer_main_without_session: bool) -> NextPrompt {
+    // Historical first prompts may still wait behind a failed/finished Factory
+    // preparation. Consume their saved input directly; another preparation
+    // would retain the obsolete worktree dependency after upgrading.
+    if engineer_main_without_session && kind == CommandKind::PrepareWorkspace
+        && matches!(state, CommandState::Succeeded | CommandState::Failed) {
+        NextPrompt::StartFirst
+    } else {
+        next_prompt(kind, state, retry, publication)
+    }
+}
+
+#[test]
+fn stateless_engineer_pending_first_prompt_recovers_from_retired_workspace_preparation() {
+    for state in [CommandState::Succeeded, CommandState::Failed] {
+        for retry in [false, true] {
+            assert_eq!(next_turn(CommandKind::PrepareWorkspace, state, retry, false, true), NextPrompt::StartFirst);
+        }
+    }
+    for state in [CommandState::Pending, CommandState::Accepted] {
+        assert_eq!(next_turn(CommandKind::PrepareWorkspace, state, false, false, true), NextPrompt::Wait);
+    }
+    assert_eq!(next_turn(CommandKind::PrepareWorkspace, CommandState::Failed, false, false, false), NextPrompt::Wait);
+    assert_eq!(next_turn(CommandKind::PrepareWorkspace, CommandState::Failed, true, false, false), NextPrompt::RetryPreparation);
+    assert_eq!(next_turn(CommandKind::RunAgent, CommandState::Accepted, false, false, true), NextPrompt::Wait);
 }
 
 #[test]
