@@ -153,6 +153,20 @@ impl Lanes {
         if self.publication_retry_after.get(&command.id).is_some_and(|until|*until>std::time::Instant::now()) {
             return Ok(());
         }
+        // The independent project sync provisions the Runner's main checkout.
+        // Keep the accepted prompt pending until that directory is available;
+        // Chat execution itself never clones or creates a Factory worktree.
+        if command.state == CommandState::Pending && factory_protocol::directs::is_chat(command)
+            && command.workspace_spec.as_ref().and_then(|spec|spec.setup.as_ref())
+                .is_some_and(|setup|!Path::new(&setup.repository_path).join(".git").is_dir())
+        {
+            let detail = "Wartet auf die Main-Arbeitskopie im Runner; Projektsynchronisierung läuft im Hintergrund";
+            let progress = factory_protocol::directs::startup_progress(command, "runner_wait", detail);
+            if command.agent_progress.as_ref() != Some(&progress) {
+                startup::Updates::new(client, registration, command).show("runner_wait", detail);
+            }
+            return Ok(());
+        }
         let scope = Scope { command: command.clone(),
             plan: if factory_protocol::directs::is_chat(command)
                 || factory_protocol::directs::uses_checkout(command) { None }

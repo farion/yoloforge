@@ -16,6 +16,46 @@ pub(crate) fn repo(root: &Path, id: ProjectId) -> PathBuf {
     root.join(".project-sync").join(id.to_string())
 }
 
+pub(crate) fn main_checkout(root: &Path, id: ProjectId) -> PathBuf {
+    root.join(".project-main").join(id.to_string())
+}
+
+/// Runner storage maintenance, independent of Chat admission/execution. A
+/// project has one ordinary main checkout, never one worktree per conversation.
+fn maintain_main_checkout(root: &Path, project: ProjectId, branch: &str, head: &str) -> Result<()> {
+    let cache = repo(root, project);
+    let directory = main_checkout(root, project);
+    let parent = directory.parent().context("Runner project directory missing")?;
+    factory_platform::private_dir(parent)?;
+    ensure!(fs::canonicalize(parent)? == parent, "Runner project directory changed");
+    if !directory.exists() {
+        let stage = tempfile::Builder::new().prefix(".prepare-").tempdir_in(parent)?;
+        git_bulk(parent, &["clone", "--no-hardlinks", "--no-checkout", "--",
+            &git_path(&cache)?, &git_path(stage.path())?])?;
+        git(stage.path(), &["config", "core.hooksPath", "/dev/null"])?;
+        git(stage.path(), &["checkout", "-B", branch, head])?;
+        factory_platform::rename_noreplace(stage.path(), &directory)?;
+        factory_platform::sync_dir(parent)?;
+    }
+    ensure!(fs::canonicalize(&directory)? == directory && directory.join(".git").is_dir(),
+        "Runner main checkout path is occupied or changed; existing files remain untouched");
+    if tip(&directory, head).is_none() {
+        fetch(&directory, &cache, head)?;
+    }
+    git(&directory, &["update-ref", &format!("refs/remotes/factory/{branch}"), head])?;
+    // A conversation may have made small edits. Neither sync nor another Chat
+    // may switch its branch, reset its index, or overwrite those files.
+    if git(&directory, &["symbolic-ref", "--short", "HEAD"])? == branch
+        && git(&directory, &["status", "--porcelain=v1", "--untracked-files=all"])?.is_empty()
+        && tip(&directory, "HEAD").as_deref() != Some(head)
+        && git(&directory, &["merge-base", "--is-ancestor", "HEAD", head]).is_ok()
+    {
+        git(&directory, &["-c", "merge.autoStash=false", "-c", "submodule.recurse=false",
+            "merge", "--ff-only", "--no-overwrite-ignore", head])?;
+    }
+    Ok(())
+}
+
 const APPLIED: &str = "refs/factory/synced-base";
 
 pub(crate) fn init(path: &Path, oid: &str) -> Result<()> {
@@ -523,6 +563,8 @@ async fn apply_base(client: &FactoryClient, runner: RunnerId, reg: RegistrationI
         if let Some((_, path)) = &bundle { import(cache, head, path)?; }
         pin_sync_commit(cache, head)?;
         align_cache(cache, &p.branch, head, current, applied, current)?;
+        maintain_main_checkout(cache.parent().and_then(Path::parent).context("Runner storage root missing")?,
+            p.id, &p.branch, head)?;
         Ok(())
     })?;
     // A ready cache is not proof that the user's main was updated.

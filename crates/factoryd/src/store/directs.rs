@@ -1095,7 +1095,7 @@ fn validate_intent(intent: &DirectIntent) -> Result<()> {
 }
 
 #[test]
-fn stateless_chat_runner_selection_requires_its_existing_checkout_without_changing_it() {
+fn stateless_chat_runner_selection_uses_runner_storage_without_changing_project_configuration() {
     let source = RunnerId::new();
     let server = RunnerId::new();
     let checkout = std::env::temp_dir().join("laptop-project");
@@ -1105,18 +1105,18 @@ fn stateless_chat_runner_selection_requires_its_existing_checkout_without_changi
         "runner_bindings":{source.to_string():{"repository_path":checkout,"service_registration":""}}
     })).unwrap();
     let before = serde_json::to_value(&project).unwrap();
-    assert!(validate_chat_runner(&project, source, false, true).is_ok());
-    assert!(validate_chat_runner(&project, server, false, true).is_err());
-    assert!(validate_chat_runner(&project, server, false, false).is_err());
-    assert!(validate_chat_runner(&project, server, true, true).is_err());
+    let local = logic::chat_workspace(&project, source, "C:/runner/workspaces").unwrap();
+    let remote = logic::chat_workspace(&project, server, "/srv/runner/workspaces").unwrap();
+    assert_eq!(local.setup.unwrap().repository_path, format!("C:/runner/workspaces/.project-main/{}",project.id));
+    let remote_path = remote.setup.unwrap().repository_path;
+    assert_eq!(remote_path, format!("/srv/runner/workspaces/.project-main/{}",project.id));
     assert_eq!(serde_json::to_value(&project).unwrap(), before, "selection must not rewrite the source anchor");
     project.runner_bindings.clear();
-    assert!(validate_chat_runner(&project, server, false, true).is_err());
-    assert!(validate_chat_runner(&project, server, true, true).is_err());
+    assert_eq!(logic::chat_workspace(&project, server, "/srv/runner/workspaces").unwrap().setup.unwrap().repository_path, remote_path);
     project.mirrors.insert(server, ProjectMirror { path: "/server/personal-project".into() });
-    assert!(validate_chat_runner(&project, server, false, true).is_ok(), "A local project mirror is a Chat checkout");
-    assert!(validate_chat_runner(&project, server, false, false).is_err());
-    assert!(validate_chat_runner(&project, server, true, true).is_err(), "Chat paths must not change Release admission");
+    assert_eq!(logic::chat_workspace(&project, server, "/srv/runner/workspaces").unwrap().setup.unwrap().repository_path, remote_path,
+        "Personal copies must not redirect a Chat or become an execution prerequisite");
+    assert!(super::releases::checkout(&project, server).is_none(), "Chat paths must not change Release admission");
 }
 
 #[test]
