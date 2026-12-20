@@ -182,6 +182,8 @@ async fn finish_chat(client: &FactoryClient, journal: &Journal, registration: Re
         && matches!(progress.phase, AgentPhase::Succeeded | AgentPhase::Failed), "Chat turn is not complete");
     // The native answer is the Chat result. History mirroring must run after
     // delivery, never as a prerequisite for the answer or its action links.
+    archive::publish_live_tail(client, journal, &mut record, args, registration).await
+        .context("Delivering completed Chat answer before stream closure")?;
     record.result = Some(CommandOutput::Agent { agent: progress });
     tokio::task::block_in_place(|| journal.save(&record))?;
     report(client, journal, registration, record, args).await

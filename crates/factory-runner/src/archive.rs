@@ -164,19 +164,17 @@ pub async fn archive_decision(journal: &Journal, record: &mut Record, args: &Arg
     tokio::task::block_in_place(|| journal.save(record))?;
     Ok(())
 }
-/// Interactive sessions need the latest prompt and response even when the
-/// session already has a long history (including follow-ups during an Intent).
+/// Every agent needs the latest prompt and response even when the session
+/// already has a long history (including follow-ups during an Intent).
 pub(crate) fn streams_live_output(command: &RunnerCommand) -> bool {
-    is_implementer(command) || command.agent_spec.as_ref()
-        .is_some_and(|spec| factory_protocol::directs::is_manual_role(&spec.role))
+    command.kind == CommandKind::RunAgent
 }
 
-/// Closing an interactive execution must flush its authoritative final native
-/// message through the same stream before switching to background history.
-/// A manual Implementer is interactive even though its role is not "direct".
+/// Every execution must flush its authoritative final native message through
+/// the same stream before closing, independently of background history.
 pub(crate) fn terminal_live_output(command: &RunnerCommand, phase: AgentPhase) -> bool {
     matches!(phase,AgentPhase::Succeeded|AgentPhase::Failed)
-        && streams_live_output(command) && !factory_protocol::directs::is_chat(command)
+        && streams_live_output(command)
 }
 
 /// One bounded page per step. A terminal result is held until the final traversal has been uploaded.
@@ -657,6 +655,10 @@ mod tests {
             ("",true),
             ("implementer",true),
             (factory_protocol::releases::AGENT_ROLE,false),
+            ("reviewer",false),
+            ("orchestrator",false),
+            ("supervisor",false),
+            ("memorizer",false),
         ] {
         let runner = RunnerId::new();
         let id = CommandId::new();
@@ -703,11 +705,9 @@ mod tests {
         record.archive.pending = Some(pending.clone());
         journal.save(&record).unwrap();
         let registration = RegistrationId::new();
-        if !factory_protocol::directs::is_chat(&record.command) {
-            assert!(terminal_live_output(&record.command,AgentPhase::Succeeded),
-                "Every interactive role closes its stream with the completed answer: {role}");
-            assert!(terminal_live_output(&record.command,AgentPhase::Failed));
-        }
+        assert!(terminal_live_output(&record.command,AgentPhase::Succeeded),
+            "Every role closes its stream with the completed answer: {role}");
+        assert!(terminal_live_output(&record.command,AgentPhase::Failed));
         assert!(!terminal_live_output(&record.command,AgentPhase::Running));
         // Failed transport preserves the durable outbox. The next attempt
         // replays it and publishes the completed native answer in one pass.
