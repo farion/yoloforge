@@ -1109,7 +1109,7 @@
   "Lokalen Runner neu starten": ["Lokalen Runner neu starten", "Restart local runner"],
   "„{name}“ mit der installierten Runner-Version neben dieser GUI neu starten?": ["„{name}“ mit der installierten Runner-Version neben dieser GUI neu starten?", "Restart “{name}” using the installed runner version next to this GUI?"],
   "Identität, Zugang und Journal bleiben erhalten. Laufende Arbeit wird unterbrochen und danach fortgesetzt.": ["Identität, Zugang und Journal bleiben erhalten. Laufende Arbeit wird unterbrochen und danach fortgesetzt.", "Identity, credentials and journal are preserved. Running work is interrupted and resumes afterwards."],
-  "Der Runner-Prozess wurde gestartet; seine lokale Steuerung wird noch bereitgestellt.": ["Der Runner-Prozess wurde gestartet; seine lokale Steuerung wird noch bereitgestellt.", "The runner process has started; its local control endpoint is still starting."],
+  "Die lokale Runner-Steuerung hat die gestartete Instanz nach 15 Sekunden nicht bestätigt.": ["Die lokale Runner-Steuerung hat die gestartete Instanz nach 15 Sekunden nicht bestätigt.", "Local runner control did not confirm the started instance within 15 seconds."],
   "Runner neu starten": ["Runner neu starten", "Restart runner"],
   "Lokale Runner-Aktion fehlgeschlagen. Details stehen im Log.": ["Lokale Runner-Aktion fehlgeschlagen. Details stehen im Log.", "The local runner action failed. See diagnostics for details."],
   "Severity": ["Severity", "Severity"],

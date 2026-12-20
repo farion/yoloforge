@@ -530,9 +530,9 @@ async fn confirm_start(runner: &LocalRunner, expected: Option<InstanceId>) -> Re
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     ensure!(find_process(runner, &root)?.is_some(), "{}", startup_diagnostic(&root, &runner.name));
-    Err(ConfirmationPending(crate::tr!(
-        "Der Runner-Prozess wurde gestartet; seine lokale Steuerung wird noch bereitgestellt."
-    ).into()).into())
+    bail!("{}", crate::tr!(
+        "Die lokale Runner-Steuerung hat die gestartete Instanz nach 15 Sekunden nicht bestätigt."
+    ))
 }
 
 fn startup_diagnostic(root: &Path, name: &str) -> String {

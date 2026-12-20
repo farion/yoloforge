@@ -3,9 +3,13 @@
 **Sollvorschlag:** [Fachliches relationales Zielmodell](proposal/README.md),
 mit eigenständigem Runner-Journal und vollständiger Alt–Neu-Tabellenzuordnung.
 Der Vorschlag ist kein bereits umgesetztes Schema. Die folgenden Diagramme
-beschreiben weiterhin den Ist-Zustand.
+beschreiben den damaligen Stand von Factory-Schema 78.
 
-UML-basierte Entity-Relationship-Modelle des aktuellen Repository-Stands:
+UML-basierte Entity-Relationship-Modelle dieses dokumentierten Stands:
+
+Seit Schema 151 ist die damalige Runner-Neustartsperre vollständig entfernt;
+die Migration löscht auch deren Reservierungstabelle. In den älteren Diagrammen
+ist diese Tabelle noch enthalten und gehört nicht mehr zum aktuellen Schema.
 
 | Komponente | LAML-Quelle | Gerendertes Diagramm | Umfang |
 | --- | --- | --- | --- |
