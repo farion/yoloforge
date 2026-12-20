@@ -431,7 +431,7 @@ mod tests {
         manifest.attributes[2].default = Some(json!("other"));
         assert!(manifest.validate().is_err());
     }
-}
+
     #[test]
     fn release_inputs_follow_only_selected_targets() {
         let manifest:Manifest=serde_json::from_str(include_str!("../../../.factory/release.json")).unwrap();
@@ -452,4 +452,5 @@ mod tests {
         invalid.input_when.insert("SSH_RS9TM_KEY".into(),"RESUME_TAG".into());
         assert!(invalid.validate().is_err(),"Text fields cannot silently grant secret access");
     }
+}
 
