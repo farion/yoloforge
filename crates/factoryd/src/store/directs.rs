@@ -872,9 +872,12 @@ fn reconcile_command(tx: &Transaction<'_>, command: &mut RunnerCommand) -> Resul
 
 fn reconcile_terminal_stream(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
     let mut owner = super::work::stream(tx, command.stream_id)?;
+    // Historical Engineer receipts can settle their command, but only the last
+    // command in a stream owns its terminal projection (even if all are done).
     let active = tx.query_row("SELECT EXISTS(SELECT 1 FROM commands
-        WHERE stream_id=$1 AND state IN ('pending','accepted'))",
-        [owner.id.to_string()], |r| r.get::<_, bool>(0))?;
+        WHERE stream_id=$1 AND (state IN ('pending','accepted')
+            OR rowid>(SELECT rowid FROM commands WHERE id=$2)))",
+        params![owner.id.to_string(), command.id.to_string()], |r| r.get::<_, bool>(0))?;
     let protected = active || super::termination::active(tx, owner.id)?
         || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
         || super::compaction::latest(tx, command.id)?.is_some_and(|c| !c.state.terminal());
