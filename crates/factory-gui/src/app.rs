@@ -1496,6 +1496,12 @@ impl App {
         let mut prompts = BTreeMap::new();
         let archived_messages: BTreeSet<_> = tab.archives.values().flatten()
             .filter_map(|entry| entry.message["id"].as_str()).collect();
+        // The delivery ledger is not transcript history. A consumed prompt must
+        // not become a new tail placeholder when its native message is outside
+        // the loaded history window (including after reopening a session).
+        let terminal_prompts: BTreeSet<_> = self.snapshot.iter()
+            .flat_map(|s| &s.prompt_deliveries).filter(|s| s.is_terminal())
+            .map(|s| queued_prompt_message_id(s.prompt_request_id)).collect();
 
         for request in self.settings.pending.iter().filter(|r| r.server == self.server && prompt_targets_root(r, tab, tab.root)) {
             if let Some(mut prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
@@ -1503,7 +1509,8 @@ impl App {
                     prompt.native_message_id = serde_json::from_value(request.body["request_id"].clone())
                         .ok().map(queued_prompt_message_id);
                 }
-                if !prompt.native_message_id.as_ref().is_some_and(|id| archived_messages.contains(id.as_str())) {
+                if !prompt.native_message_id.as_ref().is_some_and(|id|
+                    archived_messages.contains(id.as_str()) || terminal_prompts.contains(id)) {
                     prompts.insert(request.id, (prompt, crate::conversation::PENDING_PROMPT_MARKER));
                 }
             }
@@ -1521,10 +1528,11 @@ impl App {
                 self.snapshot.as_ref().is_some_and(|snapshot| snapshot.commands.iter().any(|command|
                     command.id == id && matches!(command.state, CommandState::Succeeded | CommandState::Failed)
                         && command.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn))));
-            if prompt.native_message_id.as_ref().is_some_and(|id| archived_messages.contains(id.as_str()))
+            if prompt.native_message_id.as_ref().is_some_and(|id|
+                archived_messages.contains(id.as_str()) || terminal_prompts.contains(id))
                 || (prompt.native_message_id.is_none() && command.is_some_and(|id| archived_messages.contains(agent_message_id(id).as_str())))
                 || durable_history || prompt.steering.is_some_and(|(command,prompt)|self.snapshot.as_ref().is_some_and(|s|
-                    s.prompt_deliveries.iter().any(|d|d.command_id==command && d.prompt_request_id==prompt && d.actual=="cancelled"))) {
+                    s.prompt_deliveries.iter().any(|d|d.command_id==command && d.prompt_request_id==prompt && d.is_terminal()))) {
                 archived.push(key);
                 continue;
             }
@@ -1548,7 +1556,7 @@ impl App {
         if let Some(snapshot)=&self.snapshot {
             for state in &snapshot.prompt_deliveries {
                 let id=queued_prompt_message_id(state.prompt_request_id);
-                if state.actual=="cancelled" || archived_messages.contains(id.as_str())
+                if state.is_terminal() || archived_messages.contains(id.as_str())
                     || !snapshot.commands.iter().any(|c|c.id==state.command_id && c.session_root()==tab.root)
                     || prompts.values().any(|(p,_)|p.native_message_id.as_deref()==Some(&id)) {continue;}
                 let mut prompt=crate::conversation::SubmittedPrompt::new(&state.prompt,state.attachments.iter().map(String::as_str));

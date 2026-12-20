@@ -6727,7 +6727,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             sentSessionPrompts.keySet().removeAll(archived);
             sentSessionPrompts.entrySet().removeIf(entry->{
                 JSONObject state=promptDelivery(entry.getValue().body().optString("request_id"));
-                return state!=null&&"cancelled".equals(state.optString("actual"));
+                return state!=null&&PromptDelivery.isTerminal(state.optString("actual"));
             });
             IntentFlow flow=new IntentFlow(snapshot);
             if(phaseStrip!=null)updatePhaseTabs(flow,ticket!=null?ticket:run==null?null:flow.sessionIntent(IntentFlow.root(run)));
@@ -6736,7 +6736,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             Set<String> sources=new HashSet<>(ConversationHistory.sources(flow,run,ticket,integrator));
             JSONObject deferred=flow.deferredManualTurn(IntentFlow.root(run));
             for(JSONObject state:records(array("prompt_deliveries"))){
-                if(!sources.contains(state.optString("command_id"))||"cancelled".equals(state.optString("actual")))continue;
+                if(!sources.contains(state.optString("command_id"))||PromptDelivery.isTerminal(state.optString("actual")))continue;
                 String id="msg_factory_queue_"+state.optString("prompt_request_id").replace("-","");
                 if(archived.contains(id)||sentSessionPrompts.containsKey(id))continue;
                 try{
@@ -6794,7 +6794,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             boolean sending=pending!=null&&editor!=null&&editor.key.equals(sessionDraftKey(pending.optString("base"),pending.optString("draft_path")));
             if(sending){
                 JSONObject body=pending.optJSONObject("body");
-                if(body!=null&&!archived.contains("msg_factory_queue_"+body.optString("request_id").replace("-",""))
+                JSONObject delivery=body==null?null:promptDelivery(body.optString("request_id"));
+                if(body!=null&&(delivery==null||!PromptDelivery.isTerminal(delivery.optString("actual")))
+                    &&!archived.contains("msg_factory_queue_"+body.optString("request_id").replace("-",""))
                     &&provisional.stream().noneMatch(existing->!body.optString("request_id").isEmpty()
                         &&body.optString("request_id").equals(existing.optString("request_id"))))provisional.add(body);
             }

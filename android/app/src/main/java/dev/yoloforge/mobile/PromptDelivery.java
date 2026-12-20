@@ -4,6 +4,10 @@ package dev.yoloforge.mobile;
  * consumed by the editor without invoking a second delivery. */
 final class PromptDelivery {
     private PromptDelivery() {}
+    /** Consumed input belongs to native history, not the provisional inbox. */
+    static boolean isTerminal(String actual){
+        return "delivered".equals(actual)||"cancelled".equals(actual);
+    }
     static String shortcut(boolean ctrl,boolean alt,boolean shift,boolean meta,boolean down,int repeat){
         if(!down||repeat!=0||shift||meta)return null;
         if(ctrl)return alt?"interrupt":"steer";

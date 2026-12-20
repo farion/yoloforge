@@ -876,6 +876,12 @@ pub struct PromptDeliveryState {
 }
 
 impl PromptDeliveryState {
+    /// Terminal delivery belongs to native history, not the provisional inbox.
+    /// `pending` describes an action receipt and cannot undo native consumption.
+    pub fn is_terminal(&self) -> bool {
+        matches!(self.actual.as_str(), "delivered" | "cancelled")
+    }
+
     pub fn can_change(&self) -> bool {
         (!self.pending && matches!(self.actual.as_str(),"queue"|"steer"))
             || (self.actual=="preparing" && self.operation_id==self.prompt_request_id)
