@@ -116,11 +116,23 @@ Transportfehler und vorübergehende 408/409/425/429/5xx behalten ihre Wiederholu
 Factory/API, Desktop und Android gemeinsam aktualisieren. Kein manuelles
 Umhängen einer Laptop-Session und keine Datenbanksicherung erforderlich.
 
-Vorhandene native Factory-Tools sind Projektwissen, freigegebene Werte,
-Runner-Liste und maskierte Runner-Logs sowie berechtigtes GitHub-Draft-Publishing.
-Session-/Intent-Verwaltung und Factory-Serverlogs haben noch keine allgemeine
-Engineer-Tool-Anbindung. Die Management-APIs und ihre Berechtigungen bleiben
-separat; der Workspace enthält keinen Admin-Token.
+Zusätzlich zu Projektwissen, freigegebenen Werten, Runner-Liste und maskierten
+Runner-Logs stehen dem Engineer 16 native Projekt-/Verwaltungswerkzeuge bereit:
+Projektkontext, Intent- und Session-Listen, Zustände, Verläufe, OpenCode-Logs,
+Factory-Projektereignisse, Intent-Erstellung und -Aktionen, Session-Prompts und
+Unterbrechungen sowie Validierungshistorie und Release-Übersicht/-Details/-Start.
+Rohes stderr/journald des Factory-Servers ist kein projektgebundener Log und
+wird nicht durch diese Schnittstelle ausgegeben.
+
+Die Werkzeuge verwenden `POST /engineer-runtime/{runner}/{command}` mit dem
+bestehenden kurzlebigen Run-Grant. Der Server verlangt den Factory-Actor,
+die aktive Engineer-Rolle und denselben Projektkontext; gestoppte/geschlossene
+Sessions und fremde Projekte werden abgewiesen. Andere Rollen und Subagents
+erhalten diese Tools nicht. Es gibt keinen Admin-Token und keine neue
+Berechtigungstabelle. Änderungen nutzen die vorhandenen idempotenten
+Factory-Abläufe, Revisions- und Zustandsprüfungen. Kein MCP wird benötigt.
+Prompt-/Interrupt-Aktionen behalten die bestehenden Beschränkungen für manuelle
+Sessions; automatische Factory-Agenten werden dadurch nicht fernsteuerbar.
 
 ### Keine projektweite Runner-Zuordnung
 
