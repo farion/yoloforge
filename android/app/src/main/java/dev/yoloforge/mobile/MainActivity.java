@@ -3714,6 +3714,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         MergerTimeline(String project,long focusIntegration,LinearLayout timeline,TextView status,Button retryMerger){
             this.project=project;this.focusIntegration=focusIntegration;this.timeline=timeline;this.status=status;this.retryMerger=retryMerger;
         }
+        MergerTimeline(String project,LinearLayout timeline){
+            this(project,-1,timeline,null,null);
+            intentScoped=true;
+        }
         boolean current(){return mergerTimeline==this||liveConversation!=null&&liveConversation.intentMerger==this;}
         void redraw(){if(lastView!=null){if(intentScoped)renderIntent(lastView,nativePage);else render(lastView);}}
         void renderIntent(JSONObject view,ConversationHistory.Page page){
@@ -6891,8 +6895,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(integrator){
                 JSONObject view=integration==null?null:integration.optJSONObject("timeline");
                 if(view!=null){
-                    if(intentMerger==null)intentMerger=new MergerTimeline(IntentFlow.field(ticket,"project_id"),-1,messages,
-                        label(MainActivity.this,"",14,MUTED),FactoryStyle.button(MainActivity.this,"",false));
+                    if(intentMerger==null)intentMerger=new MergerTimeline(IntentFlow.field(ticket,"project_id"),messages);
                     intentMerger.renderIntent(view,new ConversationHistory.Page(lastMessages,hasOlder,confirmedEmpty,displayedPrompts));
                 }else if(integration==null||integration.length()==0){
                     intentIntegrationLabel(messages,"Noch keine Integrator-Schritte vorhanden.",MUTED);
