@@ -39,7 +39,7 @@ pub(super) fn authorize(tx: &Transaction<'_>,cause: Repair) -> Result<()> {
 pub(super) fn available(db: &Connection, cause: Repair) -> Result<bool> {
     // An unresolved integration is itself a durable work order. Its subsequent
     // conflict-resolution turns do not need another user authorization.
-    if matches!(cause,Repair::Integration(_)) {return Ok(true);}
+    if continuing_repair(cause) {return Ok(true);}
     let (ticket,release,integration)=cause.columns();
     let recorded=db.query_row("SELECT authorization_sequence FROM agent_repair_attempts
         WHERE ticket_id=$1 OR release_id=$2 OR integration=$3 ORDER BY id DESC LIMIT 1",
@@ -182,6 +182,10 @@ pub(super) fn stop(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> 
     stop_with_reason(tx,command,reason)
 }
 
+fn continuing_repair(cause: Repair) -> bool {
+    matches!(cause,Repair::Integration(_))
+}
+
 pub(super) fn stop_with_reason(tx: &Transaction<'_>, command: &RunnerCommand, reason: &str) -> Result<()> {
     if tx.execute("INSERT INTO agent_policy_stops(command_id,reason) VALUES($1,$2) ON CONFLICT DO NOTHING",
         params![command.id.to_string(),reason])?==0 {return Ok(());}
@@ -249,6 +253,19 @@ fn stateless_postprocessing_never_treats_auxiliary_agents_as_new_work() {
     }
     for role in ["","implementer","direct","release-agent","reviewer",MERGER_ROLE] {
         assert!(question_source(role));
+    }
+}
+
+#[test]
+fn stateless_unresolved_integrations_are_not_limited_to_one_agent_turn() {
+    assert!(continuing_repair(Repair::Integration(1)));
+    assert!(!continuing_repair(Repair::Intent(TicketId::new())));
+    assert!(!continuing_repair(Repair::Release(RequestId::new())));
+    let migration=include_str!("../../postgres/152_automatic_integration_recovery.sql");
+    assert!(migration.contains("DROP INDEX agent_repair_integration_once"));
+    assert!(migration.contains("ON agent_repair_attempts(integration,command_id)"));
+    for other_budget in ["agent_repair_intent_once","agent_repair_release_once"] {
+        assert!(!migration.contains(other_budget));
     }
 }
 

@@ -286,7 +286,7 @@ fn blocker_label(code: &str) -> &'static str {
         "model_missing"=>crate::tr!("Merger-Modell oder Zugang nicht bereit. In Settings → Default-Modelle und Provider prüfen."),
         "factory_state"=>crate::tr!("Zuerst den Factory-Stand in Synchronisation klären."),
         "paused"=>crate::tr!("Projekt pausiert. Im Projektmenü die Verarbeitung fortsetzen."),
-        "agent_failed"=>crate::tr!("Der Integrator-Auftrag ist fehlgeschlagen. Arbeitsstand und Verlauf bleiben erhalten."),
+        "agent_failed"=>crate::tr!("Die Factory setzt die Konfliktlösung nach einer kurzen Wartezeit automatisch fort. Arbeitsstand und Verlauf bleiben erhalten."),
         "busy"=>crate::tr!("Der Projekt-Merger wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot."),
         _=>crate::tr!("Merger-Arbeitsbereich nicht bereit. Factory-Log prüfen und Vorbereitung erneut starten."),
     }

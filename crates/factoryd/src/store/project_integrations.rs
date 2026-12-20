@@ -10,6 +10,30 @@ fn automatic_merger_retry(state: &str, blocker: Option<&str>, waiting_input: boo
     matches!(state,"failed"|"succeeded") && !waiting_input && !stopped
         && blocker.is_none_or(|code|!super::factory_merger::blocker_requires_input(code))
 }
+
+#[test]
+fn stateless_terminal_merger_turns_resume_only_without_input_or_technical_blockers() {
+    for state in ["succeeded","failed"] {
+        assert!(automatic_merger_retry(state,None,false,false));
+        assert!(automatic_merger_retry(state,Some("agent_failed"),false,false));
+        assert!(!automatic_merger_retry(state,None,true,false));
+        assert!(!automatic_merger_retry(state,None,false,true));
+        for blocker in ["git_failed","model_missing","claude_agent_unconfigured","unknown"] {
+            assert!(!automatic_merger_retry(state,Some(blocker),false,false),"{blocker}");
+        }
+    }
+    for state in ["pending","accepted"] {
+        assert!(!automatic_merger_retry(state,None,false,false));
+    }
+    // Historical attempts remain visible, but may no longer own a conflict.
+    let source=include_str!("project_integrations.rs");
+    let recovery=source.split_once("let finished=db.prepare(").unwrap().1
+        .split_once("let rows = db.prepare(").unwrap().0;
+    assert!(recovery.contains("automatic_merger_retry("));
+    assert!(recovery.contains("SET merger_command=NULL,merger_prepare=NULL"));
+    assert!(recovery.contains("now.saturating_add(PROCESSING_RETRY_MS)"));
+    assert!(!recovery.contains("DELETE"));
+}
 pub(super) const FACTORY_INTEGRATED_SQL: &str = "i.status='integrated' AND i.result_oid IS NOT NULL";
 pub(super) const REPAIR_CONFLICT_SET: &str =
     "status='conflict',merger_command=NULL,merger_prepare=NULL,retry_after_ms=0";

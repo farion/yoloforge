@@ -795,7 +795,7 @@
   "Integrator öffnen": ["Integrator öffnen", "Open Integrator"],
   "Integrator wird vorbereitet.": ["Integrator wird vorbereitet.", "Preparing Integrator."],
   "OpenCode ist inaktiv. Die Factory wartet auf das Turn-Ergebnis.": ["OpenCode ist inaktiv. Die Factory wartet auf das Turn-Ergebnis.", "OpenCode is idle. Factory is waiting for the turn result."],
-  "Der Integrator-Auftrag ist fehlgeschlagen. Arbeitsstand und Verlauf bleiben erhalten.": ["Der Integrator-Auftrag ist fehlgeschlagen. Arbeitsstand und Verlauf bleiben erhalten.", "The Integrator job failed. Work and history are retained."],
+  "Die Factory setzt die Konfliktlösung nach einer kurzen Wartezeit automatisch fort. Arbeitsstand und Verlauf bleiben erhalten.": ["Die Factory setzt die Konfliktlösung nach einer kurzen Wartezeit automatisch fort. Arbeitsstand und Verlauf bleiben erhalten.", "The Factory automatically resumes conflict resolution after a short wait. Work and history are retained."],
   "Factory → Integrator: Fehlgeschlagene Validierung reparieren.": ["Factory → Integrator: Fehlgeschlagene Validierung reparieren.", "Factory → Integrator: Repair the failed validation."],
   "Factory → Integrator: Fehlgeschlagenes Release untersuchen.": ["Factory → Integrator: Fehlgeschlagenes Release untersuchen.", "Factory → Integrator: Investigate the failed release."],
   "Integrator repariert die fehlgeschlagene Validierung": ["Integrator repariert die fehlgeschlagene Validierung", "Integrator is repairing the failed validation"],

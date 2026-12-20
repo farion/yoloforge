@@ -29,7 +29,7 @@ final class ProjectAutomation {
             case "factory_state" -> "Prüfe zuerst den Factory-Stand unter Synchronisierung.";
             case "paused" -> "Projekt pausiert. Setze die Verarbeitung im Projektmenü fort.";
             case "busy" -> "Der Integrator wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot.";
-            case "agent_failed" -> "Der Integrator-Auftrag ist fehlgeschlagen. Arbeitsstand und Verlauf bleiben erhalten.";
+            case "agent_failed" -> "Die Factory setzt die Konfliktlösung nach einer kurzen Wartezeit automatisch fort. Arbeitsstand und Verlauf bleiben erhalten.";
             case "execution_idle" -> "OpenCode ist inaktiv. Die Factory wartet auf das Turn-Ergebnis.";
             case "opencode_unavailable" -> "Die Factory erreicht OpenCode nicht. Ein automatischer Wiederholungsversuch folgt.";
             case "archive_failed" -> "Der Integrator-Verlauf konnte nicht gespeichert werden. Prüfe Factory-Speicher und Log.";
