@@ -39,7 +39,7 @@ class ReadBoundaries(unittest.TestCase):
         desktop = function("crates/factory-gui/src/views.rs", "session_tab")
         self.assertIn("project_merger_view::prepare_intent(", desktop)
         self.assertNotIn("refresh_intent_log(", desktop)
-        desktop = function("crates/factory-gui/src/views.rs", "session_body_contents")
+        desktop = function("crates/factory-gui/src/views.rs", "session_content")
         self.assertIn("if merger_tab || integrator.is_some()", desktop)
         self.assertNotIn("TimelineStep::IntentLog", desktop)
         android = source("android/app/src/main/java/dev/yoloforge/mobile/MainActivity.java")

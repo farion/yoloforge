@@ -598,42 +598,6 @@ pub(crate) fn intent_step_command_label(state:factory_core::CommandState, submis
     }
 }
 
-pub(crate) fn intent_steps(integration: &factory_protocol::desktop_reads::IntentIntegration) -> impl Iterator<Item=TimelineStep> + '_ {
-    integration.steps.iter().cloned().enumerate().map(|(index, step)|
-        TimelineStep::IntentStep(integration.progress.integration, index, step))
-}
-
-fn show_intent_step(ui: &mut egui::Ui, step: &factory_protocol::desktop_reads::IntentIntegrationStep, key: impl std::hash::Hash) -> bool {
-    use factory_protocol::desktop_reads::IntentIntegrationEvent::*;
-        let (label,details)=match &step.event {
-            Git {operation,exit_code,spawn_failed}=>{
-                let result=match (spawn_failed,exit_code) {
-                    (true,_)=>crate::tr!("Git konnte nicht gestartet werden.").into(),
-                    (_,Some(0))=>crate::tr!("Erfolgreich").into(),
-                    (_,Some(code))=>format!("{} (Exit {code})",crate::tr!("Fehlgeschlagen")),
-                    _=>crate::tr!("Durch Signal beendet").into(),
-                };
-                (format!("Git {operation} · {result}"),None)
-            },
-            Conflict=>(crate::tr!("Git-Konflikt erkannt").into(),None),
-            Agent {state}=>(intent_step_command_label(*state,false).into(),None),
-            Candidate {commit}=>(crate::tr!("Integrator hat die Reparatur zur Validierung übergeben").into(),Some(commit)),
-            Validation {state,commit}=>(format!("{} · {}",crate::tr!("Integrationsvalidierung"),validation_status(state)),Some(commit)),
-            Integrated {commit}=>(crate::tr!("Im Factory-Stand übernommen").into(),Some(commit)),
-        };
-         let title=format!("{} · {label}",crate::model::timestamp(step.at_ms));
-         if let Some(sequence)=step.git_log_sequence {
-             let preview=step.log.as_deref().map_or_else(||crate::tr!("Git-Ausgabe wurde damals nicht gespeichert."),|log|
-                 if log.is_empty() {crate::tr!("Keine Git-Ausgabe.")} else {log});
-             return crate::conversation::factory_step_log(ui,key,&title,preview,
-                 Some(select_git_log(sequence,title.clone())));
-         }
-         crate::conversation::factory_step_log(ui,key,&title,
-            step.log.as_deref().or_else(||details.map(String::as_str)).unwrap_or(&label),
-            step.validation_log_run.map(|run| move |ui: &egui::Ui| ui.data_mut(|d|
-                d.insert_temp(egui::Id::new("intent-validation-log-selected"),run))))
-}
-
 pub(crate) fn intent_result(
     state: Option<factory_core::TicketState>,
     integration: Option<&factory_protocol::desktop_reads::IntentIntegration>,
@@ -752,8 +716,6 @@ pub(crate) enum TimelineStep {
     Git(std::sync::Arc<MergerGitOperation>),
     Integration(std::sync::Arc<MergerIntegrationEvent>),
     Progress(MergerIntegrationProgress),
-    IntentStep(u64, usize, factory_protocol::desktop_reads::IntentIntegrationStep),
-    IntentLog(factory_protocol::TaskHistoryEntry),
 }
 
 impl TimelineStep {
@@ -775,8 +737,6 @@ impl TimelineStep {
             Self::NativeScript(_,_,time)=>(*time,2,0),
             Self::Git(git)=>(git.started_ms,2,git.sequence),
             Self::Integration(event)=>(event.at_ms,2,event.sequence),
-            Self::IntentStep(_, index, step)=>(step.at_ms,2,*index as u64),
-            Self::IntentLog(entry)=>(entry.created_unix_ms,1,entry.sequence),
             // Current state is not a historical event with an invented timestamp.
             Self::Progress(progress)=>(u64::MAX,0,progress.integration),
         }
@@ -793,15 +753,11 @@ impl TimelineStep {
             Self::Release(value)=>(6,value.id.to_string()),
             Self::NativeScript(entry,index,_)=>(7,format!("{}/{}",entry.message["id"].as_str().map(str::to_owned)
                 .unwrap_or_else(||entry.sequence.to_string()),index)),
-            Self::IntentStep(integration,index,step)=>(8,format!("{integration}/{index}/{}",step.at_ms)),
-            Self::IntentLog(entry)=>(9,entry.sequence.to_string()),
         }
     }
 
     pub(crate) fn show(&self, ui: &mut egui::Ui) -> bool {
         let (title,status,details):(String,String,String)=match self {
-            Self::IntentStep(_, _, step) => return show_intent_step(ui, step, self.key()),
-            Self::IntentLog(entry) => return crate::conversation::intent_log_step(ui, entry),
             Self::Validation(run)=>{
                 if crate::conversation::factory_order_block(ui,|ui|crate::conversation::activity_prefix(ui,run.state=="running",|ui|
                     ui.link(format!("Factory · {} #{} · {}",crate::tr!("Integrationsvalidierung"),run.integration,
@@ -1624,17 +1580,17 @@ mod tests {
         crate::app::configure_style(&ctx);
         ctx.style_mut(|style| style.animation_time = 0.0);
         let log = "Git output\n".repeat(21) + "End of recorded output";
-        let step = TimelineStep::IntentLog(factory_protocol::TaskHistoryEntry {
+        let entry = factory_protocol::TaskHistoryEntry {
             sequence: 17, created_unix_ms: 5, message: "Git Merge abgeschlossen".into(),
             level: factory_protocol::TaskHistoryLevel::Success, command_id: None, factory_order: None,
             log: Some(log.clone()),
-        });
+        };
         let time = std::cell::Cell::new(0.0);
         let draw = |events| {
             time.set(time.get() + 0.25);
             ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO,
                 egui::vec2(520.0, 800.0))), events, time: Some(time.get()), ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| { step.show(ui); });
+                egui::CentralPanel::default().show(ctx, |ui| { crate::conversation::intent_log_step(ui,&entry); });
                 crate::conversation::show_transcript_dialog(ctx);
             })
         };
@@ -1670,12 +1626,12 @@ mod tests {
 
     #[test]
     fn integration_git_preview_links_to_the_exact_invocation_even_when_short() {
-        use factory_protocol::desktop_reads::{IntentIntegrationEvent,IntentIntegrationStep};
         let ctx=egui::Context::default();
         crate::app::configure_style(&ctx);
-        let step=TimelineStep::IntentStep(9,0,IntentIntegrationStep {at_ms:1,
-            log:Some("abc1234 Candidate commit".into()),git_log_sequence:Some(42),validation_log_run:None,
-            event:IntentIntegrationEvent::Git {operation:"log".into(),exit_code:Some(0),spawn_failed:false}});
+        let step=TimelineStep::Git(std::sync::Arc::new(MergerGitOperation {
+            sequence:42,integration:Some(9),batch:None,batch_failed:false,started_ms:1,finished_ms:1,
+            directory:"/factory".into(),arguments:vec!["git".into(),"log".into()],
+            exit_code:Some(0),spawn_failed:false}));
         let draw=|events|ctx.run(egui::RawInput {events,..Default::default()},|ctx| {
             egui::CentralPanel::default().show(ctx,|ui| {step.show(ui);});
         });
@@ -1691,7 +1647,7 @@ mod tests {
         click("test-factory-full-log-link");
         let (sequence,title)=ctx.data(|d|d.get_temp::<(u64,String)>(egui::Id::new("merger-git-log-selected"))).unwrap();
         assert_eq!(sequence,42);
-        assert!(title.contains("Git log"));
+        assert!(title.contains("Git"));
     }
 
     #[test]

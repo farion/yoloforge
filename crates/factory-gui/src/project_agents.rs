@@ -632,6 +632,7 @@ pub(crate) fn refresh_intent_log(app: &mut App, ui: &egui::Ui, ticket: TicketId,
     ui.ctx().request_repaint_after(Duration::from_secs(5));
 }
 
+#[cfg(test)]
 pub(crate) fn integrator_log(app: &App, ticket: TicketId) -> Option<&Log> {
     app.agents.log.as_ref().filter(|log| log.ticket == ticket && log.role == "integrator")
 }
