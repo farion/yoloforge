@@ -121,6 +121,22 @@ OpenCode-HTTP-400/401/403 und andere dauerhafte Anfragefehler werden nicht
 unverändert wiederholt. Die Diagnose enthält Methode, API-Pfad und verfügbare
 Validierungsfelder, aber keine Anfragewerte, Passwörter oder rohen Fehlertexte.
 Transportfehler und vorübergehende 408/409/425/429/5xx behalten ihre Wiederholung.
+Auch die native Modellzuordnung (`native-auth/bind`) verwendet diese typisierte
+Fehlerbehandlung. Der bekannte RPC-Code `rpc.unavailable` bedeutet eine noch
+nicht verfügbare Registrierung und bleibt auch bei HTTP 400 vorübergehend.
+`rpc.invalid_input` und andere dauerhaft abgelehnte Anfragen werden dagegen
+beendet, nicht als identische Anfrage endlos wiederholt.
+
+Tab- und Promptleistenstatus kommen aus derselben unabhängigen
+`desktop/tab-status`-Abfrage gespeicherter Laufzeitfakten. Deren Ziele sind
+stabile Direct-/Intent-IDs, nicht die gerade sichtbare Ausführung. Ein View-
+oder Archivresponse, Phasenwechsel oder Tabwechsel ändert diese Beobachtung
+nicht und löst keine zusätzliche Statusabfrage aus. Ausdrückliche
+Prompt-Schreibquittungen verwerfen ältere Statusantworten.
+
+Ein fehlgeschlagener Implementer-Turn kann unmittelbar durch den bestehenden
+Recovery-Ablauf diagnostiziert werden. Ein noch unvollständiger Export seiner
+nativen Historie blockiert diese Diagnose nicht; Archivzustellung läuft separat.
 
 Factory/API, Desktop und Android gemeinsam aktualisieren. Kein manuelles
 Umhängen einer Laptop-Session und keine Datenbanksicherung erforderlich.
