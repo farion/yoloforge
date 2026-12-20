@@ -196,19 +196,27 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
     }
 }
 
-pub(crate) fn receive_task(app:&mut App, project:ProjectId, integration:u64, result:Result<MergerView,Failure>) {
+fn task_cache_id(name:&str,project:ProjectId,integration:u64,intent:Option<factory_core::TicketId>)->egui::Id {
+    intent.map_or_else(||egui::Id::new((name,project,integration)),|intent|egui::Id::new((name,project,integration,intent)))
+}
+
+pub(crate) fn receive_task(app:&mut App, project:ProjectId, integration:u64, intent:Option<factory_core::TicketId>, result:Result<MergerView,Failure>) {
     let ctx=app.backend.context();
     ctx.data_mut(|d| {
-        d.insert_temp(egui::Id::new(("task-git-loading",project,integration)),false);
-        d.insert_temp(egui::Id::new(("task-git-error",project,integration)),result.as_ref().err().map(|e|e.message.clone()));
+        d.insert_temp(task_cache_id("task-git-loading",project,integration,intent),false);
+        d.insert_temp(task_cache_id("task-git-error",project,integration,intent),result.as_ref().err().map(|e|e.message.clone()));
     });
-    if let Ok(view)=&result {
-        for tab in app.tabs.iter_mut().filter(|tab|tab.project==project && tab.intent.is_some()
+    if let (Some(intent),Ok(view))=(intent,&result) {
+        ctx.data_mut(|d|{
+            d.insert_temp(task_cache_id("task-git-loaded",project,integration,Some(intent)),true);
+            d.insert_temp(task_cache_id("task-git-next",project,integration,Some(intent)),view.git_next_before);
+        });
+        for tab in app.tabs.iter_mut().filter(|tab|tab.project==project && tab.intent==Some(intent)
             && tab.merger_tasks.iter().any(|task|task.integration==integration)) {
             merge_journal(tab,view);
         }
     }
-    if result.is_ok() {receive(app,project,result);}
+    if intent.is_none() && result.is_ok() {receive(app,project,result);}
 }
 
 fn merge_journal(tab:&mut crate::app::SessionTab,view:&MergerView) {
@@ -229,6 +237,16 @@ pub(crate) fn prepare_intent(app:&mut App,index:usize) {
         !=view.tasks.iter().map(|task|task.integration).collect::<Vec<_>>() {
         tab.merger_git.clear();
         tab.merger_events.clear();
+    }
+    for task in &view.tasks {
+        if tab.merger_tasks.iter().find(|old|old.integration==task.integration)
+            .is_some_and(|old|old.progress.status!=task.progress.status
+                || old.progress.commit!=task.progress.commit || old.progress.working!=task.progress.working) {
+            app.backend.context().data_mut(|d|{
+                d.insert_temp(task_cache_id("task-git-loaded",tab.project,task.integration,tab.intent),false);
+                d.insert_temp(task_cache_id("task-git-error",tab.project,task.integration,tab.intent),None::<String>);
+            });
+        }
     }
     tab.merger_tasks=view.tasks.clone();
     tab.merger_validations=view.validations.iter().cloned().map(std::sync::Arc::new).collect();
@@ -277,6 +295,7 @@ fn requests(app: &App, project: ProjectId) -> Vec<RequestId> {
 pub(crate) fn pending_entries(app: &mut App, index: usize) -> std::collections::BTreeMap<u64,(crate::conversation::SubmittedPrompt,egui::Color32)> {
     let tab=&app.tabs[index];
     let project=tab.project;
+    let intent=tab.intent;
     let archived=tab.archives.values().flatten().filter_map(|m|m.message["id"].as_str())
         .collect::<std::collections::BTreeSet<_>>();
     let before=app.settings.merger_submissions.len();
@@ -441,7 +460,8 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
     }
     let preparing=tab.merger_preparing || tab.merger_blocker.is_some();
     if preparing {incoming.push("workspace".into());groups.entry("workspace".into()).or_default();}
-    let order_id=egui::Id::new(("integrator-task-order",project,tab.intent));
+    let order_id=intent.map_or_else(||egui::Id::new(("integrator-task-order",project)),
+        |intent|egui::Id::new(("integrator-task-order",project,intent)));
     let mut order=ui.data(|d|d.get_temp::<Vec<String>>(order_id)).unwrap_or_default();
     for task in &tasks {
         for command in &task.commands {
@@ -521,10 +541,10 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
           conversation::task_body(ui,true,|ui| {
             if let Some(task)=task {
                 let id=task.integration;
-                let loaded=ui.data(|d|d.get_temp::<bool>(egui::Id::new(("task-git-loaded",project,id)))).unwrap_or(false);
-                let loading=ui.data(|d|d.get_temp::<bool>(egui::Id::new(("task-git-loading",project,id)))).unwrap_or(false);
-                let error=ui.data(|d|d.get_temp::<Option<String>>(egui::Id::new(("task-git-error",project,id)))).flatten();
-                let next=ui.data(|d|d.get_temp::<Option<u64>>(egui::Id::new(("task-git-next",project,id)))).flatten();
+                let loaded=ui.data(|d|d.get_temp::<bool>(task_cache_id("task-git-loaded",project,id,intent))).unwrap_or(false);
+                let loading=ui.data(|d|d.get_temp::<bool>(task_cache_id("task-git-loading",project,id,intent))).unwrap_or(false);
+                let error=ui.data(|d|d.get_temp::<Option<String>>(task_cache_id("task-git-error",project,id,intent))).flatten();
+                let next=ui.data(|d|d.get_temp::<Option<u64>>(task_cache_id("task-git-next",project,id,intent))).flatten();
                 let older=next.is_some() && ui.link(crate::tr!("Ältere Git-Aufrufe laden")).clicked();
                 let retry=error.as_ref().is_some_and(|error|{
                     ui.colored_label(crate::app::RED,error);
@@ -532,8 +552,8 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
                 });
                 if loading {ui.label(crate::tr!("Git-Aufrufe werden geladen …"));}
                 else if (!loaded || older) && error.is_none() || retry {
-                    ui.data_mut(|d|d.insert_temp(egui::Id::new(("task-git-loading",project,id)),true));
-                    app.backend.project_merger_page(project,vec![],if older {next} else {None},Some(id));
+                    ui.data_mut(|d|d.insert_temp(task_cache_id("task-git-loading",project,id,intent),true));
+                    app.backend.project_merger_page(project,vec![],if older {next} else {None},Some(id),intent);
                 }
             }
             if key=="workspace" {
@@ -1178,7 +1198,7 @@ mod tests {
             started_ms:10,finished_ms:11,directory:"/factory".into(),arguments:vec!["merge-tree".into()],
             exit_code:Some(0),spawn_failed:false};
         for _ in 0..2 {
-            receive_task(&mut app,project,7,Ok(MergerView {git_integration:Some(7),git_next_before:Some(11),
+            receive_task(&mut app,project,7,None,Ok(MergerView {git_integration:Some(7),git_next_before:Some(11),
                 git_operations:vec![git.clone()],..Default::default()}));
         }
         assert_eq!(app.tabs[0].merger_git.len(),1);

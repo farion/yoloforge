@@ -4350,7 +4350,7 @@ impl App {
                     }
                 }
                 Event::Merger(project,result)=>crate::project_merger_view::receive(self,project,result),
-                Event::MergerTask(project,id,result)=>crate::project_merger_view::receive_task(self,project,id,result),
+                Event::MergerTask(project,id,intent,result)=>crate::project_merger_view::receive_task(self,project,id,intent,result),
                 Event::LocalTargets(project, request, result) => {
                     crate::project_sync_view::receive_targets(self, project, request, result);
                 }

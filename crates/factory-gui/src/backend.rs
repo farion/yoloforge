@@ -144,7 +144,7 @@ pub enum Event {
     LocalTargets(ProjectId, u64, Result<project_sync::TargetPage, Failure>),
     LocalCopyFolder(ProjectId, Option<String>),
     Merger(ProjectId, Result<project_sync::MergerView, Failure>),
-    MergerTask(ProjectId, u64, Result<project_sync::MergerView, Failure>),
+    MergerTask(ProjectId, u64, Option<TicketId>, Result<project_sync::MergerView, Failure>),
 }
 
 pub struct Envelope {
@@ -837,13 +837,13 @@ impl Backend {
             sender.send(Event::LocalCopyFolder(project,folder));
         });
     }
-    pub(crate) fn project_merger_page(&self, project: ProjectId, requests: Vec<RequestId>, git_before: Option<u64>, git_integration: Option<u64>) {
-        self.project_merger_read(project,requests,git_before,git_integration,None);
+    pub(crate) fn project_merger_page(&self, project: ProjectId, requests: Vec<RequestId>, git_before: Option<u64>, git_integration: Option<u64>, intent:Option<TicketId>) {
+        self.project_merger_read(project,requests,git_before,git_integration,None,intent);
     }
     pub(crate) fn project_merger_tasks(&self,project:ProjectId,requests:Vec<RequestId>,git_before:Option<u64>,tasks_before:Option<u64>) {
-        self.project_merger_read(project,requests,git_before,None,tasks_before);
+        self.project_merger_read(project,requests,git_before,None,tasks_before,None);
     }
-    fn project_merger_read(&self, project: ProjectId, requests: Vec<RequestId>, git_before: Option<u64>, git_integration: Option<u64>, tasks_before:Option<u64>) {
+    fn project_merger_read(&self, project: ProjectId, requests: Vec<RequestId>, git_before: Option<u64>, git_integration: Option<u64>, tasks_before:Option<u64>, intent:Option<TicketId>) {
         let Some(client)=self.client.clone() else {return;};
         let sender=self.sender();
         self.runtime.spawn(async move {
@@ -852,7 +852,7 @@ impl Backend {
                 .await.and_then(|value|serde_json::from_value(value)
                     .map_err(|e|Failure {message:e.to_string(),uncertain:false}));
             sender.send(match git_integration {
-                Some(id)=>Event::MergerTask(project,id,result),
+                Some(id)=>Event::MergerTask(project,id,intent,result),
                 None=>Event::Merger(project,result),
             });
         });
