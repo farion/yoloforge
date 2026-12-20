@@ -208,6 +208,13 @@ fn retry(tx: &Transaction<'_>, t: &mut Ticket, failed: &RunnerCommand) -> Result
     Ok(true)
 }
 
+fn diagnosable_agent_failure(command: &RunnerCommand) -> bool {
+    command.kind==CommandKind::RunAgent && command.state==CommandState::Failed
+        && is_implementer(command) && !command.requires_target_git()
+        && command.agent_spec.as_ref().is_some_and(|spec|!spec.read_only)
+        && matches!(&command.result,Some(CommandOutput::Agent {agent}) if agent.phase==AgentPhase::Failed)
+}
+
 pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     if p.runner_ids.is_empty() {
         return Ok(());
@@ -225,7 +232,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                 c.kind='target_git' OR
                 (r.agent_id IS NULL AND c.kind='prepare_workspace')))
            OR (c.kind='run_agent'
-               AND COALESCE(ca.role,'')=''
+               AND COALESCE(ca.role,'') IN ('','implementer')
                AND cr.agent_phase='failed')) ORDER BY c.rowid NULLS FIRST",
     )?;
     let rows = stmt
@@ -261,7 +268,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             || !(t.status==TicketState::RecoveryQueued
                 || matches!(t.status.lifecycle(),TicketState::InProgress | TicketState::RecoveryQueued))
             || t.execution_command != Some(failed.id)
-            || (agent && (failed.requires_target_git() || failed.agent_spec.as_ref().is_none_or(|s| s.read_only)
+            || (agent && (!diagnosable_agent_failure(&failed)
                 || super::question_orchestrator::requests_interview(t.prompt.as_deref().unwrap_or(&t.description))))
         {
             continue;
@@ -537,6 +544,20 @@ fn stateless_failed_implementation_recovery_never_waits_for_archive_delivery() {
     assert!(selection.contains("cr.agent_phase='failed'"));
     assert!(!selection.contains("archive_status") && !selection.contains("final_scan_complete"),
         "A terminal failure already authorizes diagnosis; native history delivery is independent");
+    let mut command:RunnerCommand=serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+        "ownership_epoch":1,"kind":"run_agent","state":"failed","created_unix_ms":1,
+        "agent_spec":{"role":"implementer","manual_turn":true,"prompt":"continue","profile":ExecutionProfile::default()},
+        "result":{"agent":{"session_id":"ses_test","message_id":"msg_test","phase":"failed","summary":"Step interrupted"}}
+    })).unwrap();
+    assert!(diagnosable_agent_failure(&command),"A failed manual continuation is eligible before archive delivery");
+    for state in [CommandState::Pending,CommandState::Accepted,CommandState::Succeeded] {
+        command.state=state;
+        assert!(!diagnosable_agent_failure(&command));
+    }
+    command.state=CommandState::Failed;
+    command.agent_spec.as_mut().unwrap().read_only=true;
+    assert!(!diagnosable_agent_failure(&command));
 }
 
 #[cfg(test)]

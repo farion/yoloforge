@@ -654,7 +654,16 @@ impl Store {
             END
             FROM unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY AS tab(project,root,intent,position)
             LEFT JOIN directs d ON d.id=tab.root AND d.project_id=tab.project
-            LEFT JOIN commands root ON root.id=COALESCE(d.root_command_id,d.current_command_id,tab.root)
+            LEFT JOIN tickets requested_intent ON requested_intent.id=tab.intent AND requested_intent.project_id=tab.project
+            LEFT JOIN command_agents assigned_agent ON assigned_agent.command_id=requested_intent.execution_command
+            LEFT JOIN commands root ON root.id=COALESCE(d.root_command_id,d.current_command_id,
+                assigned_agent.continuation_root,requested_intent.execution_command,
+                (SELECT COALESCE(a.continuation_root,c.id) FROM commands c
+                    LEFT JOIN command_agents a ON a.command_id=c.id
+                    WHERE c.state IN ('pending','accepted') AND c.id IN (
+                        SELECT command_id FROM task_routing WHERE ticket_id=requested_intent.id AND NOT resolved
+                        UNION ALL SELECT command_id FROM task_title_runs WHERE ticket_id=requested_intent.id)
+                    ORDER BY c.rowid DESC LIMIT 1),tab.root)
             LEFT JOIN streams stream ON stream.id=root.stream_id AND stream.project_id=tab.project
             LEFT JOIN command_agents agent ON agent.command_id=root.id
             LEFT JOIN session_closures closed ON closed.root_command_id=root.id AND stream.id IS NOT NULL

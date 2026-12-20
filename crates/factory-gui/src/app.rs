@@ -3715,7 +3715,8 @@ impl App {
                                                  prompt.native_message_id = Some(queued_prompt_message_id(receipt.request_id));
                                                  prompt.steering = Some((receipt.command_id, receipt.request_id));
                                              }
-                                            self.queued_session_prompts.insert((receipt.root, id), (None, Some(receipt.command_id), prompt));
+                                             self.queued_session_prompts.insert((receipt.root, id), (None, Some(receipt.command_id), prompt));
+                                             crate::tab_activity::prompt_accepted(self,receipt.root);
                                         }
                                     }
                                     self.settings.session_prompts.retain(|saved| saved.draft.server != request.server || saved.id != receipt.request_id);
@@ -3739,7 +3740,8 @@ impl App {
                                 {
                                     if request.server == self.server {
                                         if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
-                                            self.queued_session_prompts.insert((root, id), (None, Some(cmd.id), prompt));
+                                             self.queued_session_prompts.insert((root, id), (None, Some(cmd.id), prompt));
+                                             crate::tab_activity::prompt_accepted(self,root);
                                         }
                                     }
                                     self.settings.session_prompts.retain(|saved| saved.draft.server != request.server

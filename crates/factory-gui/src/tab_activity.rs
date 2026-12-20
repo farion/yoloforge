@@ -40,22 +40,10 @@ pub(crate) fn current_run<'a>(snapshot: &'a factory_protocol::Snapshot, ticket: 
         .max_by_key(|c| (c.created_unix_ms, c.id))
 }
 
-fn target(app: &App, tab: &crate::app::SessionTab, server: Option<(u64, BootId)>) -> TabStatusTarget {
-    // The top tab represents the Intent; its phase tabs only select a transcript.
-    // An indexed snapshot can omit the current run while viewing another phase.
-    let root = tab.direct_id.unwrap_or_else(|| match tab.intent {
-        None => tab.root,
-        Some(intent) => app.snapshot.as_deref().and_then(|snapshot| {
-            let ticket = tab.title_intent(snapshot)?;
-            // Do not mistake a historical command in the same stream for the
-            // assigned execution when the latter is outside the current view.
-            Some(current_run(snapshot, ticket)?.session_root())
-        }).or_else(|| {
-            if app.tab_activity.server != server { return None; }
-            app.tab_activity.tabs.iter().find(|target| target.project == tab.project && target.intent == Some(intent))
-                .map(|target| target.root)
-        }).unwrap_or(CommandId(intent.0)),
-    });
+fn target(_app: &App, tab: &crate::app::SessionTab, _server: Option<(u64, BootId)>) -> TabStatusTarget {
+    // Stable logical identities only. The server resolves the assigned command
+    // from persisted data, never from whichever phase/view was just loaded.
+    let root=tab.direct_id.unwrap_or_else(||tab.intent.map_or(tab.root,|intent|CommandId(intent.0)));
     TabStatusTarget { project: tab.project, root, intent: tab.intent }
 }
 
@@ -313,7 +301,7 @@ mod tests {
 
         let request = ready_read(&mut app);
         let status_target = app.tab_activity.tabs[0];
-        assert_eq!(status_target.root, implementation.id);
+        assert_eq!(status_target.root, CommandId(intent.0));
         let running = TabStatus { direct: None, intent_status: Some(TicketState::InProgress), awaiting_title: false, session: TabSessionStatus::Working };
         receive(&mut app, request, vec![(status_target, running.clone())]);
         let before = icon(&app, 0);
@@ -401,6 +389,15 @@ mod tests {
                 let snapshot=app.snapshot.as_deref().unwrap();
                 let composer=app.direct_current_activity(snapshot,&snapshot.directs[0],Some(0));
                 assert_eq!((composer.working,composer.color),(working,color));
+                let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+                snapshot.session_states.insert(direct.current_command_id.unwrap(),
+                    if working {factory_protocol::interactive::InteractiveState::Idle}
+                    else {factory_protocol::interactive::InteractiveState::Working});
+                assert_eq!((icon(&app,0).2,icon(&app,0).1),(working,color),
+                    "A view response must not overwrite independently polled activity");
+                let ctx=app.backend.context().clone();
+                poll(&mut app,&ctx);
+                assert_eq!(app.tab_activity.request,request,"Tab selection must not request another status");
             }
         }
         for detail in [
@@ -432,6 +429,11 @@ mod tests {
             assert_eq!(status.3.as_deref(),Some(crate::tr!("Antwort entsteht …")));
             assert_eq!((status.2,status.1),(true,BLUE));
         }
+        prompt_accepted(&mut app,direct.id);
+        assert!(direct_status(&app,0).is_none());
+        receive(&mut app,request,vec![(key,TabStatus {direct:None,intent_status:None,
+            awaiting_title:false,session:TabSessionStatus::Idle})]);
+        assert!(direct_status(&app,0).is_none(),"A pre-write response cannot undo a new prompt receipt");
     }
 
     #[test]
@@ -682,6 +684,7 @@ mod tests {
         app.tab_activity.statuses.clear();
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Unknown;
         check(&mut app, crate::tr!("Bereit"), false);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state=CommandState::Accepted;
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
         check(&mut app, crate::tr!("Deine Antwort erforderlich"), false);
         let mut answered = crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
