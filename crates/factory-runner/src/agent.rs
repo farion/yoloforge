@@ -3037,18 +3037,20 @@ mod tests {
                 fake.mode.store(28, Ordering::SeqCst);
                 return Json(json!({"data":{"id":fake.command.session_id()}})).into_response();
             }
-            if fake.mode.load(Ordering::SeqCst) == 22 {
+            if matches!(fake.mode.load(Ordering::SeqCst),22|37) {
+                let lose_receipt=fake.mode.load(Ordering::SeqCst)==37;
                 let body=axum::body::to_bytes(request.into_body(), 16_384).await.unwrap();
                 let body: serde_json::Value=serde_json::from_slice(&body).unwrap();
                 assert_eq!(body["id"], agent_message_id(fake.command.id));
                 assert_eq!(body["text"], fake.command.agent_spec.as_ref().unwrap().prompt);
                 fake.mode.store(23, Ordering::SeqCst);
+                if lose_receipt {return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();}
                 return Json(json!({"data":{"id":body["id"],"payload":{"text":body["text"]}}})).into_response();
             }
             return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
         let path = request.uri().path();
-        let id = agent_session_id(fake.command.id);
+        let id = fake.command.session_id();
         let spec = fake.command.agent_spec.as_ref().unwrap();
         let mode = fake.mode.load(Ordering::SeqCst);
         let value = if path == "/api/info" {
@@ -3070,7 +3072,7 @@ mod tests {
             if matches!(mode, 0 | 27) {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
             }
-            let mut session = json!({"data":{"id":id,"title":"OpenCode: Implement archive capture","metadata":{"factory_command":fake.command.id},"location":{"directory":"/prepared"},
+            let mut session = json!({"data":{"id":id,"title":"OpenCode: Implement archive capture","metadata":{"factory_command":fake.command.session_root()},"location":{"directory":"/prepared"},
                 "cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},
                 "permissions":if spec.read_only {json!([{"action":"*","resource":"*","effect":"deny"}])}else{json!(null)},
                 "model":{"providerID":spec.profile.provider_id,"id":if mode==28 {"other"} else {spec.profile.model_id.as_str()}},"outcome":if matches!(mode,4|6|7|8|36) {"interrupted"} else {"succeeded"}}});
@@ -3092,7 +3094,7 @@ mod tests {
         } else if path.ends_with("/inbox") && matches!(mode, 16 | 24) {
             json!({"data":[{"id":agent_message_id(fake.command.id),"type":"user","payload":{"text":spec.prompt}}]})
         } else if path.ends_with(&format!("/message/{}", agent_message_id(fake.command.id))) {
-            if matches!(mode, 1 | 8 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 24) {
+            if matches!(mode, 1 | 8 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 24 | 37) {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
             }
             let text=if mode==3 {"different".into()} else if mode==36 {
@@ -3154,13 +3156,28 @@ mod tests {
         }
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn implementer_recovery_redelivers_missing_prompt_in_existing_session_across_restarts() {
+        for manual in [true,false] {
+            for role in ["","implementer"] {
+                reconcile_case_with_recovery(false,Some(role),false,Some(manual)).await;
+            }
+        }
+    }
+
     async fn reconcile(automatic_model: bool, controller_role: Option<&str>) {
         reconcile_case(automatic_model, controller_role, false).await;
     }
 
     async fn reconcile_case(automatic_model: bool, role: Option<&str>, initial_worker: bool) {
+        reconcile_case_with_recovery(automatic_model,role,initial_worker,None).await;
+    }
+
+    async fn reconcile_case_with_recovery(
+        automatic_model: bool, role: Option<&str>, initial_worker: bool, recovery_turn: Option<bool>,
+    ) {
         let manual = role.is_some_and(factory_protocol::directs::is_manual_role);
-        let reviewer = role.is_some() && !manual;
+        let reviewer = role.is_some() && !manual && recovery_turn.is_none();
         let dir = tempfile::tempdir().unwrap();
         let runner = RunnerId::new();
         let stream = StreamId::new();
@@ -3213,6 +3230,14 @@ mod tests {
             let spec=command.agent_spec.as_mut().unwrap();
             spec.role=role.into();
             spec.read_only=reviewer;
+        }
+        if let Some(manual_turn)=recovery_turn {
+            let spec=command.agent_spec.as_mut().unwrap();
+            spec.manual_turn=manual_turn;
+            spec.prompt=INTENT_RECOVERY_PROMPT.into();
+            spec.continuation=Some(SessionContinuation {
+                root_command_id:CommandId::new(),previous_command_id:CommandId::new(),
+            });
         }
         let posts = Arc::new(AtomicUsize::new(0));
         let info_reads = Arc::new(AtomicUsize::new(0));
@@ -3298,6 +3323,42 @@ mod tests {
         };
         record.command.agent_progress=Some(progress(&record.command,AgentPhase::Running,"Native execution confirmed"));
         journal.save(&record).unwrap();
+        if recovery_turn.is_some() {
+            assert!(reconciles_prompt_admission(&record.command));
+            let session=record.command.session_id();
+            let message=agent_message_id(record.command.id);
+            let workspace=record.agent.as_ref().unwrap().workspace.clone();
+            assert_ne!(session,agent_session_id(record.command.id),"Reuse the original session");
+            // A persisted send attempt plus older history is not acceptance of
+            // this new input. A failed read and an active turn never authorize a send.
+            mode.store(14,Ordering::SeqCst);
+            assert!(step(&journal,&mut record,&args,None).await.is_err());
+            assert_eq!(posts.load(Ordering::SeqCst),0);
+            mode.store(17,Ordering::SeqCst);
+            assert_eq!(step(&journal,&mut record,&args,None).await.unwrap().phase,AgentPhase::Starting);
+            assert_eq!(posts.load(Ordering::SeqCst),0);
+            for (index,native_mode) in [22,37].into_iter().enumerate() {
+                mode.store(native_mode,Ordering::SeqCst);
+                let restored=step(&journal,&mut record,&args,None).await.unwrap();
+                assert_eq!(restored.phase,AgentPhase::Starting);
+                assert_eq!(posts.load(Ordering::SeqCst),index+1);
+                assert!(record.agent.as_ref().unwrap().prompt_attempted);
+                assert_eq!(record.command.session_id(),session);
+                assert_eq!(agent_message_id(record.command.id),message);
+                journal.save(&record).unwrap();
+                // Reopen the durable journal after a successful or lost POST
+                // receipt. The native message exists; no second POST is allowed.
+                let reopened=Journal::open(args.journal.as_ref().unwrap(),"http://localhost:7432",runner).unwrap();
+                record=reopened.receive(record.command.clone()).unwrap();
+                mode.store(15,Ordering::SeqCst);
+                assert_eq!(step(&reopened,&mut record,&args,None).await.unwrap().phase,AgentPhase::Running);
+                assert_eq!(posts.load(Ordering::SeqCst),index+1);
+                assert_eq!(record.agent.as_ref().unwrap().workspace,workspace);
+                assert!(record.agent.as_ref().unwrap().recovery.is_none());
+            }
+            server.abort();
+            return;
+        }
         if manual {
             let mut checked = None;
             let startup = crate::startup::Updates::default();
