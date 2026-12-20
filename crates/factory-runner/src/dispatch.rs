@@ -8,6 +8,15 @@ mod policy;
 type Output = HashMap<CommandId, factory_opencode::LiveOutput>;
 type Pass = (Result<bool>, Output);
 
+fn chat_main_pending(command: &RunnerCommand, root: Option<&Path>) -> bool {
+    command.state == CommandState::Pending && factory_protocol::directs::is_chat(command)
+        && command.workspace_spec.as_ref().is_some_and(|spec|
+            root.is_some_and(|root| spec.setup.as_ref().is_some_and(|setup|
+                workspace::git_path(&project_sync::main_checkout(root, spec.project_id))
+                    .is_ok_and(|path| Path::new(&setup.repository_path) == Path::new(path.as_ref()))
+                    && !Path::new(&setup.repository_path).join(".git").is_dir())))
+}
+
 struct Lane {
     scope: Scope,
     task: tokio::task::JoinHandle<Pass>,
@@ -156,14 +165,7 @@ impl Lanes {
         // The independent project sync provisions the Runner's main checkout.
         // Keep the accepted prompt pending until that directory is available;
         // Chat execution itself never clones or creates a Factory worktree.
-        if command.state == CommandState::Pending && factory_protocol::directs::is_chat(command)
-            && command.workspace_spec.as_ref().is_some_and(|spec|
-                args.workspace_root.as_deref().is_some_and(|root|
-                    spec.setup.as_ref().is_some_and(|setup|
-                        workspace::git_path(&project_sync::main_checkout(root, spec.project_id))
-                            .is_ok_and(|path| Path::new(&setup.repository_path) == Path::new(path.as_ref()))
-                            && !Path::new(&setup.repository_path).join(".git").is_dir())))
-        {
+        if chat_main_pending(command, args.workspace_root.as_deref()) {
             let detail = "Wartet auf die Main-Arbeitskopie im Runner; Projektsynchronisierung läuft im Hintergrund";
             let progress = factory_protocol::directs::startup_progress(command, "runner_wait", detail);
             if command.agent_progress.as_ref() != Some(&progress) {
@@ -300,6 +302,29 @@ mod tests {
         chat.plan = None;
         chat.command.agent_spec.as_mut().unwrap().role = factory_protocol::directs::ROLE.into();
         chat
+    }
+
+    #[test]
+    fn chat_prompt_waits_for_runner_main_without_creating_a_workspace_or_blocking_engineer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let project = ProjectId::new();
+        let mut chat = checkout_chat(project).command;
+        let directory = project_sync::main_checkout(&root, project);
+        chat.workspace_spec.as_mut().unwrap().setup.as_mut().unwrap().repository_path =
+            factory_protocol::directs::runner_checkout(&workspace::git_path(&root).unwrap(), project);
+        assert!(chat_main_pending(&chat, Some(&root)));
+        assert!(!directory.exists(), "Admission only observes storage; background sync owns setup");
+        let mut engineer = chat.clone();
+        engineer.agent_spec.as_mut().unwrap().role = factory_protocol::releases::AGENT_ROLE.into();
+        assert!(!chat_main_pending(&engineer, Some(&root)), "Engineer uses Factory main, not Runner storage");
+        std::fs::create_dir_all(directory.join(".git")).unwrap();
+        assert!(!chat_main_pending(&chat, Some(&root)), "The same prompt proceeds automatically after sync");
+        std::fs::remove_dir(directory.join(".git")).unwrap();
+        chat.state = CommandState::Accepted;
+        assert!(!chat_main_pending(&chat, Some(&root)), "An existing native execution retains its recovery path");
+        assert!(!chat_main_pending(&checkout_chat(project).command, Some(&root)),
+            "Legacy native contexts must not wait on a different directory");
     }
 
     #[test]
