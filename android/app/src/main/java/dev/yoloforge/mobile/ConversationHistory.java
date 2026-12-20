@@ -44,6 +44,15 @@ final class ConversationHistory {
 
     static List<String> sources(IntentFlow flow,JSONObject run,JSONObject ticket,boolean integrator) {
         // A project Integrator can reuse an OpenCode session across Intents.
+        JSONObject timeline=integrator&&ticket!=null?flow.integrationTimeline(ticket):null;
+        if(timeline!=null){
+            Set<String> sources=new LinkedHashSet<>();
+            for(JSONObject task:IntentFlow.records(timeline.optJSONArray("tasks"))){
+                var commands=task.optJSONArray("commands");
+                if(commands!=null)for(int i=0;i<commands.length();i++)sources.add(commands.optString(i));
+            }
+            return new ArrayList<>(sources);
+        }
         if(integrator)return ticket==null?List.of():flow.runs(ticket).stream()
             .filter(c->IntentFlow.RunPhase.of(c)==IntentFlow.RunPhase.MERGER)
             .map(c->c.optString("id")).collect(java.util.stream.Collectors.toList());

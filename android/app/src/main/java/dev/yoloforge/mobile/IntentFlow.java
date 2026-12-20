@@ -381,6 +381,11 @@ final class IntentFlow {
         JSONObject run=find("commands",field(snapshot.optJSONObject("intent_routing_commands"),field(ticket,"id")));
         return run!=null&&field(ticket,"project_id").equals(field(find("streams",field(run,"stream_id")),"project_id"))?run:null;
     }
+    JSONObject integrationTimeline(JSONObject ticket){
+        JSONObject context=snapshot.optJSONObject("_intent_context");
+        return context!=null&&field(ticket,"id").equals(field(child(context,"intent"),"id"))
+            ?child(context,"integration").optJSONObject("timeline"):null;
+    }
     List<JSONObject> runs(JSONObject ticket){
         JSONObject routing=routing(ticket);
         JSONObject context=snapshot.optJSONObject("_intent_context");
