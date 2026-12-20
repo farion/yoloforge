@@ -998,12 +998,9 @@ impl Store {
                 {
                     return Err(StoreError::WorkConflict);
                 }
-                let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND final_scan_complete)",[previous.to_string()],|r|r.get(0))?;
-                let queued_discussion_reply = manual_turn && parent.state == CommandState::Succeeded
-                    && parent.agent_spec.as_ref().is_some_and(|spec| spec.discussion);
-                if !archived && !queued_discussion_reply && !deferred && !factory_engineer
-                    && !factory_protocol::interactive::background_archive(&parent) {
-                    return Err(StoreError::WorkConflict);
+                if continuation_requires_archive(&parent,intent_recovery,manual_turn,deferred,factory_engineer) {
+                    let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND final_scan_complete)",[previous.to_string()],|r|r.get(0))?;
+                    if !archived { return Err(StoreError::WorkConflict); }
                 }
                 Some(SessionContinuation {
                     root_command_id: parent.session_root(),
@@ -1489,6 +1486,40 @@ pub(super) fn can_continue_after(parent: &RunnerCommand, recover_failed: bool) -
         && (session_stopped_without_result(&parent.result)
             || matches!(&parent.result, Some(CommandOutput::Agent { agent })
                 if agent.phase == AgentPhase::Interrupted || (recover_failed && agent.phase == AgentPhase::Failed))))
+}
+
+fn continuation_requires_archive(
+    parent: &RunnerCommand, intent_recovery: bool, manual_turn: bool, deferred: bool, factory_engineer: bool,
+) -> bool {
+    let failed_implementation = intent_recovery && parent.state==CommandState::Failed
+        && is_implementer(parent) && !parent.requires_target_git()
+        && parent.agent_spec.as_ref().is_some_and(|spec|!spec.read_only);
+    let queued_discussion_reply=manual_turn && parent.state==CommandState::Succeeded
+        && parent.agent_spec.as_ref().is_some_and(|spec|spec.discussion);
+    !(failed_implementation || queued_discussion_reply || deferred || factory_engineer
+        || factory_protocol::interactive::background_archive(parent))
+}
+
+#[test]
+fn stateless_failed_implementer_continuation_does_not_wait_for_archive_delivery() {
+    let mut parent: RunnerCommand=serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+        "ownership_epoch":1,"kind":"run_agent","state":"failed","created_unix_ms":1,
+        "agent_spec":{"role":"implementer","prompt":"Implement","profile":ExecutionProfile::default()}
+    })).unwrap();
+    assert!(!continuation_requires_archive(&parent,true,false,false,false),
+        "Automatic recovery must not reintroduce the archive gate at final admission");
+    assert!(continuation_requires_archive(&parent,false,false,false,false));
+    parent.agent_spec.as_mut().unwrap().manual_turn=true;
+    assert!(!continuation_requires_archive(&parent,true,true,false,false));
+    for role in ["reviewer","orchestrator",MERGER_ROLE] {
+        let spec=parent.agent_spec.as_mut().unwrap();
+        spec.role=role.into();
+        spec.manual_turn=false;
+        spec.read_only=true;
+        assert!(continuation_requires_archive(&parent,true,false,false,false),
+            "Recovery does not bypass automatic review/integration requirements: {role}");
+    }
 }
 
 pub(crate) fn absolute_runner_path(path: &str) -> bool {
