@@ -133,6 +133,17 @@ mod indexed_context_tests {
         assert_eq!(text.iter().filter(|text| text.as_str() == "Previous migration summary").count(), 1);
         assert!(text.iter().position(|text| text == "Previous migration summary")
             < text.iter().position(|text| text == "Continue with header widgets"));
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let next = snapshot.commands.iter_mut().find(|command| command.id == next.id).unwrap();
+        next.state = CommandState::Succeeded;
+        next.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        next.agent_progress.as_mut().unwrap().summary = "Header widgets implemented".into();
+        next.result = Some(CommandOutput::Agent { agent: next.agent_progress.clone().unwrap() });
+        let text = frame(&mut app);
+        assert!(text.iter().any(|text| text == "Header widgets implemented"), "{text:?}");
+        assert_eq!(text.iter().filter(|text| text.as_str() == "Previous migration summary").count(), 1);
+        assert!(!ctx.data(|data| data.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-opencode-working")))
+            .unwrap().1);
     }
 
     #[test]
