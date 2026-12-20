@@ -533,7 +533,7 @@ pub(super) fn retire_deleted_engineer_context(direct: &mut Direct, deleted: bool
     true
 }
 
-fn reset_engineer_session(direct: &mut Direct) {
+pub(super) fn reset_engineer_session(direct: &mut Direct) {
     direct.root_command_id = None;
     direct.current_command_id = None;
     direct.decision_pending = false;

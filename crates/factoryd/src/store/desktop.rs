@@ -14,6 +14,8 @@ const ENGINEER_ARCHIVE_SOURCES: &str = "SELECT c.id FROM commands c
         AND COALESCE(a.continuation_root,a.command_id)<>d.root_command_id
         AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions deletion
             WHERE deletion.root_id=COALESCE(a.continuation_root,a.command_id))
+        AND NOT EXISTS(SELECT 1 FROM session_closures closed
+            WHERE closed.root_command_id=COALESCE(a.continuation_root,a.command_id))
     UNION SELECT $1";
 
 fn engineer_archive_sources(tx: &Transaction<'_>, id: CommandId) -> Result<Vec<String>> {

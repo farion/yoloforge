@@ -26,7 +26,7 @@ pub(super) fn restore_context(tx: &Transaction<'_>, direct: &mut Direct) -> Resu
     // Old releases may still carry a superseded Direct pointer. A deletion
     // receipt wins over that pointer, including after owner-map recovery.
     if let Some(root) = direct.root_command_id {
-        if directs::retire_deleted_engineer_context(direct, project_agents::deleting(tx, root)?) {
+        if directs::retire_deleted_engineer_context(direct, sessions::closed(tx, root)?) {
             workflow_storage::save_direct(tx,direct)?;
             event(tx,"direct.state",direct.id.to_string(),direct)?;
         }
@@ -35,8 +35,10 @@ pub(super) fn restore_context(tx: &Transaction<'_>, direct: &mut Direct) -> Resu
     let prior:Option<String>=tx.query_row("SELECT c.id FROM commands c
         JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id
         WHERE s.project_id=$1 AND a.role='release-agent'
-            AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions deletion
-                WHERE deletion.root_id=COALESCE(a.continuation_root,c.id))
+             AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions deletion
+                 WHERE deletion.root_id=COALESCE(a.continuation_root,c.id))
+             AND NOT EXISTS(SELECT 1 FROM session_closures closed
+                 WHERE closed.root_command_id=COALESCE(a.continuation_root,c.id))
             AND (EXISTS(SELECT 1 FROM archive_status archive WHERE archive.command_id=c.id)
                 OR EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=c.id AND e.entity_state='accepted'))
         ORDER BY (c.state IN ('accepted','pending')) DESC,c.rowid DESC LIMIT 1",
@@ -224,6 +226,70 @@ fn stateless_engineer_first_prompt_is_admitted_without_a_factory_worktree_prepar
     assert!(work.contains("else if factory_engineer"));
     assert!(work.contains("repository_path:String::new()"));
     assert!(!admit.contains("chat_workspace"), "Engineer admission is independent of every Runner checkout");
+}
+
+/// A new conversation retires native context, never files, history or releases.
+/// Stop receipts fence old execution before another turn may use the workspace.
+pub(super) fn reset(tx: &Transaction<'_>, project: ProjectId, request: RequestId) -> Result<()> {
+    let active=command_storage::select(tx,"SELECT c.id FROM commands c
+        JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id
+        WHERE s.project_id=$1 AND a.role='release-agent' AND c.state IN ('pending','accepted')",
+        [project.to_string()])?;
+    for command in active {
+        agent_policy::stop_with_reason(tx,&command,
+            "Engineer-Session auf Nutzerauftrag beendet. Workspace und bisheriger Verlauf bleiben erhalten.")?;
+    }
+    let roots=tx.prepare("SELECT DISTINCT ON (COALESCE(a.continuation_root,c.id))
+            COALESCE(a.continuation_root,c.id),c.id FROM commands c
+        JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id
+        WHERE s.project_id=$1 AND a.role='release-agent'
+        ORDER BY COALESCE(a.continuation_root,c.id),c.rowid DESC")?
+        .query_map([project.to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?
+        .collect::<pg::Result<Vec<_>>>()?;
+    for (root,last) in roots {
+        let root=root.parse().map_err(|_|StoreError::Internal)?;
+        let closure=SessionClosure {root_command_id:root,request_id:request,
+            last_command_id:last.parse().map_err(|_|StoreError::Internal)?,
+            session_id:agent_session_id(root),reason:"Neue Engineer-Session angefordert".into(),
+            closed_unix_ms:crate::unix_ms()};
+        sessions::write_closure(tx,&closure,sessions::ClosureConflict::Keep)?;
+        event(tx,"session.closed",root.to_string(),&closure)?;
+    }
+    tx.execute("DELETE FROM session_prompt_queue WHERE command_id IN (
+        SELECT c.id FROM commands c JOIN command_agents a ON a.command_id=c.id
+        JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND a.role='release-agent')",
+        [project.to_string()])?;
+    for mut direct in workflow_storage::engineer_cleanup_directs(tx,project)? {
+        workflow_storage::remove_direct_prompts(tx,direct.id,None)?;
+        workflow_storage::clear_direct_pending_turn(tx,direct.id)?;
+        directs::reset_engineer_session(&mut direct);
+        workflow_storage::save_direct(tx,&direct)?;
+        event(tx,"direct.state",direct.id.to_string(),&direct)?;
+    }
+    Ok(())
+}
+
+impl Store {
+    pub fn factory_engineer_start_ready(&self, id: CommandId) -> Result<bool> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        Ok(!db.query_row("SELECT EXISTS(SELECT 1 FROM commands current
+            JOIN streams owner ON owner.id=current.stream_id JOIN streams previous ON previous.project_id=owner.project_id
+            JOIN commands c ON c.stream_id=previous.id JOIN command_agents a ON a.command_id=c.id
+            WHERE current.id=$1 AND c.id<>current.id AND c.runner_id=current.runner_id
+                AND c.state='accepted' AND a.role='release-agent')",
+            [id.to_string()],|r|r.get::<_,bool>(0))?)
+    }
+
+    pub fn reject_factory_engineer_request(&self, id: CommandId, reason: &str) -> Result<()> {
+        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+        let tx=connection.transaction()?;
+        let command=command_storage::load(&tx,id)?;
+        if !is_factory(&command) {return Err(StoreError::WorkConflict);}
+        agent_policy::stop_with_reason(&tx,&command,reason)?;
+        tx.commit()?;
+        self.wake_scheduler();
+        Ok(())
+    }
 }
 
 #[test]

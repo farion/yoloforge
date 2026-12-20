@@ -135,7 +135,9 @@ fn prepare_engineer_with(spec: &WorkspaceSpec, repository: &Path, directory: &Pa
     // This is the fixed Factory project workspace. Existing branches, files and
     // staged changes are the conversation's working state, not a sync target.
     // Opening or continuing the Engineer performs no Git operations here.
-    ensure!(directory.canonicalize()?==directory,"Factory project workspace path changed");
+    ensure!(directory.canonicalize()?==parent.canonicalize()?.join(
+        directory.file_name().context("Factory project workspace name missing")?),
+        "Factory project workspace path changed");
     let base_commit=spec.setup.as_ref().and_then(|setup|
         setup.repository_source.strip_prefix(SYNC_REPOSITORY_PREFIX)).unwrap_or("").to_owned();
     Ok(Workspace {path:directory.to_str().context("Engineer path encoding")?.into(),
@@ -376,7 +378,8 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
     if initial_cancelled && store.factory_merger_latest_prompt(command.id).map_err(store_error)?.is_none() {
         return store.factory_merger_finished(command.id, CommandOutput::Agent { agent: AgentProgress {
             session_id: command.session_id(), message_id: agent_message_id(command.id),
-            phase: AgentPhase::Failed, summary: "Prompt cancelled by user".into(),
+            phase: AgentPhase::Failed, summary: store.factory_agent_policy_stop(command.id)
+                .map_err(store_error)?.unwrap_or_else(||"Prompt cancelled by user".into()),
         }}, None).map_err(store_error);
     }
     let spec=command.workspace_spec.as_ref().context("Merger workspace missing")?;
@@ -402,6 +405,7 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
         && !store.factory_agent_start_permitted(command.id).map_err(store_error)? {return Ok(());}
     if command.state==CommandState::Pending {
         if is_engineer(command) && command.kind==CommandKind::RunAgent {
+            if !store.factory_engineer_start_ready(command.id).map_err(store_error)? {return Ok(());}
             // Resolve the persistent Factory main checkout once before native
             // admission. No PrepareWorkspace command or worktree receipt.
             tokio::task::block_in_place(||prepare(store,execution))?;
@@ -726,6 +730,14 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
                 if matches!(execution.command.state,CommandState::Succeeded|CommandState::Failed) {
                     // Retry archival without relabeling or reopening a completed
                     // integration and without exposing an execution blocker.
+                    continue;
+                }
+                if engineer_lane && error.downcast_ref::<factory_opencode::RequestFailure>()
+                    .is_some_and(|failure|failure.permanent()) {
+                    if let Err(report)=store.reject_factory_engineer_request(execution.command.id,
+                        &format!("Engineer-Anfrage abgelehnt: {error:#}. Der Prompt wird nicht unverändert wiederholt; Workspace und Verlauf bleiben erhalten.")) {
+                        eprintln!("Engineer request failure could not be recorded: {report:?}");
+                    }
                     continue;
                 }
                 let claude_unconfigured=error.downcast_ref::<ClaudeAgentUnavailable>().is_some()

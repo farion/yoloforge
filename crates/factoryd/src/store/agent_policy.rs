@@ -176,6 +176,10 @@ pub(super) fn permitted(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
 
 pub(super) fn stop(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
     let reason="Automatischer Agentenlauf beendet: kein freigegebener auftragsbezogener Auslöser. Arbeitsstand und Verlauf bleiben erhalten.";
+    stop_with_reason(tx,command,reason)
+}
+
+pub(super) fn stop_with_reason(tx: &Transaction<'_>, command: &RunnerCommand, reason: &str) -> Result<()> {
     if tx.execute("INSERT INTO agent_policy_stops(command_id,reason) VALUES($1,$2) ON CONFLICT DO NOTHING",
         params![command.id.to_string(),reason])?==0 {return Ok(());}
     event(tx,"agent.policy_stopped",command.id.to_string(),&reason)?;
