@@ -147,6 +147,15 @@ Fortsetzung weiterhin. Diese Sperren werden vor der begrenzten Kandidatenauswahl
 und erneut bei der Einreihung geprüft; alte gestoppte Sessions können andere
 Recovery-Aufträge dadurch nicht verdrängen.
 
+Ein lokal gespeicherter Sendeversuch ist keine Prompt-Annahme durch OpenCode.
+Fehlt der exakte Recovery-/manuelle Implementer-Prompt sowohl im Nachrichtenverlauf
+als auch in der Inbox, verwendet der Runner denselben Zustellungsabgleich wie
+Chat und Engineer: unveränderliche Nachrichten-ID, Text und Anhänge beibehalten;
+vor jeder erneuten Zustellung erfolgreiche native Lesezugriffe und eine inaktive
+Session ohne offene Fragen voraussetzen. Bereits vorhandene Nachrichten werden
+nicht erneut ausgeführt. Die unterbrechbare Zustellung bleibt mit `resume=false`
+gestuft, sodass ein Nutzerstopp auch während dieses Wiederanlaufs wirksam bleibt.
+
 Der Live-Kanal eines Implementers wird erst nach Übertragung des vollständigen
 nativen Antwortendes geschlossen. Das gilt auch für manuelle Fortsetzungen
 innerhalb eines Intents: `manual_turn` macht daraus keinen Agenten mit der Rolle

@@ -131,6 +131,7 @@ async fn manual_prompt_recovery_keeps_identity_inputs_and_single_native_admissio
         read_failure: bool,
         lose_reply: bool,
     }
+    for staged in [false,true] {
     for scenario in ["missing", "lost_reply", "projected", "inbox", "active", "read_failure", "mismatch"] {
         let files=vec![factory_core::PromptFile {name:"note.txt".into(),mime:"text/plain".into(),data:"dGVzdA==".into()}];
         let images=vec![factory_core::PromptImage::from_bytes("pixel.png".into(),b"\x89PNG\r\n\x1a\n").unwrap()];
@@ -164,12 +165,13 @@ async fn manual_prompt_recovery_keeps_identity_inputs_and_single_native_admissio
             }))
             .route("/api/session/ses_retry/form", get(||async {Json(json!({"data":[]}))}))
             .route("/api/session/ses_retry/permission", get(||async {Json(json!({"data":[]}))}))
-            .route("/api/session/ses_retry/prompt", post(|State(state):State<Arc<Mutex<Native>>>, Json(body):Json<Value>| async move {
+            .route("/api/session/ses_retry/prompt", post(move |State(state):State<Arc<Mutex<Native>>>, Json(body):Json<Value>| async move {
                 let mut state=state.lock().unwrap();
                 state.posts+=1;
                 assert_eq!(body["id"],"msg_retry");
                 assert_eq!(body["text"],"continue");
-                assert_eq!(body["delivery"],"steer");
+                assert_eq!(body["delivery"],if staged {"queue"} else {"steer"});
+                if staged { assert_eq!(body["resume"],false,"A cancellable staged prompt must not wake execution"); }
                 assert_eq!(body["files"].as_array().unwrap().len(),2);
                 let item=json!({"id":body["id"],"payload":body});
                 state.inbox=Some(item.clone());
@@ -180,16 +182,25 @@ async fn manual_prompt_recovery_keeps_identity_inputs_and_single_native_admissio
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client=OpenCodeClient::from_credentials(format!("http://{}",listener.local_addr().unwrap()),"test".into()).unwrap();
         let server=tokio::spawn(async move {axum::serve(listener,server).await.unwrap()});
-        let first=client.reconcile_materialized_prompt("ses_retry","msg_retry","continue",&images,&files).await;
+        let first=if staged {
+            client.reconcile_staged_prompt("ses_retry","msg_retry","continue",&images,&files,true).await
+        } else {
+            client.reconcile_materialized_prompt("ses_retry","msg_retry","continue",&images,&files).await
+        };
         if matches!(scenario,"lost_reply"|"read_failure"|"mismatch") {assert!(first.is_err(),"{scenario}");}
         else {assert_eq!(first.unwrap(),scenario!="active","{scenario}");}
         if !matches!(scenario,"read_failure"|"mismatch") {
             for _ in 0..2 {
-                assert_eq!(client.reconcile_materialized_prompt("ses_retry","msg_retry","continue",&images,&files).await.unwrap(),
-                    scenario!="active");
+                let recovered=if staged {
+                    client.reconcile_staged_prompt("ses_retry","msg_retry","continue",&images,&files,true).await
+                } else {
+                    client.reconcile_materialized_prompt("ses_retry","msg_retry","continue",&images,&files).await
+                };
+                assert_eq!(recovered.unwrap(),scenario!="active");
             }
         }
         assert_eq!(native.lock().unwrap().posts,usize::from(matches!(scenario,"missing"|"lost_reply")),"{scenario}");
         server.abort();
+    }
     }
 }

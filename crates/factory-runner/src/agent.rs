@@ -414,7 +414,7 @@ fn reconciles_prompt_admission(command: &RunnerCommand) -> bool {
     command.agent_spec.as_ref().is_some_and(|spec|
         factory_protocol::directs::is_manual_role(&spec.role))
         || factory_protocol::interactive::background_archive(command)
-        || is_intent_recovery(command)
+        || is_implementer(command) && is_intent_recovery(command)
 }
 
 fn record_idle_observation(journal: &Journal, record: &mut Record, idle: bool) -> Result<bool> {
