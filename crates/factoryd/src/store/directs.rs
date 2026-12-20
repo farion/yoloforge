@@ -674,7 +674,7 @@ pub(super) fn prepare_turn(tx: &Transaction<'_>, direct: &mut Direct, stream: St
     Ok(())
 }
 
-fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result<()> {
+pub(super) fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result<()> {
     let stream_id = direct.stream_id.ok_or(StoreError::Internal)?;
     let owner = super::work::stream(tx, stream_id)?;
     let selection = direct.selection.as_ref().ok_or(StoreError::Internal)?;

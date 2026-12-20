@@ -14,13 +14,16 @@ fn requires_synced_runner_receipt(role: &str) -> bool {
 }
 
 fn requires_prepared_workspace(role: &str) -> bool {
-    role != factory_protocol::directs::ROLE
+    // Both interactive roles use their persistent main checkout. A historical
+    // Factory worktree-preparation receipt is not a prerequisite for prompting.
+    !factory_protocol::directs::is_manual_role(role)
 }
 
 #[test]
 fn stateless_chat_starts_without_factory_workspace_preparation() {
     assert!(!requires_prepared_workspace(factory_protocol::directs::ROLE));
-    for role in ["", "implementer", "reviewer", "orchestrator", MERGER_ROLE, factory_protocol::releases::AGENT_ROLE] {
+    assert!(!requires_prepared_workspace(factory_protocol::releases::AGENT_ROLE));
+    for role in ["", "implementer", "reviewer", "orchestrator", MERGER_ROLE] {
         assert!(requires_prepared_workspace(role), "{role}: Factory execution retains workspace preparation");
     }
     let source = include_str!("directs.rs");

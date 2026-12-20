@@ -120,7 +120,6 @@ fn admit(tx: &Transaction<'_>, direct: &mut Direct, body: Option<&PromptDirect>)
         direct.root_command_id=None;
         direct.current_command_id=None;
         direct.preparation_failed=false;
-        directs::prepare_turn(tx,direct,owner.id,body.map_or_else(RequestId::new,|body|body.request_id))?;
         // Keep the FIFO order of unsent inputs. Never replay a native legacy turn.
         let old_pending=workflow_storage::load_direct_pending_turn(tx,direct.id)?;
         let queued=if old_pending.is_none() {workflow_storage::next_direct_prompt(tx,direct.id)?} else {None};
@@ -128,7 +127,10 @@ fn admit(tx: &Transaction<'_>, direct: &mut Direct, body: Option<&PromptDirect>)
             images:body.images.clone(),files:body.files.clone(),mcps:Some(mcps.clone())});
         let (mut first,consumed,remaining)=initial_turn(old_pending,queued,incoming).ok_or(StoreError::WorkConflict)?;
         first.mcps=Some(mcps);
-        workflow_storage::save_direct_pending_turn(tx,direct.id,&first)?;
+        // The Engineer works in Factory main, not a prepared Intent worktree.
+        // Admit the actual input directly, just as on later native turns.
+        directs::enqueue_turn(tx,direct,first)?;
+        workflow_storage::clear_direct_pending_turn(tx,direct.id)?;
         if let Some(sequence)=consumed {
             workflow_storage::remove_direct_prompts(tx,direct.id,Some(sequence))?;
         }

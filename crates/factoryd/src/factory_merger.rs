@@ -134,6 +134,16 @@ fn prepare_engineer_with(spec: &WorkspaceSpec, repository: &Path, directory: &Pa
     // head or demand a clean checkout before the user can ask for repairs.
     let branch=git(directory,&["symbolic-ref","--short","HEAD"])?;
     ensure!(branch==spec.base_branch,"Engineer repository is on another branch; switch it back without discarding changes");
+    // A new prompt must see current Factory main rather than the immutable
+    // base of the session's first turn. Never advance over an unfinished edit.
+    if git(directory,&["status","--porcelain=v1","--untracked-files=all"])?.is_empty() {
+        let head=git(repository,&["rev-parse",&format!("refs/heads/{}",spec.base_branch)])?;
+        if git(directory,&["rev-parse","HEAD"])?!=head {
+            git(directory,&["fetch","--no-tags","--no-write-fetch-head","--",
+                repository.to_str().context("Git path encoding")?,&head])?;
+            advance_maintenance_base(directory,&spec.base_branch,&head,|path,args|git(path,args))?;
+        }
+    }
     let base_commit=git(directory,&["rev-parse","HEAD"])?;
     Ok(Workspace {path:directory.to_str().context("Engineer path encoding")?.into(),
         branch:spec.branch.clone(),base_commit})
@@ -406,6 +416,11 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
     if command.kind==CommandKind::RunAgent
         && !store.factory_agent_start_permitted(command.id).map_err(store_error)? {return Ok(());}
     if command.state==CommandState::Pending {
+        if is_engineer(command) && command.kind==CommandKind::RunAgent {
+            // Resolve the persistent Factory main checkout once before native
+            // admission. No PrepareWorkspace command or worktree receipt.
+            tokio::task::block_in_place(||prepare(store,execution))?;
+        }
         store.factory_merger_started(command.id,path).map_err(store_error)?;
     }
     if command.kind==CommandKind::PrepareWorkspace {
