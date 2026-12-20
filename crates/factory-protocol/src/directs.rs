@@ -17,9 +17,9 @@ pub fn runner_checkout(root: &str, project: ProjectId) -> String {
 fn runner_main_checkout_paths_are_portable_and_project_scoped() {
     let project = ProjectId::new();
     for (root, expected) in [
-        (r"C:\Runner\workspaces\", format!(r"C:\Runner\workspaces/.project-main/{project}")),
+        (r#"C:\Runner\workspaces\"#, format!(r#"C:\Runner\workspaces/.project-main/{project}"#)),
         ("/srv/runner/", format!("/srv/runner/.project-main/{project}")),
-        (r"\\host\share\runner\", format!(r"\\host\share\runner/.project-main/{project}")),
+        (r#"\\host\share\runner\"#, format!(r#"\\host\share\runner/.project-main/{project}"#)),
     ] {
         assert_eq!(runner_checkout(root, project), expected);
         assert_ne!(runner_checkout(root, ProjectId::new()), expected);
