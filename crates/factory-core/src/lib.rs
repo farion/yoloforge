@@ -17,6 +17,8 @@ pub mod prompts;
 pub mod direct_recovery;
 mod archive_files;
 pub use archive_files::*;
+pub mod statistics;
+pub mod statistics_native;
 mod input_purge;
 pub use input_purge::*;
 pub const TASK_IMAGES_CAPABILITY: &str = "task-images-v1";

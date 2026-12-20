@@ -16,15 +16,18 @@ final class SnapshotEvents implements AutoCloseable {
     private volatile boolean connected;
 
     SnapshotEvents(Api api,long cursor,Runnable changed){
+        this(api,cursor,changed,id->{});
+    }
+    SnapshotEvents(Api api,long cursor,Runnable changed,java.util.function.Consumer<String> statisticsChanged){
         this.cursor=cursor;
-        thread=new Thread(()->listen(api,changed),"yoloforge-snapshot-events");
+        thread=new Thread(()->listen(api,changed,statisticsChanged),"yoloforge-snapshot-events");
         thread.start();
     }
 
     long cursor(){return cursor;}
     boolean connected(){return connected;}
 
-    private void listen(Api api,Runnable changed){
+    private void listen(Api api,Runnable changed,java.util.function.Consumer<String> statisticsChanged){
         long delay=1000;
         boolean reconnect=false;
         while(!closed){
@@ -38,14 +41,19 @@ final class SnapshotEvents implements AutoCloseable {
                 if(status==401||status==403||status==404||status==405)return;
                 if(status!=200)throw new java.io.IOException("Event stream unavailable");
                 connected=true;
-                if(reconnect)changed.run();
+                if(reconnect){changed.run();statisticsChanged.accept("");}
                 reconnect=true;delay=1000;
                 try(var reader=new BufferedReader(new InputStreamReader(stream.getInputStream(),StandardCharsets.UTF_8))){
                     StringBuilder data=new StringBuilder();
                     for(String line;!closed&&(line=reader.readLine())!=null;){
                         if(line.isEmpty()&&data.length()>0){
-                            long sequence=new JSONObject(data.toString()).getLong("sequence");
-                            if(sequence>cursor){cursor=sequence;changed.run();}
+                            JSONObject event=new JSONObject(data.toString());
+                            long sequence=event.getLong("sequence");
+                            if(sequence>cursor){
+                                cursor=sequence;
+                                if("statistics.updated".equals(event.optString("kind")))statisticsChanged.accept(event.optString("aggregate_id"));
+                                else changed.run();
+                            }
                             data.setLength(0);
                         }else if(line.startsWith("data:")){
                             if(data.length()>0)data.append('\n');

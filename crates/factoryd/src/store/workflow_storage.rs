@@ -438,6 +438,11 @@ pub(super) fn save_draft_reset(tx: &Transaction<'_>, runner: RunnerId, d: &Draft
 
 // ---- Session Prompt Queue ----
 pub(super) fn insert_queued_prompt(tx: &Transaction<'_>, command_id: CommandId, body: &PromptSession, deferred_direct: Option<CommandId>) -> Result<u64> {
+    if let Some(direct)=deferred_direct {
+        super::statistics::user_prompt(tx,body.request_id,"chat",&direct.to_string())?;
+    } else {
+        super::statistics::user_prompt_for_command(tx,body.request_id,command_id)?;
+    }
     let seq: u64 = tx.query_row(
         "INSERT INTO session_prompt_queue(command_id,request_id,prompt_utf8,deferred_direct_id) VALUES($1,$2,$3,$4) RETURNING sequence",
         params![command_id.to_string(), body.request_id.to_string(), body.prompt.as_bytes(), deferred_direct.map(|id| id.to_string())],

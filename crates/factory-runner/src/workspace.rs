@@ -387,6 +387,20 @@ fn git_status_with_input(
     repository: &Path, args: &[&str], env: &[(&str, &str)], timeout: Duration,
     allow_conflict: bool, input: Stdio,
 ) -> Result<(bool, String)> {
+    let (success,bytes)=git_bytes_with_input(repository,args,env,timeout,allow_conflict,input,1_048_576)?;
+    let text=String::from_utf8(bytes)?;
+    Ok((success, if args.contains(&"-z") || args.starts_with(&["cat-file", "blob"]) { text } else { text.trim().to_string() }))
+}
+
+pub(crate) fn statistics_blob(repository:&Path,object:&str)->Result<Vec<u8>> {
+    Ok(git_bytes_with_input(repository,&["cat-file","blob",object],&[],Duration::from_secs(10),
+        false,Stdio::null(),8*1024*1024)?.1)
+}
+
+fn git_bytes_with_input(
+    repository: &Path, args: &[&str], env: &[(&str, &str)], timeout: Duration,
+    allow_conflict: bool, input: Stdio,limit:usize,
+) -> Result<(bool, Vec<u8>)> {
     let network = timeout == Duration::from_secs(60);
     let timeout = remaining_git_budget(timeout, GIT_DEADLINE.get(), Instant::now())?;
     #[cfg(test)]
@@ -520,13 +534,13 @@ fn git_status_with_input(
     use std::io::{Read, Seek, SeekFrom};
     let mut out = out;
     out.seek(SeekFrom::Start(0))?;
-    let mut text = String::new();
-    out.take(1_048_577).read_to_string(&mut text)?;
+    let mut text = Vec::new();
+    out.take(limit as u64+1).read_to_end(&mut text)?;
     ensure!(
-        text.len() <= 1_048_576,
+        text.len() <= limit,
         "Git output exceeds inspection limit"
     );
-    Ok((success, if args.contains(&"-z") || args.starts_with(&["cat-file", "blob"]) { text } else { text.trim().to_string() }))
+    Ok((success,text))
 }
 
 pub(crate) fn common_dir(repository: &Path) -> Result<PathBuf> {

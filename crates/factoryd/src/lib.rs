@@ -26,6 +26,7 @@ pub mod store;
 use store::{Store, StoreError};
 mod access;
 mod archive_routes;
+mod statistics_routes;
 mod file_preview;
 mod checkpoint_routes;
 mod compaction_routes;
@@ -461,6 +462,8 @@ pub fn router_with_shutdown(
         .route("/v1/commands/{id}/subagents", get(archive_routes::subagents))
         .route("/v1/commands/{id}/subagents/{child}", get(archive_routes::subagent_window))
         .route("/v1/commands/{id}/subagent-assets/{hash}/{offset}", get(archive_routes::subagent_asset_chunk))
+        .route("/v1/runners/{runner}/commands/{id}/statistics-source", axum::routing::put(archive_routes::statistics_source)
+            .get(archive_routes::statistics_paths))
         .route("/v1/runners/{runner}/commands/{id}/subagent-scan", axum::routing::put(archive_routes::scan_subagent)
             .layer(axum::extract::DefaultBodyLimit::max(9 * 1024 * 1024)))
         .route("/v1/runners/{runner}/commands/{id}/subagent-assets", axum::routing::put(archive_routes::write_subagent_asset)
@@ -488,6 +491,8 @@ pub fn router_with_shutdown(
         .route("/v1/knowledge/{id}/retire", post(knowledge_routes::retire))
         .route("/v1/projects/{id}/knowledge", get(knowledge_routes::list))
         .route("/v1/projects/{id}/usage", get(knowledge_routes::usage))
+        .route("/v1/tickets/{id}/statistics", get(statistics_routes::intent))
+        .route("/v1/directs/{id}/statistics", get(statistics_routes::chat))
         .route(
             "/v1/projects/{id}/token-budget",
             get(knowledge_routes::budget).put(knowledge_routes::set_budget),

@@ -316,6 +316,12 @@ final class ProjectAutomation {
         JSONObject value=message.value();
         return timestamp(value,"created",timestamp(value.optJSONObject("info"),"created",message.capturedMs()));
     }
+    static List<ConversationHistory.Message> chronological(Collection<ConversationHistory.Message> messages){
+        List<ConversationHistory.Message> result=new ArrayList<>(messages);
+        result.sort(Comparator.comparingLong(ProjectAutomation::messageTime)
+            .thenComparing(ConversationHistory.Message::source).thenComparingLong(ConversationHistory.Message::sequence));
+        return result;
+    }
     private static long timestamp(JSONObject value,String field,long fallback){
         JSONObject time=value==null?null:value.optJSONObject("time");
         return time==null?fallback:time.optLong(field,fallback);

@@ -1490,6 +1490,20 @@ impl FactoryClient {
         Self::decode(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/subagent-scan",self.base))
             .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
     }
+    pub async fn report_native_statistics(&self, command:&RunnerCommand, registration:RegistrationId,
+        body:&crate::statistics::ReportNativeStatistics)->Result<bool,ClientError> {
+        let (runner,id)=(command.runner_id,command.id);
+        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/statistics-source",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).json(body).send().await).await
+    }
+    pub async fn native_statistics_paths(&self,command:&RunnerCommand,registration:RegistrationId,after:&str)
+        ->Result<crate::statistics::NativeStatisticsPaths,ClientError> {
+        let (runner,id)=(command.runner_id,command.id);
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/commands/{id}/statistics-source",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).query(&[
+                ("ownership_epoch",command.ownership_epoch.to_string()),("after",after.to_owned())])
+            .send().await).await
+    }
     pub async fn report_subagent_asset(&self, command: &RunnerCommand, registration: RegistrationId,
         body: &crate::subagents::SubagentAssetChunk) -> Result<ArchiveBlobProgress, ClientError> {
         let (runner,id)=(command.runner_id,command.id);

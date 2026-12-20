@@ -375,7 +375,7 @@ async fn step_native(
     }
     let native_final_page = record.archive.final_scan && next.is_none();
     if native_final_page {
-        archive_children(factory, &client, record, args, registration, false).await?;
+        archive_children(factory, &client, record, args, registration, false,Some(journal)).await?;
     }
     record.archive.native_final_page_queued = native_final_page && record.publication_notice.is_some();
     let batch = ArchiveBatch {
@@ -432,29 +432,35 @@ pub(crate) async fn verify_native_idle(client: &OpenCodeClient, record: &Record)
     Ok(true)
 }
 
-pub(crate) async fn delete_final_children(factory: &FactoryClient, client: &OpenCodeClient, record: &Record,
+pub(crate) async fn delete_final_children(factory: &FactoryClient, client: &OpenCodeClient, journal:&Journal,record: &Record,
     args: &Args, registration: RegistrationId) -> Result<()> {
     ensure!(record.reported && record.result.is_some() && record.archive.finished
         && record.archive.blobs.iter().all(|b|b.offset==b.file.bytes),"No final archive and result receipt");
     if !verify_native_idle(client,record).await? { return Ok(()); }
     // Archive and then independently verify the complete current tree before
     // any cascading delete. A retry sees only the children still present.
-    archive_children(factory,client,record,args,registration,false).await?;
-    let children=archive_children(factory,client,record,args,registration,true).await?;
+    archive_children(factory,client,record,args,registration,false,None).await?;
+    let children=archive_children(factory,client,record,args,registration,true,Some(journal)).await?;
     for child in children.into_iter().rev() {
         require_idle(client,&record.command.session_id()).await?;
         require_idle(client,&child).await?;
         client.ensure_no_session_children(&child).await?;
         client.delete_session(&child).await?;
+        journal.statistics_retired(&child)?;
     }
     client.ensure_no_session_children(&record.command.session_id()).await
 }
 
 async fn archive_children(factory: &FactoryClient, client: &OpenCodeClient, record: &Record, args: &Args,
-    registration: RegistrationId, verify_only: bool) -> Result<Vec<String>> {
+    registration: RegistrationId, verify_only: bool,journal:Option<&Journal>) -> Result<Vec<String>> {
     use factory_protocol::subagents::{SubagentScanPage, Subagent};
     let command=&record.command;
     let root=command.session_id();
+    if let Some(journal)=journal {
+        let after=crate::statistics_source::flush(factory,client,command,registration,&root,None,
+            journal.statistics_cursor(&root)?).await?;
+        journal.statistics_flushed(command,&root,None,after)?;
+    }
     // Depth-first pagination holds only the current page per parent. A retry
     // can restart the scan: complete children and identical messages are idempotent.
     let mut stack = vec![(root.to_owned(), None, Vec::new(), false)];
@@ -469,6 +475,11 @@ async fn archive_children(factory: &FactoryClient, client: &OpenCodeClient, reco
             if verify_only { require_idle(client,&id).await?; }
             else { ensure!(!client.active(&id).await?, "Subagent still active; final archive deferred"); }
             ordered.push(id.clone());
+            if let Some(journal)=journal {
+                let after=crate::statistics_source::flush(factory,client,command,registration,&id,Some(&parent),
+                    journal.statistics_cursor(&id)?).await?;
+                journal.statistics_flushed(command,&id,Some(&parent),after)?;
+            }
             let title = child["title"].as_str().unwrap_or(&id).chars().take(400).collect::<String>();
             let child=Subagent {session_id:id.clone(), parent_session_id:parent, title, complete:false};
             let mut messages_cursor = None;
@@ -1014,17 +1025,17 @@ mod tests {
             "endpoint":endpoint,"session_attempted":true,"prompt_attempted":true})).unwrap());
         let args=Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test"]).unwrap();
         let registration=RegistrationId::new();
-        assert!(delete_final_children(&factory,&native,&record,&args,registration).await.is_err());
+        assert!(delete_final_children(&factory,&native,&journal,&record,&args,registration).await.is_err());
         record.reported=true;
         record.archive.finished=true;
         record.result=Some(CommandOutput::Agent {agent:AgentProgress {session_id:record.command.session_id(),
             message_id:agent_message_id(id),phase:AgentPhase::Succeeded,summary:"Done".into()}});
-        assert!(delete_final_children(&factory,&native,&record,&args,registration).await.is_err());
+        assert!(delete_final_children(&factory,&native,&journal,&record,&args,registration).await.is_err());
         assert!(child_exists.load(SeqCst));
         verify_allowed.store(true,SeqCst);
-        delete_final_children(&factory,&native,&record,&args,registration).await.unwrap();
+        delete_final_children(&factory,&native,&journal,&record,&args,registration).await.unwrap();
         assert!(!child_exists.load(SeqCst));
-        delete_final_children(&factory,&native,&record,&args,registration).await.unwrap();
+        delete_final_children(&factory,&native,&journal,&record,&args,registration).await.unwrap();
         server.abort();
     }
 

@@ -147,6 +147,7 @@ impl Store {
             }
             direct.state = DirectState::Open;
             validate_turn(&body)?;
+            super::statistics::user_prompt(tx,body.request_id,"chat",&direct.id.to_string())?;
             let project = project(tx, direct.project_id)?;
             if direct.release_agent {
                 if let Some(command) = super::project_agents::engineer_deletion(tx, direct.project_id)? {

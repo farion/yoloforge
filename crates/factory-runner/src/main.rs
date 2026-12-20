@@ -31,6 +31,7 @@ mod conversation_archive;
 mod draft_reset;
 mod direct_cleanup;
 mod subagent_files;
+mod statistics_source;
 mod archive_blobs;
 mod archive_files;
 mod attach;
@@ -1636,6 +1637,9 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
         }
     });
                       loop {
+                         if let Err(error)=statistics_source::step(client,journal,args,registration).await {
+                             eprintln!("Statistics source import deferred: {error:#}");
+                         }
                         if let Err(error) = health.deferred("Session archive import",
                             archive::backfill(client, journal, args, registration).await) {
                             return Err(error);

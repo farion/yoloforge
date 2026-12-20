@@ -27,7 +27,7 @@ impl Store {
         let (parent, complete): (String,bool) = tx.query_row("SELECT parent_session_id,complete FROM archive_subagents
             WHERE command_id=$1 AND session_id=$2", params![key,child.session_id], |r|Ok((r.get(0)?,r.get(1)?)))?;
         if parent != child.parent_session_id { return Err(StoreError::WorkConflict); }
-        if complete { return Ok(true); }
+        if complete && body.messages.is_empty() { return Ok(true); }
         let mut seen = std::collections::HashSet::new();
         for message in &body.messages {
             let mid = message["id"].as_str().ok_or(StoreError::Invalid("Missing subagent message ID"))?;
@@ -39,7 +39,9 @@ impl Store {
             let previous: Option<(u64,String)> = tx.query_row("SELECT sequence,fingerprint FROM archive_messages WHERE command_id=$1 AND child_session_id=$2
                 AND message_id=$3",params![key,child.session_id,mid],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
             if let Some((seq,previous)) = previous {
-                if previous != hash { return Err(StoreError::WorkConflict); }
+                if previous != hash {
+                    super::structured_storage::update_archive_message(&tx,seq,&hash,message,data.len())?;
+                }
                 debug_assert!(seq > 0);
                 continue;
             }
@@ -51,7 +53,7 @@ impl Store {
                 params![key,child.session_id,child.title])?;
         }
         tx.commit()?;
-        Ok(child.complete)
+        Ok(complete || child.complete)
     }
 
     pub fn subagents(&self, id: CommandId, after: Option<String>) -> Result<factory_protocol::subagents::SubagentPage> {

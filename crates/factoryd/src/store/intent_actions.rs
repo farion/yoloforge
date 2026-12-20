@@ -12,6 +12,7 @@ impl Store {
             if !ticket.status.permits("implementation_prompt") {
                 return Err(StoreError::WorkConflict);
             }
+            statistics::user_prompt(tx,body.request_id,"intent",&id.to_string())?;
             require_idle(tx, &ticket)?;
             let previous = ticket.execution_command;
             clear_assignment(tx, &mut ticket)?;

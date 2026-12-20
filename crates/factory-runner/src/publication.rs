@@ -1355,6 +1355,15 @@ pub(crate) fn review_diff(journal: &Journal, id: CommandId) -> Result<String> {
     Ok(diff)
 }
 
+/// Read only an already completed workflow snapshot. Never prepare, commit,
+/// fetch or publish anything for statistics; Chats have no such operation.
+pub(crate) fn statistics_snapshot(journal:&Journal,command:&RunnerCommand)->Result<Option<(PathBuf,String)>> {
+    if !factory_protocol::statistics::intent_snapshot_allowed(command) {return Ok(None);}
+    let Some(plan)=load(journal,command.id)? else {return Ok(None);};
+    let commit=plan.snapshot.or_else(||plan.published.then_some(plan.commit));
+    Ok(commit.map(|commit|(plan.repository,commit)))
+}
+
 /// A Direct confirmation covers the previewed tree, not edits made afterwards.
 pub(crate) fn verify_direct_discard_tree(journal: &Journal, command: CommandId, workspace: &Workspace,
     root: &Path) -> Result<()> {

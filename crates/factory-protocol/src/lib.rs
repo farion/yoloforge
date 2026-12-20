@@ -2,6 +2,7 @@
 use factory_core::*;
 pub mod directs;
 pub mod subagents;
+pub mod statistics;
 pub mod releases;
 pub mod settings_values;
 pub mod provider_usage;

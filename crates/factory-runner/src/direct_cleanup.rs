@@ -29,7 +29,7 @@ async fn discard(client: &FactoryClient, journal: &Journal, args: &Args, registr
         let api=OpenCodeClient::from_registration(effective.opencode_registration.as_ref().context("Missing Direct OpenCode registration")?)?;
         ensure!(execution.runtime.is_none() && execution.endpoint==api.endpoint() && execution.workspace==workspace,
             "Direct runtime or worktree binding changed");
-        crate::archive::delete_final_children(client,&api,&last,&effective,registration).await?;
+        crate::archive::delete_final_children(client,&api,journal,&last,&effective,registration).await?;
     }
     if !job.remove_worktree { return Ok(()); }
     let effective=crate::setup::effective(args,&prepare.command)?;

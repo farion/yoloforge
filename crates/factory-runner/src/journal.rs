@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const SCHEMA_VERSION: u32 = 33;
+pub(crate) const SCHEMA_VERSION: u32 = 34;
 
 mod storage;
 mod checkpoints;
@@ -25,6 +25,7 @@ mod records;
 mod command_inputs;
 mod question_receipts;
 mod archive_outbox;
+pub(crate) mod statistics;
 pub(crate) mod conversation_archive;
 mod plan_bindings;
 #[cfg(test)]
@@ -306,6 +307,12 @@ impl Journal {
                 command_id TEXT PRIMARY KEY REFERENCES commands(id) ON DELETE CASCADE);
                 PRAGMA user_version=33")?;
         }
+        if version < 34 {
+            tx.execute_batch(statistics::DDL)?;
+            // Existing executions are queued below by normal record saves;
+            // no transcript export or Git operation belongs in this migration.
+            tx.execute_batch("PRAGMA user_version=34")?;
+        }
         let json_artifacts: i64 = tx.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE sql IS NOT NULL AND sql LIKE '%json_%'",
             [],
@@ -412,7 +419,10 @@ impl Journal {
     }
 
     pub fn save(&self, record: &Record) -> Result<()> {
-        self.write(|tx| storage::save_record_in(tx, record, true))
+        self.write(|tx| {
+            storage::save_record_in(tx, record, true)?;
+            statistics::enqueue(tx,record)
+        })
     }
 
     pub(crate) fn failed_inbox_cancellation_requested(&self, id: CommandId) -> Result<bool> {

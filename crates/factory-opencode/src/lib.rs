@@ -39,6 +39,8 @@ pub use admission::validate_prompt_input;
 mod interactive;
 pub use interactive::{interactive_turn, InteractiveTurn};
 mod live_output;
+mod statistics;
+pub use statistics::NativeStatisticsPage;
 pub use live_output::LiveOutput;
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]

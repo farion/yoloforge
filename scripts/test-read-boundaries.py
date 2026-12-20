@@ -236,6 +236,23 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("UNIQUE(command_id)", migration)
         self.assertEqual(migration.count("REFERENCES "), 2)
 
+    def test_statistics_migration_follows_automatic_integration_recovery(self):
+        store = source("crates/factoryd/src/store.rs")
+        for previous, current, name in (
+            (151, 152, "automatic_integration_recovery"),
+            (152, 153, "statistics"),
+        ):
+            self.assertIn(
+                f'if version == {previous} {{\n'
+                f'            tx.execute_batch(include_str!("../postgres/{current}_{name}.sql"))?;\n'
+                f'            tx.execute_batch("UPDATE factory_schema SET version={current}")?;\n'
+                f'            version={current};\n'
+                '        }', store)
+            self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
+        self.assertIn("pub const SCHEMA_VERSION: u32 = 153;", store)
+        for module in ("usage_totals", "statistics", "statistics_native"):
+            self.assertIn(f"mod {module};", store)
+
     def test_release_history_is_bounded_and_does_not_transfer_logs(self):
         body = function("crates/factoryd/src/store/releases.rs", "release_overview_page")
         self.assertIn("release_metadata", body)

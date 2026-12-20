@@ -21,10 +21,11 @@ import { RequestSite } from "@opencode/server/request-site";
 import { isAllowedCorsOrigin } from "@opencode/server/cors";
 import { ensurePluginRuntime } from "@opencode/plugin/runtime";
 import { Context, Effect, Layer } from "effect";
-import { HttpMiddleware, HttpRouter } from "effect/http";
+import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { discoveryRoot, scopedDiscovery, serverOptions, locationOptions } from "./scope.js";
 import { nativePlugin } from "./native-runtime.js";
 import { initializePluginRuntime } from "./plugin-runtime.js";
+import { statisticsOverrides, statisticsLog } from "./statistics-runtime.js";
 
 // Do not make an agent's later `opencode` invocations behave as Bun commands.
 delete process.env.BUN_BE_BUN;
@@ -67,6 +68,7 @@ const configuration = makeLocationNode({
 });
 
 const overrides = [
+  ...statisticsOverrides,
   Config.node.replace(configuration),
   // Native instruction discovery already stops at project.directory. Its HOME
   // is our private HOME, so it cannot pick up the user's global instructions.
@@ -89,7 +91,23 @@ const program = Effect.gen(function* () {
   const server = yield* NodeHttpServer.make(() => createServer(), { host: "127.0.0.1", port });
   /** @type {import("@opencode/server/process").Transform} */
   const protectSite = RequestSite.middleware(options);
-  const app = Context.get(context, HttpRouter.HttpRouter).asHttpEffect().pipe(
+  const nativeApp = Context.get(context, HttpRouter.HttpRouter).asHttpEffect();
+  const app = Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const url = new URL(request.url, "http://127.0.0.1");
+    if (url.pathname !== "/factory-statistics") return yield* nativeApp;
+    const authorization = `Basic ${Buffer.from(`opencode:${process.env.OPENCODE_PASSWORD}`).toString("base64")}`;
+    if (request.method !== "GET" || request.headers.authorization !== authorization)
+      return HttpServerResponse.empty({status:401});
+    const session = url.searchParams.get("session");
+    const after = Number(url.searchParams.get("after") ?? "0");
+    if (!session || session.length>200 || !/^ses_[A-Za-z0-9_-]+$/u.test(session) || !Number.isSafeInteger(after) || after < 0)
+      return HttpServerResponse.empty({status:400});
+    return yield* Effect.tryPromise(() => statisticsLog(session,after)).pipe(
+      Effect.map(value => HttpServerResponse.jsonUnsafe(value)),
+      Effect.catchCause(() => Effect.succeed(HttpServerResponse.empty({status:503}))),
+    );
+  }).pipe(
     protectSite,
     HttpMiddleware.compression(),
     HttpMiddleware.cors({ allowedOrigins: (origin) => isAllowedCorsOrigin(origin, options), maxAge: 86400 }),

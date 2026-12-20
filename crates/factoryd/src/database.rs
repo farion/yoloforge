@@ -541,6 +541,21 @@ impl Connection {
     pub fn transaction_with_behavior(&mut self, _: TransactionBehavior) -> Result<Transaction<'_>> {
         self.transaction()
     }
+    pub(crate) fn projection_transaction(&mut self)->Result<Transaction<'_>> {
+        self.execute_batch("BEGIN ISOLATION LEVEL REPEATABLE READ")?;
+        self.projection_guard()
+    }
+    pub(crate) fn projection_ack_transaction(&mut self)->Result<Transaction<'_>> {
+        self.execute_batch("BEGIN ISOLATION LEVEL READ COMMITTED")?;
+        self.projection_guard()
+    }
+    fn projection_guard(&mut self)->Result<Transaction<'_>> {
+        self.in_transaction.set(true);
+        Ok(Transaction {
+            connection:self,finished:false,wake_runners:Default::default(),wake_all:Default::default(),
+            wake_events:Default::default(),wake_sync:Default::default(),created_work:Default::default(),
+        })
+    }
 }
 static NEXT_TEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
