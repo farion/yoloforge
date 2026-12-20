@@ -54,7 +54,7 @@ def checks(scopes, target=None):
             [python, "scripts/test-release-runner-local.py"],
             [python, "scripts/test-android-signing.py"],
             [python, "scripts/test-app-icons.py"],
-            *source_checks(verify_java=True),
+            *source_checks(),
         ])
     if "native" in scopes:
         result.extend((False, command) for command in [

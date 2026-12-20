@@ -184,6 +184,9 @@ class PreflightTests(unittest.TestCase):
         self.assertTrue(all(cmd[0] == preflight.sys.executable for cmd in fast))
         self.assertNotIn("--verify-java", fast[-1])
         self.assertIn((False, [*fast[-1], "--verify-java"]), preflight.checks(preflight.SCOPES))
+        self.assertFalse(any("--verify-java" in command
+                             for _, command in preflight.checks(("source", "native"))),
+                         "Native releases must not require Android's Java toolchain")
 
     def test_integration_requires_both_branches_to_pass(self):
         for source, contracts in [(0, 0), (1, 0), (0, 1), (1, 2)]:
