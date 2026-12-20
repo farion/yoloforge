@@ -43,8 +43,6 @@ const SESSIONS: &str = "WITH roots AS (
 SELECT role,root,id,CASE WHEN state='accepted' AND phase='waiting_input' THEN 'waiting_input'
     WHEN state='accepted' AND phase='finalizing' THEN 'finalizing'
     ELSE state END,created_ms::text AS created_ms FROM roots
-    WHERE role<>'engineer' OR root=(SELECT d.root_command_id FROM release_agents owner
-        JOIN directs d ON d.id=owner.direct_id WHERE owner.project_id=$1)
     ORDER BY role,rank";
 
 // Every turn on the candidate root must be terminal, of the same role and
@@ -53,10 +51,10 @@ SELECT role,root,id,CASE WHEN state='accepted' AND phase='waiting_input' THEN 'w
 const DELETE_SCOPE: &str = "WITH turns AS ({turns})
     INSERT INTO project_agent_session_deletions(root_id,execution_id)
     SELECT t.root,t.id FROM turns t WHERE t.turn=1 AND t.role=$3
-      AND ($3 IN ('engineer','merger') OR EXISTS(SELECT 1 FROM turns newer WHERE newer.turn=1 AND newer.role=t.role AND newer.rowid>t.rowid
+      AND ($3='merger' OR EXISTS(SELECT 1 FROM turns newer WHERE newer.turn=1 AND newer.role=t.role AND newer.rowid>t.rowid
           AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions j WHERE j.root_id=newer.root)))
       AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.root_command_id=t.root AND (
-          ($3<>'engineer' AND d.state='open')
+          d.state='open'
           OR EXISTS(SELECT 1 FROM commands c WHERE c.stream_id=d.stream_id AND c.state IN ('pending','accepted'))
           OR EXISTS(SELECT 1 FROM direct_pending_turns p WHERE p.direct_id=d.id)))
       AND NOT EXISTS(SELECT 1 FROM project_mergers m JOIN commands current ON current.id=m.command_id
@@ -73,12 +71,6 @@ const DELETE_SCOPE: &str = "WITH turns AS ({turns})
               OR a.provider_id=$4 OR c.runner_id<>(SELECT runner_id FROM commands WHERE id=t.id)
               OR EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','answer_queued','rejected'))
               OR EXISTS(SELECT 1 FROM session_prompt_queue q WHERE q.command_id=c.id)))
-      AND NOT EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
-           WHERE $3='engineer' AND COALESCE(a.continuation_root,c.id)=t.root AND (
-               c.id=ANY($5::text[])
-               OR EXISTS(SELECT 1 FROM project_releases r WHERE r.id=c.id AND r.status='running')
-              OR EXISTS(SELECT 1 FROM project_engineer_release_requests q WHERE q.command_id=c.id
-                  AND NOT q.configuration_blocked AND NOT EXISTS(SELECT 1 FROM project_releases r WHERE r.id=c.id))))
       AND NOT EXISTS(SELECT 1 FROM tickets ticket WHERE ticket.project_id=$1 AND ticket.requested_session=t.root
           AND NOT ticket.draft AND factory_intent_lifecycle(ticket.status) NOT IN ('done','cancelled'))
     ON CONFLICT(root_id) DO NOTHING";
@@ -111,16 +103,6 @@ pub(super) fn engineer_deletion(tx: &Connection, project: ProjectId) -> Result<O
         ORDER BY c.rowid LIMIT 1", [project.to_string()],
         |r|r.get::<_,String>(0)).optional()?
         .map(|id|id.parse().map_err(|_|StoreError::Internal)).transpose()
-}
-
-fn engineer_clear_blocker(clearing: bool, active_input: bool, protected_history: bool) -> Option<&'static str> {
-    if clearing {
-        Some("Der Engineer-Verlauf wird gerade geleert. Neue Nachrichten werden danach verarbeitet.")
-    } else if active_input {
-        Some("Leeren ist erst möglich, wenn die laufende Engineer-Arbeit und alle wartenden Nachrichten verarbeitet sind.")
-    } else if protected_history {
-        Some("Leeren ist durch laufende Engineer-Arbeit, wartende Nachrichten oder eine ausstehende Veröffentlichung gesperrt.")
-    } else {None}
 }
 
 fn session_heads_sql() -> String {
@@ -181,29 +163,14 @@ impl Store {
         if !matches!(role, "orchestrator" | "merger" | "memorizer" | "supervisor" | "engineer") { return Err(StoreError::NotFound); }
         self.mutate(body.request_id, &format!("project.agent.cleanup/{project}/{role}"), &body, |tx| {
             super::relational::load_project(tx, project)?;
+            if role == "engineer" {
+                return super::factory_engineer::reset(tx,project,body.request_id);
+            }
             if role == "merger" {
                 super::project_merger::require_idle_cleanup(tx, project)?;
             }
-            if role == "engineer" {
-                if let Some(message)=engineer_clear_blocker(engineer_deletion(tx,project)?.is_some(),false,false) {
-                    return Err(StoreError::Invalid(message));
-                }
-                let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM directs d WHERE d.project_id=$1
-                    AND d.release_agent AND (
-                        EXISTS(SELECT 1 FROM commands c WHERE c.stream_id=d.stream_id AND c.state IN ('pending','accepted'))
-                        OR EXISTS(SELECT 1 FROM direct_pending_turns p WHERE p.direct_id=d.id)
-                        OR EXISTS(SELECT 1 FROM session_prompt_queue q WHERE q.deferred_direct_id=d.id)))",
-                    [project.to_string()],|r|r.get(0))?;
-                if let Some(message)=engineer_clear_blocker(false,active,false) {
-                    return Err(StoreError::Invalid(message));
-                }
-            }
-            let publications = if role == "engineer" {
-                super::project_checks::pending_engineer_publications(tx, project, None)?
-                    .into_iter().map(|command| command.to_string()).collect::<Vec<_>>()
-            } else { Vec::new() };
             let queued = tx.execute(&DELETE_SCOPE.replace("{turns}", TURNS).replace("{role}", ROLE),
-                params![project.to_string(), FACTORY_EXECUTOR_ID, role, factory_protocol::models::CLAUDE_AGENT_ACCESS, publications])?;
+                params![project.to_string(), FACTORY_EXECUTOR_ID, role, factory_protocol::models::CLAUDE_AGENT_ACCESS])?;
             if role == "merger" {
                 let remaining: bool = tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM ({}) heads
                     WHERE role='merger' AND NOT EXISTS(
@@ -216,29 +183,7 @@ impl Store {
                 // Future work starts a fresh native session, never a deleted root.
                 tx.execute("UPDATE project_mergers SET command_id=NULL WHERE project_id=$1", [project.to_string()])?;
             }
-            if role == "engineer" {
-                // All-or-nothing: never clear only the idle part of a history
-                // while another native turn, input or publication still waits.
-                let remaining:bool=tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM ({}) heads
-                    WHERE role='engineer' AND NOT EXISTS(
-                        SELECT 1 FROM project_agent_session_deletions j WHERE j.root_id=heads.root))",
-                    session_heads_sql()),params![project.to_string(),FACTORY_EXECUTOR_ID],|r|r.get(0))?;
-                if remaining && tx.query_row("SELECT EXISTS(SELECT 1 FROM command_agents a
-                    JOIN commands c ON c.id=a.command_id JOIN streams s ON s.id=c.stream_id
-                    WHERE s.project_id=$1 AND a.role='release-agent' AND a.provider_id=$2
-                        AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions j
-                            WHERE j.root_id=COALESCE(a.continuation_root,a.command_id) AND j.complete))",
-                    params![project.to_string(),factory_protocol::models::CLAUDE_AGENT_ACCESS],
-                    |r|r.get::<_,bool>(0))? {
-                    return Err(StoreError::Invalid("Der native Claude-Provider unterstützt das Löschen dieser Session nicht. Der Engineer-Verlauf bleibt erhalten."));
-                }
-                if let Some(message)=engineer_clear_blocker(false,false,remaining) {
-                    return Err(StoreError::Invalid(message));
-                }
-                super::directs::reset_deleted_engineer(tx, project)?;
-            }
-            let cleared_timeline = role == "engineer" && super::releases::clear_engineer_timeline(tx, project)?;
-            if queued == 0 && !cleared_timeline && !matches!(role, "engineer" | "merger") {
+            if queued == 0 && role != "merger" {
                 return Err(StoreError::Invalid("Keine älteren Sessions zum Löschen verfügbar."));
             }
             Ok(())
