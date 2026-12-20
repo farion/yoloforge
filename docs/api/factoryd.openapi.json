@@ -38891,6 +38891,13 @@
       "protocol.ObservedTokenTotals": {
         "type": "object",
         "properties": {
+          "by_intent": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
           "by_session": {
             "type": "object",
             "additionalProperties": {

@@ -243,15 +243,22 @@ class ReadBoundaries(unittest.TestCase):
         self.assertNotIn("reported_tag", body)
         self.assertIn("runs_metadata", body)
 
-    def test_observed_tokens_transfer_aggregates_not_native_history(self):
-        text = source("crates/factoryd/src/store/usage.rs")
-        body = function("crates/factoryd/src/store/usage.rs", "observed_token_totals")
-        self.assertIn("OBSERVED_TOTALS_SQL", body)
-        sql = text.split('const OBSERVED_TOTALS_SQL: &str = "', 1)[1].split('";', 1)[0]
-        self.assertIn("JOIN command_agents a ON a.continuation_root=r.root", sql)
-        self.assertIn("GROUP BY o.root,t.id", sql)
-        self.assertIn("LEAST(SUM(", sql)
-        self.assertNotIn("ORDER BY root NULLS FIRST,created", sql)
+    def test_observed_tokens_are_projected_in_background_not_on_view_requests(self):
+        body = function("crates/factoryd/src/store/usage_totals.rs", "list_token_totals")
+        for forbidden in ["self.0", "prepare(", "query_", "refresh_token_totals", "aggregate("]:
+            self.assertNotIn(forbidden, body)
+        self.assertIn("cache.totals.by_intent", body)
+        self.assertIn("cache.totals.by_session", body)
+        reads = source("crates/factoryd/src/store/desktop_reads.rs")
+        self.assertEqual(reads.count("self.list_token_totals("), 2)
+        for forbidden in ["observed_token_totals(", "execution_totals(", "refresh_token_totals("]:
+            self.assertNotIn(forbidden, reads)
+        worker = source("crates/factoryd/src/main.rs")
+        self.assertIn("spawn_blocking(move ||store.refresh_token_totals())", worker)
+        projection = function("crates/factoryd/src/store/usage_totals.rs", "refresh_token_totals")
+        self.assertIn("cursor==Some(cursor)", projection)
+        self.assertIn("SELECT DISTINCT ON (m.command_id,m.message_id)", projection)
+        self.assertNotIn("prompt_utf8", projection)
 
     def test_list_inputs_are_bounded_before_transfer(self):
         body = function("crates/factoryd/src/store/session_prompt_queue.rs", "delivery_projection")

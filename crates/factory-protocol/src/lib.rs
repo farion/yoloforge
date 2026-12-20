@@ -1008,14 +1008,29 @@ pub struct SetSessionManual {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ObservedTokenTotals {
+    #[serde(default)]
+    pub by_intent: std::collections::BTreeMap<TicketId, u64>,
     pub by_session: std::collections::BTreeMap<CommandId, u64>,
     pub by_execution: std::collections::BTreeMap<CommandId, u64>,
 }
 
 impl ObservedTokenTotals {
     fn is_empty(&self) -> bool {
-        self.by_session.is_empty() && self.by_execution.is_empty()
+        self.by_intent.is_empty() && self.by_session.is_empty() && self.by_execution.is_empty()
     }
+}
+
+#[test]
+fn token_totals_preserve_intent_only_payloads_and_accept_older_servers() {
+    let ticket=TicketId::new();
+    let mut totals=ObservedTokenTotals::default();
+    assert!(totals.is_empty());
+    totals.by_intent.insert(ticket,123);
+    assert!(!totals.is_empty());
+    let encoded=serde_json::to_string(&totals).unwrap();
+    assert_eq!(serde_json::from_str::<ObservedTokenTotals>(&encoded).unwrap().by_intent[&ticket],123);
+    assert!(serde_json::from_str::<ObservedTokenTotals>(r#"{"by_session":{},"by_execution":{}}"#)
+        .unwrap().by_intent.is_empty());
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

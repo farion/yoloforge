@@ -586,7 +586,7 @@ pub(crate) fn status_badge(ui: &mut egui::Ui, text: String, color: Color32, anim
 }
 
 pub fn token_label(tokens: Option<u64>) -> Option<String> {
-    let tokens = tokens.filter(|&tokens| tokens > 0)?;
+    let tokens = tokens?;
     let digits = tokens.to_string();
     let mut label = String::new();
     for (index, digit) in digits.bytes().enumerate() {

@@ -61,6 +61,11 @@ final class ProjectAutomation {
             jobs.replaceAll((source,rows)->ConversationHistory.orderedWindow(List.of(rows)));
             return jobs;
         }
+        List<ConversationHistory.Message> orderedMessages(){
+            List<ConversationHistory.Message> rows=new ArrayList<>();
+            agentMessages().values().forEach(rows::addAll);
+            return rows;
+        }
         boolean complete(){return metadata!=null&&"integrated".equals(IntentFlow.child(metadata,"progress").optString("status"));}
         String title(){
             if(metadata==null){
