@@ -252,8 +252,9 @@ pub(super) fn reset(tx: &Transaction<'_>, project: ProjectId, request: RequestId
             last_command_id:last.parse().map_err(|_|StoreError::Internal)?,
             session_id:agent_session_id(root),reason:"Neue Engineer-Session angefordert".into(),
             closed_unix_ms:crate::unix_ms()};
-        sessions::write_closure(tx,&closure,sessions::ClosureConflict::Keep)?;
-        event(tx,"session.closed",root.to_string(),&closure)?;
+        if sessions::write_closure(tx,&closure,sessions::ClosureConflict::Keep)? > 0 {
+            event(tx,"session.closed",root.to_string(),&closure)?;
+        }
     }
     tx.execute("DELETE FROM session_prompt_queue WHERE command_id IN (
         SELECT c.id FROM commands c JOIN command_agents a ON a.command_id=c.id

@@ -257,7 +257,7 @@ fn configure(store: &Store, execution: &Execution, api: &str, claude: Option<&Pa
                 serde_json::json!({"command":key,"token":grant.token,"publish":grant.publish,"engineer":is_engineer(command),
                     "endpoint":format!("{api}/values-runtime/{}/{}",command.runner_id,command.id)})
             },
-            None=>serde_json::json!({"command":key}),
+            None=>serde_json::json!({"command":key,"engineer":is_engineer(command)}),
         };
         write_config_file(&file,&serde_json::to_vec(&value)?)?;
     }
