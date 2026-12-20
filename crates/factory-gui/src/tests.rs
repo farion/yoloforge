@@ -3181,6 +3181,71 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
 }
 
 #[test]
+fn engineer_result_follows_its_own_prompt_and_precedes_the_next_prompt_during_archive_delay() {
+    use factory_protocol::directs::{Direct,DirectSelection,DirectState};
+    for size in [egui::vec2(820.,720.),egui::vec2(1360.,900.)] {
+        let mut app=fixture();
+        let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        snapshot.server_capabilities.push(factory_protocol::directs::CAPABILITY.into());
+        let command=&mut snapshot.commands[0];
+        command.state=CommandState::Succeeded;
+        command.agent_spec.as_mut().unwrap().role=factory_protocol::releases::AGENT_ROLE.into();
+        let answer="Antwort zum aktuellen Prompt";
+        command.result=Some(CommandOutput::Agent {agent:AgentProgress {
+            session_id:command.session_id(),message_id:agent_message_id(command.id),
+            phase:AgentPhase::Succeeded,summary:answer.into(),
+        }});
+        let command=command.clone();
+        let direct=Direct {queue_wait:None,decision_pending:false,
+            id:CommandId::new(),project_id:snapshot.projects[0].id,reference:None,release_agent:true,
+            state:DirectState::Open,created_unix_ms:1,stream_id:Some(command.stream_id),
+            selection:Some(DirectSelection {runner_id:command.runner_id,model:None,optional_mcps:None}),
+            root_command_id:Some(command.session_root()),current_command_id:Some(command.id),preparation_failed:false,
+        };
+        snapshot.directs.push(direct.clone());
+        app.open_direct(&direct);
+        app.tabs[0].execution_details.insert(command.id,command.clone());
+        let current="Aktueller Engineer-Auftrag";
+        let later="Nächster Engineer-Auftrag";
+        app.queued_session_prompts.insert((direct.id,1),(None,Some(command.id),
+            crate::conversation::SubmittedPrompt::new(current,std::iter::empty())));
+        app.queued_session_prompts.insert((direct.id,2),(None,Some(CommandId::new()),
+            crate::conversation::SubmittedPrompt::new(later,std::iter::empty())));
+        let ctx=app.backend.context().clone();
+        let render=|app:&mut App| {
+            let mut text=Vec::new();
+            for _ in 0..3 {
+                let output=ctx.run(egui::RawInput {
+                    screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),..Default::default()
+                },|ctx|app.draw_shell(ctx));
+                text.clear();
+                for shape in output.shapes {shape_text(&shape.shape,&mut text);}
+            }
+            text
+        };
+        let text=render(&mut app);
+        let position=|needle:&str|text.iter().position(|line|line==needle)
+            .unwrap_or_else(||panic!("Missing {needle}: {text:?}"));
+        assert!(position(current)<position(answer),"{text:?}");
+        assert!(position(answer)<position(later),"{text:?}");
+        app.tabs[0].archives.insert(command.id,[
+            json!({"id":agent_message_id(command.id),"type":"user","text":current}),
+            json!({"id":"native-answer","type":"assistant","finish":"stop",
+                "model":{"id":"gpt-6.1-sol"},"time":{"created":1000,"completed":2000},
+                "content":[{"type":"text","text":answer}]}),
+        ].into_iter().enumerate().map(|(index,message)|Arc::new(ArchivedMessage {
+            sequence:index as u64+1,sample_revision:1,captured_unix_ms:1,message,
+        })).collect());
+        let text=render(&mut app);
+        for needle in [current,answer,later,"gpt-6.1-sol · 1.0s"] {
+            assert_eq!(text.iter().filter(|line|line.as_str()==needle).count(),1,"{text:?}");
+        }
+        assert_eq!(app.queued_session_prompts.len(),1,"Native history replaces only its own receipt");
+    }
+}
+
+#[test]
 fn engineer_transcript_keeps_instructions_after_their_prompt_despite_conflicting_clocks() {
     use factory_protocol::directs::{Direct, DirectSelection, DirectState};
     let mut app = fixture();
