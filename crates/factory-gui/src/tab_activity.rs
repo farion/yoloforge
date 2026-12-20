@@ -359,7 +359,7 @@ mod tests {
         let direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(), project_id: s.projects[0].id,
             state: DirectState::Open, stream_id: Some(command.stream_id), created_unix_ms: 1,
             root_command_id: Some(command.id), current_command_id: Some(command.id), reference: None,
-            selection: None, preparation_failed: false, release_agent: false };
+            selection: None, preparation_failed: false, release_agent: true };
         s.directs.push(direct.clone());
         app.open_direct(&direct);
         let request = ready_read(&mut app);
