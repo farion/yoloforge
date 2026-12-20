@@ -156,6 +156,15 @@ Session ohne offene Fragen voraussetzen. Bereits vorhandene Nachrichten werden
 nicht erneut ausgeführt. Die unterbrechbare Zustellung bleibt mit `resume=false`
 gestuft, sodass ein Nutzerstopp auch während dieses Wiederanlaufs wirksam bleibt.
 
+Der Factory-Engineer überträgt vor seiner Abschlussquittung den aktuellen nativen
+Verlaufsschwanz samt ursprünglichem Nutzerprompt und Antwortmetadaten. Liegt der
+Prompt außerhalb der begrenzten Live-Seite, wird genau diese native Nachricht
+ergänzt; der vollständige Historienexport läuft weiterhin separat. Desktop ordnet
+eine vorläufig angezeigte Eingabe anhand ihrer Ausführung vor deren Ergebnis ein,
+spätere Eingaben dahinter. Eine neue wartende Eingabe darf die bereits fertige
+Antwort nicht ausblenden. Sobald die nativen Nachrichten eintreffen, ersetzen sie
+die vorläufigen Einträge ohne doppelte Antwort oder vertauschte Reihenfolge.
+
 Der Live-Kanal eines Implementers wird erst nach Übertragung des vollständigen
 nativen Antwortendes geschlossen. Das gilt auch für manuelle Fortsetzungen
 innerhalb eines Intents: `manual_turn` macht daraus keinen Agenten mit der Rolle
