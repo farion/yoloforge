@@ -123,6 +123,16 @@ mod indexed_context_tests {
         app.view_intent_run(intent, Some(next.id));
         let reopened = frame(&mut app);
         assert!(!reopened.iter().any(|text| text == "Previous migration summary"));
+        // Native history is not hidden: the old answer stays before the new
+        // prompt once its archive arrives, rather than becoming a tail fallback.
+        app.tabs[0].archives.insert(source.id, vec![std::sync::Arc::new(ArchivedMessage {
+            sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+            message: serde_json::json!({"id":"previous-answer","type":"assistant","text":"Previous migration summary"}),
+        })]);
+        let text = frame(&mut app);
+        assert_eq!(text.iter().filter(|text| text.as_str() == "Previous migration summary").count(), 1);
+        assert!(text.iter().position(|text| text == "Previous migration summary")
+            < text.iter().position(|text| text == "Continue with header widgets"));
     }
 
     #[test]
