@@ -15,6 +15,7 @@ const ENGINEER_PUBLICATION_FACTS: &str = "SELECT c.id,d.current_command_id,
         SELECT 1 FROM factory_engineer_origins old WHERE old.direct_id=d.id AND old.previous_command_id=c.id)
     JOIN command_agents a ON a.command_id=c.id
     WHERE owner.project_id=$1 AND c.kind='run_agent' AND c.state='succeeded' AND a.role='release-agent'
+        AND c.runner_id<>'00000000-0000-0000-0000-000000000001'
         AND ($2::text IS NULL OR c.runner_id=$2)
     ORDER BY c.rowid";
 

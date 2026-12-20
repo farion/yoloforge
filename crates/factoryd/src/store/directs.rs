@@ -908,6 +908,7 @@ pub(super) fn advance(tx: &Transaction<'_>, direct: &mut Direct) -> Result<bool>
     // The Runner publishes from the Engineer's live checkout. Keep the
     // finished turn current until its commit has been captured.
     let awaiting_publication = direct.release_agent && current.kind == CommandKind::RunAgent
+        && !super::factory_engineer::is_factory(&current)
         && current.state == CommandState::Succeeded
         && !tx.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_publications WHERE command_id=$1)",
             [current.id.to_string()], |r| r.get::<_, bool>(0))?;
