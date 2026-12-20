@@ -202,7 +202,33 @@ pub(crate) fn receive_task(app:&mut App, project:ProjectId, integration:u64, res
         d.insert_temp(egui::Id::new(("task-git-loading",project,integration)),false);
         d.insert_temp(egui::Id::new(("task-git-error",project,integration)),result.as_ref().err().map(|e|e.message.clone()));
     });
+    if let Ok(view)=&result {
+        for tab in app.tabs.iter_mut().filter(|tab|tab.project==project && tab.intent.is_some()
+            && tab.merger_tasks.iter().any(|task|task.integration==integration)) {
+            merge_journal(tab,view);
+        }
+    }
     if result.is_ok() {receive(app,project,result);}
+}
+
+fn merge_journal(tab:&mut crate::app::SessionTab,view:&MergerView) {
+    for git in &view.git_operations {
+        if !tab.merger_git.iter().any(|g|g.sequence==git.sequence) {tab.merger_git.push(std::sync::Arc::new(git.clone()));}
+    }
+    for event in &view.integration_events {
+        if !tab.merger_events.iter().any(|e|e.sequence==event.sequence) {tab.merger_events.push(std::sync::Arc::new(event.clone()));}
+    }
+}
+
+/// Reuse the project Integrator's model and renderer, never the Intent event log.
+pub(crate) fn prepare_intent(app:&mut App,index:usize) {
+    let Some(view)=app.tabs[index].intent.and_then(|id|app.intent_integrations.get(&id))
+        .and_then(|integration|integration.timeline.as_ref()).cloned() else {return;};
+    let tab=&mut app.tabs[index];
+    tab.merger_tasks=view.tasks.clone();
+    tab.merger_validations=view.validations.iter().cloned().map(std::sync::Arc::new).collect();
+    tab.merger_handoffs=view.handoffs.clone();
+    merge_journal(tab,&view);
 }
 
 pub(crate) fn tick(app: &mut App) {
@@ -410,7 +436,7 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
     }
     let preparing=tab.merger_preparing || tab.merger_blocker.is_some();
     if preparing {incoming.push("workspace".into());groups.entry("workspace".into()).or_default();}
-    let order_id=egui::Id::new(("integrator-task-order",project));
+    let order_id=egui::Id::new(("integrator-task-order",project,tab.intent));
     let mut order=ui.data(|d|d.get_temp::<Vec<String>>(order_id)).unwrap_or_default();
     for task in &tasks {
         for command in &task.commands {

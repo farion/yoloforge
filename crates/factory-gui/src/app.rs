@@ -609,6 +609,10 @@ impl SessionTab {
         for command in self.phase_commands.values() {
             if !runs.iter().any(|c| c.id == command.id) { runs.push(command); }
         }
+        for command in snapshot.into_iter().flat_map(|s|&s.commands).filter(|command|
+            self.merger_tasks.iter().any(|task|task.commands.contains(&command.id))) {
+            if !runs.iter().any(|c|c.id==command.id) {runs.push(command);}
+        }
         runs.retain(|c| matches!(intent_run_stage(c), "Integrator" | "Git Merge"));
         runs.sort_by_key(|c| (c.created_unix_ms, c.id));
         runs

@@ -2565,8 +2565,8 @@ impl App {
         }
         let intent=self.tabs[index].intent;
         let show_details = self.session_shows_intent_details(index);
-        if let Some(ticket) = intent.filter(|_| self.tabs[index].showing_intent_integrator(self.snapshot.as_deref())) {
-            crate::project_agents::refresh_intent_log(self, ui, ticket, "integrator");
+        if self.tabs[index].showing_intent_integrator(self.snapshot.as_deref()) {
+            crate::project_merger_view::prepare_intent(self,index);
         }
         if let Some((id, snapshot)) = intent.zip(self.snapshot.clone()) {
             if let Some(ticket) = snapshot.tickets.iter().find(|ticket| ticket.id == id).filter(|_| show_details) {
@@ -3770,20 +3770,8 @@ impl App {
         let mut log_older = None;
         let mut log_pending = false;
         let mut log_error = None;
-        if let Some(ticket) = integrator {
-            let mut steps = Vec::new();
-            if let Some(integration) = &intent_integration {
-                steps.extend(crate::project_merger_view::intent_steps(integration));
-            }
-            if let Some(log) = crate::project_agents::integrator_log(self, ticket) {
-                log_pending = log.pending.is_some();
-                log_error = log.error.clone();
-                if let Some(page) = &log.page {
-                    log_older = page.next_before;
-                    steps.extend(page.entries.iter().cloned().map(crate::project_merger_view::TimelineStep::IntentLog));
-                }
-            }
-            rows=conversation::interleave_factory_steps(rows,steps);
+        if integrator.is_some() {
+            rows=conversation::interleave_factory_steps(rows,crate::project_merger_view::timeline_steps(tab));
         }
         let mut submitted = if integrator.is_none() { self.submitted_session_prompts(index) } else { Default::default() };
         // A newly assigned Intent phase can initially contain just the queued
@@ -3882,7 +3870,7 @@ impl App {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
             }
-            if merger_tab {
+            if merger_tab || integrator.is_some() {
                 toggled_activity|=crate::project_merger_view::show_tasks(ui,self,index,&rows);
             } else {
             list.list.ui_custom_layout(ui, display_rows.len(), |ui, index| {
@@ -3942,11 +3930,11 @@ impl App {
             for (ticket, draft) in created {
                 crate::directs::saved_intent_link(ui, self, ticket, draft);
             }
-            if let Some((label, color)) = integration_result {
+            if let Some((label, color)) = integration_result.filter(|_|integrator.is_none()) {
                 conversation::transcript_text(ui, |ui| ui.colored_label(color, label));
-            } else if let Some(integration) = &intent_integration {
+            } else if let Some(integration) = &intent_integration.filter(|_|integrator.is_none()) {
                 crate::project_merger_view::show_intent_progress(ui,integration);
-            } else if let Some((_,state,git)) = integration_run {
+            } else if let Some((_,state,git)) = integration_run.filter(|_|integrator.is_none()) {
                 conversation::transcript_text(ui, |ui| {
                     ui.colored_label(MUTED,crate::project_merger_view::intent_step_command_label(state,git));
                 });
