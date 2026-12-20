@@ -77,7 +77,7 @@ pub(super) fn server(snapshot: Option<&Snapshot>, online: bool) -> Compatibility
     if server.server_capabilities.is_empty() {
         return Compatibility::unknown(crate::tr!("Server meldet keine Funktionsliste."));
     }
-    let missing: Vec<_> = [TARGET_GIT_CAPABILITY, RUNNER_RESTART_CAPABILITY]
+    let missing: Vec<_> = [TARGET_GIT_CAPABILITY]
         .into_iter()
         .filter(|cap| !server.server_capabilities.iter().any(|v| v == cap))
         .collect();
@@ -92,7 +92,7 @@ pub(super) fn server(snapshot: Option<&Snapshot>, online: bool) -> Compatibility
         };
     }
     Compatibility { state: State::Compatible, label: crate::tr!("Desktop kompatibel"),
-        detail: crate::tr!("Protokoll sowie Git-Recovery und Runner-Neustart passen zum Desktop. Unterschiedliche Versionsnummern sind erlaubt.").into() }
+        detail: crate::tr!("Protokoll und Git-Recovery passen zum Desktop. Unterschiedliche Versionsnummern sind erlaubt.").into() }
 }
 
 fn required(snapshot: &Snapshot, command: &RunnerCommand) -> Vec<&'static str> {
@@ -252,7 +252,6 @@ mod tests {
         s.server_version = "0.1.5".into();
         s.server_capabilities = vec![
             TARGET_GIT_CAPABILITY.into(),
-            RUNNER_RESTART_CAPABILITY.into(),
         ];
         s.runners[0].version = "0.1.5".into();
         s.runners[0].capabilities = vec![

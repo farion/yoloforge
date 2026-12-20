@@ -907,23 +907,12 @@ impl Dialog {
                     return;
                 }
                 if let Self::RestartLocalRunner { id, name } = self {
-                  let blocked = app.snapshot.as_ref().is_none_or(|s| crate::local_runners::restart_blocked(s, *id));
-                  let recovery_start = app.snapshot.as_ref()
-                      .is_some_and(|s| crate::local_runners::recovery_start_available(s, *id));
-                  let admin = app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin);
-                   let incompatible = app.snapshot.as_deref()
-                       .is_some_and(|s| !server_supports(s, RUNNER_RESTART_CAPABILITY));
                    let _body = egui::ScrollArea::vertical().id_salt((modal_id, "body"))
                       .max_height((body_height - 72.0).max(24.0)).auto_shrink([false, true])
                       .show(ui, |ui| {
                           ui.label(crate::tr!("„{name}“ mit der installierten Runner-Version neben dieser GUI neu starten?", name = name));
                           ui.label(crate::tr!("Runner-Identität, Zugang, Journal und Arbeitsdaten bleiben erhalten. Eingereihte Aufträge werden danach fortgesetzt."));
-                          if recovery_start {
-                              ui.label(crate::tr!("Der Runner wird nur gestartet, wenn er lokal bereits beendet ist. Offene Aufträge bleiben zur Wiederaufnahme erhalten."));
-                          } else if blocked {
-                              ui.label(crate::tr!("Vor dem Neustart müssen die Aufträge dieses Runners abgeschlossen oder beendet werden."));
-                          }
-                          if !admin { ui.label(crate::tr!("Für den Runner-Neustart ist ein Admin-Zugang erforderlich.")); }
+                           ui.label(crate::tr!("Laufende Arbeit wird beim Neustart unterbrochen und danach aus dem vorhandenen Journal wieder aufgenommen."));
                        });
                    #[cfg(test)]
                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-runner-restart-body"), (_body.inner_rect, _body.content_size)));
@@ -932,18 +921,15 @@ impl Dialog {
                    let footer_bottom = ui.cursor().top() + design::SETTINGS_FOOTER_HEIGHT;
                    design::settings_footer(ui, footer_bottom, |ui| {
                        let confirm = design::button(ui,
-                            egui::Button::new(if recovery_start { crate::tr!("Runner starten") } else { crate::tr!("Runner neu starten") }),
-                            design::offline(app.online).or(design::incompatible(incompatible))
-                                .or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
-                                .or((blocked && !recovery_start).then_some(crate::tr!("Vor dem Neustart müssen die Aufträge dieses Runners abgeschlossen oder beendet werden.")))
-                                .or(design::pending(app.local_runners_busy)));
+                             egui::Button::new(crate::tr!("Runner neu starten")),
+                             design::pending(app.local_runners_busy));
                       #[cfg(test)]
                       ui.ctx().data_mut(|d| {
                           d.insert_temp(egui::Id::new("test-runner-restart-confirm"), confirm.rect);
                           d.insert_temp(egui::Id::new("test-runner-restart-confirm-enabled"), confirm.enabled());
                       });
                        if confirm.clicked() {
-                          app.manage_local_runners(crate::local_runners::Action::Restart { id: *id, recovery_start });
+                           app.manage_local_runners(crate::local_runners::Action::Restart { id: *id });
                           close = true;
                       }
                       if ui.button(crate::tr!("Abbrechen")).clicked() { close = true; }

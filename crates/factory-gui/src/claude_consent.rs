@@ -152,7 +152,7 @@ mod tests {
         let id = snapshot.runners[0].id;
         snapshot.commands[0].state = factory_core::CommandState::Accepted;
         snapshot.server_capabilities.clear();
-        assert!(crate::local_runners::restart_blocked(snapshot, id));
+        assert!(crate::local_runners::busy(snapshot, id));
         app.local_runners = vec![serde_json::from_value(serde_json::json!({
             "id":id,"server":app.server,"name":"Busy Runner","device":null
         })).unwrap()];
@@ -176,8 +176,6 @@ mod tests {
     fn rows_include_factory_offline_remote_and_all_local_runners_without_writing_consent() {
         let mut app = crate::tests::fixture();
         app.server = crate::persistence::LOCAL_FACTORY_URL.into();
-        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-            .server_capabilities.push(factory_core::RUNNER_RESTART_CAPABILITY.into());
         let login = tempfile::tempdir().unwrap();
         let local = RunnerId::new();
         let remote = RunnerId::new();

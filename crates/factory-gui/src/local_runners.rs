@@ -906,7 +906,7 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                             if claude_restart_pending(&root, runners[index].id, running)? {
                                 // Automatic provider setup stays idle-only. An explicit
                                 // user-requested restart never uses this background policy.
-                                if client.runner_work_status(restarting.id).await?.busy {
+                                if client.runner_work_status(runners[index].id).await?.busy {
                                     return Err(RestoreDeferred.into());
                                 }
                                 let mut restarting = runners[index].clone();

@@ -644,9 +644,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 managed.iter().map(|r| (runner_key(r.id), r.id)).collect()
             } else { vec![] };
             let loading = runner_loading(app, now);
-            let restart_incompatible = app.snapshot.as_deref()
-                .is_some_and(|s| !server_supports(s, RUNNER_RESTART_CAPABILITY));
-            if let Some(action) = graph(ui, "all", &infra, &removable, &loading, restart_incompatible) {
+            if let Some(action) = graph(ui, "all", &infra, &removable, &loading) {
                 let id = match action {
                     RunnerNodeAction::Details(id) => {
                         if let Some(node) = infra.columns.iter().flat_map(|(_, nodes)| nodes).find(|node| node.id == runner_key(id)) {
@@ -742,7 +740,7 @@ fn local_runner_route(server: Rect, runner: Rect, row: usize, rows: usize) -> [P
     [start, Pos2::new(right, start.y), Pos2::new(right, end.y), end]
 }
 
-fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, RunnerId)], loading: &[(String, &str)], restart_incompatible: bool) -> Option<RunnerNodeAction> {
+fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, RunnerId)], loading: &[(String, &str)]) -> Option<RunnerNodeAction> {
     let mut remove = None;
     if graph.columns.iter().all(|(_, nodes)| nodes.is_empty()) {
         ui.colored_label(
@@ -1075,22 +1073,14 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-local-runner-remove", *runner)), button.rect));
             if button.clicked() { remove = Some(RunnerNodeAction::Remove(*runner)); }
              let restart_id = ui.id().with(("restart-local-runner", runner));
-             let restart = if restart_incompatible {
-                 ui.new_child(egui::UiBuilder::new().id_salt(restart_id).max_rect(restart_rect).disabled())
-                     .interact(restart_rect, restart_id, Sense::click())
-             } else {
-                 ui.interact(restart_rect, restart_id, Sense::click())
-             };
-             let restart = crate::design::server_compatibility_tooltip(
-                 restart.on_hover_cursor(egui::CursorIcon::PointingHand)
-                     .on_hover_text(crate::tr!("Lokalen Runner neu starten")),
-                 restart_incompatible,
-             );
+             let restart = ui.interact(restart_rect, restart_id, Sense::click())
+                 .on_hover_cursor(egui::CursorIcon::PointingHand)
+                 .on_hover_text(crate::tr!("Lokalen Runner neu starten"));
             ui.painter().circle_filled(restart_rect.center(), 13.0,
                 if restart.hovered() { crate::design::HOVER_FILL } else { Color32::from_rgb(29, 34, 43) });
             ui.painter().text(restart_rect.center(), egui::Align2::CENTER_CENTER,
                  egui_phosphor::regular::ARROWS_CLOCKWISE, FontId::proportional(14.0),
-                 if restart_incompatible { MUTED } else { ui.visuals().text_color() });
+                 ui.visuals().text_color());
              restart.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, restart.enabled(), crate::tr!("Lokalen Runner neu starten")));
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-local-runner-restart", *runner)), restart.rect));
@@ -1710,7 +1700,7 @@ mod tests {
         app.settings.page = crate::model::Page::Infrastructure;
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.server_version = "0.1.5".into();
-        snapshot.server_capabilities = vec![TARGET_GIT_CAPABILITY.into(),RUNNER_RESTART_CAPABILITY.into()];
+        snapshot.server_capabilities = vec![TARGET_GIT_CAPABILITY.into()];
         snapshot.runners[0].version = "0.1.5".into();
         snapshot.runners[0].capabilities = vec!["target-git-v1".into()];
         snapshot.runners[0].opencode = OpenCodeStatus::Ready { version:"2.4.1".into() };
@@ -1837,7 +1827,6 @@ mod tests {
         let _ = render(&mut app, crate::tests::click_events(restart.center()));
         assert!(app.dialog.is_none(), "Clicking the disabled restart icon must not open another dialog (Runner details open: {})",
             matches!(app.dialog, Some(crate::dialogs::Dialog::RunnerDetails(_))));
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(RUNNER_RESTART_CAPABILITY.into());
         let _ = render(&mut app, vec![]);
         let _ = render(&mut app, crate::tests::click_events(restart.center()));
         assert!(matches!(app.dialog, Some(crate::dialogs::Dialog::RestartLocalRunner { id: selected, .. }) if selected == id));
@@ -1956,7 +1945,6 @@ mod tests {
         let id = app.snapshot.as_ref().unwrap().runners[0].id;
         app.access = Some(factory_protocol::AccessView { role: DeviceRole::Admin, device_id: None, runner_id: None });
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.server_capabilities.push(RUNNER_RESTART_CAPABILITY.into());
         snapshot.commands[0].state = CommandState::Pending;
         snapshot.commands[0].agent_progress = None;
         snapshot.streams[0].status = StreamState::Queued;
