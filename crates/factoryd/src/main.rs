@@ -217,6 +217,7 @@ async fn main() -> Result<()> {
             }
         })
     };
+    let sync_store = store.clone();
     let scheduler_wakeup = store.scheduler_wakeup();
     let statistics_worker = {
         let store = store.clone();
@@ -312,6 +313,8 @@ async fn main() -> Result<()> {
     if !merger.is_finished() {let _ = merger.await;}
     let _ = purge_worker.await;
     let _ = token_worker.await;
+    // A project event might never arrive after the shutdown signal, so end the worker's wait.
+    sync_store.stop_sync_work();
     let _ = observation_worker.await;
     let _ = statistics_worker.await;
     if let Some(push) = push {

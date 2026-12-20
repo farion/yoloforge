@@ -9,12 +9,14 @@ pub(crate) struct SyncWork {
     changed: Notify,
     events: watch::Sender<RequestId>,
     desktops: Mutex<BTreeMap<RequestId, Instant>>,
+    stopped: std::sync::atomic::AtomicBool,
 }
 
 impl Default for SyncWork {
     fn default() -> Self {
         Self { projects: Default::default(), changed: Notify::new(),
-            events: watch::channel(RequestId::new()).0, desktops: Default::default() }
+            events: watch::channel(RequestId::new()).0, desktops: Default::default(),
+            stopped: Default::default() }
     }
 }
 
@@ -24,6 +26,12 @@ impl SyncWork {
         let projects = projects.into_iter().collect::<BTreeSet<_>>();
         pending.extend(projects);
         if !pending.is_empty() { self.changed.notify_one(); }
+    }
+
+    /// Ends the consumer's wait at shutdown: a project event might never arrive after it.
+    pub(crate) fn stop(&self) {
+        self.stopped.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.changed.notify_one();
     }
 
     pub(crate) fn signal(&self) { self.events.send_replace(RequestId::new()); }
@@ -47,7 +55,7 @@ impl SyncWork {
         loop {
             self.changed.notified().await;
             let batch = std::mem::take(&mut *self.projects.lock().unwrap());
-            if !batch.is_empty() { return batch; }
+            if !batch.is_empty() || self.stopped.load(std::sync::atomic::Ordering::Relaxed) { return batch; }
         }
     }
 }
@@ -72,6 +80,20 @@ async fn stateless_sync_events_coalesce_and_survive_running_work() {
     assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(next.as_mut().poll(cx).is_pending())).await);
     work.enqueue([project]);
     assert_eq!(next.await, BTreeSet::from([project]));
+}
+
+#[tokio::test]
+async fn stateless_stop_ends_the_wait_without_a_project_event() {
+    use std::future::Future;
+    let work = SyncWork::default();
+    let mut idle = std::pin::pin!(work.next());
+    assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(idle.as_mut().poll(cx).is_pending())).await);
+    work.stop();
+    assert!(idle.await.is_empty());
+    // A consumer that was busy during the stop returns at its next wait.
+    let busy = SyncWork::default();
+    busy.stop();
+    assert!(busy.next().await.is_empty());
 }
 
 #[test]

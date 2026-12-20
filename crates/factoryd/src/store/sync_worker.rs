@@ -31,6 +31,8 @@ impl Store {
         Ok(())
     }
 
+    pub fn stop_sync_work(&self) { self.0.work_wakeups.sync.stop(); }
+
     pub async fn next_sync_work(&self) -> std::collections::BTreeSet<ProjectId> {
         self.0.work_wakeups.sync.next().await
     }
