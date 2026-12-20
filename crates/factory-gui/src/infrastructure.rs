@@ -1970,6 +1970,11 @@ mod tests {
         Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.clear();
         let _ = ctx.run(egui::RawInput::default(), |ctx| { assert!(!dialog.show(ctx, &mut app)); });
         assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new("test-runner-restart-confirm-enabled"))), Some(true));
+        for state in [StreamState::WaitingInput, StreamState::Paused, StreamState::Pausing, StreamState::Blocked] {
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).streams[0].status = state;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| { assert!(!dialog.show(ctx, &mut app)); });
+            assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new("test-runner-restart-confirm-enabled"))), Some(true));
+        }
         assert!(app.settings.pending.is_empty());
         assert!(!app.local_runners_busy);
     }

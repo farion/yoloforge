@@ -517,7 +517,11 @@ async fn confirm_start(runner: &LocalRunner, expected: Option<InstanceId>) -> Re
     // Process replacement is confirmed locally, even while Factory is offline.
     let deadline = started + Duration::from_secs(15);
     loop {
-        if find_process(runner, &root)?.is_none() {
+        let running = find_process(runner, &root)?.is_some();
+        if running && expected.is_none() {
+            return Ok(());
+        }
+        if !running {
             if started.elapsed() < Duration::from_secs(2) {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
