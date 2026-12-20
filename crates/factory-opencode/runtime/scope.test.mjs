@@ -1,7 +1,30 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import path from "node:path";
-import { contains, discoveryRoot, scopedDiscovery, serverOptions } from "./scope.js";
+import { createHash } from "node:crypto";
+import { contains, discoveryRoot, scopedDiscovery, serverOptions, locationConfigFile, locationOptions } from "./scope.js";
+
+test("central sessions explicitly load private location configs without enabling project discovery", () => {
+  const config = path.resolve("private/config/opencode");
+  const engineer = path.resolve("factory-engineer/project/repository");
+  const other = path.resolve("factory-engineer/other/repository");
+  const options = locationOptions(config, engineer, false);
+  assert.deepEqual(options, { project: false, system: false, claude: false,
+    file: locationConfigFile(config, engineer) });
+  assert.equal(path.dirname(options.file), path.join(config, "locations"));
+  assert.notEqual(options.file, locationOptions(config, other, false).file);
+  assert.notEqual(options.file, path.join(path.dirname(engineer), "opencode.json"));
+  assert.deepEqual(locationOptions(config, engineer, true), { project: true, system: false, claude: true });
+});
+
+test("Windows location keys match Rust canonical device, drive and UNC paths", () => {
+  const config = path.resolve("private/config");
+  const expected = key => path.join(config, "locations", `${createHash("sha256").update(key).digest("hex")}.json`);
+  assert.equal(locationConfigFile(config, String.raw`\\?\C:\Factory\repository`, "win32"), expected("c:/Factory/repository"));
+  assert.equal(locationConfigFile(config, String.raw`C:\Factory\repository`, "win32"), expected("c:/Factory/repository"));
+  assert.equal(locationConfigFile(config, String.raw`\\?\UNC\server\share\repository`, "win32"), expected("//server/share/repository"));
+  assert.equal(locationConfigFile(config, "/factory/repository", "linux"), expected("/factory/repository"));
+});
 
 test("both runtimes retain the CLI database and use only the explicit private configuration", () => {
   const config = path.resolve("private/config/opencode");

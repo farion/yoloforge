@@ -43,6 +43,22 @@ pub fn location_config_file(config_directory: &Path, workspace: &Path) -> Result
     Ok(config_directory.join("locations").join(format!("{:x}.json",Sha256::digest(directory.as_bytes()))))
 }
 
+#[test]
+fn factory_location_configuration_is_private_canonical_and_workspace_specific() {
+    let temp=tempfile::tempdir().unwrap();
+    let config=temp.path().join("private/config");
+    let workspace=temp.path().join("factory-engineer/project/repository");
+    let other=temp.path().join("factory-engineer/other/repository");
+    fs::create_dir_all(&workspace).unwrap();
+    fs::create_dir_all(&other).unwrap();
+    let file=location_config_file(&config,&workspace).unwrap();
+    assert_eq!(file.parent().unwrap(),config.join("locations"));
+    assert_eq!(file,location_config_file(&config,&workspace.join(".")).unwrap());
+    assert_ne!(file,location_config_file(&config,&other).unwrap());
+    assert!(!workspace.join("opencode.json").exists());
+    assert!(!workspace.parent().unwrap().join("opencode.json").exists());
+}
+
 pub fn server_command(
     mut command: tokio::process::Command, script: &Path, scope: Scope, port: u16,
 ) -> tokio::process::Command {
