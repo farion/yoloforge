@@ -16,6 +16,8 @@ pub struct Endpoint {
     pub runner: String,
     pub server: String,
     pub journal: PathBuf,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub instance_id: Option<String>,
 }
 
 impl Endpoint {

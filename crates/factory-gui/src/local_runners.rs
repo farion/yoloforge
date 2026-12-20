@@ -51,7 +51,7 @@ pub enum Action {
     Restore,
     Remove(RunnerId),
     RemoveRemote(RunnerId),
-    Restart { id: RunnerId, recovery_start: bool },
+    Restart { id: RunnerId },
     GrantClaude { id: RunnerId, login: PathBuf },
 }
 pub struct Report {
@@ -169,11 +169,6 @@ fn claude_restart_pending(root: &Path, id: RunnerId, running: bool) -> Result<bo
         .find(|rule| rule["action"] == "provider.use" && rule["resource"] == "claude-agent"))
         .is_some_and(|rule| rule["effect"] == "allow");
     Ok(!allowed || active["providers"]["claude-agent"]["settings"]["configDir"] != login)
-}
-
-fn consent_restart_waits(error: &anyhow::Error) -> bool {
-    matches!(error.downcast_ref::<factory_protocol::client::ClientError>(),
-        Some(factory_protocol::client::ClientError::Http { code: Some(ErrorCode::InvalidRequest | ErrorCode::WorkConflict), .. }))
 }
 
 #[test]
@@ -520,7 +515,7 @@ async fn start_and_confirm(client: &FactoryClient, runner: &LocalRunner) -> Resu
         start(runner)?;
         None
     };
-    confirm_start(client, runner, expected).await
+    confirm_start(runner, expected).await
 }
 
 fn factory_temporarily_unavailable(error: &anyhow::Error) -> bool {
@@ -531,11 +526,11 @@ fn factory_temporarily_unavailable(error: &anyhow::Error) -> bool {
     }
 }
 
-async fn confirm_start(client: &FactoryClient, runner: &LocalRunner, expected: Option<InstanceId>) -> Result<()> {
+async fn confirm_start(runner: &LocalRunner, expected: Option<InstanceId>) -> Result<()> {
     let root = runner.root()?;
     let started = tokio::time::Instant::now();
-    // The previous registration lease can take up to 60 seconds to expire.
-    let deadline = started + Duration::from_secs(75);
+    // Process replacement is confirmed locally, even while Factory is offline.
+    let deadline = started + Duration::from_secs(15);
     loop {
         if find_process(runner, &root)?.is_none() {
             if started.elapsed() < Duration::from_secs(2) {
@@ -544,23 +539,14 @@ async fn confirm_start(client: &FactoryClient, runner: &LocalRunner, expected: O
             }
             bail!("{}", startup_diagnostic(&root, &runner.name));
         }
-        let readiness = tokio::time::timeout_at(deadline, async {
-            Ok::<_, anyhow::Error>(if let Some(instance) = expected {
-                restart_confirmed(&client.runner_restart_status(runner.id).await?, instance)
-            } else {
-                client.runner_work_status(runner.id).await?.ready
-            })
-        }).await;
-        match readiness {
-            Ok(Ok(true)) => return Ok(()),
-            Ok(Err(error)) if !factory_temporarily_unavailable(&error) => return Err(error),
-            _ if tokio::time::Instant::now() >= deadline => break,
-            _ => tokio::time::sleep(Duration::from_millis(250)).await,
-        }
+        if control_endpoint(runner,&root)?.is_some_and(|endpoint|
+            restart_confirmed(&endpoint,expected) && endpoint.request("ping").is_ok()) {return Ok(());}
+        if tokio::time::Instant::now() >= deadline {break;}
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
     ensure!(find_process(runner, &root)?.is_some(), "{}", startup_diagnostic(&root, &runner.name));
     Err(ConfirmationPending(crate::tr!(
-        "Der Runner läuft lokal und wartet auf Verbindung zur Factory oder auf OpenCode."
+        "Der Runner-Prozess wurde gestartet; seine lokale Steuerung wird noch bereitgestellt."
     ).into()).into())
 }
 
@@ -660,51 +646,6 @@ pub fn busy(snapshot: &Snapshot, id: RunnerId) -> bool {
     })
 }
 
-pub fn restart_blocked(snapshot: &Snapshot, id: RunnerId) -> bool {
-    let finalizing = |c: &RunnerCommand| c.state == CommandState::Accepted
-        && c.kind == CommandKind::RunAgent
-        && c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Finalizing);
-    snapshot.commands.iter().any(|c| c.runner_id == id
-        && ((c.state == CommandState::Accepted && !finalizing(c))
-            || match &c.result {
-                Some(CommandOutput::Agent { agent }) => agent.phase == AgentPhase::Unknown,
-                _ => c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Unknown),
-            }))
-        || snapshot.streams.iter().any(|s| s.runner_id == id
-            && (matches!(s.status, StreamState::WaitingInput | StreamState::Pausing | StreamState::Paused)
-                || (s.status == StreamState::Running && !snapshot.commands.iter()
-                    .any(|c| c.stream_id == s.id && c.runner_id == id && finalizing(c)))))
-        || snapshot.controls.iter().any(|c| c.state != PauseState::Released
-            && snapshot.streams.iter().any(|s| s.id == c.stream_id && s.runner_id == id))
-        || snapshot.runtime_terminations.iter().any(|r| r.state != TerminationState::Stopped
-            && snapshot.commands.iter().any(|c| c.id == r.command_id && c.runner_id == id))
-}
-
-pub fn recovery_start_available(snapshot: &Snapshot, id: RunnerId) -> bool {
-    // After a server restart a stopped local runner may have no live entry at
-    // all. The recovery path still verifies the process and journal locally
-    // before starting anything, and never stops a process.
-    snapshot.runners.iter().find(|runner| runner.id == id)
-        .is_none_or(|runner| runner.connection == ConnectionState::Unreachable)
-}
-
-fn runner_journal_available(root: &Path) -> Result<bool> {
-    if !root.join("runner.sqlite3").is_file() {
-        return Ok(false);
-    }
-    let lock = match fs::OpenOptions::new().read(true).write(true).open(root.join("runner.lock")) {
-        Ok(lock) => lock,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error.into()),
-    };
-    if lock.try_lock().is_ok() {
-        lock.unlock()?;
-        Ok(true)
-    } else {
-        Ok(false)
-    }
-}
-
 async fn wait_for_journal_release(root: &Path) -> Result<()> {
     let path = root.join("runner.lock");
     for _ in 0..50 {
@@ -718,40 +659,27 @@ async fn wait_for_journal_release(root: &Path) -> Result<()> {
     bail!("{}", crate::tr!("Runner-Journal ist noch belegt; kein zweiter Runner gestartet"))
 }
 
-async fn restart(client: &FactoryClient, runner: &LocalRunner, recovery_start: bool) -> Result<()> {
+async fn restart(runner: &LocalRunner) -> Result<()> {
     ensure!(!runner.removing, crate::tr!("Dieser Runner wird gerade entfernt"));
     let root = runner.root()?;
     // Validate all local prerequisites before stopping an existing process.
     runner_executable()?;
     ensure!(root.join("runner.token").is_file(), crate::tr!("Gespeicherter Runner-Zugang fehlt"));
-    // A persisted restart request can outlive the process, including when the
-    // server rejected the original hold. Recover the stopped process instead
-    // of repeatedly requesting permission to interrupt work that is not running.
-    let stopped = find_process(runner, &root)?.is_none() && runner_journal_available(&root)?;
-    if recovery_start || stopped {
-        client.runner_restart_status(runner.id).await?;
-        // With a stopped process there is nothing to interrupt. Never use
-        // this path to signal a process, even if the server calls it offline.
-        ensure!(find_process(runner, &root)?.is_none() && runner_journal_available(&root)?,
-            crate::tr!("Runner läuft lokal noch oder sein Journal ist nicht verfügbar. Kein Prozess wurde beendet."));
-    } else {
-        // Fence claims before stopping a process; a snapshot cannot do that.
-        let request = runner.restarting.context(crate::tr!("Neustartauftrag fehlt"))?;
-        client.hold_runner_restart(runner.id, request).await?;
-        stop(runner).await?;
+    let instance:InstanceId=runner.restarting.context(crate::tr!("Neustartauftrag fehlt"))?.to_string().parse()?;
+    // Resume an interrupted local restart without stopping the replacement again.
+    if control_endpoint(runner,&root)?.is_some_and(|endpoint|
+        restart_confirmed(&endpoint,Some(instance)) && endpoint.request("ping").is_ok()) {
+        return Ok(());
     }
+    stop(runner).await?;
     if root.join("runner.lock").exists() { wait_for_journal_release(&root).await?; }
-    let instance = InstanceId::new();
     start_instance(runner, Some(instance))?;
-    confirm_start(client, runner, Some(instance)).await?;
-    if let Some(request) = runner.restarting {
-        client.release_runner_restart(runner.id, request).await?;
-    }
+    confirm_start(runner, Some(instance)).await?;
     Ok(())
 }
 
-fn restart_confirmed(status: &RunnerRestartStatus, expected: InstanceId) -> bool {
-    status.instance_id == Some(expected) && status.ready
+fn restart_confirmed(endpoint: &factory_platform::runner_control::Endpoint, expected: Option<InstanceId>) -> bool {
+    expected.is_none_or(|expected|endpoint.instance_id.as_deref()==Some(expected.to_string().as_str()))
 }
 
 async fn create(client: &FactoryClient, runner: &mut LocalRunner) -> Result<()> {

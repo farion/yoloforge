@@ -54,6 +54,7 @@ pub async fn listen(args: &Args) -> Result<Option<Control>> {
         runner: args.id.to_string(),
         server: args.server.clone(),
         journal,
+        instance_id: args.instance_id.map(|id|id.to_string()),
     };
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(&serde_json::to_vec(&endpoint)?)?;
