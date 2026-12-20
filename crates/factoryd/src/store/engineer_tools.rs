@@ -15,18 +15,28 @@ fn same_project(expected: ProjectId, actual: ProjectId)->Result<()> {
     Ok(())
 }
 
+fn engineer_access(actor: RunnerId, role: &str, stopped: bool)->bool {
+    actor==super::factory_merger::actor() && role==factory_protocol::releases::AGENT_ROLE && !stopped
+}
+
+fn page(mut rows: Vec<(u64,Value)>, size: usize, key: &str)->Value {
+    let more=rows.len()>size;
+    rows.truncate(size);
+    let next=more.then(||rows.last().unwrap().0);
+    json!({key:rows.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),"next_before":next})
+}
+
 impl Store {
     pub(crate) fn engineer_tool_project(&self, runner: RunnerId, command: CommandId, token: &str)->Result<ProjectId> {
         if runner!=super::factory_merger::actor() {return Err(StoreError::NotFound);}
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         let (project,role)=super::settings_values::authenticated_context(&db,runner,None,command,token)?;
-        if role!=factory_protocol::releases::AGENT_ROLE {return Err(StoreError::NotFound);}
         let stopped:bool=db.query_row("SELECT
             EXISTS(SELECT 1 FROM agent_policy_stops WHERE command_id=$1)
             OR EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
                 JOIN session_closures closed ON closed.root_command_id=COALESCE(a.continuation_root,c.id)
                 WHERE c.id=$1)",[command.to_string()],|r|r.get(0))?;
-        if stopped {return Err(StoreError::NotFound);}
+        if !engineer_access(runner,&role,stopped) {return Err(StoreError::NotFound);}
         Ok(project)
     }
 
@@ -52,7 +62,7 @@ impl Store {
             Tool::ListIntents {query}=>output(self.intent_list(project,query)?),
             Tool::ListSessions {before}=> {
                 let db=self.0.read().map_err(|_|StoreError::Internal)?;
-                let mut rows=db.prepare("SELECT c.rowid,c.id,COALESCE(a.role,''),c.state,c.created_ms
+                let rows=db.prepare("SELECT c.rowid,c.id,COALESCE(a.role,''),c.state,c.created_ms
                     FROM commands c JOIN streams s ON s.id=c.stream_id
                     LEFT JOIN command_agents a ON a.command_id=c.id
                     WHERE s.project_id=$1 AND c.kind='run_agent'
@@ -63,10 +73,7 @@ impl Store {
                             "role":r.get::<_,String>(2)?,"initial_state":r.get::<_,String>(3)?,
                             "created_ms":r.get::<_,u64>(4)?}))))?
                     .collect::<pg::Result<Vec<_>>>()?;
-                let more=rows.len()>25;
-                rows.truncate(25);
-                let next=more.then(||rows.last().unwrap().0);
-                output(json!({"sessions":rows.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),"next_before":next}))
+                output(page(rows,25,"sessions"))
             },
             Tool::ReadIntent {intent,before}=>{
                 self.engineer_intent_scope(project,intent)?;
@@ -86,7 +93,7 @@ impl Store {
             },
             Tool::ProjectLog {before}=>{
                 let db=self.0.read().map_err(|_|StoreError::Internal)?;
-                let mut rows=db.prepare("SELECT e.sequence,e.kind,e.aggregate_id,e.created_unix_ms,
+                let rows=db.prepare("SELECT e.sequence,e.kind,e.aggregate_id,e.created_unix_ms,
                         e.entity_state,e.command_kind,e.agent_phase,e.runner_id
                     FROM events e WHERE e.sequence<$2 AND (
                         e.aggregate_id=$1
@@ -102,10 +109,7 @@ impl Store {
                             "command_kind":r.get::<_,Option<String>>(5)?,"agent_phase":r.get::<_,Option<String>>(6)?,
                             "runner_id":r.get::<_,Option<String>>(7)?}))))?
                     .collect::<pg::Result<Vec<_>>>()?;
-                let more=rows.len()>100;
-                rows.truncate(100);
-                let next=more.then(||rows.last().unwrap().0);
-                output(json!({"events":rows.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),"next_before":next}))
+                output(page(rows,100,"events"))
             },
             Tool::IntentAction {intent,body}=>{
                 self.engineer_intent_scope(project,intent)?;
@@ -150,4 +154,26 @@ fn stateless_engineer_tools_cannot_cross_project_boundaries() {
     assert!(serde_json::from_value::<Tool>(json!({"action":"intent_action","intent":TicketId::new(),
         "body":{"request_id":RequestId::new(),"action":"merge"}})).is_err(),
         "Mutations must carry the normal expected revision");
+}
+
+#[test]
+fn stateless_engineer_tools_reject_other_roles_actors_and_retired_contexts() {
+    let actor=super::factory_merger::actor();
+    assert!(engineer_access(actor,"release-agent",false));
+    for role in ["merger","implementer","direct","reviewer",""] {
+        assert!(!engineer_access(actor,role,false));
+    }
+    assert!(!engineer_access(RunnerId::new(),"release-agent",false));
+    assert!(!engineer_access(actor,"release-agent",true));
+}
+
+#[test]
+fn stateless_engineer_history_pagination_keeps_the_last_returned_cursor() {
+    let rows=(1..=26).rev().map(|id|(id,json!({"id":id}))).collect();
+    let result=page(rows,25,"sessions");
+    assert_eq!(result["sessions"].as_array().unwrap().len(),25);
+    assert_eq!(result["sessions"][24]["id"],2);
+    assert_eq!(result["next_before"],2);
+    assert!(page(vec![],25,"sessions")["next_before"].is_null());
+    assert!(page(vec![(1,json!({"id":1}))],25,"sessions")["next_before"].is_null());
 }
