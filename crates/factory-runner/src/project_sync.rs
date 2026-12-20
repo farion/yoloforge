@@ -262,9 +262,10 @@ fn align_cache(cache: &Path, branch: &str, head: &str, current: Option<&str>, ap
     if let Some(before) = current.filter(|before| *before != head) {
         ensure!(git(cache, &["merge-base", "--is-ancestor", before, head]).is_ok() || replaced == Some(before),
             "Runner-main ist noch nicht im gemeinsamen Projektstand enthalten. Git-Konflikte zusammenführen und committen; der Sync wird automatisch wiederholt");
-        // Retain every displaced cache tip, including explicitly selected
-        // replacements. A concurrent publication is guarded by the CAS below.
-        git(cache, &["update-ref", &format!("refs/yoloforge/sync-backups/{before}"), before])?;
+        // Retain displaced tips in the canonical immutable commit namespace.
+        // Normal sync already pinned them there; do not write duplicate backup
+        // refs on every retry. A concurrent publication is guarded by the CAS below.
+        pin_sync_commit(cache, before)?;
     }
     if current != Some(head) || applied != Some(head) {
         let old = current.map(str::to_owned).unwrap_or_else(|| "0".repeat(head.len()));
@@ -1058,6 +1059,59 @@ mod tests {
         assert!(align(&legacy, &upstream, "main", &obstructed, None).is_err());
         assert_eq!(tip(&linked, "HEAD").unwrap(), latest);
         assert_eq!(fs::read_to_string(linked.join("incoming")).unwrap(), "ignored local data\n");
+    }
+
+    #[test]
+    fn sync_cache_retains_displaced_commits_without_duplicate_backup_writes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let local = root.join("local");
+        let base = checkout(&local);
+        let head = commit_file(&local, "next", "new shared main\n");
+        for already_pinned in [false, true] {
+            let mut cache = root.join(format!("cache-{already_pinned}"));
+            #[cfg(windows)]
+            while cache.as_os_str().len() < 260 {
+                cache.push("runner-private-project-cache");
+            }
+            init(&cache, &head).unwrap();
+            fetch(&cache, &local, &format!("{head}:refs/heads/main")).unwrap();
+            git(&cache, &["update-ref", "refs/heads/main", &base]).unwrap();
+            git(&cache, &["update-ref", APPLIED, &base]).unwrap();
+            pin_sync_commit(&cache, &head).unwrap();
+            let pin = format!("refs/factory/commits/{base}");
+            let pin_lock = cache.join(format!("{pin}.lock"));
+            if already_pinned {
+                pin_sync_commit(&cache, &base).unwrap();
+                fs::write(&pin_lock, format!("{base}\n")).unwrap();
+            }
+            // Reproduce the interrupted old backup write. Neither stale nor
+            // active locks on that obsolete duplicate may gate canonical sync.
+            let backup = cache.join(format!("refs/yoloforge/sync-backups/{base}"));
+            let backup_lock = backup.with_extension("lock");
+            fs::create_dir_all(backup_lock.parent().unwrap()).unwrap();
+            fs::write(&backup_lock, format!("{base}\n")).unwrap();
+            let mut options = fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                options.share_mode(0);
+            }
+            let active_lock = options.open(&backup_lock).unwrap();
+            align_cache(&cache, "main", &head, Some(&base), Some(&base), None).unwrap();
+            align_cache(&cache, "main", &head, Some(&head), Some(&head), None).unwrap();
+            assert_eq!(tip(&cache, "refs/heads/main").as_ref(), Some(&head));
+            assert_eq!(tip(&cache, APPLIED).as_ref(), Some(&head));
+            assert_eq!(tip(&cache, &pin).as_ref(), Some(&base), "Displaced commits remain retained");
+            drop(active_lock);
+            assert_eq!(fs::read_to_string(&backup_lock).unwrap(), format!("{base}\n"));
+            assert!(!backup.exists(), "No redundant backup reference is created");
+            if already_pinned {
+                assert_eq!(fs::read_to_string(&pin_lock).unwrap(), format!("{base}\n"),
+                    "An existing immutable pin is never rewritten or its lock deleted");
+            }
+        }
     }
 
     #[test]
