@@ -672,6 +672,15 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn completed_interactive_tail_replays_pending_batch_before_snapshot_and_result() {
+        completed_tail(false).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn reported_partial_answers_are_repaired_before_background_history_and_after_restart() {
+        completed_tail(true).await;
+    }
+
+    async fn completed_tail(reported: bool) {
         use axum::routing::get;
         use clap::Parser;
         use serde_json::json;
@@ -696,9 +705,16 @@ mod tests {
             .route("/api/session/{sid}", get(move |axum::extract::Path(sid): axum::extract::Path<String>| async move {
                 Json(json!({"data":{"id":sid,"metadata":{"factory_command":id},"location":{"directory":"/work"}}}))
             }))
-            .route("/api/session/{sid}/message", get(move || {
+            .route("/api/session/{sid}/message", get(move |axum::extract::Query(query): axum::extract::Query<std::collections::BTreeMap<String,String>>| {
                 let answer = native_answer.clone();
-                async move { Json(json!({"data":[answer],"cursor":{"next":null}})) }
+                async move {
+                    if reported && query.get("order").map(String::as_str) == Some("asc") {
+                        // History may be unavailable; the completed answer must
+                        // already be delivered independently of that failure.
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
+                    Json(json!({"data":[answer],"cursor":{"next":null}})).into_response()
+                }
             }))
             .route("/v1/runners/{runner}/commands/{id}/archive", put(receive))
             .with_state(seen.clone());
@@ -728,6 +744,13 @@ mod tests {
                 "content":[{"type":"text","text":"Die Gesamtmigration bleibt unvollständig: Sieben Java-"}]})],
         };
         record.archive.pending = Some(pending.clone());
+        if reported {
+            record.result = Some(CommandOutput::Agent { agent: AgentProgress {
+                session_id:record.command.session_id(), message_id:agent_message_id(id),
+                phase:AgentPhase::Succeeded, summary:"Old completed turn".into(),
+            }});
+            record.reported = true;
+        }
         journal.save(&record).unwrap();
         let registration = RegistrationId::new();
         assert!(terminal_live_output(&record.command,AgentPhase::Succeeded),
@@ -736,12 +759,24 @@ mod tests {
         assert!(!terminal_live_output(&record.command,AgentPhase::Running));
         // Failed transport preserves the durable outbox. The next attempt
         // replays it and publishes the completed native answer in one pass.
-        assert!(publish_live_tail(&client, &journal, &mut record, &args, registration).await.is_err());
+        if reported {
+            assert!(backfill_step(&client, &journal, &mut record, &args, registration).await.is_err());
+        } else {
+            assert!(publish_live_tail(&client, &journal, &mut record, &args, registration).await.is_err());
+        }
         assert_eq!(record.archive.pending.as_ref(), Some(&pending));
-        publish_live_tail(&client, &journal, &mut record, &args, registration).await.unwrap();
-        assert!(record.result.is_none());
+        record = journal.record(id).unwrap().unwrap();
+        if reported {
+            assert!(backfill_step(&client, &journal, &mut record, &args, registration).await.is_err());
+            record = journal.record(id).unwrap().unwrap();
+            assert!(backfill_step(&client, &journal, &mut record, &args, registration).await.is_err());
+            assert!(record.reported);
+        } else {
+            publish_live_tail(&client, &journal, &mut record, &args, registration).await.unwrap();
+        }
+        assert_eq!(record.result.is_some(), reported);
         assert!(!record.archive.finished);
-        assert!(!record.archive.final_scan);
+        assert_eq!(record.archive.final_scan, reported);
         assert!(record.archive.pending.is_none());
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 3);
