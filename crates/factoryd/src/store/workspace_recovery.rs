@@ -528,6 +528,17 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn stateless_failed_implementation_recovery_never_waits_for_archive_delivery() {
+    let source=include_str!("workspace_recovery.rs");
+    let selection=source.split("pub(super) fn tick").nth(1).unwrap()
+        .split("let rows = stmt").next().unwrap();
+    assert!(selection.contains("c.state='failed'"));
+    assert!(selection.contains("cr.agent_phase='failed'"));
+    assert!(!selection.contains("archive_status") && !selection.contains("final_scan_complete"),
+        "A terminal failure already authorizes diagnosis; native history delivery is independent");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
