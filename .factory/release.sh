@@ -38,6 +38,15 @@ for choice in "$rs9tm" "$local_runner" "$play"; do
     [[ $choice == true || $choice == false ]] || die 'Release-Ziele müssen true oder false sein.'
 done
 [[ $rs9tm == true || $local_runner == true || $play == true ]] || die 'Mindestens ein Release-Ziel auswählen.'
+export YOLOFORGE_RELEASE_ANDROID=$play
+gate=(--scope source --scope native)
+if [[ $play == true ]]; then gate+=(--scope android); fi
+tag=${FACTORY_RELEASE_RESUME_TAG:-}
+if [[ -n $tag ]]; then
+    [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Release-Tag im Format vX.Y.Z angeben.'
+    git show-ref --verify --quiet "refs/tags/$tag" ||
+        die "Tag $tag fehlt im Factory-Release-Checkout. Der Factory-Tag-Abgleich muss den Tag vor dem Fortsetzen übertragen."
+fi
 
 tools=(cargo python3)
 if [[ $rs9tm == true ]]; then tools+=(docker ssh scp); fi
@@ -50,9 +59,8 @@ trap 'rm -rf -- "$scratch"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
-# GitHub cannot return stored secret values. The same existing identity can be
-# supplied explicitly via Factory secrets; never fetch or generate another key.
-if [[ -n $android_keystore || -n $android_password || -n $android_alias ]]; then
+# Android signing is a dependency of the selected Android target only.
+if [[ $play == true && ( -n $android_keystore || -n $android_password || -n $android_alias ) ]]; then
     FACTORY_INPUT_ANDROID_KEYSTORE_BASE64="$android_keystore" \
     FACTORY_INPUT_ANDROID_STORE_PASSWORD="$android_password" \
     FACTORY_INPUT_ANDROID_KEY_ALIAS="$android_alias" \
@@ -60,9 +68,9 @@ if [[ -n $android_keystore || -n $android_password || -n $android_alias ]]; then
     export YOLOFORGE_ANDROID_SIGNING_DIR="$scratch/android-signing"
 fi
 unset android_keystore android_password android_alias
-# Every target builds signed Android artifacts. Check the existing identity
-# before dependency downloads, version commits, release gates or tags.
-python3 scripts/android-release.py --check-signing
+if [[ $play == true ]]; then
+    python3 scripts/android-release.py --check-signing
+fi
 if [[ $rs9tm == true ]]; then
     [[ -n $ssh_key ]] || die 'Factory-Secret SSH_RS9TM_KEY fehlt.'
     export YOLOFORGE_RELEASE_SSH_KEY_FILE="$scratch/rs9tm.key"
@@ -100,20 +108,22 @@ if [[ $local_runner == true ]]; then
     bash scripts/release-runner-local.sh --check
 fi
 
-tag=${FACTORY_RELEASE_RESUME_TAG:-}
-if [[ -n $tag ]]; then
-    [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Release-Tag im Format vX.Y.Z angeben.'
-else
+if [[ -z $tag ]]; then
     bash "$deploy" --prepare
     tag=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD)
 fi
-commit=$(git rev-parse HEAD)
 tag_object=$(git rev-parse --verify "refs/tags/$tag")
-[[ $(git rev-parse --verify "$tag_object^{commit}") == "$commit" ]] ||
-    die "$tag muss auf HEAD von main zeigen. Den zugehörigen Checkout verwenden."
-version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+commit=$(git rev-parse --verify "$tag_object^{commit}")
+git merge-base --is-ancestor "$commit" HEAD ||
+    die "$tag ist noch nicht in Factory main enthalten. Die Release-Rückführung integriert den Versionscommit automatisch."
+version=$(git show "$commit:Cargo.toml" | python3 -c 'import sys,tomllib; print(tomllib.loads(sys.stdin.read())["workspace"]["package"]["version"])')
 [[ $tag == "v$version" ]] || die "$tag stimmt nicht mit der Workspace-Version $version überein."
-python3 scripts/release-check.py --require --commit "refs/tags/$tag"
+# Verification receipts are local to the Runner, unlike the synchronized Git
+# tag. A resumed release on another Runner verifies the same immutable commit.
+if [[ -n ${FACTORY_RELEASE_RESUME_TAG:-} ]]; then
+    python3 scripts/release-check.py "${gate[@]}" --commit "$commit"
+fi
+python3 scripts/release-check.py "${gate[@]}" --require --commit "$commit"
 printf 'Release %s: Bei einem Fehler nach dem Tag dasselbe Release mit RESUME_TAG=%s wiederholen.\n' "$tag" "$tag"
 
 # Build artifacts from the same commit the gate verified, not a mutable checkout.
@@ -123,10 +133,9 @@ if [[ $local_runner == true ]]; then
     runner_target="$scratch/runner-target"
     (cd "$scratch/source"; cargo build --locked --release -p factory-runner --target-dir "$runner_target")
 fi
-printf 'Lokaler Workspace-Build und signierter Android-Build für %s\n' "$tag"
-(cd "$scratch/source"; cargo build --locked --workspace; python3 scripts/android-release.py)
-
 if [[ $play == true ]]; then
+    printf 'Signierter Android-Build für %s\n' "$tag"
+    (cd "$scratch/source"; python3 scripts/android-release.py)
     printf 'Signiertes AAB für %s an Google Play Internal Testing übergeben\n' "$tag"
     "$play_python" scripts/publish-play-bundle.py \
         --key "$play_key" --aab "$scratch/source/dist/yoloforge-android-$tag.aab"

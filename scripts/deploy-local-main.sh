@@ -32,6 +32,8 @@ esac
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$root"
+gate=(--scope source --scope native)
+if [[ ${YOLOFORGE_RELEASE_ANDROID:-true} == true ]]; then gate+=(--scope android); fi
 
 if [[ $mode == resume || $mode == queue ]]; then
     git merge-base --is-ancestor "refs/tags/$tag" refs/heads/main ||
@@ -113,15 +115,15 @@ PY
     git commit --only -m "Release $tag" -- Cargo.toml Cargo.lock \
         docs/api/factoryd.openapi.json docs/api/model-gateway.openapi.json docs/api/factory-gui.openapi.json
     release_commit=$(git rev-parse HEAD)
-    python3 "$root/scripts/release-check.py" --commit "$release_commit"
+    python3 "$root/scripts/release-check.py" "${gate[@]}" --commit "$release_commit"
     [[ $(git symbolic-ref -q HEAD) == refs/heads/main ]] || die "Release checkout changed during verification"
-    python3 "$root/scripts/release-check.py" --require --commit "$release_commit"
+    python3 "$root/scripts/release-check.py" "${gate[@]}" --require --commit "$release_commit"
     git merge-base --is-ancestor "$release_commit" refs/heads/main ||
         die "Verified release commit is no longer reachable from main"
     git tag -a "$tag" "$release_commit" -m "Release $tag"
 fi
 [[ $mode != prepare ]] || exit 0
-python3 "$root/scripts/release-check.py" --require --commit "refs/tags/$tag"
+python3 "$root/scripts/release-check.py" "${gate[@]}" --require --commit "refs/tags/$tag"
 
 printf 'If deployment fails after tagging, retry with --resume %s.\n' "$tag"
 log=$(mktemp)

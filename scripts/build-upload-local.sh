@@ -5,6 +5,8 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/scripts/release-rs9tm-ssh.sh"
+gate=(--scope source --scope native)
+if [[ ${YOLOFORGE_RELEASE_ANDROID:-true} == true ]]; then gate+=(--scope android); fi
 destination=/opt/localbox/yoloforgeincoming
 published=
 local_tag=
@@ -40,7 +42,7 @@ else
     if [[ -n $local_tag ]]; then
         # A release is an immutable, fully verified snapshot. Factory may
         # integrate newer work into main while the release gate/build runs.
-        python3 "$root/scripts/release-check.py" --require --commit "$source_ref"
+        python3 "$root/scripts/release-check.py" "${gate[@]}" --require --commit "$source_ref"
         git -C "$root" merge-base --is-ancestor "$source_ref" refs/heads/main || {
             printf 'Verified release %s is no longer reachable from main.\n' "$source_ref" >&2
             exit 1
