@@ -58,6 +58,18 @@ impl TicketState {
 mod tests {
     use super::*;
     #[test]
+    fn implementation_queues_name_the_implementer_and_remain_automatic_waits() {
+        for state in [TicketState::WaitingCapacity,TicketState::ReworkQueued] {
+            assert!(state.label_de().contains("Wartet auf"));
+            assert!(state.label_de().contains("Implementer"));
+            assert!(state.label_en().contains("Implementer"));
+            assert_eq!(state.pill_status(),"technical");
+            assert!(!state.requires_attention());
+            assert!(state.explanation(true).contains("automatisch"));
+        }
+    }
+
+    #[test]
     fn every_state_has_localized_explanation_and_errors_do_not_look_like_waits() {
         for &state in TicketState::ALL {
             for german in [true,false] {

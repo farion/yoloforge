@@ -2,7 +2,7 @@ use super::*;
 
 const SYNC_CONFLICT_NOTE: &str = "Ein Gitkonflikt in der Projektsynchronisierung verhindert einen gemeinsamen Ausgangsstand für neue Aufträge.";
 
-fn synchronization_blocker(sync:&factory_protocol::project_sync::State)->(TicketState,String) {
+fn synchronization_blocker(sync:&factory_protocol::project_sync::State, capacity_full:bool)->(TicketState,String) {
     if sync.head.is_none() && !sync.conflict.is_empty() {
         return (TicketState::SourceGitConflict,format!("{}; betroffene Git-Stände: {}.",
             SYNC_CONFLICT_NOTE.trim_end_matches('.'),sync.conflict.join(", ")));
@@ -10,6 +10,9 @@ fn synchronization_blocker(sync:&factory_protocol::project_sync::State)->(Ticket
     if !sync.blocked.is_empty() {
         return (TicketState::SourceUnavailable,format!("Die Projektsynchronisierung meldet: {}",
             sync.blocked.iter().map(|(runner,cause)|format!("{runner}: {cause}")).collect::<Vec<_>>().join("; ")));
+    }
+    if capacity_full {
+        return (TicketState::WaitingCapacity,TicketState::WaitingCapacity.explanation(true).into());
     }
     (TicketState::WaitingSynchronization,
         "Die Runner synchronisieren den Projektstand; die Factory startet den Intent automatisch, sobald eine aktuelle Projektkopie bereitsteht.".into())
@@ -126,24 +129,33 @@ mod relational_scheduler_query_tests {
     #[test]
     fn stateless_synchronization_waits_never_hide_concrete_checkout_or_git_errors() {
         let mut sync=factory_protocol::project_sync::State::default();
-        let (state,note)=synchronization_blocker(&sync);
+        let (state,note)=synchronization_blocker(&sync,false);
         assert_eq!(state,TicketState::WaitingSynchronization);
         assert_eq!(state.pill_status(),"technical");
         assert!(note.contains("automatisch"));
         sync.blocked.insert("runner-a".into(),"Permission denied: /work/project".into());
-        let (state,note)=synchronization_blocker(&sync);
+        let (state,note)=synchronization_blocker(&sync,true);
         assert_eq!(state,TicketState::SourceUnavailable);
         assert_eq!(state.pill_status(),"error");
         assert!(note.contains("runner-a: Permission denied: /work/project"));
         sync.conflict=vec!["a".repeat(40),"b".repeat(40)];
-        let (state,note)=synchronization_blocker(&sync);
+        let (state,note)=synchronization_blocker(&sync,true);
         assert_eq!(state,TicketState::SourceGitConflict);
         assert_eq!(state.pill_status(),"error");
         assert!(note.contains(&sync.conflict[0]));
         sync.head=Some("c".repeat(40));
         sync.blocked.clear();
-        assert_eq!(synchronization_blocker(&sync).0,TicketState::WaitingSynchronization,
+        assert_eq!(synchronization_blocker(&sync,false).0,TicketState::WaitingSynchronization,
             "Historical conflicts do not block a newly confirmed common head");
+    }
+
+    #[test]
+    fn stateless_busy_implementers_take_precedence_over_pending_synchronization() {
+        let sync=factory_protocol::project_sync::State::default();
+        let (state,note)=synchronization_blocker(&sync,true);
+        assert_eq!(state,TicketState::WaitingCapacity);
+        assert_eq!(note,TicketState::WaitingCapacity.explanation(true));
+        assert_eq!(synchronization_blocker(&sync,false).0,TicketState::WaitingSynchronization);
     }
 
     #[test]
@@ -1820,9 +1832,10 @@ impl Store {
                 tx.execute_batch("RELEASE scheduled_start")?;
             }
             }
+            let (mut active,mut counts)=capacity(&tx,p.project_id,&p.runner_ids)?;
             if p.runner_ids.is_empty() {
                 if let Some(sync) = &sync {
-                    let (state,note)=synchronization_blocker(sync);
+                    let (state,note)=synchronization_blocker(sync,active>=p.max_parallel as usize);
                     // Report a real Git conflict, including one that appears while
                     // intents already wait. Normal synchronization needs no log line.
                     let mut cursor:Option<String>=None;
@@ -1847,7 +1860,6 @@ impl Store {
                 super::routing::advance_queued_titles(&tx, &p)?;
                 continue;
             }
-            let (mut active,mut counts)=capacity(&tx,p.project_id,&p.runner_ids)?;
             active += super::validation::dispatch(&tx, p.project_id, (p.max_parallel as usize).saturating_sub(active))?;
             let mut cursor=None;
             loop {
