@@ -1027,14 +1027,12 @@ fn legacy_rollout_interruption(db: &Connection, command: CommandId) -> Result<bo
         params![command.to_string(), ROLLOUT_GATEWAY_ERROR], |r| r.get(0))?)
 }
 
-pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
-    // Legacy runners do not archive commands whose prompt was never submitted.
-    let candidates = {
-        super::relational::select_tickets(tx,
+// Execution recovery uses terminal command facts. Archive delivery is a
+// separate background job and cannot authorize or delay the next native turn.
+const STOPPED_RECOVERY_CANDIDATES: &str =
             "SELECT t.id FROM tickets t JOIN commands c ON c.id=t.execution_command
              LEFT JOIN command_agents ca ON ca.command_id=c.id
              JOIN command_results cr ON cr.command_id=c.id
-             LEFT JOIN archive_status a ON a.command_id=c.id
               WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued')
                AND t.status<>'state_unresolved'
                AND c.state='failed' AND c.kind='run_agent'
@@ -1048,19 +1046,42 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
                     OR substring(cr.agent_summary_utf8 FROM 1 FOR octet_length(convert_to($5,'UTF8')))=convert_to($5,'UTF8')
                     OR substring(cr.agent_summary_utf8 FROM 1 FOR octet_length(convert_to($6,'UTF8')))=convert_to($6,'UTF8'))
                     AND (t.status IS DISTINCT FROM $2 OR cr.unsent_continuation)
-               AND (COALESCE(a.final_scan_complete,false)
-                     OR (ca.continuation_root IS NOT NULL AND cr.unsent_continuation)
-                     OR substring(cr.agent_summary_utf8 FROM 1 FOR octet_length(convert_to($5,'UTF8')))=convert_to($5,'UTF8')
-                     OR substring(cr.agent_summary_utf8 FROM 1 FOR octet_length(convert_to($6,'UTF8')))=convert_to($6,'UTF8'))
                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
                AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=c.stream_id)
-              ORDER BY c.rowid NULLS FIRST,c.id LIMIT 25",
+              ORDER BY c.rowid NULLS FIRST,c.id LIMIT 25";
+
+fn automatic_retry_allowed(failed: &RunnerCommand, legacy_outage: bool, explicitly_stopped: bool) -> bool {
+    !explicitly_stopped && (resumable_interrupted_implementation(failed)
+        || legacy_outage && !failed.requires_target_git() && is_implementer(failed)
+            && failed.agent_spec.as_ref().is_some_and(|spec| !spec.read_only))
+}
+
+// Manual ownership prevents automatic review/publication, not recovery of a
+// technical interruption. Stop authority comes from the user's durable actions.
+const STOPPED_RECOVERY_BLOCKED: &str =
+    "SELECT EXISTS(SELECT 1 FROM session_interrupts WHERE command_id=$1)
+        OR EXISTS(SELECT 1 FROM runtime_terminations WHERE command_id=$1)
+        OR EXISTS(SELECT 1 FROM session_closures WHERE root_command_id=$2)
+        OR EXISTS(SELECT 1 FROM controls WHERE stream_id=$3 AND state!='released')
+        OR EXISTS(SELECT 1 FROM cancelled_prompts_without_session WHERE command_id=$1)";
+
+fn stopped_recovery_blocked(tx: &Transaction<'_>, failed: &RunnerCommand) -> Result<bool> {
+    Ok(tx.query_row(STOPPED_RECOVERY_BLOCKED,
+        params![failed.id.to_string(),failed.session_root().to_string(),failed.stream_id.to_string()],
+        |r|r.get(0))?)
+}
+
+pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
+    let candidates = {
+        super::relational::select_tickets(tx,
+            STOPPED_RECOVERY_CANDIDATES,
              [project.to_string(), TicketState::RecoveryNeedsReply.code().into(), LEGACY_EXECUTION_FAILED.into(),
                  ROLLOUT_GATEWAY_ERROR.into(), MCP_EXECUTABLE_BLOCKER.into(), MCP_REMOTE_ACCESS_BLOCKER.into()])?
     };
     for ticket in candidates {
         let Some(previous) = ticket.execution_command else { continue; };
         let failed = super::command_storage::load(tx, previous)?;
+        if stopped_recovery_blocked(tx,&failed)? { continue; }
         if blocked_mcp(&failed).is_none() && super::super::unix_ms().saturating_sub(failed.created_unix_ms) < 60_000 {
             continue;
         }
@@ -1238,22 +1259,14 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         event(tx, "task.retried", id.to_string(), &serde_json::json!({"previous_command":failed.id, "fresh_session":true}))?;
         return Ok(ticket);
     }
-    if automatic && !(resumable_interrupted_implementation(&failed)
-        || legacy_outage && continue_session && is_implementer(&failed)
-            && failed.agent_spec.as_ref().is_some_and(|spec| !spec.read_only))
+    if automatic && !automatic_retry_allowed(&failed,legacy_outage,stopped_recovery_blocked(tx,&failed)?)
     {
         return Err(StoreError::WorkConflict);
     }
     if automatic && continue_session {
-        let unsent = matches!(&failed.result, Some(CommandOutput::Agent { agent })
-            if agent.summary.starts_with(factory_protocol::releases::CONTINUATION_NOT_SENT));
         if super::manual_sessions::held(tx, owner.id)? {
-            // Only a positively identified provider outage resumes a manually
-            // controlled session automatically, never an explicit user stop.
-            if !unsent && !matches!(&failed.result, Some(CommandOutput::Agent { agent })
-                if agent.summary == PROVIDER_INTERRUPTED_SUMMARY) && !legacy_outage {
-                return Err(StoreError::WorkConflict);
-            }
+            // Preserve manual ownership, session identity and workspace. The
+            // durable stop/pause guard above, not ownership, controls admission.
             let (_, updated) = Store::prompt_manual_session_in(tx, failed.session_root(), &PromptSession {
                 request_id: body.request_id, prompt: INTENT_RECOVERY_PROMPT.into(),
                 images: Vec::new(), files: Vec::new(),
