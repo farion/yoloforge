@@ -209,6 +209,24 @@ fn queue(tx: &Transaction<'_>, direct: &Direct, body: &PromptDirect) -> Result<(
 }
 
 #[test]
+fn stateless_engineer_first_prompt_is_admitted_without_a_factory_worktree_preparation() {
+    let source=include_str!("factory_engineer.rs");
+    let admit=source.split("fn admit(").nth(1).unwrap()
+        .split("fn initial_turn(").next().unwrap();
+    assert!(admit.contains("directs::enqueue_turn(tx,direct,first)?"));
+    assert!(admit.contains("workflow_storage::clear_direct_pending_turn(tx,direct.id)?"));
+    assert!(!admit.contains("directs::prepare_turn("));
+    assert!(admit.find("directs::enqueue_turn(tx,direct,first)?").unwrap()
+        < admit.find("if let Some(sequence)=consumed").unwrap(),
+        "Queued input may only be removed after the real turn was admitted");
+    let work=include_str!("work.rs").split("let mut workspace_spec = if chat {").nth(1).unwrap()
+        .split("let agent_spec = if body.kind").next().unwrap();
+    assert!(work.contains("else if factory_engineer"));
+    assert!(work.contains("repository_path:String::new()"));
+    assert!(!admit.contains("chat_workspace"), "Engineer admission is independent of every Runner checkout");
+}
+
+#[test]
 fn stateless_engineer_automatic_maintenance_remains_on_the_integrator() {
     let maintenance=include_str!("project_checks.rs")
         .split("pub(super) fn integrator_maintenance_tick").nth(1).unwrap()

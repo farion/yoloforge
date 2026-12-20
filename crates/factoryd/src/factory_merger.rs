@@ -950,6 +950,14 @@ mod tests {
         let first=prepare_engineer_with(&spec,&source,&directory,test_git).unwrap();
         assert_eq!(first.base_commit,base);
         assert!(directory.join(".git").is_dir(),"This is a repository, not a linked worktree");
+        std::fs::write(source.join("latest.txt"),"current Factory main\n").unwrap();
+        test_git(&source,&["add","latest.txt"]).unwrap();
+        test_git(&source,&["commit","-m","advance Factory main"]).unwrap();
+        let latest=test_git(&source,&["rev-parse","HEAD"]).unwrap();
+        let first=prepare_engineer_with(&spec,&source,&directory,test_git).unwrap();
+        assert_eq!(first.base_commit,latest,"A new prompt sees current Factory main, not the original session base");
+        assert_eq!(test_git(&directory,&["symbolic-ref","--short","HEAD"]).unwrap(),"main");
+        assert!(directory.join(".git").is_dir(),"Follow-up prompts retain the same ordinary main checkout");
         std::fs::write(directory.join("tracked.txt"),"staged\n").unwrap();
         test_git(&directory,&["add","tracked.txt"]).unwrap();
         std::fs::write(directory.join("tracked.txt"),"unstaged\n").unwrap();
