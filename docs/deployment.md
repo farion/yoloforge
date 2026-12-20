@@ -138,6 +138,15 @@ Ein fehlgeschlagener Implementer-Turn kann unmittelbar durch den bestehenden
 Recovery-Ablauf diagnostiziert werden. Ein noch unvollständiger Export seiner
 nativen Historie blockiert diese Diagnose nicht; Archivzustellung läuft separat.
 
+Auch der automatische Wiederanlauf eines gestoppten Implementers wartet nicht
+auf `final_scan_complete`. Manuelle Gesprächsführung ist kein Stopauftrag:
+Technische Unterbrechungen werden in derselben Session und auf demselben
+Worktree fortgesetzt, ohne automatische Übergabe oder Review. Ausdrückliche
+Stop-, Pause-, Abbruch- und Session-Schließaufträge sperren die automatische
+Fortsetzung weiterhin. Diese Sperren werden vor der begrenzten Kandidatenauswahl
+und erneut bei der Einreihung geprüft; alte gestoppte Sessions können andere
+Recovery-Aufträge dadurch nicht verdrängen.
+
 Der Live-Kanal eines Implementers wird erst nach Übertragung des vollständigen
 nativen Antwortendes geschlossen. Das gilt auch für manuelle Fortsetzungen
 innerhalb eines Intents: `manual_turn` macht daraus keinen Agenten mit der Rolle

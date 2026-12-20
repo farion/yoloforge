@@ -1154,7 +1154,7 @@ mod stopped_recovery_tests {
             assert!(STOPPED_RECOVERY_BLOCKED.contains(table),"Recheck user authority during admission: {table}");
         }
         let source=include_str!("tasks.rs");
-        let admission=source.split("fn retry_failed_inner(").nth(1).unwrap();
+        let admission=source.rsplit_once("\nfn retry_failed_inner(").unwrap().1;
         assert!(admission.contains("automatic_retry_allowed(&failed,legacy_outage,stopped_recovery_blocked(tx,&failed)?)"));
         let manual=admission.split("if automatic && continue_session").nth(1).unwrap()
             .split("if let Some(plan)").next().unwrap();
