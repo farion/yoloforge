@@ -77,6 +77,7 @@ fn capture(root: &Path, job: &ReturnJob) -> Result<Captured> {
 async fn return_one(client: &FactoryClient, runner: RunnerId, registration: RegistrationId,
     root: &Path, job: &ReturnJob) -> Result<()> {
     let work=job.clone();
+    let path=root.join(".project-releases").join(job.project.to_string()).join(job.release.to_string());
     let root=root.to_path_buf();
     let captured=tokio::task::spawn_blocking(move ||capture(&root,&work)).await??;
     let mut input=ReturnCommit {oid:captured.oid,tags_returned:false};
@@ -89,7 +90,6 @@ async fn return_one(client: &FactoryClient, runner: RunnerId, registration: Regi
             "Factory-Integration gehört nicht zum Release-Ergebnis"),
         None=>ensure!(input.oid==job.base,"Factory hat die Integration des geänderten Release-Ergebnisses nicht angenommen"),
     }
-    let path=root.join(".project-releases").join(job.project.to_string()).join(job.release.to_string());
     if path.exists() {
         client.sync_git_tags(job.project,Some((runner,registration)),&path,git_bulk).await?;
     }
