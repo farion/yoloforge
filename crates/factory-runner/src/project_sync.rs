@@ -585,6 +585,85 @@ async fn apply_base(client: &FactoryClient, runner: RunnerId, reg: RegistrationI
 mod tests {
     use super::*;
 
+    #[tokio::test(flavor="multi_thread")]
+    async fn tag_only_changes_roundtrip_through_factory_without_an_external_remote() {
+        use axum::{body::Bytes, routing::get, Json, Router};
+        use factory_platform::git_tags as tags;
+        use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
+        let directory=tempfile::tempdir().unwrap();
+        let factory=directory.path().join("factory");
+        let laptop=directory.path().join("laptop");
+        let other=directory.path().join("other");
+        std::fs::create_dir(&factory).unwrap();
+        git(&factory,&["init","-b","main"]).unwrap();
+        git(&factory,&["-c","user.name=Test","-c","user.email=test@example.invalid",
+            "-c","commit.gpgsign=false","commit","--allow-empty","-m","main"]).unwrap();
+        let head=tip(&factory,"HEAD").unwrap();
+        for target in [&laptop,&other] {
+            git_bulk(directory.path(),&["clone","--no-tags","--",
+                factory.to_str().unwrap(),target.to_str().unwrap()]).unwrap();
+            git(target,&["remote","remove","origin"]).unwrap();
+        }
+        let runner=RunnerId::new();let registration=RegistrationId::new();let project=ProjectId::new();
+        let endpoint=format!("/v1/runners/{runner}/sync/{project}/git-tags");
+        let packs=Arc::new(AtomicUsize::new(0));
+        let app=Router::new().route(&endpoint,get({
+            let factory=factory.clone();let head=head.clone();
+            move |headers:axum::http::HeaderMap| {
+                assert_eq!(headers[factory_protocol::RUNNER_HEADER],registration.to_string());
+                let state=wire::TagState {head:head.clone(),tags:tags::list(&factory,git_bulk).unwrap()};
+                async move {Json(state)}
+            }
+        }).patch({
+            let factory=factory.clone();
+            move |Json(wanted):Json<tags::Tags>| {
+                let present=tags::available(&factory,&wanted,git_bulk);
+                tags::publish(&factory,&present,git_bulk).unwrap();
+                let missing=tags::additions(&wanted,&present).unwrap();
+                async move {Json(missing)}
+            }
+        }).put({
+            let factory=factory.clone();let head=head.clone();let packs=packs.clone();
+            move |body:Bytes| {
+                packs.fetch_add(1,Ordering::SeqCst);
+                let bundle=tempfile::NamedTempFile::new().unwrap();
+                std::fs::write(bundle.path(),body).unwrap();
+                let incoming=tags::ingest(&factory,bundle.path(),None,git_bulk).unwrap();
+                tags::publish(&factory,&incoming,git_bulk).unwrap();
+                let state=wire::TagState {head:head.clone(),tags:tags::list(&factory,git_bulk).unwrap()};
+                async move {Json(state)}
+            }
+        }).post({
+            let factory=factory.clone();let packs=packs.clone();
+            move |Json(selected):Json<wire::TagDownload>| {
+                packs.fetch_add(1,Ordering::SeqCst);
+                let (_dir,bundle)=tags::bundle(&factory,&selected.tags,selected.from.as_deref(),git_bulk).unwrap();
+                let body=std::fs::read(bundle).unwrap();
+                async move {body}
+            }
+        }));
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url=format!("http://{}",listener.local_addr().unwrap());
+        let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
+        let client=FactoryClient::new(&url,"tag-sync-test-token-at-least-32-bytes").unwrap();
+        git(&laptop,&["tag","light"]).unwrap();
+        client.sync_git_tags(project,Some((runner,registration)),&laptop,git_bulk).await.unwrap();
+        client.sync_git_tags(project,Some((runner,registration)),&other,git_bulk).await.unwrap();
+        assert_eq!(packs.load(Ordering::SeqCst),0,"Tags whose commit is present need no history transfer");
+        git(&laptop,&["-c","user.name=Test","-c","user.email=test@example.invalid",
+            "-c","tag.gpgsign=false","tag","-a","annotated","-m","unchanged original tag"]).unwrap();
+        client.sync_git_tags(project,Some((runner,registration)),&laptop,git_bulk).await.unwrap();
+        client.sync_git_tags(project,Some((runner,registration)),&other,git_bulk).await.unwrap();
+        assert_eq!(tags::list(&factory,git_bulk).unwrap(),tags::list(&laptop,git_bulk).unwrap());
+        assert_eq!(tags::list(&factory,git_bulk).unwrap(),tags::list(&other,git_bulk).unwrap());
+        let transferred=packs.load(Ordering::SeqCst);
+        assert_eq!(transferred,2,"Only the new annotated object travels in each direction");
+        client.sync_git_tags(project,Some((runner,registration)),&other,git_bulk).await.unwrap();
+        assert_eq!(packs.load(Ordering::SeqCst),transferred,"An unchanged tag set transfers no bundles");
+        for repo in [&factory,&laptop,&other] {assert_eq!(tip(repo,"HEAD").as_ref(),Some(&head));}
+        server.abort();
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn sync_recovers_after_factory_endpoint_upgrade_without_a_new_heartbeat_lease() {
         use axum::{routing::get, Json, Router, response::IntoResponse};
