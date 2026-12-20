@@ -105,11 +105,13 @@ pub(crate) struct SubmittedPrompt {
     images: Arc<Vec<PromptImage>>,
     pub native_message_id: Option<String>,
     pub steering: Option<(CommandId, RequestId)>,
+    /// Provenance for ordering provisional input with its own result receipt.
+    pub execution: Option<CommandId>,
 }
 
 impl SubmittedPrompt {
     pub(crate) fn new<'a>(text: &str, names: impl Iterator<Item = &'a str>) -> Self {
-        Self { text: text.into(), attachments: names.map(str::to_owned).collect(), images: Arc::default(), native_message_id: None, steering: None }
+        Self { text: text.into(), attachments: names.map(str::to_owned).collect(), images: Arc::default(), native_message_id: None, steering: None, execution: None }
     }
 
     pub(crate) fn from_inputs(text: &str, images: &[PromptImage], files: &[PromptFile]) -> Self {

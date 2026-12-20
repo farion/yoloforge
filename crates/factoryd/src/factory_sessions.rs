@@ -618,6 +618,10 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
     }
     let success=turn==InteractiveTurn::Succeeded;
     if engineer {
+        // Publish the exact final native tail (including the user prompt and
+        // response metadata) before settling the command or admitting its next
+        // turn. The subsequent oldest-first backfill is not live delivery.
+        archive_execution(store,client,execution,false,None).await?;
         let (messages,_,_)=client.excerpt(&session,&message).await?;
         let fallback=if success {"Engineer-Auftrag beendet."} else {"OpenCode-Ausführung beendet; Session, Verlauf und Arbeitsstand bleiben erhalten. Wartende Prompts werden automatisch fortgesetzt."};
         let summary=if matches!(turn,InteractiveTurn::Interrupted|InteractiveTurn::Stopped) {fallback.into()}

@@ -3578,7 +3578,7 @@ impl App {
             let tab=&self.tabs[index];
             let archived = tab.archives.iter().filter(|(id,_)|tab.archive_in_phase(self.snapshot.as_deref(),**id))
                 .flat_map(|(_,entries)|entries).cloned().collect::<Vec<_>>();
-            conversation::execution_outcome(shown, &archived, published)
+            conversation::execution_outcome(shown, &archived, published).map(|outcome|(shown.id,outcome))
         });
         let integration_run = integrator.filter(|_| !integration_without_run).and_then(|intent|
             execution.or_else(||self.tabs[index].phase_commands.get(&selected.unwrap_or(root)))
@@ -3888,8 +3888,20 @@ impl App {
             }
             let has_tail = outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
             let outcome = outcome.filter(|_| !working && !prompt_blocked);
-            // A completed turn belongs before any subsequently submitted input.
-            if let Some(outcome) = outcome {
+            // A result belongs AFTER its own provisional input, but BEFORE
+            // later inputs. Snapshot and archive responses can arrive in either
+            // order; never use arrival order as conversation chronology.
+            let answered=outcome.as_ref().map(|(command,_)|*command);
+            let preceding=submitted.iter().filter_map(|(id,(prompt,_))|
+                (answered.is_some() && prompt.execution==answered).then_some(*id)).collect::<Vec<_>>();
+            for id in preceding {
+                let (prompt,color)=submitted.remove(&id).unwrap();
+                let height=conversation::line_height(ui);
+                ui.add_space(height);
+                let response=ui.push_id(("submitted-prompt",id),|ui|prompt.show(ui,self,color)).inner;
+                if Some(id)==new_prompt {response.scroll_to_me(Some(egui::Align::BOTTOM));}
+            }
+            if let Some((_,outcome)) = outcome {
                 outcome.show(ui, self);
             }
             for (id, (prompt, color)) in submitted {

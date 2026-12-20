@@ -1557,7 +1557,9 @@ impl App {
             } else {
                 crate::conversation::PENDING_PROMPT_MARKER
             };
-            prompts.insert(key.1, (prompt.clone(), color));
+            let mut prompt=prompt.clone();
+            prompt.execution=command;
+            prompts.insert(key.1, (prompt, color));
         }
         for key in archived { self.queued_session_prompts.remove(&key); }
         if let Some(snapshot)=&self.snapshot {
@@ -1569,6 +1571,7 @@ impl App {
                 let mut prompt=crate::conversation::SubmittedPrompt::new(&state.prompt,state.attachments.iter().map(String::as_str));
                 prompt.native_message_id=Some(id);
                 prompt.steering=Some((state.command_id,state.prompt_request_id));
+                prompt.execution=Some(state.command_id);
                 prompts.insert(u64::MAX-state.sequence,(prompt,crate::conversation::PENDING_PROMPT_MARKER));
             }
         }
