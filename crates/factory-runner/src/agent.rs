@@ -3324,6 +3324,7 @@ mod tests {
         record.command.agent_progress=Some(progress(&record.command,AgentPhase::Running,"Native execution confirmed"));
         journal.save(&record).unwrap();
         if recovery_turn.is_some() {
+            let mut journal=journal;
             assert!(reconciles_prompt_admission(&record.command));
             let session=record.command.session_id();
             let message=agent_message_id(record.command.id);
@@ -3348,10 +3349,11 @@ mod tests {
                 journal.save(&record).unwrap();
                 // Reopen the durable journal after a successful or lost POST
                 // receipt. The native message exists; no second POST is allowed.
-                let reopened=Journal::open(args.journal.as_ref().unwrap(),"http://localhost:7432",runner).unwrap();
-                record=reopened.receive(record.command.clone()).unwrap();
+                drop(journal);
+                journal=Journal::open(args.journal.as_ref().unwrap(),"http://localhost:7432",runner).unwrap();
+                record=journal.receive(record.command.clone()).unwrap();
                 mode.store(15,Ordering::SeqCst);
-                assert_eq!(step(&reopened,&mut record,&args,None).await.unwrap().phase,AgentPhase::Running);
+                assert_eq!(step(&journal,&mut record,&args,None).await.unwrap().phase,AgentPhase::Running);
                 assert_eq!(posts.load(Ordering::SeqCst),index+1);
                 assert_eq!(record.agent.as_ref().unwrap().workspace,workspace);
                 assert!(record.agent.as_ref().unwrap().recovery.is_none());
