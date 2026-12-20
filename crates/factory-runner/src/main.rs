@@ -1817,7 +1817,7 @@ async fn serve(args: Args) -> Result<()> {
 #[cfg(test)]
 mod chat_tests {
     use super::*;
-    use axum::{routing::{get, post}, Json, Router};
+    use axum::{routing::{get, post, put}, Json, Router};
     use serde_json::json;
     use std::sync::{Arc, Mutex};
 
@@ -1847,14 +1847,48 @@ mod chat_tests {
         receipt.result = Some(CommandOutput::Agent { agent: progress.clone() });
         let received = Arc::new(Mutex::new(Vec::new()));
         let seen = received.clone();
+        let archives = Arc::new(Mutex::new(Vec::<ReportArchive>::new()));
+        let archived = archives.clone();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let result_order = order.clone();
+        let archive_order = order.clone();
+        let answer = json!({"id":"reply","type":"assistant","finish":"stop",
+            "time":{"created":1,"completed":2},
+            "content":[{"type":"text","text":summary}]});
+        let native_answer = answer.clone();
         let unexpected = Arc::new(Mutex::new(Vec::new()));
         let extra = unexpected.clone();
         let router = Router::new()
+            .route("/api/session/{sid}", get(move |axum::extract::Path(sid): axum::extract::Path<String>| {
+                let directory = record.agent.as_ref().unwrap().workspace.path.clone();
+                async move { Json(json!({"data":{"id":sid,"metadata":{"factory_command":id},
+                    "location":{"directory":directory}}})) }
+            }))
+            .route("/api/session/{sid}/message", get(move |axum::extract::Query(query): axum::extract::Query<std::collections::BTreeMap<String,String>>| {
+                assert_eq!(query.get("order").map(String::as_str), Some("desc"),
+                    "Completion reads only the native tail, never the full history");
+                let answer = native_answer.clone();
+                async move { Json(json!({"data":[answer],"cursor":{"next":"older-history"}})) }
+            }))
+            .route("/v1/runners/{runner}/commands/{id}/archive", put(move |Json(body): Json<ReportArchive>| {
+                let mut archives = archived.lock().unwrap();
+                archives.push(body.clone());
+                archive_order.lock().unwrap().push("archive");
+                let first = archives.len() == 1;
+                async move {
+                    use axum::response::IntoResponse;
+                    if first { return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response(); }
+                    Json(ArchiveStatus { session_id:body.batch.session_id, revision:body.batch.revision,
+                        captured_unix_ms:body.batch.captured_unix_ms,
+                        final_scan_complete:body.batch.final_scan_complete }).into_response()
+                }
+            }))
             .route("/v1/runners/{runner}/commands/{id}/termination", get(|| async { Json(json!(null)) }))
             .route("/v1/runners/{runner}/commands/{id}/compaction", get(|| async { Json(json!(null)) }))
             .route("/v1/runners/{runner}/commands/{id}/result", post(move |Json(body): Json<CommandResult>| {
                 let receipt = receipt.clone();
                 seen.lock().unwrap().push(body);
+                result_order.lock().unwrap().push("result");
                 async move { Json(receipt) }
             }))
             .fallback(move |uri: axum::http::Uri| {
@@ -1865,8 +1899,22 @@ mod chat_tests {
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let client = FactoryClient::new(&endpoint, "test-chat-token-0123456789abcdef01").unwrap();
+        let service = dir.path().join("service.json");
+        std::fs::write(&service, json!({"url":endpoint,"password":"test"}).to_string()).unwrap();
         let args = Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test",
-            "--opencode-registration",dir.path().join("must-not-be-read.json").to_str().unwrap()]).unwrap();
+            "--opencode-registration",service.to_str().unwrap()]).unwrap();
+        let mut record = journal.record(id).unwrap().unwrap();
+        record.agent.as_mut().unwrap().endpoint = endpoint;
+        record.archive.pending = Some(ArchiveBatch {
+            session_id:record.command.session_id(), revision:1, captured_unix_ms:1,
+            final_scan_complete:false, messages:vec![json!({"id":"reply","type":"assistant",
+                "content":[{"type":"text","text":"Br"}]})],
+        });
+        journal.save(&record).unwrap();
+        assert!(finish_chat(&client, &journal, RegistrationId::new(), record, &args, progress.clone()).await.is_err());
+        assert!(received.lock().unwrap().is_empty(), "A failed tail delivery must not close the turn");
+        let record = journal.record(id).unwrap().unwrap();
+        assert!(record.result.is_none(), "Retry must still deliver the native tail");
         finish_chat(&client, &journal, RegistrationId::new(), record, &args, progress).await.unwrap();
         let stored = journal.record(id).unwrap().unwrap();
         assert!(stored.reported);
@@ -1878,7 +1926,13 @@ mod chat_tests {
         assert_eq!(received.len(), 1);
         assert!(matches!(&received[0].result, CommandOutput::Agent { agent }
             if agent.summary == summary && agent.phase == AgentPhase::Succeeded));
-        assert!(unexpected.lock().unwrap().is_empty(), "No archive, snapshot, excerpt or bundle endpoint");
+        let archives = archives.lock().unwrap();
+        assert_eq!(archives.len(), 3);
+        assert_eq!(archives[0].batch, archives[1].batch, "Replay the durable partial batch");
+        assert_eq!(archives[2].batch.messages, vec![answer], "Deliver the complete reply with its Intent link");
+        assert!(!archives[2].batch.final_scan_complete, "Full history remains background work");
+        assert_eq!(*order.lock().unwrap(), vec!["archive","archive","archive","result"]);
+        assert!(unexpected.lock().unwrap().is_empty(), "No full history, snapshot, excerpt or bundle endpoint");
         server.abort();
     }
 }
