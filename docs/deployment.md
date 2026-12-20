@@ -7,6 +7,32 @@ keine Deployments aus. Ein GitHub Release veröffentlicht lediglich Artefakte.
 
 ## Factory-Release auf rs9tm
 
+### Versionscommits nach Factory main zurückführen
+
+Release-Skripte laufen in einem erhaltenen, isolierten Release-Checkout. Ein
+dort erzeugter Versionscommit aktualisiert Factory main nicht durch den
+Deployment-Erfolg allein. Der Runner hält bei erfolgreichem Skriptabschluss den
+Ergebniscommit unveränderlich fest und führt ihn über die reguläre
+Factory-Projektintegration einschließlich Validierung zurück. Erst die
+Integration aktualisiert Factory main und damit die persönlichen lokalen Kopien.
+Unversionierte Artefakte und unfertige Änderungen werden nicht automatisch
+committet oder überschrieben.
+
+Die Rückführung läuft unabhängig von Deployment, dessen Ausführungslease und
+Engineer-/Validierungsarbeit. Die Factory hält genau eine relationale
+Rückführungsquittung pro Release mit Verweis auf dessen Integration. Ohne neue
+Commits genügt eine Quittung ohne Bundle und zusätzliche Validierung.
+Neustarts und verlorene Upload-Antworten
+erzeugen weder ein zweites Deployment noch eine zweite Ergebniseinreichung.
+Nach dem gemeinsamen Update von Factory und Release-Runner werden auch bereits
+erfolgreiche Releases aus erhaltenen Runner-Checkouts automatisch nachgeholt.
+Ein vor dem letzten Statusbericht festgehaltenes Erfolgsergebnis bleibt auch
+nach einer durch Factory-Neustart abgelaufenen Release-Lease rückführbar.
+Unvollständige Commits eines tatsächlich fehlgeschlagenen Skripts werden dadurch
+nicht als erfolgreiches Release-Ergebnis ausgegeben.
+Fehlt der ursprüngliche Checkout, nennt das Release-Protokoll den konkreten
+Speicherfehler; der Runner versucht nur die Rückführung erneut, nie das Skript.
+
 ### Manuelle Chats ohne Scheduler-Sync-Abhängigkeit
 
 Ein neuer Chat auf einem ausdrücklich gewählten Runner benötigt keine frische

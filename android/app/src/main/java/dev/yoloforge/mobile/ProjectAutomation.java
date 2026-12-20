@@ -70,6 +70,8 @@ final class ProjectAutomation {
             String validation=IntentFlow.child(metadata,"progress").optString("validation_state");
             if("queued".equals(validation)||"running".equals(validation))
                 return validationTitle(intentKey,metadata.optLong("integration"));
+            if(source.startsWith("release/"))
+                return "Release-Ergebnis integrieren · #"+metadata.optLong("integration");
             if(!title.isEmpty()||!intentKey.isEmpty())return (intentKey.isEmpty()?"Intent":intentKey)+" „"+title+"“ integrieren";
             if(source.startsWith("desktop/")||source.startsWith("personal/")||source.startsWith("merger/"))
                 return ("conflict".equals(IntentFlow.child(metadata,"progress").optString("status"))?"Sync reparieren":"Sync durchführen")+" · "+name+" · #"+metadata.optLong("integration");

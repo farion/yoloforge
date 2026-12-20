@@ -640,6 +640,15 @@ fn save(tx: &Transaction<'_>, run: &Release, log: &str) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn append_return_log(tx: &Transaction<'_>, id: RequestId, message: &str) -> Result<()> {
+    let (release,mut log,_)=super::catalog_storage::query_releases(tx,"WHERE id=$1",[id.to_string()])?
+        .pop().ok_or(StoreError::NotFound)?;
+    append(&mut log,message);
+    // Keep deployment status and its original checkout receipt unchanged.
+    // Project integration events refresh both clients; do not emit a second
+    // release.finished event for a delayed source-result return.
+    super::catalog_storage::update_release_row(tx,false,0,&release,&log)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

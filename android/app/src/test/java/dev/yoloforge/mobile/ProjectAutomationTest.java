@@ -54,6 +54,8 @@ public class ProjectAutomationTest {
         assertEquals("Sync durchführen · Desktop (Linux) · #7",a.title());
         a.metadata.getJSONObject("progress").put("status","conflict");
         assertEquals("Sync reparieren · Desktop (Linux) · #7",a.title());
+        a.metadata.put("source","release/id").remove("source_name");
+        assertEquals("Release-Ergebnis integrieren · #7",a.title());
     }
 
     @Test public void validationTitlesNameTheIntentWithoutClaimingARepair() throws Exception {

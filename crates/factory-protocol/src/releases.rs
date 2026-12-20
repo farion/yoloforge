@@ -306,6 +306,36 @@ pub struct Update {
     pub failure: Option<FailureKind>,
 }
 
+/// Durable release-result recovery, including executions completed before the
+/// Runner/Factory upgrade. The deployment itself must never be executed again.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReturnJob {
+    pub release: RequestId,
+    pub project: ProjectId,
+    pub base: String,
+    pub status: Status,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReturnCommit {
+    pub oid: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReturnFailure {
+    pub error: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReturnReceipt {
+    pub release: RequestId,
+    pub oid: String,
+    /// No integration is necessary when the script produced no new commit.
+    pub integration: Option<crate::project_sync::Integration>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureKind { Product, Infrastructure }

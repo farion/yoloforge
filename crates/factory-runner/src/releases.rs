@@ -13,6 +13,8 @@ use tokio::{
     process::{Child, Command},
     sync::mpsc,
 };
+#[path = "release_returns.rs"]
+mod returns;
 
 #[derive(Default)]
 pub struct Listener(Option<(RegistrationId, tokio::task::JoinHandle<()>)>);
@@ -58,6 +60,7 @@ async fn listen(client: FactoryClient, runner: RunnerId, registration: Registrat
     tokio::join!(
         publish_engineers(&client,runner,registration),
         listen_automation(&client,runner,registration,&cache_root),
+        returns::maintain(&client,runner,registration,&cache_root),
     );
 }
 
@@ -562,6 +565,13 @@ where
                     log.push_str(&format!("\n{status}\n"));
                     let failure=(finish==Status::Failed).then(||FailureKind::from_receipt(
                         &std::fs::read_to_string(failure_receipt.path()).unwrap_or_default()));
+                    if finish==Status::Succeeded {
+                        let completed=job.clone();
+                        match tokio::task::spawn_blocking(move ||returns::record_completed(&completed)).await {
+                            Ok(Ok(()))=>{},
+                            result=>log.push_str(&format!("\nRelease-Ergebnis konnte noch nicht festgehalten werden: {result:?}. Die unabhängige Rückführung versucht es erneut; das Deployment wird nicht wiederholt.\n")),
+                        }
+                    }
                     report(Update { log, finish: Some(finish), failure, ..Default::default() }).await?;
                     return Ok(());
                 }

@@ -34,6 +34,18 @@ mod scoped_read_tests {
     use super::*;
 
     #[test]
+    fn stateless_release_result_access_is_scoped_to_the_original_runner() {
+        let runner=RunnerId::new();
+        let other=RunnerId::new();
+        let principal=Principal {role:DeviceRole::Runner,runner_id:Some(runner),device_id:None};
+        for suffix in ["returns".to_owned(),format!("{}/return",RequestId::new())] {
+            assert!(principal.allows(&format!("/v1/runners/{runner}/releases/{suffix}")));
+            assert!(!principal.allows(&format!("/v1/runners/{other}/releases/{suffix}")));
+        }
+        assert!(!principal.allows("/v1/projects/other/integrations"));
+    }
+
+    #[test]
     fn stateless_local_copy_removal_is_operator_management_not_runner_access() {
         let path=format!("/v1/projects/{}/local-targets/{}",ProjectId::new(),RequestId::new());
         for role in [DeviceRole::Admin,DeviceRole::Operator,DeviceRole::Runner] {

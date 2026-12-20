@@ -337,6 +337,9 @@ fn task_title(task:&factory_protocol::project_sync::MergerTask)->String {
     if matches!(task.progress.validation_state.as_deref(),Some("queued"|"running")) {
         return validation_task_title(task.intent_key.as_deref(),task.integration);
     }
+    if task.source.starts_with("release/") {
+        return format!("{} · #{}",crate::tr!("Release-Ergebnis integrieren"),task.integration);
+    }
     if task.title.is_some() || task.intent_key.is_some() {
         return crate::tr!("{} „{}“ integrieren",task.intent_key.as_deref().unwrap_or("Intent"),task.title.as_deref().unwrap_or(""));
     }
@@ -1174,6 +1177,8 @@ mod tests {
         job.progress.status=IntegrationStatus::Integrated;
         job.source="desktop/id".into();job.source_name=Some("Desktop (Linux)".into());
         assert_eq!(task_title(&job),"Sync durchführen · Desktop (Linux) · #7");
+        job.source="release/id".into();job.source_name=None;
+        assert_eq!(task_title(&job),"Release-Ergebnis integrieren · #7");
     }
 
     #[test]

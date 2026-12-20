@@ -387,6 +387,30 @@ impl FactoryClient {
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/releases/{id}", self.base))
             .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(timeout)).json(update).send().await).await
     }
+
+    pub async fn pending_release_returns(&self, runner: RunnerId, registration: RegistrationId)
+        -> Result<Vec<releases::ReturnJob>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/releases/returns",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).send().await).await
+    }
+
+    pub async fn return_release(&self, runner: RunnerId, registration: RegistrationId, release: RequestId,
+        input: &releases::ReturnCommit, bundle: Option<&std::path::Path>) -> Result<releases::ReturnReceipt, ClientError> {
+        let request=self.bundles.put(format!("{}/v1/runners/{runner}/releases/{release}/return",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).query(input);
+        let request=if let Some(bundle)=bundle {
+            let file=tokio::fs::File::open(bundle).await.map_err(|_|ClientError::InvalidResponse)?;
+            let len=file.metadata().await.map_err(|_|ClientError::InvalidResponse)?.len();
+            request.header(header::CONTENT_LENGTH,len).body(file)
+        } else {request.body("")};
+        Self::decode(request.send().await).await
+    }
+
+    pub async fn release_return_failure(&self, runner: RunnerId, registration: RegistrationId, release: RequestId,
+        input: &releases::ReturnFailure) -> Result<(), ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/releases/{release}/return",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).json(input).send().await).await
+    }
     pub async fn factory_skill_bundle(
         &self, runner: RunnerId, registration: RegistrationId, command: CommandId, skill: &FactorySkillRef,
     ) -> Result<skills::FactorySkillBundle, ClientError> {
