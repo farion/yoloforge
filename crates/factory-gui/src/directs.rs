@@ -110,6 +110,7 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
                 if let Some(state)=direct.current_command_id.and_then(|id|s.session_states.get(&id)) {
                     use factory_protocol::interactive::InteractiveState as I;
                     if matches!(state,I::NeedsInput|I::Retry(_)|I::Finalizing|I::Recovering) {
+                        if matches!(state,I::NeedsInput) { return input(); }
                         return crate::tab_activity::interactive_status(state);
                     }
                 }

@@ -1245,7 +1245,7 @@ impl App {
             return crate::directs::activity(crate::tr!("Antwort wird vorbereitet …"), BLUE, true);
         }
         if !self.online || sending || direct.state == factory_protocol::directs::DirectState::Archived
-            || current.color == AMBER || current.color == crate::app::PURPLE {
+            || current.color == GREEN || current.color == AMBER || current.color == crate::app::PURPLE {
             return current;
         }
         // Native idle only describes the finished OpenCode turn. The Factory
@@ -3493,7 +3493,10 @@ impl App {
         if s.session_closures.iter().any(|closure| closure.root_command_id == tab.root) { return false; }
         let Some(command) = s.deferred_manual_turns.iter().rev().chain(s.commands.iter().rev()).find(|c|
             c.kind == CommandKind::RunAgent && c.session_root() == tab.root && selected.is_none_or(|id| c.id == id))
-        else { return false; };
+        else {
+            return selected.is_none() && tab.direct_id.and_then(|id| s.directs.iter().find(|d| d.id == id))
+                .is_some_and(|direct| self.direct_current_activity(s, direct, Some(index)).working);
+        };
         if s.runtime_terminations.iter().any(|t| t.command_id == command.id && t.state == TerminationState::Stopped) {
             return false;
         }
