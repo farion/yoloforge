@@ -27,7 +27,8 @@ fn stateless_terminal_merger_turns_resume_only_without_input_or_technical_blocke
     }
     // Historical attempts remain visible, but may no longer own a conflict.
     let source=include_str!("project_integrations.rs");
-    let recovery=source.split_once("let finished=db.prepare(").unwrap().1
+    let recovery=source.split_once("fn personal_merger_tick(").unwrap().1
+        .split_once("let finished=db.prepare(").unwrap().1
         .split_once("let rows = db.prepare(").unwrap().0;
     assert!(recovery.contains("automatic_merger_retry("));
     assert!(recovery.contains("SET merger_command=NULL,merger_prepare=NULL"));
