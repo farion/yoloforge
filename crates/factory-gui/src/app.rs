@@ -746,6 +746,7 @@ impl SessionTab {
 }
 
 pub struct App {
+    pub(crate) statistics: crate::statistics::State,
     pub(crate) agents: crate::project_agents::View,
     pub(crate) releases: crate::releases::State,
     pub session_prompts: BTreeMap<CommandId, Box<crate::dialogs::TaskDialog>>,
@@ -952,6 +953,7 @@ impl App {
             sync_details: Default::default(),
             sync_status: Default::default(),
             ai_providers: Default::default(),
+            statistics: Default::default(),
             tab_activity: Default::default(),
             local_copy_status: Default::default(),
             local_copy_error_toasts: Default::default(),
@@ -4315,6 +4317,8 @@ impl App {
                 Event::ProjectSyncStatus(project, request, view) => {
                     crate::project_sync_view::receive_status(self, project, request, view);
                 }
+                Event::Statistics(target,request,result) => crate::statistics::receive(self,target,request,result),
+                Event::StatisticsChanged(id) => crate::statistics::changed(self,&id),
                 Event::ProviderUsage(request, rows) => crate::ai_providers::receive(self,request,rows),
                 Event::TabStatus(request, statuses) => {
                     crate::tab_activity::receive(self, request, statuses);
@@ -4945,6 +4949,7 @@ impl App {
         self.draw_shell(ctx);
         self.handle_file_drop(ctx);
         self.draw_dialog(ctx);
+        crate::statistics::show(ctx,self);
         if self.dialog.is_none() && self.image_preview.is_none() { crate::releases::show_dialog(ctx, self); }
         if self.dialog.is_none() && self.image_preview.is_none() {
             crate::project_merger_view::load_intent_validation_log(ctx,self);

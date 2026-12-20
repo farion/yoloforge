@@ -2740,11 +2740,21 @@ impl App {
         let title = tab.display_title(snapshot.as_deref()).into_owned();
         let project = snapshot.as_ref().and_then(|s| s.projects.iter().find(|p| p.id == tab.project));
         let mut go_back = false;
+        let statistics_target = tab.intent.map(|id|crate::statistics::Target {kind:"intent",id:id.to_string()})
+            .or_else(||tab.direct_id.map(|id|crate::statistics::Target {kind:"chat",id:id.to_string()}));
+        let mut open_statistics = false;
         let controls = page_header_row(ui, |ui| {
                 let back = design::flat_icon_button(ui, egui_phosphor::regular::ARROW_LEFT, crate::tr!("Zurück"), None);
                 #[cfg(test)]
                 ui.data_mut(|d| d.insert_temp(egui::Id::new("test-session-back"), back.rect));
                 go_back = back.clicked();
+                if statistics_target.is_some() {
+                    let statistics=design::flat_icon_button(ui,egui_phosphor::regular::CHART_BAR,
+                        crate::tr!("Statistik"),(!self.online).then_some(crate::tr!("Offline")));
+                    open_statistics=statistics.clicked();
+                    #[cfg(test)]
+                    ui.data_mut(|d|d.insert_temp(egui::Id::new("test-statistics-button"),statistics.rect));
+                }
                 if let Some(project) = project {
                     if project.logo.as_ref().and_then(|logo| crate::project_logo::show_image(ui, logo, 24.0)).is_none() {
                         let label = if project.key.is_empty() { &project.name } else { &project.key };
@@ -2814,6 +2824,7 @@ impl App {
             });
             if menu.is_some_and(|menu| menu.inner) { return; }
         }
+        if let Some(target)=statistics_target.filter(|_|open_statistics) {crate::statistics::open(self,target);}
         if let Some(error) = agent_actions.and_then(|role|
             crate::project_agents::cleanup_error(self, self.tabs[index].project, role)) {
             ui.add(egui::Label::new(RichText::new(error).color(RED)).wrap());

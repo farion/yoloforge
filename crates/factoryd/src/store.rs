@@ -29,7 +29,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 151;
+pub const SCHEMA_VERSION: u32 = 152;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -635,6 +635,11 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/151_remove_runner_restart_holds.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=151")?;
             version=151;
+        }
+        if version == 151 {
+            tx.execute_batch(include_str!("../postgres/152_statistics.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=152")?;
+            version=152;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         tx.normalized_history.set(true);
@@ -1364,6 +1369,8 @@ mod termination;
 mod input_purges;
 mod token_budgets;
 mod usage;
+mod statistics;
+mod statistics_native;
 mod snapshots;
 pub(crate) mod work;
 mod workspace_recovery;

@@ -28,6 +28,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private PageLoadingOverlay loading;
     private JSONObject snapshot;
     private SnapshotEvents snapshotEvents;
+    private StatisticsDialog statisticsDialog;
     private boolean snapshotDirty;
     private boolean eventRefreshScheduled;
     private boolean eventRefreshRunning;
@@ -309,7 +310,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(signInAttempt!=null)signInAttempt.schedule(0);if(mergerTimeline!=null)mergerTimeline.schedule(0);}
     @Override protected void onStop(){foreground=false;stopSnapshotEvents();connectionWatch++;connectionHandler.removeCallbacks(connectionProbe);if(liveConversation!=null)liveConversation.stop();
         if(signInAttempt!=null)connectionHandler.removeCallbacks(signInAttempt);if(mergerTimeline!=null)connectionHandler.removeCallbacks(mergerTimeline);super.onStop();}
-    @Override public void onDestroy() { cancelNavigationLoad();navigationWorker.shutdown();if(releaseOutput!=null)releaseOutput.dialog.dismiss();if(validationOutput!=null)validationOutput.dialog.dismiss();if(nativeScriptOutput!=null)nativeScriptOutput.dialog.dismiss();if(toolOutput!=null)toolOutput.dialog.dismiss();if(archiveImageDialog!=null)archiveImageDialog.dismiss();if(liveConversation!=null)liveConversation.close();worker.shutdown();previewWorker.shutdownNow();conversationWorker.shutdownNow();super.onDestroy(); }
+    @Override public void onDestroy() { cancelNavigationLoad();if(statisticsDialog!=null)statisticsDialog.close();navigationWorker.shutdown();if(releaseOutput!=null)releaseOutput.dialog.dismiss();if(validationOutput!=null)validationOutput.dialog.dismiss();if(nativeScriptOutput!=null)nativeScriptOutput.dialog.dismiss();if(toolOutput!=null)toolOutput.dialog.dismiss();if(archiveImageDialog!=null)archiveImageDialog.dismiss();if(liveConversation!=null)liveConversation.close();worker.shutdown();previewWorker.shutdownNow();conversationWorker.shutdownNow();super.onDestroy(); }
     private void stopSnapshotEvents(){
         eventWatch++;connectionHandler.removeCallbacks(eventRefresh);
         eventRefreshScheduled=false;
@@ -322,7 +323,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             int watch=++eventWatch;
             snapshotEvents=new SnapshotEvents(api(),snapshot.optLong("event_cursor"),()->ui(()->{
                 if(watch==eventWatch)markSnapshotDirty();
-            }));
+            }),id->ui(()->{if(watch==eventWatch&&statisticsDialog!=null)statisticsDialog.changed(id);}));
             if(reconcile)markSnapshotDirty();
         }catch(Exception ignored){}
     }
@@ -2598,6 +2599,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return label;
     }
     private void intentDetailActions(LinearLayout header,IntentFlow flow,JSONObject ticket,JSONObject command,JSONObject run){
+        statisticsButton(header,"intent",IntentFlow.field(ticket,"id"));
         Map<String,Runnable> actions=new java.util.LinkedHashMap<>();
         boolean draft=IntentFlow.state(ticket)==IntentState.Draft;
         if(draft){
@@ -5511,6 +5513,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             canTakeOver&&!chat&&flow.supports("manual-session-v1"),manual&&!discussionOpen,handoffBlocked);
     }
     private void bindSessionMenu(LinearLayout header,LiveConversation live){
+        String scope=live.directId==null?IntentFlow.field(live.ticket,"id"):live.directId;
+        if(scope!=null&&!scope.isEmpty())statisticsButton(header,live.directId==null?"intent":"chat",scope);
         ImageButton actions=iconButton(header,R.drawable.ic_dots_three,"OpenCode-Aktionen",null);
         OverflowMenu.bind(actions,menu->{
             String optionsBlocked=!online?"Keine Verbindung zur Factory.":live.initialOptions!=null&&live.direct!=null&&live.direct.isNull("selection")?null:
@@ -5559,6 +5563,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }));
             }
         });
+    }
+    private void statisticsButton(LinearLayout header,String kind,String id){
+        ImageButton button=iconButton(header,R.drawable.ic_chart_line,"Statistik",()->{
+            try{statisticsDialog=new StatisticsDialog(this,kind,id,api(),navigationWorker,this::ui);}
+            catch(Exception error){toast(error.getMessage());}
+        });
+        FactoryStyle.actionAvailability(button,online?null:"Keine Verbindung zur Factory.","Statistik");
     }
 
     private void openSessionOptions(LiveConversation live,boolean model){

@@ -20413,6 +20413,249 @@
         }
       }
     },
+    "/v1/runners/{runner}/commands/{id}/statistics-source": {
+      "put": {
+        "operationId": "put_v1_runners_runner_commands_id_statistics_source",
+        "tags": [
+          "archive_routes"
+        ],
+        "summary": "Statistics source",
+        "description": "Implemented by `archive_routes::statistics_source` in `crates/factoryd/src/archive_routes.rs`.",
+        "x-rust-handler": "archive_routes::statistics_source",
+        "x-rust-source": "crates/factoryd/src/archive_routes.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.statistics.ReportNativeStatistics"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "get_v1_runners_runner_commands_id_statistics_source",
+        "tags": [
+          "archive_routes"
+        ],
+        "summary": "Statistics paths",
+        "description": "Implemented by `archive_routes::statistics_paths` in `crates/factoryd/src/archive_routes.rs`.",
+        "x-rust-handler": "archive_routes::statistics_paths",
+        "x-rust-source": "crates/factoryd/src/archive_routes.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          },
+          {
+            "name": "ownership_epoch",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.statistics.NativeStatisticsPaths"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/runners/{runner}/commands/{id}/subagent-scan": {
       "put": {
         "operationId": "put_v1_runners_runner_commands_id_subagent_scan",
@@ -21768,6 +22011,188 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/core.usage.ProjectUsage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tickets/{id}/statistics": {
+      "get": {
+        "operationId": "get_v1_tickets_id_statistics",
+        "tags": [
+          "statistics_routes"
+        ],
+        "summary": "Intent",
+        "description": "Implemented by `statistics_routes::intent` in `crates/factoryd/src/statistics_routes.rs`.",
+        "x-rust-handler": "statistics_routes::intent",
+        "x-rust-source": "crates/factoryd/src/statistics_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.TicketId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/core.statistics.Statistics"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/directs/{id}/statistics": {
+      "get": {
+        "operationId": "get_v1_directs_id_statistics",
+        "tags": [
+          "statistics_routes"
+        ],
+        "summary": "Chat",
+        "description": "Implemented by `statistics_routes::chat` in `crates/factoryd/src/statistics_routes.rs`.",
+        "x-rust-handler": "statistics_routes::chat",
+        "x-rust-source": "crates/factoryd/src/statistics_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/core.statistics.Statistics"
                 }
               }
             }
@@ -36919,6 +37344,177 @@
         ],
         "x-rust-source": "crates/factory-core/src/resources.rs"
       },
+      "core.statistics.StatisticRow": {
+        "type": "object",
+        "properties": {
+          "section": {
+            "type": "string"
+          },
+          "metric": {
+            "type": "string"
+          },
+          "dimension": {
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "section",
+          "metric",
+          "dimension"
+        ],
+        "x-rust-source": "crates/factory-core/src/statistics.rs"
+      },
+      "core.statistics.Statistics": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "file_types_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updated_unix_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.statistics.StatisticRow"
+            }
+          }
+        },
+        "required": [
+          "version",
+          "file_types_version",
+          "rows"
+        ],
+        "x-rust-source": "crates/factory-core/src/statistics.rs"
+      },
+      "core.statistics_native.NativeStatisticEvent": {
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "at_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "tool_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "wait_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "file_order": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.statistics_native.NativeStatisticFile"
+            }
+          },
+          "missing_files": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sequence",
+          "at_ms",
+          "kind"
+        ],
+        "x-rust-source": "crates/factory-core/src/statistics_native.rs"
+      },
+      "core.statistics_native.NativeStatisticFile": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "before": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "after": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "before_exists": {
+            "type": "boolean"
+          },
+          "after_exists": {
+            "type": "boolean"
+          },
+          "complete": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "before",
+          "after"
+        ],
+        "x-rust-source": "crates/factory-core/src/statistics_native.rs"
+      },
       "core.usage.CacheUsage": {
         "type": "object",
         "properties": {
@@ -47204,6 +47800,67 @@
         ],
         "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/skills.rs"
+      },
+      "protocol.statistics.NativeStatisticsPaths": {
+        "type": "object",
+        "properties": {
+          "ready": {
+            "type": "boolean"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "ready",
+          "paths"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/statistics.rs"
+      },
+      "protocol.statistics.ReportNativeStatistics": {
+        "type": "object",
+        "properties": {
+          "ownership_epoch": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "parent_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.statistics_native.NativeStatisticEvent"
+            }
+          },
+          "observed_unix_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_unix_ms": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "ownership_epoch",
+          "session_id",
+          "events"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/statistics.rs"
       },
       "protocol.subagents.ReportSubagent": {
         "type": "object",

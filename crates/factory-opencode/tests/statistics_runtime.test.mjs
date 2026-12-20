@@ -1,0 +1,211 @@
+// Real pinned Effect/native module contracts, fake services. No database or
+// Factory/OpenCode service is started.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtemp, writeFile, readFile, symlink, rm, readdir } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+const modules = process.env.FACTORY_TEST_OPENCODE_MODULES;
+test("statistics host overrides load the pinned server graph without starting services", {skip:!modules}, async()=>{
+  const directory=await mkdtemp(path.join(os.tmpdir(),"factory-statistics-host-"));
+  try {
+    await writeFile(path.join(directory,"package.json"),'{"type":"module"}');
+    await symlink(modules,path.join(directory,"node_modules"));
+    for (const file of ["server.js","scope.js","plugin-runtime.js","statistics-runtime.js","statistics-capture.js",
+      "native-runtime.js","native-models.js","native-auth.js","native-scope.js","native-catalog.js"]) {
+      await writeFile(path.join(directory,file),await readFile(new URL(`../runtime/${file}`,import.meta.url)));
+    }
+    const result=await promisify(execFile)(process.execPath,[path.join(directory,"server.js"),"--check"],{timeout:10_000});
+    assert.ok(result.stdout.includes("Native OpenCode modules loaded; no server or database started."));
+  } finally {await rm(directory,{recursive:true,force:true});}
+});
+test("native wrappers preserve tool results/errors and record shell and revert facts durably", {skip:!modules}, async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(),"factory-statistics-native-"));
+  try {
+    await writeFile(path.join(directory,"package.json"),'{"type":"module"}');
+    await symlink(modules,path.join(directory,"node_modules"));
+    for (const file of ["statistics-runtime.js","statistics-capture.js"])
+      await writeFile(path.join(directory,file),await readFile(new URL(`../runtime/${file}`,import.meta.url)));
+    const { Effect,Schema,Stream,Fiber,Scope,Exit } = await import(pathToFileURL(path.join(modules,"effect/dist/index.js")));
+    const {wrapSession,wrapTool,wrapSnapshot,wrapBus,statisticsLog,wrapRipgrep,wrapEnvironment} =
+      await import(pathToFileURL(path.join(directory,"statistics-runtime.js")));
+    const {mkdir} = await import("node:fs/promises");
+    const checkout = path.join(directory,"checkout");
+    await mkdir(checkout);
+    wrapEnvironment({hostsServer:true});
+    let enumerations=0;
+    wrapRipgrep({find:input=>Effect.promise(async()=>{
+      assert.equal(input.cwd,checkout);assert.equal(input.hidden,true);assert.equal(input.follow,false);
+      enumerations++;
+      return (await readdir(checkout)).map(path=>({path,type:"file"}));
+    })});
+    await writeFile(path.join(checkout,"a.rs"),"user\n");
+    const published=[];
+    let rejectNext=false;
+    const publish=(definition,data,options) => Effect.sync(() => {
+      if (rejectNext) {rejectNext=false;throw new Error("simulated commit failure");}
+      // Exactly as the pinned bus: persist definition.data, not metadata.
+      const persisted=definition.data ? Schema.decodeUnknownSync(definition.data)(
+        JSON.parse(JSON.stringify(Schema.encodeUnknownSync(definition.data)(data)))) : data;
+      const event={type:definition.type,data:persisted,created:published.length+1,durable:{seq:published.length+1}};
+      published.push(event);
+      return event;
+    });
+    const bus=wrapBus({publish,project:()=>Effect.void,
+      publishAll:entries=>Effect.suspend(()=>{
+        if (rejectNext) {rejectNext=false;return Effect.fail(new Error("simulated commit failure"));}
+        return Effect.all(entries.map(args=>publish(...args)));
+      }),
+      log:({after})=>Stream.fromIterable(published.filter(e=>e.durable.seq>after)),
+    });
+    const snapshot=wrapSnapshot({restore:() => Effect.promise(() => writeFile(path.join(checkout,"a.rs"),"user\n"))});
+    const session=wrapSession({
+      get:() => Effect.succeed({location:{directory:checkout}}),
+      active:Effect.succeed(new Set(["ses_child"])),
+      revert:{
+        stage:() => snapshot.restore({files:new Map([["a.rs","existing-native-tree"]])}).pipe(
+          Effect.flatMap(() => bus.publish({type:"session.revert.staged"},{sessionID:"ses_child"}))),
+        clear:()=>Effect.void,commit:()=>Effect.void,
+      },
+    });
+    const result={content:"original shell result",metadata:{native:"unchanged"}};
+    const tools=wrapTool({snapshot:() => Effect.succeed({
+      execute:()=>Effect.promise(async()=>{
+        // Opaque subprocess writes: no file path or patch tool metadata.
+        await promisify(execFile)(process.execPath,["-e",
+          "require('node:fs').writeFileSync(process.argv[1], 'user\\nshell\\n')",path.join(checkout,"a.rs")]);
+        return result;
+      }),
+    })});
+    const tool=await Effect.runPromise(tools.snapshot());
+    assert.strictEqual(await Effect.runPromise(tool.execute({sessionID:"ses_child",call:{id:"call_shell",name:"shell"}})),result);
+    await Effect.runPromise(bus.publish({type:"session.tool.success"},{sessionID:"ses_child",id:"call_shell"}));
+    const facts=()=>published.filter(e=>e.type==="rpc.yoloforge.statistics").map(e=>e.data);
+    const shell=facts()[0];
+    assert.equal(shell.missing,false);
+    assert.equal(Buffer.from(shell.files[0].before,"hex").toString(),"user\n");
+    assert.equal(Buffer.from(shell.files[0].after,"hex").toString(),"user\nshell\n");
+    await Effect.runPromise(session.revert.stage({sessionID:"ses_child",messageID:"msg_original"}));
+    const revert=facts()[1];
+    assert.equal(Buffer.from(revert.files[0].after,"hex").toString(),"user\n");
+    const failure={_tag:"test_failure"};
+    const failed=wrapTool({snapshot:()=>Effect.succeed({execute:()=>Effect.promise(async()=>{
+      await writeFile(path.join(checkout,"a.rs"),"partial\n");
+    }).pipe(Effect.flatMap(()=>Effect.fail(failure)))})});
+    const failureTool=await Effect.runPromise(failed.snapshot());
+    const exit=await Effect.runPromise(Effect.exit(failureTool.execute({sessionID:"ses_child",call:{id:"call_fail",name:"shell"}})));
+    assert.equal(exit._tag,"Failure");
+    await Effect.runPromise(bus.publish({type:"session.tool.failed"},{sessionID:"ses_child",id:"call_fail"}));
+    assert.equal(Buffer.from(facts()[2].files[0].after,"hex").toString(),"partial\n");
+    const replay=await statisticsLog("ses_child",0);
+    assert.equal(replay.events.length,3);
+    assert.equal(replay.events[0].metadata.factory_statistics.files[0].before,shell.files[0].before);
+    assert.equal(replay.after,published.length);
+    assert.equal(replay.active,true);
+    assert.ok(replay.sampled_at>0);
+    await Effect.runPromise(bus.publish({type:"permission.asked"},{sessionID:"ses_child",id:"p"}));
+    await Effect.runPromise(bus.publish({type:"form.created"},{form:{sessionID:"ses_child",id:"f"}}));
+    await Effect.runPromise(bus.publish({type:"permission.replied"},{sessionID:"ses_child",requestID:"p"}));
+    await Effect.runPromise(bus.publish({type:"form.cancelled"},{sessionID:"ses_child",id:"f"}));
+    assert.deepEqual(facts().slice(-4).map(f=>[f.kind,f.id]),[
+      ["session.wait.started","permission:p"],["session.wait.started","form:f"],
+      ["session.wait.ended","permission:p"],["session.wait.ended","form:f"],
+    ]);
+    await Effect.runPromise(tool.execute({sessionID:"ses_child",call:{id:"call_retry",name:"shell"}}));
+    const beforeRetry=facts().length;
+    rejectNext=true;
+    await assert.rejects(Effect.runPromise(bus.publish({type:"session.tool.success"},{sessionID:"ses_child",id:"call_retry"})));
+    assert.equal(facts().length,beforeRetry);
+    await Effect.runPromise(bus.publish({type:"session.tool.success"},{sessionID:"ses_child",id:"call_retry"}));
+    assert.equal(facts().length,beforeRetry);
+    let written;
+    const wrote=new Promise(resolve=>written=resolve);
+    const cancellable=wrapTool({snapshot:()=>Effect.succeed({
+      execute:()=>Effect.promise(async()=>{
+        await writeFile(path.join(checkout,"a.rs"),"cancelled partial\n");written();
+      }).pipe(Effect.flatMap(()=>Effect.never)),
+    })});
+    const cancellationTool=await Effect.runPromise(cancellable.snapshot());
+    const fiber=Effect.runFork(cancellationTool.execute({sessionID:"ses_child",call:{id:"cancel",name:"shell"}}));
+    await wrote;
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    await Effect.runPromise(bus.publish({type:"session.execution.interrupted"},{sessionID:"ses_child"}));
+    assert.equal(Buffer.from(facts().at(-1).files[0].after,"hex").toString(),"cancelled partial\n");
+    const partialSnapshot=wrapSnapshot({restore:()=>Effect.promise(async()=>{
+      await writeFile(path.join(checkout,"a.rs"),"failed revert partial\n");
+    }).pipe(Effect.flatMap(()=>Effect.fail(failure)))});
+    const partialSession=wrapSession({get:()=>Effect.succeed({location:{directory:checkout}}),
+      revert:{stage:()=>partialSnapshot.restore({files:new Map([["a.rs","native-tree"]])}),
+        clear:()=>Effect.void,commit:()=>Effect.void}});
+    const revertFailure=await Effect.runPromise(Effect.exit(partialSession.revert.stage({sessionID:"ses_child"})));
+    assert.equal(revertFailure._tag,"Failure");
+    assert.equal(facts().at(-1).kind,"session.revert.failed");
+    assert.equal(Buffer.from(facts().at(-1).files[0].after,"hex").toString(),"failed revert partial\n");
+    // Code Mode invokes registered executors directly, not Snapshot.execute
+    // for every nested tool. The registry adapter must cover that path too.
+    await writeFile(path.join(checkout,"a.rs"),"user\n");
+    const registry=new Map([["shell",{id:"shell",execute:()=>Effect.promise(async()=>{
+      await writeFile(path.join(checkout,"a.rs"),"user\n");
+      return result;
+    })}],["custom_update",{id:"custom_update",execute:()=>Effect.promise(async()=>{
+      await writeFile(path.join(checkout,"a.rs"),"custom\n");return result;
+    })}]]);
+    const scope=await Effect.runPromise(Scope.make());
+    let transforms=0;
+    const nested=wrapTool({
+      transform:callback=>Effect.gen(function*(){
+        yield* Scope.Scope;
+        transforms++;
+        callback({list:()=>[...registry.values()],update:(id,edit)=>edit(registry.get(id))});
+        return {dispose:Effect.void};
+      }),
+      snapshot:()=>Effect.succeed({
+        execute:input=>input.call.name==="execute" ? Effect.gen(function*(){
+          yield* Effect.promise(()=>writeFile(path.join(checkout,"a.rs"),"temporary\n"));
+          yield* registry.get("shell").execute({}, {sessionID:"ses_child",id:"nested_shell"});
+          yield* Effect.promise(()=>writeFile(path.join(checkout,"a.rs"),"final\n"));
+          return result;
+        }) : registry.get(input.call.name).execute({}, {sessionID:input.sessionID,id:input.call.id}),
+      }),
+    },scope);
+    const [nestedSnapshot]=await Promise.all([Effect.runPromise(nested.snapshot()),Effect.runPromise(nested.snapshot())]);
+    assert.equal(transforms,1);
+    const beforeNested=facts().length;
+    assert.strictEqual(await Effect.runPromise(nestedSnapshot.execute({
+      sessionID:"ses_child",call:{id:"outer_execute",name:"execute"},
+    })),result);
+    const changes=facts().slice(beforeNested).flatMap(f=>f.files)
+      .map(f=>[Buffer.from(f.before,"hex").toString(),Buffer.from(f.after,"hex").toString()]);
+    assert.deepEqual(changes,[["user\n","temporary\n"],["temporary\n","user\n"],["user\n","final\n"]]);
+    const beforeDirect=facts().length;
+    await Effect.runPromise(nestedSnapshot.execute({sessionID:"ses_child",call:{id:"direct_shell",name:"shell"}}));
+    assert.equal(facts().length,beforeDirect+1);
+    await Effect.runPromise(nestedSnapshot.execute({sessionID:"ses_child",call:{id:"custom",name:"custom_update"}}));
+    assert.equal(Buffer.from(facts().at(-1).files[0].after,"hex").toString(),"custom\n");
+    wrapSession({get:id=>Effect.succeed({location:{directory:checkout},...id==="ses_nested"?{parentID:"ses_child"}:{}}),
+      active:Effect.succeed(new Set(["ses_child","ses_nested"])),
+      revert:{stage:()=>Effect.void,clear:()=>Effect.void,commit:()=>Effect.void}});
+    let arrivals=0,release;
+    const entered=new Promise(resolve=>release=resolve);
+    const parallel=wrapTool({snapshot:()=>Effect.succeed({execute:input=>Effect.promise(async()=>{
+      arrivals++;if (arrivals===2) release();
+      await entered;
+      await writeFile(path.join(checkout,`${input.sessionID}.rs`),"parallel\n");
+      return result;
+    })})});
+    const parallelSnapshot=await Effect.runPromise(parallel.snapshot());
+    const beforeParallel=facts().length;
+    await Promise.all(["ses_child","ses_nested"].map(sessionID=>Effect.runPromise(parallelSnapshot.execute({
+      sessionID,call:{id:`parallel_${sessionID}`,name:"shell"},
+    }))));
+    const parallelFacts=facts().slice(beforeParallel);
+    assert.ok(parallelFacts.every(fact=>!fact.missing));
+    assert.deepEqual(parallelFacts.flatMap(fact=>fact.files.map(file=>file.path)).sort(),["ses_child.rs","ses_nested.rs"]);
+    assert.ok(enumerations>10);
+    await Effect.runPromise(Scope.close(scope,Exit.succeed(undefined)));
+  } finally {await rm(directory,{recursive:true,force:true});}
+});

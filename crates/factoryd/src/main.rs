@@ -201,6 +201,28 @@ async fn main() -> Result<()> {
         })
     };
     let scheduler_wakeup = store.scheduler_wakeup();
+    let statistics_worker = {
+        let store = store.clone();
+        let stopping = stopping.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                if stopping.load(std::sync::atomic::Ordering::Relaxed) { break; }
+                let store = store.clone();
+                match tokio::task::spawn_blocking(move || {
+                    (store.refresh_statistics_step(),store.publish_statistics_updates())
+                }).await {
+                    Ok((projection,publication)) => {
+                        if let Err(error)=projection {eprintln!("Statistics projection failed: {error:?}; retrying next background tick");}
+                        if let Err(error)=publication {eprintln!("Statistics event publication failed: {error:?}; retrying next background tick");}
+                    },
+                    Err(error) => eprintln!("Statistics worker failed: {error}"),
+                }
+            }
+        })
+    };
     let supervisor_stopping = stopping.clone();
     let supervisor = tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
@@ -278,6 +300,7 @@ async fn main() -> Result<()> {
     if !engineer.is_finished() {let _ = engineer.await;}
     let _ = purge_worker.await;
     let _ = observation_worker.await;
+    let _ = statistics_worker.await;
     if let Some(push) = push {
         push.abort();
         let _ = push.await;

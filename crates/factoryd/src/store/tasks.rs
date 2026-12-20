@@ -856,7 +856,13 @@ impl Store {
         });
          let operation = direct.map(|(id,source,with_changes)|format!("direct.convert/{id}/{}/{with_changes}",source.map_or_else(||"none".into(), |id|id.to_string())));
           let result = self.mutate_with_legacy(b.request_id,operation.as_deref().unwrap_or(if legacy { "task.save" } else if implementer.is_some() { "task.submit_with_model" } else { "task.submit" }),&fingerprint,legacy_fingerprint.as_ref(),|tx|
-              submit_in_transaction(tx, &submission, legacy, implementer, requested_mcps, direct));
+              {
+                  let ticket=submit_in_transaction(tx, &submission, legacy, implementer, requested_mcps, direct)?;
+                  if !ticket.draft {
+                      super::statistics::user_prompt(tx,b.request_id,"intent",&ticket.id.to_string())?;
+                  }
+                  Ok(ticket)
+              });
          if result.is_ok() {
              self.wake_scheduler();
          }

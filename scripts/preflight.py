@@ -81,6 +81,8 @@ def checks(scopes, target=None):
             ["node", "--test", "crates/factory-opencode/tests/native_provider_runtime.test.mjs"],
             ["node", "--test", "crates/factory-opencode/runtime/scope.test.mjs"],
             ["node", "--test", "crates/factory-opencode/runtime/plugin-runtime.test.mjs"],
+            ["node", "--test", "crates/factory-opencode/runtime/statistics-capture.test.mjs",
+             "crates/factory-opencode/tests/statistics_runtime.test.mjs"],
         ])
     if "android" in scopes:
         result.append((False, [python, "scripts/generate-intent-states.py", "--check", "--verify-java"]))

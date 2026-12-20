@@ -16,6 +16,7 @@ mod list_scroll;
 mod project_sync_view;
 mod ai_providers;
 mod tab_activity;
+mod statistics;
 mod personal_checkout;
 mod project_merger_view;
 mod project_agents;

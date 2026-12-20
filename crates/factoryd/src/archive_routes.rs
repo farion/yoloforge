@@ -40,6 +40,24 @@ pub(super) async fn write(
     drop(guard);
     response
 }
+pub(super) async fn statistics_source(State(app):State<App>,Path((runner,id)):Path<(RunnerId,CommandId)>,
+    headers:HeaderMap,Json(body):Json<factory_protocol::statistics::ReportNativeStatistics>)->Response {
+    let guard=match work_routes::runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
+    let store=app.store.clone();
+    let response=db_call(RequestId::new(),move||store.report_native_statistics(runner,id,body)).await;
+    drop(guard);
+    response
+}
+#[derive(serde::Deserialize)]
+pub(super) struct StatisticsPaths { ownership_epoch:u64,#[serde(default)] after:String }
+pub(super) async fn statistics_paths(State(app):State<App>,Path((runner,id)):Path<(RunnerId,CommandId)>,
+    headers:HeaderMap,Query(query):Query<StatisticsPaths>)->Response {
+    let guard=match work_routes::runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
+    let store=app.store.clone();
+    let response=db_call(RequestId::new(),move||store.native_statistics_paths(runner,id,query.ownership_epoch,&query.after)).await;
+    drop(guard);
+    response
+}
 
 #[derive(serde::Deserialize)]
 pub(super) struct SubagentsQuery { after: Option<String>, before: Option<u64> }

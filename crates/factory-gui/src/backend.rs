@@ -97,6 +97,8 @@ where
 }
 
 pub enum Event {
+    Statistics(crate::statistics::Target, RequestId, Result<factory_core::statistics::Statistics,String>),
+    StatisticsChanged(String),
     SessionQuestions(CommandId, Vec<QuestionId>, Result<Vec<Question>,String>),
     NotificationRead(u64, Box<Event>),
     UnreadNotifications(Result<NotificationPage, String>, bool),
@@ -540,6 +542,7 @@ impl Backend {
                             let presence_changed = presence_tx.clone();
                             let local_sync_wakeup = local_sync_wakeup.clone();
                             let selection=scope.clone();
+                            let statistics_sender=sender.clone();
                             feed = Some(AbortTask(tokio::spawn(async move {
                                 let mut reconnecting = false;
                                 loop {
@@ -547,11 +550,16 @@ impl Backend {
                                         // Reconcile checkouts on connection/reconnection, then
                                         // use this same feed instead of a second sync endpoint.
                                         local_sync_wakeup.notify_one();
+                                        statistics_sender.send(Event::StatisticsChanged(String::new()));
                                         // Presence and other transient state may have changed
                                         // while disconnected even without a durable event.
                                         if reconnecting { dirty.send_modify(|v| *v = v.wrapping_add(1)); }
                                         while let Ok(Some(e)) = stream.next().await {
                                             after = e.sequence;
+                                            if e.kind == "statistics.updated" {
+                                                statistics_sender.send(Event::StatisticsChanged(e.aggregate_id));
+                                                continue;
+                                            }
                                             wake_local_sync(&local_sync_wakeup, &e);
                                             if e.kind == "command.updated" {
                                                 presence_changed.send_modify(|v| *v = v.wrapping_add(1));
@@ -801,6 +809,17 @@ impl Backend {
         self.runtime.spawn(async move {
             let rows=read_provider_usage(&client).await;
             sender.send(Event::ProviderUsage(request,rows));
+        });
+    }
+
+    pub(crate) fn statistics(&self, target: crate::statistics::Target,request:RequestId) {
+        let Some(client)=self.client.clone() else {return;};
+        let sender=self.sender();
+        self.runtime.spawn(async move {
+            let result=perform_request(&client,"GET",&target.path(),&Value::Null).await
+                .map_err(|error|error.message)
+                .and_then(|value|serde_json::from_value(value).map_err(|error|error.to_string()));
+            sender.send(Event::Statistics(target,request,result));
         });
     }
 

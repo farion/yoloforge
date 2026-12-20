@@ -92,7 +92,7 @@ fn phase_name(phase: AgentPhase) -> &'static str {
     }
 }
 
-fn read_phase(raw: &str) -> pg::Result<AgentPhase> {
+pub(super) fn read_phase(raw: &str) -> pg::Result<AgentPhase> {
     Ok(match raw {
         "starting"=>AgentPhase::Starting,"running"=>AgentPhase::Running,
         "waiting_input"=>AgentPhase::WaitingInput,"finalizing"=>AgentPhase::Finalizing,

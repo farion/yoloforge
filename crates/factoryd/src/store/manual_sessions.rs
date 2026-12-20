@@ -304,6 +304,7 @@ impl Store {
                 WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
                 [id.to_string()])?.pop().ok_or(StoreError::NotFound)?;
             if !ticket.status.completed() || !ticket.status.permits("reopen") {return Err(StoreError::WorkConflict);}
+            super::statistics::user_prompt(tx,body.request_id,"intent",&id.to_string())?;
             let current: Option<String> = tx.query_row("SELECT c.id FROM scheduler_runs r JOIN commands c ON c.id=r.agent_id
                 WHERE r.ticket_id=$1", [id.to_string()], |r| r.get(0)).optional()?;
             let current = current.map(|id|super::command_storage::load(tx,
@@ -491,6 +492,7 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         validate_prompt(body)?;
+        super::statistics::user_prompt(tx,body.request_id,"intent",&ticket.id.to_string())?;
         super::sessions::reopen_for_prompt(tx, root, ticket.id)?;
         // Reopening increments the stream revision in this same transaction.
         // Enqueue must use that revision, not the pre-reopen context.
