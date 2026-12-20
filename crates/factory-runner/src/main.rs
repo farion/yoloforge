@@ -1840,7 +1840,6 @@ mod chat_tests {
             session_id:record.command.session_id(), message_id:agent_message_id(record.command.id),
             phase:AgentPhase::Succeeded, summary:summary.into(),
         };
-        journal.save(&record).unwrap();
         let id = record.command.id;
         let mut receipt = record.command.clone();
         receipt.state = CommandState::Succeeded;
@@ -1858,9 +1857,10 @@ mod chat_tests {
         let native_answer = answer.clone();
         let unexpected = Arc::new(Mutex::new(Vec::new()));
         let extra = unexpected.clone();
+        let directory = record.agent.as_ref().unwrap().workspace.path.clone();
         let router = Router::new()
             .route("/api/session/{sid}", get(move |axum::extract::Path(sid): axum::extract::Path<String>| {
-                let directory = record.agent.as_ref().unwrap().workspace.path.clone();
+                let directory = directory.clone();
                 async move { Json(json!({"data":{"id":sid,"metadata":{"factory_command":id},
                     "location":{"directory":directory}}})) }
             }))
@@ -1903,7 +1903,6 @@ mod chat_tests {
         std::fs::write(&service, json!({"url":endpoint,"password":"test"}).to_string()).unwrap();
         let args = Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test",
             "--opencode-registration",service.to_str().unwrap()]).unwrap();
-        let mut record = journal.record(id).unwrap().unwrap();
         record.agent.as_mut().unwrap().endpoint = endpoint;
         record.archive.pending = Some(ArchiveBatch {
             session_id:record.command.session_id(), revision:1, captured_unix_ms:1,
