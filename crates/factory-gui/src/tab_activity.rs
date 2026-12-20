@@ -153,18 +153,15 @@ pub(crate) fn session_status(session: TabSessionStatus, online: bool) -> Session
 pub(crate) fn interactive_status(state: &factory_protocol::interactive::InteractiveState) -> SessionTabStatus {
     use factory_protocol::interactive::InteractiveState::*;
     let (label,color,working)=match state {
-        Preparing=>(crate::tr!("Session wird vorbereitet"),BLUE,true),
-        Delivering=>(crate::tr!("Wartet auf Zustellung"),AMBER,false),
-        WaitingTurn=>(crate::tr!("In Warteschlange"),AMBER,false),
-        Working=>(crate::tr!("Arbeitet"),BLUE,true),
-        NeedsInput=>(crate::tr!("Eingabe nötig"),PURPLE,false),
-        Finalizing=>(crate::tr!("Turn wird abgeschlossen"),BLUE,true),
+        Preparing|Delivering|WaitingTurn=>(crate::tr!("Antwort wird vorbereitet …"),BLUE,true),
+        Working|Finalizing=>(crate::tr!("Antwort entsteht …"),BLUE,true),
+        NeedsInput=>(crate::tr!("Deine Antwort erforderlich"),PURPLE,false),
         Recovering=>(crate::tr!("Session wird wiederhergestellt"),BLUE,true),
         Paused=>(crate::tr!("Projekt pausiert"),AMBER,false),
         Retry(detail)=>return crate::directs::activity(
             crate::tr!("Automatischer Wiederholungsversuch: {reason}",reason=detail),RED,false),
         Failed=>(crate::tr!("Fehlgeschlagen"),RED,false),
-        Idle=>(crate::tr!("Leerlauf"),MUTED,false),
+        Idle=>(crate::tr!("Bereit"),GREEN,false),
     };
     crate::directs::activity(label,color,working)
 }

@@ -1202,15 +1202,15 @@ impl App {
         use factory_protocol::desktop_reads::TabSessionStatus::*;
         use crate::directs::activity;
         let tab = &self.tabs[index];
-        if !self.online { return activity(crate::tr!("Keine Verbindung zur Factory."), MUTED, false); }
-        if self.tab_prompt_pending(index) { return activity(crate::tr!("Prüfe Startvoraussetzungen"), BLUE, true); }
+        if !self.online { return activity(crate::tr!("Keine Verbindung zur Factory."), AMBER, false); }
+        if self.tab_prompt_pending(index) { return activity(crate::tr!("Wird gesendet …"), BLUE, true); }
         let Some((s, direct)) = self.snapshot.as_deref().and_then(|s|
             Some((s, s.directs.iter().find(|d| Some(d.id) == tab.direct_id)?))) else {
             return match crate::tab_activity::session(self, index) {
-                Some(Queued) => activity(crate::tr!("Warte auf Runner"), BLUE, true),
-                Some(Working) => activity(crate::tr!("Arbeitet"), BLUE, true),
-                Some(Idle | Done) => activity(crate::tr!("Leerlauf"), MUTED, false),
-                Some(NeedsAnswer) => activity(crate::tr!("Eingabe nötig"), crate::app::PURPLE, false),
+                Some(Queued) => activity(crate::tr!("Antwort wird vorbereitet …"), BLUE, true),
+                Some(Working) => activity(crate::tr!("Antwort entsteht …"), BLUE, true),
+                Some(Idle | Done) => activity(crate::tr!("Bereit"), GREEN, false),
+                Some(NeedsAnswer) => activity(crate::tr!("Deine Antwort erforderlich"), crate::app::PURPLE, false),
                 Some(other) => crate::tab_activity::session_status(other, self.online),
                 None => activity(crate::tr!("Session wird geladen …"), MUTED, false),
             };
@@ -1254,8 +1254,11 @@ impl App {
             if let Some(session) = index.and_then(|index| crate::tab_activity::session(self, index)) {
                 use factory_protocol::desktop_reads::TabSessionStatus::*;
                 return match session {
-                    Idle | Done => crate::directs::activity(crate::tr!("Leerlauf"), MUTED, false),
-                    NeedsAnswer => crate::directs::activity(crate::tr!("Eingabe nötig"), crate::app::PURPLE, false),
+                    // This summary has no prompt identity and can still describe
+                    // the previous turn. Only current-command/archive evidence
+                    // may end a newly accepted turn.
+                    Idle | Done => current,
+                    NeedsAnswer => crate::directs::activity(crate::tr!("Deine Antwort erforderlich"), crate::app::PURPLE, false),
                     Queued => {
                         if let Some(command) = direct.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id))
                             .filter(|c| c.state == CommandState::Pending) {
@@ -1263,9 +1266,9 @@ impl App {
                                 return crate::directs::activity(detail.to_owned(), AMBER, false);
                             }
                         }
-                        crate::directs::activity(crate::tr!("Warte auf Runner"), BLUE, true)
+                        crate::directs::activity(crate::tr!("Antwort wird vorbereitet …"), BLUE, true)
                     },
-                    Working => crate::directs::activity(crate::tr!("Arbeitet"), BLUE, true),
+                    Working => crate::directs::activity(crate::tr!("Antwort entsteht …"), BLUE, true),
                     other => crate::tab_activity::session_status(other, true),
                 };
             }
