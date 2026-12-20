@@ -2207,6 +2207,28 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
 mod local_sync_tests {
     use super::*;
 
+    fn tag_server(head: &str, tags: std::collections::BTreeMap<String,String>)
+        -> (String,std::thread::JoinHandle<()>) {
+        use std::io::{Read,Write};
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server=format!("http://{}",listener.local_addr().unwrap());
+        let body=serde_json::json!({"head":head,"tags":tags}).to_string();
+        let worker=std::thread::spawn(move || {
+            let (mut stream,_)=listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut request=Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte=[0];
+                stream.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            let request=String::from_utf8(request).unwrap();
+            assert!(request.starts_with("GET /v1/projects/") && request.contains("/git-tags "));
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        });
+        (server,worker)
+    }
+
     #[test]
     fn local_sync_starts_and_resumes_without_a_separate_sync_events_route() {
         use std::io::{Read, Write};
@@ -2301,10 +2323,16 @@ mod local_sync_tests {
                 "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-m", "initial"])
             .output().unwrap().status.success());
         let head = crate::personal_checkout::current(&copy.path).unwrap().unwrap();
+        let (server,worker)=tag_server(&head,
+            [(String::from("refs/tags/v1"),head.clone())].into_iter().collect());
+        let client=FactoryClient::new(&server,"desktop-sync-test-token-at-least-32-bytes").unwrap();
         let ready = project_sync::CheckoutState { head: Some(head.clone()), branch: "main".into(), conflicted: false };
         assert!(sync_checkout(&client, &copy, &mut report, &sender, ready, None).await.unwrap());
         assert_eq!(report.phase, TargetPhase::Current);
         assert_eq!(report.commit, Some(head));
+        worker.join().unwrap();
+        assert_eq!(crate::personal_checkout::git(&path,&["rev-parse","refs/tags/v1"]).unwrap(),
+            report.commit.as_ref().unwrap().as_str(),"Matching main must still synchronize tags");
         let conflicted = project_sync::CheckoutState { head: None, branch: "main".into(), conflicted: true };
         assert!(sync_checkout(&client, &copy, &mut report, &sender, conflicted, None).await.is_err(),
             "A real Factory conflict must still fail");
@@ -2344,7 +2372,7 @@ mod local_sync_tests {
         let project=ProjectId::new();let desktop=RequestId::new();
         let worker=std::thread::spawn(move || {
             let mut uploads=0;
-            for _ in 0..4 {
+            for _ in 0..7 {
                 let (mut stream,_)=listener.accept().unwrap();
                 stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut bytes=Vec::new();let mut buffer=[0;8192];
@@ -2369,6 +2397,8 @@ mod local_sync_tests {
                         bytes[header_end..].starts_with(b"# v3 git bundle\n"));
                     serde_json::json!({"sequence":1,"source":format!("desktop/{desktop}"),
                         "command":null,"oid":oid,"status":"queued","base":null,"resolution":null,"result":null}).to_string()
+                } else if header.starts_with(&format!("GET /v1/projects/{project}/git-tags ")) {
+                    serde_json::json!({"head":"a".repeat(40),"tags":{}}).to_string()
                 } else {
                     assert!(header.starts_with(&format!("PUT /v1/projects/{project}/local-targets ")));
                     "null".into()
@@ -2429,9 +2459,10 @@ mod local_sync_tests {
         let state = || project_sync::CheckoutState {
             head: Some(head.clone()), branch: "main".into(), conflicted: false,
         };
+        let (server,worker)=tag_server(&head,Default::default());
         let copy = crate::persistence::LocalCopy {
             import_existing: false,
-            server: "http://127.0.0.1:1".into(), project: ProjectId::new(), path: path.into(),
+            server, project: ProjectId::new(), path: path.into(),
         };
         let client = FactoryClient::new(&copy.server, "desktop-sync-test-token-at-least-32-bytes").unwrap();
         let (tx, rx) = mpsc::channel();
@@ -2450,6 +2481,7 @@ mod local_sync_tests {
         assert!(sync_checkout(&client, &copy, &mut report, &sender, state(),None).await.unwrap());
         assert_eq!(report.phase, TargetPhase::Current);
         assert_eq!(report.commit, Some(head.clone()));
+        worker.join().unwrap();
 
         let lock_path = dir.path().join(".git/factory-local-sync.lock");
         std::fs::remove_file(&lock_path).unwrap();

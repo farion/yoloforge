@@ -49,7 +49,9 @@ impl Store {
         if incoming.len()>10_000 {return Err(StoreError::Invalid("Zu viele Tags im Bundle"));}
         // Validate JSON advertisements just like bundle advertisements.
         let advertisement=incoming.iter().map(|(name,oid)|format!("{oid} {name}")).collect::<Vec<_>>().join("\n");
-        tags::parse(&advertisement).map_err(failure)?;
+        if tags::parse(&advertisement).map_err(failure)?!=incoming {
+            return Err(StoreError::Invalid("Ungültige Tag-Referenzen"));
+        }
         tags::additions(&incoming,&tags::list(&repo,git).map_err(failure)?).map_err(failure)?;
         let available=tags::available(&repo,&incoming,git);
         for name in available.keys() {

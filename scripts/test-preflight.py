@@ -287,7 +287,8 @@ class PreflightTests(unittest.TestCase):
                     else:
                         release.main()
                         self.assertEqual(preflight.json.loads(proof.read_text()),
-                                         {"commit": "a" * 40, "policy": release.POLICY, "complete": True})
+                                          {"commit": "a" * 40, "policy": release.POLICY, "complete": True,
+                                           "scopes": list(preflight.SCOPES)})
                     self.assertEqual(check.call_args.args[1], preflight.SCOPES)
                     self.assertTrue(check.call_args.kwargs["release_build"])
 

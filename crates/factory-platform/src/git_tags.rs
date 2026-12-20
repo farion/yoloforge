@@ -119,9 +119,13 @@ mod tests {
         std::fs::write(target.path().join("file"), "unstaged").unwrap();
         let before = git(target.path(), &["status", "--porcelain"]).unwrap();
         let tags = list(source.path(), git).unwrap();
-        let (_dir, pack) = bundle(source.path(), &tags, Some(&head), git).unwrap();
+        let known=available(target.path(),&tags,git);
+        assert_eq!(known.len(),1,"A lightweight tag at current main needs no object pack");
+        publish(target.path(),&known,git).unwrap();
+        let missing=additions(&tags,&known).unwrap();
+        let (_dir, pack) = bundle(source.path(), &missing, Some(&head), git).unwrap();
         for _ in 0..2 {
-            let imported = ingest(target.path(), &pack, Some(&tags), git).unwrap();
+            let imported = ingest(target.path(), &pack, Some(&missing), git).unwrap();
             publish(target.path(), &imported, git).unwrap();
             assert_eq!(list(target.path(), git).unwrap(), tags);
             assert_eq!(git(target.path(), &["rev-parse", "HEAD"]).unwrap(), head);

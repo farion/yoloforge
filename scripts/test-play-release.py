@@ -105,6 +105,8 @@ symbolic-ref) echo refs/heads/main ;;
 status) ;;
 describe) echo v1.2.3 ;;
 rev-parse) echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
+show-ref|merge-base) ;;
+show) echo '[workspace.package]'; echo 'version = "1.2.3"' ;;
 *) exit 99 ;;
 esac
 """)
@@ -197,7 +199,8 @@ else:
                 result, calls = self.run_fixture(True, resume=resume)
                 self.assertEqual(result.returncode, 73, result.stderr)
                 self.assertIn("google-auth==2.40.3 requests==2.32.5", calls)
-                self.assertIn("scripts/release-check.py --require", calls)
+                self.assertIn("scripts/release-check.py --scope source --scope native --scope android", calls)
+                self.assertEqual("--require" in calls, not resume)
                 self.assertEqual("prepare\n" in calls, not resume)
                 self.assertNotIn("publish-play-bundle.py", calls)
 
@@ -215,16 +218,24 @@ else:
         self.assertEqual(result.returncode, 73, result.stderr)
         self.assertNotIn("venv", calls)
         self.assertNotIn("pip", calls)
+        self.assertNotIn("android-release.py", calls)
+        self.assertNotIn("android_signing.py", calls)
+        self.assertIn("scripts/release-check.py --scope source --scope native --require", calls)
+        self.assertNotIn("--scope android", calls)
 
-    def test_missing_signing_blocks_all_targets_before_prepare_on_both_paths(self):
+    def test_missing_signing_blocks_only_android_before_prepare_on_both_paths(self):
         for play in (False, True):
             for resume in (False, True):
                 with self.subTest(play=play, resume=resume):
                     result, calls = self.run_fixture(play, "signing", resume)
-                    self.assertEqual(result.returncode, 44, result.stderr)
-                    self.assertIn("scripts/android-release.py --check-signing", calls)
-                    for forbidden in ("prepare\n", "release-check.py", "venv", "pip"):
-                        self.assertNotIn(forbidden, calls)
+                    if play:
+                        self.assertEqual(result.returncode, 44, result.stderr)
+                        self.assertIn("scripts/android-release.py --check-signing", calls)
+                        for forbidden in ("prepare\n", "release-check.py", "venv", "pip"):
+                            self.assertNotIn(forbidden, calls)
+                    else:
+                        self.assertEqual(result.returncode, 73, result.stderr)
+                        self.assertNotIn("android", calls)
 
     def test_factory_signing_import_and_cleanup_on_new_and_resumed_release(self):
         secrets = {
