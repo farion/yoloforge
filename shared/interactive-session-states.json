@@ -1,10 +1,10 @@
 [
-  {"state":{"kind":"preparing"},"de":"Session wird vorbereitet","en":"Preparing session","working":true},
-  {"state":{"kind":"delivering"},"de":"Wartet auf Zustellung","en":"Waiting for delivery","working":false,"color":"amber"},
-  {"state":{"kind":"waiting_turn"},"de":"In Warteschlange","en":"Queued","working":false,"color":"amber"},
-  {"state":{"kind":"working"},"de":"Arbeitet","en":"Working","working":true,"color":"blue"},
-  {"state":{"kind":"needs_input"},"de":"Eingabe nötig","en":"Input needed","working":false},
-  {"state":{"kind":"finalizing"},"de":"Turn wird abgeschlossen","en":"Finalizing turn","working":true},
+  {"state":{"kind":"preparing"},"de":"Antwort wird vorbereitet …","en":"Preparing response …","working":true,"color":"blue"},
+  {"state":{"kind":"delivering"},"de":"Antwort wird vorbereitet …","en":"Preparing response …","working":true,"color":"blue"},
+  {"state":{"kind":"waiting_turn"},"de":"Antwort wird vorbereitet …","en":"Preparing response …","working":true,"color":"blue"},
+  {"state":{"kind":"working"},"de":"Antwort entsteht …","en":"Generating response …","working":true,"color":"blue"},
+  {"state":{"kind":"needs_input"},"de":"Deine Antwort erforderlich","en":"Your response required","working":false},
+  {"state":{"kind":"finalizing"},"de":"Antwort entsteht …","en":"Generating response …","working":true},
   {"state":{"kind":"recovering"},"de":"Session wird wiederhergestellt","en":"Recovering session","working":true},
   {"state":{"kind":"paused"},"de":"Projekt pausiert","en":"Project paused","working":false},
   {"state":{"kind":"retry","detail":"HTTP 503"},"de":"Automatischer Wiederholungsversuch: HTTP 503","en":"Automatic retry: HTTP 503","working":false}

@@ -1,4 +1,4 @@
-use crate::{app::{App, AMBER, BLUE, MUTED, PURPLE, RED}, design, dialogs::{Dialog,TaskDialog}, model::*};
+use crate::{app::{App, AMBER, BLUE, GREEN, MUTED, PURPLE, RED}, design, dialogs::{Dialog,TaskDialog}, model::*};
 use factory_core::*;
 use factory_protocol::desktop_reads::{self, DirectsAttention, NavigationCounts};
 use factory_protocol::{directs::*, models::ModelSelection, AnswerQuestion, Snapshot};
@@ -57,7 +57,7 @@ pub(crate) fn navigation_indicator(s: &Snapshot, project: ProjectId, online: boo
             .map(|d| {
                 let status = status(s, d, true, false, false);
                 if status.working { DirectsAttention::Working }
-                else if status.label.as_deref() == Some(crate::tr!("Eingabe nötig")) { DirectsAttention::NeedsInput }
+                else if status.color == PURPLE { DirectsAttention::NeedsInput }
                 else { DirectsAttention::Idle }
             }))
     };

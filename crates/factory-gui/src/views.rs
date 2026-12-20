@@ -1230,6 +1230,20 @@ impl App {
         // and unopened list rows before consulting the native tab cache. Idle
         // and Done end execution, not a pending decision or question.
         let current = crate::directs::status(s, direct, self.online, sending, ended);
+        // A prompt receipt may still point at the previous completed turn.
+        // Keep its accepted successor active until scoped command/history data
+        // catches up; provisional transcript entries alone are not new work.
+        if self.online && !sending && direct.state != factory_protocol::directs::DirectState::Archived
+            && current.color == GREEN
+            && self.queued_session_prompts.iter().any(|((root, _), (_, execution, prompt))| {
+                (*root == direct.id || Some(*root) == direct.root_command_id)
+                    && (execution.is_none() || *execution != direct.current_command_id
+                        || index.is_some_and(|index| prompt.native_message_id.as_ref()
+                            .is_some_and(|id| !self.tabs[index].message_positions.contains_key(id))))
+            })
+        {
+            return crate::directs::activity(crate::tr!("Antwort wird vorbereitet …"), BLUE, true);
+        }
         if !self.online || sending || direct.state == factory_protocol::directs::DirectState::Archived
             || current.color == AMBER || current.color == crate::app::PURPLE {
             return current;
