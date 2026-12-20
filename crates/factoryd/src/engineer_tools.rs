@@ -44,7 +44,12 @@ pub(super) async fn agent(State(app): State<App>,
         Tool::Releases {before}=>super::releases::overview(State(app),Path(project),
             axum::extract::Query(super::releases::HistoryQuery {before})).await,
         Tool::StartRelease {body}=>super::releases::start(State(app),Path(project),Ok(Json(body))).await,
-        tool=>db_call(RequestId::new(),move ||app.store.engineer_tool(project,command,tool)).await,
+        tool=>{
+            let supported:Vec<_>=app.registry.read().await.entries.iter()
+                .filter(|(_,r)|r.input.capabilities.iter().any(|c|c==SESSION_PROMPT_QUEUE_CAPABILITY))
+                .map(|(id,_)|*id).collect();
+            db_call(RequestId::new(),move ||app.store.engineer_tool(project,command,tool,&supported)).await
+        },
     };
     let mut response=response;
     response.headers_mut().insert(axum::http::header::CACHE_CONTROL,

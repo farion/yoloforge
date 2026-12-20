@@ -21,6 +21,12 @@ impl Store {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         let (project,role)=super::settings_values::authenticated_context(&db,runner,None,command,token)?;
         if role!=factory_protocol::releases::AGENT_ROLE {return Err(StoreError::NotFound);}
+        let stopped:bool=db.query_row("SELECT
+            EXISTS(SELECT 1 FROM agent_policy_stops WHERE command_id=$1)
+            OR EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
+                JOIN session_closures closed ON closed.root_command_id=COALESCE(a.continuation_root,c.id)
+                WHERE c.id=$1)",[command.to_string()],|r|r.get(0))?;
+        if stopped {return Err(StoreError::NotFound);}
         Ok(project)
     }
 
@@ -37,7 +43,7 @@ impl Store {
         same_project(project,self.task_payload(intent)?.project_id)
     }
 
-    pub(crate) fn engineer_tool(&self, project: ProjectId, caller: CommandId, tool: Tool)->Result<Value> {
+    pub(crate) fn engineer_tool(&self, project: ProjectId, caller: CommandId, tool: Tool, supported: &[RunnerId])->Result<Value> {
         match tool {
             Tool::Project=>{
                 let p=self.desktop_project_detail(project)?;
@@ -109,7 +115,7 @@ impl Store {
             Tool::PromptSession {root,body}=>{
                 let target=self.engineer_command_scope(project,root)?;
                 self.engineer_not_self(caller,&target)?;
-                output(self.prompt_manual_session(root,body)?)
+                output(self.admit_session_prompt(root,body,supported,true)?)
             },
             Tool::InterruptSession {root,body}=>{
                 self.engineer_command_scope(project,root)?;
