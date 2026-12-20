@@ -3,10 +3,10 @@ use super::*;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-#[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Tool {
     Project,
-    ListIntents { #[serde(default)] query: factory_protocol::desktop_reads::IntentQuery },
+    ListIntents { query: factory_protocol::desktop_reads::IntentQuery },
     ListSessions { before: Option<u64> },
     ReadIntent { intent: TicketId, before: Option<u64> },
     IntentHistory { intent: TicketId, before: Option<u64> },
@@ -45,9 +45,11 @@ pub(super) async fn agent(State(app): State<App>,
             axum::extract::Query(super::releases::HistoryQuery {before})).await,
         Tool::StartRelease {body}=>super::releases::start(State(app),Path(project),Ok(Json(body))).await,
         tool=>{
-            let supported:Vec<_>=app.registry.read().await.entries.iter()
-                .filter(|(_,r)|r.input.capabilities.iter().any(|c|c==SESSION_PROMPT_QUEUE_CAPABILITY))
-                .map(|(id,_)|*id).collect();
+            let supported:Vec<_>=if matches!(&tool,Tool::PromptSession {..}) {
+                app.registry.read().await.entries.iter()
+                    .filter(|(_,r)|r.input.capabilities.iter().any(|c|c==SESSION_PROMPT_QUEUE_CAPABILITY))
+                    .map(|(id,_)|*id).collect()
+            } else {vec![]};
             db_call(RequestId::new(),move ||app.store.engineer_tool(project,command,tool,&supported)).await
         },
     };
