@@ -1189,6 +1189,35 @@ mod tests {
     }
 
     #[test]
+    fn intent_git_pages_finish_without_a_project_tab_and_have_independent_cursors() {
+        let mut app=crate::tests::fixture();
+        let project=app.settings.project.unwrap();
+        let intent=app.snapshot.as_ref().unwrap().tickets[0].id;
+        open(&mut app,project);
+        app.tabs[0].merger=false;
+        app.tabs[0].intent=Some(intent);
+        app.tabs[0].merger_tasks=vec![task(7,CommandId::new())];
+        let ctx=app.backend.context().clone();
+        ctx.data_mut(|d|{
+            d.insert_temp(task_cache_id("task-git-loading",project,7,Some(intent)),true);
+            d.insert_temp(task_cache_id("task-git-next",project,7,None),Some(100u64));
+        });
+        for sequence in [11,10,10] {
+            receive_task(&mut app,project,7,Some(intent),Ok(MergerView {
+                git_integration:Some(7),git_next_before:Some(sequence),
+                git_operations:vec![MergerGitOperation {sequence,batch:None,batch_failed:false,integration:Some(7),
+                    started_ms:sequence,finished_ms:sequence,directory:"/factory".into(),arguments:vec!["merge-tree".into()],
+                    exit_code:Some(0),spawn_failed:false}],..Default::default()
+            }));
+        }
+        assert_eq!(app.tabs[0].merger_git.len(),2,"older pages append without duplicating invocations");
+        assert_eq!(ctx.data(|d|d.get_temp::<bool>(task_cache_id("task-git-loading",project,7,Some(intent)))),Some(false));
+        assert_eq!(ctx.data(|d|d.get_temp::<bool>(task_cache_id("task-git-loaded",project,7,Some(intent)))),Some(true));
+        assert_eq!(ctx.data(|d|d.get_temp::<Option<u64>>(task_cache_id("task-git-next",project,7,Some(intent)))),Some(Some(10)));
+        assert_eq!(ctx.data(|d|d.get_temp::<Option<u64>>(task_cache_id("task-git-next",project,7,None))),Some(Some(100)));
+    }
+
+    #[test]
     fn task_git_pages_merge_without_changing_the_global_cursor_or_other_tasks() {
         let mut app=crate::tests::fixture();
         let project=app.settings.project.unwrap();open(&mut app,project);
