@@ -164,17 +164,18 @@ pub async fn archive_decision(journal: &Journal, record: &mut Record, args: &Arg
     tokio::task::block_in_place(|| journal.save(record))?;
     Ok(())
 }
-/// Every agent needs the latest prompt and response even when the session
-/// already has a long history (including follow-ups during an Intent).
+/// Interactive sessions need the latest prompt and response even when the
+/// session already has a long history (including follow-ups during an Intent).
 pub(crate) fn streams_live_output(command: &RunnerCommand) -> bool {
-    command.kind == CommandKind::RunAgent
+    is_implementer(command) || command.agent_spec.as_ref()
+        .is_some_and(|spec| factory_protocol::directs::is_manual_role(&spec.role))
 }
 
 /// Every execution must flush its authoritative final native message through
 /// the same stream before closing, independently of background history.
 pub(crate) fn terminal_live_output(command: &RunnerCommand, phase: AgentPhase) -> bool {
     matches!(phase,AgentPhase::Succeeded|AgentPhase::Failed)
-        && streams_live_output(command)
+        && command.kind == CommandKind::RunAgent
 }
 
 /// One bounded page per step. A terminal result is held until the final traversal has been uploaded.
@@ -195,6 +196,18 @@ pub(crate) async fn step_with_live_output(
     args: &Args,
     registration: RegistrationId,
     live: Option<&factory_opencode::LiveOutput>,
+) -> Result<bool> {
+    step_native(factory, journal, record, args, registration, live, false).await
+}
+
+async fn step_native(
+    factory: &FactoryClient,
+    journal: &Journal,
+    record: &mut Record,
+    args: &Args,
+    registration: RegistrationId,
+    live: Option<&factory_opencode::LiveOutput>,
+    terminal_tail: bool,
 ) -> Result<bool> {
     if record.inputs_purged { return Ok(true); }
     if record.command.kind != CommandKind::RunAgent || record.agent.is_none() {
@@ -274,7 +287,7 @@ pub(crate) async fn step_with_live_output(
                 .all(|b| b.offset == b.file.bytes));
     }
     let final_result = record.result.is_some();
-    let live_sample = !final_result && streams_live_output(&record.command);
+    let live_sample = !final_result && (terminal_tail || streams_live_output(&record.command));
     if !live_sample && !crate::archive_blobs::step(factory, journal, record, registration).await? {
         return Ok(false);
     }
@@ -379,12 +392,12 @@ pub(crate) async fn publish_live_tail(
     factory: &FactoryClient, journal: &Journal, record: &mut Record,
     args: &Args, registration: RegistrationId,
 ) -> Result<()> {
-    ensure!(record.result.is_none() && streams_live_output(&record.command),
+    ensure!(record.result.is_none() && record.command.kind == CommandKind::RunAgent,
         "Live tail must precede the command result");
     if record.archive.pending.is_some() {
         step(factory, journal, record, args, registration).await?;
     }
-    step(factory, journal, record, args, registration).await?;
+    step_native(factory, journal, record, args, registration, None, true).await?;
     Ok(())
 }
 
