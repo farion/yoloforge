@@ -3887,7 +3887,10 @@ impl App {
             });
             }
             let has_tail = outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
-            let outcome = outcome.filter(|_| !working && !prompt_blocked);
+            // `execution_outcome` already requires a terminal execution. A
+            // later queued prompt may animate the composer, but cannot hide
+            // the preceding completed reply while its archive is arriving.
+            let outcome = outcome.filter(|_| !prompt_blocked);
             // A result belongs AFTER its own provisional input, but BEFORE
             // later inputs. Snapshot and archive responses can arrive in either
             // order; never use arrival order as conversation chronology.
