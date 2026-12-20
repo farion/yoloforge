@@ -6,7 +6,8 @@ const PENDING: &str = "SELECT r.id,r.project_id,r.checkout_commit,r.status
     LEFT JOIN project_release_returns result ON result.release_id=r.id
     WHERE r.runner_id=$1 AND r.checkout_commit IS NOT NULL
       AND (r.status='succeeded' OR (r.status='failed' AND r.checkout_dirty IS NOT NULL))
-      AND (result.release_id IS NULL OR result.error IS NOT NULL) AND COALESCE(result.retry_after_ms,0)<=$2
+       AND (result.release_id IS NULL OR result.error IS NOT NULL OR NOT result.tags_returned)
+       AND COALESCE(result.retry_after_ms,0)<=$2
     ORDER BY r.rowid DESC LIMIT 16";
 
 fn job(db: &Connection, runner: RunnerId, release: RequestId) -> Result<ReturnJob> {
@@ -67,7 +68,9 @@ impl Store {
         let work={
             let db=self.0.read().map_err(|_|StoreError::Internal)?;
             let work=job(&db,runner,release)?;
-            if let Some(result)=accepted(&db,&work,&input.oid)? {return Ok(result);}
+            if !input.tags_returned {
+                if let Some(result)=accepted(&db,&work,&input.oid)? {return Ok(result);}
+            }
             work
         };
         if needs_integration(&work.base,&input.oid) {
@@ -82,7 +85,14 @@ impl Store {
         db.query_row("SELECT id FROM project_releases WHERE id=$1 FOR UPDATE",
             [release.to_string()],|r|r.get::<_,String>(0))?;
         let work=job(&db,runner,release)?;
-        if let Some(result)=accepted(&db,&work,&input.oid)? {return Ok(result);}
+        if let Some(result)=accepted(&db,&work,&input.oid)? {
+            if input.tags_returned {
+                db.execute("UPDATE project_release_returns SET tags_returned=true,retry_after_ms=0 WHERE release_id=$1",
+                    [release.to_string()])?;
+            }
+            db.commit()?;
+            return Ok(result);
+        }
         let sequence=if !needs_integration(&work.base,&input.oid) {None}
             else {Some(Self::queue_integration(&db,work.project,&format!("release/{release}"),None,&input.oid)?)};
         db.execute("INSERT INTO project_release_returns(release_id,integration) VALUES($1,$2)
@@ -112,7 +122,19 @@ impl Store {
         let work=job(&db,runner,release)?;
         let previous=db.query_row("SELECT integration,error FROM project_release_returns WHERE release_id=$1",
             [release.to_string()],|r|Ok((r.get::<_,Option<u64>>(0)?,r.get::<_,Option<String>>(1)?))).optional()?;
-        if previous.as_ref().is_some_and(|(_,error)|error.is_none()) {return Ok(());}
+        if previous.as_ref().is_some_and(|(_,error)|error.is_none()) {
+            let returned:bool=db.query_row("SELECT tags_returned FROM project_release_returns WHERE release_id=$1",
+                [release.to_string()],|r|r.get(0))?;
+            if !returned {
+                db.execute("UPDATE project_release_returns SET retry_after_ms=$2 WHERE release_id=$1",
+                    params![release.to_string(),crate::unix_ms().saturating_add(60_000)])?;
+                super::releases::append_return_log(&db,release,
+                    &format!("\nTag-Rückführung wartet: {message}. Automatischer Neuversuch folgt ohne erneutes Deployment.\n"))?;
+                super::sync_targets::changed(&db,work.project)?;
+                db.commit()?;
+            }
+            return Ok(());
+        }
         db.execute("INSERT INTO project_release_returns(release_id,error,retry_after_ms) VALUES($1,$2,$3)
             ON CONFLICT(release_id) DO UPDATE SET error=excluded.error,retry_after_ms=excluded.retry_after_ms",
             params![release.to_string(),message,crate::unix_ms().saturating_add(60_000)])?;
@@ -131,7 +153,7 @@ fn stateless_release_return_recovers_completed_history_without_replaying_deploym
     assert!(PENDING.contains("r.runner_id=$1"));
     assert!(PENDING.contains("r.status='succeeded'"));
     assert!(PENDING.contains("r.status='failed' AND r.checkout_dirty IS NOT NULL"));
-    assert!(PENDING.contains("result.release_id IS NULL OR result.error IS NOT NULL"));
+    assert!(PENDING.contains("result.release_id IS NULL OR result.error IS NOT NULL OR NOT result.tags_returned"));
     assert!(PENDING.contains("result.retry_after_ms"));
     assert!(!PENDING.contains("registration"));
     assert!(!PENDING.contains("started_ms>"));

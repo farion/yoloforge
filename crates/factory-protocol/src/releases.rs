@@ -320,6 +320,8 @@ pub struct ReturnJob {
 #[serde(deny_unknown_fields)]
 pub struct ReturnCommit {
     pub oid: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tags_returned: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
