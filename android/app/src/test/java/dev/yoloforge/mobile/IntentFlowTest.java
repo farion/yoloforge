@@ -10,6 +10,35 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void acceptedPromptStaysActiveUntilItsExecutionIsObserved() throws Exception {
+        var direct=new JSONObject().put("state","open").put("current_command_id","old");
+        var run=new JSONObject().put("id","old").put("state","succeeded");
+        var flow=new IntentFlow(new JSONObject());
+        var ready=flow.directActivity(direct,run,true,false,true);
+        assertEquals("Bereit",ready.label());
+        assertEquals(GREEN,ready.color());
+        var accepted=IntentFlow.acceptedPromptActivity(ready,true);
+        assertEquals("Antwort wird vorbereitet …",accepted.label());
+        assertTrue(accepted.working());
+        assertEquals(BLUE,accepted.color());
+        assertEquals(ready,IntentFlow.acceptedPromptActivity(ready,false));
+        for(var blocked:List.of(
+            new IntentFlow.DirectActivity("Deine Antwort erforderlich",false),
+            new IntentFlow.DirectActivity("Freigabe erforderlich",false),
+            new IntentFlow.DirectActivity("Warte auf Runner-Verbindung …",false),
+            new IntentFlow.DirectActivity("Konkreter Fehler",false,true))){
+            assertEquals(blocked,IntentFlow.acceptedPromptActivity(blocked,true));
+            assertFalse(blocked.working());
+        }
+        assertEquals(PURPLE,new IntentFlow.DirectActivity("Freigabe erforderlich",false).color());
+        assertEquals(AMBER,new IntentFlow.DirectActivity("Warte auf Runner-Verbindung …",false).color());
+        run.put("state","accepted").put("agent_progress",new JSONObject().put("phase","running"));
+        var active=flow.directActivity(direct,run,true,false,false);
+        assertEquals("Antwort entsteht …",active.label());
+        assertTrue(active.working());
+        assertEquals(active,IntentFlow.acceptedPromptActivity(active,true));
+    }
+
     @Test public void acceptanceNeverExposesOverviewActivityButKeepsTheSession() throws Exception {
         JSONObject run=new JSONObject().put("id","run").put("kind","run_agent").put("state","accepted")
             .put("agent_spec",new JSONObject().put("role","implementer"));

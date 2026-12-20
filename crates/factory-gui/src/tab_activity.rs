@@ -457,6 +457,63 @@ mod tests {
     }
 
     #[test]
+    fn accepted_chat_prompt_stays_active_across_receipt_and_stale_idle_summaries() {
+        use factory_core::{AgentPhase, SessionContinuation};
+        use factory_protocol::directs::{Direct, DirectState};
+        use std::sync::Arc;
+        let mut app = crate::tests::fixture();
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        let command = &mut s.commands[0];
+        command.state = CommandState::Succeeded;
+        command.result = None;
+        command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        command.agent_spec.as_mut().unwrap().role = factory_protocol::directs::ROLE.into();
+        let root = command.id;
+        let mut next = command.clone();
+        next.id = CommandId::new();
+        next.state = CommandState::Accepted;
+        next.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        next.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+            root_command_id: root, previous_command_id: root,
+        });
+        let direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(),
+            project_id: s.projects[0].id, state: DirectState::Open, stream_id: Some(command.stream_id),
+            created_unix_ms: 1, root_command_id: Some(root), current_command_id: Some(root),
+            reference: None, selection: None, preparation_failed: false, release_agent: false };
+        s.directs.push(direct.clone());
+        app.open_direct(&direct);
+        let request = ready_read(&mut app);
+        let key = target(&app, &app.tabs[0], server(&app));
+        let check = |app: &mut App, label, color, working| {
+            let status = app.direct_current_activity(app.snapshot.as_ref().unwrap(),
+                &app.snapshot.as_ref().unwrap().directs[0], Some(0));
+            assert_eq!((status.label.as_deref(), status.color, status.working), (Some(label), color, working));
+            let ctx = app.backend.context().clone();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx));
+            assert_eq!(ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-opencode-working"))).unwrap().1, working);
+        };
+        check(&mut app, crate::tr!("Bereit"), GREEN, false);
+        app.queued_session_prompts.insert((direct.id, 1), (None, Some(next.id),
+            crate::conversation::SubmittedPrompt::new("Hallo erneut", std::iter::empty())));
+        for session in [TabSessionStatus::Idle, TabSessionStatus::Done] {
+            receive(&mut app, request, vec![(key, TabStatus { intent_status: None, awaiting_title: false, session })]);
+            check(&mut app, crate::tr!("Antwort wird vorbereitet …"), BLUE, true);
+        }
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.directs[0].current_command_id = Some(next.id);
+        s.commands.push(next.clone());
+        check(&mut app, crate::tr!("Antwort entsteht …"), BLUE, true);
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let command = s.commands.iter_mut().find(|c| c.id == next.id).unwrap();
+        command.state = CommandState::Succeeded;
+        command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        receive(&mut app, request, vec![(key, TabStatus { intent_status: None,
+            awaiting_title: false, session: TabSessionStatus::Working })]);
+        check(&mut app, crate::tr!("Bereit"), GREEN, false);
+    }
+
+    #[test]
     fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
         use factory_core::{AgentPhase, CommandState};
         use factory_protocol::directs::{Direct, DirectState};

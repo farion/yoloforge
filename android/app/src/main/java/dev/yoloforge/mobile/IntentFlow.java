@@ -798,7 +798,7 @@ final class IntentFlow {
         ?"engineer-prompt-queue-v1":"direct-prompt-queue-v1");}
 
     enum DirectsAttention {
-        IDLE(0,BLUE,"Leerlauf"), WORKING(R.drawable.ic_gear_six,BLUE,"Arbeitende Sessions"),
+        IDLE(0,BLUE,"Bereit"), WORKING(R.drawable.ic_gear_six,BLUE,"Arbeitende Sessions"),
         WORKING_NEEDS_INPUT(R.drawable.ic_gear_six,PURPLE,"Eingabe nötig"),
         NEEDS_INPUT(R.drawable.ic_question,PURPLE,"Eingabe nötig");
         final int icon,color;
