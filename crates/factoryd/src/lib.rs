@@ -269,6 +269,8 @@ pub fn router_with_shutdown(
         .route("/v1/projects/{id}/local-targets", get(project_sync_routes::local_targets)
             .put(project_sync_routes::report_local_target).delete(project_sync_routes::remove_local_target))
         .route("/v1/projects/{id}/local-targets/{desktop}", delete(project_sync_routes::remove_registered_local_target))
+        .route("/v1/projects/{id}/git-tags", get(git_tag_routes::list).put(git_tag_routes::upload).post(git_tag_routes::download))
+        .route("/v1/runners/{runner}/sync/{project}/git-tags", get(git_tag_routes::runner_list).put(git_tag_routes::runner_upload).post(git_tag_routes::runner_download))
         .route("/v1/projects/{id}/local-sync", get(project_sync_routes::local_sync_state))
         .route("/v1/projects/{id}/local-sync/bundle", get(project_sync_routes::local_bundle))
         .route("/v1/projects/{id}/merger/open", post(project_sync_routes::open_merger))

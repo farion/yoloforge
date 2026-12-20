@@ -1321,6 +1321,7 @@ mod scheduler;
 mod scheduler_policy;
 #[path = "store/project_sync.rs"]
 pub(crate) mod project_sync;
+mod git_tags;
 mod project_integrations;
 mod release_returns;
 pub mod factory_merger;
