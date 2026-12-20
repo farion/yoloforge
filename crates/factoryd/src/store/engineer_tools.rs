@@ -86,7 +86,8 @@ impl Store {
             },
             Tool::ProjectLog {before}=>{
                 let db=self.0.read().map_err(|_|StoreError::Internal)?;
-                let mut rows=db.prepare("SELECT e.sequence,e.kind,e.aggregate_id,e.created_unix_ms
+                let mut rows=db.prepare("SELECT e.sequence,e.kind,e.aggregate_id,e.created_unix_ms,
+                        e.entity_state,e.command_kind,e.agent_phase,e.runner_id
                     FROM events e WHERE e.sequence<$2 AND (
                         e.aggregate_id=$1
                         OR EXISTS(SELECT 1 FROM streams s WHERE s.project_id=$1 AND s.id=e.aggregate_id)
@@ -97,7 +98,9 @@ impl Store {
                     .query_map(params![project.to_string(),before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64)],|r|
                         Ok((r.get::<_,u64>(0)?,json!({"sequence":r.get::<_,u64>(0)?,
                             "kind":r.get::<_,String>(1)?,"aggregate_id":r.get::<_,String>(2)?,
-                            "created_unix_ms":r.get::<_,u64>(3)?}))))?
+                            "created_unix_ms":r.get::<_,u64>(3)?,"state":r.get::<_,Option<String>>(4)?,
+                            "command_kind":r.get::<_,Option<String>>(5)?,"agent_phase":r.get::<_,Option<String>>(6)?,
+                            "runner_id":r.get::<_,Option<String>>(7)?}))))?
                     .collect::<pg::Result<Vec<_>>>()?;
                 let more=rows.len()>100;
                 rows.truncate(100);
