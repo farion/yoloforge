@@ -1161,16 +1161,6 @@ impl App {
         if self.tabs[index].direct_id.is_some() {
             return self.direct_tab_status(index);
         }
-        // The current phase and its header must not disagree while the next
-        // background status poll is in flight. Use the same activity locally.
-        if let Some((snapshot, ticket, run)) = self.snapshot.as_deref().filter(|_| self.active_tab == index + 1).and_then(|snapshot| {
-            let tab = &self.tabs[index];
-            let ticket = tab.title_intent(snapshot).filter(|_| tab.intent.is_some())?;
-            let run = crate::tab_activity::current_run(snapshot, ticket)?;
-            Some((snapshot, ticket, run))
-        }) {
-            return self.intent_header_status(snapshot, ticket, Some(run));
-        }
         crate::tab_activity::status(self, index).unwrap_or_else(|| self.header_tab_status(index))
     }
 
@@ -1204,6 +1194,7 @@ impl App {
         let tab = &self.tabs[index];
         if !self.online { return activity(crate::tr!("Keine Verbindung zur Factory."), AMBER, false); }
         if self.tab_prompt_pending(index) { return activity(crate::tr!("Wird gesendet …"), BLUE, true); }
+        if let Some(status)=crate::tab_activity::direct_status(self,index) {return status;}
         let Some((s, direct)) = self.snapshot.as_deref().and_then(|s|
             Some((s, s.directs.iter().find(|d| Some(d.id) == tab.direct_id)?))) else {
             return match crate::tab_activity::session(self, index) {
@@ -1223,71 +1214,15 @@ impl App {
     }
 
     fn direct_current_activity_status(&self, s: &Snapshot, direct: &factory_protocol::directs::Direct, index: Option<usize>) -> design::SessionTabStatus {
-        let ended = index.is_some_and(|index| direct.current_command_id.and_then(|id|
-            s.commands.iter().find(|c| c.id == id)).is_some_and(|c| self.session_turn_has_ended(index, c, true)));
         let sending = index.is_some_and(|index| self.tab_prompt_pending(index));
-        // Resolve user attention through the same Direct status as navigation
-        // and unopened list rows before consulting the native tab cache. Idle
-        // and Done end execution, not a pending decision or question.
-        let current = crate::directs::status(s, direct, self.online, sending, ended);
-        // A prompt receipt may still point at the previous completed turn.
-        // Keep its accepted successor active until scoped command/history data
-        // catches up; provisional transcript entries alone are not new work.
-        if self.online && !sending && direct.state != factory_protocol::directs::DirectState::Archived
-            && current.color == GREEN
-            && self.queued_session_prompts.iter().any(|((root, _), (_, execution, prompt))| {
-                (*root == direct.id || Some(*root) == direct.root_command_id)
-                    && (execution.is_none() || *execution != direct.current_command_id
-                        || index.is_some_and(|index| prompt.native_message_id.as_ref()
-                            .is_some_and(|id| !self.tabs[index].message_positions.contains_key(id))))
-            })
-        {
-            return crate::directs::activity(crate::tr!("Antwort wird vorbereitet …"), BLUE, true);
-        }
-        if !self.online || sending || direct.state == factory_protocol::directs::DirectState::Archived
-            || current.color == RED || current.color == AMBER || current.color == crate::app::PURPLE {
-            return current;
-        }
-        // Native idle only describes the finished OpenCode turn. The Factory
-        // may still be capturing Git or admitting an accepted follow-up.
-        if direct.queue_wait.is_some() || direct.current_command_id.is_some_and(|id| s.session_states.contains_key(&id)) {
-            return current;
-        }
-        if self.online && !sending && direct.state != factory_protocol::directs::DirectState::Archived {
-            if ended && index.and_then(|index| direct.current_command_id
-                .and_then(|id| self.tabs[index].archives.get(&id))
-                .and_then(|entries| conversation::current_turn_outcome(entries)))
-                .is_some_and(|outcome| matches!(outcome, "failed" | "error")) {
-                return crate::directs::activity(crate::tr!("Fehlgeschlagen"), RED, false);
-            }
-            // A terminal event for the current prompt supersedes a delayed
-            // Runner/status response. Queued follow-ups are excluded above.
-            if ended || current.color == GREEN {
-                return current;
-            }
-            if let Some(session) = index.and_then(|index| crate::tab_activity::session(self, index)) {
-                use factory_protocol::desktop_reads::TabSessionStatus::*;
-                return match session {
-                    // This summary has no prompt identity and can still describe
-                    // the previous turn. Only current-command/archive evidence
-                    // may end a newly accepted turn.
-                    Idle | Done => current,
-                    NeedsAnswer => crate::directs::activity(crate::tr!("Deine Antwort erforderlich"), crate::app::PURPLE, false),
-                    Queued => {
-                        if let Some(command) = direct.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id))
-                            .filter(|c| c.state == CommandState::Pending) {
-                            if let Some(("runner_wait", detail)) = factory_protocol::directs::startup_step(command.agent_progress.as_ref()) {
-                                return crate::directs::activity(detail.to_owned(), AMBER, false);
-                            }
-                        }
-                        crate::directs::activity(crate::tr!("Antwort wird vorbereitet …"), BLUE, true)
-                    },
-                    Working => crate::directs::activity(crate::tr!("Antwort entsteht …"), BLUE, true),
-                    other => crate::tab_activity::session_status(other, true),
-                };
+        if self.online && !sending {
+            if let Some(status)=index.and_then(|index|crate::tab_activity::direct_status(self,index)) {
+                return status;
             }
         }
-        current
+        // Legacy server fallback uses command/queue facts, never whichever
+        // transcript happens to be loaded in the active view.
+        crate::directs::status(s,direct,self.online,sending,false)
     }
 
     fn header_tab_status(&self, index: usize) -> design::SessionTabStatus {

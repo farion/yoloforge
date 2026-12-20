@@ -882,17 +882,12 @@ final class IntentFlow {
         DirectActivity shared=interactiveActivity(run);
         if(shared!=null)return shared.working()&&runnerOffline(run)
             ?new DirectActivity("Warte auf Runner-Verbindung …",false):shared;
-        if(ended&&("failed".equals(outcome)||"error".equals(outcome)))return new DirectActivity("Fehlgeschlagen",false);
         String retrySummary=field(child(run,"agent_progress"),"summary");
         if("accepted".equals(state)&&"unknown".equals(phase(run))&&retrySummary.startsWith("Project Engineer:"))
             return new DirectActivity(retrySummary,false,true);
         String status=sessionStatus(run);
         if("Braucht Antwort".equals(status))return inputActivity(run);
         if("Fehlgeschlagen".equals(status))return new DirectActivity(status,false);
-        if(ended){
-            if("waiting_input".equals(phase(run)))return inputActivity(run);
-            return new DirectActivity("Bereit",false);
-        }
         if(runnerOffline(run))return new DirectActivity("Warte auf Runner-Verbindung …",false);
         if(!List.of("Wartet auf Start","Fertig","Wird gestartet","In Bearbeitung","Wird fortgesetzt","Wird abgeschlossen").contains(status))
             return new DirectActivity(status,false);

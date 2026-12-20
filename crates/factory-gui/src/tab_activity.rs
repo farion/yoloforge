@@ -101,6 +101,19 @@ pub(crate) fn session(app: &App, index: usize) -> Option<TabSessionStatus> {
         .filter(|_| read.server == Some(server)).map(|summary| summary.session)
 }
 
+pub(crate) fn direct_status(app: &App, index: usize) -> Option<SessionTabStatus> {
+    let server=server(app)?;
+    let read=&app.tab_activity;
+    let summary=read.statuses.get(&target(app,&app.tabs[index],Some(server)))
+        .filter(|_|read.server==Some(server))?;
+    let direct=summary.direct.as_ref()?;
+    if matches!(summary.session,TabSessionStatus::Closed|TabSessionStatus::Stopped
+        |TabSessionStatus::Stopping|TabSessionStatus::Paused|TabSessionStatus::WaitingRunner) {
+        return Some(session_status(summary.session,app.online));
+    }
+    Some(interactive_status(&direct.state))
+}
+
 pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
     use TabSessionStatus::*;
 
