@@ -401,7 +401,7 @@ fn context_hash(root: CommandId, project: ProjectId, role: &str) -> Vec<u8> {
     Sha256::digest(format!("{root}:{project}:{role}")).to_vec()
 }
 
-fn authenticated_context(db: &Connection, runner: RunnerId, registration: Option<RegistrationId>,
+pub(super) fn authenticated_context(db: &Connection, runner: RunnerId, registration: Option<RegistrationId>,
     command: CommandId, token: &str) -> Result<(ProjectId, String)> {
     let pinned = db.query_row("SELECT context_hash FROM settings_value_run_grants WHERE command_id=$1
         AND registration_id IS NOT DISTINCT FROM $2 AND token_hash=$3",

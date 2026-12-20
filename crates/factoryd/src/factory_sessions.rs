@@ -237,7 +237,7 @@ fn configure(store: &Store, execution: &Execution, api: &str, claude: Option<&Pa
     let file=grants.join(format!("{}.json",command.session_id()));
     let key=command.id.to_string();
     let current=std::fs::read(&file).ok().and_then(|bytes|serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-    if !current.is_some_and(|value|value["command"]==key) {
+    if !current.is_some_and(|value|value["command"]==key && value["engineer"].as_bool()==Some(is_engineer(command))) {
         let value=match store.factory_merger_knowledge_grant(command.id).map_err(store_error)? {
             Some(grant)=>{
                 ensure!(grant.session_root==command.session_root(),"Merger knowledge session differs");
@@ -254,7 +254,7 @@ fn configure(store: &Store, execution: &Execution, api: &str, claude: Option<&Pa
         let value=match store.factory_merger_value_grant(command.id).map_err(store_error)? {
             Some(grant)=>{
                 ensure!(grant.session_root==command.session_root(),"Merger values session differs");
-                serde_json::json!({"command":key,"token":grant.token,"publish":grant.publish,
+                serde_json::json!({"command":key,"token":grant.token,"publish":grant.publish,"engineer":is_engineer(command),
                     "endpoint":format!("{api}/values-runtime/{}/{}",command.runner_id,command.id)})
             },
             None=>serde_json::json!({"command":key}),
