@@ -107,6 +107,16 @@ final class ProjectAutomation {
         return intentKey.isEmpty()?"Integration #"+integration+" validieren":intentKey+" für die Integration validieren";
     }
     /** Insertion-ordered presentation cache. Updates replace facts, never parent rows. */
+    static List<ConversationHistory.Message> ownedMessages(JSONObject view,List<ConversationHistory.Message> messages){
+        Set<String> commands=new HashSet<>();
+        for(JSONObject task:IntentFlow.records(view.optJSONArray("tasks"))){
+            JSONArray ids=task.optJSONArray("commands");
+            if(ids!=null)for(int i=0;i<ids.length();i++)commands.add(ids.optString(i));
+        }
+        return messages.stream().filter(message->commands.contains(message.source()))
+            .collect(java.util.stream.Collectors.toList());
+    }
+
     static final class TaskList {
         final Map<String,Task> tasks=new LinkedHashMap<>();
         final Map<String,String> commands=new LinkedHashMap<>();

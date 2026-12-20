@@ -3714,9 +3714,29 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         void redraw(){if(lastView!=null){if(intentScoped)renderIntent(lastView,nativePage);else render(lastView);}}
         void renderIntent(JSONObject view,ConversationHistory.Page page){
             intentScoped=true;lastView=view;nativePage=page;
+            Set<String> owned=new HashSet<>();
+            for(JSONObject task:records(view.optJSONArray("tasks")))owned.add("integration/"+task.optLong("integration"));
+            tasks.tasks.keySet().retainAll(owned);
+            tasks.commands.values().removeIf(owner->!owned.contains(owner));
+            nativePage=new ConversationHistory.Page(ProjectAutomation.ownedMessages(view,page.messages()),
+                page.hasOlder(),page.confirmedEmpty(),page.prompts());
+            invalidateTaskGit(view);
             for(JSONObject command:records(array("commands")))specs.put(command.optString("id"),IntentFlow.spec(command));
             timeline.removeAllViews();
             showTasks(view,ProjectAutomation.timeline(view));
+        }
+        void invalidateTaskGit(JSONObject view){
+            for(JSONObject metadata:records(view.optJSONArray("tasks"))){
+                long id=metadata.optLong("integration");
+                ProjectAutomation.Task previous=tasks.tasks.get("integration/"+id);
+                if(previous==null||previous.metadata==null)continue;
+                JSONObject old=IntentFlow.child(previous.metadata,"progress"),next=IntentFlow.child(metadata,"progress");
+                if(!old.optString("status").equals(next.optString("status"))
+                    ||!old.optString("commit").equals(next.optString("commit"))
+                    ||old.optBoolean("working")!=next.optBoolean("working")){
+                    taskGitNext.remove(id);taskGitErrors.remove(id);
+                }
+            }
         }
         void schedule(long delay){if(foreground&&!reading&&mergerTimeline==this){connectionHandler.removeCallbacks(this);connectionHandler.postDelayed(this,delay);}}
         void page(long cursor){before=cursor;schedule(0);}
@@ -3822,17 +3842,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String pageKey=before+":"+view;
             String blocker=IntentFlow.field(view,"blocker");
             List<ProjectAutomation.TimelineEntry> entries=ProjectAutomation.timeline(view);
-            for(JSONObject metadata:records(view.optJSONArray("tasks"))){
-                long id=metadata.optLong("integration");
-                ProjectAutomation.Task previous=tasks.tasks.get("integration/"+id);
-                if(previous==null||previous.metadata==null)continue;
-                JSONObject old=IntentFlow.child(previous.metadata,"progress"),next=IntentFlow.child(metadata,"progress");
-                if(!old.optString("status").equals(next.optString("status"))
-                    ||!old.optString("commit").equals(next.optString("commit"))
-                    ||old.optBoolean("working")!=next.optBoolean("working")){
-                    taskGitNext.remove(id);taskGitErrors.remove(id);
-                }
-            }
+            invalidateTaskGit(view);
             if(nativeScriptOutput!=null)nativeScriptOutput.refresh(entries);
             if(toolOutput!=null)toolOutput.refresh(nativePage.messages());
             JSONObject progress=ProjectAutomation.integrationProgress(view);

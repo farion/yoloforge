@@ -467,6 +467,33 @@ public final class IntentFlowTest {
         assertTrue(new IntentFlow(snapshot).hasIntegration(ticket));
     }
 
+    @Test public void intentIntegratorUsesProjectTaskOwnershipNotSharedSessionOrSubmission() throws Exception {
+        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"execution_command\":\"git\"}");
+        JSONObject context=new JSONObject("""
+            {"intent":{"id":"intent"},"commands":[
+                {"id":"git","kind":"run_agent","agent_spec":{"role":"approved-publication"}},
+                {"id":"repair","kind":"run_agent","agent_spec":{"role":"merger","continuation":{"root_command_id":"other"}}}
+            ],"integration":{"timeline":{"tasks":[{"integration":1606,"commands":["repair"]}]}}}
+            """);
+        JSONObject snapshot=new JSONObject("""
+            {"commands":[{"id":"other","kind":"run_agent","agent_spec":{"role":"merger"}}]}
+            """);
+        IntentSessionContext.apply(snapshot,context,true);
+        IntentFlow flow=new IntentFlow(snapshot);
+        assertEquals(List.of("repair"),ConversationHistory.sources(flow,null,ticket,true));
+        var nativeRows=List.of(
+            new ConversationHistory.Message("git",new JSONObject(),1,1),
+            new ConversationHistory.Message("repair",new JSONObject(),2,2),
+            new ConversationHistory.Message("other",new JSONObject(),3,3));
+        JSONObject view=flow.integrationTimeline(ticket);
+        var owned=ProjectAutomation.ownedMessages(view,nativeRows);
+        assertEquals(List.of("repair"),owned.stream().map(ConversationHistory.Message::source).toList());
+        var tasks=new ProjectAutomation.TaskList();
+        assertEquals(List.of("integration/1606"),tasks.update(view,List.of(),owned).stream().map(task->task.key).toList());
+        assertEquals(1,tasks.update(view,List.of(),owned).size(),"refreshes never create another parent");
+        assertNull(flow.integrationTimeline(new JSONObject("{\"id\":\"other-intent\"}")));
+    }
+
     @Test public void intentTimelineMergesFactoryLogWithIntegrationStepsByTime() throws Exception {
         JSONObject integration=new JSONObject("""
             {"progress":{"integration":1},"steps":[
