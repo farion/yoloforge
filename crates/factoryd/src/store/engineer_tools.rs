@@ -39,6 +39,10 @@ impl Store {
 
     pub(crate) fn engineer_tool(&self, project: ProjectId, caller: CommandId, tool: Tool)->Result<Value> {
         match tool {
+            Tool::Project=>{
+                let p=self.desktop_project_detail(project)?;
+                output(json!({"id":p.id,"name":p.name,"repository":p.repository,"paused":p.paused,"revision":p.revision}))
+            },
             Tool::ListIntents {query}=>output(self.intent_list(project,query)?),
             Tool::ListSessions {before}=> {
                 let db=self.0.read().map_err(|_|StoreError::Internal)?;
@@ -115,7 +119,7 @@ impl Store {
             },
             Tool::ValidationRuns {before}=>output(self.project_check_runs(project,None,before)?),
             Tool::ReleaseDetail {release}=>output(self.release_detail(project,release)?),
-            Tool::StartRelease {..}=>Err(StoreError::Invalid("Release admission requires the release worker")),
+            Tool::StartRelease {..}|Tool::Releases {..}=>Err(StoreError::Invalid("Release operations require the release worker")),
         }
     }
 

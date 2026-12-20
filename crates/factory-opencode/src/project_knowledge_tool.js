@@ -168,8 +168,9 @@ export async function registerEngineerTools(ctx, { grantFor = loadValuesGrant, r
     images: { type: "array", maxItems: 0 }, files: { type: "array", maxItems: 0 },
   }, required: ["request_id", "prompt", "images", "files"], additionalProperties: false }
   const tools = [
+    ["factory_project", "Read the Engineer's fixed project ID, name, repository, revision and pause state.", "project", {}, []],
     ["factory_list_intents", "List this project's Intents. Results include canonical status, revisions and pagination cursors.", "list_intents", {
-      query: { type: "object", properties: { bucket: { type: "string", enum: ["active", "archive"] },
+      query: { type: "object", properties: { bucket: { type: "string", enum: ["active", "draft", "archive"] },
         q: { type: "string" }, before_time: before, before_id: uuid }, required: ["bucket"], additionalProperties: false },
     }, []],
     ["factory_list_sessions", "List project session roots, newest first. initial_state describes the first turn only; use factory_read_session for current turns and questions.", "list_sessions", { before }, []],
@@ -197,6 +198,13 @@ export async function registerEngineerTools(ctx, { grantFor = loadValuesGrant, r
     }, ["root", "body"]],
     ["factory_validation_runs", "Read this project's stored validation runs and logs; no validation is started.", "validation_runs", { before: uuid }, []],
     ["factory_release_detail", "Read a project release's recorded steps and logs.", "release_detail", { release: uuid }, ["release"]],
+    ["factory_releases", "Read configured release definitions, pinned script/manifest identifiers, available Runners and stored release history. No release is started.", "releases", { before: uuid }, []],
+    ["factory_start_release", "Only on explicit user instruction: start a project release through normal admission. Read factory_releases first; use its script and manifest_blob identifiers, not shell text. Reuse request_id only for an identical retry.", "start_release", {
+      body: { type: "object", properties: { request_id: uuid, script: { type: "string" },
+        manifest_blob: { type: ["string", "null"] }, runner: { type: ["string", "null"], format: "uuid" },
+        attributes: { type: "object", additionalProperties: true } },
+      required: ["request_id", "script", "manifest_blob", "runner", "attributes"], additionalProperties: false },
+    }, ["body"]],
   ]
   async function grant(sessionID) {
     try {

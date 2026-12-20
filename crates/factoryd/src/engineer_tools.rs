@@ -5,6 +5,7 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
 pub(crate) enum Tool {
+    Project,
     ListIntents { #[serde(default)] query: factory_protocol::desktop_reads::IntentQuery },
     ListSessions { before: Option<u64> },
     ReadIntent { intent: TicketId, before: Option<u64> },
@@ -18,6 +19,7 @@ pub(crate) enum Tool {
     InterruptSession { root: CommandId, body: InterruptSession },
     ValidationRuns { before: Option<RequestId> },
     ReleaseDetail { release: RequestId },
+    Releases { before: Option<RequestId> },
     StartRelease { body: factory_protocol::releases::Start },
 }
 
@@ -39,6 +41,8 @@ pub(super) async fn agent(State(app): State<App>,
         Err(_)=>return db_error(StoreError::Internal,RequestId::new()),
     };
     let response=match tool {
+        Tool::Releases {before}=>super::releases::overview(State(app),Path(project),
+            axum::extract::Query(super::releases::HistoryQuery {before})).await,
         Tool::StartRelease {body}=>super::releases::start(State(app),Path(project),Ok(Json(body))).await,
         tool=>db_call(RequestId::new(),move ||app.store.engineer_tool(project,command,tool)).await,
     };

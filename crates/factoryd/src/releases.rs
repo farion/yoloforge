@@ -140,7 +140,7 @@ fn invalid() -> Response {
 }
 
 #[derive(Default,serde::Deserialize)]
-pub(super) struct HistoryQuery { before: Option<RequestId> }
+pub(super) struct HistoryQuery { pub(super) before: Option<RequestId> }
 
 pub(super) async fn overview(State(app): State<App>, Path(project): Path<ProjectId>,
     axum::extract::Query(query): axum::extract::Query<HistoryQuery>) -> Response {
