@@ -229,12 +229,14 @@ final class OpenCodeTranscript {
             else {
                 TextView link=actionLink(title,()->{});
                 link.setOnClickListener(v->{
-                    link.setOnClickListener(null);
-                    link.setClickable(false);
-                    link.setFocusable(false);
-                    link.setText(context.getString(R.string.direct_action_executed,title));
-                    link.setTextColor(MUTED);
-                    link.setPaintFlags(link.getPaintFlags()&~Paint.UNDERLINE_TEXT_FLAG);
+                    if(action.consumeOnOpen()){
+                        link.setOnClickListener(null);
+                        link.setClickable(false);
+                        link.setFocusable(false);
+                        link.setText(context.getString(R.string.direct_action_executed,title));
+                        link.setTextColor(MUTED);
+                        link.setPaintFlags(link.getPaintFlags()&~Paint.UNDERLINE_TEXT_FLAG);
+                    }
                     openAction.run();
                 });
                 addLogBlock(link);

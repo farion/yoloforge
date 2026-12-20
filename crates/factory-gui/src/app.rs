@@ -4115,6 +4115,11 @@ impl App {
                         }
                     }
                     if result.is_ok() || result.as_ref().is_err_and(|e| !e.uncertain) {
+                        if let Some(key) = self.settings.pending_direct_actions.remove(&id) {
+                            if result.is_ok() {
+                                self.settings.executed_direct_actions.insert(key);
+                            }
+                        }
                         self.settings.pending.retain(|r| r.id != id);
                         self.delivery_retry_after.remove(&id);
                         self.discussion_implementation_requests.remove(&id);
@@ -5211,6 +5216,33 @@ mod toast_tests {
 #[cfg(test)]
 mod remembered_connection_tests {
     use super::*;
+
+    #[test]
+    fn follow_up_link_is_consumed_only_on_success_even_after_its_dialog_closes() {
+        for result in [
+            Ok(serde_json::json!({})),
+            Err(Failure { message: "rejected".into(), uncertain: false }),
+            Err(Failure { message: "timeout".into(), uncertain: true }),
+        ] {
+            let mut app = crate::tests::fixture();
+            let key = (app.server.clone(), CommandId::new(), "answer".to_owned());
+            app.settings.pending_direct_actions.insert(41, key.clone());
+            app.settings = serde_json::from_value(serde_json::to_value(&app.settings).unwrap()).unwrap();
+            app.dialog = None;
+            let success = result.is_ok();
+            let retry = result.as_ref().is_err_and(|e| e.uncertain);
+            app.backend.emit_for_test(Event::Request(41, result));
+            app.receive();
+            assert_eq!(app.settings.executed_direct_actions.contains(&key), success);
+            assert_eq!(app.settings.pending_direct_actions.contains_key(&41), retry);
+            if retry {
+                app.backend.emit_for_test(Event::Request(41, Ok(serde_json::json!({}))));
+                app.receive();
+                assert!(app.settings.executed_direct_actions.contains(&key));
+                assert!(app.settings.pending_direct_actions.is_empty());
+            }
+        }
+    }
 
     #[test]
     fn automatic_write_recovery_has_no_toast_but_rejection_does() {

@@ -260,11 +260,18 @@ pub(crate) fn action_link(ui: &mut egui::Ui, app: &mut App, direct: &Direct, mes
     };
     let link = ui.add_enabled(blocked.is_none(), egui::Link::new(action.label()));
     if design::disabled_tooltip(link, blocked).clicked() {
-        app.settings.executed_direct_actions.insert(key);
-        app.backend.persist(app.settings.clone());
         match action {
-            Action::FollowUp => open_follow_up(app, direct.id, direct.project_id, None, brief.to_owned()),
-            Action::Release => crate::releases::open_new_from_direct(app, direct),
+            Action::FollowUp => {
+                open_follow_up(app, direct.id, direct.project_id, None, brief.to_owned());
+                if let Some(Dialog::Task(task)) = &mut app.dialog {
+                    task.direct_action = Some(key);
+                }
+            }
+            Action::Release => {
+                app.settings.executed_direct_actions.insert(key);
+                app.backend.persist(app.settings.clone());
+                crate::releases::open_new_from_direct(app, direct);
+            }
         }
     }
 }
@@ -860,6 +867,42 @@ mod tests {
         assert!(!status(s, &direct, true, false, true).working);
         direct.decision_pending = false;
         assert_eq!(status(s, &direct, true, false, true).label.as_deref(), Some(crate::tr!("Bereit")));
+    }
+
+    #[test]
+    fn follow_up_link_can_be_reopened_after_closing_without_confirmation() {
+        let mut app = crate::tests::fixture();
+        let direct = Direct {
+            queue_wait: None, decision_pending: true, reference: None, release_agent: false,
+            id: CommandId::new(), project_id: app.settings.project.unwrap(), state: DirectState::Open,
+            created_unix_ms: 1, stream_id: None, selection: None,
+            root_command_id: None, current_command_id: None, preparation_failed: false,
+        };
+        let key = (app.server.clone(), direct.id, "answer".to_owned());
+        let ctx = egui::Context::default();
+        for _ in 0..2 {
+            let mut draw = |events| ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui|
+                    action_link(ui, &mut app, &direct, "answer", Action::FollowUp, "Brief"));
+            });
+            let frame = draw(vec![]);
+            let pos = frame.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == Action::FollowUp.label() =>
+                    Some(t.pos + t.galley.size() * 0.5),
+                _ => None,
+            }).expect("available follow-up link");
+            let click = |pressed| egui::Event::PointerButton {
+                pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
+            };
+            draw(vec![egui::Event::PointerMoved(pos), click(true)]);
+            draw(vec![click(false)]);
+            assert!(matches!(app.dialog, Some(Dialog::Task(ref task)) if task.direct_action.as_ref() == Some(&key)));
+            assert!(!app.settings.executed_direct_actions.contains(&key));
+            assert!(app.settings.pending.is_empty());
+            assert!(app.settings.pending_direct_actions.is_empty());
+            app.dialog = None;
+            app.settings = serde_json::from_value(serde_json::to_value(&app.settings).unwrap()).unwrap();
+        }
     }
 
     #[test]

@@ -52,6 +52,13 @@ final class ProjectAutomation {
         final Map<String,TimelineEntry> steps=new LinkedHashMap<>();
         final Map<String,ConversationHistory.Message> messages=new LinkedHashMap<>();
         Task(String key){this.key=key;}
+        Map<String,List<ConversationHistory.Message>> agentMessages(){
+            Map<String,List<ConversationHistory.Message>> jobs=new LinkedHashMap<>();
+            for(var row:messages.values())
+                jobs.computeIfAbsent(row.source(),key->new ArrayList<>()).add(row);
+            jobs.replaceAll((source,rows)->ConversationHistory.orderedWindow(List.of(rows)));
+            return jobs;
+        }
         boolean complete(){return metadata!=null&&"integrated".equals(IntentFlow.child(metadata,"progress").optString("status"));}
         String title(){
             if(metadata==null){

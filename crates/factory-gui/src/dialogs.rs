@@ -439,6 +439,7 @@ impl ImagePreview {
     }
 }
 pub struct TaskDialog {
+    pub(crate) direct_action: Option<(String, CommandId, String)>,
     pub(crate) direct_conversion: Option<(CommandId,Option<CommandId>,bool)>,
     pub(crate) advanced: bool,
     pub(crate) local_task: Option<RequestId>,
@@ -519,6 +520,7 @@ impl Dialog {
     }
     pub fn task(server: String, project: ProjectId, ticket: Option<&Ticket>) -> Self {
         Self::Task(Box::new(TaskDialog {
+            direct_action: None,
             direct_conversion: None,
             advanced: false,
             local_task: None,
@@ -2342,6 +2344,10 @@ impl TaskDialog {
             }))
         } else { ("/v1/tasks/submit".into(), json!(body)) };
         self.request = Some(app.write(label, "POST", path, value));
+        if let Some(key) = &self.direct_action {
+            app.settings.pending_direct_actions.insert(self.request.unwrap(), key.clone());
+            app.backend.persist(app.settings.clone());
+        }
     }
 
     fn queue_from_list(&mut self, app: &mut App) -> bool {
@@ -5417,6 +5423,31 @@ mod tests {
         let request = app.settings.pending.iter().find(|r| r.path == "/v1/tasks/submit-with-model").unwrap();
         assert_eq!(request.body["local_mcps"], json!(["remote"]));
         assert_eq!(request.body["submission"]["task"]["prompt"], "Keep this local prompt");
+    }
+
+    #[test]
+    fn follow_up_submission_tracks_the_link_only_after_explicit_confirmation() {
+        for action in [TaskSubmitAction::Queue, TaskSubmitAction::QueueAndNew,
+            TaskSubmitAction::SaveDraft, TaskSubmitAction::SaveDraftAndNew] {
+            let mut app = crate::tests::fixture();
+            let project = app.settings.project.unwrap();
+            let direct = CommandId::new();
+            let key = (app.server.clone(), direct, "answer".to_owned());
+            let mut dialog = Dialog::task(app.server.clone(), project, None);
+            let Dialog::Task(task) = &mut dialog else { unreachable!() };
+            task.direct_conversion = Some((direct, None, false));
+            task.direct_action = Some(key.clone());
+            task.submit_checked(&mut app, action, true);
+            assert!(app.settings.pending_direct_actions.is_empty(), "Validation failure must not consume the link");
+            task.draft.prompt = "Confirmed follow-up".into();
+            task.submit_checked(&mut app, action, true);
+            let request = task.request.expect("explicit submission");
+            assert_eq!(app.settings.pending_direct_actions.get(&request), Some(&key));
+            assert!(!app.settings.executed_direct_actions.contains(&key));
+            let stored: crate::persistence::Settings =
+                serde_json::from_value(serde_json::to_value(&app.settings).unwrap()).unwrap();
+            assert_eq!(stored.pending_direct_actions.get(&request), Some(&key));
+        }
     }
 
     #[test]

@@ -7,6 +7,15 @@ import org.json.JSONObject;
 record DirectAction(Kind kind, String source, String brief) {
     enum Kind { FOLLOW_UP, RELEASE }
 
+    boolean consumeOnOpen(){return kind==Kind.RELEASE;}
+
+    /** Called only after successful delivery, never when opening the composer. */
+    static String confirmedFollowUp(JSONObject pending){
+        String path=pending.optString("path");
+        return path.startsWith("/v1/directs/")&&path.contains("/finish/intent/")
+            ?pending.optString("direct_action"):"";
+    }
+
     static final Pattern FENCE=Pattern.compile("^ {0,3}(`{3,}|~{3,})([^\\r\\n]*)$");
 
     static DirectAction fromMessage(JSONObject message){
