@@ -102,7 +102,6 @@ async fn desktop_versions_and_server_features_are_reported_without_inventing_leg
     let client = factory_protocol::client::FactoryClient::new_desktop(&server.url, TOKEN, id).unwrap();
     let snapshot = client.desktop_view(&desktop_reads::ViewQuery {view:"metadata".into(),..Default::default()}).await.unwrap().0.snapshot;
     assert!(snapshot.server_capabilities.iter().any(|c| c == TARGET_GIT_CAPABILITY));
-    assert!(snapshot.server_capabilities.iter().any(|c| c == RUNNER_RESTART_CAPABILITY));
     let legacy = RequestId::new();
     let response = Client::new().get(format!("{}/v1/desktop/view?view=metadata",server.url))
         .bearer_auth(TOKEN).header(VERSION_HEADER,"1")

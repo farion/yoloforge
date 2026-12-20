@@ -488,18 +488,6 @@ mod resource_compatibility_tests {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RunnerRestartHold {
-    pub request_id: RequestId,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct RunnerRestartStatus {
-    pub instance_id: Option<InstanceId>,
-    pub ready: bool,
-}
-
 /// Removal/setup safety check for exactly one runner, without task history.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RunnerWorkStatus {

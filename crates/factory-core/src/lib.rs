@@ -394,7 +394,6 @@ pub enum CommandKind {
     TargetGit,
 }
 pub const TARGET_GIT_CAPABILITY: &str = "target-git-v2";
-pub const RUNNER_RESTART_CAPABILITY: &str = "desktop-runner-restart-v1";
 
 /// A bounded plan, never a shell command or a model-selected checkout path.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

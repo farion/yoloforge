@@ -1914,7 +1914,6 @@ mod startup_identity_tests {
             assert!(capabilities.iter().any(|cap| cap == MERGER_CAPABILITY));
             assert!(capabilities.iter().any(|cap| cap == factory_protocol::settings_values::CAPABILITY));
             assert_eq!(capabilities.iter().any(|cap| cap == factory_protocol::project_knowledge::CAPABILITY), managed);
-            assert!(!capabilities.iter().any(|cap| cap == RUNNER_RESTART_CAPABILITY));
             capabilities.push(AUTOMATIC_CHECKPOINT_CAPABILITY.into());
             legacy_registration_capabilities(&mut capabilities);
             assert!(capabilities.len() <= 16);
