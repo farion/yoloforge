@@ -8,6 +8,7 @@ pub use bash::background_bash;
 pub mod runner_control;
 pub mod resources;
 pub mod file_changes;
+pub mod git_tags;
 #[cfg(windows)]
 pub mod child_job;
 

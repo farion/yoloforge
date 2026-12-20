@@ -5,7 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
-client = ["dep:reqwest", "dep:anyhow", "dep:tokio"]
+client = ["dep:reqwest", "dep:anyhow", "dep:tokio", "dep:factory-platform", "dep:tempfile"]
 
 [dependencies]
 factory-core.workspace = true
@@ -15,3 +15,5 @@ reqwest = { workspace = true, optional = true, features = ["stream"] }
 tokio = { workspace = true, optional = true, features = ["fs", "io-util"] }
 anyhow = { workspace = true, optional = true }
 pulldown-cmark = { version = "0.13", default-features = false }
+factory-platform = { workspace = true, optional = true }
+tempfile = { version = "3", optional = true }
