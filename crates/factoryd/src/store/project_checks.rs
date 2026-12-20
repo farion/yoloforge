@@ -15,7 +15,7 @@ const ENGINEER_PUBLICATION_FACTS: &str = "SELECT c.id,d.current_command_id,
         SELECT 1 FROM factory_engineer_origins old WHERE old.direct_id=d.id AND old.previous_command_id=c.id)
     JOIN command_agents a ON a.command_id=c.id
     WHERE owner.project_id=$1 AND c.kind='run_agent' AND c.state='succeeded' AND a.role='release-agent'
-        AND c.runner_id<>'00000000-0000-0000-0000-000000000001'
+        AND c.runner_id<>$3
         AND ($2::text IS NULL OR c.runner_id=$2)
     ORDER BY c.rowid";
 
@@ -25,7 +25,7 @@ pub(super) fn engineer_publication_needed(command: &str, current: Option<&str>, 
 
 pub(super) fn pending_engineer_publications(db: &Connection, project: ProjectId, runner: Option<RunnerId>) -> Result<Vec<CommandId>> {
     let rows = db.prepare(ENGINEER_PUBLICATION_FACTS)?
-        .query_map(params![project.to_string(),runner.map(|id|id.to_string())], |row|
+        .query_map(params![project.to_string(),runner.map(|id|id.to_string()),FACTORY_EXECUTOR_ID], |row|
             Ok((row.get::<_,String>(0)?, row.get::<_,Option<String>>(1)?,
                 row.get::<_,bool>(2)?, row.get::<_,bool>(3)?)))?;
     let mut pending = Vec::new();
