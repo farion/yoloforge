@@ -3756,7 +3756,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         taskGitLoading.remove(integration);
                         if(!current())return;
                         taskGitNext.put(integration,view.optLong("git_next_before"));
-                        tasks.update(view,ProjectAutomation.timeline(view),List.of());
+                        // Journal pages carry the project's cleanup cursor;
+                        // Intent history keeps its own durable task scope.
+                        tasks.update(intentScoped?lastView:view,ProjectAutomation.timeline(view),List.of());
                         renderedPage=null;
                         redraw();
                     });
