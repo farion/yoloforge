@@ -134,16 +134,13 @@ fn prepare_engineer_with(spec: &WorkspaceSpec, repository: &Path, directory: &Pa
     // head or demand a clean checkout before the user can ask for repairs.
     let branch=git(directory,&["symbolic-ref","--short","HEAD"])?;
     ensure!(branch==spec.base_branch,"Engineer repository is on another branch; switch it back without discarding changes");
-    // A new prompt must see current Factory main rather than the immutable
-    // base of the session's first turn. Never advance over an unfinished edit.
-    if git(directory,&["status","--porcelain=v1","--untracked-files=all"])?.is_empty() {
-        let head=git(repository,&["rev-parse",&format!("refs/heads/{}",spec.base_branch)])?;
-        if git(directory,&["rev-parse","HEAD"])?!=head {
-            git(directory,&["fetch","--no-tags","--no-write-fetch-head","--",
-                repository.to_str().context("Git path encoding")?,&head])?;
-            advance_maintenance_base(directory,&spec.base_branch,&head,|path,args|git(path,args))?;
-        }
-    }
+    // Keep authoritative Factory main visible even during unfinished repairs.
+    // Only the tracking ref changes in that case, never the branch or files.
+    let head=git(repository,&["rev-parse",&format!("refs/heads/{}",spec.base_branch)])?;
+    git(directory,&["fetch","--no-tags","--no-write-fetch-head","--",
+        repository.to_str().context("Git path encoding")?,&head])?;
+    git(directory,&["update-ref",&format!("refs/remotes/factory/{}",spec.base_branch),&head])?;
+    advance_maintenance_base(directory,&spec.base_branch,&head,|path,args|git(path,args))?;
     let base_commit=git(directory,&["rev-parse","HEAD"])?;
     Ok(Workspace {path:directory.to_str().context("Engineer path encoding")?.into(),
         branch:spec.branch.clone(),base_commit})
@@ -966,7 +963,13 @@ mod tests {
         let unstaged=test_git(&directory,&["diff"]).unwrap();
         // Even a new Factory base never resets an existing Engineer repository.
         spec.setup.as_mut().unwrap().repository_source=format!("{SYNC_REPOSITORY_PREFIX}{}","f".repeat(40));
+        std::fs::write(source.join("incoming.txt"),"next Factory main\n").unwrap();
+        test_git(&source,&["add","incoming.txt"]).unwrap();
+        test_git(&source,&["commit","-m","next Factory main"]).unwrap();
+        let incoming=test_git(&source,&["rev-parse","HEAD"]).unwrap();
         assert_eq!(prepare_engineer_with(&spec,&source,&directory,test_git).unwrap(),first);
+        assert_eq!(test_git(&directory,&["rev-parse","refs/remotes/factory/main"]).unwrap(),incoming,
+            "The authoritative main remains available without overwriting unfinished repairs");
         assert_eq!(test_git(&directory,&["diff","--cached"]).unwrap(),staged);
         assert_eq!(test_git(&directory,&["diff"]).unwrap(),unstaged);
         assert_eq!(std::fs::read_to_string(directory.join("untracked.txt")).unwrap(),"preserve\n");

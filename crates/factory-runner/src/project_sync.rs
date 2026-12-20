@@ -762,12 +762,13 @@ mod tests {
         assert!(!directory.join("private").exists());
         assert_eq!(factory_protocol::directs::runner_checkout(&git_path(&root).unwrap(), project),
             git_path(&directory).unwrap());
+        let runner = RunnerId::new();
         let command: RunnerCommand = serde_json::from_value(serde_json::json!({
-            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
             "ownership_epoch":1,"kind":"run_agent","state":"pending","created_unix_ms":1,
             "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"hello","profile":ExecutionProfile::default()},
             "workspace_spec":{"project_id":project,"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
-                "base_branch":"main","setup":{"runner_id":RunnerId::new(),"repository_source":"",
+                "base_branch":"main","setup":{"runner_id":runner,"repository_source":"",
                     "repository_path":git_path(&directory).unwrap(),"service_registration":""}}
         })).unwrap();
         let workspace = crate::workspace::chat_workspace(&command).unwrap();
