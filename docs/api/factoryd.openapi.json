@@ -46259,6 +46259,12 @@
               "$ref": "#/components/schemas/protocol.settings_values.Input"
             }
           },
+          "input_when": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
           "github_publish": {
             "anyOf": [
               {
