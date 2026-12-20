@@ -918,7 +918,6 @@
   "Keine aktiven Intents.": ["Keine aktiven Intents.", "No active intents."],
   "Sessions auswählen": ["Sessions auswählen", "Choose a session"],
   "Alte Sessions löschen": ["Alte Sessions löschen", "Delete old sessions"],
-  "Frühere Factory-Schritte werden aus dem Engineer-Verlauf entfernt. Die Prüf- und Release-Protokolle bleiben gespeichert.": ["Frühere Factory-Schritte werden aus dem Engineer-Verlauf entfernt. Die Prüf- und Release-Protokolle bleiben gespeichert.", "Earlier Factory steps are removed from the Engineer timeline. Validation and release logs are kept."],
   "Integrator-Verlauf leeren": ["Integrator-Verlauf leeren", "Clear Integrator history"],
   "Beendete Integrator-Sessions und der Projektverlauf werden geleert. Laufende Arbeit ist geschützt. Intent-, Prüf- und Git-Protokolle bleiben erhalten.": ["Beendete Integrator-Sessions und der Projektverlauf werden geleert. Laufende Arbeit ist geschützt. Intent-, Prüf- und Git-Protokolle bleiben erhalten.", "Completed Integrator sessions and the project timeline will be cleared. Work in progress is protected. Intent, validation and Git logs are retained."],
   "Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.": ["Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.", "Older finished OpenCode sessions for this role will be permanently deleted. The current session, active work and Intent logs are kept."],

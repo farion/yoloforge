@@ -97,14 +97,14 @@ pub(super) fn query_directs(db: &Connection, sql: &str, values: impl pg::Params)
     let waits = db.prepare("SELECT d.id,p.paused,
         EXISTS(SELECT 1 FROM session_prompt_queue q WHERE q.deferred_direct_id=d.id)
             OR EXISTS(SELECT 1 FROM direct_pending_turns t WHERE t.direct_id=d.id) AS queued,
-        d.release_agent AND c.kind='run_agent' AND c.state='succeeded'
+        d.release_agent AND c.runner_id<>$2 AND c.kind='run_agent' AND c.state='succeeded'
             AND NOT EXISTS(SELECT 1 FROM project_engineer_publications pub WHERE pub.command_id=c.id) AS publication,
         c.state IN ('succeeded','failed') AS terminal, retry.error
         FROM directs d JOIN active_projects p ON p.id=d.project_id
         JOIN commands c ON c.id=d.current_command_id
         LEFT JOIN direct_queue_retries retry ON retry.command_id=c.id
         WHERE d.id=ANY($1::text[]) AND NOT d.deleted AND d.state<>'archived'")?
-        .query_map([directs.iter().map(|d| d.id.to_string()).collect::<Vec<_>>()], |r| {
+        .query_map(params![directs.iter().map(|d| d.id.to_string()).collect::<Vec<_>>(),FACTORY_EXECUTOR_ID], |r| {
             Ok((r.get::<_,String>(0)?, super::directs::logic::queue_wait(
                 r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get::<_,Option<String>>(5)?)))
         })?.collect::<pg::Result<BTreeMap<_,_>>>()?;

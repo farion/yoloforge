@@ -5398,7 +5398,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ()->session(find("commands",selectedRun),selectedTicket==null?null:find("tickets",selectedTicket),back,implementationRevision)))return;
         if(ticket==null&&"release-agent".equals(IntentFlow.role(latest))){
             JSONObject engineerProject=commandProject(latest);
-            JSONObject engineer=engineerProject==null?null:ProjectEngineer.direct(array("directs"),engineerProject.optString("id"));
             boolean closed=records(array("session_closures")).stream()
                 .anyMatch(c->IntentFlow.root(latest).equals(c.optString("root_command_id")));
             if(engineerProject!=null&&!closed){

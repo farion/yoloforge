@@ -72,8 +72,10 @@ Projekt-Git-Datenverzeichnis erhalten. Es gibt keinen Worktree pro Auftrag,
 keinen zusätzlichen Runner und keinen zusätzlichen Dienst.
 Neue Engineer-Prompts benötigen ebenfalls keine historische
 `PrepareWorkspace`-Quittung. Vor der nativen Zustellung wird dieselbe
-Main-Arbeitskopie geöffnet; ein sauberer älterer Stand wird auf Factory main
-vorgezogen, ohne unfertige Änderungen zu überschreiben.
+Projektworkspace geöffnet. Folgeprompts lösen keinen Git-Aufruf aus: kein Fetch,
+Branchwechsel, Tag-Abgleich, Fast-forward, Commit oder Ergebnis-Snapshot.
+Nur ein noch nicht vorhandener Workspace wird einmalig aus dem bestätigten
+Factory-Projektstand eingerichtet.
 
 Desktop und Android zeigen für den Engineer **Factory** statt einer Runner-Auswahl.
 Offline-Laptops, fehlende Runner-Sync-Quittungen, andere Integrationen und noch
@@ -88,17 +90,37 @@ Runner-Aufträge werden vor dem Runner-Start abgesichert übernommen; bereits
 angenommene native Turns werden weder wiederholt noch als beendet ausgegeben.
 Die alten Sessions bleiben über die Session-Auswahl erreichbar.
 
-Der Engineer darf auch in seinem veränderten Repository weiterarbeiten.
-Neue Factory-Basen werden als Git-Ref bereitgestellt, nicht durch einen Reset.
-Seine committierten Ergebnisse übernimmt derselbe Executor direkt; Validierung
-und Integration laufen anschließend separat. Eine fehlgeschlagene Übernahme
-meldet den konkreten Git-/Speicherfehler und lässt einen Reparatur-Prompt zu.
+Der Engineer darf auch mit geändertem Branch, Index und Arbeitsdateien
+weiterarbeiten. Ein abgeschlossener nativer Turn ist ohne Git-Erfassung,
+Validierung, Integration oder Release abgeschlossen. Solche Aktionen benötigen
+einen gesonderten ausdrücklichen Auftrag; Antworten lösen sie nicht aus.
+Der Engineer hat einen eigenen Worker, damit langsame Integrator-Arbeit keine
+Chat-Zustellung verzögert. Beide verwenden dieselbe native OpenCode-Anbindung.
 Uncommittierte Dateien bleiben für die nächsten Eingaben erhalten. Bereits
 angeforderte Releases behalten ihre Idempotenz und verwenden echte
 Release-Runner, nicht die interne Factory-Executor-Kennung.
 
+„Neue Engineer-Session“ stoppt den bisherigen Turn, verwirft dessen wartende
+Nachrichten und eröffnet einen leeren Gesprächskontext im selben Workspace.
+Frühere Sessions bleiben in der Session-Auswahl lesbar. Keine Arbeitsdateien,
+Archive, Integrationen oder Releases werden gelöscht. Alte Ausführungen werden
+vor dem nächsten schreibenden Turn tatsächlich gestoppt.
+Die Aktion nutzt `POST /v1/projects/{id}/agents/engineer/reset`; ältere Server
+antworten darauf mit 404 statt versehentlich einen Verlauf zu löschen.
+
+OpenCode-HTTP-400/401/403 und andere dauerhafte Anfragefehler werden nicht
+unverändert wiederholt. Die Diagnose enthält Methode, API-Pfad und verfügbare
+Validierungsfelder, aber keine Anfragewerte, Passwörter oder rohen Fehlertexte.
+Transportfehler und vorübergehende 408/409/425/429/5xx behalten ihre Wiederholung.
+
 Factory/API, Desktop und Android gemeinsam aktualisieren. Kein manuelles
 Umhängen einer Laptop-Session und keine Datenbanksicherung erforderlich.
+
+Vorhandene native Factory-Tools sind Projektwissen, freigegebene Werte,
+Runner-Liste und maskierte Runner-Logs sowie berechtigtes GitHub-Draft-Publishing.
+Session-/Intent-Verwaltung und Factory-Serverlogs haben noch keine allgemeine
+Engineer-Tool-Anbindung. Die Management-APIs und ihre Berechtigungen bleiben
+separat; der Workspace enthält keinen Admin-Token.
 
 ### Keine projektweite Runner-Zuordnung
 
