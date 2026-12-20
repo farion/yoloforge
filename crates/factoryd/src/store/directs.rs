@@ -518,15 +518,19 @@ fn save(tx: &Transaction<'_>, direct: &Direct) -> Result<()> {
 }
 
 pub(super) fn reset_deleted_engineer(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
-    for mut direct in list(tx, Some(project))? {
-        if !direct.release_agent { continue; }
+    for mut direct in super::workflow_storage::engineer_cleanup_directs(tx, project)? {
         let Some(root) = direct.root_command_id else { continue; };
-        if !super::project_agents::deleting(tx, root)? { continue; }
-        reset_engineer_session(&mut direct);
+        if !retire_deleted_engineer_context(&mut direct, super::project_agents::deleting(tx, root)?) { continue; }
         save(tx, &direct)?;
         event(tx, "direct.state", direct.id.to_string(), &direct)?;
     }
     Ok(())
+}
+
+pub(super) fn retire_deleted_engineer_context(direct: &mut Direct, deleted: bool) -> bool {
+    if !direct.release_agent || direct.root_command_id.is_none() || !deleted { return false; }
+    reset_engineer_session(direct);
+    true
 }
 
 fn reset_engineer_session(direct: &mut Direct) {
@@ -537,6 +541,51 @@ fn reset_engineer_session(direct: &mut Direct) {
     direct.selection = None;
     direct.preparation_failed = false;
     direct.state = DirectState::Open;
+}
+
+#[test]
+fn stateless_engineer_cleanup_retires_all_old_pointers_and_refuses_deleted_context_recovery() {
+    let project = ProjectId::new();
+    let make_direct = || Direct {
+        queue_wait: None, decision_pending: true, id: CommandId::new(), reference: None,
+        project_id: project, release_agent: true, state: DirectState::Open, created_unix_ms: 10,
+        stream_id: Some(StreamId::new()),
+        selection: Some(DirectSelection { runner_id: RunnerId::new(), model: None, optional_mcps: None }),
+        root_command_id: Some(CommandId::new()), current_command_id: Some(CommandId::new()),
+        preparation_failed: false,
+    };
+    let mut historical = make_direct();
+    let mut canonical = make_direct();
+    let mut unrelated = make_direct();
+    unrelated.release_agent = false;
+    let deleted = std::collections::BTreeSet::from([
+        historical.root_command_id.unwrap(), canonical.root_command_id.unwrap(),
+    ]);
+    let old_root = historical.root_command_id.unwrap();
+    for direct in [&mut historical, &mut canonical] {
+        let identity = (direct.id, direct.project_id, direct.created_unix_ms);
+        let deleting = deleted.contains(&direct.root_command_id.unwrap());
+        assert!(retire_deleted_engineer_context(direct, deleting));
+        assert_eq!((direct.id, direct.project_id, direct.created_unix_ms), identity);
+        assert!(direct.root_command_id.is_none() && direct.current_command_id.is_none());
+        assert!(direct.stream_id.is_none() && direct.selection.is_none());
+        assert!(!direct.decision_pending);
+    }
+    assert!(!retire_deleted_engineer_context(&mut unrelated, true));
+    assert!(unrelated.root_command_id.is_some(), "ordinary chats are outside Engineer cleanup");
+
+    // Recovering an old owner mapping must not override its durable deletion
+    // receipt. This is the same retirement used before restore_context's
+    // early return for an already-populated root.
+    historical.root_command_id = Some(old_root);
+    historical.current_command_id = Some(old_root);
+    assert!(retire_deleted_engineer_context(&mut historical, deleted.contains(&old_root)));
+    assert!(historical.root_command_id.is_none() && historical.current_command_id.is_none());
+    assert!(!retire_deleted_engineer_context(&mut historical, true), "repeated cleanup is idempotent");
+
+    let mut live = make_direct();
+    assert!(!retire_deleted_engineer_context(&mut live, false));
+    assert!(live.root_command_id.is_some(), "an undeleted context must remain attached");
 }
 
 #[test]

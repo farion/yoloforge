@@ -5167,6 +5167,51 @@ fn engineer_survives_partial_snapshots_and_ignores_delayed_pre_clear_roots() {
 }
 
 #[test]
+fn agent_cleanup_rejections_are_visible_and_preserve_the_conversation() {
+    use crate::app::ToastKind;
+    use crate::backend::{Event, Failure};
+    use factory_protocol::project_agents::DeleteSessions;
+    for role in ["engineer", "merger", "orchestrator", "memorizer", "supervisor"] {
+        let mut app = fixture();
+        let project = app.settings.project.unwrap();
+        let root = CommandId::new();
+        app.push_session_tab(project, root, role.into(), None);
+        let error = "Leeren ist durch eine ausstehende Veröffentlichung gesperrt.";
+        let request = app.write("Cleanup", "POST",
+            format!("/v1/projects/{project}/agents/{role}/cleanup"),
+            serde_json::json!(DeleteSessions { request_id: RequestId::new() }));
+        app.backend.emit_for_test(Event::Request(request,
+            Err(Failure { message: error.into(), uncertain: false })));
+        app.receive();
+        assert!(app.notices.iter().any(|notice| notice.0 == error && notice.2 == ToastKind::Error),
+            "{role}: a rejected cleanup must not silently disappear");
+        assert!(app.action_errors.iter().any(|(_, message)| message.contains(error)));
+        assert_eq!(app.tabs[0].root, root, "a rejected cleanup must retain its context");
+        assert!(!app.settings.pending.iter().any(|pending| pending.id == request),
+            "a definitive rejection must not be replayed automatically");
+    }
+}
+
+#[test]
+fn agent_cleanup_transport_failure_keeps_the_saved_request_for_automatic_retry() {
+    use crate::backend::{Event, Failure};
+    use factory_protocol::project_agents::DeleteSessions;
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let request = app.write("Engineer-Verlauf leeren", "POST",
+        format!("/v1/projects/{project}/agents/engineer/cleanup"),
+        serde_json::json!(DeleteSessions { request_id: RequestId::new() }));
+    let notices = app.notices.len();
+    app.backend.emit_for_test(Event::Request(request,
+        Err(Failure { message: "HTTP timeout".into(), uncertain: true })));
+    app.receive();
+    assert!(app.settings.pending.iter().any(|pending| pending.id == request));
+    assert!(app.delivery_waiting(request));
+    assert_eq!(app.notices.len(), notices, "automatic recovery is not a definitive rejection");
+    assert!(app.action_errors.iter().any(|(_, message)| message.contains("HTTP timeout")));
+}
+
+#[test]
 fn engineer_cleanup_snapshot_switches_the_open_tab_to_an_empty_session() {
     use factory_protocol::directs::{Direct, DirectState};
     let mut app = fixture();
@@ -5179,11 +5224,27 @@ fn engineer_cleanup_snapshot_switches_the_open_tab_to_an_empty_session() {
     std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.push(direct.clone());
     app.open_direct(&direct);
     assert_eq!(app.tabs[app.active_tab - 1].root, root);
+    app.tabs[0].archives.insert(root, vec![std::sync::Arc::new(ArchivedMessage {
+        sequence: 1, sample_revision: 1, captured_unix_ms: 10,
+        message: serde_json::json!({"id":"old-engineer-message","type":"user",
+            "parts":[{"type":"text","text":"Alter Engineer-Verlauf"}]}),
+    })]);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App| {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 750.0))),
+            ..Default::default()
+        }, |ctx| app.update(ctx));
+        let mut text = vec![];
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        text
+    };
+    assert!(draw(&mut app).iter().any(|text| text.contains("Alter Engineer-Verlauf")));
     direct.root_command_id = None;
     direct.current_command_id = None;
     std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).directs = vec![direct.clone()];
-    let ctx = app.backend.context().clone();
-    let _ = ctx.run(egui::RawInput::default(), |ctx| app.update(ctx));
+    assert!(!draw(&mut app).iter().any(|text| text.contains("Alter Engineer-Verlauf")),
+        "cached messages from the deleted context must disappear from the actual transcript");
     let tab = &app.tabs[0];
     assert_eq!(tab.direct_id, Some(direct.id));
     assert_eq!(tab.root, direct.id, "the old archive must no longer be displayed");

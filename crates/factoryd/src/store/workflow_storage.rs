@@ -144,6 +144,28 @@ pub(super) fn list_directs(db: &Connection, project: Option<ProjectId>) -> Resul
     )
 }
 
+fn engineer_cleanup_directs_sql() -> String {
+    format!("SELECT {DIRECT_COLS} FROM directs d
+        WHERE d.project_id=$1 AND d.release_agent AND NOT d.deleted")
+}
+
+pub(super) fn engineer_cleanup_directs(db: &Connection, project: ProjectId) -> Result<Vec<Direct>> {
+    // The UI's canonical-only list is not the cleanup scope: superseded
+    // Engineer pointers can otherwise revive an explicitly deleted context.
+    query_directs(db, &engineer_cleanup_directs_sql(), [project.to_string()])
+}
+
+#[test]
+fn stateless_engineer_cleanup_loads_historical_pointers_not_only_the_visible_owner() {
+    let sql = engineer_cleanup_directs_sql();
+    assert_eq!(sql.split(" FROM directs d").nth(1).map(str::trim),
+        Some("WHERE d.project_id=$1 AND d.release_agent AND NOT d.deleted"));
+    let cleanup = include_str!("directs.rs").split("pub(super) fn reset_deleted_engineer").nth(1).unwrap()
+        .split("pub(super) fn retire_deleted_engineer_context").next().unwrap();
+    assert!(cleanup.contains("workflow_storage::engineer_cleanup_directs(tx, project)"));
+    assert!(!cleanup.contains("list(tx,"), "the UI list intentionally omits superseded Engineer records");
+}
+
 pub(super) fn directs_for_ids(db: &Connection, ids: Vec<String>) -> Result<Vec<Direct>> {
     if ids.is_empty() { return Ok(Vec::new()); }
     query_directs(db, &format!("SELECT {DIRECT_COLS} FROM directs d WHERE NOT d.deleted AND d.id=ANY($1::text[])"), [ids])

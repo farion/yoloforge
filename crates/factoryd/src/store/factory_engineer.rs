@@ -23,6 +23,14 @@ pub(super) fn prompt(tx: &Transaction<'_>, direct: &mut Direct, body: &PromptDir
 /// Repair old detached mappings without opening or replaying a native session.
 /// Explicitly cleared roots have deletion receipts and are never restored.
 pub(super) fn restore_context(tx: &Transaction<'_>, direct: &mut Direct) -> Result<()> {
+    // Old releases may still carry a superseded Direct pointer. A deletion
+    // receipt wins over that pointer, including after owner-map recovery.
+    if let Some(root) = direct.root_command_id {
+        if directs::retire_deleted_engineer_context(direct, project_agents::deleting(tx, root)?) {
+            workflow_storage::save_direct(tx,direct)?;
+            event(tx,"direct.state",direct.id.to_string(),direct)?;
+        }
+    }
     if direct.root_command_id.is_some() {return Ok(());}
     let prior:Option<String>=tx.query_row("SELECT c.id FROM commands c
         JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id
@@ -223,6 +231,9 @@ fn stateless_engineer_keeps_existing_native_roots_until_explicit_clearing() {
     let restore=source.split("pub(super) fn restore_context").nth(1).unwrap()
         .split("fn admit").next().unwrap();
     assert!(restore.contains("project_agent_session_deletions"));
+    assert!(restore.find("retire_deleted_engineer_context").unwrap()
+        < restore.find("if direct.root_command_id.is_some()").unwrap(),
+        "a recovered historical pointer must be retired before the existing-root early return");
     for action in ["prepare_turn","enqueue_turn","admit(tx","queue(tx"] {
         assert!(!restore.contains(action),"Opening must not start work: {action}");
     }

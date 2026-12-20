@@ -3,6 +3,53 @@ use factory_protocol::{project_checks as wire, releases};
 
 const LEASE: u64=30_000;
 
+// Cleanup and publication must use the same work scope. Historical Direct
+// pointers are not publication jobs: only the canonical Engineer and explicit
+// migration origins are serviced, never an abandoned superseded owner.
+const ENGINEER_PUBLICATION_FACTS: &str = "SELECT c.id,d.current_command_id,
+        EXISTS(SELECT 1 FROM factory_engineer_origins old
+            WHERE old.direct_id=d.id AND old.previous_command_id=c.id),
+        EXISTS(SELECT 1 FROM project_engineer_publications p WHERE p.command_id=c.id)
+    FROM release_agents owner JOIN directs d ON d.id=owner.direct_id
+    JOIN commands c ON c.id=d.current_command_id OR EXISTS(
+        SELECT 1 FROM factory_engineer_origins old WHERE old.direct_id=d.id AND old.previous_command_id=c.id)
+    JOIN command_agents a ON a.command_id=c.id
+    WHERE owner.project_id=$1 AND c.kind='run_agent' AND c.state='succeeded' AND a.role='release-agent'
+        AND ($2::text IS NULL OR c.runner_id=$2)
+    ORDER BY c.rowid";
+
+pub(super) fn engineer_publication_needed(command: &str, current: Option<&str>, migration_origin: bool, published: bool) -> bool {
+    (current == Some(command) || migration_origin) && !published
+}
+
+pub(super) fn pending_engineer_publications(db: &Connection, project: ProjectId, runner: Option<RunnerId>) -> Result<Vec<CommandId>> {
+    let rows = db.prepare(ENGINEER_PUBLICATION_FACTS)?
+        .query_map(params![project.to_string(),runner.map(|id|id.to_string())], |row|
+            Ok((row.get::<_,String>(0)?, row.get::<_,Option<String>>(1)?,
+                row.get::<_,bool>(2)?, row.get::<_,bool>(3)?)))?;
+    let mut pending = Vec::new();
+    for row in rows {
+        let (command, current, migration_origin, published) = row?;
+        if engineer_publication_needed(&command, current.as_deref(), migration_origin, published) {
+            pending.push(command.parse().map_err(|_|StoreError::Internal)?);
+        }
+    }
+    Ok(pending)
+}
+
+#[test]
+fn stateless_engineer_cleanup_and_worker_share_canonical_publication_sources() {
+    assert!(ENGINEER_PUBLICATION_FACTS.contains("FROM release_agents owner JOIN directs d ON d.id=owner.direct_id"));
+    assert!(ENGINEER_PUBLICATION_FACTS.contains("WHERE owner.project_id=$1"));
+    assert!(ENGINEER_PUBLICATION_FACTS.contains("old.direct_id=d.id AND old.previous_command_id=c.id"));
+    assert!(ENGINEER_PUBLICATION_FACTS.contains("project_engineer_publications p WHERE p.command_id=c.id"));
+    assert!(ENGINEER_PUBLICATION_FACTS.contains("($2::text IS NULL OR c.runner_id=$2)"));
+    assert!(ENGINEER_PUBLICATION_FACTS.ends_with("ORDER BY c.rowid"));
+    let source=include_str!("project_agents.rs").split("pub fn delete_project_agent_sessions").nth(1).unwrap()
+        .split("pub fn next_project_agent_session_deletion").next().unwrap();
+    assert!(source.contains("project_checks::pending_engineer_publications(tx, project, None)"));
+}
+
 // Validation downloads the immutable candidate into its own temporary checkout.
 // Any connected, capable Runner may pull it, even without a local project binding.
 const CLAIM_CHECK: &str = "SELECT v.id,i.project_id,v.commit_oid,p.base_branch FROM project_validation_runs v
@@ -371,15 +418,7 @@ impl Store {
 
     pub(crate) fn engineer_publication(&self, runner: RunnerId, project: ProjectId) -> Result<Option<CommandId>> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
-        Ok(db.query_row("SELECT c.id FROM release_agents a JOIN directs d ON d.id=a.direct_id
-            JOIN commands c ON c.id=d.current_command_id OR EXISTS(
-                SELECT 1 FROM factory_engineer_origins old WHERE old.direct_id=d.id AND old.previous_command_id=c.id)
-            WHERE a.project_id=$1 AND c.runner_id=$2 AND c.state='succeeded'
-            AND c.kind='run_agent'
-            AND NOT EXISTS(SELECT 1 FROM project_engineer_publications p WHERE p.command_id=c.id)
-            ORDER BY c.rowid LIMIT 1",
-            params![project.to_string(),runner.to_string()],|r|r.get::<_,String>(0)).optional()?
-            .map(|s|s.parse().map_err(|_|StoreError::Internal)).transpose()?)
+        Ok(pending_engineer_publications(&db, project, Some(runner))?.into_iter().next())
     }
 
     pub(crate) fn engineer_publication_at_source(&self, runner: RunnerId, project: ProjectId,
