@@ -1761,6 +1761,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         final Button signIn,cancel;
         final TextView status;
         boolean reading;
+        boolean intentScoped;
         SignInAttempt(Api candidate,String secret,EditText endpoint,EditText key,Button signIn,Button cancel,TextView status){
             this.candidate=candidate;this.secret=secret;this.endpoint=endpoint;this.key=key;this.signIn=signIn;this.cancel=cancel;this.status=status;
         }
@@ -3709,6 +3710,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         MergerTimeline(String project,long focusIntegration,LinearLayout timeline,TextView status,Button retryMerger){
             this.project=project;this.focusIntegration=focusIntegration;this.timeline=timeline;this.status=status;this.retryMerger=retryMerger;
         }
+        boolean current(){return mergerTimeline==this||liveConversation!=null&&liveConversation.intentMerger==this;}
+        void redraw(){if(lastView!=null){if(intentScoped)renderIntent(lastView,nativePage);else render(lastView);}}
+        void renderIntent(JSONObject view,ConversationHistory.Page page){
+            intentScoped=true;lastView=view;nativePage=page;
+            for(JSONObject command:records(array("commands")))specs.put(command.optString("id"),IntentFlow.spec(command));
+            timeline.removeAllViews();
+            showTasks(view,ProjectAutomation.timeline(view));
+        }
         void schedule(long delay){if(foreground&&!reading&&mergerTimeline==this){connectionHandler.removeCallbacks(this);connectionHandler.postDelayed(this,delay);}}
         void page(long cursor){before=cursor;schedule(0);}
         void taskGit(long integration,long cursor){
@@ -3721,17 +3730,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     JSONObject view=api().request("POST","/v1/projects/"+project+"/merger/open",body);
                     ui(()->{
                         taskGitLoading.remove(integration);
-                        if(mergerTimeline!=this)return;
+                        if(!current())return;
                         taskGitNext.put(integration,view.optLong("git_next_before"));
                         tasks.update(view,ProjectAutomation.timeline(view),List.of());
                         renderedPage=null;
-                        if(lastView!=null)render(lastView);
+                        redraw();
                     });
                 }catch(Exception failure){
                     ui(()->{
                         taskGitLoading.remove(integration);
                         taskGitErrors.put(integration,"Git-Aufrufe konnten nicht geladen werden: "+failure.getClass().getSimpleName());
-                        if(mergerTimeline==this&&lastView!=null){renderedPage=null;render(lastView);}
+                        if(current()){renderedPage=null;redraw();}
                     });
                 }
             });
@@ -3859,6 +3868,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(retryMerger.getParent() instanceof ViewGroup parent)parent.removeView(retryMerger);
                 item.addView(status);item.addView(retryMerger);
             }
+            showTasks(view,entries);
+            for(Map.Entry<String,Integer> saved:logOffsets.entrySet()){
+                View item=timeline.findViewWithTag(saved.getKey());
+                if(item instanceof LinearLayout block&&block.getChildAt(1) instanceof ScrollView log)
+                    log.post(()->log.scrollTo(0,saved.getValue()));
+            }
+        }
+        void showTasks(JSONObject view,List<ProjectAutomation.TimelineEntry> entries){
             for(ProjectAutomation.Task task:tasks.update(view,entries,nativePage.messages())){
                 boolean complete=task.complete();
                 boolean commandFailed=false;
@@ -3935,11 +3952,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }
                 });
                 timeline.addView(item,new LinearLayout.LayoutParams(-1,-2));
-            }
-            for(Map.Entry<String,Integer> saved:logOffsets.entrySet()){
-                View item=timeline.findViewWithTag(saved.getKey());
-                if(item instanceof LinearLayout block&&block.getChildAt(1) instanceof ScrollView log)
-                    log.post(()->log.scrollTo(0,saved.getValue()));
             }
         }
         List<ConversationHistory.Message> renderedMessages=List.of();
@@ -5727,6 +5739,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private final LinearLayout messages=column(),questions,extra;
         private final TextView emptyArchive=label(MainActivity.this,"Für diesen Lauf ist kein OpenCode-Verlauf gespeichert.",14,MUTED);
         private boolean integrator;
+        private MergerTimeline intentMerger;
         private IntentPane intentPane=IntentPane.SESSION;
         private JSONObject intentPayload,intentSettings;
         private JSONArray intentMcpChoices;
@@ -5867,7 +5880,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             JSONObject cached=snapshot;
             inFlight=true;
             String ticketId=openTicket,selectedId=selected;
-            boolean readLog=integrator&&(manual||android.os.SystemClock.elapsedRealtime()>=integrationLogReadAt);
+            boolean readLog=false;
             boolean showIntent=intentPane==IntentPane.INTENT;
             boolean showOrchestrator=intentPane==IntentPane.ORCHESTRATOR;
             if(showingOrchestrator()&&(manual||android.os.SystemClock.elapsedRealtime()>=integrationLogReadAt)){
@@ -6861,7 +6874,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             JSONObject integration=integrator?intentIntegrationData(ticket):null;
             int integrationResult=integrator?ProjectAutomation.intentIntegrationResult(IntentFlow.field(ticket,"status"),integration):0;
             if(integrator){
-                automation=ProjectAutomation.intentTimeline(integration,integrationLog.values());
+                automation=List.of();
                 automationKey=automation.stream().map(entry->entry.kind+":"+entry.value).collect(java.util.stream.Collectors.joining("\n"))
                     +"\n"+integration+"/"+integrationLogFailed+"/"+IntentFlow.field(run,"state")+"/"+integrationResult;
                 showEmpty=false;
@@ -6871,6 +6884,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 &&automationKey.equals(renderedAutomation)&&displayedPrompts.equals(renderedPrompts))return;
             renderedMessages=lastMessages;provisionalKey=key;renderedQuestions=questionState;renderedEmpty=showEmpty;
             renderedAutomation=automationKey;renderedPrompts=displayedPrompts;messages.removeAllViews();
+            if(integrator){
+                JSONObject view=integration==null?null:integration.optJSONObject("timeline");
+                if(view!=null){
+                    if(intentMerger==null)intentMerger=new MergerTimeline(IntentFlow.field(ticket,"project_id"),-1,messages,
+                        label(MainActivity.this,"",14,MUTED),FactoryStyle.button(MainActivity.this,"",false));
+                    intentMerger.renderIntent(view,new ConversationHistory.Page(lastMessages,hasOlder,confirmedEmpty,displayedPrompts));
+                }else if(integration==null||integration.length()==0){
+                    intentIntegrationLabel(messages,"Noch keine Integrator-Schritte vorhanden.",MUTED);
+                }else{
+                    intentIntegrationLabel(messages,"Factory aktualisieren, um Integrationsschritte im Verlauf zu sehen.",MUTED);
+                }
+                return;
+            }
             boolean engineer=direct!=null&&direct.optBoolean("release_agent");
             // Preserve native archive order; clocks only place separate Factory events.
             var nativeRows=engineer||integrator?lastMessages
