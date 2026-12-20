@@ -1245,7 +1245,7 @@ impl App {
             return crate::directs::activity(crate::tr!("Antwort wird vorbereitet …"), BLUE, true);
         }
         if !self.online || sending || direct.state == factory_protocol::directs::DirectState::Archived
-            || current.color == GREEN || current.color == RED || current.color == AMBER || current.color == crate::app::PURPLE {
+            || current.color == RED || current.color == AMBER || current.color == crate::app::PURPLE {
             return current;
         }
         // Native idle only describes the finished OpenCode turn. The Factory
@@ -1262,7 +1262,7 @@ impl App {
             }
             // A terminal event for the current prompt supersedes a delayed
             // Runner/status response. Queued follow-ups are excluded above.
-            if ended {
+            if ended || current.color == GREEN {
                 return current;
             }
             if let Some(session) = index.and_then(|index| crate::tab_activity::session(self, index)) {
