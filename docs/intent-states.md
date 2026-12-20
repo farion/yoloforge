@@ -58,7 +58,7 @@ ist sein Icon lila und animiert nicht.
 | `validation_recovering` | Automatische Reparatur läuft | Automatic repair running | Validierung | working |
 | `validation_needs_reply` | Antwort benötigt | Reply needed | Validierung | user |
 | `validation_finalizing` | Review wird gespeichert | Saving review | Validierung | working |
-| `rework_queued` | Nacharbeit eingereiht | Rework queued | Orchestrator | technical |
+| `rework_queued` | Wartet auf Implementer (Nacharbeit) | Waiting for Implementer (rework) | Orchestrator | technical |
 | `done` | Abgeschlossen | Completed | Nicht im Overview | ready |
 | `cancelled` | Abgebrochen | Cancelled | Nicht im Overview | inactive |
 | `draft` | Entwurf | Draft | Nicht im Overview | inactive |
@@ -130,7 +130,7 @@ ist sein Icon lila und animiert nicht.
 | `validation_permission_denied` | Keine Rechte | Permission denied | Validierung | error |
 | `validation_git_failure` | Gitfehler | Git error | Validierung | error |
 | `validation_service_unavailable` | Dienst nicht verfügbar | Service unavailable | Validierung | error |
-| `waiting_capacity` | Wartet auf Kapazität | Waiting for capacity | Orchestrator | technical |
+| `waiting_capacity` | Wartet auf freien Implementer | Waiting for available Implementer | Orchestrator | technical |
 | `waiting_worktree` | Wartet auf Worktree | Waiting for worktree | Implementer | technical |
 | `waiting_synchronization` | Wartet auf Synchronisierung | Waiting for synchronization | Orchestrator | technical |
 | `integration_model_problem` | Modellproblem | Model problem | Validierung | error |
