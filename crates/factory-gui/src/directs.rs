@@ -808,10 +808,10 @@ mod tests {
             created_unix_ms: 1, stream_id: Some(command.stream_id), selection: None,
             root_command_id: Some(command.id), current_command_id: Some(command.id), preparation_failed: false,
         };
-        assert_eq!(status(s, &direct, true, false, true).label.as_deref(), Some(crate::tr!("Eingabe nötig")));
+        assert_eq!(status(s, &direct, true, false, true).label.as_deref(), Some(crate::tr!("Deine Antwort erforderlich")));
         assert!(!status(s, &direct, true, false, true).working);
         direct.decision_pending = false;
-        assert_eq!(status(s, &direct, true, false, true).label.as_deref(), Some(crate::tr!("Leerlauf")));
+        assert_eq!(status(s, &direct, true, false, true).label.as_deref(), Some(crate::tr!("Bereit")));
     }
 
     #[test]
@@ -1149,8 +1149,8 @@ mod tests {
         };
         for (wait,label,color) in [
             (DirectQueueWait::Publication,crate::tr!("Wartet auf Git-Übernahme").to_owned(),AMBER),
-            (DirectQueueWait::Admission,crate::tr!("Wartet auf Startprüfung der Prompt-Queue").to_owned(),AMBER),
-            (DirectQueueWait::CurrentTurn,crate::tr!("In Warteschlange").to_owned(),AMBER),
+            (DirectQueueWait::Admission,crate::tr!("Antwort wird vorbereitet …").to_owned(),BLUE),
+            (DirectQueueWait::CurrentTurn,crate::tr!("Antwort wird vorbereitet …").to_owned(),BLUE),
             (DirectQueueWait::Paused,crate::tr!("Projekt pausiert").to_owned(),AMBER),
             (DirectQueueWait::Retry("Git fetch failed".into()),
                 crate::tr!("Automatischer Wiederholungsversuch: {reason}",reason="Git fetch failed"),RED),
@@ -1160,7 +1160,7 @@ mod tests {
                 let result=status(s,&direct,true,false,ended);
                 assert_eq!(result.label.as_deref(),Some(label.as_str()));
                 assert_eq!(result.color,color);
-                assert!(!result.working);
+                assert_eq!(result.working, color == BLUE);
             }
         }
         direct.state=DirectState::Archived;
@@ -1196,7 +1196,7 @@ mod tests {
                 assert_eq!(active.label,native_idle.label);
                 assert_eq!(active.working,native_idle.working);
                 assert_ne!(active.label.as_deref(),Some(crate::tr!("Leerlauf")));
-                assert_eq!(state==I::NeedsInput,active.label.as_deref()==Some(crate::tr!("Eingabe nötig")));
+                assert_eq!(state==I::NeedsInput,active.label.as_deref()==Some(crate::tr!("Deine Antwort erforderlich")));
                 let language=if crate::tr!("Leerlauf")=="Idle" {"en"} else {"de"};
                 assert_eq!(active.label.as_deref(),fixture[language].as_str());
                 assert_eq!(active.working,fixture["working"].as_bool().unwrap());

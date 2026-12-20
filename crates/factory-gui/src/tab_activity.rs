@@ -187,10 +187,10 @@ mod tests {
             root_command_id: Some(command.id), current_command_id: Some(command.id), reference: None,
             selection: None, preparation_failed: false, release_agent: false };
         for (phase, summary, label, color, working) in [
-            (AgentPhase::Starting, "direct-start:send:", crate::tr!("Wartet auf Zustellung"), AMBER, false),
-            (AgentPhase::Starting, directs::PROMPT_DELIVERY_WAIT, crate::tr!("Wartet auf Zustellung"), AMBER, false),
-            (AgentPhase::Starting, directs::PROMPT_QUEUED_WAIT, crate::tr!("In Warteschlange"), AMBER, false),
-            (AgentPhase::Running, "OpenCode execution active", crate::tr!("Arbeitet"), BLUE, true),
+            (AgentPhase::Starting, "direct-start:send:", crate::tr!("Antwort wird vorbereitet …"), BLUE, true),
+            (AgentPhase::Starting, directs::PROMPT_DELIVERY_WAIT, crate::tr!("Antwort wird vorbereitet …"), BLUE, true),
+            (AgentPhase::Starting, directs::PROMPT_QUEUED_WAIT, crate::tr!("Antwort wird vorbereitet …"), BLUE, true),
+            (AgentPhase::Running, "OpenCode execution active", crate::tr!("Antwort entsteht …"), BLUE, true),
         ] {
             let command = &mut snapshot.commands[0];
             command.agent_progress = Some(AgentProgress { session_id: command.session_id(),
@@ -352,11 +352,11 @@ mod tests {
         let request = ready_read(&mut app);
         let key = target(&app, &app.tabs[0], server(&app));
         for (session, label, working, color) in [
-            (TabSessionStatus::Working, crate::tr!("Arbeitet"), true, BLUE),
-            (TabSessionStatus::Queued, crate::tr!("Warte auf Runner"), true, BLUE),
-            (TabSessionStatus::NeedsAnswer, crate::tr!("Eingabe nötig"), false, PURPLE),
-            (TabSessionStatus::Idle, crate::tr!("Leerlauf"), false, MUTED),
-            (TabSessionStatus::Done, crate::tr!("Leerlauf"), false, MUTED),
+            (TabSessionStatus::Working, crate::tr!("Antwort entsteht …"), true, BLUE),
+            (TabSessionStatus::Queued, crate::tr!("Antwort wird vorbereitet …"), true, BLUE),
+            (TabSessionStatus::NeedsAnswer, crate::tr!("Deine Antwort erforderlich"), false, PURPLE),
+            (TabSessionStatus::Idle, crate::tr!("Antwort wird vorbereitet …"), true, BLUE),
+            (TabSessionStatus::Done, crate::tr!("Antwort wird vorbereitet …"), true, BLUE),
         ] {
             receive(&mut app, request, vec![(key, TabStatus { intent_status: None,
                 awaiting_title: false, session })]);
@@ -428,7 +428,7 @@ mod tests {
             Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].decision_pending = pending;
             let s = app.snapshot.as_deref().unwrap();
             let row = app.direct_current_activity(s, &s.directs[0], None);
-            assert_eq!(row.color, if pending { crate::app::PURPLE } else { MUTED });
+            assert_eq!(row.color, if pending { crate::app::PURPLE } else { GREEN });
             assert!(!row.working);
             check_menu(s, pending);
             assert!(app.tabs.is_empty());
@@ -449,7 +449,7 @@ mod tests {
                 assert_eq!(icon(&app, 0).1 == crate::app::PURPLE, pending);
                 check_menu(s, pending);
                 if pending {
-                    assert_eq!(row.label.as_deref(), Some(crate::tr!("Eingabe nötig")));
+                    assert_eq!(row.label.as_deref(), Some(crate::tr!("Deine Antwort erforderlich")));
                     assert!(!row.working);
                 }
             }
@@ -494,17 +494,17 @@ mod tests {
             assert_eq!(dots.1, working);
             assert_eq!(icon(app, 0).2, working);
             assert_eq!(icon(app, 0).3.as_deref(), Some(label));
-            assert_eq!(icon(app, 0).1, if working { BLUE } else if label == crate::tr!("Leerlauf") { MUTED } else { PURPLE });
+            assert_eq!(icon(app, 0).1, if working { BLUE } else if label == crate::tr!("Bereit") { GREEN } else { PURPLE });
         };
         app.queued_session_prompts.insert((direct.id, 1), (None, Some(root),
             crate::conversation::SubmittedPrompt::new("Hallo", std::iter::empty())));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Pending;
         let sending = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, true, false);
-        assert_eq!((sending.label.as_deref(), sending.color, sending.working), (Some(crate::tr!("Prüfe Startvoraussetzungen")), BLUE, true));
+        assert_eq!((sending.label.as_deref(), sending.color, sending.working), (Some(crate::tr!("Wird gesendet …")), BLUE, true));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].root_command_id = None;
-        check(&mut app, crate::tr!("Warte auf Runner"), true);
+        check(&mut app, crate::tr!("Antwort wird vorbereitet …"), true);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].root_command_id = Some(root);
-        check(&mut app, crate::tr!("Warte auf Runner"), true);
+        check(&mut app, crate::tr!("Antwort wird vorbereitet …"), true);
         assert_eq!(app.submitted_session_prompts(0)[&1].1, crate::conversation::PENDING_PROMPT_MARKER);
         {
             let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
@@ -519,18 +519,18 @@ mod tests {
         let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
         command.state = CommandState::Accepted;
         let running = command.agent_progress.take();
-        check(&mut app, crate::tr!("Warte auf Runner-Rückmeldung"), true);
+        check(&mut app, crate::tr!("Antwort wird vorbereitet …"), true);
         {
             let mut missing = app.snapshot.as_ref().unwrap().as_ref().clone();
             missing.commands.clear();
             assert_eq!(crate::directs::status(&missing, &direct, true, false, false).label.as_deref(),
-                Some(crate::tr!("Warte auf Runner-Rückmeldung")));
+                Some(crate::tr!("Antwort wird vorbereitet …")));
         }
         for (summary, label) in [
             ("direct-start:worktree:", crate::tr!("Lege Worktree an")),
             ("OpenCode lädt den Skill-Katalog", "OpenCode lädt den Skill-Katalog"),
             ("direct-start:new_step:Details", "direct-start:new_step:Details"),
-            ("", crate::tr!("Warte auf Runner-Rückmeldung")),
+            ("", crate::tr!("Antwort wird vorbereitet …")),
         ] {
             let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
             let mut progress = running.clone().unwrap();
@@ -547,48 +547,48 @@ mod tests {
         receive(&mut app, request, vec![(active, TabStatus {
             intent_status: None, awaiting_title: false, session: TabSessionStatus::Working,
         })]);
-        check(&mut app, crate::tr!("Arbeitet"), true);
+        check(&mut app, crate::tr!("Antwort entsteht …"), true);
         assert_eq!(app.submitted_session_prompts(0)[&1].1, BLUE);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress = running;
-        check(&mut app, crate::tr!("Arbeitet"), true);
+        check(&mut app, crate::tr!("Antwort entsteht …"), true);
         assert_eq!(app.submitted_session_prompts(0)[&1].1, BLUE);
         let mut queued = crate::conversation::SubmittedPrompt::new("Nächster Prompt", std::iter::empty());
         queued.native_message_id = Some("msg_factory_queue_test".into());
         app.queued_session_prompts.insert((root, 2), (None, Some(root), queued));
-        check(&mut app, crate::tr!("Arbeitet"), true);
+        check(&mut app, crate::tr!("Antwort entsteht …"), true);
         assert_eq!(app.submitted_session_prompts(0)[&2].1, crate::conversation::PENDING_PROMPT_MARKER);
         app.tabs[0].message_positions.insert("msg_factory_queue_test".into(), 1);
-        check(&mut app, crate::tr!("Arbeitet"), true);
+        check(&mut app, crate::tr!("Antwort entsteht …"), true);
         app.queued_session_prompts.remove(&(root, 2));
         app.tab_activity.statuses.clear();
         let list = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false);
-        assert_eq!((list.label.as_deref(), list.color, list.working), (Some(crate::tr!("Arbeitet")), BLUE, true));
+        assert_eq!((list.label.as_deref(), list.color, list.working), (Some(crate::tr!("Antwort entsteht …")), BLUE, true));
         let message = |sequence, message| Arc::new(factory_core::ArchivedMessage {
             sequence, message, captured_unix_ms: sequence, sample_revision: 1,
         });
         app.tabs[0].archives.insert(root, vec![message(1, json!({"type":"idle","outcome":"succeeded"}))]);
         // A completed current turn must stop the dots even before the Runner
         // publishes its terminal command progress.
-        check(&mut app, crate::tr!("Leerlauf"), false);
+        check(&mut app, crate::tr!("Bereit"), false);
         receive(&mut app, request, vec![(active, TabStatus {
             intent_status: None, awaiting_title: false, session: TabSessionStatus::WaitingRunner,
         })]);
-        check(&mut app, crate::tr!("Leerlauf"), false);
+        check(&mut app, crate::tr!("Bereit"), false);
         app.tab_activity.statuses.clear();
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Unknown;
-        check(&mut app, crate::tr!("Leerlauf"), false);
+        check(&mut app, crate::tr!("Bereit"), false);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
-        check(&mut app, crate::tr!("Eingabe nötig"), false);
+        check(&mut app, crate::tr!("Deine Antwort erforderlich"), false);
         let mut answered = crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
         answered.command_id = root;
         answered.state = factory_core::QuestionState::Answered;
         Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.push(answered);
-        check(&mut app, crate::tr!("Eingabe nötig"), false);
+        check(&mut app, crate::tr!("Deine Antwort erforderlich"), false);
         assert!(crate::directs::navigation_indicator(app.snapshot.as_ref().unwrap(),
             direct.project_id, true, None).is_some());
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         app.tabs[0].archives.get_mut(&root).unwrap().push(message(2, json!({"type":"user","id":factory_core::agent_message_id(root),"text":"Nächster Prompt"})));
-        check(&mut app, crate::tr!("Arbeitet"), true);
+        check(&mut app, crate::tr!("Antwort entsteht …"), true);
         assert!(app.submitted_session_prompts(0).is_empty());
         app.tabs[0].archives.clear();
         let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
@@ -597,9 +597,9 @@ mod tests {
         app.queued_session_prompts.insert((direct.id, 2), (None, Some(root),
             crate::conversation::SubmittedPrompt::new("Hallo", std::iter::empty())));
         assert_eq!(app.submitted_session_prompts(0)[&2].1, BLUE);
-        check(&mut app, crate::tr!("Leerlauf"), false);
+        check(&mut app, crate::tr!("Bereit"), false);
         let list = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false);
-        assert_eq!((list.label.as_deref(), list.color, list.working), (Some(crate::tr!("Leerlauf")), MUTED, false));
+        assert_eq!((list.label.as_deref(), list.color, list.working), (Some(crate::tr!("Bereit")), GREEN, false));
         assert!(crate::directs::navigation_indicator(app.snapshot.as_ref().unwrap(),
             direct.project_id, true, None).is_none());
     }

@@ -1183,7 +1183,7 @@ mod tests {
 
         std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0]
             .agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
-        assert_eq!(app.top_tab_status(index).label.as_deref(), Some(crate::tr!("Arbeitet")));
+        assert_eq!(app.top_tab_status(index).label.as_deref(), Some(crate::tr!("Antwort entsteht …")));
         assert!(app.top_tab_status(index).working);
         assert_eq!(app.submitted_session_prompts(index)[&1].1, crate::app::BLUE);
     }
