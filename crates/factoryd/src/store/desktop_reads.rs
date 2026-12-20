@@ -604,6 +604,12 @@ impl Store {
         }
         append_publication_sources(&mut commands, |id|
             Ok(super::command_storage::list_for_ids(&tx, &[id])?.pop()))?;
+        let integration = if before.is_none() { intent_integration(&tx, &ticket)? } else { None };
+        if let Some(timeline)=integration.as_ref().and_then(|i|i.timeline.as_ref()) {
+            let missing=timeline.tasks.iter().flat_map(|task|&task.commands)
+                .filter(|id|!commands.iter().any(|c|c.id==**id)).copied().collect::<Vec<_>>();
+            commands.extend(super::command_storage::list_for_ids(&tx,&missing)?);
+        }
         commands.sort_by_key(|c| (c.created_unix_ms,c.id));
         // A successful OpenCode turn can still request rework. Read the actual
         // scheduler decision, not the (possibly truncated) Reviewer response.
@@ -640,7 +646,6 @@ impl Store {
         super::structured_storage::attach_question_receipt_times(&tx, &mut questions)?;
         let problem = super::desktop::intent_problems_for(&tx,Some(ticket.id))?.into_iter().next();
         let runner_offline = super::scheduler::offline_restart_available(&tx,&ticket)?;
-        let integration = if before.is_none() { intent_integration(&tx, &ticket)? } else { None };
         tx.commit()?;
         Ok(IntentContext { intent:ticket,streams,commands,questions,next_before,problem,runner_offline,integration,review_outcomes })
     }
@@ -1047,7 +1052,7 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
     Ok(SessionPage {commands,directs,next,previous,counts})
 }
 
-fn intent_integration(db: &Connection, ticket: &IntentRow) -> Result<Option<IntentIntegration>> {
+fn intent_integration(db: &crate::database::Transaction<'_>, ticket: &IntentRow) -> Result<Option<IntentIntegration>> {
     let Some(execution) = ticket.execution_command else { return Ok(None); };
     // Same reviewed-source relation used by integration_transition. Never
     // select the head of the project's queue for an individual Intent.
@@ -1125,7 +1130,8 @@ fn intent_integration(db: &Connection, ticket: &IntentRow) -> Result<Option<Inte
              Ok(IntentIntegrationStep {at_ms,event,log,validation_log_run,git_log_sequence:r.get(7)?})
         })?.collect::<pg::Result<Vec<_>>>()?;
     steps.reverse();
-    Ok(Some(IntentIntegration {progress,steps}))
+    let timeline=Some(super::project_merger::integration_view(db,ticket.project_id,sequence)?);
+    Ok(Some(IntentIntegration {progress,steps,timeline}))
 }
 
 fn integration_log_preview(bytes: &[u8]) -> String {

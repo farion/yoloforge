@@ -147,7 +147,11 @@ pub(super) fn enqueue(db: &Transaction<'_>, project: ProjectId, prompt: String) 
     Ok(Some(command))
 }
 
-fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query: &wire::MergerQuery) -> Result<wire::MergerView> {
+pub(super) fn integration_view(db:&Transaction<'_>,project:ProjectId,integration:u64) -> Result<wire::MergerView> {
+    view(db,project,None,&wire::MergerQuery {timeline:true,..Default::default()},Some(integration))
+}
+
+fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query: &wire::MergerQuery, integration:Option<u64>) -> Result<wire::MergerView> {
     let requests=&query.requests;
     let row=db.query_row("SELECT COALESCE(a.continuation_root,c.id),p.state IN ('pending','accepted'),c.runner_id,c.state
         FROM project_mergers m JOIN commands p ON p.id=m.prepare_id
@@ -178,14 +182,14 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query
                 finished:r.get::<_,Option<bool>>(3)?.unwrap_or(false),
             }))?.collect::<pg::Result<Vec<_>>>()?
     };
-    let integration_progress=if query.timeline {
+    let integration_progress=if query.timeline && integration.is_none() {
         super::project_integrations::merger_progress(db,project,paused,blocker.as_deref())?
     } else {None};
     let mut view=wire::MergerView {root,preparing:preparing && blocker.is_none(),blocker,prompts,
         integration_progress,tasks_before:query.tasks_before,git_before:query.git_before,git_integration:query.git_integration,..Default::default()};
-    let cleanup = db.query_row(
+    let cleanup = if integration.is_some() {None} else {db.query_row(
         "SELECT through_ms,through_integration FROM project_integrator_timeline_cleanup WHERE project_id=$1",
-        [project.to_string()], |r|Ok((r.get::<_,u64>(0)?,r.get::<_,u64>(1)?))).optional()?;
+        [project.to_string()], |r|Ok((r.get::<_,u64>(0)?,r.get::<_,u64>(1)?))).optional()?};
     view.cleared_through_ms = cleanup.map(|(ms,_)|ms);
     if query.git_integration.is_some() {
         view.integration_progress=None;
@@ -193,10 +197,19 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query
         return Ok(view);
     }
     if query.timeline {
-        view.validations=super::project_checks::runs_metadata(db,project,cleanup.map(|(ms,_)|ms))?;
-        view.handoffs=super::project_checks::handoffs(db,project,false)?;
+        if let Some(id)=integration {
+            view.preparing=false;
+            view.blocker=None;
+            view.validations=super::project_checks::integration_runs_metadata(db,project,id)?;
+            view.handoffs=super::project_checks::integration_handoffs(db,project,id)?;
+        } else {
+            view.validations=super::project_checks::runs_metadata(db,project,cleanup.map(|(ms,_)|ms))?;
+            view.handoffs=super::project_checks::handoffs(db,project,false)?;
+        }
     }
+    view.git_integration=integration;
     super::git_journal::page(db,project,query.git_before,query.timeline,&mut view)?;
+    view.git_integration=None;
     if query.timeline {
         let mut tasks=db.prepare("SELECT i.sequence,i.source,
                 ticket.title,i.status,i.result_oid,p.base_branch,COALESCE(NULLIF(ticket.key,''),origin.intent_key),
@@ -215,8 +228,9 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query
             LEFT JOIN project_local_targets d ON d.project_id=i.project_id AND i.source='desktop/'||d.desktop_id
             WHERE i.project_id=$1 AND i.sequence>$2
                 AND ($3::bigint IS NULL OR i.sequence<$3)
+                AND ($4::bigint IS NULL OR i.sequence=$4)
             ORDER BY i.sequence DESC LIMIT 33")?
-            .query_map(params![project.to_string(),cleanup.map(|(_,sequence)|sequence).unwrap_or(0),query.tasks_before],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,
+            .query_map(params![project.to_string(),cleanup.map(|(_,sequence)|sequence).unwrap_or(0),query.tasks_before,integration],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,
                 r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,Option<String>>(5)?,
                 r.get::<_,Option<String>>(6)?,r.get::<_,Option<String>>(7)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
@@ -262,7 +276,7 @@ impl Store {
         }
         let mut connection=self.0.read().map_err(|_|StoreError::Internal)?;
         let db=connection.read_transaction()?;
-        let result=view(&db,project,None,&query)?;
+        let result=view(&db,project,None,&query,None)?;
         db.commit()?;
         Ok(result)
     }

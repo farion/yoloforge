@@ -2756,6 +2756,7 @@ mod tests {
             intent, commands, streams, questions: vec![], next_before: None,
             problem: None, runner_offline: false, review_outcomes: Default::default(),
             integration: Some(IntentIntegration {
+                timeline: None,
                 progress: MergerIntegrationProgress {
                     integration: 1, status: IntegrationStatus::Integrated, commit: None,
                     validation_state: None, branch: Some("main".into()), target_confirmed: true,

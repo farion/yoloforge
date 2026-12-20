@@ -271,14 +271,18 @@ pub(super) fn succeeded(db: &Connection, integration: u64, commit: &str) -> Resu
 }
 
 pub(super) fn runs(db: &Connection, project: ProjectId) -> Result<Vec<wire::Run>> {
-    runs_matching(db,project,None,true,None,None)
+    runs_matching(db,project,None,true,None,None,None)
 }
 
 pub(super) fn runs_metadata(db: &Connection, project: ProjectId, through: Option<u64>) -> Result<Vec<wire::Run>> {
-    runs_matching(db,project,None,false,through,None)
+    runs_matching(db,project,None,false,through,None,None)
 }
 
-fn runs_matching(db: &Connection, project: ProjectId, run: Option<RequestId>, detail: bool, through: Option<u64>, before:Option<RequestId>) -> Result<Vec<wire::Run>> {
+pub(super) fn integration_runs_metadata(db: &Connection, project: ProjectId, integration:u64) -> Result<Vec<wire::Run>> {
+    runs_matching(db,project,None,false,None,None,Some(integration))
+}
+
+fn runs_matching(db: &Connection, project: ProjectId, run: Option<RequestId>, detail: bool, through: Option<u64>, before:Option<RequestId>, integration:Option<u64>) -> Result<Vec<wire::Run>> {
     let rows=db.prepare("SELECT v.id,v.integration,v.commit_oid,v.state,v.runner_id,v.started_ms,
         v.finished_ms,v.exit_code,CASE WHEN $3 THEN v.log_utf8 ELSE ''::bytea END,d.direct_id,v.repair_command,v.engineer_command,
         (i.status='integrated' OR EXISTS(SELECT 1 FROM project_validation_runs newer
@@ -287,9 +291,10 @@ fn runs_matching(db: &Connection, project: ProjectId, run: Option<RequestId>, de
         LEFT JOIN release_agents d ON d.project_id=i.project_id AND v.engineer_command IS NOT NULL
           WHERE i.project_id=$1 AND ($2::text IS NULL OR v.id=$2)
             AND ($4::numeric IS NULL OR v.state IN ('queued','running') OR COALESCE(v.finished_ms,v.started_ms)>$4)
-            AND ($5::text IS NULL OR v.sequence<(SELECT sequence FROM project_validation_runs WHERE id=$5))
+             AND ($5::text IS NULL OR v.sequence<(SELECT sequence FROM project_validation_runs WHERE id=$5))
+             AND ($6::bigint IS NULL OR v.integration=$6)
           ORDER BY v.sequence DESC LIMIT 32")?
-          .query_map(params![project.to_string(),run.map(|id|id.to_string()),detail,through,before.map(|id|id.to_string())],|r| {
+          .query_map(params![project.to_string(),run.map(|id|id.to_string()),detail,through,before.map(|id|id.to_string()),integration],|r| {
             let state:String=r.get(3)?;
             let engineer:Option<String>=r.get(9)?;
             let repair:Option<String>=r.get(10)?;
@@ -334,10 +339,19 @@ pub(super) fn record_handoff(db:&Transaction<'_>,project:ProjectId,reason:&str,
 }
 
 pub(super) fn handoffs(db:&Connection,project:ProjectId,include_releases:bool) -> Result<Vec<wire::Handoff>> {
+    handoffs_matching(db,project,include_releases,None)
+}
+
+pub(super) fn integration_handoffs(db:&Connection,project:ProjectId,integration:u64) -> Result<Vec<wire::Handoff>> {
+    handoffs_matching(db,project,false,Some(integration))
+}
+
+fn handoffs_matching(db:&Connection,project:ProjectId,include_releases:bool,integration:Option<u64>) -> Result<Vec<wire::Handoff>> {
     use wire::HandoffReason::*;
     Ok(db.prepare("SELECT sequence,at_ms,reason,release_id,integration FROM project_handoffs
-        WHERE project_id=$1 AND ($2 OR release_id IS NULL) ORDER BY sequence DESC LIMIT 64")?
-        .query_map(params![project.to_string(),include_releases],|r| {
+        WHERE project_id=$1 AND ($2 OR release_id IS NULL)
+          AND ($3::bigint IS NULL OR integration=$3) ORDER BY sequence DESC LIMIT 64")?
+        .query_map(params![project.to_string(),include_releases,integration],|r| {
             let reason=match r.get::<_,String>(2)?.as_str() {
                 "release_failed"=>ReleaseFailed,"engineer_release"=>EngineerRelease,
                 "script_changes"=>ScriptChanges,"script_conflict"=>ScriptConflict,
@@ -542,7 +556,7 @@ impl Store {
     pub(crate) fn project_check_runs(&self, project: ProjectId, run: Option<RequestId>, before:Option<RequestId>) -> Result<Vec<wire::Run>> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         super::relational::load_project(&db,project)?;
-        runs_matching(&db,project,run,run.is_some(),None,before)
+        runs_matching(&db,project,run,run.is_some(),None,before,None)
     }
 
     pub(crate) fn runner_project_check_runs(&self, runner: RunnerId, id: CommandId) -> Result<Vec<wire::Run>> {

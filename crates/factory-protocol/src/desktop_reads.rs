@@ -238,6 +238,9 @@ pub enum ReviewOutcome {
 pub struct IntentIntegration {
     pub progress: super::project_sync::MergerIntegrationProgress,
     pub steps: Vec<IntentIntegrationStep>,
+    /// The project Integrator read model, scoped to this Intent's integration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<super::project_sync::MergerView>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
