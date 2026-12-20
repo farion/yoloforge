@@ -75,6 +75,94 @@ mod indexed_context_tests {
     }
 
     #[test]
+    fn open_intent_follows_continuation_for_both_answer_and_composer() {
+        let mut app = crate::tests::fixture();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        let source = &mut snapshot.commands[0];
+        source.state = CommandState::Succeeded;
+        source.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        source.agent_progress.as_mut().unwrap().summary = "Previous migration summary".into();
+        source.result = Some(CommandOutput::Agent { agent: source.agent_progress.clone().unwrap() });
+        let source = source.clone();
+        let intent = snapshot.tickets[0].id;
+        app.view_intent_run(intent, Some(source.id));
+        let ctx = app.backend.context().clone();
+        let frame = |app: &mut App| {
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0))),
+                ..Default::default()
+            }, |ctx| app.draw_shell(ctx));
+            let mut text = vec![];
+            for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+            text
+        };
+        assert!(frame(&mut app).iter().any(|text| text == "Previous migration summary"));
+        let mut next = source.clone();
+        next.id = CommandId::new();
+        next.created_unix_ms += 1;
+        next.state = CommandState::Accepted;
+        next.result = None;
+        next.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        next.agent_progress.as_mut().unwrap().summary = "Working on header widgets".into();
+        next.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+            root_command_id: source.session_root(), previous_command_id: source.id,
+        });
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.push(next.clone());
+        app.tabs[0].archives.insert(next.id, vec![std::sync::Arc::new(ArchivedMessage {
+            sequence: 10, sample_revision: 1, captured_unix_ms: 10,
+            message: serde_json::json!({"id":"next-prompt","type":"user","text":"Continue with header widgets"}),
+        })]);
+        let text = frame(&mut app);
+        assert_eq!(app.tabs[0].selected_execution, Some(next.id));
+        assert!(text.iter().any(|text| text == "Continue with header widgets"), "{text:?}");
+        assert!(!text.iter().any(|text| text == "Previous migration summary"), "{text:?}");
+        assert!(ctx.data(|data| data.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-opencode-working")))
+            .expect("The current turn has a composer indicator").1);
+        // Reopening must not change which execution supplies the answer/status.
+        app.view_intent_run(intent, Some(next.id));
+        let reopened = frame(&mut app);
+        assert!(!reopened.iter().any(|text| text == "Previous migration summary"));
+    }
+
+    #[test]
+    fn phase_continuation_preserves_attempt_phase_and_scroll_selection() {
+        let mut app = crate::tests::fixture();
+        let snapshot = app.snapshot.as_ref().unwrap().clone();
+        let source = snapshot.commands[0].clone();
+        app.view_intent_run(snapshot.tickets[0].id, Some(source.id));
+        let mut next = source.clone();
+        next.id = CommandId::new();
+        next.created_unix_ms += 1;
+        next.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+            root_command_id: source.session_root(), previous_command_id: source.id,
+        });
+        let tab = &mut app.tabs[0];
+        tab.follow = false;
+        tab.scroll_to_end = false;
+        // A newly loaded continuation can exist only in the phase cache.
+        tab.remember_phases([next.clone()]);
+        tab.follow_phase_continuation(&snapshot);
+        assert_eq!(tab.selected_execution, Some(next.id));
+        assert!(!tab.follow && !tab.scroll_to_end);
+        let mut other = next.clone();
+        other.id = CommandId::new();
+        other.created_unix_ms += 1;
+        other.agent_spec.as_mut().unwrap().continuation = None;
+        let mut review = next.clone();
+        review.id = CommandId::new();
+        review.created_unix_ms += 2;
+        review.agent_spec.as_mut().unwrap().role = "reviewer".into();
+        tab.remember_phases([other, review]);
+        tab.follow_phase_continuation(&snapshot);
+        assert_eq!(tab.selected_execution, Some(next.id), "Never jump to another attempt or phase");
+        tab.intent = None;
+        tab.selected_execution = Some(source.id);
+        tab.follow_phase_continuation(&snapshot);
+        assert_eq!(tab.selected_execution, Some(source.id), "An explicit session history selection stays pinned");
+    }
+
+    #[test]
     fn phase_refresh_updates_the_execution_used_by_the_activity_display() {
         let mut app = crate::tests::fixture();
         let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
