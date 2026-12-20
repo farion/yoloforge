@@ -39,6 +39,32 @@ public final class IntentFlowTest {
         assertEquals(active,IntentFlow.acceptedPromptActivity(active,true));
     }
 
+    @Test public void connectionWaitAndApprovalRemainDistinctFromNormalResponseWork() throws Exception {
+        var direct=new JSONObject().put("state","open").put("current_command_id","turn");
+        var run=new JSONObject().put("id","turn").put("runner_id","runner")
+            .put("state","accepted").put("kind","run_agent");
+        var runner=new JSONObject().put("id","runner").put("connection","unreachable");
+        var state=new JSONObject().put("kind","working");
+        var question=new JSONObject().put("command_id","turn").put("state","pending")
+            .put("external",new JSONObject().put("kind","permission").put("payload",new JSONObject()));
+        var snapshot=new JSONObject().put("runners",new JSONArray().put(runner))
+            .put("session_states",new JSONObject().put("turn",state))
+            .put("questions",new JSONArray());
+        var flow=new IntentFlow(snapshot);
+        var waiting=flow.directActivity(direct,run,true,false,false);
+        assertEquals("Warte auf Runner-Verbindung …",waiting.label());
+        assertEquals(AMBER,waiting.color());
+        assertFalse(waiting.working());
+        snapshot.getJSONArray("questions").put(question);
+        state.put("kind","needs_input");
+        var approval=flow.directActivity(direct,run,true,false,false);
+        assertEquals("Freigabe erforderlich",approval.label());
+        assertEquals(PURPLE,approval.color());
+        assertFalse(approval.working());
+        question.getJSONObject("external").put("kind","form");
+        assertEquals("Deine Antwort erforderlich",flow.directActivity(direct,run,true,false,false).label());
+    }
+
     @Test public void acceptanceNeverExposesOverviewActivityButKeepsTheSession() throws Exception {
         JSONObject run=new JSONObject().put("id","run").put("kind","run_agent").put("state","accepted")
             .put("agent_spec",new JSONObject().put("role","implementer"));
