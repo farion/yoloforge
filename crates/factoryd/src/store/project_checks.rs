@@ -266,6 +266,15 @@ pub(super) const CANDIDATE_SUCCEEDED:&str="SELECT COALESCE((SELECT v.state='succ
         AND v.state IN ('succeeded','failed','script_error')
     ORDER BY v.sequence DESC LIMIT 1),false)";
 
+// A proposal without a validation must be executable too. Otherwise the
+// scheduler waits forever for a success from a run it never queued.
+pub(super) const CANDIDATE_NEEDS_VALIDATION:&str="SELECT COALESCE((SELECT v.state='interrupted'
+    FROM project_integrations candidate
+    JOIN project_integrations checked ON checked.project_id=candidate.project_id
+    JOIN project_validation_runs v ON v.integration=checked.sequence
+    WHERE candidate.sequence=$1 AND v.commit_oid=$2
+    ORDER BY v.sequence DESC LIMIT 1),true)";
+
 pub(super) fn succeeded(db: &Connection, integration: u64, commit: &str) -> Result<bool> {
     Ok(db.query_row(CANDIDATE_SUCCEEDED,params![integration,commit],|r|r.get(0))?)
 }

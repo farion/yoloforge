@@ -398,6 +398,7 @@ impl Store {
             }
             let row = db.query_row(&format!("UPDATE project_integrations SET status='proposed',resolution_oid=$1
                 WHERE sequence=$2 RETURNING {FIELDS}"), params![input.oid,sequence], decode)?;
+            super::project_checks::queue(&db,sequence,&input.oid)?;
             super::sync_targets::changed(&db,project)?;
             db.commit()?;
             self.wake_scheduler();
@@ -423,6 +424,7 @@ impl Store {
             }
             db.execute("UPDATE project_integrations SET status='proposed',resolution_oid=$1,base_oid=$2 WHERE sequence=$3",
                 params![input.oid,pinned,row.sequence])?;
+            super::project_checks::queue(&db,row.sequence,&input.oid)?;
             row.sequence
         } else { return Err(StoreError::WorkConflict); };
         db.commit()?;
@@ -565,16 +567,18 @@ impl Store {
     fn finish_proposals(&self) -> Result<()> {
         let rows={
             let db=self.0.read().map_err(|_|StoreError::Internal)?;
-            // Waiting/failed validations own no queue slot. Only a validated
-            // candidate or a changed base has an executable next step.
+            // Waiting/failed validations own no queue slot. Missing/interrupted
+            // validations do have an executable next step: queue the candidate.
             let validated=super::project_checks::CANDIDATE_SUCCEEDED
+                .replace("$1","i.sequence").replace("$2","i.resolution_oid");
+            let needs_validation=super::project_checks::CANDIDATE_NEEDS_VALIDATION
                 .replace("$1","i.sequence").replace("$2","i.resolution_oid");
             let rows=db.prepare(&format!("SELECT i.project_id,i.sequence,i.base_oid,i.resolution_oid
                 FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
                 JOIN project_sync s ON s.project_id=i.project_id
                 WHERE i.status='proposed' AND NOT p.paused
                 AND i.retry_after_ms<=$1
-                AND s.head IS NOT NULL AND (i.base_oid IS DISTINCT FROM s.head OR ({validated}))
+                AND s.head IS NOT NULL AND (i.base_oid IS DISTINCT FROM s.head OR ({validated}) OR ({needs_validation}))
                 AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=i.project_id)
                 ORDER BY i.sequence LIMIT 16"))?
                 .query_map([crate::unix_ms()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?

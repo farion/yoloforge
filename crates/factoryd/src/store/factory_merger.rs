@@ -398,6 +398,7 @@ impl Store {
                     // Run the exact candidate again rather than stranding the proposal.
                     super::project_checks::retry_failed_candidate(&db,sequence,oid)?;
                 }
+                super::project_checks::queue(&db,sequence,oid)?;
                 sequence
             } else if project_merger_base(&command)==Some(oid) {
                 // A diagnosis without changes must not add a redundant integration.
