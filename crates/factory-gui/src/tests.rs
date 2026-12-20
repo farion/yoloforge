@@ -9286,7 +9286,7 @@ fn reviewed_git_submission_does_not_render_its_waiting_receipt_as_an_agent_answe
 }
 
 #[test]
-fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu() {
+fn intent_integrator_uses_one_project_task_with_its_owned_native_history() {
     // Cover a short virtualized viewport and full timelines at both widths.
     for size in [egui::vec2(820.0, 560.0), egui::vec2(820.0, 900.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
@@ -9331,7 +9331,7 @@ fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu()
         assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-role", "Git Merge")))).is_none());
         assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-attempt-menu"))).is_none());
         let tab = &mut app.tabs[app.active_tab - 1];
-        for (sequence, command, time, text) in [(1, git_id, 2, "Git archive"), (2, agent_id, 4, "OpenCode repair")] {
+        for (sequence, command, time, text) in [(1, git_id, 2, "Submission archive"), (2, agent_id, 4, "OpenCode repair")] {
             tab.archives.insert(command, vec![Arc::new(ArchivedMessage { sequence, sample_revision: 1,
                 captured_unix_ms: time, message: json!({"type":"assistant","id":command.to_string(),"text":text}) })]);
         }
@@ -9340,11 +9340,16 @@ fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu()
 
         let integration = serde_json::from_value(serde_json::json!({
             "progress":{"integration":1,"status":"integrated","target_confirmed":false,"working":false},
-            "steps":[
-                {"at_ms":1,"kind":"git","operation":"merge-tree","exit_code":1,"spawn_failed":false},
-                 {"at_ms":3,"kind":"conflict"},
-                 {"at_ms":5,"kind":"integrated","commit":"candidate"}
-            ]
+            "steps":[],
+            "timeline":{
+                "root":agent_id,"preparing":false,"blocker":null,
+                "tasks":[{"integration":1,"source":"intent/source","title":"Test integration","intent_key":"TEST-625",
+                    "commands":[agent_id],"progress":{"integration":1,"status":"integrated",
+                        "commit":"candidate","branch":"main","target_confirmed":false,"working":false,"blocker":null}}],
+                "git_operations":[],
+                "integration_events":[{"sequence":1,"integration":1,"at_ms":3,"step":"conflict",
+                    "commit":"candidate","branch":null,"directory":null,"blocker":null}]
+            }
         })).unwrap();
         assert_eq!(crate::project_merger_view::intent_result(Some(TicketState::IntegrationQueued), Some(&integration)),
             Some((crate::tr!("Integration abgeschlossen: im Factory-Stand übernommen."), crate::app::GREEN)));
@@ -9352,35 +9357,28 @@ fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu()
             Some((crate::tr!("Ergebnis an die Abnahme übergeben."), crate::app::GREEN)));
         app.intent_integrations.insert(ticket,Arc::new(integration));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::TargetMainConfirmed;
-        let request = crate::project_agents::integrator_log(&app, ticket).unwrap().pending.unwrap();
-        app.backend.emit_for_test(crate::backend::Event::Request(request, Ok(json!(TaskHistoryPage {
-            entries: vec![TaskHistoryEntry { sequence: 9, created_unix_ms: 3,
-                message: "Factory log entry".into(), level: TaskHistoryLevel::Info,
-                 command_id: Some(git_id), factory_order: None, log: Some("Recorded Git output".into()) }], next_before: None,
-        }))));
-        app.receive();
-        let assert_timeline_order = |output: egui::FullOutput, labels: &[&str]| {
+        let visible_text = |output: egui::FullOutput| {
             let mut text = Vec::new();
             for shape in output.shapes { shape_text(&shape.shape, &mut text); }
-            let positions: Vec<_> = labels.iter().map(|label| {
-                text.iter().position(|line| line.contains(label)).unwrap_or_else(|| panic!("{label}: {text:?}"))
-            }).collect();
-            assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{text:?}");
+            text
         };
-        let labels = ["merge-tree", "Git archive", "Factory log entry", "Git-Konflikt erkannt", "OpenCode repair", "Im Factory-Stand übernommen",
-            crate::tr!("In den Factory-Stand integriert und an die Abnahme übergeben.")];
         let _ = draw(&mut app, vec![]);
-        let start = draw(&mut app, vec![]);
-        if size.y == 560.0 {
-            // The narrow viewport cannot paint the whole virtualized history
-            // at once. Check overlapping ranges to verify every adjacent pair.
-            assert_timeline_order(start, &labels[..4]);
-            app.tabs[app.active_tab - 1].scroll_to_end = true;
-            draw(&mut app, vec![]);
-            assert_timeline_order(draw(&mut app, vec![]), &labels[2..]);
-        } else {
-            assert_timeline_order(start, &labels);
-        }
+        let text=visible_text(draw(&mut app,vec![]));
+        assert_eq!(text.iter().filter(|line|line.contains("TEST-625")).count(),1,"{text:?}");
+        assert!(!text.iter().any(|line|line.contains("OpenCode repair")||line.contains("Submission archive")));
+        assert!(!text.iter().any(|line|line.contains("Git-Konflikt erkannt")),"details start collapsed");
+        let project=app.tabs[app.active_tab-1].project;
+        ctx.data_mut(|d|{
+            d.insert_temp(egui::Id::new(("integrator-task",project,"integration/1")),true);
+            d.insert_temp(egui::Id::new(("task-agent",agent_id)),true);
+            d.insert_temp(egui::Id::new(("task-git-loaded",project,1u64)),true);
+        });
+        draw(&mut app,vec![]);
+        let text=visible_text(draw(&mut app,vec![]));
+        assert!(text.iter().any(|line|line.contains("OpenCode repair")),"{text:?}");
+        assert!(!text.iter().any(|line|line.contains("Submission archive")));
+        assert_eq!(app.tabs[app.active_tab-1].merger_tasks.len(),1);
+        assert!(crate::project_agents::integrator_log(&app,ticket).is_none(),"no parallel Factory event-log request");
 
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         agent.id = CommandId::new();
@@ -9390,7 +9388,8 @@ fn one_integrator_tab_interleaves_git_agent_and_factory_history_without_a_menu()
         });
         snapshot.commands.push(agent.clone());
         assert_eq!(intent_stage_attempt(snapshot, &snapshot.tickets[0], &agent, "Integrator"), Some(2));
-        assert!(app.tabs[app.active_tab - 1].archive_in_phase(Some(snapshot), agent.id));
+        assert!(!app.tabs[app.active_tab - 1].archive_in_phase(Some(snapshot), agent.id),
+            "a shared-session continuation is not owned until assigned to this integration");
         let mut unrelated = agent;
         unrelated.id = CommandId::new();
         unrelated.stream_id = StreamId::new();
