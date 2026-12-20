@@ -89,7 +89,12 @@ pub(crate) fn prompt_received(command: &RunnerCommand) -> bool {
 
 pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool, ended: bool) -> design::SessionTabStatus {
     let active = |label: &'static str| activity(label, BLUE, true);
-    let input = || activity(crate::tr!("Deine Antwort erforderlich"), PURPLE, false);
+    let input = || {
+        let approval = s.questions.iter().any(|q| Some(q.command_id) == direct.current_command_id
+            && matches!(q.state, QuestionState::Pending | QuestionState::Rejected)
+            && q.external.kind == QuestionKind::Permission && !q.is_factory_handoff());
+        activity(if approval { crate::tr!("Freigabe erforderlich") } else { crate::tr!("Deine Antwort erforderlich") }, PURPLE, false)
+    };
     let failed = || activity(crate::tr!("Fehlgeschlagen"), RED, false);
     let wait = || activity(crate::tr!("Warte auf Runner-Verbindung …"), AMBER, false);
     if !online { return activity(crate::tr!("Keine Verbindung zur Factory."), AMBER, false); }
@@ -131,6 +136,7 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
     }
     if direct.preparation_failed { return failed(); }
     if let Some(state)=s.session_states.get(&command.id) {
+        if matches!(state,factory_protocol::interactive::InteractiveState::NeedsInput) { return input(); }
         if matches!(state,factory_protocol::interactive::InteractiveState::Preparing) {
             if let Some(label)=startup_label(command) { return activity(label,BLUE,true); }
         }

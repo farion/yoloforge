@@ -779,6 +779,20 @@ final class IntentFlow {
         };}
     }
 
+    static DirectActivity acceptedPromptActivity(DirectActivity current,boolean awaitingExecution){
+        // A durable prompt receipt can precede its command in the scoped read.
+        // An older completed turn must not make that accepted prompt look ready.
+        return awaitingExecution&&"Bereit".equals(current.label())
+            ?new DirectActivity("Antwort wird vorbereitet …",true):current;
+    }
+
+    private DirectActivity inputActivity(JSONObject run){
+        boolean approval=questions(run).stream().anyMatch(q->!factoryHandoff(q)
+            &&List.of("pending","rejected").contains(field(q,"state"))
+            &&"permission".equals(field(child(q,"external"),"kind")));
+        return new DirectActivity(approval?"Freigabe erforderlich":"Deine Antwort erforderlich",false);
+    }
+
     static boolean directOpen(JSONObject direct){return direct!=null&&!"archived".equals(field(direct,"state"));}
     boolean directPromptQueue(JSONObject direct){return directOpen(direct)&&supports(direct.optBoolean("release_agent")
         ?"engineer-prompt-queue-v1":"direct-prompt-queue-v1");}
@@ -837,7 +851,7 @@ final class IntentFlow {
         if(!online)return new DirectActivity("Keine Verbindung zur Factory.",false);
         if("archived".equals(field(direct,"state")))return new DirectActivity("Archiviert",false);
         if(sending)return new DirectActivity("Wird gesendet …",true);
-        if(direct.optBoolean("decision_pending"))return new DirectActivity("Deine Antwort erforderlich",false);
+        if(direct.optBoolean("decision_pending"))return inputActivity(run);
         JSONObject queueWait=child(direct,"queue_wait");
         switch(field(queueWait,"kind")){
             case "publication": return new DirectActivity("Wartet auf Git-Übernahme",false);
@@ -872,10 +886,10 @@ final class IntentFlow {
         if("accepted".equals(state)&&"unknown".equals(phase(run))&&retrySummary.startsWith("Project Engineer:"))
             return new DirectActivity(retrySummary,false,true);
         String status=sessionStatus(run);
-        if("Braucht Antwort".equals(status))return new DirectActivity("Deine Antwort erforderlich",false);
+        if("Braucht Antwort".equals(status))return inputActivity(run);
         if("Fehlgeschlagen".equals(status))return new DirectActivity(status,false);
         if(ended){
-            if("waiting_input".equals(phase(run)))return new DirectActivity("Deine Antwort erforderlich",false);
+            if("waiting_input".equals(phase(run)))return inputActivity(run);
             return new DirectActivity("Bereit",false);
         }
         if(runnerOffline(run))return new DirectActivity("Warte auf Runner-Verbindung …",false);
@@ -890,7 +904,7 @@ final class IntentFlow {
         if("prepare_workspace".equals(field(run,"kind"))&&"succeeded".equals(state))
             return new DirectActivity("Antwort wird vorbereitet …",true);
         if("accepted".equals(state)&&"waiting_input".equals(phase(run)))
-            return new DirectActivity("Deine Antwort erforderlich",false);
+            return inputActivity(run);
         if("succeeded".equals(state)||"succeeded".equals(phase(run)))return new DirectActivity("Bereit",false);
         DirectActivity promptWait="accepted".equals(state)?promptWait(run):null;
         if(promptWait!=null)return promptWait;
@@ -911,7 +925,7 @@ final class IntentFlow {
         return switch(field(state,"kind")){
             case "preparing","delivering","waiting_turn" -> new DirectActivity("Antwort wird vorbereitet …",true);
             case "working","finalizing" -> new DirectActivity("Antwort entsteht …",true);
-            case "needs_input" -> new DirectActivity("Deine Antwort erforderlich",false);
+            case "needs_input" -> inputActivity(run);
             case "recovering" -> new DirectActivity("Session wird wiederhergestellt",true);
             case "paused" -> new DirectActivity("Projekt pausiert",false);
             case "retry" -> new DirectActivity("Automatischer Wiederholungsversuch: "+field(state,"detail"),false,true);
