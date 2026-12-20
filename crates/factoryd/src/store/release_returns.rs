@@ -65,15 +65,19 @@ impl Store {
     pub(crate) fn submit_release_return(&self, runner: RunnerId, release: RequestId,
         input: ReturnCommit, bundle: Option<&Path>) -> Result<ReturnReceipt> {
         if !valid_git_oid(&input.oid) {return Err(StoreError::Invalid("Ungültiger Release-Ergebniscommit"));}
-        let work={
+        let (work,already_accepted)={
             let db=self.0.read().map_err(|_|StoreError::Internal)?;
             let work=job(&db,runner,release)?;
-            if !input.tags_returned {
-                if let Some(result)=accepted(&db,&work,&input.oid)? {return Ok(result);}
+            let receipt=accepted(&db,&work,&input.oid)?;
+            if let Some(result)=receipt.as_ref().filter(|_|!input.tags_returned) {
+                return Ok(result.clone());
             }
-            work
+            if input.tags_returned && receipt.is_none() {
+                return Err(StoreError::Invalid("Versionscommit muss vor dem Tag-Abgleich quittiert sein"));
+            }
+            (work,receipt.is_some())
         };
-        if needs_integration(&work.base,&input.oid) {
+        if needs_integration(&work.base,&input.oid) && !already_accepted {
             let bundle=bundle.ok_or(StoreError::Invalid("Git-Bundle für Release-Ergebnis fehlt"))?;
             let repo=self.import_integration(work.project,&input.oid,bundle)?;
             require_descendant(super::project_sync::git(&repo,
