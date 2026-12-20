@@ -449,6 +449,7 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
         ensure!(!execution.prompt_admitted && !execution.prompt_attempted && agent.continuation.is_none(),
             "Bestehende OpenCode-Session ist nicht erreichbar; automatische Wiederholung ohne neue Session oder Prompt-Ausführung");
         if engineer {
+            client.require_engineer_agent(path).await?;
             client.create_engineer_session(&session,path,&command.session_root().to_string(),
                 &agent.profile.provider_id,&agent.profile.model_id,permissions.clone()).await?;
         } else {
@@ -494,6 +495,7 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
             if engineer { client.ensure_session_permissions(&session,&permissions).await?; }
         }
         if engineer {
+            if observed.is_some() {client.require_engineer_agent(path).await?;}
             client.set_engineer_agent(&session).await?;
         }
         if engineer && !mcp_names.is_empty() {

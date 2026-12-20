@@ -1098,6 +1098,17 @@ impl OpenCodeClient {
         self.location_get("/api/skill", directory).await
     }
 
+    /// Configuration hot reload can lag a file write. Never submit model input
+    /// until the native location has actually registered the Engineer.
+    pub async fn require_engineer_agent(&self, directory: &str) -> Result<()> {
+        let id=factory_protocol::releases::ENGINEER_AGENT;
+        let agent=self.location_get(&format!("/api/agent/{id}"),directory).await
+            .context("Factory-Engineer ist an diesem OpenCode-Workspace nicht registriert; kein Prompt gesendet")?;
+        ensure!(agent["id"]==id && agent["mode"]=="primary",
+            "OpenCode hat die Factory-Engineer-Registrierung nicht bestätigt; kein Prompt gesendet");
+        Ok(())
+    }
+
     /// Reconcile rules without rewriting an already matching session.
     pub async fn ensure_session_permissions(&self, id: &str, permissions: &serde_json::Value) -> Result<()> {
         safe_id(id)?;
