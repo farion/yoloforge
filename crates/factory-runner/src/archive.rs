@@ -171,6 +171,14 @@ pub(crate) fn streams_live_output(command: &RunnerCommand) -> bool {
         .is_some_and(|spec| factory_protocol::directs::is_manual_role(&spec.role))
 }
 
+/// Closing an interactive execution must flush its authoritative final native
+/// message through the same stream before switching to background history.
+/// A manual Implementer is interactive even though its role is not "direct".
+pub(crate) fn terminal_live_output(command: &RunnerCommand, phase: AgentPhase) -> bool {
+    matches!(phase,AgentPhase::Succeeded|AgentPhase::Failed)
+        && streams_live_output(command) && !factory_protocol::directs::is_chat(command)
+}
+
 /// One bounded page per step. A terminal result is held until the final traversal has been uploaded.
 pub async fn step(
     factory: &FactoryClient,
@@ -640,15 +648,21 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn completed_direct_tail_replays_pending_batch_before_snapshot_and_result() {
+    async fn completed_interactive_tail_replays_pending_batch_before_snapshot_and_result() {
         use axum::routing::get;
         use clap::Parser;
         use serde_json::json;
+        for (role,manual_turn) in [
+            (factory_protocol::directs::ROLE,false),
+            ("",true),
+            ("implementer",true),
+            (factory_protocol::releases::AGENT_ROLE,false),
+        ] {
         let runner = RunnerId::new();
         let id = CommandId::new();
         let answer = json!({"id":"reply","type":"assistant","finish":"stop",
             "time":{"created":1,"completed":2},
-            "content":[{"type":"text","text":"Brief.\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)"}]});
+            "content":[{"type":"text","text":"Die Gesamtmigration bleibt unvollständig: Sieben Java-Produktionsdateien fehlen noch."}]});
         let native_answer = answer.clone();
         let seen = Arc::new(Mutex::new(Vec::<ReportArchive>::new()));
         let router = Router::new()
@@ -674,7 +688,7 @@ mod tests {
         let mut record = journal.receive(serde_json::from_value(json!({
             "id":id,"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,
             "kind":"run_agent","state":"accepted","created_unix_ms":1,
-            "agent_spec":{"prompt":"Create an Intent","profile":ExecutionProfile::default(),"role":factory_protocol::directs::ROLE}
+            "agent_spec":{"prompt":"Continue the migration","profile":ExecutionProfile::default(),"role":role,"manual_turn":manual_turn}
         })).unwrap()).unwrap();
         record.agent = Some(serde_json::from_value(json!({
             "workspace":{"path":"/work","branch":"main","base_commit":"a".repeat(40)},
@@ -683,11 +697,18 @@ mod tests {
         let pending = ArchiveBatch {
             session_id: record.command.session_id(), revision: 1, captured_unix_ms: 1,
             final_scan_complete: false,
-            messages: vec![json!({"id":"reply","type":"assistant","text":"Brief"})],
+            messages: vec![json!({"id":"reply","type":"assistant",
+                "content":[{"type":"text","text":"Die Gesamtmigration bleibt unvollständig: Sieben Java-"}]})],
         };
         record.archive.pending = Some(pending.clone());
         journal.save(&record).unwrap();
         let registration = RegistrationId::new();
+        if !factory_protocol::directs::is_chat(&record.command) {
+            assert!(terminal_live_output(&record.command,AgentPhase::Succeeded),
+                "Every interactive role closes its stream with the completed answer: {role}");
+            assert!(terminal_live_output(&record.command,AgentPhase::Failed));
+        }
+        assert!(!terminal_live_output(&record.command,AgentPhase::Running));
         // Failed transport preserves the durable outbox. The next attempt
         // replays it and publishes the completed native answer in one pass.
         assert!(publish_live_tail(&client, &journal, &mut record, &args, registration).await.is_err());
@@ -705,6 +726,7 @@ mod tests {
         assert_eq!(seen[2].batch.revision, 2);
         assert!(!seen[2].batch.final_scan_complete);
         server.abort();
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

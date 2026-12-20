@@ -793,18 +793,12 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 finish_chat(client, journal, registration, record, args, progress).await?;
                 return Ok(true);
             }
-            if matches!(progress.phase, AgentPhase::Succeeded | AgentPhase::Failed)
-                && (factory_protocol::interactive::background_archive(&record.command)
-                    || record.command.agent_spec.as_ref().is_some_and(|spec|
-                        factory_protocol::directs::is_manual_role(&spec.role)))
+            if archive::terminal_live_output(&record.command,progress.phase)
             {
                 // Deliver the completed reply (including editable-form links)
                 // independently of background transcript history reads.
-                if record.command.agent_spec.as_ref().is_some_and(|spec|
-                    factory_protocol::directs::is_manual_role(&spec.role)) {
-                    if let Err(error) = archive::publish_live_tail(client, journal, &mut record, args, registration).await {
-                        eprintln!("Completed turn preview deferred for {}: {error:#}", record.command.id);
-                    }
+                if let Err(error) = archive::publish_live_tail(client, journal, &mut record, args, registration).await {
+                    eprintln!("Completed turn stream delivery deferred for {}: {error:#}", record.command.id);
                 }
                 // Chats end with the native turn. They have no artifact,
                 // snapshot or full-history capture to finalize.
