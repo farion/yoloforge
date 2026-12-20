@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import test from "node:test"
 
 const source = await readFile(new URL("../src/project_knowledge_tool.js", import.meta.url), "utf8")
-const { registerProjectKnowledge, registerFactoryValues } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`)
+const { registerProjectKnowledge, registerFactoryValues, registerEngineerTools } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`)
 const name = "factory_project_knowledge"
 const command = "00000000-0000-4000-8000-000000000001"
 const root = `ses_factory_${command.replaceAll("-", "")}`
@@ -64,12 +64,12 @@ const runners = "factory_list_runners", logs = "factory_runner_logs"
 
 async function valuesFixture({ publishAllowed = false, response = () => Response.json({ entries: [] }) } = {}) {
   const tools = {}, calls = []
-  let hook
+  const hooks = []
   await registerFactoryValues({
     tool: { transform: callback => callback({ add: entry => { tools[entry.name] = entry } }) },
     session: {
       get: ({ sessionID }) => sessionID === "child" ? { id: "child", parentID: root } : { id: sessionID, metadata: { factory_command: command } },
-      hook: (_, callback) => { hook = callback },
+      hook: (_, callback) => { hooks.push(callback) },
     },
   }, {
     grantFor: id => id === root ? { token: "opaque", endpoint: "https://factory.example/values-runtime/runner/command", publish: publishAllowed } : undefined,
@@ -77,10 +77,50 @@ async function valuesFixture({ publishAllowed = false, response = () => Response
   })
   return { calls, async visible(sessionID) {
     const visible = { ...tools }
-    await hook({ sessionID, tools: visible })
+    for (const hook of hooks) await hook({ sessionID, tools: visible })
     return Object.keys(visible)
   }, run: (tool, sessionID, input = {}) => tools[tool].execute(input, { sessionID }) }
 }
+
+test("Engineer tools are root-only, independently granted, whitelisted and never retry mutations", async () => {
+  const tools = {}, hooks = [], calls = []
+  let enabled = false, status = 200
+  await registerEngineerTools({
+    tool: { transform: callback => callback({ add: entry => { tools[entry.name] = entry } }) },
+    session: {
+      get: ({ sessionID }) => sessionID === "child" ? { id: "child", parentID: root } : { id: sessionID, metadata: { factory_command: command } },
+      hook: (_, callback) => { hooks.push(callback) },
+    },
+  }, {
+    grantFor: () => ({ engineer: enabled, token: "opaque", endpoint: "https://factory.example/values-runtime/actor/command" }),
+    request: (url, options) => { calls.push({ url, options }); return Response.json({ accepted: true }, { status }) },
+  })
+  const visible = async sessionID => {
+    const result = { ...tools, unrelated: {} }
+    for (const hook of hooks) await hook({ sessionID, tools: result })
+    return Object.keys(result)
+  }
+  assert.deepEqual(await visible(root), ["unrelated"])
+  enabled = true
+  assert.equal((await visible(root)).length, 17)
+  for (const sessionID of ["child", "foreign"]) {
+    assert.deepEqual(await visible(sessionID), ["unrelated"])
+    assert.match((await tools.factory_read_session.execute({ root: command }, { sessionID })).content, /Not available/)
+  }
+  assert.equal(calls.length, 0)
+  assert.deepEqual(JSON.parse((await tools.factory_read_session.execute({ root: command, project: "foreign", action: "start_release" }, { sessionID: root })).content), { accepted: true })
+  assert.equal(calls[0].url, "https://factory.example/engineer-runtime/actor/command")
+  assert.deepEqual(JSON.parse(calls[0].options.body), { action: "read_session", root: command })
+  assert.equal(calls[0].options.redirect, "error")
+  assert.equal(calls[0].options.headers.authorization, "Bearer opaque")
+  status = 409
+  const result = await tools.factory_intent_action.execute({ intent: command,
+    body: { request_id: command, expected_revision: 3, action: "validate" } }, { sessionID: root })
+  assert.match(result.content, /HTTP 409/)
+  assert.equal(calls.length, 2, "Conflicts do not cause hidden mutation retries")
+  enabled = false
+  assert.deepEqual(await visible(root), ["unrelated"])
+})
 
 test("values tools require the managed root and only the release role can publish", async () => {
   const f = await valuesFixture()
