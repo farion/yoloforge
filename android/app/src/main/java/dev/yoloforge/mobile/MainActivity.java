@@ -1761,7 +1761,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         final Button signIn,cancel;
         final TextView status;
         boolean reading;
-        boolean intentScoped;
         SignInAttempt(Api candidate,String secret,EditText endpoint,EditText key,Button signIn,Button cancel,TextView status){
             this.candidate=candidate;this.secret=secret;this.endpoint=endpoint;this.key=key;this.signIn=signIn;this.cancel=cancel;this.status=status;
         }
@@ -3706,6 +3705,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         boolean older;
         long before,tasksBefore,focusIntegration,clearedThrough;
         boolean reading;
+        boolean intentScoped;
         String renderedPage,root="";
         MergerTimeline(String project,long focusIntegration,LinearLayout timeline,TextView status,Button retryMerger){
             this.project=project;this.focusIntegration=focusIntegration;this.timeline=timeline;this.status=status;this.retryMerger=retryMerger;
@@ -5880,7 +5880,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             JSONObject cached=snapshot;
             inFlight=true;
             String ticketId=openTicket,selectedId=selected;
-            boolean readLog=false;
             boolean showIntent=intentPane==IntentPane.INTENT;
             boolean showOrchestrator=intentPane==IntentPane.ORCHESTRATOR;
             if(showingOrchestrator()&&(manual||android.os.SystemClock.elapsedRealtime()>=integrationLogReadAt)){
@@ -6030,10 +6029,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         automationView=client.request("GET","/v1/projects/"+observedDirect.getString("project_id")+"/releases",null);
                     }catch(Exception failure){android.util.Log.w("YoloForge","Project Engineer timeline read failed",failure);}
                     JSONObject observedAutomation=automationView;
-                    JSONObject log=null;
-                     if(readLog)try{log=readIntentLog(client,ticketId,"integrator",0);}
-                    catch(Exception failure){android.util.Log.w("YoloForge","Integrator log read failed",failure);}
-                    JSONObject observedLog=log;
                     ui(()->{
                         if(liveConversation!=this||!foreground||archiveImageDialog!=null){finish();return;}
                         if(observedAutomation!=null){
@@ -6041,11 +6036,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                             automationKey=automation.stream().map(entry->entry.kind+":"+entry.value).collect(java.util.stream.Collectors.joining("\n"));
                             if(validationOutput!=null)validationOutput.refresh(observedAutomation);
                             if(releaseOutput!=null&&releaseOutput.running())releaseOutput.load();
-                        }
-                        if(readLog){
-                            integrationLogReadAt=android.os.SystemClock.elapsedRealtime()+5000;
-                            integrationLogFailed=observedLog==null;
-                            if(observedLog!=null)mergeIntegrationLog(observedLog,0);
                         }
                         boolean firstEntries=false;
                         if(loaded!=null){
