@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { realpath } from "node:fs/promises";
 import { NodeServices, NodeHttpServer, NodeRuntime } from "@effect/platform-node";
 import { Config } from "@opencode/core/config";
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery";
@@ -54,7 +55,8 @@ const configuration = makeLocationNode({
     const location = yield* Location.Service;
     const root = yield* fs.resolve(discoveryRoot(location));
     const directory = AbsolutePath.make(yield* fs.resolve(location.directory));
-    const layer = Config.layer(locationOptions(process.env.OPENCODE_CONFIG_DIR, directory, repo));
+    const configWorkspace = repo ? directory : yield* Effect.promise(() => realpath(directory));
+    const layer = Config.layer(locationOptions(process.env.OPENCODE_CONFIG_DIR, configWorkspace, repo));
     return Layer.provide(layer, Layer.merge(
       Layer.succeed(FSUtil.Service, scopedDiscovery(fs, root, () => Effect.succeed([]))),
       Layer.succeed(Location.Service, { ...location, directory }),

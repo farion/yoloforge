@@ -279,7 +279,11 @@ fn configure(store: &Store, execution: &Execution, api: &str, claude: Option<&Pa
         config["skills"]=serde_json::json!([root]);
     }
     factory_opencode::token_saving::configure(&mut config,parent,None)?;
-    let file=factory_opencode::isolated_runtime::location_config_file(config_directory,&execution.directory)?;
+    write_location_config(config_directory,&execution.directory,&config)
+}
+
+fn write_location_config(config_directory: &Path, workspace: &Path, config: &serde_json::Value) -> Result<()> {
+    let file=factory_opencode::isolated_runtime::location_config_file(config_directory,workspace)?;
     factory_platform::private_dir(file.parent().context("Missing location configuration directory")?)?;
     write_config_file(&file, &serde_json::to_vec(&config)?)
 }
@@ -803,6 +807,29 @@ async fn connect_claude_agent(client:&OpenCodeClient,directory:&str,model:&str,c
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn factory_agents_and_tools_are_published_as_explicit_private_location_configuration() {
+        let temp=tempfile::tempdir().unwrap();
+        let workspace=temp.path().join("factory-engineer/project/repository");
+        let private=temp.path().join("runtime/config");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(workspace.join("opencode.json"),"user configuration").unwrap();
+        let mut config=serde_json::json!({"plugins":["/private/factory-tools"]});
+        factory_protocol::releases::configure_engineer_agent(&mut config);
+        super::write_location_config(&private,&workspace,&config).unwrap();
+        let file=factory_opencode::isolated_runtime::location_config_file(&private,&workspace).unwrap();
+        let loaded:serde_json::Value=serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(loaded,config);
+        assert_eq!(loaded["agents"][factory_protocol::releases::ENGINEER_AGENT]["mode"],"primary");
+        assert_eq!(loaded["plugins"][0],"/private/factory-tools");
+        assert_eq!(std::fs::read_to_string(workspace.join("opencode.json")).unwrap(),"user configuration");
+        assert!(!workspace.parent().unwrap().join("opencode.json").exists());
+        let modified=std::fs::metadata(&file).unwrap().modified().unwrap();
+        super::write_location_config(&private,&workspace,&config).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(),modified,
+            "Polling must not continuously reload unchanged configuration");
+    }
+
     use super::*;
 
     #[tokio::test]
