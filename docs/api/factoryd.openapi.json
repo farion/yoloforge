@@ -37134,7 +37134,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "Project"
+                "const": "project"
               }
             },
             "required": [
@@ -37145,7 +37145,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "ListIntents"
+                "const": "list_intents"
               },
               "query": {
                 "$ref": "#/components/schemas/protocol.desktop_reads.IntentQuery"
@@ -37160,7 +37160,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "ListSessions"
+                "const": "list_sessions"
               },
               "before": {
                 "anyOf": [
@@ -37182,7 +37182,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "ReadIntent"
+                "const": "read_intent"
               },
               "intent": {
                 "$ref": "#/components/schemas/core.TicketId"
@@ -37208,7 +37208,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "IntentHistory"
+                "const": "intent_history"
               },
               "intent": {
                 "$ref": "#/components/schemas/core.TicketId"
@@ -37234,7 +37234,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "ReadSession"
+                "const": "read_session"
               },
               "root": {
                 "$ref": "#/components/schemas/core.CommandId"
@@ -37260,7 +37260,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "SessionLog"
+                "const": "session_log"
               },
               "command": {
                 "$ref": "#/components/schemas/core.CommandId"
@@ -37297,7 +37297,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "ProjectLog"
+                "const": "project_log"
               },
               "before": {
                 "anyOf": [
@@ -37319,7 +37319,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "IntentAction"
+                "const": "intent_action"
               },
               "intent": {
                 "$ref": "#/components/schemas/core.TicketId"
@@ -37338,7 +37338,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "CreateIntent"
+                "const": "create_intent"
               },
               "body": {
                 "$ref": "#/components/schemas/protocol.CreateTicket"
@@ -37353,7 +37353,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "PromptSession"
+                "const": "prompt_session"
               },
               "root": {
                 "$ref": "#/components/schemas/core.CommandId"
@@ -37372,7 +37372,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "InterruptSession"
+                "const": "interrupt_session"
               },
               "root": {
                 "$ref": "#/components/schemas/core.CommandId"
@@ -37391,7 +37391,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "ValidationRuns"
+                "const": "validation_runs"
               },
               "before": {
                 "anyOf": [
@@ -37412,7 +37412,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "ReleaseDetail"
+                "const": "release_detail"
               },
               "release": {
                 "$ref": "#/components/schemas/core.RequestId"
@@ -37427,7 +37427,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "Releases"
+                "const": "releases"
               },
               "before": {
                 "anyOf": [
@@ -37448,7 +37448,7 @@
             "type": "object",
             "properties": {
               "action": {
-                "const": "StartRelease"
+                "const": "start_release"
               },
               "body": {
                 "$ref": "#/components/schemas/protocol.releases.Start"
