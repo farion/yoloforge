@@ -813,6 +813,8 @@ mod tests {
         let workspace=temp.path().join("factory-engineer/project/repository");
         let private=temp.path().join("runtime/config");
         std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir(private.parent().unwrap()).unwrap();
+        factory_platform::private_dir(&private).unwrap();
         std::fs::write(workspace.join("opencode.json"),"user configuration").unwrap();
         let mut config=serde_json::json!({"plugins":["/private/factory-tools"]});
         factory_protocol::releases::configure_engineer_agent(&mut config);
