@@ -3767,9 +3767,6 @@ impl App {
             steps.extend(native_scripts);
             rows=conversation::interleave_factory_steps(rows,steps);
         }
-        let mut log_older = None;
-        let mut log_pending = false;
-        let mut log_error = None;
         if integrator.is_some() {
             rows=conversation::interleave_factory_steps(rows,crate::project_merger_view::timeline_steps(tab));
         }
@@ -3792,11 +3789,11 @@ impl App {
         let empty = !awaiting_session && self.online && !prompt_blocked && rows.is_empty() && !working
             && (direct_id.is_none() || direct.as_ref().is_some_and(|d| d.state == factory_protocol::directs::DirectState::Open))
             && outcome.is_none() && submitted.is_empty() && restored.is_empty() && intent_integration.is_none() && integration_result.is_none()
-            && (integration_run.is_none() || log_pending);
+            && integration_run.is_none();
         let history_loading = rows.is_empty() && initial_prompt.is_none() && submitted.is_empty()
             && restored.is_empty() && active_questions.is_empty() && outcome.is_none()
             && integration_result.is_none() && intent_integration.is_none() && !archive_failed
-            && (archive_loading || log_pending || !archive_ready && !awaiting_session
+            && (archive_loading || !archive_ready && !awaiting_session
                 && !direct.as_ref().is_some_and(|d| d.selection.is_none()));
         let list_key = integrator.map_or_else(|| format!("archive/{root}"), |ticket| format!("intent-integrator/{ticket}"));
         let mut list = self.take_list(
@@ -3848,12 +3845,9 @@ impl App {
             let (retained, delta) = conversation::TranscriptSelection::update(&mut selection, ui, visible, offset);
             selection_delta = delta;
             conversation::transcript_surface(ui, visible, retained, |ui| {
-            if loading_older || older.is_some() || log_older.is_some() {
+            if loading_older || older.is_some() {
                 load_older = conversation::older_history_control(ui, loading_older,
-                    older_blocked.or_else(|| design::pending(log_older.is_some() && log_pending)));
-            }
-            if let Some(error) = &log_error {
-                conversation::transcript_text(ui, |ui| ui.colored_label(RED, error));
+                    older_blocked);
             }
             if merger_tab {
                 if self.snapshot.as_ref().is_some_and(|s| server_supports(s,factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY)
@@ -4017,9 +4011,6 @@ impl App {
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-row-positions"), row_positions));
         if load_older {
             self.load_older_archive(index);
-            if let Some((ticket, before)) = integrator.zip(log_older) {
-                crate::project_agents::request_log(self, ticket, "integrator", Some(before));
-            }
         }
         conversation::show_tool_dialog(ui.ctx(), &rows, self.online);
     }
