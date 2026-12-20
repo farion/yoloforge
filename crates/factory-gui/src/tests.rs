@@ -2591,7 +2591,8 @@ fn terminal_prompt_deliveries_never_reappear_as_pending_after_history_window_cha
     })).collect();
     app.tabs[0].archives.insert(root,native.clone());
     assert!(app.submitted_session_prompts(0).is_empty());
-    assert_eq!(app.tabs[0].archives[&root],native,"Keep all real messages, including identical prompt texts");
+    assert_eq!(serde_json::to_value(&app.tabs[0].archives[&root]).unwrap(),
+        serde_json::to_value(&native).unwrap(),"Keep all real messages, including identical prompt texts");
     app.tabs[0].archives.clear();
     assert!(app.submitted_session_prompts(0).is_empty(),
         "Selecting a newer history window must not resurrect consumed input");
