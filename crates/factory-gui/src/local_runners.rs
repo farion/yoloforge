@@ -220,21 +220,6 @@ fn claude_consent_restarts_only_until_process_configuration_matches() {
     assert!(!claude_restart_pending(root.path(), id, false).unwrap(), "stale configuration cannot block startup");
 }
 
-#[test]
-fn claude_consent_waits_for_busy_fence_but_reports_auth_and_protocol_errors() {
-    use factory_protocol::client::ClientError;
-    for code in [ErrorCode::InvalidRequest, ErrorCode::WorkConflict] {
-        let error = ClientError::Http { status: 409.try_into().unwrap(),
-            code: Some(code), current_revision: None }.into();
-        assert!(consent_restart_waits(&error));
-    }
-    for error in [ClientError::InvalidResponse, ClientError::Http {
-        status: 403.try_into().unwrap(), code: Some(ErrorCode::Unauthorized), current_revision: None,
-    }] {
-        assert!(!consent_restart_waits(&error.into()));
-    }
-}
-
 fn lock(dir: &Path) -> Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.create(true).truncate(false).read(true).write(true);
@@ -489,7 +474,7 @@ fn start_instance(runner: &LocalRunner, instance: Option<InstanceId>) -> Result<
     Ok(())
 }
 
-async fn start_and_confirm(client: &FactoryClient, runner: &LocalRunner) -> Result<()> {
+async fn start_and_confirm(_client: &FactoryClient, runner: &LocalRunner) -> Result<()> {
     #[cfg(target_os = "linux")]
     if let Some(identity) = find_process(runner, &runner.root()?)? {
         if identity.boot != "control" {
@@ -498,7 +483,7 @@ async fn start_and_confirm(client: &FactoryClient, runner: &LocalRunner) -> Resu
                 .split(|b| *b == 0)
                 .any(|arg| arg == b"--managed-opencode");
             if !managed && runner.server != crate::persistence::LOCAL_FACTORY_URL {
-                if client.runner_work_status(runner.id).await?.busy {
+                if _client.runner_work_status(runner.id).await?.busy {
                     return Err(ConfirmationPending(crate::tr!(
                         "Runner bearbeitet noch Aufträge. Die automatische OpenCode-Einrichtung wartet bis zum nächsten Verbinden."
                     ).into()).into());
@@ -1054,7 +1039,7 @@ pub async fn ensure_builtin(client: &FactoryClient, server: &str, root: &Path) -
         crate::tr!("Entfernen des lokalen Runners zuerst abschließen")
     );
     if runners[index].restarting.is_some() {
-        restart(client, &runners[index], false).await?;
+        restart(&runners[index]).await?;
         runners[index].restarting = None;
         atomic_json(&dir.join("local-runners.json"), &runners)?;
         return Ok(());
@@ -1155,21 +1140,6 @@ mod tests {
     }
 
     #[test]
-    fn recovery_start_requires_an_existing_unlocked_journal() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(!runner_journal_available(dir.path()).unwrap());
-        let lock = fs::OpenOptions::new().read(true).write(true).create_new(true)
-            .open(dir.path().join("runner.lock")).unwrap();
-        assert!(!runner_journal_available(dir.path()).unwrap());
-        fs::File::create(dir.path().join("runner.sqlite3")).unwrap();
-        assert!(runner_journal_available(dir.path()).unwrap());
-        lock.try_lock().unwrap();
-        assert!(!runner_journal_available(dir.path()).unwrap());
-        lock.unlock().unwrap();
-        assert!(runner_journal_available(dir.path()).unwrap());
-    }
-
-    #[test]
     fn restart_keeps_identity_and_journal_and_requires_the_new_instance() {
         let id = RunnerId::new();
         let mut runner = fixture(id, "http://factory.invalid");
@@ -1184,34 +1154,31 @@ mod tests {
         assert_eq!(restored[0].restarting, Some(request));
         assert!(!restored[0].removed);
         let expected = InstanceId::new();
-        assert!(!restart_confirmed(&RunnerRestartStatus { instance_id: Some(InstanceId::new()), ready: true }, expected));
-        assert!(!restart_confirmed(&RunnerRestartStatus { instance_id: Some(expected), ready: false }, expected));
-        assert!(restart_confirmed(&RunnerRestartStatus { instance_id: Some(expected), ready: true }, expected));
+        let mut endpoint=factory_platform::runner_control::Endpoint {
+            port:1,secret:String::new(),pid:1,runner:id.to_string(),server:runner.server.clone(),
+            journal:dir.path().join("runner.sqlite3"),instance_id:Some(InstanceId::new().to_string()),
+        };
+        assert!(!restart_confirmed(&endpoint,Some(expected)));
+        endpoint.instance_id=None;
+        assert!(!restart_confirmed(&endpoint,Some(expected)));
+        assert!(restart_confirmed(&endpoint,None),"Existing processes can be adopted without a Factory request");
+        endpoint.instance_id=Some(expected.to_string());
+        assert!(restart_confirmed(&endpoint,Some(expected)));
     }
 
     #[test]
-    fn pending_work_allows_restart_but_accepted_unknown_or_paused_work_does_not() {
+    fn work_metadata_remains_available_for_removal_without_gating_restart() {
         let app = crate::tests::fixture();
         let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
         let id = snapshot.runners[0].id;
-        let mut progress = snapshot.commands[0].agent_progress.clone().unwrap();
         snapshot.commands[0].state = CommandState::Pending;
         snapshot.streams[0].status = StreamState::Queued;
         snapshot.commands[0].agent_progress = None;
-        assert!(!restart_blocked(&snapshot, id));
         assert!(busy(&snapshot, id), "Removal must still reject queued work");
         snapshot.commands[0].state = CommandState::Accepted;
-        assert!(restart_blocked(&snapshot, id));
+        assert!(busy(&snapshot, id));
         snapshot.streams[0].status = StreamState::Running;
-        progress.phase = AgentPhase::Finalizing;
-        snapshot.commands[0].agent_progress = Some(progress);
-        assert!(!restart_blocked(&snapshot, id));
-        snapshot.commands[0].agent_progress = None;
-        snapshot.commands[0].state = CommandState::Failed;
-        snapshot.streams[0].status = StreamState::Blocked;
-        assert!(!restart_blocked(&snapshot, id));
-        snapshot.streams[0].status = StreamState::Paused;
-        assert!(restart_blocked(&snapshot, id));
+        assert!(busy(&snapshot, id));
     }
 
     #[test]

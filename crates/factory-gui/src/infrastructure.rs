@@ -859,13 +859,9 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
         let restart_rect = Rect::from_center_size(rect.right_top() - Vec2::new(34.0, 0.0), Vec2::splat(26.0));
         let response = ui.interact(rect, ui.id().with((id, &node.id)), if runner_id.is_some() && !is_restarting { Sense::click() } else { Sense::hover() });
         let response = if let Some(runner) = runner_id.filter(|_| !is_restarting) {
-            // egui skips disabled buttons in click hit testing. The inactive
-            // restart target must not fall through to the clickable card.
-            let blocked_restart = restart_incompatible && managed_runner.is_some();
-            let response = if blocked_restart && ui.rect_contains_pointer(restart_rect) { response }
-                else { response.on_hover_cursor(egui::CursorIcon::PointingHand) };
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &node.title));
-            if response.clicked() && !(blocked_restart && response.interact_pointer_pos().is_some_and(|pos| restart_rect.contains(pos))) {
+            if response.clicked() && !(managed_runner.is_some() && response.interact_pointer_pos().is_some_and(|pos| restart_rect.contains(pos))) {
                 remove = Some(RunnerNodeAction::Details(runner));
             }
             response
@@ -1940,7 +1936,7 @@ mod tests {
     }
 
     #[test]
-    fn restart_confirmation_allows_queued_work_but_disables_running_offline_and_non_admin_actions() {
+    fn restart_confirmation_is_independent_of_work_server_connection_role_and_capabilities() {
         let mut app = live_fixture();
         let id = app.snapshot.as_ref().unwrap().runners[0].id;
         app.access = Some(factory_protocol::AccessView { role: DeviceRole::Admin, device_id: None, runner_id: None });
@@ -1952,10 +1948,10 @@ mod tests {
         let ctx = app.backend.context().clone();
         for (online, admin, runner_connection, running, enabled) in [
             (true, true, ConnectionState::Online, false, true),
-            (true, true, ConnectionState::Online, true, false),
+            (true, true, ConnectionState::Online, true, true),
             (true, true, ConnectionState::Unreachable, true, true),
-            (false, true, ConnectionState::Unreachable, true, false),
-            (true, false, ConnectionState::Unreachable, true, false),
+            (false, true, ConnectionState::Unreachable, true, true),
+            (true, false, ConnectionState::Unreachable, true, true),
         ] {
             app.online = online;
             app.access.as_mut().unwrap().role = if admin { DeviceRole::Admin } else { DeviceRole::Operator };
@@ -1977,7 +1973,7 @@ mod tests {
         assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new("test-runner-restart-confirm-enabled"))), Some(true));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.clear();
         let _ = ctx.run(egui::RawInput::default(), |ctx| { assert!(!dialog.show(ctx, &mut app)); });
-        assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new("test-runner-restart-confirm-enabled"))), Some(false));
+        assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new("test-runner-restart-confirm-enabled"))), Some(true));
         assert!(app.settings.pending.is_empty());
         assert!(!app.local_runners_busy);
     }

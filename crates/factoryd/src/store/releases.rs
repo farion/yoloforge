@@ -149,8 +149,6 @@ fn stateless_release_admission_distinguishes_sync_script_and_manifest() {
     candidate.configuration = Configuration::Invalid;
     assert!(candidate_error(&candidate, &body, &checkout, Some(&head)).unwrap().contains("invalid"));
     for transient in [WAIT_RUNNER, WAIT_SYNC] { assert!(retry_admission(transient)); }
-    assert_eq!(restart_error(true), Some(WAIT_RESTART));
-    assert_eq!(restart_error(false), None, "expired/released restart reservations must unblock admission");
 }
 
 #[test]
@@ -753,7 +751,6 @@ mod tests {
             store.start_release(project.id, &start(), candidates()),
             Err(StoreError::WorkConflict)
         ));
-        assert!(store.hold_runner_restart(runner, RequestId::new()).is_err());
         let owner = store
             .create_stream(CreateStream {
                 request_id: RequestId::new(),
