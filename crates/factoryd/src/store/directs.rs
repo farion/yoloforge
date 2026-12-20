@@ -737,6 +737,14 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     Ok(())
 }
 
+// Engineer admission and cleanup protect every live Engineer command, including
+// superseded Directs and detached native roots. Reconcile that same scope: a
+// terminal receipt on an old stream must not leave the whole project busy.
+// Ordinary chats retain their current-command scope.
+const RECONCILE_SCOPE: &str = "EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id
+    AND ((NOT d.deleted AND d.current_command_id=c.id) OR d.release_agent))
+    OR EXISTS(SELECT 1 FROM command_agents agent WHERE agent.command_id=c.id AND agent.role='release-agent')";
+
 /// Retry admission on the scheduler as well as on completion. Pauses and
 /// temporarily unavailable integrations must not discard an accepted prompt.
 pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
@@ -744,18 +752,18 @@ pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
     // Repair historical/live projections even when no new prompt is waiting.
     // Never infer completion from an excerpt, elapsed time or attention metadata.
     let stale = super::command_storage::select(tx,
-        "SELECT c.id FROM directs d JOIN commands c ON c.id=d.current_command_id
+        &format!("SELECT c.id FROM commands c
          JOIN streams s ON s.id=c.stream_id
          LEFT JOIN command_results r ON r.command_id=c.id AND r.kind='agent'
          LEFT JOIN command_progress progress ON progress.command_id=c.id
-           WHERE NOT d.deleted AND d.stream_id=c.stream_id
+            WHERE ({RECONCILE_SCOPE})
                AND ((c.state IN ('succeeded','failed') AND s.status IN ('queued','running','waiting_input'))
                    OR (c.state='accepted' AND r.agent_phase IN ('succeeded','failed'))
                    OR (c.state IN ('succeeded','failed') AND r.agent_phase IN ('succeeded','failed')
                        AND (progress.session_id,progress.message_id,progress.phase,progress.summary_utf8)
                            IS DISTINCT FROM (r.agent_session_id,r.agent_message_id,r.agent_phase,r.agent_summary_utf8)))
               AND NOT EXISTS(SELECT 1 FROM commands live WHERE live.stream_id=s.id
-                  AND live.id<>c.id AND live.state IN ('pending','accepted'))",
+                   AND live.id<>c.id AND live.state IN ('pending','accepted'))"),
         [])?;
     for mut command in stale {
         reconcile_command(tx, &mut command)?;
@@ -777,6 +785,43 @@ pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn stateless_historical_engineer_receipts_release_project_busy_and_cleanup_fences() {
+    // Regression: the visible Direct has moved to another stream, while an old
+    // accepted Engineer still has its durable terminal result. Neither clearing
+    // nor follow-up admission may have to revisit that old Direct in the UI.
+    assert!(RECONCILE_SCOPE.contains("OR d.release_agent"));
+    assert!(RECONCILE_SCOPE.contains("agent.command_id=c.id AND agent.role='release-agent'"));
+    assert!(RECONCILE_SCOPE.contains("NOT d.deleted AND d.current_command_id=c.id"));
+    let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(), "stream_id":StreamId::new(), "runner_id":RunnerId::new(),
+        "ownership_epoch":1, "kind":"run_agent", "state":"accepted", "created_unix_ms":1
+    })).unwrap();
+    let owner: Workstream = serde_json::from_value(serde_json::json!({
+        "id":command.stream_id, "project_id":ProjectId::new(), "runner_id":command.runner_id,
+        "ownership_epoch":1, "revision":1, "goal":"Old Engineer", "branch":"engineer",
+        "status":"running", "created_unix_ms":1, "ticket_ids":[]
+    })).unwrap();
+    for (phase,state) in [(AgentPhase::Succeeded,CommandState::Succeeded),
+        (AgentPhase::Failed,CommandState::Failed)] {
+        command.state=CommandState::Accepted;
+        let receipt=AgentProgress {session_id:command.session_id(),message_id:agent_message_id(command.id),
+            phase,summary:"Old native turn completed".into()};
+        command.agent_progress=Some(receipt.clone());
+        command.result=None;
+        assert_eq!(terminal_command_state(&command,&owner,false),None);
+        command.result=Some(CommandOutput::Agent {agent:receipt});
+        assert_eq!(terminal_command_state(&command,&owner,true),None,
+            "Native questions, incomplete archives and active work remain protected");
+        command.state=terminal_command_state(&command,&owner,false).unwrap();
+        assert_eq!(command.state,state);
+        assert!(!matches!(command.state,CommandState::Pending|CommandState::Accepted),
+            "A reconciled historical turn no longer blocks project admission or clearing");
+        assert!(terminal_stream_state(&command,&owner,false).is_some());
+        assert_eq!(terminal_command_state(&command,&owner,false),None);
+    }
 }
 
 /// Run under the same writer transaction as prompt admission. Both clients
