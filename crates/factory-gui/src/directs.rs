@@ -138,6 +138,9 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
     if direct.preparation_failed { return failed(); }
     if let Some(state)=s.session_states.get(&command.id) {
         if matches!(state,factory_protocol::interactive::InteractiveState::NeedsInput) { return input(); }
+        if crate::tab_activity::interactive_status(state).working && runner_offline_for_command(s, command) {
+            return wait();
+        }
         if matches!(state,factory_protocol::interactive::InteractiveState::Preparing) {
             if let Some(label)=startup_label(command) { return activity(label,BLUE,true); }
         }
@@ -799,6 +802,40 @@ mod tests {
         assert!(archive_blocker(&app, snapshot, &direct).is_none());
         confirm_delete(&mut app, &direct);
         assert!(matches!(app.dialog, Some(Dialog::Form(ref form)) if form.method == "DELETE"));
+    }
+
+    #[test]
+    fn chat_attention_and_connection_waits_are_not_normal_prompt_activity() {
+        let mut app = crate::tests::fixture();
+        let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        s.commands[0].state = CommandState::Accepted;
+        s.commands[0].result = None;
+        s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        let command = &s.commands[0];
+        let direct = Direct { queue_wait: None, decision_pending: false, reference: None, release_agent: false,
+            id: CommandId::new(), project_id: s.projects[0].id, state: DirectState::Open, created_unix_ms: 1,
+            stream_id: Some(command.stream_id), selection: None, root_command_id: Some(command.id),
+            current_command_id: Some(command.id), preparation_failed: false };
+        let runner = command.runner_id;
+        s.session_states.insert(command.id, factory_protocol::interactive::InteractiveState::Working);
+        s.runners.iter_mut().find(|r| r.id == runner).unwrap().connection = ConnectionState::Unreachable;
+        let waiting = status(s, &direct, true, false, false);
+        assert_eq!((waiting.label.as_deref(), waiting.color, waiting.working),
+            (Some(crate::tr!("Warte auf Runner-Verbindung …")), AMBER, false));
+        let mut question = crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
+        question.command_id = s.commands[0].id;
+        question.state = QuestionState::Pending;
+        question.external.kind = QuestionKind::Permission;
+        question.external.payload = serde_json::json!({});
+        s.questions.push(question);
+        s.session_states.insert(s.commands[0].id, factory_protocol::interactive::InteractiveState::NeedsInput);
+        let approval = status(s, &direct, true, false, false);
+        assert_eq!((approval.label.as_deref(), approval.color, approval.working),
+            (Some(crate::tr!("Freigabe erforderlich")), PURPLE, false));
+        s.questions[0].external.kind = QuestionKind::Form;
+        assert_eq!(status(s, &direct, true, false, false).label.as_deref(),
+            Some(crate::tr!("Deine Antwort erforderlich")));
     }
 
     #[test]

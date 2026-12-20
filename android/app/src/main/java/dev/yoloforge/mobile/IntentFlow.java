@@ -880,7 +880,8 @@ final class IntentFlow {
         if(!failure.isBlank())return new DirectActivity(failure,false,true);
         if(direct.optBoolean("preparation_failed"))return new DirectActivity("Fehlgeschlagen",false);
         DirectActivity shared=interactiveActivity(run);
-        if(shared!=null)return shared;
+        if(shared!=null)return shared.working()&&runnerOffline(run)
+            ?new DirectActivity("Warte auf Runner-Verbindung …",false):shared;
         if(ended&&("failed".equals(outcome)||"error".equals(outcome)))return new DirectActivity("Fehlgeschlagen",false);
         String retrySummary=field(child(run,"agent_progress"),"summary");
         if("accepted".equals(state)&&"unknown".equals(phase(run))&&retrySummary.startsWith("Project Engineer:"))
