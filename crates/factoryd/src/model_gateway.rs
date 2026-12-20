@@ -26,6 +26,9 @@ pub(super) mod claude_agent;
 
 const CODEX: &str = "https://chatgpt.com/backend-api/codex/responses";
 
+#[cfg(test)]
+mod native_binding_tests {
+use super::*;
 #[tokio::test]
 async fn stateless_native_binding_preserves_permanent_and_loading_rpc_errors() {
     use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
@@ -50,6 +53,7 @@ async fn stateless_native_binding_preserves_permanent_and_loading_rpc_errors() {
     }
     assert_eq!(attempts.load(Ordering::SeqCst),2,"No unchanged hidden retries in the binding adapter");
     server.abort();
+}
 }
 
 struct Registration {
