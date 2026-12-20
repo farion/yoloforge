@@ -51,15 +51,7 @@ async fn archive_execution(store: &Store, client: &OpenCodeClient, execution: &E
     let session=command.session_id();
     let (mut messages,next)=execution_archive_page(client,&session,execution.archive_cursor.as_deref(),complete).await?;
     if !complete {
-        let prompt=agent_message_id(command.id);
-        if !messages.iter().any(|message|message["id"]==prompt) {
-            // A long turn can put its prompt outside the bounded live tail.
-            // Publish its real native row too, never an invented GUI message.
-            if let Some(message)=client.message(&session,&prompt).await? {
-                ensure!(message["type"]=="user" && message["id"]==prompt,"Native prompt identity differs");
-                messages.insert(0,message);
-            }
-        }
+        include_live_prompt(client,&session,&agent_message_id(command.id),&mut messages).await?;
     }
     store.report_archive(command.runner_id,command.id,ReportArchive {
         ownership_epoch:command.ownership_epoch,
@@ -69,6 +61,18 @@ async fn archive_execution(store: &Store, client: &OpenCodeClient, execution: &E
     }).map_err(store_error)?;
     store.factory_merger_receipt(command.id,true,
         next.as_deref(),blocker).map_err(store_error)?;
+    Ok(())
+}
+
+async fn include_live_prompt(client:&OpenCodeClient,session:&str,prompt:&str,
+    messages:&mut Vec<serde_json::Value>) -> Result<()> {
+    if messages.iter().any(|message|message["id"]==prompt) {return Ok(());}
+    // A long turn can put its prompt outside the bounded live tail.
+    // Publish its real native row too, never an invented GUI message.
+    if let Some(message)=client.message(session,prompt).await? {
+        ensure!(message["type"]=="user" && message["id"]==prompt,"Native prompt identity differs");
+        messages.insert(0,message);
+    }
     Ok(())
 }
 
@@ -824,6 +828,40 @@ async fn connect_claude_agent(client:&OpenCodeClient,directory:&str,model:&str,c
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn final_engineer_tail_keeps_native_prompt_before_answer_even_outside_the_live_page() {
+        use super::*;
+        use axum::{routing::get,Json,Router};
+        use serde_json::json;
+        use std::sync::atomic::AtomicUsize;
+        let prompt=json!({"id":"msg_current","type":"user","text":"Bitte ändern",
+            "metadata":{"factory_files":["native-attachment"]},"time":{"created":1}});
+        let native=prompt.clone();
+        let reads=Arc::new(AtomicUsize::new(0));
+        let observed=reads.clone();
+        let router=Router::new().route("/api/session/ses_engineer/message/msg_current",get(move || {
+            let native=native.clone();
+            observed.fetch_add(1,Ordering::SeqCst);
+            async move {Json(json!({"data":native}))}
+        }));
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client=OpenCodeClient::from_credentials(format!("http://{}",listener.local_addr().unwrap()),"test".into()).unwrap();
+        let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
+        let answer=json!({"id":"reply","type":"assistant","finish":"stop","model":{"id":"gpt-6.1-sol"},
+            "time":{"created":2,"completed":3},"content":[{"type":"text","text":"Geändert"}]});
+        let mut tail=vec![answer.clone()];
+        include_live_prompt(&client,"ses_engineer","msg_current",&mut tail).await.unwrap();
+        assert_eq!(tail,vec![prompt,answer],"Preserve the exact native messages and completion metadata");
+        include_live_prompt(&client,"ses_engineer","msg_current",&mut tail).await.unwrap();
+        assert_eq!(reads.load(Ordering::SeqCst),1,"Do not reread or duplicate a prompt already present");
+        let source=include_str!("factory_sessions.rs");
+        let completion=source.split("let success=turn==InteractiveTurn::Succeeded;").nth(1).unwrap()
+            .split("let result=if success").next().unwrap();
+        assert!(completion.find("archive_execution(").unwrap()<completion.find("factory_merger_finished(").unwrap(),
+            "The final native tail must precede the terminal command receipt");
+        server.abort();
+    }
+
     #[test]
     fn factory_agents_and_tools_are_published_as_explicit_private_location_configuration() {
         let temp=tempfile::tempdir().unwrap();
