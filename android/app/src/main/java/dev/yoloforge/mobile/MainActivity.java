@@ -3246,13 +3246,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void sessionListCard(LinearLayout list,String reference,String title,String preview,String role,
                                  String status,int color,String root,JSONObject run,long created,Runnable open){
         LinearLayout card=newIntentCard(color);
-        addIntentCardHeader(card,reference,status,color,null);
+        String tokens=TokenTotals.label(snapshot,"by_session",root);
+        addIntentCardHeader(card,reference,status,color,null,tokens);
         TextView body=addIntentCardTitle(card,title,false);
         body.setTooltipText(title);
         addIntentListPreview(card,preview);
-        JSONObject usage=snapshot.optJSONObject("token_totals");
-        JSONObject tokensBySession=IntentFlow.child(usage,"by_session");
-        long tokens=tokensBySession==null?0:tokensBySession.optLong(root);
         long activity=created;
         if(run!=null){
             activity=Math.max(activity,run.optLong("created_unix_ms"));
@@ -3264,7 +3262,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         List<String> metadata=new ArrayList<>();
         if(!role.isEmpty())metadata.add(role);
         if(activity>0)metadata.add("Zuletzt aktiv "+date(activity));
-        if(tokens>0)metadata.add(String.format(Locale.GERMANY,"%,d",tokens)+" Tks");
         if(!metadata.isEmpty())card.addView(label(this,String.join(" · ",metadata),FLOW_META_SIZE,MUTED));
         card.setContentDescription(title);
         finishIntentCard(list,card,body,false,open);
@@ -3445,7 +3442,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             action=FactoryStyle.intentCardAcceptAction(this,R.drawable.ic_check_circle,IntentAction.Accept.label);
             bindIntentAcceptButton(action,flow,ticket);
         }
-        addIntentCardHeader(card,ticketReference(ticket),flow.status(ticket),statusColor,null);
+        addIntentCardHeader(card,ticketReference(ticket),flow.status(ticket),statusColor,null,
+            overview?"":TokenTotals.intent(snapshot,ticket));
         String closeError=overviewDismissals.error(overviewCloseKey(ticket.optString("id")));
         if(overview&&closeError!=null)card.addView(label(this,closeError,12,RED));
         TextView body=addIntentCardTitle(card,"",overview);
@@ -3477,8 +3475,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         String milestones=addIntentMilestones(card,footerText,IntentFlow.state(ticket),flow.milestoneWorking(ticket));
         String promptPreview=detailPreview(intentPrompt(ticket));
-        FactoryStyle.statusTooltip(card,flow.statusDescription(ticket),statusColor);
-        FactoryStyle.statusTooltip(body,flow.statusDescription(ticket),statusColor);
+        String tooltip=TokenTotals.intentTooltip(snapshot,ticket,flow.statusDescription(ticket));
+        FactoryStyle.statusTooltip(card,tooltip,statusColor);
+        FactoryStyle.statusTooltip(body,tooltip,statusColor);
         finishIntentCard(list,card,body,overview,()->{
             if(!overview){openIntentCard(ticket);return;}
             overviewSession=true;session(run,ticket,this::overview);
@@ -3527,8 +3526,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return card;
     }
     private void addIntentCardHeader(LinearLayout card,String reference,String status,int color,ImageButton action){
+        addIntentCardHeader(card,reference,status,color,action,"");
+    }
+    private void addIntentCardHeader(LinearLayout card,String reference,String status,int color,ImageButton action,String tokens){
+        LinearLayout row=new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(row,new LinearLayout.LayoutParams(-1,-2));
         FrameLayout header=new FrameLayout(this);
-        card.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        row.addView(header,new LinearLayout.LayoutParams(0,-2,1));
+        if(!tokens.isEmpty()){
+            TextView pill=intentCardStatusPill(this,"",tokens,MUTED);
+            var params=new LinearLayout.LayoutParams(-2,-2);
+            params.setMarginStart(dp(8));
+            row.addView(pill,params);
+        }
         TextView badge=intentCardStatusPill(this,reference,status,color);
         var badgeParams=new FrameLayout.LayoutParams(-2,-2,Gravity.START|Gravity.CENTER_VERTICAL);
         if(action!=null){
@@ -3587,15 +3598,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private TextView intentListFooterText(JSONObject ticket){
         int attachments=ticket.optInt("attachment_count",records(ticket.optJSONArray("files")).size()+records(ticket.optJSONArray("images")).size());
-        boolean draft=IntentFlow.state(ticket)==IntentState.Draft;
-        String tokenLabel="";
-        if(!draft){
-            JSONObject usage=IntentFlow.child(IntentFlow.child(snapshot,"token_totals"),"by_execution");
-            long tokens=usage==null?0:usage.optLong(IntentFlow.field(ticket,"execution_command"),0);
-            if(tokens>0)tokenLabel=" · "+String.format(Locale.GERMANY,"%,d",tokens)+" Tks";
-        }
         String date=ticket.optLong("created_unix_ms")==0?"":" · "+date(ticket.optLong("created_unix_ms"));
-        return label(this,attachments+(attachments==1?" Anhang":" Anhänge")+date+tokenLabel,FLOW_META_SIZE,MUTED);
+        return label(this,attachments+(attachments==1?" Anhang":" Anhänge")+date,FLOW_META_SIZE,MUTED);
     }
     private record OverviewTarget(View panel,List<TextView> rows){
         void show(List<OpenCodeTranscript.PreviewLine> lines){
@@ -3906,7 +3910,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 steps.sort(java.util.Comparator.comparingLong(entry->entry.time));
                 AutomationRows factoryRows=new AutomationRows(steps,body,expanded,project);
                 Map<String,List<ConversationHistory.Message>> jobs=new java.util.LinkedHashMap<>();
-                for(var row:ProjectAutomation.chronological(new ArrayList<>(task.messages.values())))
+                for(var row:task.orderedMessages())
                     jobs.computeIfAbsent(row.source(),key->new ArrayList<>()).add(row);
                 for(var job:jobs.entrySet()){
                     factoryRows.before(job.getValue().get(0),null);

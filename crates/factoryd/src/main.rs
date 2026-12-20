@@ -141,6 +141,23 @@ async fn main() -> Result<()> {
     let push = push_config
         .map(|config| tokio::spawn(factoryd::push::run(store.clone(), config, stopping.clone())));
     let supervisor_store = store.clone();
+    let token_worker = {
+        let store=store.clone();
+        let stopping=stopping.clone();
+        tokio::spawn(async move {
+            let mut interval=tokio::time::interval(std::time::Duration::from_secs(5));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                if stopping.load(std::sync::atomic::Ordering::Relaxed) {break;}
+                let store=store.clone();
+                match tokio::task::spawn_blocking(move ||store.refresh_token_totals()).await {
+                    Ok(Ok(()))=>{},
+                    result=>eprintln!("Token aggregation failed: {result:?}; automatic retry follows"),
+                }
+            }
+        })
+    };
     let purge_worker = {
         let store = store.clone();
         let stopping = stopping.clone();
@@ -277,6 +294,7 @@ async fn main() -> Result<()> {
     if !merger.is_finished() {let _ = merger.await;}
     if !engineer.is_finished() {let _ = engineer.await;}
     let _ = purge_worker.await;
+    let _ = token_worker.await;
     let _ = observation_worker.await;
     if let Some(push) = push {
         push.abort();

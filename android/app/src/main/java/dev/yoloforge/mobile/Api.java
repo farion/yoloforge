@@ -167,6 +167,7 @@ final class Api {
                 if(snapshot.isNull("token_totals"))snapshot.put("token_totals",new JSONObject());
                 JSONObject target=snapshot.getJSONObject("token_totals");
                 mergeViewMap(target,totals,"by_execution");
+                mergeViewMap(target,totals,"by_intent");
                 mergeViewMap(target,totals,"by_session");
             }
         }

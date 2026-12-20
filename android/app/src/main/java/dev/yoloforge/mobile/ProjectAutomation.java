@@ -52,6 +52,9 @@ final class ProjectAutomation {
         final Map<String,TimelineEntry> steps=new LinkedHashMap<>();
         final Map<String,ConversationHistory.Message> messages=new LinkedHashMap<>();
         Task(String key){this.key=key;}
+        List<ConversationHistory.Message> orderedMessages(){
+            return ConversationHistory.orderedWindow(List.of(new ArrayList<>(messages.values())));
+        }
         boolean complete(){return metadata!=null&&"integrated".equals(IntentFlow.child(metadata,"progress").optString("status"));}
         String title(){
             if(metadata==null){

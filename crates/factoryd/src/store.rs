@@ -47,7 +47,8 @@ impl From<serde_json::Error> for StoreError {
 
 #[derive(Clone)]
 pub struct Store(Arc<pg::Pool>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>, Option<Arc<settings_values::Vault>>,
-    Arc<std::sync::Mutex<read_observations::Observations>>);
+    Arc<std::sync::Mutex<read_observations::Observations>>,
+    Arc<std::sync::RwLock<usage_totals::Cache>>);
 
 #[derive(Default)]
 pub struct DurableSnapshot {
@@ -681,8 +682,10 @@ impl Store {
         }
         let mut sync_path = path.as_os_str().to_os_string();
         sync_path.push(".project-sync");
-        Ok(Self(Arc::new(pool), Arc::new(tokio::sync::Notify::new()), Arc::new(sync_path.into()), Some(Arc::new(vault)),
-            Default::default()))
+        let store=Self(Arc::new(pool), Arc::new(tokio::sync::Notify::new()), Arc::new(sync_path.into()), Some(Arc::new(vault)),
+            Default::default(), Default::default());
+        store.refresh_token_totals().map_err(|error|anyhow::anyhow!("Token aggregation failed: {error:?}"))?;
+        Ok(store)
     }
 
     fn mutate<T: Serialize + DeserializeOwned>(
@@ -1164,7 +1167,7 @@ impl Store {
             failed
         };
         let token_totals = if include_usage {
-            usage::observed_token_totals(&tx, &commands)?
+            self.cached_token_totals()?
         } else {
             ObservedTokenTotals::default()
         };
@@ -1364,6 +1367,7 @@ mod termination;
 mod input_purges;
 mod token_budgets;
 mod usage;
+mod usage_totals;
 mod snapshots;
 pub(crate) mod work;
 mod workspace_recovery;

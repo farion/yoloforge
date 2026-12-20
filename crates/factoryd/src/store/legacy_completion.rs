@@ -87,7 +87,7 @@ impl Store {
         anyhow::ensure!(version==expected,"Maintenance requires existing schema {expected}, got {version}");
         let mut git=path.as_os_str().to_os_string();git.push(".project-sync");
         Ok(Self(Arc::new(pg::Pool::new(db)?),Arc::new(tokio::sync::Notify::new()),
-            Arc::new(git.into()),None,Default::default()))
+            Arc::new(git.into()),None,Default::default(),Default::default()))
     }
 
     pub fn adopt_legacy_completion(&self,proof:&LegacyCompletionProof,apply:bool)->Result<Option<u64>> {

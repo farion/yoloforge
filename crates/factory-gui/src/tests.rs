@@ -5838,7 +5838,9 @@ fn intent_and_session_lists_show_neutral_observed_token_badges() {
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let worker = snapshot.commands[0].clone();
     snapshot.tickets[0].execution_command = Some(worker.id);
-    snapshot.token_totals.by_execution.insert(worker.id, 1234);
+    snapshot.token_totals.by_execution.insert(worker.id, 1);
+    let ticket_id=snapshot.tickets[0].id;
+    snapshot.token_totals.by_intent.insert(ticket_id,1234);
     snapshot.token_totals.by_session.insert(worker.id, 5678);
     for (role, tokens) in [("orchestrator", 42), ("supervisor", 0), ("memorizer", 81)] {
         let mut command = worker.clone();
@@ -5892,15 +5894,43 @@ fn intent_and_session_lists_show_neutral_observed_token_badges() {
     }
     app.set_page(Page::Tasks);
     for tokens in [None, Some(0)] {
-        let totals = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).token_totals.by_execution;
-        totals.remove(&worker.id);
-        totals.extend(tokens.map(|tokens| (worker.id, tokens)));
+        let totals = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).token_totals.by_intent;
+        totals.remove(&ticket_id);
+        totals.extend(tokens.map(|tokens| (ticket_id, tokens)));
         let _ = draw(&mut app);
         let mut text = vec![];
         for shape in draw(&mut app).shapes {
             shape_text(&shape.shape, &mut text);
         }
-        assert!(!text.iter().any(|s| s.ends_with(" Tks")));
+        assert_eq!(text.iter().any(|s| s=="0 Tks"),tokens==Some(0));
+        assert!(!text.iter().any(|s| s.ends_with(" Tks") && s!="0 Tks"));
+    }
+}
+
+#[test]
+fn completed_intent_lists_keep_lifetime_tokens_without_an_execution_pointer() {
+    for status in [TicketState::Done,TicketState::Cancelled] {
+        let mut app=fixture();
+        let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        s.tickets[0].status=status;
+        s.tickets[0].execution_command=None;
+        let id=s.tickets[0].id;
+        s.token_totals.by_intent.insert(id,987654);
+        assert_eq!(task_tokens(s,&s.tickets[0]),Some(987654));
+        app.settings.page=Page::Tasks;
+        app.task_filter=TaskBucket::Archive.index();
+        let ctx=app.backend.context().clone();
+        let mut text=vec![];
+        for _ in 0..3 {
+            let frame=ctx.run(egui::RawInput {
+                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1000.0,800.0))),
+                ..Default::default()
+            },|ctx|app.draw_shell(ctx));
+            text.clear();
+            for shape in &frame.shapes {shape_text(&shape.shape,&mut text);}
+        }
+        assert!(text.iter().any(|label|label=="987.654 Tks"),"{status:?}: {text:?}");
     }
 }
 
@@ -8326,6 +8356,7 @@ fn check_task_list_layout(size: egui::Vec2) {
     let command = snapshot.commands[0].id;
     snapshot.tickets[0].execution_command = Some(command);
     snapshot.token_totals.by_execution.insert(command, 1234);
+    snapshot.token_totals.by_intent.insert(snapshot.tickets[0].id,1234);
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App| {
         ctx.run(

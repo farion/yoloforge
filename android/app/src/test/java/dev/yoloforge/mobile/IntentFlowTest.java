@@ -12,7 +12,7 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 public final class IntentFlowTest {
     @Test public void acceptedPromptStaysActiveUntilItsExecutionIsObserved() throws Exception {
         var direct=new JSONObject().put("state","open").put("current_command_id","old");
-        var run=new JSONObject().put("id","old").put("state","succeeded");
+        var run=new JSONObject().put("id","old").put("kind","run_agent").put("state","succeeded");
         var flow=new IntentFlow(new JSONObject());
         var ready=flow.directActivity(direct,run,true,false,true);
         assertEquals("Bereit",ready.label());
@@ -632,7 +632,7 @@ public final class IntentFlowTest {
         assertNull(flow.implementationStartupLabel(ticket));
     }
 
-    @Test public void directActivityDistinguishesDeliveryWorkAndNativeCompletion() throws Exception {
+    @Test public void directActivityDistinguishesDeliveryWorkAndServerCompletion() throws Exception {
         IntentFlow flow=new IntentFlow(new JSONObject());
         JSONObject direct=new JSONObject("{\"state\":\"open\",\"root_command_id\":\"run\",\"current_command_id\":\"run\"}");
         JSONObject run=new JSONObject("{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"pending\"}");
@@ -678,10 +678,11 @@ public final class IntentFlowTest {
         assertEquals(new IntentFlow.DirectActivity("Antwort entsteht …",true),active);
         assertEquals(FactoryStyle.BLUE,active.color());
         assertTrue(IntentFlow.directPromptReceived(run));
-        assertEquals(new IntentFlow.DirectActivity("Bereit",false),
+        assertEquals("Loading an archived completion must not end the live turn",active,
             flow.directActivity(direct,run,true,false,ConversationHistory.currentTurnEnded(List.of(idle),"run")));
         run.getJSONObject("agent_progress").put("phase","unknown");
-        assertEquals(new IntentFlow.DirectActivity("Bereit",false),flow.directActivity(direct,run,true,false,true));
+        assertEquals(new IntentFlow.DirectActivity("Wartet auf Runner-Rückmeldung",false),
+            flow.directActivity(direct,run,true,false,true));
         run.getJSONObject("agent_progress").put("phase","waiting_input");
         var input=flow.directActivity(direct,run,true,false,true);
         assertEquals(new IntentFlow.DirectActivity("Deine Antwort erforderlich",false),input);
@@ -703,23 +704,35 @@ public final class IntentFlowTest {
         assertEquals(FactoryStyle.RED,flow.directActivity(direct,run,true,false,false).color());
     }
 
-    @Test public void failedNativeTurnIsFailedNotInputNeededAndDoesNotEndANewerPrompt() throws Exception {
-        IntentFlow flow=new IntentFlow(new JSONObject());
+    @Test public void archivedFailureDoesNotReplaceCurrentServerActivityOrEndANewerPrompt() throws Exception {
+        var states=new JSONObject();
+        IntentFlow flow=new IntentFlow(new JSONObject().put("session_states",states));
         JSONObject direct=new JSONObject("{\"state\":\"open\",\"current_command_id\":\"run\"}");
         JSONObject run=new JSONObject("{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"accepted\",\"agent_progress\":{\"phase\":\"running\"}}");
         var prompt=new ConversationHistory.Message("run",new JSONObject("{\"type\":\"user\"}"),1,1);
         for(String outcome:List.of("failed","error")){
+            states.remove("run");
             var failure=new ConversationHistory.Message("run",new JSONObject().put("type","idle").put("outcome",outcome),2,2);
             var messages=List.of(prompt,failure);
+            assertTrue(ConversationHistory.currentTurnEnded(messages,"run"));
+            assertEquals(outcome,ConversationHistory.currentTurnOutcome(messages,"run"));
             var status=flow.directActivity(direct,run,true,false,ConversationHistory.currentTurnEnded(messages,"run"),
                 ConversationHistory.currentTurnOutcome(messages,"run"));
-            assertEquals("Fehlgeschlagen",status.label());
-            assertEquals(FactoryStyle.RED,status.color());
-            assertFalse(status.working());
+            assertEquals(flow.directActivity(direct,run,true,false,false),status);
+            assertEquals("Antwort entsteht …",status.label());
+            assertEquals(FactoryStyle.BLUE,status.color());
+            assertTrue(status.working());
+            states.put("run",new JSONObject().put("kind","failed"));
+            var failed=flow.directActivity(direct,run,true,false,true,outcome);
+            assertEquals("Fehlgeschlagen",failed.label());
+            assertEquals(FactoryStyle.RED,failed.color());
+            assertFalse(failed.working());
             assertEquals("Wird gesendet …",flow.directActivity(direct,run,true,true,true,outcome).label());
             var newer=new ConversationHistory.Message("run",new JSONObject("{\"type\":\"user\"}"),3,3);
             assertNull(ConversationHistory.currentTurnOutcome(List.of(newer,failure,prompt),"run"));
             assertNull(ConversationHistory.currentTurnOutcome(messages,"another-command"));
+            states.put("run",new JSONObject().put("kind","working"));
+            assertEquals(status,flow.directActivity(direct,run,true,false,true,outcome));
         }
     }
 

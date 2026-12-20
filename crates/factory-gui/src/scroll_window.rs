@@ -123,6 +123,7 @@ pub(crate) fn merge_metadata<'a>(
     for page in pages {
         let src = &page.snapshot;
         map!(dst.token_totals.by_execution,&src.token_totals.by_execution);
+        map!(dst.token_totals.by_intent,&src.token_totals.by_intent);
         map!(dst.token_totals.by_session,&src.token_totals.by_session);
         map!(dst.session_titles,&src.session_titles);
         map!(dst.session_activity_unix_ms,&src.session_activity_unix_ms);

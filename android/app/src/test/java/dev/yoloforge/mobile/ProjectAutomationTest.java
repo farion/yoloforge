@@ -271,11 +271,30 @@ public class ProjectAutomationTest {
             new JSONObject("{\"id\":\"instruction\",\"type\":\"synthetic\",\"text\":\"Instructions from: AGENTS.md\",\"time\":{\"created\":10}}"),2,2,80);
         var reply=new ConversationHistory.Message("command",
             new JSONObject("{\"id\":\"reply\",\"type\":\"assistant\",\"text\":\"Done\"}"),3,3,80);
-        var nativeRows=ConversationHistory.orderedWindow(java.util.List.of(java.util.List.of(reply,instruction,prompt)));
+        var task=new ProjectAutomation.Task("integration/1");
+        task.messages.put("reply",reply);
+        task.messages.put("instruction",instruction);
+        task.messages.put("prompt",prompt);
+        var nativeRows=task.orderedMessages();
         var expected=java.util.List.of(prompt,instruction,reply);
         assertEquals(expected,nativeRows);
+        assertEquals(java.util.List.of(reply,instruction,prompt),new java.util.ArrayList<>(task.messages.values()));
         ProjectAutomation.withNativeScripts(ProjectAutomation.timeline(new JSONObject()),nativeRows);
         assertEquals(expected,nativeRows);
+    }
+    @Test public void automationTaskOrdersUpdatedAndBackfilledMessagesByNativePosition() throws Exception {
+        var list=new ProjectAutomation.TaskList();
+        var reply=new ConversationHistory.Message("command",
+            new JSONObject("{\"id\":\"reply\",\"type\":\"assistant\",\"text\":\"Working\"}"),2,2,20);
+        var task=list.update(new JSONObject(),java.util.List.of(),java.util.List.of(reply)).get(0);
+        var prompt=new ConversationHistory.Message("command",
+            new JSONObject("{\"id\":\"prompt\",\"type\":\"user\",\"text\":\"Request\"}"),3,1,30);
+        var updated=new ConversationHistory.Message("command",
+            new JSONObject("{\"id\":\"reply\",\"type\":\"assistant\",\"text\":\"Done\"}"),4,2,40);
+        task=list.update(new JSONObject(),java.util.List.of(),java.util.List.of(updated,prompt)).get(0);
+        assertEquals(java.util.List.of(prompt,updated),task.orderedMessages());
+        assertEquals(java.util.List.of(updated,prompt),new java.util.ArrayList<>(task.messages.values()));
+        assertEquals(java.util.List.of(prompt,updated),task.orderedMessages());
     }
     @Test public void failedValidationDoesNotInventAnAgentHandoff() throws Exception {
         for(String state:java.util.List.of("failed","script_error")){
