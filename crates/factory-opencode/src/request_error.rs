@@ -8,12 +8,22 @@ pub struct RequestFailure {
     pub method: Method,
     pub operation: String,
     pub validation: Vec<String>,
+    pub rpc_code: Option<&'static str>,
 }
 
 impl RequestFailure {
     pub(crate) fn new(status: StatusCode, method: Method, path: &str, body: &[u8]) -> Self {
         let mut validation = vec![];
+        let mut rpc_code = None;
         if let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) {
+            rpc_code = match value["type"].as_str() {
+                Some("rpc.unavailable") => Some("rpc.unavailable"),
+                Some("rpc.invalid_input") => Some("rpc.invalid_input"),
+                Some("rpc.method_not_found") => Some("rpc.method_not_found"),
+                Some("rpc.invalid_output") => Some("rpc.invalid_output"),
+                Some("rpc.internal") => Some("rpc.internal"),
+                _ => None,
+            };
             let issues = value.get("issues").or_else(|| value.pointer("/data/issues"));
             for issue in issues.and_then(|v| v.as_array()).into_iter().flatten().take(12) {
                 let path = issue["path"].as_array().into_iter().flatten()
@@ -23,11 +33,26 @@ impl RequestFailure {
                 validation.push(format!("{}: {code}", if path.is_empty() {"request"} else {&path}));
             }
         }
-        Self { status, method, operation: path.split('?').next().unwrap_or("/api").into(), validation }
+        Self { status, method, operation: path.split('?').next().unwrap_or("/api").into(), validation, rpc_code }
     }
 
     pub fn permanent(&self) -> bool {
-        self.status.is_client_error() && !matches!(self.status.as_u16(), 408 | 409 | 425 | 429)
+        self.rpc_code != Some("rpc.unavailable")
+            && self.status.is_client_error() && !matches!(self.status.as_u16(), 408 | 409 | 425 | 429)
+    }
+
+    /// Share bounded, credential-free diagnostics across native adapters.
+    pub async fn check_response(mut response: reqwest::Response, method: Method, path: &str)
+        -> Result<reqwest::Response, Self> {
+        if response.status().is_success() {return Ok(response);}
+        let status=response.status();
+        let mut body=Vec::new();
+        while let Ok(Some(chunk))=response.chunk().await {
+            let remaining=8192_usize.saturating_sub(body.len());
+            body.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+            if body.len()==8192 {break;}
+        }
+        Err(Self::new(status,method,path,&body))
     }
 }
 
@@ -39,6 +64,7 @@ fn safe_token(value: &str) -> bool {
 impl std::fmt::Display for RequestFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "OpenCode HTTP {} {} {}", self.status.as_u16(), self.method, self.operation)?;
+        if let Some(code)=self.rpc_code {write!(f," [{code}]")?;}
         if !self.validation.is_empty() { write!(f, " ({})", self.validation.join(", "))?; }
         Ok(())
     }

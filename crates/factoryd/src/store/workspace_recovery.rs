@@ -226,10 +226,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                 (r.agent_id IS NULL AND c.kind='prepare_workspace')))
            OR (c.kind='run_agent'
                AND COALESCE(ca.role,'')=''
-               AND cr.agent_phase='failed'
-               AND (COALESCE(cr.workspace_identity_failed,false)
-                    OR EXISTS(SELECT 1 FROM archive_status a WHERE a.command_id=c.id
-                    AND a.final_scan_complete)))) ORDER BY c.rowid NULLS FIRST",
+               AND cr.agent_phase='failed')) ORDER BY c.rowid NULLS FIRST",
     )?;
     let rows = stmt
         .query_map([p.project_id.to_string()], |r| {

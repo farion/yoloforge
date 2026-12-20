@@ -955,15 +955,7 @@ impl OpenCodeClient {
             return Ok(None);
         }
         if !response.status().is_success() {
-            let status = response.status();
-            let mut response = response;
-            let mut body = Vec::new();
-            while let Ok(Some(chunk)) = response.chunk().await {
-                let remaining = 8192_usize.saturating_sub(body.len());
-                body.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
-                if body.len() == 8192 { break; }
-            }
-            let failure = RequestFailure::new(status, method, path, &body);
+            let failure = RequestFailure::check_response(response,method,path).await.unwrap_err();
             let diagnostic = failure.to_string();
             let error = anyhow::Error::new(failure);
             return Err(if observing { error.context(ObservationReadFailed(diagnostic)) } else { error });

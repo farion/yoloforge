@@ -253,11 +253,17 @@ impl Gateway {
             .context("Native model credential or endpoint is unavailable")?;
         input.as_object_mut().expect("native input").remove("models");
         input["access"] = json!({"id":access.id,"name":access.name,"models":access.models});
-        self.0.client.post(format!("{}/api/rpc/yoloforge.native-auth/bind",self.0.central.url.trim_end_matches('/')))
+        self.bind_native_location(directory,input).await
+    }
+
+    async fn bind_native_location(&self, directory: &str, input: Value) -> Result<()> {
+        const PATH:&str="/api/rpc/yoloforge.native-auth/bind";
+        let response=self.0.client.post(format!("{}{PATH}",self.0.central.url.trim_end_matches('/')))
             .query(&[("location[directory]",directory)])
             .basic_auth("opencode",Some(&self.0.central.password)).timeout(Duration::from_secs(30))
             .json(&json!({"input":input}))
-            .send().await?.error_for_status()?;
+            .send().await.map_err(|_|anyhow::anyhow!("OpenCode native-auth/bind transport unavailable"))?;
+        factory_opencode::RequestFailure::check_response(response,reqwest::Method::POST,PATH).await?;
         Ok(())
     }
 
