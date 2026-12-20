@@ -672,7 +672,7 @@ impl Store {
                     WHEN termination.state='stopped' THEN 'stopped'
                     WHEN termination.state IS NOT NULL THEN 'stopping'
                     WHEN control.state<>'released' THEN 'paused'
-                    WHEN d.id IS NOT NULL AND c.state IN ('pending','accepted')
+                    WHEN d.id IS NOT NULL AND c.runner_id<>$5 AND c.state IN ('pending','accepted')
                         AND NOT (c.runner_id=ANY($4::text[])) THEN 'waiting_runner'
                     WHEN c.state='pending' THEN 'queued'
                     WHEN c.state='failed' OR progress.phase IN ('failed','interrupted') THEN 'failed'
