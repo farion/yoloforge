@@ -138,6 +138,14 @@ Ein fehlgeschlagener Implementer-Turn kann unmittelbar durch den bestehenden
 Recovery-Ablauf diagnostiziert werden. Ein noch unvollständiger Export seiner
 nativen Historie blockiert diese Diagnose nicht; Archivzustellung läuft separat.
 
+Der Live-Kanal eines Implementers wird erst nach Übertragung des vollständigen
+nativen Antwortendes geschlossen. Das gilt auch für manuelle Fortsetzungen
+innerhalb eines Intents: `manual_turn` macht daraus keinen Agenten mit der Rolle
+`direct`. Die Abschlussaktualisierung läuft vor Snapshot-/Ergebnisverarbeitung
+über denselben idempotenten Archiv-Outbox-Pfad wie die vorherigen Teilstücke.
+Die spätere vollständige Historienzustellung ersetzt diesen Streamabschluss
+nicht. Dafür sind weder neue Nutzerprompts noch View-/Statusrequests erforderlich.
+
 Factory/API, Desktop und Android gemeinsam aktualisieren. Kein manuelles
 Umhängen einer Laptop-Session und keine Datenbanksicherung erforderlich.
 
