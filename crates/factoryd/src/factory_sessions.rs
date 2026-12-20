@@ -49,7 +49,18 @@ async fn archive_execution(store: &Store, client: &OpenCodeClient, execution: &E
     if execution.archive_complete {return Ok(());}
     let command=&execution.command;
     let session=command.session_id();
-    let (messages,next)=execution_archive_page(client,&session,execution.archive_cursor.as_deref(),complete).await?;
+    let (mut messages,next)=execution_archive_page(client,&session,execution.archive_cursor.as_deref(),complete).await?;
+    if !complete {
+        let prompt=agent_message_id(command.id);
+        if !messages.iter().any(|message|message["id"]==prompt) {
+            // A long turn can put its prompt outside the bounded live tail.
+            // Publish its real native row too, never an invented GUI message.
+            if let Some(message)=client.message(&session,&prompt).await? {
+                ensure!(message["type"]=="user" && message["id"]==prompt,"Native prompt identity differs");
+                messages.insert(0,message);
+            }
+        }
+    }
     store.report_archive(command.runner_id,command.id,ReportArchive {
         ownership_epoch:command.ownership_epoch,
         batch:ArchiveBatch {session_id:session,revision:execution.archive_revision+1,
