@@ -987,6 +987,22 @@ mod event_history_tests {
     use super::*;
 
     #[test]
+    fn stateless_tab_activity_resolves_logical_owners_without_live_or_archive_reads() {
+        let source=include_str!("desktop.rs");
+        let status=source.split("pub(crate) fn tab_status(").nth(1).unwrap()
+            .split("pub fn running_agent_count").next().unwrap();
+        assert!(status.contains("requested_intent.execution_command"),
+            "Intent activity must resolve the assignment on the server, not from a viewed phase");
+        assert!(status.contains("d.id IS NOT NULL AND c.runner_id<>$5 AND c.state"),
+            "A Factory-owned Engineer is not an offline external Runner");
+        assert!(status.contains("interactive::direct_state"),
+            "Background and view projections share one business decision");
+        for forbidden in ["archive_status","archive_messages","OpenCodeClient","reqwest","conversation_window"] {
+            assert!(!status.contains(forbidden),"Status reads must not load or inspect native history: {forbidden}");
+        }
+    }
+
+    #[test]
     fn stateless_runner_activity_distinguishes_work_waiting_and_queue() {
         use factory_protocol::RunnerActivity;
         for (state, phase, question, expected) in [
