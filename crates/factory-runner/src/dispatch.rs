@@ -1,7 +1,7 @@
 //! Inbox polling never awaits a command pass. Each pass owns its SQLite connection
 //! and blocking thread; stream/session claims remain shared with maintenance.
 use super::*;
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, path::Path, sync::Arc};
 #[path = "dispatch_policy.rs"]
 mod policy;
 
@@ -160,7 +160,8 @@ impl Lanes {
             && command.workspace_spec.as_ref().is_some_and(|spec|
                 args.workspace_root.as_deref().is_some_and(|root|
                     spec.setup.as_ref().is_some_and(|setup|
-                        Path::new(&setup.repository_path) == project_sync::main_checkout(root, spec.project_id)
+                        workspace::git_path(&project_sync::main_checkout(root, spec.project_id))
+                            .is_ok_and(|path| Path::new(&setup.repository_path) == Path::new(path.as_ref()))
                             && !Path::new(&setup.repository_path).join(".git").is_dir())))
         {
             let detail = "Wartet auf die Main-Arbeitskopie im Runner; Projektsynchronisierung läuft im Hintergrund";
