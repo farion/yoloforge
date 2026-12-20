@@ -5111,10 +5111,10 @@ fn engineer_entrypoints_reuse_the_direct_not_the_agents_cached_session() {
     assert!(!app.tabs[0].follow);
     let mut text=vec![];
     for shape in draw(&mut app,vec![]).shapes {shape_text(&shape.shape,&mut text);}
-    assert!(ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-agent-session-choose"))).is_none());
+    assert!(ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-agent-session-choose"))).is_some());
     assert!(ctx.data(|d|d.get_temp::<(egui::Rect,bool)>(egui::Id::new("test-agent-session-delete"))).is_some());
     let delete=ctx.data(|d|d.get_temp::<(egui::Rect,bool)>(egui::Id::new("test-agent-session-delete"))).unwrap().0;
-    let path=format!("/v1/projects/{project}/agents/engineer/cleanup");
+    let path=format!("/v1/projects/{project}/agents/engineer/reset");
     let _=draw(&mut app,click_events(delete.center()));
     let _=draw(&mut app,vec![]);
     let _=draw(&mut app,vec![egui::Event::Key {key:egui::Key::Escape,physical_key:None,
@@ -5176,9 +5176,10 @@ fn agent_cleanup_rejections_are_visible_and_preserve_the_conversation() {
         let project = app.settings.project.unwrap();
         let root = CommandId::new();
         app.push_session_tab(project, root, role.into(), None);
-        let error = "Leeren ist durch eine ausstehende Veröffentlichung gesperrt.";
+        let error = "Factory HTTP 403: Projektzugriff verweigert.";
+        let action=if role=="engineer" {"reset"} else {"cleanup"};
         let request = app.write("Cleanup", "POST",
-            format!("/v1/projects/{project}/agents/{role}/cleanup"),
+            format!("/v1/projects/{project}/agents/{role}/{action}"),
             serde_json::json!(DeleteSessions { request_id: RequestId::new() }));
         app.backend.emit_for_test(Event::Request(request,
             Err(Failure { message: error.into(), uncertain: false })));
@@ -5198,8 +5199,8 @@ fn agent_cleanup_transport_failure_keeps_the_saved_request_for_automatic_retry()
     use factory_protocol::project_agents::DeleteSessions;
     let mut app = fixture();
     let project = app.settings.project.unwrap();
-    let request = app.write("Engineer-Verlauf leeren", "POST",
-        format!("/v1/projects/{project}/agents/engineer/cleanup"),
+    let request = app.write("Neue Engineer-Session", "POST",
+        format!("/v1/projects/{project}/agents/engineer/reset"),
         serde_json::json!(DeleteSessions { request_id: RequestId::new() }));
     let notices = app.notices.len();
     app.backend.emit_for_test(Event::Request(request,

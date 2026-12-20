@@ -928,9 +928,9 @@ mod tests {
         std::fs::write(source.join("latest.txt"),"current Factory main\n").unwrap();
         test_git(&source,&["add","latest.txt"]).unwrap();
         test_git(&source,&["commit","-m","advance Factory main"]).unwrap();
-        let latest=test_git(&source,&["rev-parse","HEAD"]).unwrap();
-        let first=prepare_engineer_with(&spec,&source,&directory,test_git).unwrap();
-        assert_eq!(first.base_commit,latest,"A new prompt sees current Factory main, not the original session base");
+        let reopened=prepare_engineer_with(&spec,&source,&directory,|_,_|anyhow::bail!("Existing workspace must not invoke Git")).unwrap();
+        assert_eq!(reopened,first);
+        assert!(!directory.join("latest.txt").exists(),"Prompting never synchronizes or changes existing working files");
         assert_eq!(test_git(&directory,&["symbolic-ref","--short","HEAD"]).unwrap(),"main");
         assert!(directory.join(".git").is_dir(),"Follow-up prompts retain the same ordinary main checkout");
         std::fs::write(directory.join("tracked.txt"),"staged\n").unwrap();
@@ -944,10 +944,11 @@ mod tests {
         std::fs::write(source.join("incoming.txt"),"next Factory main\n").unwrap();
         test_git(&source,&["add","incoming.txt"]).unwrap();
         test_git(&source,&["commit","-m","next Factory main"]).unwrap();
-        let incoming=test_git(&source,&["rev-parse","HEAD"]).unwrap();
-        assert_eq!(prepare_engineer_with(&spec,&source,&directory,test_git).unwrap(),first);
-        assert_eq!(test_git(&directory,&["rev-parse","refs/remotes/factory/main"]).unwrap(),incoming,
-            "The authoritative main remains available without overwriting unfinished repairs");
+        test_git(&directory,&["checkout","-b","user-repair"]).unwrap();
+        let reopened=prepare_engineer_with(&spec,&source,&directory,|_,_|anyhow::bail!("Follow-up must not invoke Git")).unwrap();
+        assert_eq!(reopened.path,first.path);
+        assert_eq!(test_git(&directory,&["symbolic-ref","--short","HEAD"]).unwrap(),"user-repair");
+        assert_eq!(test_git(&directory,&["rev-parse","HEAD"]).unwrap(),base);
         assert_eq!(test_git(&directory,&["diff","--cached"]).unwrap(),staged);
         assert_eq!(test_git(&directory,&["diff"]).unwrap(),unstaged);
         assert_eq!(std::fs::read_to_string(directory.join("untracked.txt")).unwrap(),"preserve\n");
