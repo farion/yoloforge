@@ -8,6 +8,8 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
 
 /** Presentation of server-owned automation facts; never infers success from prose. */
 final class ProjectAutomation {
@@ -106,7 +108,6 @@ final class ProjectAutomation {
     private static String validationTitle(String intentKey,long integration){
         return intentKey.isEmpty()?"Integration #"+integration+" validieren":intentKey+" für die Integration validieren";
     }
-    /** Insertion-ordered presentation cache. Updates replace facts, never parent rows. */
     static List<ConversationHistory.Message> ownedMessages(JSONObject view,List<ConversationHistory.Message> messages){
         Set<String> commands=new HashSet<>();
         for(JSONObject task:IntentFlow.records(view.optJSONArray("tasks"))){
@@ -117,6 +118,7 @@ final class ProjectAutomation {
             .collect(java.util.stream.Collectors.toList());
     }
 
+    /** Insertion-ordered presentation cache. Updates replace facts, never parent rows. */
     static final class TaskList {
         final Map<String,Task> tasks=new LinkedHashMap<>();
         final Map<String,String> commands=new LinkedHashMap<>();

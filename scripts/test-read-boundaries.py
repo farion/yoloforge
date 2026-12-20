@@ -27,6 +27,39 @@ def function(path, name):
 
 
 class ReadBoundaries(unittest.TestCase):
+    def test_intent_integrator_reuses_scoped_project_model_and_task_renderer(self):
+        body = function("crates/factoryd/src/store/desktop_reads.rs", "intent_integration")
+        self.assertIn("project_merger::integration_view(", body)
+        context = function("crates/factoryd/src/store/desktop_reads.rs", "intent_context")
+        self.assertIn("timeline.tasks.iter().flat_map(|task|&task.commands)", context)
+        model = function("crates/factoryd/src/store/project_merger.rs", "view")
+        self.assertIn("AND ($4::bigint IS NULL OR i.sequence=$4)", model)
+        self.assertIn("FROM integration_merger_commands own", model)
+        self.assertIn("integration_runs_metadata(db,project,id)", model)
+        desktop = function("crates/factory-gui/src/views.rs", "session_tab")
+        self.assertIn("project_merger_view::prepare_intent(", desktop)
+        self.assertNotIn("refresh_intent_log(", desktop)
+        desktop = function("crates/factory-gui/src/views.rs", "session_body")
+        self.assertIn("if merger_tab || integrator.is_some()", desktop)
+        self.assertNotIn("TimelineStep::IntentLog", desktop)
+        android = source("android/app/src/main/java/dev/yoloforge/mobile/MainActivity.java")
+        self.assertIn("intentMerger.renderIntent(", android)
+        self.assertNotIn('readIntentLog(client,ticketId,"integrator"', android)
+        self.assertNotIn("ProjectAutomation.intentTimeline(integration", android)
+
+    def test_repaired_proposals_queue_validation_and_scheduler_recovers_missing_runs(self):
+        finished = function("crates/factoryd/src/store/factory_merger.rs", "factory_merger_finished")
+        self.assertIn("project_checks::queue(&db,sequence,oid)?", finished)
+        self.assertLess(finished.index("project_checks::queue("), finished.index("db.commit()?"))
+        submit = function("crates/factoryd/src/store/project_integrations.rs", "submit_intent_integration")
+        self.assertIn("project_checks::queue(&db,sequence,&input.oid)?", submit)
+        self.assertIn("project_checks::queue(&db,row.sequence,&input.oid)?", submit)
+        scheduler = function("crates/factoryd/src/store/project_integrations.rs", "finish_proposals")
+        self.assertIn("CANDIDATE_NEEDS_VALIDATION", scheduler)
+        self.assertIn("OR ({needs_validation})", scheduler)
+        self.assertNotIn("project_checks::queue(", function(
+            "crates/factoryd/src/store/desktop_reads.rs", "intent_context"))
+
     def test_native_sync_has_no_replacement_polling(self):
         body = function("crates/factory-gui/src/backend.rs", "configure_local_copies")
         for timer in ("sleep(", "interval(", ".tick()"):

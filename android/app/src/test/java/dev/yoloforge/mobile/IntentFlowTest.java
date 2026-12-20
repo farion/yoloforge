@@ -490,7 +490,7 @@ public final class IntentFlowTest {
         assertEquals(List.of("repair"),owned.stream().map(ConversationHistory.Message::source).toList());
         var tasks=new ProjectAutomation.TaskList();
         assertEquals(List.of("integration/1606"),tasks.update(view,List.of(),owned).stream().map(task->task.key).toList());
-        assertEquals(1,tasks.update(view,List.of(),owned).size(),"refreshes never create another parent");
+        assertEquals("refreshes never create another parent",1,tasks.update(view,List.of(),owned).size());
         assertNull(flow.integrationTimeline(new JSONObject("{\"id\":\"other-intent\"}")));
     }
 
