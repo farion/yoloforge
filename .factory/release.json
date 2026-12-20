@@ -25,16 +25,6 @@
       "kind": "text"
     }
   ],
-  "input_when": {
-    "SSH_RS9TM_HOST": "DEPLOY_RS9TM",
-    "SSH_RS9TM_USER": "DEPLOY_RS9TM",
-    "SSH_RS9TM_PORT": "DEPLOY_RS9TM",
-    "SSH_RS9TM_KEY": "DEPLOY_RS9TM",
-    "ANDROID_PLAY_PUBLISHING": "DEPLOY_PLAY_INTERNAL",
-    "ANDROID_KEYSTORE_BASE64": "DEPLOY_PLAY_INTERNAL",
-    "ANDROID_STORE_PASSWORD": "DEPLOY_PLAY_INTERNAL",
-    "ANDROID_KEY_ALIAS": "DEPLOY_PLAY_INTERNAL"
-  },
   "inputs": [
     { "key": "SSH_RS9TM_HOST", "kind": "value" },
     { "key": "SSH_RS9TM_USER", "kind": "value" },

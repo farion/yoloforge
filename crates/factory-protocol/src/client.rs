@@ -392,7 +392,7 @@ impl FactoryClient {
     /// unchanged main. Never fetch an external remote or modify working files.
     pub async fn sync_git_tags(&self, project: ProjectId,
         runner: Option<(RunnerId, RegistrationId)>, repo: &std::path::Path,
-        git: factory_platform::git_tags::Git) -> Result<()> {
+        git: factory_platform::git_tags::Git) -> Result<project_sync::TagSync> {
         use factory_platform::git_tags as tags;
         use tokio::io::AsyncWriteExt;
         let endpoint=match runner {
@@ -403,7 +403,12 @@ impl FactoryClient {
             let request=self.bundles.request(method,&endpoint);
             match runner {Some((_,reg))=>request.header(RUNNER_HEADER,reg.to_string()),None=>request}
         };
-        let mut remote:project_sync::TagState=Self::decode(request(reqwest::Method::GET).send().await).await?;
+        let mut remote:project_sync::TagState=match Self::decode(request(reqwest::Method::GET).send().await).await {
+            Ok(state)=>state,
+            Err(ClientError::Http {status:StatusCode::NOT_FOUND,code:None|Some(ErrorCode::NotFound),..})=>
+                return Ok(project_sync::TagSync::Unsupported),
+            Err(error)=>return Err(error.into()),
+        };
         let path=repo.to_path_buf();
         let local=tokio::task::spawn_blocking(move ||tags::list(&path,git)).await??;
         let outgoing=tags::additions(&local,&remote.tags)?;
@@ -453,7 +458,7 @@ impl FactoryClient {
                 tags::publish(&path,&tags,git)
             }).await??;
         }
-        Ok(())
+        Ok(project_sync::TagSync::Complete)
     }
 
     pub async fn pending_release_returns(&self, runner: RunnerId, registration: RegistrationId)

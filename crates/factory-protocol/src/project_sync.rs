@@ -12,6 +12,14 @@ pub const MERGER_TIMELINE_CAPABILITY: &str = "merger-timeline-v1";
 pub const MAIN_DELIVERY_CAPABILITY: &str = "verified-target-main-v1";
 pub type Tags = BTreeMap<String,String>;
 
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum TagSync {
+    Complete,
+    /// The pre-upgrade Factory has no tag transport. Main publication and
+    /// installing its upgrade must remain independent of this missing feature.
+    Unsupported,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TagState {
     pub head: String,

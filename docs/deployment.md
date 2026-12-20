@@ -7,17 +7,9 @@ keine Deployments aus. Ein GitHub Release veröffentlicht lediglich Artefakte.
 
 ## Factory-Release auf rs9tm
 
-### Git-Tags gehören zum Projektabgleich
-
-Factory-Git, persönliche Desktop-Kopien und Runner gleichen Tags unabhängig von
-Main-Commits im Hintergrund ab. Ein neuer Tag auf demselben Main-Commit wird
-ebenfalls übertragen. Annotierte Tags behalten ihr vollständiges Tag-Objekt;
-abweichende gleichnamige Tags werden nicht still überschrieben. Git bleibt der
-einzige Tag-Speicher. Weder GitHub noch ein externer Remote ist dafür erforderlich.
-Release-Snapshots übernehmen die Factory-Tags vor der Skriptausführung.
-Migration 150 trennt die Tag-Rückführungsquittung von der Commit-Quittung, damit
-Tags bereits abgeschlossener Releases aus erhaltenen Checkouts nachgeholt werden.
-Factory, Runner und Desktop gemeinsam aktualisieren.
+GUI und Runner verwenden beim Server-Upgrade die bereits vorhandenen
+Main-Sync- und Release-Endpunkte. Ein neuer Tag-Endpunkt ist keine Voraussetzung
+für die Veröffentlichung des Updates oder den Release-Start.
 
 ### Versionscommits nach Factory main zurückführen
 
@@ -279,10 +271,9 @@ gewähltem Play-Ziel benötigt, nicht für Server- oder Runner-Deployments.
   sie nicht angelegt. Store-Metadaten bleiben unverändert. Dieses Secret ersetzt
   nicht den bestehenden Android-Signaturschlüssel.
 
-Nur Eingaben der gewählten Ziele müssen dem Workflow `release` für YoloForge
-freigegeben sein. Die Manifest-Zuordnung `input_when` bindet jede bedingte Eingabe
-an ihre Ziel-Checkbox; ungewählte Secrets werden weder gelesen noch entschlüsselt.
-Diese
+Die im Manifest deklarierten Eingaben müssen wie bisher dem Workflow `release`
+für YoloForge freigegeben sein. Das Manifest enthält keine neue, von älteren
+Factory-Versionen oder Runnern abgelehnte Felder. Diese
 drei Optionen pushen nichts zu GitHub.
 
 Auf `rs9tm` muss der SSH-Benutzer den Timer mit `sudo -n systemd-run` einplanen

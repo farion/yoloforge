@@ -470,19 +470,14 @@ async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, re
     if p.authoritative {
         let head = p.state.head.clone().context("Bestätigter Factory-Stand fehlt")?;
         tokio::task::block_in_place(||init(&cache,&head))?;
-        client.sync_git_tags(p.id,Some((runner,reg)),&cache,git_bulk).await?;
         let apply = apply_base(client, runner, reg, &p, &cache, &head, current.as_deref(), applied.as_deref());
         if current.as_deref() != Some(&head) || applied.as_deref() != Some(&head) {
             with_activity(client, runner, reg, p.id, &head, apply).await?;
         } else { apply.await?; }
-        client.sync_git_tags(p.id,Some((runner,reg)),&main_checkout(root,p.id),git_bulk).await?;
         // Personal checkouts receive a tracking ref only. Never change HEAD,
         // local branches, the index or files, and never block runner readiness.
         for raw in &p.personal {
-            let result = async {
-                tokio::task::block_in_place(||update_personal_tracking(raw,&cache,&p.branch,&head))?;
-                client.sync_git_tags(p.id,Some((runner,reg)),Path::new(raw),git_bulk).await
-            }.await;
+            let result=tokio::task::block_in_place(||update_personal_tracking(raw,&cache,&p.branch,&head));
             if let Err(error) = result { eprintln!("Persönliche Arbeitskopie {}: {error:#}", p.id); }
         }
         return Ok(());
@@ -584,6 +579,49 @@ async fn apply_base(client: &FactoryClient, runner: RunnerId, reg: RegistrationI
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor="multi_thread")]
+    async fn legacy_factory_main_sync_needs_no_new_tag_or_release_endpoint() {
+        use axum::{routing::post,Json,Router};
+        use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
+        let directory=tempfile::tempdir().unwrap();
+        let root=directory.path().canonicalize().unwrap();
+        let source=root.join("source");
+        let head=checkout(&source);
+        let project=ProjectId::new();let runner=RunnerId::new();let registration=RegistrationId::new();
+        let cache=repo(&root,project);
+        init(&cache,&head).unwrap();
+        fetch(&cache,&source,&format!("{head}:refs/heads/main")).unwrap();
+        git(&cache,&["update-ref",APPLIED,&head]).unwrap();
+        let acknowledgements=Arc::new(AtomicUsize::new(0));
+        let unexpected=Arc::new(AtomicUsize::new(0));
+        let app=Router::new().route(&format!("/v1/runners/{runner}/project-sync/{project}"),post({
+            let acknowledgements=acknowledgements.clone();
+            move |headers:axum::http::HeaderMap| {
+                assert_eq!(headers[factory_protocol::RUNNER_HEADER],registration.to_string());
+                acknowledgements.fetch_add(1,Ordering::SeqCst);
+                async {Json(())}
+            }
+        })).fallback({
+            let unexpected=unexpected.clone();
+            move || {
+                unexpected.fetch_add(1,Ordering::SeqCst);
+                async {axum::http::StatusCode::NOT_FOUND}
+            }
+        });
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client=FactoryClient::new(&format!("http://{}",listener.local_addr().unwrap()),
+            "legacy-main-test-token-at-least-32-bytes").unwrap();
+        let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
+        let spec=wire::Project {id:project,branch:"main".into(),local:vec![],legacy:None,external:None,
+            initialize:false,authoritative:true,personal:vec![],
+            state:wire::State {head:Some(head.clone()),..Default::default()}};
+        project_inner(&client,runner,&root,registration,spec,&root.join("journal")).await.unwrap();
+        assert_eq!(acknowledgements.load(Ordering::SeqCst),1);
+        assert_eq!(unexpected.load(Ordering::SeqCst),0,"Installing the Factory must not require its new endpoints");
+        assert_eq!(tip(&main_checkout(&root,project),"HEAD").as_ref(),Some(&head));
+        server.abort();
+    }
 
     #[tokio::test(flavor="multi_thread")]
     async fn tag_only_changes_roundtrip_through_factory_without_an_external_remote() {

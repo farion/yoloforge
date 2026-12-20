@@ -377,8 +377,7 @@ impl Store {
                 let engineer_request = tx.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_release_requests q
                      JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id
                      WHERE q.command_id=$1 AND s.project_id=$2)",params![run.id.to_string(),id.to_string()],|r|r.get::<_,bool>(0))?;
-                let selected_inputs=definition.manifest.selected_inputs(&run.attributes);
-                let script_inputs = self.release_script_inputs(tx,id,&selected_inputs).and_then(|values| {
+                let script_inputs = self.release_script_inputs(tx,id,&definition.manifest.inputs).and_then(|values| {
                     if let Some(step) = &definition.manifest.github_publish { self.release_github_inputs(tx,&p,step)?; }
                     Ok(values)
                 });

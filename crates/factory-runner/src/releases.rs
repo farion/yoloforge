@@ -406,10 +406,8 @@ async fn execute(client: &FactoryClient, runner: RunnerId, registration: Registr
     let inspect = job.clone();
     let workspace_root = cache_root.to_owned();
     let result = async {
-        // A new tag can arrive without a new main commit. Resolve its refs from
-        // Factory before cloning the immutable execution snapshot.
-        let source=crate::project_sync::repo(&workspace_root,job.run.project);
-        client.sync_git_tags(job.run.project,Some((runner,registration)),&source,git_bulk).await?;
+        // The pre-upgrade Factory already pins the source commit. Its Runner
+        // cache is sufficient; installing the server must not call new APIs.
         let job = tokio::task::spawn_blocking(move ||snapshot_job(&inspect,&workspace_root)).await??;
         let cache = crate::project_checks::cache(cache_root, job.run.project)?;
         execute_inner_in(&job, report, Some(&cache)).await

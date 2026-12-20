@@ -91,7 +91,9 @@ async fn return_one(client: &FactoryClient, runner: RunnerId, registration: Regi
         None=>ensure!(input.oid==job.base,"Factory hat die Integration des geänderten Release-Ergebnisses nicht angenommen"),
     }
     if path.exists() {
-        client.sync_git_tags(job.project,Some((runner,registration)),&path,git_bulk).await?;
+        ensure!(client.sync_git_tags(job.project,Some((runner,registration)),&path,git_bulk).await?
+            ==factory_protocol::project_sync::TagSync::Complete,
+            "Factory-Server unterstützt die Tag-Rückführung noch nicht; Main-Ergebnis bleibt bereits eingereicht");
     }
     input.tags_returned=true;
     client.return_release(runner,registration,job.release,&input,None).await?;

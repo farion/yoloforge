@@ -56,9 +56,6 @@ pub struct Manifest {
     pub attributes: Vec<Attribute>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<crate::settings_values::Input>,
-    /// Resolve an input only when its checkbox attribute is selected.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub input_when: BTreeMap<String,String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github_publish: Option<GithubStep>,
 }
@@ -151,12 +148,6 @@ impl Manifest {
         {
             return Err("Invalid release attribute definitions");
         }
-        for (input,attribute) in &self.input_when {
-            if !self.inputs.iter().any(|entry|&entry.key==input)
-                || !self.attributes.iter().any(|field|&field.key==attribute && field.kind==AttributeKind::Checkbox) {
-                return Err("Release input condition must reference a declared input and checkbox");
-            }
-        }
         Ok(())
     }
 
@@ -178,10 +169,6 @@ impl Manifest {
         Ok(out)
     }
 
-    pub fn selected_inputs(&self, values: &Values) -> Vec<crate::settings_values::Input> {
-        self.inputs.iter().filter(|input|self.input_when.get(&input.key).is_none_or(|attribute|
-            values.get(attribute).and_then(Value::as_bool)==Some(true))).cloned().collect()
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -407,6 +394,16 @@ mod tests {
     }
 
     #[test]
+    fn project_release_manifest_remains_readable_by_the_deployed_factory() {
+        let raw=include_str!("../../../.factory/release.json");
+        let value:Value=serde_json::from_str(raw).unwrap();
+        assert!(value.as_object().unwrap().keys().all(|key|
+            ["runner_selection","attributes","inputs","github_publish"].contains(&key.as_str())),
+            "The upgrade must be launchable by the deployed 0.2.111 Factory and Laptop Runner");
+        serde_json::from_str::<Manifest>(raw).unwrap().validate().unwrap();
+    }
+
+    #[test]
     fn validates_schema_and_keeps_false_and_zero_as_values() {
         let mut manifest: Manifest = serde_json::from_value(json!({"attributes":[
             {"key":"PUSH","label":"Push","kind":"checkbox","required":true},
@@ -432,25 +429,5 @@ mod tests {
         assert!(manifest.validate().is_err());
     }
 
-    #[test]
-    fn release_inputs_follow_only_selected_targets() {
-        let manifest:Manifest=serde_json::from_str(include_str!("../../../.factory/release.json")).unwrap();
-        manifest.validate().unwrap();
-        let inputs=|server,play|manifest.selected_inputs(&manifest.values(Values::from([
-            ("DEPLOY_RS9TM".into(),json!(server)),
-            ("DEPLOY_RUNNER_LOCAL".into(),json!(true)),
-            ("DEPLOY_PLAY_INTERNAL".into(),json!(play)),
-        ])).unwrap()).into_iter().map(|input|input.key).collect::<Vec<_>>();
-        assert!(inputs(false,false).is_empty(),"Local Runner deployment must not read any remote or Android secrets");
-        assert_eq!(inputs(true,false),vec!["SSH_RS9TM_HOST","SSH_RS9TM_USER","SSH_RS9TM_PORT","SSH_RS9TM_KEY"]);
-        assert_eq!(inputs(false,true),vec!["ANDROID_PLAY_PUBLISHING","ANDROID_KEYSTORE_BASE64",
-            "ANDROID_STORE_PASSWORD","ANDROID_KEY_ALIAS"]);
-        let mut invalid=manifest.clone();
-        invalid.input_when.insert("NOT_DECLARED".into(),"DEPLOY_PLAY_INTERNAL".into());
-        assert!(invalid.validate().is_err());
-        let mut invalid=manifest;
-        invalid.input_when.insert("SSH_RS9TM_KEY".into(),"RESUME_TAG".into());
-        assert!(invalid.validate().is_err(),"Text fields cannot silently grant secret access");
-    }
 }
 
