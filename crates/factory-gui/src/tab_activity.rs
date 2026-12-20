@@ -251,7 +251,7 @@ mod tests {
         let queued = target(&app, &app.tabs[1], server(&app));
         let running = TabStatus { direct: None, intent_status: None, awaiting_title: false, session: TabSessionStatus::Working };
         let waiting = TabStatus { direct: None, intent_status: Some(TicketState::Backlog), awaiting_title: true, session: TabSessionStatus::Idle };
-        receive(&mut app, request, vec![(active, running), (queued, waiting)]);
+        receive(&mut app, request, vec![(active, running.clone()), (queued, waiting)]);
         let before = [icon(&app, 0), icon(&app, 1)];
         assert!(before[0].2);
         assert_eq!(before[1].0, egui_phosphor::regular::CLOCK);
@@ -303,7 +303,7 @@ mod tests {
         let status_target = app.tab_activity.tabs[0];
         assert_eq!(status_target.root, implementation.id);
         let running = TabStatus { direct: None, intent_status: Some(TicketState::InProgress), awaiting_title: false, session: TabSessionStatus::Working };
-        receive(&mut app, request, vec![(status_target, running)]);
+        receive(&mut app, request, vec![(status_target, running.clone())]);
         let before = icon(&app, 0);
         assert!(before.2);
 
@@ -342,7 +342,7 @@ mod tests {
         poll(&mut app, &ctx);
         let request = app.tab_activity.request;
         let working = TabStatus { direct: None, intent_status: None, awaiting_title: false, session: TabSessionStatus::Working };
-        receive(&mut app, old_request, vec![(old, working)]);
+        receive(&mut app, old_request, vec![(old, working.clone())]);
         assert!(app.tab_activity.statuses.is_empty());
         receive(&mut app, request, vec![(current, working)]);
         assert!(icon(&app, 0).2);
