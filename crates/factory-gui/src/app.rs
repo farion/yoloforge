@@ -575,6 +575,23 @@ pub struct SessionTab {
 }
 
 impl SessionTab {
+    pub(crate) fn follow_phase_continuation(&mut self, snapshot: &Snapshot) {
+        if self.intent.is_none() || self.phase_log.is_some() { return; }
+        let Some(selected) = self.selected_execution else { return; };
+        let commands = || snapshot.commands.iter().chain(self.phase_commands.values());
+        let Some(current) = commands().find(|command| command.id == selected) else { return; };
+        let stage = intent_run_stage(current);
+        if !matches!(stage, "Implementer" | "Discussion" | "Reviewer") { return; }
+        // Phase attempts are conversations, not individual turns. Their tabs
+        // already display the latest turn per root; the result and composer
+        // must use that same execution without resetting the viewport.
+        if let Some(latest) = commands().filter(|command| command.kind == CommandKind::RunAgent
+            && command.session_root() == self.root && intent_run_stage(command) == stage)
+            .max_by_key(|command| (command.created_unix_ms, command.id)) {
+            self.selected_execution = Some(latest.id);
+        }
+    }
+
     fn remember_phases(&mut self,commands: impl IntoIterator<Item=RunnerCommand>) {
         for command in commands {
             if command.kind==CommandKind::RunAgent {self.phase_commands.insert(command.id,command);}

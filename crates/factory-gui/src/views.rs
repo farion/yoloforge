@@ -2713,6 +2713,9 @@ impl App {
     }
 
     fn session_header(&mut self, ui: &mut egui::Ui, index: usize) {
+        if let Some(snapshot) = self.snapshot.as_deref() {
+            self.tabs[index].follow_phase_continuation(snapshot);
+        }
         let agent_actions = crate::project_agents::session_actions(self, ui, index);
         let tab = &self.tabs[index];
         let snapshot = self.snapshot.clone();
