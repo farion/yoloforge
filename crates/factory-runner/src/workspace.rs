@@ -855,6 +855,13 @@ pub(crate) fn chat_workspace(command: &RunnerCommand) -> Result<Workspace> {
     };
     let path = Path::new(&workspace.path);
     ensure!(path.is_absolute() && path.is_dir(), "Chat requires an existing absolute checkout directory");
+    if path.parent().and_then(Path::file_name).is_some_and(|name|name == ".project-main") {
+        let head = fs::read_to_string(path.join(".git").join("HEAD"))
+            .context("Runner main checkout HEAD is unavailable")?;
+        ensure!(head.trim() == format!("ref: refs/heads/{}", spec.base_branch),
+            "Runner-Projektarbeitskopie ist nicht auf {}. Vorhandene Änderungen bleiben erhalten; den Branch im Runner prüfen.",
+            spec.base_branch);
+    }
     workspace.path = git_path(&path.canonicalize()?)?.into_owned();
     Ok(workspace)
 }

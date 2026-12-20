@@ -762,6 +762,17 @@ mod tests {
         assert!(!directory.join("private").exists());
         assert_eq!(factory_protocol::directs::runner_checkout(&git_path(&root).unwrap(), project),
             git_path(&directory).unwrap());
+        let command: RunnerCommand = serde_json::from_value(serde_json::json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+            "ownership_epoch":1,"kind":"run_agent","state":"pending","created_unix_ms":1,
+            "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"hello","profile":ExecutionProfile::default()},
+            "workspace_spec":{"project_id":project,"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
+                "base_branch":"main","setup":{"runner_id":RunnerId::new(),"repository_source":"",
+                    "repository_path":git_path(&directory).unwrap(),"service_registration":""}}
+        })).unwrap();
+        let workspace = crate::workspace::chat_workspace(&command).unwrap();
+        assert_eq!(workspace.path, git_path(&directory).unwrap());
+        assert!(workspace.base_commit.is_empty(), "Chat binding must not produce a Git snapshot");
 
         let second = commit_file(&source, "second", "confirmed\n");
         fetch(&cache, &source, &second).unwrap();
@@ -785,6 +796,9 @@ mod tests {
         assert_ne!(tip(&source, "HEAD"), personal_head);
         assert_eq!(fs::read(source.join("private")).unwrap(), b"personal draft\n");
         assert!(!root.join("worktrees").exists());
+        git(&directory, &["symbolic-ref", "HEAD", "refs/heads/other"]).unwrap();
+        assert!(crate::workspace::chat_workspace(&command).unwrap_err().to_string().contains("nicht auf main"));
+        assert_eq!(fs::read(directory.join("base")).unwrap(), b"chat draft\n");
     }
 
     #[test]

@@ -10,14 +10,16 @@ keine Deployments aus. Ein GitHub Release veröffentlicht lediglich Artefakte.
 ### Manuelle Chats ohne Scheduler-Sync-Abhängigkeit
 
 Ein neuer Chat auf einem ausdrücklich gewählten Runner benötigt keine frische
-Sync-Quittung des automatischen Schedulers mehr. Die Factory speichert den Prompt
-mit dem festgelegten Factory-Commit; vor der Workspace-Vorbereitung lädt der
-Runner fehlende Git-Objekte direkt aus der Factory. Verbindungsfehler werden mit
-demselben Auftrag erneut versucht, bevor ein Worktree oder Modellturn startet.
-Der Download verschiebt weder persönliche Branches noch bestehende Sessions und
-meldet keine persönliche Arbeitskopie als synchronisiert. Die automatische
-Intent-Zuteilung behält ihre bisherigen Sync-Prüfungen. Factory und Runner
-gemeinsam aktualisieren; Desktop und Android verwenden denselben API-Ablauf.
+Sync-Quittung des automatischen Schedulers und keinen `PrepareWorkspace`-Auftrag.
+Er verwendet die gemeinsame Main-Arbeitskopie des Projekts unter
+`<Runner-Arbeitsverzeichnis>/.project-main/<Projekt-ID>`, nicht eine persönliche
+GUI-Kopie oder einen Chat-Worktree. Die unabhängige Projektsynchronisierung
+richtet diese normale Arbeitskopie ein und aktualisiert saubere Main-Stände
+per Fast-forward. Vorhandene Änderungen werden nicht zurückgesetzt.
+Ein bereits gespeicherter Prompt startet automatisch, sobald die Arbeitskopie
+bereitsteht. Die automatische Intent-Zuteilung behält ihre bisherigen
+Sync-Prüfungen. Factory und Runner gemeinsam aktualisieren; Desktop und Android
+verwenden denselben API-Ablauf.
 
 ### Project Engineer auf der Factory
 
@@ -26,6 +28,10 @@ Project Engineer in der vorhandenen Factory-OpenCode-Laufzeit. Pro Projekt bleib
 ein dauerhaftes Repository unter `factory-engineer/<Projekt-ID>/repository` im
 Projekt-Git-Datenverzeichnis erhalten. Es gibt keinen Worktree pro Auftrag,
 keinen zusätzlichen Runner und keinen zusätzlichen Dienst.
+Neue Engineer-Prompts benötigen ebenfalls keine historische
+`PrepareWorkspace`-Quittung. Vor der nativen Zustellung wird dieselbe
+Main-Arbeitskopie geöffnet; ein sauberer älterer Stand wird auf Factory main
+vorgezogen, ohne unfertige Änderungen zu überschreiben.
 
 Desktop und Android zeigen für den Engineer **Factory** statt einer Runner-Auswahl.
 Offline-Laptops, fehlende Runner-Sync-Quittungen, andere Integrationen und noch
