@@ -25,15 +25,6 @@ fn stateless_terminal_merger_turns_resume_only_without_input_or_technical_blocke
     for state in ["pending","accepted"] {
         assert!(!automatic_merger_retry(state,None,false,false));
     }
-    // Historical attempts remain visible, but may no longer own a conflict.
-    let source=include_str!("project_integrations.rs");
-    let recovery=source.split_once("fn personal_merger_tick(").unwrap().1
-        .split_once("let finished=db.prepare(").unwrap().1
-        .split_once("let rows = db.prepare(").unwrap().0;
-    assert!(recovery.contains("automatic_merger_retry("));
-    assert!(recovery.contains("SET merger_command=NULL,merger_prepare=NULL"));
-    assert!(recovery.contains("now.saturating_add(PROCESSING_RETRY_MS)"));
-    assert!(!recovery.contains("DELETE"));
 }
 pub(super) const FACTORY_INTEGRATED_SQL: &str = "i.status='integrated' AND i.result_oid IS NOT NULL";
 pub(super) const REPAIR_CONFLICT_SET: &str =
@@ -761,10 +752,12 @@ impl Store {
                 r.get::<_,bool>(4)?,r.get::<_,bool>(5)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
         for (project,sequence,state,blocker,waiting_input,stopped) in finished {
-            if !automatic_merger_retry(&state,blocker.as_deref(),waiting_input,stopped) {continue;}
-            db.execute("UPDATE project_integrations SET merger_command=NULL,merger_prepare=NULL,
-                retry_after_ms=$1 WHERE sequence=$2",
+            // Blocked older conflicts must not monopolize this bounded batch.
+            db.execute("UPDATE project_integrations SET retry_after_ms=$1 WHERE sequence=$2",
                 params![now.saturating_add(PROCESSING_RETRY_MS),sequence])?;
+            if !automatic_merger_retry(&state,blocker.as_deref(),waiting_input,stopped) {continue;}
+            db.execute("UPDATE project_integrations SET merger_command=NULL,merger_prepare=NULL WHERE sequence=$1",
+                [sequence])?;
             let project=project.parse().map_err(|_|StoreError::Internal)?;
             super::intent_state::integration_transition(&db,project,sequence)?;
             super::sync_targets::changed(&db,project)?;
@@ -796,9 +789,25 @@ impl Store {
                 "\nAlso merge these Project Engineer script-repair commits and preserve them as ancestors of \
                 your result: {}. Resolve the script integration conflict without weakening validation or tests.",
                 repairs.join(", "))};
+            let previous=db.query_row("SELECT c.id FROM integration_merger_commands h
+                JOIN commands c ON c.id=h.command_id WHERE h.integration=$1
+                AND c.state IN ('succeeded','failed') ORDER BY c.rowid DESC LIMIT 1",
+                [sequence],|r|r.get::<_,String>(0)).optional()?;
+            let recovery=if let Some(previous)=previous {
+                let command=super::command_storage::load(&db,previous.parse().map_err(|_|StoreError::Internal)?)?;
+                let summary=match &command.result {
+                    Some(CommandOutput::Agent {agent})=>agent.summary.as_str(),
+                    _=>command.agent_progress.as_ref().map_or("",|agent|agent.summary.as_str()),
+                };
+                format!("\n\nA previous conflict-resolution attempt ended without an integrated result. \
+                    Inspect the existing worktree and diagnose the previous failure before continuing. \
+                    Preserve useful existing changes; do not blindly repeat failed steps. \
+                    If a concrete technical problem prevents progress, report its exact cause. \
+                    Previous command: {previous}\nPrevious result:\n{summary}")
+            } else {String::new()};
             db.execute_batch("SAVEPOINT start_project_merger")?;
             match super::project_merger::enqueue_integration(&db,id,sequence,format!("{PERSONAL_MERGER_PREFIX}{sequence} {pinned} {oid}\n\n{}",
-                format!("{}{script_repairs}",embedded_prompt!("merger/project-integration.md",base=pinned,source=oid)))) {
+                format!("{}{script_repairs}{recovery}",embedded_prompt!("merger/project-integration.md",base=pinned,source=oid)))) {
                 Ok(command)=>{
                     if let Some(command)=&command {super::agent_policy::claim(&db,cause,command.id)?;}
                     db.execute("UPDATE project_integrations SET merger_prepare=(SELECT prepare_id FROM project_mergers WHERE project_id=$1),

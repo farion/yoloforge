@@ -51,6 +51,10 @@ fn repair_available(authorization: Option<u64>, recorded: Option<Option<u64>>) -
     recorded.is_none_or(|used|used!=authorization)
 }
 
+fn continuing_repair(cause: Repair) -> bool {
+    matches!(cause,Repair::Integration(_))
+}
+
 pub(super) fn claim(tx: &Transaction<'_>, cause: Repair, command: CommandId) -> Result<()> {
     let (ticket,release,integration)=cause.columns();
     if tx.execute("INSERT INTO agent_repair_attempts(command_id,ticket_id,release_id,integration,authorization_sequence)
@@ -180,10 +184,6 @@ pub(super) fn permitted(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
 pub(super) fn stop(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
     let reason="Automatischer Agentenlauf beendet: kein freigegebener auftragsbezogener Auslöser. Arbeitsstand und Verlauf bleiben erhalten.";
     stop_with_reason(tx,command,reason)
-}
-
-fn continuing_repair(cause: Repair) -> bool {
-    matches!(cause,Repair::Integration(_))
 }
 
 pub(super) fn stop_with_reason(tx: &Transaction<'_>, command: &RunnerCommand, reason: &str) -> Result<()> {
