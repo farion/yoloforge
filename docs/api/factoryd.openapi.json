@@ -41349,6 +41349,28 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
       },
+      "protocol.desktop_reads.DirectTabActivity": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/protocol.interactive.InteractiveState"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
       "protocol.desktop_reads.DirectsAttention": {
         "type": "string",
         "enum": [
@@ -42203,6 +42225,16 @@
           },
           "session": {
             "$ref": "#/components/schemas/protocol.desktop_reads.TabSessionStatus"
+          },
+          "direct": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.desktop_reads.DirectTabActivity"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
