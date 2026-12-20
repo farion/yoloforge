@@ -1036,6 +1036,7 @@ const STOPPED_RECOVERY_CANDIDATES: &str =
               WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued')
                AND t.status<>'state_unresolved'
                AND c.state='failed' AND c.kind='run_agent'
+               AND COALESCE(ca.role,'') IN ('','implementer') AND NOT COALESCE(ca.read_only,false)
                 AND (cr.session_stopped OR (
                     cr.agent_summary_utf8=convert_to($3,'UTF8')
                     AND EXISTS(SELECT 1 FROM
