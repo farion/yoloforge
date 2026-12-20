@@ -29,7 +29,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 151;
+pub const SCHEMA_VERSION: u32 = 152;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;

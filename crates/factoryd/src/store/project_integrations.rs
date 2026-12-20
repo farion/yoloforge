@@ -5,6 +5,11 @@ use std::path::Path;
 
 const FIELDS: &str = "sequence,source,command_id,oid,status,base_oid,resolution_oid,result_oid";
 pub(super) const PROCESSING_RETRY_MS:u64=30_000;
+
+fn automatic_merger_retry(state: &str, blocker: Option<&str>, waiting_input: bool, stopped: bool) -> bool {
+    matches!(state,"failed"|"succeeded") && !waiting_input && !stopped
+        && blocker.is_none_or(|code|!super::factory_merger::blocker_requires_input(code))
+}
 pub(super) const FACTORY_INTEGRATED_SQL: &str = "i.status='integrated' AND i.result_oid IS NOT NULL";
 pub(super) const REPAIR_CONFLICT_SET: &str =
     "status='conflict',merger_command=NULL,merger_prepare=NULL,retry_after_ms=0";
@@ -708,6 +713,33 @@ impl Store {
             .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
         for (project,sequence) in restored {
+            let project=project.parse().map_err(|_|StoreError::Internal)?;
+            super::intent_state::integration_transition(&db,project,sequence)?;
+            super::sync_targets::changed(&db,project)?;
+        }
+        // A terminal command is history, not an owner of unfinished work.
+        // Recover legacy parked conflicts as well as newly failed turns, while
+        // retaining their worktree, journal and command history. Never override
+        // a native question, explicit interruption or concrete technical fault.
+        let finished=db.prepare("SELECT i.project_id,i.sequence,c.state,e.blocker,
+                EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected')),
+                EXISTS(SELECT 1 FROM session_interrupts s WHERE s.command_id=c.id)
+                    OR EXISTS(SELECT 1 FROM agent_policy_stops s WHERE s.command_id=c.id)
+            FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
+            JOIN commands c ON c.id=i.merger_command
+            LEFT JOIN factory_merger_executions e ON e.command_id=c.id
+            WHERE i.status='conflict' AND NOT p.paused AND i.retry_after_ms<=$1
+                AND c.state IN ('succeeded','failed')
+            ORDER BY i.sequence LIMIT 16 FOR UPDATE OF i")?
+            .query_map([now],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,
+                r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,
+                r.get::<_,bool>(4)?,r.get::<_,bool>(5)?)))?
+            .collect::<pg::Result<Vec<_>>>()?;
+        for (project,sequence,state,blocker,waiting_input,stopped) in finished {
+            if !automatic_merger_retry(&state,blocker.as_deref(),waiting_input,stopped) {continue;}
+            db.execute("UPDATE project_integrations SET merger_command=NULL,merger_prepare=NULL,
+                retry_after_ms=$1 WHERE sequence=$2",
+                params![now.saturating_add(PROCESSING_RETRY_MS),sequence])?;
             let project=project.parse().map_err(|_|StoreError::Internal)?;
             super::intent_state::integration_transition(&db,project,sequence)?;
             super::sync_targets::changed(&db,project)?;
