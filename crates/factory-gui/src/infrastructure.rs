@@ -1819,11 +1819,7 @@ mod tests {
         let restart: Rect = ctx.data_mut(|d| d.get_temp(key)).unwrap();
         let remove: Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-local-runner-remove", id)))).unwrap();
         assert!(!restart.intersects(remove), "Restart and removal must have separate hit targets");
-        crate::tests::assert_server_compatibility_tooltip(&ctx, restart.center(), |events| render(&mut app, events));
-        let _ = render(&mut app, crate::tests::click_events(restart.center()));
-        assert!(app.dialog.is_none(), "Clicking the disabled restart icon must not open another dialog (Runner details open: {})",
-            matches!(app.dialog, Some(crate::dialogs::Dialog::RunnerDetails(_))));
-        let _ = render(&mut app, vec![]);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.clear();
         let _ = render(&mut app, crate::tests::click_events(restart.center()));
         assert!(matches!(app.dialog, Some(crate::dialogs::Dialog::RestartLocalRunner { id: selected, .. }) if selected == id));
         assert!(!app.local_runners_busy);

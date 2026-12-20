@@ -111,12 +111,15 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("private");
         let path = root.join("control.json");
+        let instance=factory_core::InstanceId::new();
         let args = Args::try_parse_from([
             "factory-runner",
             "--id",
             &factory_core::RunnerId::new().to_string(),
             "--name",
             "test",
+            "--instance-id",
+            &instance.to_string(),
             "--journal",
             root.join("runner.sqlite3").to_str().unwrap(),
             "--control-file",
@@ -126,6 +129,8 @@ mod tests {
         let control = listen(&args).await.unwrap();
         assert!(listen(&args).await.is_err());
         let mut endpoint: Endpoint = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(endpoint.instance_id.as_deref(),Some(instance.to_string().as_str()),
+            "Restart confirmation must use local instance identity, without Factory permission");
         let task = tokio::spawn(async move { serve(&control).await });
         let endpoint = tokio::task::spawn_blocking(move || {
             endpoint.request("ping").unwrap();

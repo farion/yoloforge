@@ -11,6 +11,18 @@ GUI und Runner verwenden beim Server-Upgrade die bereits vorhandenen
 Main-Sync- und Release-Endpunkte. Ein neuer Tag-Endpunkt ist keine Voraussetzung
 für die Veröffentlichung des Updates oder den Release-Start.
 
+### Lokalen Runner ohne Neustartsperre ersetzen
+
+Ein ausdrücklich angeforderter Runner-Neustart ist eine lokale Prozessaktion.
+Aufträge, wartende Eingaben, pausierte Sessions, eine fehlende Factory-Verbindung
+oder die Factory-Rolle verhindern ihn nicht. Die GUI beendet ausschließlich den
+über seine lokale Steuerung identifizierten Runner und startet die aktuelle
+Programmdatei mit derselben Runner-ID, demselben Zugang und demselben Journal.
+Laufende Arbeit wird dabei unterbrochen und anschließend wieder aufgenommen.
+Die neue Prozessinstanz wird lokal bestätigt; eine Factory-Freigabe ist nicht
+erforderlich. Migration 151 entfernt die bisherige Neustart-Lease-Tabelle und
+deren veraltete Reservierungen. Die bisherigen Sperr-Endpunkte entfallen.
+
 ### Versionscommits nach Factory main zurückführen
 
 Release-Skripte laufen in einem erhaltenen, isolierten Release-Checkout. Ein
