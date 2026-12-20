@@ -3,6 +3,7 @@
     <string name="content_loading">Inhalte werden geladen …</string>
     <string name="engineer_clear_title">Neue Engineer-Session</string>
     <string name="engineer_clear_action">Neue Session</string>
+    <string name="engineer_reset_saved">Engineer-Kontext zurückgesetzt. Workspace und bisherige Sessions bleiben erhalten.</string>
     <string name="engineer_clear_confirmation">Die laufende Engineer-Arbeit wird beendet und wartende Nachrichten werden verworfen. Die neue Session nutzt denselben Workspace. Bisherige Sessions sowie Dateien, Prüf- und Release-Protokolle bleiben erhalten.</string>
     <string name="prompt_delivery_action">Zustellaktion</string>
     <string name="prompt_delivery_pending">Die Zustellaktion wird verarbeitet.</string>

@@ -48,7 +48,9 @@ fn stateless_engineer_cleanup_and_worker_share_canonical_publication_sources() {
     assert!(ENGINEER_PUBLICATION_FACTS.ends_with("ORDER BY c.rowid"));
     let source=include_str!("project_agents.rs").split("pub fn delete_project_agent_sessions").nth(1).unwrap()
         .split("pub fn next_project_agent_session_deletion").next().unwrap();
-    assert!(source.contains("project_checks::pending_engineer_publications(tx, project, None)"));
+    assert!(source.contains("factory_engineer::reset(tx,project,body.request_id)"));
+    assert!(ENGINEER_PUBLICATION_FACTS.contains("c.runner_id<>$3"),
+        "A native Factory conversation never waits for legacy Runner publication");
 }
 
 // Validation downloads the immutable candidate into its own temporary checkout.

@@ -3029,7 +3029,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         dialog.show();
     }
     private void openAgentSession(String project,String role,String name,JSONObject row,List<JSONObject> sessions){
-        if(ProjectEngineer.isEngineer(role)){openProjectEngineer(project);return;}
+        JSONObject currentEngineer=ProjectEngineer.direct(array("directs"),project);
+        if(ProjectEngineer.isEngineer(role)&&row.optString("root").equals(IntentFlow.field(currentEngineer,"root_command_id"))){
+            openProjectEngineer(project);return;
+        }
         String root=row.optString("root"), id=row.optString("latest");
         Runnable open=()->openAgentSession(project,role,name,row,sessions);
         if(!selectedContext(null,root,"OpenCode",this::projectAgents,open))return;
@@ -3057,16 +3060,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             .setNegativeButton("Schließen",null).show();
     }
     private ImageButton addAgentSessionCleanup(LinearLayout header,String project,String role){
-        showAgentCleanupNotice(project,role);
+        if(!"engineer".equals(role))showAgentCleanupNotice(project,role);
         String title="engineer".equals(role)?getString(R.string.engineer_clear_title)
             :"merger".equals(role)?"Integrator-Verlauf leeren":"Alte Sessions löschen";
-        ImageButton delete=iconButton(header,R.drawable.ic_trash,title,()->compactConfirmation(title,
+        ImageButton delete=iconButton(header,"engineer".equals(role)?R.drawable.ic_hard_hat:R.drawable.ic_trash,title,()->compactConfirmation(title,
             ("engineer".equals(role)
                 ?getString(R.string.engineer_clear_confirmation)
                 :"merger".equals(role)?"Beendete Integrator-Sessions und der Projektverlauf werden geleert. Laufende Arbeit ist geschützt. Intent-, Prüf- und Git-Protokolle bleiben erhalten."
                 :"Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten."),
                 "engineer".equals(role)?getString(R.string.engineer_clear_action):"Löschen",()->{
-                try{write("/v1/projects/"+project+"/agents/"+role+"/cleanup",newRequest());}
+                try{write("/v1/projects/"+project+"/agents/"+role+("engineer".equals(role)?"/reset":"/cleanup"),newRequest());}
                 catch(Exception failure){toast("Löschauftrag konnte nicht gespeichert werden.");}
             }));
         delete.setEnabled(online);
@@ -3107,6 +3110,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void loadEngineerSessionActions(LinearLayout header,String project,String root){
         addAgentSessionCleanup(header,project,"engineer");
+        iconButton(header,R.drawable.ic_list_checks,"Sessions auswählen",()->{
+            int started=generation;
+            readProjectAgents(project,started,data->{
+                List<JSONObject> sessions=new ArrayList<>(records(data.optJSONArray("sessions")));
+                sessions.removeIf(s->!"engineer".equals(s.optString("role")));
+                JSONObject selected=sessions.stream().filter(s->root.equals(s.optString("root"))).findFirst().orElse(null);
+                showAgentSessionPicker(project,"engineer","Engineer",selected,sessions);
+            },()->toast(getString(R.string.project_agent_load_failed)));
+        });
     }
     private void openIntentIntegration(JSONObject ticket,Runnable back){
         IntentFlow.PhaseTab phase=new IntentFlow(snapshot).integrationTab(ticket);
@@ -5386,8 +5398,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ()->session(find("commands",selectedRun),selectedTicket==null?null:find("tickets",selectedTicket),back,implementationRevision)))return;
         if(ticket==null&&"release-agent".equals(IntentFlow.role(latest))){
             JSONObject engineerProject=commandProject(latest);
-            if(engineerProject!=null)openProjectEngineer(engineerProject.optString("id"));
-            return;
+            JSONObject engineer=engineerProject==null?null:ProjectEngineer.direct(array("directs"),engineerProject.optString("id"));
+            if(IntentFlow.root(latest).equals(IntentFlow.field(engineer,"root_command_id"))){
+                openProjectEngineer(engineerProject.optString("id"));return;
+            }
         }
         if(ticket!=null)try{
             viewQuery=intentSessionQuery(selectedTicket,latest==null?null:IntentFlow.root(latest));viewKey="";
@@ -7706,7 +7720,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         boolean create=path.equals("/v1/projects"), releaseMutation=releaseMutationPath(path);
         boolean directArchive="POST".equals(method)&&path.matches("/v1/directs/[^/]+/archive");
         boolean mergerPrompt=ProjectAutomation.mergerPrompt(path),mergerRetry=ProjectAutomation.mergerRetry(path);
-        boolean agentCleanup=path.startsWith("/v1/projects/")&&path.contains("/agents/")&&path.endsWith("/cleanup");
+        boolean agentCleanup=path.startsWith("/v1/projects/")&&path.contains("/agents/")
+            &&(path.endsWith("/cleanup")||path.endsWith("/engineer/reset"));
         boolean projectMutation=create||path.startsWith("/v1/projects/")&&!releaseMutation&&!mergerPrompt&&!mergerRetry&&!agentCleanup&&!ProjectSync.targetRemoval(method,path);
         JSONObject result;
         try{result=new Outbox(vault).send(client,reconcile);}
@@ -7764,9 +7779,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(agentCleanup){
             ui(()->{if(generation==started){
                 loading(false);
-                if(path.endsWith("/agents/engineer/cleanup")){
+                if(path.endsWith("/agents/engineer/cleanup")||path.endsWith("/agents/engineer/reset")){
                     if(liveConversation!=null)liveConversation.requestSnapshot();
-                    toast("Engineer-Aufräumauftrag angenommen. Der Verlauf wird aktualisiert.");
+                    toast(getString(R.string.engineer_reset_saved));
                 }else if(path.endsWith("/agents/merger/cleanup")){
                     if(mergerTimeline!=null)mergerTimeline.page(0);
                 }else{projectAgents();toast("Aufräumauftrag gespeichert.");}

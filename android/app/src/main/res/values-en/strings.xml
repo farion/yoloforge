@@ -4,6 +4,7 @@
     <string name="select_mcps">Select MCPs</string>
     <string name="engineer_clear_title">New Engineer session</string>
     <string name="engineer_clear_action">New session</string>
+    <string name="engineer_reset_saved">Engineer context reset. Workspace and previous sessions are preserved.</string>
     <string name="engineer_clear_confirmation">Running Engineer work is stopped and queued messages are discarded. The new session uses the same workspace. Previous sessions, files, validation and release logs are preserved.</string>
     <string name="prompt_delivery_action">Delivery action</string>
     <string name="prompt_delivery_pending">Processing delivery action.</string>
