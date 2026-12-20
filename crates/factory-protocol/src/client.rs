@@ -403,24 +403,40 @@ impl FactoryClient {
             let request=self.bundles.request(method,&endpoint);
             match runner {Some((_,reg))=>request.header(RUNNER_HEADER,reg.to_string()),None=>request}
         };
-        let mut remote:tags::Tags=Self::decode(request(reqwest::Method::GET).send().await).await?;
+        let mut remote:project_sync::TagState=Self::decode(request(reqwest::Method::GET).send().await).await?;
         let path=repo.to_path_buf();
         let local=tokio::task::spawn_blocking(move ||tags::list(&path,git)).await??;
-        let outgoing=tags::additions(&local,&remote)?;
+        let outgoing=tags::additions(&local,&remote.tags)?;
         // Check both directions before writing any tags.
-        tags::additions(&remote,&local)?;
+        tags::additions(&remote.tags,&local)?;
         if !outgoing.is_empty() {
-            let path=repo.to_path_buf();
-            let (_directory,bundle)=tokio::task::spawn_blocking(move ||tags::bundle(&path,&outgoing,git)).await??;
-            let file=tokio::fs::File::open(&bundle).await?;
-            remote=Self::decode(request(reqwest::Method::PUT)
-                .header(header::CONTENT_LENGTH,file.metadata().await?.len()).body(file).send().await).await?;
+            let missing:tags::Tags=Self::decode(request(reqwest::Method::PATCH).json(&outgoing).send().await).await?;
+            if !missing.is_empty() {
+                let path=repo.to_path_buf();
+                let base=remote.head.clone();
+                let (_directory,bundle)=tokio::task::spawn_blocking(move ||tags::bundle(&path,&missing,Some(&base),git)).await??;
+                let file=tokio::fs::File::open(&bundle).await?;
+                remote=Self::decode(request(reqwest::Method::PUT)
+                    .header(header::CONTENT_LENGTH,file.metadata().await?.len()).body(file).send().await).await?;
+            }
         }
-        let incoming=tags::additions(&remote,&local)?;
+        let incoming=tags::additions(&remote.tags,&local)?;
+        let path=repo.to_path_buf();
+        let wanted=incoming.clone();
+        let known=tokio::task::spawn_blocking(move || -> Result<tags::Tags> {
+            let available=tags::available(&path,&wanted,git);
+            tags::publish(&path,&available,git)?;
+            Ok(available)
+        }).await??;
+        let incoming=tags::additions(&incoming,&known)?;
         if !incoming.is_empty() {
             let directory=tempfile::tempdir()?;
             let bundle=directory.path().join("tags.bundle");
-            let mut response=request(reqwest::Method::POST).json(&incoming).send().await?.error_for_status()?;
+            let path=repo.to_path_buf();
+            let base=remote.head.clone();
+            let from=tokio::task::spawn_blocking(move ||git(&path,&["cat-file","-e",&base]).ok().map(|_|base)).await?;
+            let selected=project_sync::TagDownload {tags:incoming.clone(),from};
+            let mut response=request(reqwest::Method::POST).json(&selected).send().await?.error_for_status()?;
             let mut file=tokio::fs::File::create_new(&bundle).await?;
             let mut size=0u64;
             while let Some(chunk)=tokio::time::timeout(Duration::from_secs(60),response.chunk()).await?? {
