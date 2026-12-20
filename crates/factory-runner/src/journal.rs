@@ -528,7 +528,9 @@ impl Journal {
                   AND (a.finished=0 OR a.supplement_scan_complete=0
                     OR EXISTS(SELECT 1 FROM archive_blobs b WHERE b.command_id=c.id AND b.received<b.bytes))
                   AND a.retry_after_ms<=?1
-                  ORDER BY CASE WHEN a.finished=0
+                   ORDER BY CASE WHEN a.finished=0 AND a.final_scan=0
+                       AND i.agent_role='direct' AND e.prompt_attempted=1 THEN -1
+                       WHEN a.finished=0
                       AND (COALESCE(i.agent_discussion,0)=1 OR e.prompt_attempted=0)
                       THEN 0 ELSE 1 END,
                       a.retry_after_ms,c.rowid,c.id LIMIT 1",

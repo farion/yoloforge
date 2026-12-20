@@ -71,9 +71,7 @@ pub(crate) async fn backfill_record(
         return Ok(());
     }
     let outcome = match crate::setup::effective(args, &record.command) {
-        Ok(effective) => match if journal.has_conversation_archive(record.command.id) {
-            crate::conversation_archive::deliver(factory, journal, &mut record, &effective, registration).await
-        } else { step(factory, journal, &mut record, &effective, registration).await } {
+        Ok(effective) => match backfill_step(factory, journal, &mut record, &effective, registration).await {
             Ok(done) => archive_decision(journal, &mut record, &effective).await.map(|_| done),
             Err(error) => Err(error),
         },
@@ -103,6 +101,20 @@ pub(crate) async fn backfill_record(
         tokio::task::block_in_place(|| journal.remove_conversation_archive(record.command.id))?;
     }
     Ok(())
+}
+
+async fn backfill_step(factory: &FactoryClient, journal: &Journal, record: &mut Record,
+    args: &Args, registration: RegistrationId) -> Result<bool> {
+    if journal.has_conversation_archive(record.command.id) {
+        return crate::conversation_archive::deliver(factory, journal, record, args, registration).await;
+    }
+    // Older Runners could close a turn with only a streaming prefix uploaded.
+    // Repair the native tail before walking any history. The final-scan cursor
+    // records that history has started, so this is not another polling loop.
+    if !record.archive.finished && !record.archive.final_scan {
+        publish_live_tail(factory, journal, record, args, registration).await?;
+    }
+    step(factory, journal, record, args, registration).await
 }
 
 fn deferred_backfill(journal: &Journal, id: CommandId, now: u64, error: &anyhow::Error) -> Result<Record> {
@@ -287,11 +299,11 @@ async fn step_native(
                 .all(|b| b.offset == b.file.bytes));
     }
     let final_result = record.result.is_some();
-    let live_sample = !final_result && (terminal_tail || streams_live_output(&record.command));
+    let live_sample = terminal_tail || !final_result && streams_live_output(&record.command);
     if !live_sample && !crate::archive_blobs::step(factory, journal, record, registration).await? {
         return Ok(false);
     }
-    if final_result && !record.archive.final_scan {
+    if final_result && !terminal_tail && !record.archive.final_scan {
         record.archive.final_scan = true;
         record.archive.next = None;
         tokio::task::block_in_place(|| journal.save(record))?;
@@ -392,8 +404,8 @@ pub(crate) async fn publish_live_tail(
     factory: &FactoryClient, journal: &Journal, record: &mut Record,
     args: &Args, registration: RegistrationId,
 ) -> Result<()> {
-    ensure!(record.result.is_none() && record.command.kind == CommandKind::RunAgent,
-        "Live tail must precede the command result");
+    ensure!(record.command.kind == CommandKind::RunAgent,
+        "Native tail requires an agent execution");
     if record.archive.pending.is_some() {
         step(factory, journal, record, args, registration).await?;
     }
