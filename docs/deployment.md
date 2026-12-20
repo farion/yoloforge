@@ -70,6 +70,15 @@ Project Engineer in der vorhandenen Factory-OpenCode-Laufzeit. Pro Projekt bleib
 ein dauerhaftes Repository unter `factory-engineer/<Projekt-ID>/repository` im
 Projekt-Git-Datenverzeichnis erhalten. Es gibt keinen Worktree pro Auftrag,
 keinen zusätzlichen Runner und keinen zusätzlichen Dienst.
+Die zentrale OpenCode-Laufzeit behält ihre deaktivierte Projekt-Konfigurationssuche.
+Factory-generierte Agenten-, Provider- und Tool-Konfigurationen werden pro
+kanonischem Workspace ausdrücklich aus dem privaten Laufzeitverzeichnis
+`config/opencode/locations/<Workspace-Hash>.json` geladen. Eine `opencode.json`
+neben dem Repository reicht dafür nicht aus. Repository- und Elternkonfigurationen
+werden dadurch nicht als zentrale Dienstkonfiguration freigegeben.
+Vor dem Session-Start beziehungsweise Agentwechsel prüft der Worker die native
+Engineer-Registrierung am konkreten Workspace. Während einer noch ausstehenden
+Konfigurationsübernahme wird kein Modellprompt eingereicht.
 Neue Engineer-Prompts benötigen ebenfalls keine historische
 `PrepareWorkspace`-Quittung. Vor der nativen Zustellung wird dieselbe
 Projektworkspace geöffnet. Folgeprompts lösen keinen Git-Aufruf aus: kein Fetch,
