@@ -101,6 +101,18 @@ pub(crate) fn session(app: &App, index: usize) -> Option<TabSessionStatus> {
         .filter(|_| read.server == Some(server)).map(|summary| summary.session)
 }
 
+/// Only an explicit write receipt invalidates a status observation. Loading or
+/// switching views must never do so.
+pub(crate) fn prompt_accepted(app: &mut App, root: CommandId) {
+    let read=&mut app.tab_activity;
+    let affected=app.tabs.iter().filter(|tab|tab.root==root || tab.direct_id==Some(root))
+        .filter_map(|tab|tab.direct_id).collect::<Vec<_>>();
+    read.statuses.retain(|target,_|target.root!=root && !affected.contains(&target.root));
+    read.request=read.request.wrapping_add(1);
+    read.loading=false;
+    read.polled=None;
+}
+
 pub(crate) fn direct_status(app: &App, index: usize) -> Option<SessionTabStatus> {
     let server=server(app)?;
     let read=&app.tab_activity;
@@ -635,7 +647,9 @@ mod tests {
         let request = ready_read(&mut app);
         let active = target(&app, &app.tabs[0], server(&app));
         receive(&mut app, request, vec![(active, TabStatus {
-            direct: None, intent_status: None, awaiting_title: false, session: TabSessionStatus::Working,
+            direct: Some(factory_protocol::desktop_reads::DirectTabActivity {command_id:Some(root),
+                state:factory_protocol::interactive::InteractiveState::Working}),
+            intent_status: None, awaiting_title: false, session: TabSessionStatus::Working,
         })]);
         check(&mut app, crate::tr!("Antwort entsteht …"), true);
         assert_eq!(app.submitted_session_prompts(0)[&1].1, BLUE);
@@ -657,8 +671,9 @@ mod tests {
             sequence, message, captured_unix_ms: sequence, sample_revision: 1,
         });
         app.tabs[0].archives.insert(root, vec![message(1, json!({"type":"idle","outcome":"succeeded"}))]);
-        // A completed current turn must stop the dots even before the Runner
-        // publishes its terminal command progress.
+        // Loading terminal transcript content is not a live status update.
+        check(&mut app, crate::tr!("Antwort entsteht …"), true);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state=CommandState::Succeeded;
         check(&mut app, crate::tr!("Bereit"), false);
         receive(&mut app, request, vec![(active, TabStatus {
             direct: None, intent_status: None, awaiting_title: false, session: TabSessionStatus::WaitingRunner,

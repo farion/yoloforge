@@ -789,12 +789,16 @@ mod tests {
             entry(1, json!({"type":"user"})),
             entry(2, json!({"type":"idle","outcome":"failed","error":{"message":"Expected JSON value"}})),
         ]);
+        assert!(app.top_tab_status(index).working,"Loading an archived failure cannot change live activity");
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state=CommandState::Failed;
         let failed = app.top_tab_status(index);
         assert_eq!(failed.label.as_deref(), Some(crate::tr!("Fehlgeschlagen")));
         assert_eq!(failed.color, RED);
         assert!(!failed.working);
         app.tabs[index].archives.get_mut(&command_id).unwrap().push(entry(3, json!({"type":"user"})));
-        assert!(app.top_tab_status(index).working, "an older failure cannot end a newer prompt");
+        assert!(!app.top_tab_status(index).working, "Loading a user message cannot restart a failed execution");
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state=CommandState::Accepted;
+        assert!(app.top_tab_status(index).working);
 
         std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.clear();
         let snapshot = app.snapshot.as_deref().unwrap();

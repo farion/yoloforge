@@ -1222,7 +1222,14 @@ impl App {
         }
         // Legacy server fallback uses command/queue facts, never whichever
         // transcript happens to be loaded in the active view.
-        crate::directs::status(s,direct,self.online,sending,false)
+        let current=crate::directs::status(s,direct,self.online,sending,false);
+        if self.online && !sending && current.color==GREEN
+            && self.queued_session_prompts.iter().any(|((root,_),(_,execution,_))|
+                (*root==direct.id || Some(*root)==direct.root_command_id)
+                    && (execution.is_none() || *execution!=direct.current_command_id)) {
+            return crate::directs::activity(crate::tr!("Antwort wird vorbereitet …"),BLUE,true);
+        }
+        current
     }
 
     fn header_tab_status(&self, index: usize) -> design::SessionTabStatus {

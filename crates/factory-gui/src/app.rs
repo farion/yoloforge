@@ -3866,7 +3866,8 @@ impl App {
                                                      self.queued_session_prompts.retain(|(session, _), (_, command, _)|
                                                          *session != direct.id || command.is_some());
                                                  }
-                                                 self.queued_session_prompts.insert((direct.id, id), (None, execution, prompt));
+                                                  self.queued_session_prompts.insert((direct.id, id), (None, execution, prompt));
+                                                  crate::tab_activity::prompt_accepted(self,direct.id);
                                              }
                                         }
                                         self.settings.session_prompts.retain(|saved|
