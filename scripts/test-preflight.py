@@ -300,6 +300,32 @@ class PreflightTests(unittest.TestCase):
         }, clear=True):
             self.assertEqual(preflight.check_environment(), {"PATH": "/tools"})
 
+    def test_native_release_receipt_does_not_authorize_android(self):
+        spec = importlib.util.spec_from_file_location(
+            "release_check", Path(__file__).with_name("release-check.py"))
+        release = importlib.util.module_from_spec(spec)
+        with patch.dict("sys.modules", {"preflight": preflight}):
+            spec.loader.exec_module(release)
+        with tempfile.TemporaryDirectory() as raw:
+            proof = Path(raw) / "yoloforge-release-check.json"
+            proof.write_text(preflight.json.dumps({
+                "commit": "a" * 40, "policy": release.POLICY, "complete": True,
+                "scopes": ["source", "native"],
+            }))
+            for args, accepted in [
+                (["--scope", "source", "--scope", "native"], True),
+                (["--scope", "android"], False), ([], False),
+            ]:
+                with self.subTest(args=args), \
+                     patch.object(release, "git", side_effect=["a" * 40, raw]), \
+                     patch("sys.argv", ["release-check.py", "--require", *args]), \
+                     patch("sys.stdout", new_callable=io.StringIO):
+                    if accepted:
+                        release.main()
+                    else:
+                        with self.assertRaises(SystemExit):
+                            release.main()
+
     def test_windows_native_tool_cwd_drops_only_the_extended_path_prefix(self):
         cases = [
             (r"\\?\C:\runner\assigned worktree", r"C:\runner\assigned worktree"),

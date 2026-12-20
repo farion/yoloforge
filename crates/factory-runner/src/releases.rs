@@ -869,6 +869,9 @@ mod tests {
             "commit", "-m", "Concurrent intent merge"]).unwrap();
         let next = git(&personal, &["rev-parse", "HEAD"]).unwrap();
         git(&source, &["fetch", "--", personal.to_str().unwrap(), "main:refs/heads/main"]).unwrap();
+        git(&source,&["-c","user.name=Fixture","-c","user.email=fixture@example.invalid",
+            "-c","tag.gpgsign=false","tag","-a","v1.2.3",&commit,"-m","original release tag"]).unwrap();
+        let tag_object=git(&source,&["rev-parse","refs/tags/v1.2.3"]).unwrap();
         let mut bulk_operations = Vec::new();
         let resolved = snapshot_job_with_bulk_git(&job, &workspace, |path, args| {
             bulk_operations.push(args[0].to_owned());
@@ -876,6 +879,8 @@ mod tests {
         }).unwrap();
         assert_eq!(bulk_operations, ["clone", "fetch", "checkout"]);
         assert_eq!(git(Path::new(&resolved.checkout.path), &["rev-parse", "HEAD"]).unwrap(), commit);
+        assert_eq!(git(Path::new(&resolved.checkout.path),&["rev-parse","refs/tags/v1.2.3"]).unwrap(),
+            tag_object,"The release snapshot must preserve the Factory tag object despite newer main commits");
         assert_eq!(git(&source, &["rev-parse", "refs/heads/main"]).unwrap(), next);
         // Writes to a release branch cannot compete with the project target.
         std::fs::write(Path::new(&resolved.checkout.path).join("release-artifact"), "isolated").unwrap();
