@@ -133,8 +133,10 @@ public final class IntentFlowTest {
                 assertEquals("needs_input".equals(state.getString("kind")),"Deine Antwort erforderlich".equals(active.label()));
                 assertEquals(fixture.getString("de"),active.label());
                 assertEquals(fixture.getBoolean("working"),active.working());
-                if(fixture.has("color"))assertEquals(
-                    "amber".equals(fixture.getString("color"))?FactoryStyle.AMBER:FactoryStyle.BLUE,active.color());
+                if(fixture.has("color"))assertEquals(switch(fixture.getString("color")){
+                    case "amber" -> AMBER; case "purple" -> PURPLE; case "red" -> RED;
+                    case "green" -> GREEN; case "blue" -> BLUE; default -> throw new AssertionError("Unexpected color");
+                },active.color());
             }
         }
     }

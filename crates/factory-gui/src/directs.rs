@@ -1208,7 +1208,10 @@ mod tests {
                 assert_eq!(active.label.as_deref(),fixture[language].as_str());
                 assert_eq!(active.working,fixture["working"].as_bool().unwrap());
                 if let Some(color)=fixture["color"].as_str() {
-                    assert_eq!(active.color,if color=="amber" {AMBER} else {BLUE});
+                    assert_eq!(active.color, match color {
+                        "amber"=>AMBER,"purple"=>PURPLE,"red"=>RED,"green"=>GREEN,"blue"=>BLUE,
+                        _=>panic!("Unexpected fixture color"),
+                    });
                 }
             }
         }
