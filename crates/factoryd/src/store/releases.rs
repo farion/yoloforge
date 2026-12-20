@@ -177,31 +177,6 @@ fn timeline_cutoff(db: &Connection, project: ProjectId) -> Result<Option<u64>> {
         [project.to_string()], |r| r.get(0)).optional()?)
 }
 
-// Clear only the Engineer projection, not the underlying Factory records. Use
-// the same visibility rules as the read so an empty cleanup is not acknowledged.
-pub(super) fn clear_engineer_timeline(tx: &Transaction<'_>, project: ProjectId) -> Result<bool> {
-    let before = timeline_cutoff(tx, project)?;
-    let now = crate::unix_ms();
-    let hidden_now = |was_hidden: bool, is_hidden: bool| !was_hidden && is_hidden;
-    let validations = super::project_checks::runs(tx, project)?;
-    let mut changed = validations.iter().any(|run| hidden_now(
-        before.is_some_and(|through| hide_engineer_validation(run, through)), hide_engineer_validation(run, now)));
-    if !changed {
-        let running = tx.prepare("SELECT id FROM project_releases WHERE project_id=$1 AND status='running'")?
-            .query_map([project.to_string()], |r| r.get::<_, String>(0))?.collect::<pg::Result<std::collections::BTreeSet<_>>>()?;
-        let release_running = |id: RequestId| running.contains(&id.to_string());
-        changed = super::project_checks::handoffs(tx, project, true)?.iter().any(|handoff| hidden_now(
-            before.is_some_and(|through| hide_engineer_handoff(handoff, through, release_running)),
-            hide_engineer_handoff(handoff, now, release_running)));
-    }
-    if changed {
-        tx.execute("INSERT INTO project_engineer_timeline_cleanup(project_id,through_ms) VALUES($1,$2)
-            ON CONFLICT(project_id) DO UPDATE SET through_ms=GREATEST(project_engineer_timeline_cleanup.through_ms,EXCLUDED.through_ms)",
-            params![project.to_string(), now])?;
-    }
-    Ok(changed)
-}
-
 fn trim_engineer_timeline(overview: &mut Overview, through: u64) {
     overview.validations.retain(|run| !hide_engineer_validation(run, through));
     overview.handoffs.retain(|handoff| !hide_engineer_handoff(handoff, through, |id|

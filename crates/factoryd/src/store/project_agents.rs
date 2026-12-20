@@ -236,49 +236,17 @@ impl Store {
 }
 
 #[test]
-fn stateless_engineer_cleanup_does_not_wait_for_abandoned_publication_pointers() {
-    use super::project_checks::engineer_publication_needed;
-    // Both old Directs still point at succeeded, unpublished commands, but
-    // only "current" is owned by release_agents. No worker will ever publish
-    // those abandoned pointers, so they cannot be cleanup prerequisites.
-    for historical in ["first-engineer", "second-engineer"] {
-        assert!(!engineer_publication_needed(historical, Some("current"), false, false));
-        assert!(!engineer_publication_needed(historical, None, false, false));
+fn stateless_engineer_session_reset_preserves_history_and_has_no_publication_gate() {
+    let source=include_str!("factory_engineer.rs");
+    let reset=source.split("pub(super) fn reset(").nth(1).unwrap().split("impl Store").next().unwrap();
+    assert!(reset.contains("agent_policy::stop_with_reason"));
+    assert!(reset.contains("sessions::write_closure"));
+    assert!(reset.contains("ClosureConflict::Keep"));
+    assert!(reset.contains("remove_direct_prompts"));
+    assert!(reset.contains("directs::reset_engineer_session"));
+    for forbidden in ["archive_messages","project_releases","project_integrations","fs::remove","project_agent_session_deletions"] {
+        assert!(!reset.contains(forbidden),"{forbidden}");
     }
-    assert!(!engineer_publication_needed("current", Some("current"), false, true));
-    assert_eq!(engineer_clear_blocker(false, false,
-        engineer_publication_needed("first-engineer", Some("current"), false, false)), None);
-
-    // Real capture work remains protected, including an explicit migration
-    // origin whose native root no longer belongs to the current Direct.
-    for (command, current, origin) in [
-        ("current", Some("current"), false),
-        ("legacy-origin", Some("current"), true),
-        ("legacy-origin", None, true),
-    ] {
-        assert!(engineer_publication_needed(command, current, origin, false));
-        assert!(engineer_clear_blocker(false, false,
-            engineer_publication_needed(command, current, origin, false)).is_some());
-        assert!(!engineer_publication_needed(command, current, origin, true));
-    }
-    assert!(!DELETE_SCOPE.contains("EXISTS(SELECT 1 FROM directs d WHERE d.current_command_id=c.id)"),
-        "historical pointers must not reintroduce a publication fence that has no worker");
-}
-
-#[test]
-fn stateless_engineer_clear_requires_the_entire_conversation_to_be_idle() {
-    assert!(engineer_clear_blocker(false,false,false).is_none());
-    for clearing in [false,true] {
-        for input in [false,true] {
-            for publication in [false,true] {
-                assert_eq!(engineer_clear_blocker(clearing,input,publication).is_some(),
-                    clearing || input || publication);
-            }
-        }
-    }
-    assert!(engineer_clear_blocker(false,true,false).unwrap().contains("wartenden Nachrichten"));
-    assert!(engineer_clear_blocker(false,false,true).unwrap().contains("Veröffentlichung"));
-    assert!(engineer_clear_blocker(true,false,false).unwrap().contains("danach verarbeitet"));
 }
 
 #[test]
@@ -291,7 +259,7 @@ fn stateless_agent_session_queries_project_unsigned_command_values_as_text() {
 
 #[test]
 fn stateless_integrator_cleanup_retires_idle_current_sessions_and_protects_work() {
-    assert!(DELETE_SCOPE.contains("$3 IN ('engineer','merger')"));
+    assert!(DELETE_SCOPE.contains("$3='merger'"));
     for guard in ["current.state IN ('pending','accepted')", "i.status<>'integrated'",
         "c.state NOT IN ('succeeded','failed')", "session_prompt_queue", "questions",
         "ticket.requested_session=t.root", "a.direct_merge_prompt", "a.provider_id=$4"] {
@@ -314,12 +282,10 @@ fn stateless_engineer_cleanup_uses_original_checkout_receipt_for_existing_jobs()
 fn stateless_engineer_cleanup_does_not_depend_on_the_current_stream_or_hide_pending_jobs() {
     assert!(TURNS.contains("OR a.role='release-agent'"));
     assert!(!TURNS.contains("d.stream_id=s.id"));
-    assert!(DELETE_SCOPE.contains("$3<>'engineer' AND d.state='open'"));
+    assert!(DELETE_SCOPE.contains("d.state='open'"));
     assert!(DELETE_SCOPE.contains("direct_pending_turns p WHERE p.direct_id=d.id"));
-    assert!(DELETE_SCOPE.contains("c.id=ANY($5::text[])"));
-    assert!(DELETE_SCOPE.contains("project_engineer_release_requests q WHERE q.command_id=c.id"));
-    assert!(DELETE_SCOPE.contains("r.id=c.id AND r.status='running'"));
-    assert!(DELETE_SCOPE.contains("$3 IN ('engineer','merger') OR EXISTS"));
+    assert!(!DELETE_SCOPE.contains("project_engineer_release_requests"));
+    assert!(DELETE_SCOPE.contains("$3='merger' OR EXISTS"));
     assert!(DELETE_SCOPE.contains("session_prompt_queue q WHERE q.command_id=c.id"));
     assert!(SESSION_HEADS.contains("d.root_id=turns.root AND d.complete"));
 }

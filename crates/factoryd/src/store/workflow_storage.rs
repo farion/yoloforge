@@ -160,9 +160,9 @@ fn stateless_engineer_cleanup_loads_historical_pointers_not_only_the_visible_own
     let sql = engineer_cleanup_directs_sql();
     assert_eq!(sql.split(" FROM directs d").nth(1).map(str::trim),
         Some("WHERE d.project_id=$1 AND d.release_agent AND NOT d.deleted"));
-    let cleanup = include_str!("directs.rs").split("pub(super) fn reset_deleted_engineer").nth(1).unwrap()
-        .split("pub(super) fn retire_deleted_engineer_context").next().unwrap();
-    assert!(cleanup.contains("workflow_storage::engineer_cleanup_directs(tx, project)"));
+    let cleanup = include_str!("factory_engineer.rs").split("pub(super) fn reset(").nth(1).unwrap()
+        .split("impl Store").next().unwrap();
+    assert!(cleanup.contains("workflow_storage::engineer_cleanup_directs(tx,project)"));
     assert!(!cleanup.contains("list(tx,"), "the UI list intentionally omits superseded Engineer records");
 }
 

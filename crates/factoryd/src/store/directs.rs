@@ -517,16 +517,6 @@ fn save(tx: &Transaction<'_>, direct: &Direct) -> Result<()> {
     super::workflow_storage::save_direct(tx, direct)
 }
 
-pub(super) fn reset_deleted_engineer(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
-    for mut direct in super::workflow_storage::engineer_cleanup_directs(tx, project)? {
-        let Some(root) = direct.root_command_id else { continue; };
-        if !retire_deleted_engineer_context(&mut direct, super::project_agents::deleting(tx, root)?) { continue; }
-        save(tx, &direct)?;
-        event(tx, "direct.state", direct.id.to_string(), &direct)?;
-    }
-    Ok(())
-}
-
 pub(super) fn retire_deleted_engineer_context(direct: &mut Direct, deleted: bool) -> bool {
     if !direct.release_agent || direct.root_command_id.is_none() || !deleted { return false; }
     reset_engineer_session(direct);
