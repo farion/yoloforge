@@ -1037,7 +1037,7 @@ impl Dialog {
                                  .or(design::incompatible(crate::infrastructure::runner_management_incompatible(app)))
                                  .or((!app.access.as_ref().is_some_and(|access| access.role == DeviceRole::Admin))
                                      .then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
-                                 .or(busy.then_some(crate::tr!("Vor dem Neustart müssen die Aufträge dieses Runners abgeschlossen oder beendet werden.")))).clicked() {
+                                  .or(busy.then_some(crate::tr!("Dieser Runner hat noch nicht abgeschlossene Aufträge. Diese zuerst abschließen.")))).clicked() {
                             app.manage_local_runners(crate::local_runners::Action::Remove(*id));
                             close = true;
                         }
