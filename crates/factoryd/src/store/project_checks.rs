@@ -758,6 +758,21 @@ mod tests {
         assert!(!CANDIDATE_SUCCEEDED.contains("log_utf8"));
     }
     #[test]
+    fn stateless_proposal_without_a_validation_is_schedulable_but_active_and_failed_runs_are_not_repeated() {
+        assert!(validation_required(true,false,None),"a repaired candidate needs its first validation");
+        assert!(validation_required(true,false,Some("interrupted")));
+        for state in ["queued","running","succeeded","failed","script_error"] {
+            assert!(!validation_required(true,false,Some(state)),"must not reschedule {state}");
+        }
+        assert!(CANDIDATE_NEEDS_VALIDATION.contains("checked.project_id=candidate.project_id"));
+        assert!(CANDIDATE_NEEDS_VALIDATION.contains("candidate.sequence=$1 AND v.commit_oid=$2"));
+        assert!(CANDIDATE_NEEDS_VALIDATION.contains("ORDER BY v.sequence DESC LIMIT 1),true)"));
+        assert!(CANDIDATE_NEEDS_VALIDATION.contains("v.state='interrupted'"));
+        assert!(!CANDIDATE_NEEDS_VALIDATION.contains("AND v.state"),
+            "queued and running checks must participate in the latest-state selection");
+    }
+
+    #[test]
     fn stateless_validation_log_retries_are_idempotent_and_cannot_rewrite_output() {
         let mut log=Vec::new();
         let first=wire::Update {offset:0,log:"prüfen\n".into(),..Default::default()};
