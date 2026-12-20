@@ -3924,15 +3924,6 @@ impl App {
             for (ticket, draft) in created {
                 crate::directs::saved_intent_link(ui, self, ticket, draft);
             }
-            if let Some((label, color)) = integration_result.filter(|_|integrator.is_none()) {
-                conversation::transcript_text(ui, |ui| ui.colored_label(color, label));
-            } else if let Some(integration) = &intent_integration.filter(|_|integrator.is_none()) {
-                crate::project_merger_view::show_intent_progress(ui,integration);
-            } else if let Some((_,state,git)) = integration_run.filter(|_|integrator.is_none()) {
-                conversation::transcript_text(ui, |ui| {
-                    ui.colored_label(MUTED,crate::project_merger_view::intent_step_command_label(state,git));
-                });
-            }
             // Virtual rows already end with a blank line. The content after them
             // needs the same clearance, inside the scroll area so it follows the end.
             if has_tail || prompt_blocked {

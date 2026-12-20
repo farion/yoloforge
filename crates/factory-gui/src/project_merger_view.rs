@@ -635,22 +635,6 @@ pub(crate) fn intent_result(
     }
 }
 
-pub(crate) fn show_intent_progress(ui:&mut egui::Ui, integration:&factory_protocol::desktop_reads::IntentIntegration) {
-    use factory_protocol::desktop_reads::IntentIntegrationEvent::*;
-    let progress=&integration.progress;
-    let repairing_validation=progress.status==IntegrationStatus::Conflict
-        && integration.steps.iter().rev().find_map(|step|match &step.event {
-            Validation{state,commit}=>Some(matches!(state.as_str(),"failed"|"script_error") && Some(commit)==progress.commit.as_ref()),
-            _=>None,
-        }).unwrap_or(false);
-    let status=progress.blocker.as_deref().map(blocker_label).unwrap_or_else(||match (repairing_validation,progress.working) {
-        (true,true)=>crate::tr!("Integrator repariert die fehlgeschlagene Validierung"),
-        (true,false)=>crate::tr!("Wartet auf den Integrator"),
-        _=>progress_status(progress),
-    });
-    crate::conversation::transcript_text(ui, |ui| ui.colored_label(crate::app::MUTED,status));
-}
-
 fn progress_status(progress:&MergerIntegrationProgress) -> &'static str {
     match progress.status {
         IntegrationStatus::Integrated=>crate::tr!("Im Factory-Stand übernommen"),

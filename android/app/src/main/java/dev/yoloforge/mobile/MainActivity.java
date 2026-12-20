@@ -5757,7 +5757,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private String intentReadError="",passiveRenderKey="";
         private final Map<Long,JSONObject> integrationLog=new HashMap<>();
         private long integrationBefore,integrationLogReadAt,integrationLogVersion;
-        private boolean integrationLogFailed;
         private final OpenCodeWorkingDots thinking=new OpenCodeWorkingDots(MainActivity.this);
         private final LinearLayout activityRow=new LinearLayout(MainActivity.this);
         private final TextView activityStatus=label(MainActivity.this,"",13,MUTED);
@@ -6123,7 +6122,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 catch(Exception failure){android.util.Log.w("YoloForge","Older OpenCode history read failed",failure);}
                 ConversationHistory.Page result=loaded;
                 JSONObject log=null;
-                if(before>0)try{log=readIntentLog(api(),ticketId,orchestrator?"orchestrator":"integrator",before);}
+                if(orchestrator&&before>0)try{log=readIntentLog(api(),ticketId,"orchestrator",before);}
                 catch(Exception failure){android.util.Log.w("YoloForge","Older Integrator log read failed",failure);}
                 JSONObject olderLog=log;
                 ui(()->{
@@ -6872,11 +6871,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             emptyArchive.setVisibility(!integrator&&finishedIntent(ticket)&&confirmedEmpty&&!hasOlder&&lastMessages.isEmpty()
                 &&toolQuestions.isEmpty()&&provisional.isEmpty()?View.VISIBLE:View.GONE);
             JSONObject integration=integrator?intentIntegrationData(ticket):null;
-            int integrationResult=integrator?ProjectAutomation.intentIntegrationResult(IntentFlow.field(ticket,"status"),integration):0;
             if(integrator){
                 automation=List.of();
                 automationKey=automation.stream().map(entry->entry.kind+":"+entry.value).collect(java.util.stream.Collectors.joining("\n"))
-                    +"\n"+integration+"/"+integrationLogFailed+"/"+IntentFlow.field(run,"state")+"/"+integrationResult;
+                    +"\n"+integration+"/"+IntentFlow.field(run,"state")+"/"+IntentFlow.field(ticket,"status");
                 showEmpty=false;
             }
             if(toolOutput!=null)toolOutput.refresh(lastMessages);
@@ -6949,22 +6947,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(renderer!=null)renderer.finish(provisional.isEmpty()&&!questionsAfter.containsKey(-1)&&!factoryRows.remaining());
             factoryRows.rest();
             renderQuestions(new OpenCodeTranscript(messages),questionsAfter.get(-1));
-            if(integrator){
-                if(integrationLogFailed)intentIntegrationLabel(messages,"Factory-Log konnte nicht geladen werden. Die App versucht es erneut.",RED);
-                if(integrationResult==0){
-                    String current=integration==null?(integrationLog.isEmpty()&&run!=null?ProjectAutomation.intentIntegrationCommand(
-                        IntentFlow.field(run,"state"),"Git Merge".equals(IntentFlow.runRole(run))):""):
-                        ProjectAutomation.intentIntegrationStatus(integration);
-                    if(!current.isEmpty())intentIntegrationLabel(messages,current,MUTED);
-                    else if(messages.getChildCount()==0&&integrationLogReadAt>0)intentIntegrationLabel(messages,"Noch keine Einträge.",MUTED);
-                }
-            }
             for(JSONObject body:provisional){
                 showSentPrompt(messages,body,direct==null?BLUE:promptMarkers.getOrDefault(body,MUTED),
                     bluePromptLog(bluePromptCommands.get(body)));
             }
-            if(integrationResult!=0)intentIntegrationLabel(messages,getString(integrationResult),
-                integrationResult==R.string.integration_result_cancelled?AMBER:GREEN);
             viewport.showPromptHint(messages.getChildCount()==0&&showEmpty);
         }
         private void renderQuestions(OpenCodeTranscript renderer,List<OpenCodeQuestion> rows){
