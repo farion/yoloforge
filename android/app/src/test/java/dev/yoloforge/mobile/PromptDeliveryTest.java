@@ -4,6 +4,12 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class PromptDeliveryTest {
+    @Test public void terminalDeliveryNeverRestoresAProvisionalPromptOutsideTheHistoryWindow(){
+        for(String state:java.util.List.of("delivered","cancelled"))
+            assertTrue(PromptDelivery.isTerminal(state));
+        for(String state:java.util.List.of("preparing","queue","steer","interrupting"))
+            assertFalse(PromptDelivery.isTerminal(state));
+    }
     @Test public void normalSendNeverInheritsThePreviousShortcut(){
         assertEquals("steer",PromptDelivery.shortcut(true,false,false,false,true,0));
         assertEquals("interrupt",PromptDelivery.shortcut(true,true,false,false,true,0));
