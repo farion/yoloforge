@@ -236,7 +236,7 @@ mod tests {
 
     #[tokio::test(flavor="multi_thread")]
     async fn lost_return_response_retries_the_pinned_version_with_the_same_integration_receipt() {
-        use axum::{body::{Body,to_bytes},extract::Query,http::{HeaderMap,StatusCode},response::IntoResponse,routing::put,Json,Router};
+        use axum::{body::{Body,to_bytes},extract::Query,http::{HeaderMap,StatusCode},response::IntoResponse,routing::{get,put},Json,Router};
         use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
         let (_directory,root,job)=fixture();
         let path=root.join(".project-releases").join(job.project.to_string()).join(job.release.to_string());
@@ -246,6 +246,8 @@ mod tests {
         let registration=RegistrationId::new();
         let runner=RunnerId::new();
         let route=format!("/v1/runners/{runner}/releases/{}/return",job.release);
+        let tag_route=format!("/v1/runners/{runner}/sync/{}/git-tags",job.project);
+        let tag_head=job.base.clone();
         let router=Router::new().route(&route,put({
             let attempts=attempts.clone();
             let expected=released.clone();
@@ -255,7 +257,8 @@ mod tests {
                 async move {
                     assert_eq!(headers[factory_protocol::RUNNER_HEADER],registration.to_string());
                     assert_eq!(input.oid,expected);
-                    assert!(!to_bytes(body,1024*1024).await.unwrap().is_empty());
+                    assert_eq!(to_bytes(body,1024*1024).await.unwrap().is_empty(),input.tags_returned,
+                        "Tag receipt reuses the accepted version, without uploading its history again");
                     // The receipt was accepted, but its first response was lost.
                     if attempts.fetch_add(1,Ordering::SeqCst)==0 {return StatusCode::SERVICE_UNAVAILABLE.into_response();}
                     Json(serde_json::json!({"release":source.strip_prefix("release/").unwrap(),"oid":expected,
@@ -263,6 +266,9 @@ mod tests {
                             "status":"queued","base":null,"resolution":null,"result":null}})).into_response()
                 }
             }
+        })).route(&tag_route,get(move || {
+            let head=tag_head.clone();
+            async move {Json(serde_json::json!({"head":head,"tags":{}}))}
         }));
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client=FactoryClient::new(&format!("http://{}",listener.local_addr().unwrap()),"release-return-test-token-at-least-32").unwrap();
@@ -271,17 +277,19 @@ mod tests {
         std::fs::write(path.join("Cargo.toml"),"version = \"0.2.112\"\n").unwrap();
         let later=commit(&path,"Later work");
         return_one(&client,runner,registration,&root,&job).await.unwrap();
-        assert_eq!(attempts.load(Ordering::SeqCst),2);
+        assert_eq!(attempts.load(Ordering::SeqCst),3,"One lost response, one replay, one separate tag receipt");
         assert_eq!(git(&path,&["rev-parse","HEAD"]).unwrap(),later);
         server.abort();
     }
 
     #[tokio::test(flavor="multi_thread")]
     async fn unchanged_release_returns_only_metadata_without_uploading_history() {
-        use axum::{body::{Body,to_bytes},extract::Query,routing::put,Json,Router};
+        use axum::{body::{Body,to_bytes},extract::Query,routing::{get,put},Json,Router};
         let (_directory,root,job)=fixture();
         let runner=RunnerId::new();
         let route=format!("/v1/runners/{runner}/releases/{}/return",job.release);
+        let tag_route=format!("/v1/runners/{runner}/sync/{}/git-tags",job.project);
+        let tag_head=job.base.clone();
         let expected=job.base.clone();
         let source=format!("release/{}",job.release);
         let router=Router::new().route(&route,put(move |Query(input):Query<ReturnCommit>,body:Body| {
@@ -291,6 +299,9 @@ mod tests {
                 assert!(to_bytes(body,1).await.unwrap().is_empty());
                 Json(serde_json::json!({"release":source.strip_prefix("release/").unwrap(),"oid":expected,"integration":null}))
             }
+        })).route(&tag_route,get(move || {
+            let head=tag_head.clone();
+            async move {Json(serde_json::json!({"head":head,"tags":{}}))}
         }));
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client=FactoryClient::new(&format!("http://{}",listener.local_addr().unwrap()),"release-return-test-token-at-least-32").unwrap();
