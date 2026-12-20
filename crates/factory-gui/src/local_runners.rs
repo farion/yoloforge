@@ -807,7 +807,28 @@ async fn remove(
     Ok(())
 }
 
+pub async fn perform_restart(server: &str, id: RunnerId) -> Report {
+    let result=async {
+        let dir=config_dir()?;
+        let _lock=lock(&dir)?;
+        let catalog=dir.join("local-runners.json");
+        let mut runners=read_catalog(&dir)?;
+        let index=runners.iter().position(|runner|runner.id==id && runner.visible(server))
+            .context(crate::tr!("Dieser Runner wird nicht von der GUI verwaltet"))?;
+        if runners[index].restarting.is_none() {
+            runners[index].restarting=Some(RequestId::new());
+            atomic_json(&catalog,&runners)?;
+        }
+        restart(&runners[index]).await?;
+        runners[index].restarting=None;
+        atomic_json(&catalog,&runners)?;
+        Ok(Some(crate::tr!("Lokaler Runner neu gestartet und bestätigt.").into()))
+    }.await;
+    Report {runners:load().ok(),outcome:action_outcome(result,server,false,true)}
+}
+
 pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Report {
+    if let Action::Restart {id}=action {return perform_restart(server,id).await;}
     let restoring = matches!(&action, Action::Restore);
     let granting_claude = matches!(&action, Action::GrantClaude { .. });
     let starts_runner = restoring || matches!(&action, Action::Add | Action::Restart { .. });
@@ -862,18 +883,7 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                 save_claude_consent(&runner.root()?, &login)?;
                 Some(crate::tr!("Freigabe gespeichert. Der Runner wird im Leerlauf automatisch neu gestartet und lädt die Claude-Modelle; laufende Sessions bleiben unverändert.").into())
             }
-            Action::Restart { id, recovery_start } => {
-                let index = runners.iter().position(|r| r.id == id && r.visible(server))
-                    .context(crate::tr!("Dieser Runner wird nicht von der GUI verwaltet"))?;
-                if !recovery_start && runners[index].restarting.is_none() {
-                    runners[index].restarting = Some(RequestId::new());
-                    atomic_json(&catalog, &runners)?;
-                }
-                restart(client, &runners[index], recovery_start).await?;
-                runners[index].restarting = None;
-                atomic_json(&catalog, &runners)?;
-                Some(crate::tr!("Lokaler Runner neu gestartet und bestätigt.").into())
-            }
+            Action::Restart { .. } => unreachable!(),
             Action::Restore => {
                 let mut errors = vec![];
                 let mut retry = false;
@@ -885,7 +895,7 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                         if runners[index].removing {
                             remove(client, &mut runners, index, &catalog).await
                         } else if runners[index].restarting.is_some() {
-                            restart(client, &runners[index], false).await?;
+                            restart(&runners[index]).await?;
                             runners[index].restarting = None;
                             atomic_json(&catalog, &runners)
                         } else {
@@ -894,19 +904,17 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                             let root = runners[index].root()?;
                             let running = find_process(&runners[index], &root)?.is_some();
                             if claude_restart_pending(&root, runners[index].id, running)? {
-                                // The server atomically fences new work and rejects the
-                                // hold while sessions/commands still need this process.
+                                // Automatic provider setup stays idle-only. An explicit
+                                // user-requested restart never uses this background policy.
+                                if client.runner_work_status(restarting.id).await?.busy {
+                                    return Err(RestoreDeferred.into());
+                                }
                                 let mut restarting = runners[index].clone();
                                 let request = RequestId::new();
                                 restarting.restarting = Some(request);
-                                if let Err(error) = client.hold_runner_restart(restarting.id, request).await {
-                                    let error = anyhow::Error::from(error);
-                                    if consent_restart_waits(&error) { return Err(RestoreDeferred.into()); }
-                                    return Err(error);
-                                }
                                 runners[index] = restarting;
                                 atomic_json(&catalog, &runners)?;
-                                restart(client, &runners[index], false).await?;
+                                restart(&runners[index]).await?;
                                 runners[index].restarting = None;
                                 atomic_json(&catalog, &runners)?;
                                 return Ok(());

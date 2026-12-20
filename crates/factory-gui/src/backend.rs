@@ -1413,12 +1413,19 @@ impl Backend {
         }
     }
     pub fn local_runners(&self, server: String, action: crate::local_runners::Action) {
-        let Some(client) = self.client.clone() else { return; };
+        let client = self.client.clone();
         let mut sender = self.sender();
         // Local process operations must finish even if the UI changes connections.
         sender.generation = u64::MAX;
         self.runtime.spawn(async move {
-            sender.send(Event::LocalRunners(crate::local_runners::perform(&client, &server, action).await));
+            let report=match action {
+                crate::local_runners::Action::Restart {id}=>crate::local_runners::perform_restart(&server,id).await,
+                action=> {
+                    let Some(client)=client else {return;};
+                    crate::local_runners::perform(&client,&server,action).await
+                }
+            };
+            sender.send(Event::LocalRunners(report));
         });
     }
 }

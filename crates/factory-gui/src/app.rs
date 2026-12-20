@@ -1255,7 +1255,8 @@ impl App {
             runner.id == id && runner.server == self.server && runner.removed)
     }
     pub fn manage_local_runners(&mut self, action: crate::local_runners::Action) {
-        if self.local_runners_busy || !self.online || !self.backend.is_connected() { return; }
+        let local_restart=matches!(&action,crate::local_runners::Action::Restart {..});
+        if self.local_runners_busy || (!local_restart && (!self.online || !self.backend.is_connected())) { return; }
         self.local_runners_busy = true;
         self.restoring_local_runners = matches!(&action, crate::local_runners::Action::Restore);
         if let crate::local_runners::Action::Restart { id, .. } = &action {
