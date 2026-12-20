@@ -364,8 +364,8 @@ async fn unchanged_session_permissions_are_read_only() {
     let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client=OpenCodeClient::from_credentials(format!("http://{}",listener.local_addr().unwrap()),"test".into()).unwrap();
     let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
-    client.set_session_permissions("ses_permissions",&rules).await.unwrap();
-    client.set_session_permissions("ses_permissions",&rules).await.unwrap();
+    client.ensure_session_permissions("ses_permissions",&rules).await.unwrap();
+    client.ensure_session_permissions("ses_permissions",&rules).await.unwrap();
     server.abort();
 }
 
@@ -1098,10 +1098,17 @@ impl OpenCodeClient {
         self.location_get("/api/skill", directory).await
     }
 
-    pub async fn set_session_permissions(&self, id: &str, permissions: &serde_json::Value) -> Result<()> {
+    /// Reconcile rules without rewriting an already matching session.
+    pub async fn ensure_session_permissions(&self, id: &str, permissions: &serde_json::Value) -> Result<()> {
         safe_id(id)?;
         if self.session(id).await?.as_ref().is_some_and(|session|
             session["id"] == id && session.get("permissions") == Some(permissions)) { return Ok(()); }
+        self.set_session_permissions(id, permissions).await
+    }
+
+    /// Explicit updates must be acknowledged even if existing rules match.
+    pub async fn set_session_permissions(&self, id: &str, permissions: &serde_json::Value) -> Result<()> {
+        safe_id(id)?;
         // Native V2 session.update acknowledges with 204 No Content. Confirm
         // the persisted rules with a separate read, not a nonexistent PATCH body.
         self.request(Method::PATCH, &format!("/api/session/{id}"),

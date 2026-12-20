@@ -85,6 +85,18 @@ async fn check_update(
     missing: bool,
     wrong_identity: bool,
 ) -> (anyhow::Result<()>, Vec<String>) {
+    check_permissions(initial, expected, patch_status, apply_update, missing, wrong_identity, false).await
+}
+
+async fn check_permissions(
+    initial: Value,
+    expected: Value,
+    patch_status: StatusCode,
+    apply_update: bool,
+    missing: bool,
+    wrong_identity: bool,
+    reconcile: bool,
+) -> (anyhow::Result<()>, Vec<String>) {
     let state = NativeSession {
         session: Arc::new(Mutex::new(json!({
             "id": if wrong_identity { "ses_other" } else { "ses_test" },
@@ -111,7 +123,11 @@ async fn check_update(
     .unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let client = OpenCodeClient::from_registration(&registration).unwrap();
-    let result = client.set_session_permissions("ses_test", &expected).await;
+    let result = if reconcile {
+        client.ensure_session_permissions("ses_test", &expected).await
+    } else {
+        client.set_session_permissions("ses_test", &expected).await
+    };
     server.abort();
     let requests = state.requests.lock().unwrap().clone();
     (result, requests)
@@ -184,4 +200,36 @@ async fn rejected_update_is_not_hidden_by_matching_existing_permissions() {
         assert!(result.is_err());
         assert_eq!(requests, ["PATCH"]);
     }
+}
+
+#[tokio::test]
+async fn reconciliation_only_skips_writes_for_exact_matching_sessions() {
+    let rules = json!([{"action":"factory_handoff","resource":"*","effect":"ask"}]);
+    let (result, requests) = check_permissions(
+        rules.clone(), rules.clone(), StatusCode::FORBIDDEN, false, false, false, true,
+    ).await;
+    result.unwrap();
+    assert_eq!(requests, ["GET"]);
+
+    for (status, apply, wrong_identity, succeeds, expected_requests) in [
+        (StatusCode::NO_CONTENT, true, false, true, vec!["GET", "PATCH", "GET"]),
+        (StatusCode::NO_CONTENT, false, false, false, vec!["GET", "PATCH", "GET"]),
+        (StatusCode::NO_CONTENT, true, true, false, vec!["GET", "PATCH", "GET"]),
+        (StatusCode::FORBIDDEN, false, false, false, vec!["GET", "PATCH"]),
+        (StatusCode::NOT_FOUND, false, false, false, vec!["GET", "PATCH"]),
+        (StatusCode::INTERNAL_SERVER_ERROR, false, false, false, vec!["GET", "PATCH"]),
+    ] {
+        let initial = if wrong_identity { rules.clone() } else { json!([]) };
+        let (result, requests) = check_permissions(
+            initial, rules.clone(), status, apply, false, wrong_identity, true,
+        ).await;
+        assert_eq!(result.is_ok(), succeeds, "{result:?}");
+        assert_eq!(requests, expected_requests);
+    }
+
+    let (result, requests) = check_permissions(
+        rules.clone(), rules, StatusCode::NOT_FOUND, false, true, false, true,
+    ).await;
+    assert!(result.is_err());
+    assert_eq!(requests, ["GET", "PATCH"]);
 }

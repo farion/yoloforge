@@ -485,7 +485,7 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
                 ensure!(agent.continuation.is_some(), "Merger model differs from its pinned profile");
                 client.set_session_model(&session,&agent.profile.provider_id,&agent.profile.model_id).await?;
             }
-            if engineer { client.set_session_permissions(&session,&permissions).await?; }
+            if engineer { client.ensure_session_permissions(&session,&permissions).await?; }
         }
         if engineer {
             client.set_engineer_agent(&session).await?;
