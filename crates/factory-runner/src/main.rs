@@ -797,9 +797,8 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
             {
                 // Deliver the completed reply (including editable-form links)
                 // independently of background transcript history reads.
-                if let Err(error) = archive::publish_live_tail(client, journal, &mut record, args, registration).await {
-                    eprintln!("Completed turn stream delivery deferred for {}: {error:#}", record.command.id);
-                }
+                archive::publish_live_tail(client, journal, &mut record, args, registration).await
+                    .context("Delivering completed native turn update before stream closure")?;
                 // Chats end with the native turn. They have no artifact,
                 // snapshot or full-history capture to finalize.
                 if !factory_protocol::directs::is_chat(&record.command) {
