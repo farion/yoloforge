@@ -1866,6 +1866,9 @@ pub(crate) fn agent_navigation_button(
 ) -> egui::Response {
     let response = ui.scope(|ui| {
         ui.spacing_mut().interact_size.y = AGENT_NAVIGATION_HEIGHT;
+        let inactive = &mut ui.visuals_mut().widgets.inactive;
+        inactive.bg_fill = Color32::TRANSPARENT;
+        inactive.weak_bg_fill = Color32::TRANSPARENT;
         let hovered = &mut ui.visuals_mut().widgets.hovered;
         hovered.bg_fill = NESTED_ACTION_HOVER_FILL;
         hovered.weak_bg_fill = NESTED_ACTION_HOVER_FILL;
@@ -2770,7 +2773,7 @@ mod tests {
     }
 
     #[test]
-    fn agent_buttons_hover_lighter_without_changing_other_buttons() {
+    fn agent_buttons_only_show_background_on_hover_without_changing_other_buttons() {
         let app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
         let draw = |events| {
@@ -2788,7 +2791,21 @@ mod tests {
             });
             (output, rects)
         };
-        let (_, rects) = draw(vec![]);
+        let (idle, rects) = draw(vec![]);
+        let fill = |output: &egui::FullOutput, rect| {
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if r.rect == rect => {
+                    assert_eq!(r.stroke.width, 0.0);
+                    Some(r.fill)
+                }
+                _ => None,
+            }).unwrap_or(egui::Color32::TRANSPARENT)
+        };
+        for rect in &rects[..2] {
+            assert_eq!(fill(&idle, *rect), egui::Color32::TRANSPARENT,
+                "Idle and working agents have no background without hover");
+        }
+        assert_ne!(fill(&idle, rects[2]), egui::Color32::TRANSPARENT);
         for (index, rect) in rects.iter().enumerate() {
             let _ = draw(vec![egui::Event::PointerMoved(rect.center())]);
             let (output, _) = draw(vec![]);
@@ -2802,6 +2819,17 @@ mod tests {
                 super::HOVER_FILL
             });
             assert_eq!(painted.stroke.width, 0.0);
+            for (agent_index, agent_rect) in rects[..2].iter().enumerate() {
+                if agent_index != index {
+                    assert_eq!(fill(&output, *agent_rect), egui::Color32::TRANSPARENT);
+                }
+            }
+        }
+        let _ = draw(vec![egui::Event::PointerGone]);
+        let (idle, _) = draw(vec![]);
+        for rect in &rects[..2] {
+            assert_eq!(fill(&idle, *rect), egui::Color32::TRANSPARENT,
+                "Leaving the agent removes its hover background");
         }
         for (nested, row) in super::NESTED_ACTION_HOVER_FILL.to_array()[..3].iter()
             .zip(super::HOVER_FILL.to_array()[..3].iter())
