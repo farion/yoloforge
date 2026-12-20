@@ -954,12 +954,14 @@ impl OpenCodeClient {
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
-        if !response.status().is_success() {
-            let failure = RequestFailure::check_response(response,method,path).await.unwrap_err();
-            let diagnostic = failure.to_string();
-            let error = anyhow::Error::new(failure);
-            return Err(if observing { error.context(ObservationReadFailed(diagnostic)) } else { error });
-        }
+        let response=match RequestFailure::check_response(response,method,path).await {
+            Ok(response)=>response,
+            Err(failure)=>{
+                let diagnostic = failure.to_string();
+                let error = anyhow::Error::new(failure);
+                return Err(if observing { error.context(ObservationReadFailed(diagnostic)) } else { error });
+            }
+        };
         if response.status() == StatusCode::NO_CONTENT {
             return Ok(Some(serde_json::Value::Null));
         }
