@@ -3063,7 +3063,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!"engineer".equals(role))showAgentCleanupNotice(project,role);
         String title="engineer".equals(role)?getString(R.string.engineer_clear_title)
             :"merger".equals(role)?"Integrator-Verlauf leeren":"Alte Sessions löschen";
-        ImageButton delete=iconButton(header,"engineer".equals(role)?R.drawable.ic_hard_hat:R.drawable.ic_trash,title,()->compactConfirmation(title,
+        ImageButton delete=iconButton(header,"engineer".equals(role)?R.drawable.ic_plus:R.drawable.ic_trash,title,()->compactConfirmation(title,
             ("engineer".equals(role)
                 ?getString(R.string.engineer_clear_confirmation)
                 :"merger".equals(role)?"Beendete Integrator-Sessions und der Projektverlauf werden geleert. Laufende Arbeit ist geschützt. Intent-, Prüf- und Git-Protokolle bleiben erhalten."
@@ -7749,7 +7749,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }else if(rejected){
                      toast(mergerPrompt?"Die Factory hat den Integrator-Prompt abgelehnt ("+failure.getMessage()+"). Der Entwurf bleibt erhalten."
                          :mergerRetry?"Die Factory hat die Integrator-Wiederholung abgelehnt ("+failure.getMessage()+")."
-                        :agentCleanup?"Alte Sessions konnten nicht zum Löschen eingereiht werden: "+failure.getMessage()
+                        :agentCleanup?(path.endsWith("/engineer/reset")?getString(R.string.engineer_reset_failed)
+                            :"Alte Sessions konnten nicht zum Löschen eingereiht werden: ")+failure.getMessage()
                         :projectMutation?"Öffne die Projekteinstellungen und prüfe den aktuellen Projektstatus."
                          :path.equals("/v1/directs")?"Chat konnte nicht angelegt werden: "+failure.getMessage()
                          :releaseMutation?failure.getMessage()
