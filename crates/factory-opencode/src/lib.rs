@@ -12,6 +12,8 @@ pub mod token_saving;
 pub mod turn_signal;
 pub mod rtk;
 pub mod native_access;
+mod request_error;
+pub use request_error::RequestFailure;
 
 fn supported_version(version: &str) -> bool {
     let mut parts = version.trim().split(['-', '+']).next().unwrap_or("").split('.');
@@ -858,7 +860,7 @@ impl OpenCodeClient {
         let mut request = self
             .client
             .request(
-                method,
+                method.clone(),
                 format!("{}{}", self.registration.url.trim_end_matches('/'), path),
             )
             .basic_auth("opencode", Some(&self.registration.password));
@@ -878,14 +880,20 @@ impl OpenCodeClient {
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
-        if observing && !response.status().is_success() {
-            return Err(ObservationReadFailed(format!("OpenCode read HTTP {}", response.status().as_u16())).into());
+        if !response.status().is_success() {
+            let status = response.status();
+            let mut response = response;
+            let mut body = Vec::new();
+            while let Ok(Some(chunk)) = response.chunk().await {
+                let remaining = 8192_usize.saturating_sub(body.len());
+                body.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+                if body.len() == 8192 { break; }
+            }
+            let failure = RequestFailure::new(status, method, path, &body);
+            let diagnostic = failure.to_string();
+            let error = anyhow::Error::new(failure);
+            return Err(if observing { error.context(ObservationReadFailed(diagnostic)) } else { error });
         }
-        ensure!(
-            response.status().is_success(),
-            "OpenCode HTTP {}",
-            response.status().as_u16()
-        );
         if response.status() == StatusCode::NO_CONTENT {
             return Ok(Some(serde_json::Value::Null));
         }
