@@ -7,6 +7,12 @@ pub const ROLE: &str = "direct";
 /// A Chat opens an existing directory, never a prepared Git worktree.
 pub const CHECKOUT_WORKSPACE: &str = "chat-existing-checkout";
 
+/// One main checkout per project in the selected Runner's own storage.
+/// Use portable separators: the Factory may run on Linux for a Windows Runner.
+pub fn runner_checkout(root: &str, project: ProjectId) -> String {
+    format!("{}/.project-main/{project}", root.trim_end_matches(['/', '\\']))
+}
+
 pub fn is_chat(command: &RunnerCommand) -> bool {
     command.agent_spec.as_ref().is_some_and(|spec| spec.role == ROLE)
 }

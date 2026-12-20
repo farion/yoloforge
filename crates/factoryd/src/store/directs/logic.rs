@@ -9,19 +9,11 @@ pub(in crate::store) fn validate_follow_up(with_changes: bool) -> Result<(), &'s
 }
 
 pub(in crate::store) fn chat_workspace(project: &factory_core::Project,
-    runner: factory_core::RunnerId) -> Option<factory_core::WorkspaceSpec> {
-    let binding = project.runner_bindings.get(&runner);
-    let setup = project.setup.as_ref().filter(|setup| setup.runner_id == runner);
-    // Chat executes in the user's local project directory. Mirrors are valid
-    // Chat directories even though Factory/Release execution cannot use them.
-    // Legacy setup paths belong only to their own Runner.
-    let path = binding.map(|binding| binding.repository_path.as_str()).filter(|path| !path.is_empty())
-        .or_else(|| project.mirrors.get(&runner).map(|mirror| mirror.path.as_str()))
-        .or_else(|| setup.map(|setup| setup.repository_path.as_str()).filter(|path| !path.is_empty()))
-        .or_else(|| setup.map(|setup| setup.repository_source.as_str())
-            .filter(|path| super::super::work::absolute_runner_path(path)))
-        .or_else(|| setup.map(|_| project.repository.as_str()))?;
-    if !super::super::work::absolute_runner_path(path) { return None; }
+    runner: factory_core::RunnerId, root: &str) -> Option<factory_core::WorkspaceSpec> {
+    if !super::super::work::absolute_runner_path(root) { return None; }
+    // Personal copies and legacy repository sources are not Runner workspaces.
+    // Resolve from the registered Runner root, including across OS boundaries.
+    let path = factory_protocol::directs::runner_checkout(root, project.id);
     Some(factory_core::WorkspaceSpec {
         project_id: project.id,
         branch: factory_protocol::directs::CHECKOUT_WORKSPACE.into(),
@@ -30,9 +22,8 @@ pub(in crate::store) fn chat_workspace(project: &factory_core::Project,
         target_git: None,
         setup: Some(factory_core::ProjectSetup {
             runner_id: runner, repository_source: String::new(),
-            repository_path: path.into(),
-            service_registration: binding.map(|binding| binding.service_registration.clone())
-                .or_else(|| setup.map(|setup| setup.service_registration.clone())).unwrap_or_default(),
+            repository_path: path,
+            service_registration: String::new(),
             harness: None,
         }),
     })

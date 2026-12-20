@@ -766,8 +766,7 @@ impl Store {
         let reviewed_workspace=reviewed_workspace.or(engineer_workspace.as_ref());
         let mut workspace_spec = if chat {
             let project = super::relational::load_project(tx, owner.project_id)?;
-            Some(super::directs::logic::chat_workspace(&project, owner.runner_id)
-                .ok_or(StoreError::Invalid("Chat benötigt einen vorhandenen Projekt-Checkout auf dem gewählten Runner."))?)
+            Some(super::directs::chat_workspace(tx, &project, owner.runner_id)?)
         } else if let Some(workspace) = reviewed_workspace {
             Some(workspace.clone())
         } else if matches!(

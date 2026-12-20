@@ -182,7 +182,7 @@ impl Store {
             }
             let mut pinned_mcps = None;
             if let Some(selection) = &body.selection {
-                validate_chat_runner(&project, selection.runner_id, direct.release_agent, runner_supports_directs)?;
+                validate_chat_runner(tx, &project, selection.runner_id, runner_supports_directs)?;
                 let model = match &selection.model {
                     Some(model) => Some(model.clone()),
                     None => super::models::role_selection(tx, project.id, "implementer")?,
@@ -633,16 +633,19 @@ fn busy(tx: &Transaction<'_>, direct: &Direct) -> Result<bool> {
     Ok(false)
 }
 
-fn validate_chat_runner(project: &Project, runner: RunnerId, engineer: bool, supports_chats: bool) -> Result<()> {
+pub(super) fn chat_workspace(db: &Connection, project: &Project, runner: RunnerId) -> Result<WorkspaceSpec> {
+    let root: Option<String> = db.query_row(
+        "SELECT workspace_path FROM runner_identities WHERE id=$1 AND NOT removed",
+        [runner.to_string()], |row| row.get(0)).optional()?.flatten();
+    root.as_deref().and_then(|root| logic::chat_workspace(project, runner, root))
+        .ok_or(StoreError::Invalid("Der gewählte Runner meldet kein absolutes Arbeitsverzeichnis. Runner aktualisieren und neu verbinden."))
+}
+
+fn validate_chat_runner(db: &Connection, project: &Project, runner: RunnerId, supports_chats: bool) -> Result<()> {
     if !supports_chats {
         return Err(StoreError::Invalid("Runner does not support chats"));
     }
-    if !engineer && logic::chat_workspace(project, runner).is_none() {
-        return Err(StoreError::Invalid("Chat benötigt einen vorhandenen Projekt-Checkout auf dem gewählten Runner."));
-    }
-    if engineer && super::releases::checkout(project, runner).is_none() {
-        return Err(StoreError::Invalid("Runner requires an existing target-branch checkout"));
-    }
+    chat_workspace(db, project, runner)?;
     Ok(())
 }
 
@@ -688,8 +691,7 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     if !direct.release_agent {
         if let Some(id) = previous {
             let project = super::relational::load_project(tx, direct.project_id)?;
-            let current = logic::chat_workspace(&project, owner.runner_id)
-                .ok_or(StoreError::Invalid("Chat benötigt einen vorhandenen Projekt-Checkout auf dem gewählten Runner."))?;
+            let current = chat_workspace(tx, &project, owner.runner_id)?;
             if !logic::chat_can_continue(&super::command_storage::load(tx, id)?, &current) {
                 previous = None;
             }
