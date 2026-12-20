@@ -442,8 +442,13 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
     if observed.is_none() {
         ensure!(!execution.prompt_admitted && !execution.prompt_attempted && agent.continuation.is_none(),
             "Bestehende OpenCode-Session ist nicht erreichbar; automatische Wiederholung ohne neue Session oder Prompt-Ausführung");
-        client.create_session(&session,path,&command.session_root().to_string(),&agent.profile.provider_id,&agent.profile.model_id,
-            Some(permissions.clone()),false).await?;
+        if engineer {
+            client.create_engineer_session(&session,path,&command.session_root().to_string(),
+                &agent.profile.provider_id,&agent.profile.model_id,permissions.clone()).await?;
+        } else {
+            client.create_session(&session,path,&command.session_root().to_string(),&agent.profile.provider_id,&agent.profile.model_id,
+                Some(permissions.clone()),false).await?;
+        }
     }
     let projected=client.message(&session,&message).await?;
     let inbox=client.session_items(&session,"inbox").await?;
@@ -871,7 +876,7 @@ mod tests {
             assert_eq!(interactive_turn(&prompt,&native,None,false,false,true,30100.0),InteractiveTurn::NeedsInput);
             assert_eq!(interactive_turn(&prompt,&native,None,false,true,false,30100.0),InteractiveTurn::Delivering);
         }
-        let source=include_str!("factory_merger.rs").replace("\r\n","\n");
+        let source=include_str!("factory_sessions.rs").replace("\r\n","\n");
         let production=source.split("#[cfg(test)]\nmod tests").next().unwrap();
         assert!(production.contains("client.observe_interactive_turn"));
         assert!(production.contains("client.resume_interactive_inbox"));

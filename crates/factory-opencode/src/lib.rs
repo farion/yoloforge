@@ -1007,6 +1007,17 @@ impl OpenCodeClient {
         permissions: Option<serde_json::Value>,
         direct: bool,
     ) -> Result<()> {
+        self.create_session_as(id,directory,command,provider,model,permissions,direct,"build").await
+    }
+
+    pub async fn create_engineer_session(&self, id: &str, directory: &str, command: &str,
+        provider: &str, model: &str, permissions: serde_json::Value) -> Result<()> {
+        self.create_session_as(id,directory,command,provider,model,Some(permissions),false,
+            factory_protocol::releases::ENGINEER_AGENT).await
+    }
+
+    async fn create_session_as(&self, id: &str, directory: &str, command: &str,
+        provider: &str, model: &str, permissions: Option<serde_json::Value>, direct: bool, agent: &str) -> Result<()> {
         safe_id(id)?;
         let mut metadata = serde_json::json!({"factory_command":command});
         if direct {
@@ -1017,7 +1028,7 @@ impl OpenCodeClient {
                 Method::POST,
                 "/api/session",
                 Some(serde_json::json!({
-                    "id":id,"agent":"build",
+                    "id":id,"agent":agent,
                     "location":{"directory":directory},"model":{"providerID":provider,"id":model},
                     "metadata":metadata,
                     "permissions": permissions
@@ -1041,6 +1052,8 @@ impl OpenCodeClient {
 
     pub async fn set_session_permissions(&self, id: &str, permissions: &serde_json::Value) -> Result<()> {
         safe_id(id)?;
+        if self.session(id).await?.as_ref().is_some_and(|session|
+            session["id"] == id && session.get("permissions") == Some(permissions)) { return Ok(()); }
         // Native V2 session.update acknowledges with 204 No Content. Confirm
         // the persisted rules with a separate read, not a nonexistent PATCH body.
         self.request(Method::PATCH, &format!("/api/session/{id}"),

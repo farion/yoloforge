@@ -465,36 +465,11 @@ impl Store {
         }
         if self.engineer_publication(runner,project)?!=Some(input.command) {return Err(StoreError::WorkConflict);}
         let repo=self.import_integration(project,&input.oid,bundle)?;
-        self.record_engineer_publication(runner,project,input,&repo,false)
-    }
-
-    pub fn capture_factory_engineer(&self, id: CommandId, oid: &str) -> Result<()> {
-        if !valid_git_oid(oid) {return Err(StoreError::Invalid("Invalid Engineer commit"));}
-        let project={
-            let db=self.0.read().map_err(|_|StoreError::Internal)?;
-            let command=super::command_storage::load(&db,id)?;
-            if !super::factory_engineer::is_factory(&command) {return Err(StoreError::WorkConflict);}
-            super::relational::load_stream(&db,command.stream_id)?.project_id
-        };
-        self.record_engineer_publication(super::factory_merger::actor(),project,
-            wire::Publish {command:id,oid:oid.into()},&self.2.join(project.to_string()),true)
-    }
-
-    pub fn factory_engineer_capture_error(&self, id: CommandId, error: &str) -> Result<()> {
-        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
-        let db=connection.transaction()?;
-        let command=super::command_storage::load(&db,id)?;
-        if !super::factory_engineer::is_factory(&command) {return Err(StoreError::WorkConflict);}
-        if !db.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_publications WHERE command_id=$1)",
-            [id.to_string()],|r|r.get::<_,bool>(0))? {
-            super::directs::record_queue_retry(&db,id,error)?;
-        }
-        db.commit()?;
-        Ok(())
+        self.record_engineer_publication(runner,project,input,&repo)
     }
 
     fn record_engineer_publication(&self, runner: RunnerId, project: ProjectId, input: wire::Publish,
-        repo: &Path, factory: bool) -> Result<()> {
+        repo: &Path) -> Result<()> {
         {
             let db=self.0.read().map_err(|_|StoreError::Internal)?;
             let captured:Option<String>=db.query_row("SELECT commit_oid FROM project_engineer_publications
@@ -520,9 +495,8 @@ impl Store {
              JOIN commands c ON c.id=d.current_command_id OR EXISTS(
                 SELECT 1 FROM factory_engineer_origins old WHERE old.direct_id=d.id AND old.previous_command_id=c.id)
               WHERE a.project_id=$1 AND c.id=$2 AND c.runner_id=$3
-                  AND (c.state='succeeded' OR ($4 AND c.state='accepted')) AND c.kind='run_agent')",
-             params![project.to_string(),input.command.to_string(),runner.to_string(),
-                  factory],|r|r.get(0))?;
+                   AND c.state='succeeded' AND c.kind='run_agent')",
+              params![project.to_string(),input.command.to_string(),runner.to_string()],|r|r.get(0))?;
         if !current {return Err(StoreError::WorkConflict);}
         if db.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_publications WHERE command_id=$1)",
             [input.command.to_string()],|r|r.get::<_,bool>(0))? {return Ok(());}
