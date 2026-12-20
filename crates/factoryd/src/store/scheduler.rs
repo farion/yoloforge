@@ -1871,7 +1871,7 @@ impl Store {
                      continue;
                  }
                  if active >= p.max_parallel as usize {
-                     if matches!(t.status,TicketState::Backlog|TicketState::Ready|TicketState::WaitingCapacity) {
+                     if logic::capacity_wait(t.status) {
                          t.status=TicketState::WaitingCapacity;
                          super::routing::note(&tx,&mut t,&format!(
                              "Alle {} parallelen Ausführungsplätze dieses Projekts sind belegt; die Factory startet den Intent automatisch, sobald ein Platz frei wird.",

@@ -3,6 +3,13 @@
 use super::*;
 use std::cmp::Reverse;
 
+/// Reevaluate transient waits before attempting runner/source selection.
+/// Concrete errors and queued modes with their own continuation context survive.
+pub(super) fn capacity_wait(status: TicketState) -> bool {
+    matches!(status, TicketState::Backlog | TicketState::Ready | TicketState::WaitingCapacity
+        | TicketState::WaitingSource | TicketState::WaitingSynchronization | TicketState::WaitingRunner)
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Hardware {
     pub cpus: u32,
@@ -84,6 +91,20 @@ pub(super) fn repository_source_available(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_full_implementer_capacity_replaces_previous_transient_waits() {
+        for status in [TicketState::Backlog, TicketState::Ready, TicketState::WaitingCapacity,
+            TicketState::WaitingSource, TicketState::WaitingSynchronization, TicketState::WaitingRunner] {
+            assert!(capacity_wait(status), "{status:?}");
+        }
+        for status in [TicketState::SourceGitConflict, TicketState::SourceUnavailable,
+            TicketState::RunnerUnavailable, TicketState::ModelProblem, TicketState::TokenLimit,
+            TicketState::DiscussionQueued, TicketState::ImplementationQueued,
+            TicketState::ReworkQueued, TicketState::InProgress, TicketState::Draft, TicketState::Done] {
+            assert!(!capacity_wait(status), "{status:?}");
+        }
+    }
 
     #[test]
     fn stateless_runner_power_precedes_load_and_breaks_ties_stably() {

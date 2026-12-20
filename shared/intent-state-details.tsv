@@ -8,13 +8,14 @@ ValidationStarting	Die Factory bereitet die Reviewer-Session vor und übermittel
 ValidationRecovering,ExecutionRestoringSession,IntegrationCheckoutBlocked	Die Factory stellt die bestehende Ausführung automatisch wieder her.	The Factory is automatically recovering the existing execution.
 ValidationNeedsReply,DiscussionNeedsReply,ImplementationNeedsReply,RecoveryNeedsReply	Der Agent wartet auf deine Antwort auf die offene Frage.	The agent is waiting for your answer to the open question.
 ValidationFinalizing	Die Review-Entscheidung wird gespeichert und verarbeitet.	The review decision is being saved and processed.
-ReworkQueued	Der Reviewer hat eine konkrete Korrektur zur erneuten Umsetzung eingereiht.	The Reviewer has queued a specific correction for implementation.
+ReworkQueued	Die Nacharbeit wartet auf einen freien Implementer und wird automatisch fortgesetzt.	The rework is waiting for an available Implementer and will continue automatically.
 Done,Accepted	Der Intent ist abgeschlossen.	The Intent is complete.
 Cancelled	Die Verarbeitung dieses Intents wurde abgebrochen.	Processing of this Intent was cancelled.
 Draft	Der Intent ist gespeichert, aber noch nicht zur Verarbeitung eingereiht.	The Intent is saved but has not been submitted for processing.
 DispatchPreparing	Die Factory bereitet den Arbeitsbereich für die Analyse vor.	The Factory is preparing the workspace for analysis.
 Dispatching	Der Orchestrator bestimmt die nächsten Schritte für diesen Intent.	The Orchestrator is determining the next steps for this Intent.
-DispatchWaiting,WaitingCapacity	Die verfügbaren Ausführungsplätze sind belegt.	The available execution slots are occupied.
+DispatchWaiting	Die verfügbaren Ausführungsplätze sind belegt.	The available execution slots are occupied.
+WaitingCapacity	Alle Implementer-Plätze sind belegt. Der Intent startet automatisch, sobald ein Platz frei wird.	All Implementer slots are occupied. The Intent starts automatically when a slot becomes available.
 DispatchRetry,RecoveryQueued	Eine automatische Wiederholung ist eingereiht.	An automatic retry is queued.
 DispatchBlocked,HandoffBlocked,ValidationBlocked,LegacyFactoryConfirmed,StateUnresolved,InternalFailure,IntegrationFailure	Ein interner Ablauf- oder Datenfehler verhindert den nächsten Verarbeitungsschritt.	An internal workflow or data error is preventing the next processing step.
 WaitingRunner	Die Ausführung wartet auf die Verbindung mit dem zugeordneten Runner.	Execution is waiting for the assigned Runner to connect.

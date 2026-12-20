@@ -33,7 +33,7 @@ validation_starting	ValidationStarting	Validating	Validation	Reviewer wird gesta
 validation_recovering	ValidationRecovering	Validating	Validation	Automatische Reparatur läuft	Automatic repair running	manual,cancel
 validation_needs_reply	ValidationNeedsReply	Validating	Validation	Antwort benötigt	Reply needed	answer,manual,cancel
 validation_finalizing	ValidationFinalizing	Validating	Validation	Review wird gespeichert	Saving review	manual,cancel
-rework_queued	ReworkQueued	ReworkQueued	Orchestrator	Nacharbeit eingereiht	Rework queued	manual,cancel
+rework_queued	ReworkQueued	ReworkQueued	Orchestrator	Wartet auf Implementer (Nacharbeit)	Waiting for Implementer (rework)	manual,cancel
 done	Done	Done	Completed	Abgeschlossen	Completed	reopen,implementation_prompt
 cancelled	Cancelled	Cancelled	Hidden	Abgebrochen	Cancelled	reopen
 draft	Draft	Backlog	Hidden	Entwurf	Draft	edit,enqueue
@@ -105,7 +105,7 @@ validation_storage_full	ValidationStorageFull	Validating	Validation	Speicher vol
 validation_permission_denied	ValidationPermissionDenied	Validating	Validation	Keine Rechte	Permission denied	manual,cancel
 validation_git_failure	ValidationGitFailure	InProgress	Validation	Gitfehler	Git error	manual,cancel
 validation_service_unavailable	ValidationServiceUnavailable	Validating	Validation	Dienst nicht verfügbar	Service unavailable	manual,cancel
-waiting_capacity	WaitingCapacity	Backlog	Orchestrator	Wartet auf Kapazität	Waiting for capacity	cancel
+waiting_capacity	WaitingCapacity	Backlog	Orchestrator	Wartet auf freien Implementer	Waiting for available Implementer	cancel
 waiting_worktree	WaitingWorktree	InProgress	Implementer	Wartet auf Worktree	Waiting for worktree	cancel
 waiting_synchronization	WaitingSynchronization	Backlog	Orchestrator	Wartet auf Synchronisierung	Waiting for synchronization	cancel
 integration_model_problem	IntegrationModelProblem	InProgress	Validation	Modellproblem	Model problem	manual,cancel
