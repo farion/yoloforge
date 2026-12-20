@@ -9371,7 +9371,7 @@ fn intent_integrator_uses_one_project_task_with_its_owned_native_history() {
         ctx.data_mut(|d|{
             d.insert_temp(egui::Id::new(("integrator-task",project,"integration/1")),true);
             d.insert_temp(egui::Id::new(("task-agent",agent_id)),true);
-            d.insert_temp(egui::Id::new(("task-git-loaded",project,1u64)),true);
+            d.insert_temp(egui::Id::new(("task-git-loaded",project,1u64,ticket)),true);
         });
         draw(&mut app,vec![]);
         let text=visible_text(draw(&mut app,vec![]));

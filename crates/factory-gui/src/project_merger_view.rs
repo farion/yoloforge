@@ -295,7 +295,6 @@ fn requests(app: &App, project: ProjectId) -> Vec<RequestId> {
 pub(crate) fn pending_entries(app: &mut App, index: usize) -> std::collections::BTreeMap<u64,(crate::conversation::SubmittedPrompt,egui::Color32)> {
     let tab=&app.tabs[index];
     let project=tab.project;
-    let intent=tab.intent;
     let archived=tab.archives.values().flatten().filter_map(|m|m.message["id"].as_str())
         .collect::<std::collections::BTreeSet<_>>();
     let before=app.settings.merger_submissions.len();
@@ -446,6 +445,7 @@ pub(crate) fn show_tasks(ui:&mut egui::Ui, app:&mut App, index:usize, rows:&[cra
     let tab=&app.tabs[index];
     let tasks=tab.merger_tasks.clone();
     let project=tab.project;
+    let intent=tab.intent;
     let mut groups=std::collections::BTreeMap::<String,Vec<TranscriptRow>>::new();
     let mut incoming=Vec::new();
     for task in &tasks {
