@@ -147,7 +147,6 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         { continue; }
         use factory_protocol::project_sync::IntegrationStatus;
         let integration = super::project_integrations::intent_entry(tx, source.id)?;
-        let central_conflict = integration.as_ref().is_some_and(|row| row.status == IntegrationStatus::Conflict);
         if let Some(row) = &integration {
             if row.status == IntegrationStatus::Integrated {
                 if row.factory_integrated() {
@@ -181,13 +180,6 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
             if row.blocker.as_deref()==Some("git_failed") {
                 super::desktop::require_intent_attention(tx,&ticket,
                     "Git-Integration fehlgeschlagen. Factory-Log und Git-Speicher prüfen; der gespeicherte Stand wird automatisch erneut versucht.")?;
-            } else if central_conflict && !row.working {
-                let reason=if row.merger_retry_available {
-                    "Merger hat keine Lösung gespeichert. In Synchronisation den Projekt-Merger öffnen und per Prompt fortsetzen oder den Merge erneut starten."
-                } else {
-                    "Git-Konflikt wartet auf den Projekt-Merger. In Synchronisation den konkreten Blocker prüfen: Merger-Modell unter Default-Modelle konfigurieren, Factory-Log prüfen oder den bestehenden Merger-Arbeitsstand vor der Übernahme prüfen."
-                };
-                super::desktop::require_intent_attention(tx,&ticket,reason)?;
             }
             // All central conflicts are owned by the project Merger, never by
             // the originating Intent's runner/worktree.

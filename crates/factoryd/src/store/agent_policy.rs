@@ -37,6 +37,9 @@ pub(super) fn authorize(tx: &Transaction<'_>,cause: Repair) -> Result<()> {
 }
 
 pub(super) fn available(db: &Connection, cause: Repair) -> Result<bool> {
+    // An unresolved integration is itself a durable work order. Its subsequent
+    // conflict-resolution turns do not need another user authorization.
+    if matches!(cause,Repair::Integration(_)) {return Ok(true);}
     let (ticket,release,integration)=cause.columns();
     let recorded=db.query_row("SELECT authorization_sequence FROM agent_repair_attempts
         WHERE ticket_id=$1 OR release_id=$2 OR integration=$3 ORDER BY id DESC LIMIT 1",

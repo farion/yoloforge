@@ -636,6 +636,11 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=151")?;
             version=151;
         }
+        if version == 151 {
+            tx.execute_batch(include_str!("../postgres/152_automatic_integration_recovery.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=152")?;
+            version=152;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         tx.normalized_history.set(true);
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,

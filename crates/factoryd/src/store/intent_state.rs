@@ -386,7 +386,8 @@ pub(super) fn integration_state(row:&factory_protocol::project_sync::Integration
         match row.blocker.as_deref() {
             Some("git_failed")=>TicketState::ValidationGitFailure,
             Some("model_missing"|"claude_agent_unconfigured")=>TicketState::IntegrationModelProblem,
-            Some("agent_failed"|"execution_idle"|"internal_failure"|"workspace_failed")=>TicketState::IntegrationFailure,
+            Some("agent_failed")=>TicketState::IntegrationQueued,
+            Some("execution_idle"|"internal_failure"|"workspace_failed")=>TicketState::IntegrationFailure,
             Some("opencode_unavailable"|"archive_failed"|"prompt_unconfirmed")=>TicketState::IntegrationReconnecting,
             Some(_)=>TicketState::IntegrationFailure,
             None if row.working=>TicketState::IntegrationRetry,
@@ -521,7 +522,6 @@ mod tests {
         for (blocker,state) in [
             ("git_failed",TicketState::ValidationGitFailure),
             ("model_missing",TicketState::IntegrationModelProblem),
-            ("agent_failed",TicketState::IntegrationFailure),
             ("internal_failure",TicketState::IntegrationFailure),
             ("workspace_failed",TicketState::IntegrationFailure),
             ("unsupported_blocker",TicketState::IntegrationFailure),
@@ -530,6 +530,9 @@ mod tests {
             assert_eq!(integration_state(&integration),state);
             assert_eq!(state.pill_status(),"error");
         }
+        integration.blocker=Some("agent_failed".into());
+        assert_eq!(integration_state(&integration),TicketState::IntegrationQueued);
+        assert!(!integration_state(&integration).requires_attention());
         for blocker in ["opencode_unavailable","archive_failed","prompt_unconfirmed"] {
             integration.blocker=Some(blocker.into());
             assert_eq!(integration_state(&integration),TicketState::IntegrationReconnecting);

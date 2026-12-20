@@ -29,15 +29,15 @@ fn stateless_native_result_grace_is_durable_and_automatic() {
 }
 
 pub(super) fn blocker_requires_input(code: &str) -> bool {
-    !matches!(code, "opencode_unavailable" | "prompt_unconfirmed" | "workspace_failed" | "archive_failed" | "busy" | "execution_idle")
+    !matches!(code, "opencode_unavailable" | "prompt_unconfirmed" | "workspace_failed" | "archive_failed" | "busy" | "execution_idle" | "agent_failed")
 }
 
 #[test]
 fn automatic_merger_retries_are_distinct_from_user_blockers() {
-    for code in ["opencode_unavailable", "prompt_unconfirmed", "workspace_failed", "archive_failed", "busy", "execution_idle"] {
+    for code in ["opencode_unavailable", "prompt_unconfirmed", "workspace_failed", "archive_failed", "busy", "execution_idle", "agent_failed"] {
         assert!(!blocker_requires_input(code), "{code}");
     }
-    for code in ["git_failed", "agent_failed", "model_missing", "claude_agent_unconfigured", "unknown"] {
+    for code in ["git_failed", "model_missing", "claude_agent_unconfigured", "unknown"] {
         assert!(blocker_requires_input(code), "{code}");
     }
 }
@@ -51,7 +51,7 @@ pub(super) fn blocker_reason(code: &str) -> &'static str {
         "archive_failed" => "Der native Merger-Verlauf konnte nicht gelesen werden. Die Archivierung wird automatisch erneut versucht; bei anhaltendem Fehler die OpenCode-Verbindung prüfen.",
         "git_failed" => "Die Git-Prüfung des Merger-Arbeitsstands ist fehlgeschlagen. Im Merger-Tab den erhaltenen Arbeitsstand prüfen und den Git-Fehler beheben.",
         "claude_agent_unconfigured" => "Der Merger ist auf Claude Agent eingestellt, aber das Factory-OpenCode meldet das Modell nicht. Läuft factoryd ohne --claude-agent-config-dir, mit dieser Option neu starten; sonst den Benutzer von factoryd dort selbst in Claude Code anmelden (claude auth login). Der Merger versucht es danach jede Minute erneut; alternativ ein anderes Merger-Modell wählen.",
-        "agent_failed" => "Die Merger-Ausführung ist fehlgeschlagen. Im Merger-Tab den Fehler und den erhaltenen Arbeitsstand prüfen und die Integration erneut anfordern.",
+        "agent_failed" => "Der Integrator-Versuch ist beendet. Die Factory setzt die Konfliktlösung nach einer kurzen Wartezeit automatisch fort; Arbeitsstand und Verlauf bleiben erhalten.",
         _ => "Der Merger meldet eine nicht unterstützte Blocker-Kennung. Factory aktualisieren und die Diagnose im Merger-Tab prüfen.",
     }
 }
