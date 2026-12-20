@@ -19855,6 +19855,113 @@
         }
       }
     },
+    "/engineer-runtime/{runner}/{command}": {
+      "post": {
+        "operationId": "post_engineer_runtime_runner_command",
+        "tags": [
+          "engineer_tools"
+        ],
+        "summary": "Agent",
+        "description": "Implemented by `engineer_tools::agent` in `crates/factoryd/src/engineer_tools.rs`.",
+        "x-rust-handler": "engineer_tools::agent",
+        "x-rust-source": "crates/factoryd/src/engineer_tools.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "command",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/http.engineer_tools.Tool"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/runners/{runner}/file-preview/{id}": {
       "post": {
         "operationId": "post_v1_runners_runner_file_preview_id",
@@ -37021,6 +37128,340 @@
         ],
         "x-rust-source": "crates/factory-core/src/usage.rs"
       },
+      "http.engineer_tools.Tool": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "Project"
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "ListIntents"
+              },
+              "query": {
+                "$ref": "#/components/schemas/protocol.desktop_reads.IntentQuery"
+              }
+            },
+            "required": [
+              "action",
+              "query"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "ListSessions"
+              },
+              "before": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "ReadIntent"
+              },
+              "intent": {
+                "$ref": "#/components/schemas/core.TicketId"
+              },
+              "before": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "action",
+              "intent"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "IntentHistory"
+              },
+              "intent": {
+                "$ref": "#/components/schemas/core.TicketId"
+              },
+              "before": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "action",
+              "intent"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "ReadSession"
+              },
+              "root": {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              "before": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "action",
+              "root"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "SessionLog"
+              },
+              "command": {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              "after": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "before": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "action",
+              "command"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "ProjectLog"
+              },
+              "before": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "IntentAction"
+              },
+              "intent": {
+                "$ref": "#/components/schemas/core.TicketId"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.RunIntentAction"
+              }
+            },
+            "required": [
+              "action",
+              "intent",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "CreateIntent"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.CreateTicket"
+              }
+            },
+            "required": [
+              "action",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "PromptSession"
+              },
+              "root": {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.PromptSession"
+              }
+            },
+            "required": [
+              "action",
+              "root",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "InterruptSession"
+              },
+              "root": {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.InterruptSession"
+              }
+            },
+            "required": [
+              "action",
+              "root",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "ValidationRuns"
+              },
+              "before": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/core.RequestId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "ReleaseDetail"
+              },
+              "release": {
+                "$ref": "#/components/schemas/core.RequestId"
+              }
+            },
+            "required": [
+              "action",
+              "release"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "Releases"
+              },
+              "before": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/core.RequestId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "StartRelease"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.releases.Start"
+              }
+            },
+            "required": [
+              "action",
+              "body"
+            ]
+          }
+        ],
+        "x-rust-source": "crates/factoryd/src/engineer_tools.rs"
+      },
       "http.mcp_probe.Start": {
         "type": "object",
         "properties": {
@@ -41224,6 +41665,43 @@
         "required": [
           "rows"
         ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
+      "protocol.desktop_reads.IntentQuery": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "$ref": "#/components/schemas/protocol.desktop_reads.Bucket"
+          },
+          "q": {
+            "type": "string"
+          },
+          "before_time": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "before_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.TicketId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "bucket"
+        ],
+        "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
       },
       "protocol.desktop_reads.IntentRow": {
