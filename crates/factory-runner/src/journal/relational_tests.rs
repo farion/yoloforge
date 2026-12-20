@@ -161,6 +161,33 @@ fn schema_has_no_record_tree_or_independent_header_projection() {
 }
 
 #[test]
+fn completed_chats_with_only_a_live_prefix_are_repaired_before_history_backlogs() {
+    let dir=tempfile::tempdir().unwrap();
+    let runner=RunnerId::new();
+    let path=dir.path().join("journal.db");
+    let journal=Journal::open(&path,"http://test",runner).unwrap();
+    let mut records=Vec::new();
+    for (role,final_scan) in [("implementer",false),("direct",false),("direct",true)] {
+        let mut input=command(runner);
+        input.agent_spec.as_mut().unwrap().role=role.into();
+        let mut record=journal.receive(input).unwrap();
+        record.agent=Some(execution(record.command.stream_id));
+        record.result=Some(OpenCodeStatus::NotConfigured.into());
+        record.reported=true;
+        record.archive.final_scan=final_scan;
+        journal.save(&record).unwrap();
+        records.push(record);
+    }
+    drop(journal);
+    let journal=Journal::open(&path,"http://test",runner).unwrap();
+    assert_eq!(journal.archive_backfill(0).unwrap().unwrap().command.id,records[1].command.id);
+    records[1].archive.final_scan=true;
+    journal.save(&records[1]).unwrap();
+    assert_eq!(journal.archive_backfill(0).unwrap().unwrap().command.id,records[0].command.id,
+        "Once the tail is repaired, resume normal history ordering");
+}
+
+#[test]
 fn execution_roundtrip_reopen_and_full_unsigned_sql_boundaries() {
     let dir=tempfile::tempdir().unwrap();
     let path=dir.path().join("journal.db");
