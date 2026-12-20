@@ -3,7 +3,7 @@ use factory_core::valid_git_oid;
 use factory_protocol::project_sync::TargetPhase;
 use std::{fs::File, path::{Path, PathBuf}, process::Command};
 
-fn git(path: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git(path: &Path, args: &[&str]) -> Result<String> {
     let mut command = Command::new("git");
     for (key, _) in std::env::vars_os().filter(|(k,_)| k.to_string_lossy().starts_with("GIT_")) {
         command.env_remove(key);

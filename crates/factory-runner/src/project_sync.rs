@@ -469,14 +469,20 @@ async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, re
     let (current, applied) = tokio::task::block_in_place(|| (tip(&cache, &reference), tip(&cache, APPLIED)));
     if p.authoritative {
         let head = p.state.head.clone().context("Bestätigter Factory-Stand fehlt")?;
+        tokio::task::block_in_place(||init(&cache,&head))?;
+        client.sync_git_tags(p.id,Some((runner,reg)),&cache,git_bulk).await?;
         let apply = apply_base(client, runner, reg, &p, &cache, &head, current.as_deref(), applied.as_deref());
         if current.as_deref() != Some(&head) || applied.as_deref() != Some(&head) {
             with_activity(client, runner, reg, p.id, &head, apply).await?;
         } else { apply.await?; }
+        client.sync_git_tags(p.id,Some((runner,reg)),&main_checkout(root,p.id),git_bulk).await?;
         // Personal checkouts receive a tracking ref only. Never change HEAD,
         // local branches, the index or files, and never block runner readiness.
         for raw in &p.personal {
-            let result = tokio::task::block_in_place(|| update_personal_tracking(raw, &cache, &p.branch, &head));
+            let result = async {
+                tokio::task::block_in_place(||update_personal_tracking(raw,&cache,&p.branch,&head))?;
+                client.sync_git_tags(p.id,Some((runner,reg)),Path::new(raw),git_bulk).await
+            }.await;
             if let Err(error) = result { eprintln!("Persönliche Arbeitskopie {}: {error:#}", p.id); }
         }
         return Ok(());
@@ -1388,6 +1394,7 @@ async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: 
         let mut paths = Vec::new();
         for project in &projects {
             paths.extend(project.local.iter().chain(&project.personal).map(PathBuf::from));
+            paths.push(main_checkout(&root,project.id));
             if project.legacy.is_some() {
                 if let Some(path) = tokio::task::block_in_place(||legacy(&root, project, args.id, journal, client.base_url()))? {
                     paths.push(path);

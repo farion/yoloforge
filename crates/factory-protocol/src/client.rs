@@ -388,6 +388,58 @@ impl FactoryClient {
             .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(timeout)).json(update).send().await).await
     }
 
+    /// Bidirectional, event-driven tag sync, including tag-only changes at an
+    /// unchanged main. Never fetch an external remote or modify working files.
+    pub async fn sync_git_tags(&self, project: ProjectId,
+        runner: Option<(RunnerId, RegistrationId)>, repo: &std::path::Path,
+        git: factory_platform::git_tags::Git) -> Result<()> {
+        use factory_platform::git_tags as tags;
+        use tokio::io::AsyncWriteExt;
+        let endpoint=match runner {
+            Some((runner,_))=>format!("{}/v1/runners/{runner}/sync/{project}/git-tags",self.base),
+            None=>format!("{}/v1/projects/{project}/git-tags",self.base),
+        };
+        let request=|method| {
+            let request=self.bundles.request(method,&endpoint);
+            match runner {Some((_,reg))=>request.header(RUNNER_HEADER,reg.to_string()),None=>request}
+        };
+        let mut remote:tags::Tags=Self::decode(request(reqwest::Method::GET).send().await).await?;
+        let path=repo.to_path_buf();
+        let local=tokio::task::spawn_blocking(move ||tags::list(&path,git)).await??;
+        let outgoing=tags::additions(&local,&remote)?;
+        // Check both directions before writing any tags.
+        tags::additions(&remote,&local)?;
+        if !outgoing.is_empty() {
+            let path=repo.to_path_buf();
+            let (_directory,bundle)=tokio::task::spawn_blocking(move ||tags::bundle(&path,&outgoing,git)).await??;
+            let file=tokio::fs::File::open(&bundle).await?;
+            remote=Self::decode(request(reqwest::Method::PUT)
+                .header(header::CONTENT_LENGTH,file.metadata().await?.len()).body(file).send().await).await?;
+        }
+        let incoming=tags::additions(&remote,&local)?;
+        if !incoming.is_empty() {
+            let directory=tempfile::tempdir()?;
+            let bundle=directory.path().join("tags.bundle");
+            let mut response=request(reqwest::Method::POST).json(&incoming).send().await?.error_for_status()?;
+            let mut file=tokio::fs::File::create_new(&bundle).await?;
+            let mut size=0u64;
+            while let Some(chunk)=tokio::time::timeout(Duration::from_secs(60),response.chunk()).await?? {
+                size+=chunk.len() as u64;
+                ensure!(size<=512*1024*1024,"Factory tag bundle exceeds 512 MiB");
+                file.write_all(&chunk).await?;
+            }
+            file.flush().await?;
+            drop(file);
+            let path=repo.to_path_buf();
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                let _directory=directory;
+                let tags=tags::ingest(&path,&bundle,Some(&incoming),git)?;
+                tags::publish(&path,&tags,git)
+            }).await??;
+        }
+        Ok(())
+    }
+
     pub async fn pending_release_returns(&self, runner: RunnerId, registration: RegistrationId)
         -> Result<Vec<releases::ReturnJob>, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/releases/returns",self.base))

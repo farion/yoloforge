@@ -50,6 +50,7 @@ mod termination_routes;
 mod input_purge_routes;
 mod work_routes;
 mod project_sync_routes;
+mod git_tag_routes;
 mod main_delivery_routes;
 mod snapshot_work;
 use access::*;

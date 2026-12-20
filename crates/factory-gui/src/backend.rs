@@ -2157,6 +2157,10 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
     let Some((lock,commit,phase,present))=checkout else {return Ok(false);};
     report.commit=commit;
     report.phase=phase;
+    // Tags are independent refs: matching HEAD must not skip their exchange.
+    // Keep the checkout lock through both ref and main synchronization.
+    client.sync_git_tags(copy.project,None,std::path::Path::new(&copy.path),
+        crate::personal_checkout::git).await?;
     if phase==project_sync::TargetPhase::Current {return Ok(true);}
     report.phase=project_sync::TargetPhase::Syncing;
     sender.send(Event::LocalTarget(copy.project,report.clone()));

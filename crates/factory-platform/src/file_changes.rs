@@ -39,7 +39,7 @@ fn relevant(event: &Event, roots: &[(PathBuf, bool)]) -> bool {
                     || !metadata && matches!(event.kind, EventKind::Modify(notify::event::ModifyKind::Data(_)));
             }
             return matches!(parts[0].as_ref(), "HEAD" | "packed-refs" | "config" | "shallow")
-                || parts[0].as_ref() == "refs" && parts.get(1).is_none_or(|p| p.as_ref() == "heads");
+                || parts[0].as_ref() == "refs" && parts.get(1).is_none_or(|p| matches!(p.as_ref(), "heads" | "tags"));
         }
         true
     }))
@@ -124,7 +124,7 @@ fn native_changes_ignore_reads_and_git_housekeeping_but_keep_user_changes() {
     use notify::event::{AccessKind, ModifyKind};
     use std::path::Path;
     let root = Path::new("/checkout").to_path_buf();
-    for path in ["file", ".git/HEAD", ".git/refs/heads/main", ".git/packed-refs"] {
+    for path in ["file", ".git/HEAD", ".git/refs/heads/main", ".git/refs/tags/v1", ".git/packed-refs"] {
         assert!(relevant(&Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join(path)), &[(root.clone(),false)]));
     }
     for path in [".git/index", ".git/index.lock", ".git/objects/aa/object", ".git/logs/HEAD",
