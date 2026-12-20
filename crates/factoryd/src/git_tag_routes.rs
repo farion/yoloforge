@@ -2,6 +2,7 @@
 use super::*;
 use axum::body::Body;
 use factory_platform::git_tags::Tags;
+use factory_protocol::project_sync::TagDownload;
 use futures_util::StreamExt;
 use tokio_util::io::ReaderStream;
 
@@ -18,7 +19,7 @@ pub(super) async fn upload(State(app): State<App>, Path(project): Path<ProjectId
 }
 
 pub(super) async fn download(State(app): State<App>, Path(project): Path<ProjectId>,
-    Json(selected): Json<Tags>) -> Response {
+    Json(selected): Json<TagDownload>) -> Response {
     match tokio::task::spawn_blocking(move ||app.store.git_tag_bundle(project,selected)).await {
         Ok(Ok((directory,file,len)))=>{
             let stream=ReaderStream::with_capacity(tokio::fs::File::from_std(file),64*1024)
@@ -28,6 +29,11 @@ pub(super) async fn download(State(app): State<App>, Path(project): Path<Project
         Ok(Err(error))=>db_error(error,RequestId::new()),
         Err(_)=>db_error(StoreError::Internal,RequestId::new()),
     }
+}
+
+pub(super) async fn publish(State(app): State<App>, Path(project): Path<ProjectId>,
+    Json(tags): Json<Tags>) -> Response {
+    db_call(RequestId::new(),move ||app.store.publish_git_tags(project,tags)).await
 }
 
 pub(super) async fn runner_list(State(app): State<App>, Path((runner,project)): Path<(RunnerId,ProjectId)>,
@@ -46,7 +52,12 @@ pub(super) async fn runner_upload(State(app): State<App>, Path((runner,project))
     db_call(request,move ||app.store.import_git_tags(project,&bundle)).await
 }
 pub(super) async fn runner_download(State(app): State<App>, Path((runner,project)): Path<(RunnerId,ProjectId)>,
-    headers: HeaderMap, selected: Json<Tags>) -> Response {
+    headers: HeaderMap, selected: Json<TagDownload>) -> Response {
     if let Err(error)=runner_access(&app,runner,&headers).await {return *error;}
     download(State(app),Path(project),selected).await
+}
+pub(super) async fn runner_publish(State(app): State<App>, Path((runner,project)): Path<(RunnerId,ProjectId)>,
+    headers: HeaderMap, tags: Json<Tags>) -> Response {
+    if let Err(error)=runner_access(&app,runner,&headers).await {return *error;}
+    publish(State(app),Path(project),tags).await
 }

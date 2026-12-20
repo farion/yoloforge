@@ -2,6 +2,7 @@
 use super::*;
 use factory_platform::git_tags::{self as tags, Tags};
 use std::{fs,path::PathBuf};
+use factory_protocol::project_sync::{TagState,TagDownload};
 
 fn git(repo: &Path, args: &[&str]) -> anyhow::Result<String> {
     super::project_sync::checked(repo,args).map_err(|error|anyhow::anyhow!("{error:?}"))
@@ -17,42 +18,57 @@ impl Store {
         Ok((self.sync_repo(project,&head)?,head))
     }
 
-    pub(crate) fn git_tags(&self, project: ProjectId) -> Result<Tags> {
-        let (repo,_)=self.tag_repo(project)?;
-        tags::list(&repo,git).map_err(failure)
+    pub(crate) fn git_tags(&self, project: ProjectId) -> Result<TagState> {
+        let (repo,head)=self.tag_repo(project)?;
+        Ok(TagState {head,tags:tags::list(&repo,git).map_err(failure)?})
     }
 
-    pub(crate) fn git_tag_bundle(&self, project: ProjectId, selected: Tags)
+    pub(crate) fn git_tag_bundle(&self, project: ProjectId, selected: TagDownload)
         -> Result<(tempfile::TempDir,fs::File,u64)> {
-        if selected.is_empty() || selected.len()>10_000 {
+        if selected.tags.is_empty() || selected.tags.len()>10_000 {
             return Err(StoreError::Invalid("Ungültige Tag-Auswahl"));
         }
         let (repo,_)=self.tag_repo(project)?;
-        let (directory,path)=tags::bundle(&repo,&selected,git).map_err(failure)?;
+        let (directory,path)=tags::bundle(&repo,&selected.tags,selected.from.as_deref(),git).map_err(failure)?;
         let file=fs::File::open(path).map_err(|_|StoreError::Internal)?;
         let len=file.metadata().map_err(|_|StoreError::Internal)?.len();
         Ok((directory,file,len))
     }
 
-    pub(crate) fn import_git_tags(&self, project: ProjectId, bundle: &Path) -> Result<Tags> {
-        let (repo,head)=self.tag_repo(project)?;
+    pub(crate) fn import_git_tags(&self, project: ProjectId, bundle: &Path) -> Result<TagState> {
+        let (repo,_)=self.tag_repo(project)?;
         let incoming=tags::ingest(&repo,bundle,None,git).map_err(failure)?;
+        self.publish_git_tags(project,incoming)?;
+        self.git_tags(project)
+    }
+
+    /// Publish refs whose objects are already present, returning only tags that
+    /// still need an object pack. A lightweight tag at current main sends none.
+    pub(crate) fn publish_git_tags(&self, project: ProjectId, incoming: Tags) -> Result<Tags> {
+        let (repo,head)=self.tag_repo(project)?;
         if incoming.len()>10_000 {return Err(StoreError::Invalid("Zu viele Tags im Bundle"));}
-        for name in incoming.keys() {
+        // Validate JSON advertisements just like bundle advertisements.
+        let advertisement=incoming.iter().map(|(name,oid)|format!("{oid} {name}")).collect::<Vec<_>>().join("\n");
+        tags::parse(&advertisement).map_err(failure)?;
+        tags::additions(&incoming,&tags::list(&repo,git).map_err(failure)?).map_err(failure)?;
+        let available=tags::available(&repo,&incoming,git);
+        for name in available.keys() {
             // A tag may name a reviewed integration or release result that main
             // has not yet integrated. It must still belong to this project.
-            let oid=&incoming[name];
+            let oid=&available[name];
             let commit=git(&repo,&["rev-parse","--verify",&format!("{oid}^{{commit}}")]).map_err(failure)?;
             git(&repo,&["merge-base",&head,&commit]).map_err(|_|
                 StoreError::Invalid("Git-Tag gehört nicht zur Factory-Projekthistorie"))?;
         }
         // Git is the only tag store. The ordinary project event wakes Runner
         // and desktop background workers even when main did not change.
-        tags::publish(&repo,&incoming,git).map_err(failure)?;
+        let missing=tags::additions(&incoming,&available).map_err(failure)?;
+        if available.is_empty() {return Ok(missing);}
+        tags::publish(&repo,&available,git).map_err(failure)?;
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
         super::sync_targets::changed(&db,project)?;
         db.commit()?;
-        tags::list(&repo,git).map_err(failure)
+        Ok(missing)
     }
 }

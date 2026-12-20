@@ -12,6 +12,19 @@ pub const MERGER_TIMELINE_CAPABILITY: &str = "merger-timeline-v1";
 pub const MAIN_DELIVERY_CAPABILITY: &str = "verified-target-main-v1";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TagState {
+    pub head: String,
+    /// Full tag object IDs, not peeled commit IDs.
+    pub tags: BTreeMap<String,String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TagDownload {
+    pub tags: BTreeMap<String,String>,
+    pub from: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MainTarget {
     pub runner: RunnerId,
     pub path: String,
