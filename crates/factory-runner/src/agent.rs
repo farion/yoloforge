@@ -410,6 +410,13 @@ fn pristine_worker(spec: &AgentSpec, execution: &Execution, session: &serde_json
             .all(|path| session.pointer(path).and_then(serde_json::Value::as_f64) == Some(0.0))
 }
 
+fn reconciles_prompt_admission(command: &RunnerCommand) -> bool {
+    command.agent_spec.as_ref().is_some_and(|spec|
+        factory_protocol::directs::is_manual_role(&spec.role))
+        || factory_protocol::interactive::background_archive(command)
+        || is_intent_recovery(command)
+}
+
 fn record_idle_observation(journal: &Journal, record: &mut Record, idle: bool) -> Result<bool> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
     let execution = record.agent.as_mut().context("Execution record missing")?;
@@ -1029,6 +1036,7 @@ async fn advance(
         .as_ref()
         .context("Agent specification missing")?;
     let manual_session = factory_protocol::directs::is_manual_role(&spec.role);
+    let interactive_admission = reconciles_prompt_admission(&command);
     let mcp_names = crate::local_mcp::runtime_names(spec, args.id,
         args.managed_opencode.is_some(), args.containment.is_some());
     let skill_names = spec.factory_skills.iter().map(FactorySkillRef::runtime_id).collect::<Vec<_>>();
@@ -1433,7 +1441,7 @@ async fn advance(
         }
         startup.show("send", "");
         admit_prepared_prompt_cancellable(client, journal, record, &prompt, factory, admission).await?;
-        if manual_session {
+        if interactive_admission {
             // The POST receipt is for the inbox, not delivery. Check the exact
             // message now, so a running turn needn't wait for another Runner poll.
             if let Some(message) = client.message(&session_id, &message_id).await? {
@@ -1628,7 +1636,7 @@ async fn advance(
     }
     if waiting > 0 {
         record_idle_observation(journal, record, false)?;
-        if manual_session && !admitted {
+        if interactive_admission && !admitted {
             return Ok(progress(&command, AgentPhase::Starting, factory_protocol::directs::PROMPT_HISTORY_WAIT));
         }
         return Ok(progress(
@@ -1639,7 +1647,7 @@ async fn advance(
     }
     if client.active(&session_id).await? {
         record_idle_observation(journal, record, false)?;
-        if manual_session && !admitted {
+        if interactive_admission && !admitted {
             return Ok(progress(&command, AgentPhase::Starting, factory_protocol::directs::PROMPT_HISTORY_WAIT));
         }
         return Ok(progress(
@@ -1669,7 +1677,7 @@ async fn advance(
         return Ok(progress(&command, AgentPhase::Unknown,
             "Controller-Prompt fehlt in der inaktiven Session; automatische Wiederherstellung"));
     }
-    if !admitted && factory_protocol::directs::is_manual_role(&spec.role) {
+    if !admitted && interactive_admission {
         // A persisted HTTP attempt is not native admission. In particular a
         // continuation has older history, so pristine-worker recovery cannot
         // recover it. Reconcile again immediately before retrying the SAME ID.
