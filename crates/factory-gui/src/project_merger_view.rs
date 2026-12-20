@@ -225,6 +225,11 @@ pub(crate) fn prepare_intent(app:&mut App,index:usize) {
     let Some(view)=app.tabs[index].intent.and_then(|id|app.intent_integrations.get(&id))
         .and_then(|integration|integration.timeline.as_ref()).cloned() else {return;};
     let tab=&mut app.tabs[index];
+    if tab.merger_tasks.iter().map(|task|task.integration).collect::<Vec<_>>()
+        !=view.tasks.iter().map(|task|task.integration).collect::<Vec<_>>() {
+        tab.merger_git.clear();
+        tab.merger_events.clear();
+    }
     tab.merger_tasks=view.tasks.clone();
     tab.merger_validations=view.validations.iter().cloned().map(std::sync::Arc::new).collect();
     tab.merger_handoffs=view.handoffs.clone();
