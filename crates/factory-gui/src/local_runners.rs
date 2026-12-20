@@ -910,7 +910,7 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                     .await;
                     if let Err(error) = restored {
                         if error.is::<ConfirmationPending>() {
-                            // A persisted restart also needs confirmation and fence release.
+                            // Keep confirming a persisted local process replacement.
                             retry |= runners[index].restarting.is_some();
                         } else if error.is::<RestoreDeferred>() || (factory_temporarily_unavailable(&error)
                             && !runners[index].removing

@@ -2255,10 +2255,6 @@ fn icon_button_impl(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<
     response.on_hover_text(label)
 }
 
-pub(crate) fn server_compatibility_tooltip(response: egui::Response, incompatible: bool) -> egui::Response {
-    disabled_tooltip(response, self::incompatible(incompatible))
-}
-
 /// Paint on the dialog's layer without affecting its size or position.
 pub fn dialog_loading_overlay(dialog: &egui::Response, corner_radius: egui::CornerRadius) {
     #[cfg(test)]
