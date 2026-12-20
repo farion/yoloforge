@@ -368,14 +368,28 @@ mod tests {
             (TabSessionStatus::Working, crate::tr!("Antwort entsteht …"), true, BLUE),
             (TabSessionStatus::Queued, crate::tr!("Antwort wird vorbereitet …"), true, BLUE),
             (TabSessionStatus::NeedsAnswer, crate::tr!("Deine Antwort erforderlich"), false, PURPLE),
-            (TabSessionStatus::Idle, crate::tr!("Antwort wird vorbereitet …"), true, BLUE),
-            (TabSessionStatus::Done, crate::tr!("Antwort wird vorbereitet …"), true, BLUE),
+            (TabSessionStatus::Idle, crate::tr!("Bereit"), false, GREEN),
+            (TabSessionStatus::Done, crate::tr!("Bereit"), false, GREEN),
         ] {
-            receive(&mut app, request, vec![(key, TabStatus { direct: None, intent_status: None,
+            let state=match session {
+                TabSessionStatus::Working=>factory_protocol::interactive::InteractiveState::Working,
+                TabSessionStatus::Queued=>factory_protocol::interactive::InteractiveState::Preparing,
+                TabSessionStatus::NeedsAnswer=>factory_protocol::interactive::InteractiveState::NeedsInput,
+                _=>factory_protocol::interactive::InteractiveState::Idle,
+            };
+            receive(&mut app, request, vec![(key, TabStatus {
+                direct: Some(factory_protocol::desktop_reads::DirectTabActivity {command_id:direct.current_command_id,state}),
+                intent_status: None,
                 awaiting_title: false, session })]);
-            let status = icon(&app, 0);
-            assert_eq!(status.3.as_deref(), Some(label));
-            assert_eq!((status.2, status.1), (working, color));
+            for selected in [0,1,0] {
+                app.active_tab=selected;
+                let status = icon(&app, 0);
+                assert_eq!(status.3.as_deref(), Some(label));
+                assert_eq!((status.2, status.1), (working, color));
+                let snapshot=app.snapshot.as_deref().unwrap();
+                let composer=app.direct_current_activity(snapshot,&snapshot.directs[0],Some(0));
+                assert_eq!((composer.working,composer.color),(working,color));
+            }
         }
         for detail in [
             "Wartet auf den laufenden Auftrag in dieser Session",
@@ -386,19 +400,25 @@ mod tests {
             let command = &mut std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
             command.agent_progress = Some(factory_protocol::directs::startup_progress(command,
                 "runner_wait", detail));
-            receive(&mut app, request, vec![(key, TabStatus { direct: None, intent_status: None,
-                awaiting_title: false, session: TabSessionStatus::Queued })]);
+            receive(&mut app, request, vec![(key, TabStatus {
+                direct: Some(factory_protocol::desktop_reads::DirectTabActivity {
+                    command_id:direct.current_command_id,
+                    state:factory_protocol::interactive::InteractiveState::Paused,
+                }), intent_status: None, awaiting_title: false, session: TabSessionStatus::Queued })]);
             let status = icon(&app, 0);
-            assert_eq!(status.3.as_deref(), Some(detail));
+            assert_eq!(status.3.as_deref(), Some(crate::tr!("Projekt pausiert")));
             assert_eq!((status.2, status.1), (false, AMBER));
         }
         for session in [TabSessionStatus::Idle,TabSessionStatus::Done,TabSessionStatus::Working] {
             let s=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
             s.directs[0].queue_wait=Some(factory_protocol::directs::DirectQueueWait::Publication);
-            receive(&mut app,request,vec![(key,TabStatus {direct:None,intent_status:None,awaiting_title:false,session})]);
+            receive(&mut app,request,vec![(key,TabStatus {
+                direct:Some(factory_protocol::desktop_reads::DirectTabActivity {command_id:direct.current_command_id,
+                    state:factory_protocol::interactive::InteractiveState::Finalizing}),
+                intent_status:None,awaiting_title:false,session})]);
             let status=icon(&app,0);
-            assert_eq!(status.3.as_deref(),Some(crate::tr!("Wartet auf Git-Übernahme")));
-            assert_eq!((status.2,status.1),(false,AMBER));
+            assert_eq!(status.3.as_deref(),Some(crate::tr!("Antwort entsteht …")));
+            assert_eq!((status.2,status.1),(true,BLUE));
         }
     }
 
