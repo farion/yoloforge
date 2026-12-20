@@ -139,6 +139,8 @@ fn prepare_engineer_with(spec: &WorkspaceSpec, repository: &Path, directory: &Pa
     let head=git(repository,&["rev-parse",&format!("refs/heads/{}",spec.base_branch)])?;
     git(directory,&["fetch","--no-tags","--no-write-fetch-head","--",
         repository.to_str().context("Git path encoding")?,&head])?;
+    factory_platform::git_tags::copy(directory,repository,|path,args|git(path,args))?;
+    factory_platform::git_tags::copy(repository,directory,|path,args|git(path,args))?;
     git(directory,&["update-ref",&format!("refs/remotes/factory/{}",spec.base_branch),&head])?;
     advance_maintenance_base(directory,&spec.base_branch,&head,|path,args|git(path,args))?;
     let base_commit=git(directory,&["rev-parse","HEAD"])?;
@@ -534,6 +536,12 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
                 git(store,execution,&execution.directory,&["fetch","--no-tags","--no-write-fetch-head","--",
                     execution.repository.to_str().context("Factory Git path encoding")?,
                     &format!("{oid}:refs/factory/inputs/{oid}")])?;
+            }
+            if engineer {
+                factory_platform::git_tags::copy(&execution.directory,&execution.repository,
+                    |path,args|git(store,execution,path,args))?;
+                factory_platform::git_tags::copy(&execution.repository,&execution.directory,
+                    |path,args|git(store,execution,path,args))?;
             }
             if let Some(base)=project_merger_base(command) {
                 advance_maintenance_base(&execution.directory,&spec.branch,base,

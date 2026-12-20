@@ -92,6 +92,22 @@ pub fn publish(repo: &Path, tags: &Tags, git: Git) -> Result<()> {
     Ok(())
 }
 
+/// Same-machine repositories share objects through Git's local transport, not
+/// another HTTP round trip or a reconstructed tag.
+pub fn copy(source: &Path, target: &Path,
+    mut git: impl FnMut(&Path,&[&str])->Result<String>) -> Result<()> {
+    let advertised=parse(&git(source,&["for-each-ref","--format=%(objectname) %(refname)","refs/tags/"])?)?;
+    let existing=parse(&git(target,&["for-each-ref","--format=%(objectname) %(refname)","refs/tags/"])?)?;
+    let missing=additions(&advertised,&existing)?;
+    if missing.is_empty() {return Ok(());}
+    let path=crate::git_path(source)?;
+    let specs=missing.iter().map(|(name,oid)|format!("{oid}:{name}")).collect::<Vec<_>>();
+    let mut args=vec!["-c","protocol.file.allow=always","fetch","--atomic","--no-tags","--no-write-fetch-head","--",path.as_ref()];
+    args.extend(specs.iter().map(String::as_str));
+    git(target,&args)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

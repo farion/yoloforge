@@ -1,8 +1,8 @@
 //! Background Git synchronization only; no view or status request calls Git here.
 use super::*;
-use factory_platform::git_tags::{self as tags, Tags};
+use factory_platform::git_tags as tags;
 use std::{fs,path::PathBuf};
-use factory_protocol::project_sync::{TagState,TagDownload};
+use factory_protocol::project_sync::{TagState,TagDownload,Tags};
 
 fn git(repo: &Path, args: &[&str]) -> anyhow::Result<String> {
     super::project_sync::checked(repo,args).map_err(|error|anyhow::anyhow!("{error:?}"))

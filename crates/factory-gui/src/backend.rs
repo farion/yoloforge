@@ -2351,11 +2351,13 @@ mod local_sync_tests {
         };
         let source=tempfile::tempdir().unwrap();
         git(source.path(),&["init","-b","main"]);
+        git(source.path(),&["config","core.autocrlf","false"]);
         std::fs::write(source.path().join("file"),"base\n").unwrap();
         git(source.path(),&["add","."]);git(source.path(),&["commit","-m","base"]);
         let base=git(source.path(),&["rev-parse","HEAD"]);
         let target=tempfile::tempdir().unwrap();let path=target.path().to_str().unwrap();
         checkout::prepare(path,"main").unwrap();
+        git(target.path(),&["config","core.autocrlf","false"]);
         git(target.path(),&["fetch",source.path().to_str().unwrap(),"HEAD"]);
         git(target.path(),&["merge","--ff-only",&base]);
         std::fs::write(source.path().join("file"),"Factory\n").unwrap();

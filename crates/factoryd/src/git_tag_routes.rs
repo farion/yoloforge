@@ -1,8 +1,7 @@
 //! Dedicated background sync transport, separate from frontend view loading.
 use super::*;
 use axum::body::Body;
-use factory_platform::git_tags::Tags;
-use factory_protocol::project_sync::TagDownload;
+use factory_protocol::project_sync::{TagDownload,Tags};
 use futures_util::StreamExt;
 use tokio_util::io::ReaderStream;
 
