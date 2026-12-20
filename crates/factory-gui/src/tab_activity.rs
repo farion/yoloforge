@@ -249,8 +249,8 @@ mod tests {
         let request = ready_read(&mut app);
         let active = target(&app, &app.tabs[0], server(&app));
         let queued = target(&app, &app.tabs[1], server(&app));
-        let running = TabStatus { intent_status: None, awaiting_title: false, session: TabSessionStatus::Working };
-        let waiting = TabStatus { intent_status: Some(TicketState::Backlog), awaiting_title: true, session: TabSessionStatus::Idle };
+        let running = TabStatus { direct: None, intent_status: None, awaiting_title: false, session: TabSessionStatus::Working };
+        let waiting = TabStatus { direct: None, intent_status: Some(TicketState::Backlog), awaiting_title: true, session: TabSessionStatus::Idle };
         receive(&mut app, request, vec![(active, running), (queued, waiting)]);
         let before = [icon(&app, 0), icon(&app, 1)];
         assert!(before[0].2);
@@ -302,7 +302,7 @@ mod tests {
         let request = ready_read(&mut app);
         let status_target = app.tab_activity.tabs[0];
         assert_eq!(status_target.root, implementation.id);
-        let running = TabStatus { intent_status: Some(TicketState::InProgress), awaiting_title: false, session: TabSessionStatus::Working };
+        let running = TabStatus { direct: None, intent_status: Some(TicketState::InProgress), awaiting_title: false, session: TabSessionStatus::Working };
         receive(&mut app, request, vec![(status_target, running)]);
         let before = icon(&app, 0);
         assert!(before.2);
@@ -341,7 +341,7 @@ mod tests {
         let ctx = app.backend.context().clone();
         poll(&mut app, &ctx);
         let request = app.tab_activity.request;
-        let working = TabStatus { intent_status: None, awaiting_title: false, session: TabSessionStatus::Working };
+        let working = TabStatus { direct: None, intent_status: None, awaiting_title: false, session: TabSessionStatus::Working };
         receive(&mut app, old_request, vec![(old, working)]);
         assert!(app.tab_activity.statuses.is_empty());
         receive(&mut app, request, vec![(current, working)]);
@@ -371,7 +371,7 @@ mod tests {
             (TabSessionStatus::Idle, crate::tr!("Antwort wird vorbereitet …"), true, BLUE),
             (TabSessionStatus::Done, crate::tr!("Antwort wird vorbereitet …"), true, BLUE),
         ] {
-            receive(&mut app, request, vec![(key, TabStatus { intent_status: None,
+            receive(&mut app, request, vec![(key, TabStatus { direct: None, intent_status: None,
                 awaiting_title: false, session })]);
             let status = icon(&app, 0);
             assert_eq!(status.3.as_deref(), Some(label));
@@ -386,7 +386,7 @@ mod tests {
             let command = &mut std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
             command.agent_progress = Some(factory_protocol::directs::startup_progress(command,
                 "runner_wait", detail));
-            receive(&mut app, request, vec![(key, TabStatus { intent_status: None,
+            receive(&mut app, request, vec![(key, TabStatus { direct: None, intent_status: None,
                 awaiting_title: false, session: TabSessionStatus::Queued })]);
             let status = icon(&app, 0);
             assert_eq!(status.3.as_deref(), Some(detail));
@@ -395,7 +395,7 @@ mod tests {
         for session in [TabSessionStatus::Idle,TabSessionStatus::Done,TabSessionStatus::Working] {
             let s=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
             s.directs[0].queue_wait=Some(factory_protocol::directs::DirectQueueWait::Publication);
-            receive(&mut app,request,vec![(key,TabStatus {intent_status:None,awaiting_title:false,session})]);
+            receive(&mut app,request,vec![(key,TabStatus {direct:None,intent_status:None,awaiting_title:false,session})]);
             let status=icon(&app,0);
             assert_eq!(status.3.as_deref(),Some(crate::tr!("Wartet auf Git-Übernahme")));
             assert_eq!((status.2,status.1),(false,AMBER));
@@ -452,7 +452,7 @@ mod tests {
         let key = target(&app, &app.tabs[0], server(&app));
         // A delayed native execution status must never dismiss user attention.
         for session in [TabSessionStatus::Idle, TabSessionStatus::Done, TabSessionStatus::Working] {
-            receive(&mut app, request, vec![(key, TabStatus { intent_status: None,
+            receive(&mut app, request, vec![(key, TabStatus { direct: None, intent_status: None,
                 awaiting_title: false, session })]);
             for pending in [true, false, true] {
                 Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].decision_pending = pending;
@@ -510,7 +510,7 @@ mod tests {
         app.queued_session_prompts.insert((direct.id, 1), (None, Some(next.id),
             crate::conversation::SubmittedPrompt::new("Hallo erneut", std::iter::empty())));
         for session in [TabSessionStatus::Idle, TabSessionStatus::Done] {
-            receive(&mut app, request, vec![(key, TabStatus { intent_status: None, awaiting_title: false, session })]);
+            receive(&mut app, request, vec![(key, TabStatus { direct: None, intent_status: None, awaiting_title: false, session })]);
             check(&mut app, crate::tr!("Antwort wird vorbereitet …"), BLUE, true);
         }
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -521,7 +521,7 @@ mod tests {
         let command = s.commands.iter_mut().find(|c| c.id == next.id).unwrap();
         command.state = CommandState::Succeeded;
         command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
-        receive(&mut app, request, vec![(key, TabStatus { intent_status: None,
+        receive(&mut app, request, vec![(key, TabStatus { direct: None, intent_status: None,
             awaiting_title: false, session: TabSessionStatus::Working })]);
         check(&mut app, crate::tr!("Bereit"), GREEN, false);
     }
@@ -615,7 +615,7 @@ mod tests {
         let request = ready_read(&mut app);
         let active = target(&app, &app.tabs[0], server(&app));
         receive(&mut app, request, vec![(active, TabStatus {
-            intent_status: None, awaiting_title: false, session: TabSessionStatus::Working,
+            direct: None, intent_status: None, awaiting_title: false, session: TabSessionStatus::Working,
         })]);
         check(&mut app, crate::tr!("Antwort entsteht …"), true);
         assert_eq!(app.submitted_session_prompts(0)[&1].1, BLUE);
@@ -641,7 +641,7 @@ mod tests {
         // publishes its terminal command progress.
         check(&mut app, crate::tr!("Bereit"), false);
         receive(&mut app, request, vec![(active, TabStatus {
-            intent_status: None, awaiting_title: false, session: TabSessionStatus::WaitingRunner,
+            direct: None, intent_status: None, awaiting_title: false, session: TabSessionStatus::WaitingRunner,
         })]);
         check(&mut app, crate::tr!("Bereit"), false);
         app.tab_activity.statuses.clear();
