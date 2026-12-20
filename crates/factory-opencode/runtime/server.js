@@ -21,7 +21,7 @@ import { isAllowedCorsOrigin } from "@opencode/server/cors";
 import { ensurePluginRuntime } from "@opencode/plugin/runtime";
 import { Context, Effect, Layer } from "effect";
 import { HttpMiddleware, HttpRouter } from "effect/http";
-import { discoveryRoot, scopedDiscovery, serverOptions } from "./scope.js";
+import { discoveryRoot, scopedDiscovery, serverOptions, locationOptions } from "./scope.js";
 import { nativePlugin } from "./native-runtime.js";
 import { initializePluginRuntime } from "./plugin-runtime.js";
 
@@ -54,7 +54,7 @@ const configuration = makeLocationNode({
     const location = yield* Location.Service;
     const root = yield* fs.resolve(discoveryRoot(location));
     const directory = AbsolutePath.make(yield* fs.resolve(location.directory));
-    const layer = Config.layer({ project: repo, system: false, claude: repo });
+    const layer = Config.layer(locationOptions(process.env.OPENCODE_CONFIG_DIR, directory, repo));
     return Layer.provide(layer, Layer.merge(
       Layer.succeed(FSUtil.Service, scopedDiscovery(fs, root, () => Effect.succeed([]))),
       Layer.succeed(Location.Service, { ...location, directory }),

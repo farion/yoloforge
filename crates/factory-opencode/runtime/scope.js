@@ -1,4 +1,21 @@
 import path from "node:path";
+import { createHash } from "node:crypto";
+
+// Paths are resolved through the native filesystem before entering this helper.
+// Only Factory-written documents in the private configuration tree are loaded.
+export function locationConfigFile(configDirectory, directory, platform = process.platform) {
+  if (platform === "win32") {
+    directory = directory.replace(/^\\\\\?\\UNC\\/u, "//").replace(/^\\\\\?\\/u, "").replaceAll("\\", "/");
+    directory = directory.replace(/^[A-Z]:/u, drive => drive.toLowerCase());
+  }
+  const key = createHash("sha256").update(directory).digest("hex");
+  return path.join(configDirectory, "locations", `${key}.json`);
+}
+
+export function locationOptions(configDirectory, directory, repo) {
+  return { project: repo, system: false, claude: repo,
+    ...!repo && { file: locationConfigFile(configDirectory, directory) } };
+}
 
 /** @param {import("@opencode/core/location").Location.Interface} location */
 export function discoveryRoot(location) {

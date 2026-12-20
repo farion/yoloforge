@@ -216,7 +216,7 @@ fn model_configuration(profile: &ExecutionProfile, api: &str, claude: Option<&Pa
     }))
 }
 
-fn configure(store: &Store, execution: &Execution, api: &str, claude: Option<&Path>) -> Result<()> {
+fn configure(store: &Store, execution: &Execution, api: &str, claude: Option<&Path>, config_directory: &Path) -> Result<()> {
     let spec=execution.command.agent_spec.as_ref().context("Merger agent missing")?;
     let mut config=model_configuration(&spec.profile,api,claude)?;
     if is_engineer(&execution.command) {
@@ -279,7 +279,9 @@ fn configure(store: &Store, execution: &Execution, api: &str, claude: Option<&Pa
         config["skills"]=serde_json::json!([root]);
     }
     factory_opencode::token_saving::configure(&mut config,parent,None)?;
-    write_config_file(&parent.join("opencode.json"), &serde_json::to_vec(&config)?)
+    let file=factory_opencode::isolated_runtime::location_config_file(config_directory,&execution.directory)?;
+    factory_platform::private_dir(file.parent().context("Missing location configuration directory")?)?;
+    write_config_file(&file, &serde_json::to_vec(&config)?)
 }
 
 fn write_config_file(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -300,7 +302,7 @@ struct PromptAdmission {
 }
 
 async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Execution, api: &str, claude: Option<&Path>,
-    gateway: &factoryd::model_gateway::Gateway, mcp_gateway: &factoryd::remote_mcp::Gateway) -> Result<()> {
+    gateway: &factoryd::model_gateway::Gateway, mcp_gateway: &factoryd::remote_mcp::Gateway, config_directory: &Path) -> Result<()> {
     let command = &execution.command;
     if command.state == CommandState::Accepted && factory_protocol::session_interruptible(command) {
         let poll = factory_protocol::SessionInterruptPoll { ownership_epoch: command.ownership_epoch, settled: None,native_session_present:None };
@@ -321,7 +323,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
                 }
             };
             let admission = PromptAdmission::default();
-            let running = run_command_inner(store,client,execution,api,claude,gateway,mcp_gateway,Some(&admission));
+            let running = run_command_inner(store,client,execution,api,claude,gateway,mcp_gateway,Some(&admission),config_directory);
             tokio::pin!(running);
             tokio::select! {
                 biased;
@@ -340,7 +342,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
         // execution or archival request is blocked.
         return Ok(());
     }
-    run_command_inner(store,client,execution,api,claude,gateway,mcp_gateway,None).await
+    run_command_inner(store,client,execution,api,claude,gateway,mcp_gateway,None,config_directory).await
 }
 
 async fn interrupt_factory_session(store: &Store, client: &OpenCodeClient, command: &RunnerCommand) -> Result<()> {
@@ -367,7 +369,7 @@ async fn interrupt_factory_session(store: &Store, client: &OpenCodeClient, comma
 
 async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &Execution, api: &str, claude: Option<&Path>,
     gateway: &factoryd::model_gateway::Gateway, mcp_gateway: &factoryd::remote_mcp::Gateway,
-    admission: Option<&PromptAdmission>) -> Result<()> {
+    admission: Option<&PromptAdmission>, config_directory: &Path) -> Result<()> {
     let command=&execution.command;
     // Historical pages are recovered after publication too. Backfill never
     // delivers a prompt or changes a terminal native result.
@@ -417,7 +419,7 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
         store.factory_merger_finished(command.id,CommandOutput::Workspace {workspace},None).map_err(store_error)?;
         return Ok(());
     }
-    configure(store,execution,api,claude)?;
+    configure(store,execution,api,claude,config_directory)?;
     let agent=command.agent_spec.as_ref().context("Merger agent missing")?;
     let engineer=is_engineer(command);
     if factory_opencode::native_access::integration(&agent.profile.provider_id).is_some() {
@@ -674,7 +676,8 @@ fn interactive_progress(turn: factory_opencode::InteractiveTurn, waiting: bool) 
 }
 
 pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Arc<AtomicBool>, claude: Option<std::path::PathBuf>,
-    gateway: factoryd::model_gateway::Gateway, mcp_gateway: factoryd::remote_mcp::Gateway, engineer_lane: bool) {
+    gateway: factoryd::model_gateway::Gateway, mcp_gateway: factoryd::remote_mcp::Gateway, engineer_lane: bool,
+    config_directory: std::path::PathBuf) {
     let interrupts = {
         let (store,client,stopping) = (store.clone(),client.clone(),stopping.clone());
         tokio::spawn(async move {
@@ -730,7 +733,7 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
         after=jobs.last().map(|e|(e.rowid,e.command.id.to_string()));
         for execution in jobs {
             if stopping.load(Ordering::Relaxed) {break;}
-            if let Err(error)=run_command(&store,&client,&execution,&api,claude.as_deref(),&gateway,&mcp_gateway).await {
+            if let Err(error)=run_command(&store,&client,&execution,&api,claude.as_deref(),&gateway,&mcp_gateway,&config_directory).await {
                 eprintln!("Factory Merger {}: {error:#}",execution.command.id);
                 if matches!(execution.command.state,CommandState::Succeeded|CommandState::Failed) {
                     // Retry archival without relabeling or reopening a completed

@@ -180,14 +180,19 @@ impl Runtime {
         factory_opencode::OpenCodeClient::from_credentials(self.url(),self.password.clone())
     }
 
+    pub fn configuration_directory(&self) -> PathBuf {
+        self.environment.iter().find(|(key,_)|*key=="OPENCODE_CONFIG_DIR")
+            .expect("private configuration directory defined").1.clone()
+    }
+
     fn command(&self) -> Command {
         let mut command = Command::new(&self.binary);
         command
             .env_clear()
             .envs(self.environment.iter().map(|(key, path)| (*key, path)))
-            // This central instance only hosts provider credentials and the model
-            // gateway. Never discover project configs, plugins, agents or skills
-            // in the workspace or any of its ancestors. XDG/HOME alone do not
+            // The central service hosts credentials and Factory sessions. It
+            // loads only explicit private per-location Factory documents, never
+            // project configs in the workspace or its ancestors. XDG/HOME alone do not
             // stop OpenCode 2.4.1's upward configuration discovery.
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "true")
             .env("OPENCODE_DISABLE_CLAUDE_CODE", "true")

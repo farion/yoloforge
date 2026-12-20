@@ -28,6 +28,21 @@ pub enum Scope {
     Repository,
 }
 
+/// Explicit Factory-owned configuration, independent of repository discovery.
+/// Must match locationConfigFile in runtime/scope.js.
+pub fn location_config_file(config_directory: &Path, workspace: &Path) -> Result<PathBuf> {
+    let workspace=workspace.canonicalize()?;
+    let directory=workspace.to_str().context("OpenCode workspace is not UTF-8")?;
+    let directory=if cfg!(windows) {
+        let directory=directory.strip_prefix(r"\\?\UNC\").map(|s|format!("//{s}"))
+            .unwrap_or_else(||directory.strip_prefix(r"\\?\").unwrap_or(directory).to_owned());
+        let mut directory=directory.replace('\\',"/");
+        if directory.as_bytes().get(1)==Some(&b':') {directory[..1].make_ascii_lowercase();}
+        directory
+    } else {directory.to_owned()};
+    Ok(config_directory.join("locations").join(format!("{:x}.json",Sha256::digest(directory.as_bytes()))))
+}
+
 pub fn server_command(
     mut command: tokio::process::Command, script: &Path, scope: Scope, port: u16,
 ) -> tokio::process::Command {
