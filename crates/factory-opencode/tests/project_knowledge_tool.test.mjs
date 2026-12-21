@@ -102,10 +102,11 @@ test("Engineer tools are root-only, independently granted, whitelisted and never
   }
   assert.deepEqual(await visible(root), ["unrelated"])
   enabled = true
-   assert.equal((await visible(root)).length, 18)
+  assert.equal((await visible(root)).length, 18)
   for (const sessionID of ["child", "foreign"]) {
     assert.deepEqual(await visible(sessionID), ["unrelated"])
     assert.match((await tools.factory_read_session.execute({ root: command }, { sessionID })).content, /Not available/)
+    assert.match((await tools.factory_server_logs.execute({}, { sessionID })).content, /Not available/)
   }
   assert.equal(calls.length, 0)
   assert.deepEqual(JSON.parse((await tools.factory_read_session.execute({ root: command, project: "foreign", action: "start_release" }, { sessionID: root })).content), { accepted: true })
@@ -127,6 +128,31 @@ test("Engineer tools are root-only, independently granted, whitelisted and never
   assert.equal(calls.length, 3, "Conflicts do not cause hidden mutation retries")
   enabled = false
   assert.deepEqual(await visible(root), ["unrelated"])
+})
+
+test("server logs enforce the response byte budget and never echo denied log bodies", async () => {
+  const tools = {}, calls = []
+  let content = JSON.stringify({ status: "ok", lines: [], next_cursor: "boot:0", has_more: false })
+  let status = 200
+  await registerEngineerTools({
+    tool: { transform: callback => callback({ add: entry => { tools[entry.name] = entry } }) },
+    session: {
+      get: ({ sessionID }) => ({ id: sessionID, metadata: { factory_command: command } }),
+      hook: () => {},
+    },
+  }, {
+    grantFor: () => ({ engineer: true, token: "opaque", endpoint: "https://factory.example/values-runtime/actor/command" }),
+    request: (url, options) => { calls.push({ url, options }); return new Response(content, { status }) },
+  })
+  const run = () => tools.factory_server_logs.execute({}, { sessionID: root })
+  assert.equal((await run()).content, content)
+  assert.deepEqual(JSON.parse(calls[0].options.body), { action: "server_logs" })
+  content = JSON.stringify({ lines: ["🌿".repeat(8192)] })
+  assert.match((await run()).content, /connection failed/)
+  content = "private log body"
+  status = 401
+  assert.match((await run()).content, /HTTP 401/)
+  assert.equal(calls.length, 3)
 })
 
 test("values tools require the managed root and only the release role can publish", async () => {
