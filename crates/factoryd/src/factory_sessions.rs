@@ -861,6 +861,42 @@ async fn connect_claude_agent(client:&OpenCodeClient,directory:&str,model:&str,c
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn archive_batches_keep_full_live_tail_and_the_added_prompt_within_message_limit() {
+        let messages=(0..17).map(|id|serde_json::json!({"id":format!("msg_{id}"),"text":"native"}))
+            .collect::<Vec<_>>();
+        let batches=super::archive_batches("ses_integrator",46,1,messages.clone(),true,8*1024*1024).unwrap();
+        assert_eq!(batches.iter().map(|b|b.messages.len()).collect::<Vec<_>>(),vec![16,1]);
+        assert_eq!(batches.iter().map(|b|b.revision).collect::<Vec<_>>(),vec![47,48]);
+        assert!(!batches[0].final_scan_complete);
+        assert!(batches[1].final_scan_complete);
+        assert_eq!(batches.into_iter().flat_map(|b|b.messages).collect::<Vec<_>>(),messages);
+    }
+
+    #[test]
+    fn archive_batches_bound_encoded_bytes_without_dropping_or_truncating_native_messages() {
+        let messages=(0..5).map(|id|serde_json::json!({"id":id,"text":"ä\\\"\n".repeat(12)}))
+            .collect::<Vec<_>>();
+        let batches=super::archive_batches("ses_integrator",9,1,messages.clone(),false,400).unwrap();
+        assert!(batches.len()>1);
+        for batch in &batches {
+            assert!(serde_json::to_vec(batch).unwrap().len()<=400);
+            assert!(!batch.final_scan_complete);
+        }
+        assert_eq!(batches.into_iter().flat_map(|b|b.messages).collect::<Vec<_>>(),messages);
+        let too_large=serde_json::json!({"id":"large","text":"x".repeat(500)});
+        assert!(super::archive_batches("ses_integrator",0,1,vec![too_large],false,400).is_err());
+    }
+
+    #[test]
+    fn archive_batches_empty_final_page_still_acknowledges_completion() {
+        let batches=super::archive_batches("ses_integrator",46,1,vec![],true,400).unwrap();
+        assert_eq!(batches.len(),1);
+        assert_eq!(batches[0].revision,47);
+        assert!(batches[0].messages.is_empty());
+        assert!(batches[0].final_scan_complete);
+    }
+
     #[tokio::test]
     async fn final_engineer_tail_keeps_native_prompt_before_answer_even_outside_the_live_page() {
         use super::*;
