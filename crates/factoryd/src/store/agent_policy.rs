@@ -164,7 +164,11 @@ pub(super) fn permitted(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
             if let Some((integration,base,source))=personal_merger(command) {
                 return Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM project_integrations i
                     WHERE i.sequence=$1 AND i.merger_command=$4
-                    AND ($5 OR (i.base_oid=$2 AND COALESCE(i.resolution_oid,i.oid)=$3 AND i.status='conflict'))
+                    AND ($5 OR (i.base_oid=$2 AND COALESCE(i.resolution_oid,i.oid)=$3
+                        AND (i.status='conflict' OR (i.status='proposed' AND EXISTS(
+                            SELECT 1 FROM project_validation_runs v WHERE v.integration=i.sequence
+                                AND v.commit_oid=i.resolution_oid AND v.repair_command=$4
+                                AND v.state IN ('failed','script_error'))))))
                     AND EXISTS(SELECT 1 FROM agent_repair_attempts repair WHERE repair.integration=i.sequence AND repair.command_id=$4))",
                     params![integration,base,source,id,command.state==CommandState::Accepted],|r|r.get(0))?);
             }

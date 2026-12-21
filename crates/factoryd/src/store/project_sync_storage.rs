@@ -118,7 +118,7 @@ fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Res
         let mut statement=db.prepare("SELECT DISTINCT ON (i.project_id) i.project_id,i.sequence,v.state,v.exit_code,
              c.id,c.state,CASE WHEN c.id IS NOT NULL THEN 'merger' END
             FROM project_integrations i JOIN project_validation_runs v ON v.integration=i.sequence
-             LEFT JOIN commands c ON c.id=i.merger_command AND i.status='conflict'
+              LEFT JOIN commands c ON c.id=i.merger_command AND i.status IN ('conflict','proposed')
             WHERE i.project_id=ANY($1::text[]) AND i.status IN ('proposed','conflict')
              ORDER BY i.project_id,i.sequence DESC,v.sequence DESC")?;
         for row in statement.query_map([keys.clone()],|r|Ok((r.get::<_,String>(0)?,wire::IntegrationCheck {

@@ -388,7 +388,8 @@ impl Store {
             let project=super::work::stream(&db,command.stream_id)?.project_id;
             let sequence=if let Some((sequence,base,source))=personal_merger(&command) {
                 if db.execute("UPDATE project_integrations SET status='proposed',resolution_oid=$1
-                    WHERE project_id=$2 AND sequence=$3 AND base_oid=$4 AND COALESCE(resolution_oid,oid)=$5 AND status='conflict'
+                    WHERE project_id=$2 AND sequence=$3 AND base_oid=$4 AND COALESCE(resolution_oid,oid)=$5
+                      AND status IN ('conflict','proposed')
                       AND merger_command=$6",
                     params![oid,project.to_string(),sequence,base,source,id.to_string()])?!=1 {
                     return Err(StoreError::WorkConflict);

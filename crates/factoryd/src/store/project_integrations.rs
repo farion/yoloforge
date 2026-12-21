@@ -6,6 +6,26 @@ use std::path::Path;
 const FIELDS: &str = "sequence,source,command_id,oid,status,base_oid,resolution_oid,result_oid";
 pub(super) const PROCESSING_RETRY_MS:u64=30_000;
 
+// A failed immutable candidate remains an integration job, not a Git conflict.
+// Only its latest check can request repair; historical failures cannot restart
+// an agent after a replacement candidate has been queued or validated.
+pub(super) const FAILED_CANDIDATE: &str = "i.status='proposed' AND
+    (SELECT v.state IN ('failed','script_error') FROM project_validation_runs v
+     WHERE v.integration=i.sequence AND v.commit_oid=i.resolution_oid
+     ORDER BY v.sequence DESC LIMIT 1)";
+
+fn validation_repair_prompt(base: &str, source: &str, log: &[u8]) -> String {
+    format!("Repair the failed integration check in the isolated worktree. \
+        This is a validation failure, not a Git conflict. The immutable Factory base is `{base}` \
+        and the candidate to repair is `{source}`. Merge both into the worktree without losing \
+        existing work. Diagnose the concrete failure below and fix its cause in product code, \
+        generated files or tooling as appropriate. Do not weaken, skip or remove checks. \
+        Run the failing check and relevant regression tests. Finish with committed changes and a \
+        clean worktree containing both pinned commits. Do not push or publish: the Factory \
+        validates the result again before integration.\n\nValidation output:\n{}",
+        super::project_checks::excerpt(log))
+}
+
 fn automatic_merger_retry(state: &str, blocker: Option<&str>, waiting_input: bool, stopped: bool) -> bool {
     matches!(state,"failed"|"succeeded") && !waiting_input && !stopped
         && blocker.is_none_or(|code|!super::factory_merger::blocker_requires_input(code))
@@ -715,7 +735,7 @@ impl Store {
         super::project_checks::recover_lease_interruptions(&db)?;
         let now = super::super::unix_ms();
         // A failed check is not a Git conflict. Keep its exact candidate,
-        // failure and log; only an actual merge conflict can start an agent.
+        // failure and log; repair it below while retaining status='proposed'.
         // Restore legacy validation-derived conflicts only if no agent owns
         // them and no later Git conflict/script-merge superseded the failure.
         let restored=db.prepare("UPDATE project_integrations i SET status='proposed'
@@ -741,16 +761,16 @@ impl Store {
         // Recover legacy parked conflicts as well as newly failed turns, while
         // retaining their worktree, journal and command history. Never override
         // a native question, explicit interruption or concrete technical fault.
-        let finished=db.prepare("SELECT i.project_id,i.sequence,c.state,e.blocker,
+        let finished=db.prepare(&format!("SELECT i.project_id,i.sequence,c.state,e.blocker,
                 EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected')),
                 EXISTS(SELECT 1 FROM session_interrupts s WHERE s.command_id=c.id)
                     OR EXISTS(SELECT 1 FROM agent_policy_stops s WHERE s.command_id=c.id)
             FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
             JOIN commands c ON c.id=i.merger_command
             LEFT JOIN factory_merger_executions e ON e.command_id=c.id
-            WHERE i.status='conflict' AND NOT p.paused AND i.retry_after_ms<=$1
+            WHERE (i.status='conflict' OR ({FAILED_CANDIDATE})) AND NOT p.paused AND i.retry_after_ms<=$1
                 AND c.state IN ('succeeded','failed')
-            ORDER BY i.sequence LIMIT 16 FOR UPDATE OF i")?
+            ORDER BY i.sequence LIMIT 16 FOR UPDATE OF i"))?
             .query_map([now],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,
                 r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,
                 r.get::<_,bool>(4)?,r.get::<_,bool>(5)?)))?
@@ -766,11 +786,11 @@ impl Store {
             super::intent_state::integration_transition(&db,project,sequence)?;
             super::sync_targets::changed(&db,project)?;
         }
-        let rows = db.prepare("SELECT i.project_id,i.sequence,COALESCE(i.resolution_oid,i.oid),i.base_oid
+        let rows = db.prepare(&format!("SELECT i.project_id,i.sequence,COALESCE(i.resolution_oid,i.oid),i.base_oid
             FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
-            WHERE i.status='conflict' AND i.merger_command IS NULL AND NOT p.paused
+            WHERE (i.status='conflict' OR ({FAILED_CANDIDATE})) AND i.merger_command IS NULL AND NOT p.paused
             AND i.retry_after_ms<=$1
-            ORDER BY i.sequence LIMIT 16")?
+            ORDER BY i.sequence LIMIT 16 FOR UPDATE OF i SKIP LOCKED"))?
             .query_map([now], |r| Ok((r.get::<_, String>(0)?,r.get::<_, u64>(1)?,r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?)))?.collect::<pg::Result<Vec<_>>>()?;
         for (project, sequence, oid, pinned) in rows {
@@ -785,6 +805,11 @@ impl Store {
             }
             let cause=super::agent_policy::Repair::Integration(sequence);
             if !super::agent_policy::available(&db,cause)? {continue;}
+            let failure=db.query_row("SELECT v.log_utf8 FROM project_validation_runs v
+                JOIN project_integrations i ON i.sequence=v.integration
+                WHERE i.sequence=$1 AND i.status='proposed' AND v.commit_oid=i.resolution_oid
+                ORDER BY v.sequence DESC LIMIT 1",
+                [sequence],|r|r.get::<_,Vec<u8>>(0)).optional()?;
             let repairs=db.prepare("SELECT DISTINCT p.commit_oid FROM project_validation_runs v
                 JOIN project_engineer_publications p ON p.command_id=v.engineer_command
                 WHERE v.integration=$1")?.query_map([sequence],|r|r.get::<_,String>(0))?
@@ -810,10 +835,22 @@ impl Store {
                     Previous command: {previous}\nPrevious result:\n{summary}")
             } else {String::new()};
             db.execute_batch("SAVEPOINT start_project_merger")?;
-            match super::project_merger::enqueue_integration(&db,id,sequence,format!("{PERSONAL_MERGER_PREFIX}{sequence} {pinned} {oid}\n\n{}",
-                format!("{}{script_repairs}{recovery}",embedded_prompt!("merger/project-integration.md",base=pinned,source=oid)))) {
+            let instruction=match failure.as_deref() {
+                Some(log)=>validation_repair_prompt(&pinned,&oid,log),
+                None=>embedded_prompt!("merger/project-integration.md",base=pinned,source=oid).to_string(),
+            };
+            match super::project_merger::enqueue_integration(&db,id,sequence,
+                format!("{PERSONAL_MERGER_PREFIX}{sequence} {pinned} {oid}\n\n{instruction}{script_repairs}{recovery}")) {
                 Ok(command)=>{
-                    if let Some(command)=&command {super::agent_policy::claim(&db,cause,command.id)?;}
+                    if let Some(command)=&command {
+                        super::agent_policy::claim(&db,cause,command.id)?;
+                        if failure.is_some() {
+                            db.execute("UPDATE project_validation_runs SET repair_command=$1
+                                WHERE id=(SELECT id FROM project_validation_runs WHERE integration=$2
+                                    AND commit_oid=$3 ORDER BY sequence DESC LIMIT 1)",
+                                params![command.id.to_string(),sequence,oid])?;
+                        }
+                    }
                     db.execute("UPDATE project_integrations SET merger_prepare=(SELECT prepare_id FROM project_mergers WHERE project_id=$1),
                         merger_command=$2 WHERE sequence=$3",
                         params![project,command.as_ref().map(|c|c.id.to_string()),sequence])?;
@@ -1043,13 +1080,21 @@ mod tests {
     }
 
     #[test]
-    fn stateless_validation_failures_never_become_automatic_content_repairs() {
+    fn stateless_validation_failures_schedule_pinned_repairs_without_becoming_git_conflicts() {
         let source=include_str!("project_integrations.rs").split("fn personal_merger_tick").nth(1).unwrap()
             .split("const PERSONAL_RETRYABLE").next().unwrap();
-        assert!(source.contains("WHERE i.status='conflict'"));
+        assert!(source.contains("OR ({FAILED_CANDIDATE})"));
         assert!(!source.contains("SET {REPAIR_CONFLICT_SET}"));
-        assert!(!source.contains("Diagnose and repair"));
-        assert!(!source.contains("embedded_prompt!(\"merger/maintenance.md\")"));
+        assert!(source.contains("validation_repair_prompt(&pinned,&oid,log)"));
+        assert!(source.contains("SET repair_command=$1"));
+        assert!(FAILED_CANDIDATE.contains("v.commit_oid=i.resolution_oid"));
+        assert!(FAILED_CANDIDATE.contains("ORDER BY v.sequence DESC LIMIT 1"));
+        assert!(FAILED_CANDIDATE.contains("('failed','script_error')"));
+        let prompt=validation_repair_prompt("base","candidate",b"schema is stale");
+        for required in ["`base`","`candidate`","schema is stale","not a Git conflict",
+            "Do not weaken, skip or remove checks","validates the result again"] {
+            assert!(prompt.contains(required),"{required}");
+        }
     }
 
     #[test]
