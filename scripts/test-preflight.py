@@ -494,7 +494,9 @@ class PreflightTests(unittest.TestCase):
         self.assertIn(["cargo", "test", "--locked", "-p", "factoryd", "--bin", "factoryd",
                        "managed_opencode::tests"], commands)
         self.assertIn(["node", "--test", "crates/factory-opencode/runtime/statistics-capture.test.mjs",
-                       "crates/factory-opencode/tests/statistics_runtime.test.mjs"], commands)
+                       "crates/factory-opencode/tests/statistics_runtime.test.mjs",
+                       "crates/factory-opencode/tests/interaction_tools_runtime.test.mjs"], commands)
+        self.assertIn(["node", "--test", "crates/factory-opencode/runtime/event-publication.test.mjs"], commands)
 
     def test_ci_cannot_add_a_second_native_test_plan_or_start_a_test_database(self):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"

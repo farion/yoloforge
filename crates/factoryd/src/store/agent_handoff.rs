@@ -4,6 +4,21 @@
 use super::*;
 const PENDING_NOTE: &str = "Übergabe angefordert: Runner sichert nach Turn-Ende den Review-Snapshot.";
 
+#[derive(Debug, PartialEq, Eq)]
+enum SnapshotState { TurnRunning, Retry, Blocked, Ready }
+
+fn snapshot_state(command: &RunnerCommand) -> SnapshotState {
+    if matches!(command.state, CommandState::Pending | CommandState::Accepted) {
+        SnapshotState::TurnRunning
+    } else if review_snapshot_retry_pending(command) {
+        SnapshotState::Retry
+    } else if review_handoff_ready(command) {
+        SnapshotState::Ready
+    } else {
+        SnapshotState::Blocked
+    }
+}
+
 pub(super) fn is_request(external: &ExternalQuestion) -> bool {
     external.kind == QuestionKind::Permission
         && external.payload["action"] == FACTORY_HANDOFF_ACTION
@@ -77,10 +92,9 @@ pub(super) fn advance(tx: &Transaction<'_>) -> Result<()> {
         // finishing. Acknowledge the control call and wait; the new turn will
         // request its own handoff after processing the user's actual input.
         if super::manual_sessions::has_deferred(tx, root)? { continue; }
-        if matches!(command.state, CommandState::Pending | CommandState::Accepted) { continue; }
-        let snapshot = matches!(&command.result, Some(CommandOutput::Agent { agent })
-            if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX));
-        if review_snapshot_retry_pending(&command) {
+        let snapshot = snapshot_state(&command);
+        if snapshot == SnapshotState::TurnRunning { continue; }
+        if snapshot == SnapshotState::Retry {
             // Keep the acknowledged source and manual ownership until recovery
             // has secured this exact result. Do not send it back to orchestration.
             if ticket.status != TicketState::SnapshotRetry {
@@ -90,11 +104,11 @@ pub(super) fn advance(tx: &Transaction<'_>) -> Result<()> {
             }
             continue;
         }
-        if command.state != CommandState::Succeeded || !snapshot {
+        if snapshot == SnapshotState::Blocked {
             tx.execute("UPDATE manual_sessions SET review_source=NULL WHERE root_id=$1", [root.to_string()])?;
             ticket.status = TicketState::HandoffBlocked;
-             ticket.routing_note = if command.state == CommandState::Failed {
-                "Der Implementer-Turn ist fehlgeschlagen; die Factory prüft die Wiederaufnahme des erhaltenen Arbeitsstands."
+             ticket.routing_note = if !implementation_complete(&command) {
+                "Der Implementer-Turn wurde nicht erfolgreich abgeschlossen; die Factory prüft die Wiederaufnahme des erhaltenen Arbeitsstands."
              } else {
                 "Der abgeschlossene Implementer-Turn hat keinen verwalteten Review-Snapshot erzeugt."
             }.into();
@@ -111,15 +125,15 @@ pub(super) fn advance(tx: &Transaction<'_>) -> Result<()> {
             ticket.status = TicketState::HandoffPending;
             ticket.routing_note = "Der Runner gleicht die gespeicherte Antwort auf die Übergabe-Anfrage automatisch mit OpenCode ab.".into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
-            super::desktop::require_intent_attention(tx, &ticket, &ticket.routing_note)?;
             continue;
         }
-        tx.execute("UPDATE manual_sessions SET held=0,
+        let released = tx.execute("UPDATE manual_sessions SET held=0,
             review_source=CASE WHEN EXISTS(SELECT 1 FROM manual_session_turns WHERE root_id=$1)
                 OR EXISTS(SELECT 1 FROM session_prompt_queue WHERE command_id=$1)
                 THEN review_source ELSE NULL END
-            WHERE root_id=$1 AND review_source=$2",
-            params![root.to_string(), source])?;
+             WHERE root_id=$1 AND review_source=$2 AND held=1",
+             params![root.to_string(), source])?;
+        if released != 1 { continue; }
         ticket.status = TicketState::Validating;
         ticket.routing_note.clear();
         super::scheduler::save_ticket(tx, &mut ticket)?;
@@ -161,8 +175,7 @@ fn resume_recovered_snapshots(tx: &Transaction<'_>) -> Result<()> {
             Err(error) => return Err(error),
         };
         if ticket.execution_command != Some(command.id) { continue; }
-        let snapshot = matches!(&command.result, Some(CommandOutput::Agent { agent })
-            if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX));
+        let snapshot = review_handoff_ready(&command);
         if recovered_handoff_ready(ticket.status, command.state, snapshot,
             agent_can_handoff(&command) && handoff_answered(tx, command.id)?)
         {
@@ -232,4 +245,44 @@ fn stateless_recovered_snapshot_resumes_only_the_acknowledged_review_handoff() {
     }
     assert!(!recovered_handoff_ready(TicketState::ValidationFinalizing, CommandState::Succeeded, false, true));
     assert!(!recovered_handoff_ready(TicketState::ValidationFinalizing, CommandState::Succeeded, true, false));
+}
+
+#[test]
+fn stateless_handoff_resumes_the_same_saved_turn_without_replaying_work() {
+    let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(), "stream_id":StreamId::new(), "runner_id":RunnerId::new(),
+        "ownership_epoch":1, "kind":"run_agent", "state":"accepted", "created_unix_ms":1,
+        "agent_spec":{"role":"implementer", "factory_handoff":true, "defer_publication":true,
+            "prompt":"Projekt pausieren/fortsetzen und Verbrauch, nicht Verlauf",
+            "profile":ExecutionProfile::default()},
+        "result":{"agent":{"session_id":"session", "message_id":"message", "phase":"succeeded",
+            "summary":format!("{PUBLICATION_BLOCKED_PREFIX}\nSnapshot write timed out\n\nAgentenergebnis:\nExternal action already completed once")}}
+    })).unwrap();
+    let original = (command.id, command.stream_id, command.session_id(), command.agent_spec.clone());
+    assert_eq!(snapshot_state(&command), SnapshotState::TurnRunning);
+    command.state = CommandState::Succeeded;
+    for _ in 0..3 {
+        command = serde_json::from_slice(&serde_json::to_vec(&command).unwrap()).unwrap();
+        assert_eq!(snapshot_state(&command), SnapshotState::Retry);
+        assert_eq!((command.id, command.stream_id, command.session_id(), command.agent_spec.clone()), original);
+    }
+    let Some(CommandOutput::Agent { agent }) = &mut command.result else { panic!() };
+    agent.summary = format!("{PUBLICATION_PREPARED_PREFIX}\nSnapshot saved\n\nAgentenergebnis:\nExternal action already completed once");
+    command = serde_json::from_slice(&serde_json::to_vec(&command).unwrap()).unwrap();
+    assert_eq!(snapshot_state(&command), SnapshotState::Ready);
+    assert_eq!((command.id, command.stream_id, command.session_id(), command.agent_spec.clone()), original);
+    assert!(!recovered_handoff_ready(TicketState::ValidationQueued, command.state, true, false),
+        "A saved snapshot cannot substitute for acknowledgement");
+    assert!(recovered_handoff_ready(TicketState::ValidationQueued, command.state, true, true));
+
+    // The production release is a compare-and-set. Replayed scheduler passes
+    // cannot emit a second handoff or create a new implementation command.
+    let source = include_str!("agent_handoff.rs");
+    let advance = source.split("\npub(super) fn advance(").nth(1).unwrap()
+        .split("fn handoff_answered(").next().unwrap();
+    assert!(advance.contains("review_source=$2 AND held=1"));
+    assert!(advance.contains("if released != 1 { continue; }"));
+    assert!(!advance.contains("enqueue"));
+    assert!(!advance.contains("queue_command"));
+    assert!(advance.find("handoff_answered(tx").unwrap() < advance.find("SET held=0").unwrap());
 }

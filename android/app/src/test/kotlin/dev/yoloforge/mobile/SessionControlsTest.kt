@@ -81,7 +81,7 @@ class SessionControlsTest {
     @Test fun handoffLinkOnlyAppearsForReadyManualSessionAndDisappearsForNextPrompt() {
         val run = JSONObject().put("id", "run").put("state", "succeeded").put("kind", "run_agent")
             .put("result", JSONObject().put("kind", "agent").put("agent",
-                JSONObject().put("summary", IntentFlow.PUBLICATION_PREPARED + "\nReady")))
+                JSONObject().put("phase", "succeeded").put("summary", IntentFlow.PUBLICATION_PREPARED + "\nReady")))
         val ticket = ticket(IntentState.ManualHeld).put("execution_command", "run")
         val flow = flow(run)
         val ready = controls(flow, run, ticket)
@@ -96,5 +96,31 @@ class SessionControlsTest {
         assertTrue(controls(flow, run, ticket).showHandoffLink(null))
         ticket.put("status", IntentState.HandoffPending.code)
         assertFalse(controls(flow, run, ticket).showHandoffLink(null))
+    }
+
+    @Test fun savedFactoryTurnCanBeHandedOffWithoutManualTakeover() {
+        val agent = JSONObject().put("phase", "succeeded")
+            .put("summary", IntentFlow.PUBLICATION_PREPARED + "\nReady")
+        val run = JSONObject().put("id", "run").put("stream_id", "stream")
+            .put("state", "succeeded").put("kind", "run_agent")
+            .put("agent_spec", JSONObject().put("role", "implementer").put("defer_publication", true))
+            .put("result", JSONObject().put("kind", "agent").put("agent", agent))
+        val flow = IntentFlow(JSONObject().put("commands", JSONArray().put(run))
+            .put("server_capabilities", JSONArray().put("session-chat-v1").put("manual-session-v1")))
+        for (intentState in listOf(IntentState.InProgress, IntentState.ValidationBlocked, IntentState.ValidationExhausted)) {
+            val ticket = ticket(intentState).put("execution_command", "run")
+            val state = controls(flow, run, ticket)
+            assertTrue(intentState.code, state.handoff)
+            assertNull(intentState.code, state.handoffBlocked)
+            assertTrue(state.showHandoffLink(null))
+            run.put("state", "accepted")
+            assertNotNull(controls(flow, run, ticket).handoffBlocked)
+            run.put("state", "succeeded")
+        }
+        assertFalse(controls(flow, run, ticket(IntentState.Validating).put("execution_command", "run")).handoff)
+        agent.put("summary", IntentFlow.PUBLICATION_PREPARED + "\n[yoloforge:session-stopped]\nPartial work")
+        assertFalse(IntentFlow.hasReviewSnapshot(run))
+        agent.put("summary", IntentFlow.PUBLICATION_PREPARED + "\nReady").put("phase", "failed")
+        assertFalse(IntentFlow.hasReviewSnapshot(run))
     }
 }

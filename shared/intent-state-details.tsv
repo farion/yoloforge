@@ -36,7 +36,7 @@ ExecutionWaitingRuntime	Die OpenCode-Laufzeitumgebung wird bereitgestellt.	The O
 ManualHeld	Die manuell übernommene Session wartet auf deinen nächsten Prompt oder die Übergabe an die Factory.	The manually controlled session is waiting for your next prompt or handoff to the Factory.
 HandoffPending	Die Factory übernimmt den gespeicherten Arbeitsstand für den Review.	The Factory is taking over the saved work for review.
 SnapshotRetry	Verlauf und Arbeitsstand werden für die weitere Verarbeitung gespeichert.	The transcript and work are being saved for further processing.
-ValidationExhausted	Nach drei Nacharbeiten meldet der Reviewer weiterhin einen konkreten Defekt und benötigt deine Entscheidung.	After three rework attempts the Reviewer still reports a specific defect and needs your decision.
+ValidationExhausted	Die Factory startet den Review des gespeicherten Arbeitsstands mit den aktuellen Nutzervorgaben erneut.	The Factory restarts review of the saved work using the current user requirements.
 IntegrationQueued	Das geprüfte Ergebnis wartet auf seine Übernahme in den Factory-Stand.	The reviewed result is waiting for integration into the Factory state.
 IntegrationRetry,IntegrationCheckoutResume,TargetMainPending	Das geprüfte Ergebnis wird in den Factory-Stand integriert.	The reviewed result is being integrated into the Factory state.
 IntegrationAgentMerge	Der Agent löst Merge-Konflikte für die Integration in den Factory-Stand.	The agent is resolving merge conflicts for integration into the Factory state.

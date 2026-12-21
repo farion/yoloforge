@@ -1597,6 +1597,52 @@ fn review_blocked_continuation_keeps_chat_without_loading_the_root() {
 }
 
 #[test]
+fn completed_factory_session_offers_handoff_without_manual_ownership() {
+    for (state, ready) in [(TicketState::InProgress, true), (TicketState::ValidationExhausted, true),
+        (TicketState::ValidationBlocked, true), (TicketState::Validating, false)] {
+        let mut app = fixture();
+        app.online = true;
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.server_capabilities.extend([MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into()]);
+        s.questions.clear();
+        s.manual_sessions.clear();
+        let command = &mut s.commands[0];
+        command.state = CommandState::Succeeded;
+        command.agent_spec.as_mut().unwrap().defer_publication = true;
+        let mut agent = command.agent_progress.clone().unwrap();
+        agent.phase = AgentPhase::Succeeded;
+        agent.summary = format!("{PUBLICATION_PREPARED_PREFIX}\nSnapshot saved");
+        command.result = Some(CommandOutput::Agent { agent });
+        let root = command.id;
+        s.tickets[0].execution_command = Some(root);
+        s.tickets[0].status = state;
+        assert_eq!(can_offer_handoff(s, root), ready);
+        app.open_session(app.settings.project.unwrap(), root);
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 760.0))),
+            events, ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
+        let _ = draw(&mut app, click_events(more.center()));
+        let _ = draw(&mut app, vec![]);
+        let action = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(
+            egui::Id::new(("test-manual-session-action", root))));
+        if ready {
+            let (rect, enabled) = action.expect("Handoff is reachable without takeover");
+            assert!(enabled);
+            let _ = draw(&mut app, click_events(rect.center()));
+            let [request] = app.settings.pending.as_slice() else { panic!("Expected one handoff"); };
+            assert_eq!(request.path, format!("/v1/commands/{root}/manual"));
+            assert_eq!(request.body["manual"], false);
+        } else {
+            assert!(action.is_none(), "Do not duplicate an active Review");
+        }
+    }
+}
+
+#[test]
 fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box() {
     for (from_intent, size) in [(true, egui::vec2(820.0, 560.0)), (false, egui::vec2(1360.0, 900.0))] {
         let mut app = fixture();

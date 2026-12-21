@@ -99,7 +99,7 @@ ist sein Icon lila und animiert nicht.
 | `snapshot_retry` | Ergebnis wird gespeichert | Saving result | Validierung | working |
 | `validation_manual_queued` | Wartet auf Review | Waiting for review | Validierung | technical |
 | `validation_blocked` | Interner Fehler | Internal error | Validierung | error |
-| `validation_exhausted` | Entscheidung benötigt | Decision needed | Validierung | user |
+| `validation_exhausted` | Review wird fortgesetzt | Resuming review | Validierung | working |
 | `integration_queued` | Wartet auf Integration | Waiting for integration | Validierung | technical |
 | `integration_retry` | Git Merge | Git Merge | Validierung | working |
 | `integration_agent_merge` | Agent Merge | Agent Merge | Validierung | working |
