@@ -651,7 +651,7 @@ impl Store {
                 WHEN d.preparation_failed THEN 'failed'
                 WHEN turn.status IS NOT NULL THEN turn.status
                 ELSE 'idle'
-            END
+            END,intent.state_changed_ms
             FROM unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY AS tab(project,root,intent,position)
             LEFT JOIN directs d ON d.id=tab.root AND d.project_id=tab.project
             LEFT JOIN tickets requested_intent ON requested_intent.id=tab.intent AND requested_intent.project_id=tab.project
@@ -704,7 +704,7 @@ impl Store {
                 ORDER BY c.rowid DESC NULLS LAST LIMIT 1
             ) turn ON true
             LEFT JOIN LATERAL (
-                SELECT t.status, (t.prompt IS NOT NULL AND t.intent_title IS NULL) AS awaiting_title
+                SELECT t.status,t.state_changed_ms, (t.prompt IS NOT NULL AND t.intent_title IS NULL) AS awaiting_title
                 FROM (
                     SELECT tab.intent AS id, 0 AS priority, NULL::numeric AS turn_time WHERE tab.intent IS NOT NULL
                     UNION ALL SELECT agent.review_of, 1, NULL WHERE tab.intent IS NULL
@@ -729,11 +729,12 @@ impl Store {
             ORDER BY tab.position"))?;
         stmt.query_map(params![projects, roots, intents, online.to_vec(), FACTORY_EXECUTOR_ID,
             QUESTION_AUTOMATION_PENDING, FACTORY_HANDOFF_ACTION], |row| {
-            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<bool>>(1)?, row.get::<_, String>(2)?))
+            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<bool>>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<u64>>(3)?))
         })?.map(|row| {
-            let (intent, awaiting_title, session) = row?;
+            let (intent, awaiting_title, session, since) = row?;
             Ok(TabStatus {
                 intent_status: intent.as_deref().map(super::relational::read_status).transpose()?,
+                intent_state_changed_unix_ms: since.unwrap_or_default(),
                 awaiting_title: awaiting_title.unwrap_or_default(),
                 session: serde_json::from_value(serde_json::Value::String(session))?,
                 direct: None,

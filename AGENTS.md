@@ -47,7 +47,7 @@
 
 ## Oberflächen
 
-- Statusfarben gelten einheitlich auf Desktop und Android: Rot = Fehler, Lila = Nutzerinteraktion erforderlich (Antwort, Entscheidung, Freigabe oder Abnahme), Gelb = wartend, Grün = in Ordnung/bereit, Blau = arbeitet. Grau bleibt für inaktive/neutrale Zustände. Allgemeine Warnungen und Hinweise bleiben gelb; dekorative Akzente und native OpenCode-Inhalte bleiben unverändert. Status zusätzlich durch Text und passende Symbole vermitteln, nicht allein durch Farbe.
+- Statusfarben gelten einheitlich auf Desktop und Android: Rot = Fehler, Lila = Nutzerinteraktion erforderlich (Antwort, Entscheidung, Freigabe oder Abnahme), Gelb = länger wartend, Grün = in Ordnung/bereit, Blau = arbeitet oder normales Warten. Intent-Warten wird gemäß `shared/intent-states.tsv` nach 1/5/15 Minuten gelb; Compaction-Abgleichen bleibt blau. Warten zeigt eine ruhende Uhr statt aktiver Agentenarbeit. Zeitbasis ist `state_changed_unix_ms`; Wiederholungen desselben Wartens setzen sie nicht zurück. Grau bleibt für inaktive/neutrale Zustände. Allgemeine Warnungen und Hinweise bleiben gelb; dekorative Akzente und native OpenCode-Inhalte bleiben unverändert. Status zusätzlich durch Text und passende Symbole vermitteln, nicht allein durch Farbe.
 - Petrol kennzeichnet Factory-Herkunft (Prompts, automatische Factory-Blöcke und Übergaben), keine Nutzerinteraktion. Factory-Prompts erhalten den Balken links, Übergaben rechts. Native Übergabe-Toolaufrufe bleiben an ihrer ursprünglichen Stelle; der separate Übergabeblock folgt der Abschlussantwort.
 
 - Die OpenCode Ansicht stellt die Daten des OpenCode Servers möglichst genauso dar wie das echte OpenCode.

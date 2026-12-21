@@ -55,6 +55,7 @@ internal data class WorkCard(
     val milestones: List<WorkMilestone> = emptyList(), val activityRole: String = "",
     val canAccept: Boolean = false, val acceptBlocked: String? = null,
     val tokens: String = "",
+    val intentState: IntentState? = null, val stateSince: Long = 0,
 )
 
 /** Mounting/animation boundary for the existing board; all card content and actions are Compose. */
@@ -95,7 +96,10 @@ internal class WorkCardView(context: Context) : AbstractComposeView(context) {
     } ?: emptyList()
 
     @Composable override fun Content() {
-        card?.let { value -> YoloTheme { WorkCardScreen(value, lines, { open() }, { accept() }) } }
+        card?.let { value ->
+            val color = intentWaitColor(value.intentState, value.stateSince, value.color)
+            YoloTheme { WorkCardScreen(value.copy(color = color), lines, { open() }, { accept() }) }
+        }
     }
 }
 

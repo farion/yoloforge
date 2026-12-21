@@ -1665,7 +1665,7 @@ impl TaskDialog {
             {
                 design::routing_note_spacing(ui);
                 history_line(ui, ticket.updated_unix_ms, note,
-                    crate::views::intent_pill_color(ticket.status),
+                    crate::views::intent_wait_color(ticket.status, ticket.state_changed_unix_ms),
                 );
             } else if app.online && !self.history.loading && self.history.error.is_none() {
                 ui.colored_label(MUTED, crate::tr!("Noch keine Einträge."));

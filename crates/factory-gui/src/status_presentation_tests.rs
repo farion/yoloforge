@@ -2,6 +2,28 @@ use crate::{app::*, design, views};
 use factory_core::TicketState;
 
 #[test]
+fn fresh_waits_are_blue_clocks_not_running_agents_in_tabs_and_details() {
+    let app = crate::tests::fixture();
+    let mut ticket = app.snapshot.as_ref().unwrap().tickets[0].clone();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    for &state in TicketState::ALL.iter().filter(|state| state.pill_status() == "technical") {
+        ticket.status = state;
+        ticket.state_changed_unix_ms = now;
+        for label in [state.label_de(), state.label_en()] {
+            assert_eq!(views::intent_wait_color(state, now), BLUE, "{state:?}");
+            assert_eq!(design::labeled_status_icon(label, BLUE), egui_phosphor::regular::CLOCK);
+        }
+        if state == TicketState::IntegrationQueued {
+            let Some(design::RunTabStatus::Glyph(icon, color, _)) = app.integration_tab_status(&ticket)
+                else { panic!("Blue waiting must not animate"); };
+            assert_eq!((icon, color), (egui_phosphor::regular::CLOCK, BLUE));
+        }
+        let expected = if state.wait_yellow_after_ms().is_some() { AMBER } else { BLUE };
+        assert_eq!(views::intent_wait_color(state, 1), expected);
+    }
+}
+
+#[test]
 fn concrete_status_tooltips_do_not_reuse_stale_errors_after_completion() {
     let app=crate::tests::fixture();
     let snapshot=app.snapshot.as_ref().unwrap();
@@ -54,6 +76,7 @@ fn all_intent_pills_use_the_shared_six_status_palette_in_both_languages() {
         let expected = match state.pill_status() {
             "ready" => GREEN,
             "working" => BLUE,
+            "technical" if state.wait_yellow_after_ms().is_none() => BLUE,
             "technical" => AMBER,
             "user" => PURPLE,
             "error" => RED,
