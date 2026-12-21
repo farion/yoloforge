@@ -119,7 +119,7 @@ internal fun MainActivity.renderProjectSync() {
         "Nicht alle betroffenen Runner unterstützen sichere Sync-Reparaturen. Bitte aktualisiere die betroffenen Runner."
         else if (targets.isEmpty() && !sync.conflict) "Keine weiteren Syncprobleme behebbar." else null
     val factory = SyncTile("Projektstand", "", sync.factoryStatus(online), sync.head, "Referenzstand",
-        messages = sync.validationMessages())
+        messages = sync.validationMessages(), messageColor = FactoryStyle.RED)
     val copies = records(sync.copies?.optJSONArray("entries")).map { copy ->
         val os = IntentFlow.field(copy, "operating_system")
         val commit = IntentFlow.field(copy, "commit")

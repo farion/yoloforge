@@ -33,6 +33,7 @@ internal data class SyncTile(
     val title: String, val subtitle: String, val status: ProjectSync.Status, val commit: String,
     val distance: String, val runnerStatus: String? = null, val messages: List<String> = emptyList(),
     val open: (() -> Unit)? = null, val action: SyncAction? = null,
+    val messageColor: Int = FactoryStyle.MUTED,
 )
 
 @Composable
@@ -74,7 +75,7 @@ internal fun SyncTileScreen(tile: SyncTile) {
                 Text(tile.distance, color = Color(FactoryStyle.MUTED), fontSize = 14.sp, textAlign = TextAlign.End)
             }
         }
-        for (message in tile.messages) Text(message, color = Color(FactoryStyle.MUTED), fontSize = 14.sp)
+        for (message in tile.messages) Text(message, color = Color(tile.messageColor), fontSize = 14.sp)
         tile.action?.let { TextButton(onClick = it.run) { Text(it.title, color = Color(FactoryStyle.BLUE)) } }
     }
 }
