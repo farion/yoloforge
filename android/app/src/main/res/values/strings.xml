@@ -1,4 +1,7 @@
 <resources>
+    <string name="statistics_details_expanded">− Details</string>
+    <string name="statistics_details_collapsed">+ Details</string>
+    <string name="statistics_section_details">%1$s: Details</string>
     <string name="infrastructure_ram_tooltip">RAM: Summe des residenten Speichers (RSS) des Dienstprozesses inklusive Kindprozessen (z. B. OpenCode), in MiB. Gemeinsam genutzte Seiten können in der Summe mehrfach enthalten sein. Messung alle 5 Sekunden. Dies sind keine Containerlimits.</string>
     <string name="content_loading">Inhalte werden geladen …</string>
     <string name="engineer_clear_title">Neue Engineer-Session</string>

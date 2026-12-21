@@ -78,8 +78,10 @@ final class StatisticsDialog {
                 if(r!=null&&section[0].equals(r.optString("section"))&&section[2].equals(r.optString("metric"))&&r.optString("dimension").isEmpty())primary=r;
             }
             content.addView(row(section[2],primary));
-            TextView toggle=text((expanded.contains(section[0])?"− ":"+ ")+"Details",14);
-            toggle.setContentDescription(section[1]+": Details");toggle.setPadding(0,dp(8),0,dp(8));
+            TextView toggle=text(content.getContext().getString(expanded.contains(section[0])
+                ?R.string.statistics_details_expanded:R.string.statistics_details_collapsed),14);
+            toggle.setContentDescription(content.getContext().getString(R.string.statistics_section_details,section[1]));
+            toggle.setPadding(0,dp(8),0,dp(8));
             content.addView(toggle);
             LinearLayout details=new LinearLayout(content.getContext());details.setOrientation(LinearLayout.VERTICAL);
             for(String metric:StatisticsData.metrics(section[0])){
@@ -95,7 +97,8 @@ final class StatisticsDialog {
             toggle.setOnClickListener(v->{
                 if(!expanded.add(section[0]))expanded.remove(section[0]);
                 details.setVisibility(expanded.contains(section[0])?View.VISIBLE:View.GONE);
-                toggle.setText((expanded.contains(section[0])?"− ":"+ ")+"Details");
+                toggle.setText(expanded.contains(section[0])
+                    ?R.string.statistics_details_expanded:R.string.statistics_details_collapsed);
             });
         }
     }
