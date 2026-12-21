@@ -49,9 +49,9 @@ class OpenCodeWorkingDotsTest {
     }
 
     @Test
-    fun sharedSnapshotStateDistinguishesWorkingFromQueuedAndWaitingForInput() {
+    fun sharedSnapshotStateDistinguishesWorkingAndQueuedFromWaitingForInput() {
         assertTrue(OpenCodeWorkingDots.isWorking(flow(sessionKind = "working"), run(), false, null, emptySet(), false))
-        assertFalse(OpenCodeWorkingDots.isWorking(flow(sessionKind = "waiting_turn"), run(), false, null, emptySet(), false))
+        assertTrue(OpenCodeWorkingDots.isWorking(flow(sessionKind = "waiting_turn"), run(), false, null, emptySet(), false))
         assertFalse(OpenCodeWorkingDots.isWorking(flow(sessionKind = "needs_input"), run(), false, null, emptySet(), false))
         assertTrue(OpenCodeWorkingDots.isWorking(flow(sessionKind = "waiting_turn"), run(), false, null, emptySet(), true))
     }
