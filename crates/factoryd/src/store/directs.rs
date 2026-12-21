@@ -111,6 +111,7 @@ impl Store {
     pub fn delete_direct(&self, id: CommandId, body: DeleteDirect) -> Result<Direct> {
         self.mutate(body.request_id, &format!("direct.delete/{id}"), &body, |tx| {
             let direct = load(tx, id)?;
+            if body.only_if_empty && !direct.is_unused() { return Ok(direct); }
             if direct.release_agent { return Err(StoreError::Invalid("Der Projekt-Engineer kann hier nicht gelöscht werden.")); }
             tx.execute("UPDATE directs SET deleted=true WHERE id=$1", [id.to_string()])?;
             super::workflow_storage::remove_direct_prompts(tx, id, None)?;

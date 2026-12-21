@@ -21,9 +21,62 @@ pub(crate) fn create_blocked(app: &App, s: &Snapshot) -> Option<&'static str> {
 }
 
 pub(crate) fn create(app: &mut App, project: ProjectId) {
-    app.write(crate::tr!("Neuer Chat"), "POST", "/v1/directs".into(), json!(CreateDirect {
+    let request = app.write(crate::tr!("Neuer Chat"), "POST", "/v1/directs".into(), json!(CreateDirect {
         request_id: RequestId::new(), project_id: project,
     }));
+    app.chat_creation = Some((request, app.active_tab, app.page()));
+}
+
+fn has_chat_input(app: &App, server: &str, id: CommandId) -> bool {
+    let has_content = |draft: &crate::persistence::TaskDraft|
+        !draft.prompt.is_empty() || !draft.images.is_empty() || !draft.files.is_empty();
+    app.session_prompts.get(&id).is_some_and(|composer| has_content(&composer.draft))
+        || app.settings.session_prompts.iter().any(|saved|
+            saved.draft.server == server && saved.draft.requested_session == Some(id)
+                && has_content(&saved.draft))
+        || app.settings.pending.iter().any(|request| request.server == server
+            && request.path.starts_with(&format!("/v1/directs/{id}/")))
+}
+
+/// Navigation, not a read request, owns removal of an untouched chat.
+pub(crate) fn leave_unused_chat(app: &mut App) {
+    let active_id = app.active_tab.checked_sub(1).and_then(|i| app.tabs.get(i))
+        .and_then(|tab| tab.direct_id);
+    let active = active_id.and_then(|id|
+        app.snapshot.as_ref().and_then(|s| s.directs.iter().find(|d| d.id == id))
+            .or_else(|| app.last_chat.as_ref().filter(|(server, direct, _)|
+                *server == app.server && direct.id == id).map(|(_, direct, _)| direct))).cloned();
+    if let Some((server, previous, had_input)) = app.last_chat.take() {
+        if active.as_ref().map(|d| d.id) != Some(previous.id) && server == app.server {
+            let latest = app.snapshot.as_ref().and_then(|s| s.directs.iter()
+                .find(|d| d.id == previous.id)).unwrap_or(&previous);
+            let latest = latest.clone();
+            if !had_input {
+                discard_unused_chat(app, &latest);
+            }
+        }
+    }
+    app.last_chat = active.map(|direct| {
+        let input = has_chat_input(app, &app.server, direct.id);
+        (app.server.clone(), direct, input)
+    });
+}
+
+pub(crate) fn discard_unused_chat(app: &mut App, direct: &Direct) {
+    if direct.is_unused() && !has_chat_input(app, &app.server, direct.id)
+        && app.snapshot.as_ref().is_some_and(|s| server_supports(s, EMPTY_DELETE_CAPABILITY)) {
+        app.write(crate::tr!("Leeren Chat löschen"), "DELETE", format!("/v1/directs/{}", direct.id),
+            json!(DeleteDirect { request_id: RequestId::new(), only_if_empty: true }));
+    }
+}
+
+pub(crate) fn leave_current_chat(app: &mut App) {
+    leave_unused_chat(app);
+    if let Some((server, direct, had_input)) = app.last_chat.take() {
+        if server == app.server && !had_input {
+            discard_unused_chat(app, &direct);
+        }
+    }
 }
 
 pub(crate) fn title(s: &Snapshot, direct: &Direct) -> String {
@@ -445,7 +498,7 @@ pub(crate) fn confirm_archive(app: &mut App, direct: &Direct) {
 pub(crate) fn confirm_delete(app: &mut App, direct: &Direct) {
     app.dialog = Some(Dialog::form(crate::tr!("Chat löschen"),
         crate::tr!("Diesen Chat löschen? Der OpenCode-Verlauf und die Arbeitsdateien bleiben erhalten."),
-        "DELETE",format!("/v1/directs/{}",direct.id),json!(DeleteDirect {request_id:RequestId::new()})));
+        "DELETE",format!("/v1/directs/{}",direct.id),json!(DeleteDirect {request_id:RequestId::new(), only_if_empty:false})));
 }
 
 #[derive(Clone, Copy)]
@@ -639,6 +692,134 @@ pub(crate) fn saved_intent_link(ui: &mut egui::Ui, app: &mut App, ticket: Ticket
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn unused_chat(app: &mut App) -> Direct {
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(EMPTY_DELETE_CAPABILITY.into());
+        let direct: Direct = serde_json::from_value(json!({
+            "id":CommandId::new(), "project_id":snapshot.projects[0].id,
+            "state":"open", "created_unix_ms":1, "stream_id":null, "selection":null,
+            "root_command_id":null, "current_command_id":null, "preparation_failed":false
+        })).unwrap();
+        snapshot.directs.push(direct.clone());
+        app.open_direct(&direct);
+        direct
+    }
+
+    #[test]
+    fn unused_chat_is_deleted_once_when_leaving_or_closing_its_tab() {
+        for close in [false, true] {
+            let mut app = crate::tests::fixture();
+            let direct = unused_chat(&mut app);
+            leave_unused_chat(&mut app);
+            assert!(app.settings.pending.is_empty(), "opening a chat must not delete it");
+            if close { app.tabs.clear(); }
+            app.active_tab = 0;
+            leave_unused_chat(&mut app);
+            leave_unused_chat(&mut app);
+            assert_eq!(app.settings.pending.len(), 1);
+            let request = &app.settings.pending[0];
+            assert_eq!(request.method, "DELETE");
+            assert_eq!(request.path, format!("/v1/directs/{}", direct.id));
+            assert_eq!(request.body["only_if_empty"], true);
+        }
+    }
+
+    #[test]
+    fn leaving_chat_preserves_drafts_pending_prompts_and_concurrent_work() {
+        for protection in ["draft", "saved draft", "image", "file", "pending", "work"] {
+            let mut app = crate::tests::fixture();
+            let direct = unused_chat(&mut app);
+            let mut composer = TaskDialog::session(&app, direct.project_id, direct.id);
+            if protection == "draft" || protection == "saved draft" {
+                composer.draft.prompt = " ".into();
+            }
+            if protection == "image" {
+                composer.draft.images.push(PromptImage {name:"picture.png".into(), mime:"image/png".into(), data:"".into()});
+            }
+            if protection == "file" {
+                composer.draft.files.push(PromptFile {name:"input.txt".into(), mime:"text/plain".into(), data:"".into()});
+            }
+            if protection == "saved draft" {
+                composer.persist(&mut app);
+            } else {
+                app.session_prompts.insert(direct.id, composer);
+            }
+            leave_unused_chat(&mut app);
+            if protection == "pending" {
+                app.write("prompt", "POST", format!("/v1/directs/{}/prompt", direct.id),
+                    json!({"request_id":RequestId::new(), "prompt":"hello"}));
+            }
+            if protection == "work" {
+                std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.iter_mut()
+                    .find(|d| d.id == direct.id).unwrap().current_command_id = Some(CommandId::new());
+            }
+            app.active_tab = 0;
+            leave_unused_chat(&mut app);
+            assert!(app.settings.pending.iter().all(|r| r.method != "DELETE"), "{protection}");
+        }
+    }
+
+    #[test]
+    fn guarded_delete_receipt_keeps_chat_that_received_work() {
+        let mut app = crate::tests::fixture();
+        let mut direct = unused_chat(&mut app);
+        leave_unused_chat(&mut app);
+        app.active_tab = 0;
+        leave_unused_chat(&mut app);
+        let request = app.settings.pending[0].id;
+        direct.current_command_id = Some(CommandId::new());
+        app.backend.emit_for_test(crate::backend::Event::Request(request, Ok(json!(direct))));
+        app.receive();
+        assert!(app.snapshot.as_ref().unwrap().directs.iter().any(|d| d.id == direct.id));
+        assert!(app.tabs.iter().any(|t| t.direct_id == Some(direct.id)));
+        assert!(app.settings.pending.is_empty());
+    }
+
+    #[test]
+    fn scoped_read_omitting_active_chat_does_not_count_as_navigation() {
+        let mut app = crate::tests::fixture();
+        let direct = unused_chat(&mut app);
+        leave_unused_chat(&mut app);
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.clear();
+        leave_unused_chat(&mut app);
+        assert!(app.settings.pending.is_empty());
+        app.active_tab = 0;
+        leave_unused_chat(&mut app);
+        assert_eq!(app.settings.pending[0].path, format!("/v1/directs/{}", direct.id));
+    }
+
+    #[test]
+    fn closing_window_discards_untouched_chat_but_preserves_draft() {
+        for draft in [false, true] {
+            let mut app = crate::tests::fixture();
+            let direct = unused_chat(&mut app);
+            if draft {
+                let mut composer = TaskDialog::session(&app, direct.project_id, direct.id);
+                composer.draft.prompt = "continue later".into();
+                app.session_prompts.insert(direct.id, composer);
+            }
+            leave_current_chat(&mut app);
+            assert_eq!(app.settings.pending.iter().any(|r| r.method == "DELETE"), !draft);
+        }
+    }
+
+    #[test]
+    fn creation_confirmed_after_navigation_is_discarded_instead_of_reopened() {
+        let mut app = crate::tests::fixture();
+        let direct = unused_chat(&mut app);
+        app.tabs.clear();
+        app.active_tab = 0;
+        app.set_page(Page::Sessions);
+        create(&mut app, direct.project_id);
+        let request = app.chat_creation.unwrap().0;
+        app.set_page(Page::Tasks);
+        app.backend.emit_for_test(crate::backend::Event::Request(request, Ok(json!(direct))));
+        app.receive();
+        assert!(app.tabs.is_empty());
+        assert_eq!(app.settings.pending.len(), 1);
+        assert_eq!(app.settings.pending[0].body["only_if_empty"], true);
+    }
 
     #[test]
     fn chat_intent_and_draft_confirmations_only_submit_the_requested_save() {

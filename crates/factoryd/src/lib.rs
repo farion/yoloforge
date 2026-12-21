@@ -1476,6 +1476,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
     snapshot.server_capabilities.push(factory_protocol::subagents::CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::FOLLOW_UP_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::DELETE_CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_protocol::directs::EMPTY_DELETE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::ARCHIVE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::SESSION_OPTIONS_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::PROMPT_QUEUE_CAPABILITY.into());

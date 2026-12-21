@@ -26,7 +26,8 @@ internal fun MainActivity.loadDirectSession(
         conversationScreen(
             "OpenCode",
             Runnable { this.showSection() },
-            find("projects", project)
+            find("projects", project),
+            nextDirect = id
         )
         contentLoading("Der Chat wird gerade geladen.")
         val started = generation

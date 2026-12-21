@@ -54,9 +54,10 @@ internal fun MainActivity.intentScreen(
 internal fun MainActivity.conversationScreen(
     title: String,
     back: Runnable?,
-    project: JSONObject?
+    project: JSONObject?,
+    nextDirect: String? = null
 ): LinearLayout {
-    return screen(title, true, back, project, true)
+    return screen(title, true, back, project, true, nextDirect = nextDirect)
 }
 
 /** Full-screen dialog route: header X and system Back share the exact close action. */
@@ -72,7 +73,8 @@ internal fun MainActivity.screen(
     back: Runnable?,
     project: JSONObject?,
     conversation: Boolean = false,
-    dialog: Boolean = false
+    dialog: Boolean = false,
+    nextDirect: String? = null
 ): LinearLayout {
     cancelNavigationLoad()
     projectValuesModel.close()
@@ -102,6 +104,7 @@ internal fun MainActivity.screen(
     releaseOverviewFailed = false
 
     if (liveConversation != null) {
+        if (liveConversation!!.directId != nextDirect) leaveUnusedChat(liveConversation!!)
         liveConversation!!.close()
         liveConversation = null
     }

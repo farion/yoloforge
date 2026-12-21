@@ -1,4 +1,5 @@
 {
+  "Leeren Chat löschen": ["Leeren Chat löschen", "Delete empty chat"],
   "Integrationsprüfung fehlgeschlagen": ["Integrationsprüfung fehlgeschlagen", "Integration check failed"],
   "Warte auf Integration": ["Warte auf Integration", "Waiting for integration"],
   "Integrationsprüfung #{} fehlgeschlagen (Exitcode {}).": ["Integrationsprüfung #{} fehlgeschlagen (Exitcode {}).", "Integration check #{} failed (exit code {})."],
