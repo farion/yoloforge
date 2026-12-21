@@ -3,6 +3,9 @@ package dev.yoloforge.mobile
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -53,6 +56,14 @@ class ComposeContentAssertions : TestRule {
             compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText(text).assertIsDisplayed()
+    }
+
+    fun waitForPopupText(text: String) {
+        val popupText = androidx.compose.ui.test.hasText(text) and hasAnyAncestor(isPopup())
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(popupText).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(popupText).assertIsDisplayed()
     }
 
     fun clickText(text: String) {
@@ -117,13 +128,61 @@ class ComposeContentAssertions : TestRule {
         val text = compose.onAllNodesWithText(label).fetchSemanticsNodes(atLeastOneRootRequired = false)
             .filter { it.config.contains(SemanticsActions.OnClick) }
         if (text.size == 1) {
-            compose.onNodeWithText(label).performClick()
+            compose.onAllNodesWithText(label).filterToOne(hasClickAction()).performClick()
             return true
         }
         val action = compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes(atLeastOneRootRequired = false)
             .filter { it.config.contains(SemanticsActions.OnClick) }
-        if (action.size == 1) { clickAction(label); return true }
+        if (action.size == 1) {
+            compose.onAllNodesWithContentDescription(label).filterToOne(hasClickAction()).performClick()
+            return true
+        }
         return false
+    }
+
+    fun loadingOverlayPoint(activity: MainActivity): IntArray {
+        val point = IntArray(2)
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val overlay = requireNotNull(activity.loading)
+            overlay.getLocationOnScreen(point)
+            // Hit the overlay itself, not the Compose spinner or an old drawer control.
+            point[0] += FactoryStyle.dp(activity, 8)
+            point[1] += FactoryStyle.dp(activity, 8)
+        }
+        return point
+    }
+
+    fun assertLoadingOverlayReason(activity: MainActivity, expected: String) {
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val overlay = requireNotNull(activity.loading) { "No loading overlay for: $expected" }
+            assertEquals(expected, overlay.tooltipText?.toString())
+            org.junit.Assert.assertFalse("Loading overlay must block input", overlay.isEnabled)
+        }
+    }
+
+    fun awaitActivityInput(activity: android.app.Activity) {
+        awaitWindowInput(activity.window.decorView)
+    }
+
+    fun awaitComposeIdle() = compose.waitForIdle()
+
+    fun focusedWindow(): android.view.View {
+        lateinit var window: android.view.View
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            window = android.view.inspector.WindowInspector.getGlobalWindowViews().first { it.hasWindowFocus() }
+        }
+        return window
+    }
+
+    fun awaitWindowInput(window: android.view.View) {
+        compose.waitForIdle()
+        compose.waitUntil(5_000) {
+            var ready = false
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                ready = window.hasWindowFocus()
+            }
+            ready
+        }
     }
 
     fun hasAction(description: String): Boolean =

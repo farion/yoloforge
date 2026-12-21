@@ -179,24 +179,3 @@ internal fun AgentCardScreen(
         if (error.isNotEmpty()) Text(error, color = Color(FactoryStyle.RED), fontSize = 14.sp)
     }
 }
-
-internal class ProjectPauseView(context: Context) : AbstractComposeView(context) {
-    var paused by mutableStateOf(false)
-    var blocked by mutableStateOf<String?>(null)
-    var action: () -> Unit = {}
-    fun textBlocks() = listOf(if (paused) "Intent-Verarbeitung fortsetzen" else "Intent-Verarbeitung pausieren")
-    init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
-    @Composable override fun Content() {
-        val label = if (paused) "Intent-Verarbeitung fortsetzen" else "Intent-Verarbeitung pausieren"
-        YoloTheme {
-            ActionHelp("Pausiert die Intent-Verarbeitung und blockiert neue Releases. Laufende Prozesse werden nicht gestoppt.", blocked) {
-                IconButton(onClick = { action() }, enabled = blocked == null,
-                    modifier = Modifier.semantics { stateDescription = blocked ?:
-                        "Pausiert die Intent-Verarbeitung und blockiert neue Releases. Laufende Prozesse werden nicht gestoppt." }) {
-                    Icon(painterResource(if (paused) R.drawable.ic_play else R.drawable.ic_pause),
-                        label, Modifier.size(20.dp), tint = Color(FactoryStyle.TEXT))
-                }
-            }
-        }
-    }
-}

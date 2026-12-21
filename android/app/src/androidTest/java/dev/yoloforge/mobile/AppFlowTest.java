@@ -479,19 +479,26 @@ public final class AppFlowTest {
     }
 
     private void probeBlocked(String state,String reason,int[] point,Runnable stillBlocked) throws Exception {
+        View inputWindow=compose.focusedWindow();
         tap(point);stillBlocked.run();
+        compose.awaitComposeIdle();
+        assertTrue(state+": tap tooltip did not close",waitForTooltip(reason,false));
+        compose.awaitWindowInput(inputWindow);
         long now=SystemClock.uptimeMillis();
         sendPointer(now,MotionEvent.ACTION_DOWN,InputDevice.SOURCE_TOUCHSCREEN,point);
         try{assertTrue(state+": no visible long-press tooltip: "+reason,waitForTooltip(reason,true));}
         finally{sendPointer(now,MotionEvent.ACTION_UP,InputDevice.SOURCE_TOUCHSCREEN,point);}
         stillBlocked.run();
         assertTrue(state+": touch tooltip did not close",waitForTooltip(reason,false));
+        compose.awaitWindowInput(inputWindow);
         now=SystemClock.uptimeMillis();
         sendPointer(now,MotionEvent.ACTION_HOVER_MOVE,InputDevice.SOURCE_MOUSE,new int[]{point[0],point[1]+28});
         sendPointer(now,MotionEvent.ACTION_HOVER_MOVE,InputDevice.SOURCE_MOUSE,point);
         assertTrue(state+": no visible mouse tooltip: "+reason,waitForTooltip(reason,true));
         sendPointer(now,MotionEvent.ACTION_HOVER_EXIT,InputDevice.SOURCE_MOUSE,point);
         stillBlocked.run();
+        assertTrue(state+": mouse tooltip did not close",waitForTooltip(reason,false));
+        compose.awaitWindowInput(inputWindow);
     }
 
     private void probeRequest(DelayedFactory.Gate gate,String state,String reason,int[] point) throws Exception {
@@ -527,7 +534,35 @@ public final class AppFlowTest {
 
     private void selectDemo() throws Exception {
         click("Anmelden");click("Navigation öffnen");selectProject("Projekt auswählen","Testprojekt");
-        waitView("Intent-Verarbeitung pausieren",false);
+        waitView("Factory-Menü",false);
+    }
+
+    @Test public void factoryMenuSitsRightOfProjectChooserAndLoadsUsageOnlyOnSelection() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            factory.reply("GET "+PROJECT+"/usage",200,
+                "{\"project_id\":\"demo\",\"first_observed_unix_ms\":null,\"groups\":[]}");
+            selectDemo();
+            View menu=windowControl("Factory-Menü",false);
+            int[] chooser=compose.taggedBounds("project-chooser"),position=new int[2];
+            instrument.runOnMainSync(()->menu.getLocationInWindow(position));
+            assertTrue("Factory menu must be right of project dropdown",position[0]>=chooser[2]);
+            assertTrue(menu.getWidth()>=FactoryStyle.dp(activity,48));
+            click("Factory-Menü");
+            compose.assertActionEnabled("Projekt pausieren",true);
+            compose.assertActionEnabled("Verbrauch",true);
+            assertEquals(0,factory.count("GET "+PROJECT+"/usage"));
+            assertEquals(0,factory.count("POST "+PROJECT+"/pause"));
+            instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+            assertEquals(0,factory.count("GET "+PROJECT+"/usage"));
+            click("Factory-Menü");click("Verbrauch");
+            waitLabel("Verbrauch - Testprojekt");
+            compose.waitForText("Noch kein Tokenverbrauch erfasst.");
+            assertEquals(1,factory.count("GET "+PROJECT+"/usage"));
+            assertEquals(0,factory.count("POST "+PROJECT+"/pause"));
+            click("Zurück");
+            waitView("Factory-Menü",false);
+            compose.assertProjectChooserLabel("Testprojekt");
+        });
     }
 
     @Test public void projectChooserUsesNativeDropdownAndPreservesSelectionOnBack() throws Exception {
@@ -546,7 +581,9 @@ public final class AppFlowTest {
             compose.waitForProjectPopupClosed();
             compose.assertProjectChooserLabel("Anderes Projekt");
             assertEquals("other",vault.get("project-choice:"+factory.endpoint()).getString("id"));
-            assertNotNull(windowControl("Intent-Verarbeitung fortsetzen",false));
+            click("Factory-Menü");
+            compose.assertActionEnabled("Projekt fortsetzen",true);
+            instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
         });
     }
 
@@ -1177,13 +1214,16 @@ public final class AppFlowTest {
         withDelayedFactory((factory,vault)->{
             selectDemo();
             for(boolean pause:new boolean[]{true,false}){
-                String button=pause?"Intent-Verarbeitung pausieren":"Intent-Verarbeitung fortsetzen";
-                View action=windowControl(button,false);
+                String button=pause?"Projekt pausieren":"Projekt fortsetzen";
+                View action=windowControl("Factory-Menü",false);
+                click("Factory-Menü");
                 factory.reply(SNAPSHOT,200,snapshot(pause));
                 try(var gate=factory.hold("POST "+PROJECT+"/pause",200,"{}")){
                     click(button);
-                    // The drawer animates in; reacquire the selected icon's actual position.
-                    gate.await();Thread.sleep(250);int[] point=center(action);
+                    gate.await();compose.awaitActivityInput(activity);
+                    compose.assertLoadingOverlayReason((MainActivity)activity,
+                        pause?"Das Projekt wird gerade pausiert.":"Das Projekt wird gerade fortgesetzt.");
+                    int[] point=compose.loadingOverlayPoint((MainActivity)activity);
                     probeRequest(gate,button,pause?"Das Projekt wird gerade pausiert.":"Das Projekt wird gerade fortgesetzt.",point);
                     assertEquals(pause,new JSONObject(gate.body).getBoolean("paused"));
                 }
@@ -1201,28 +1241,33 @@ public final class AppFlowTest {
             JSONObject project=demo(false);
             for(boolean create:new boolean[]{true,false}){
                 instrument.runOnMainSync(()->ActivityProjectEditingKt.projectEditor(main,create?null:project));
-                if(create)fill("Name des Projekts","Testprojekt");
-                int[] save=center(windowControl("Speichern",false));
+                if(create){
+                    click("Neues Projekt");fill("Name des Projekts","Testprojekt");click("Weiter");
+                }
+                String saveLabel=create?"Projekt anlegen":"Speichern";
+                int[] save=center(windowControl(saveLabel,false));
                 String route=create?"POST /v1/projects":"PATCH "+PROJECT;
                 try(var gate=factory.hold(route,200,"{\"id\":\"demo\"}")){
-                    click("Speichern");probeRequest(gate,route,create?"Das Projekt wird gerade angelegt.":"Die Projekteinstellungen werden gerade gespeichert.",save);
+                    click(saveLabel);probeRequest(gate,route,create?"Das Projekt wird gerade angelegt.":"Die Projekteinstellungen werden gerade gespeichert.",save);
                 }
                 waitLabel("Overview");assertEquals(1,factory.count(route));
             }
 
-            int[] navigation=center(windowControl("Navigation öffnen",false));
             instrument.runOnMainSync(()->main.confirmProjectDeletion(project));
-            View delete=windowControl("Löschen",false);
-            probeBlocked("Löschbestätigung","Gib zur Bestätigung den vollständigen Projektnamen ein.",center(delete),
-                ()->assertEquals(0,factory.count("DELETE "+PROJECT)));
-            View confirmation=windowControl("Vollständiger Projektname",true);
-            instrument.runOnMainSync(()->((EditText)confirmation).setText("Testprojekt"));
+            compose.assertActionEnabled("Projekt löschen",false);
+            compose.assertActionReason("Projekt löschen","Gib zur Bestätigung den vollständigen Projektnamen ein.");
+            compose.clickAction("Projekt löschen");
+            compose.showActionTooltip("Projekt löschen");
+            compose.waitForText("Gib zur Bestätigung den vollständigen Projektnamen ein.");
+            assertEquals(0,factory.count("DELETE "+PROJECT));
+            compose.replaceNamedInput("Vollständiger Projektname","Testprojekt");
             factory.reply(SNAPSHOT,200,"{\"projects\":[]}");
             try(var gate=factory.hold("DELETE "+PROJECT,200,"{}")){
-                instrument.runOnMainSync(delete::performClick);
-                probeRequest(gate,"Projekt löschen","Das Projekt wird gerade gelöscht.",navigation);
+                compose.clickAction("Projekt löschen");
+                gate.await();compose.awaitActivityInput(activity);
+                probeRequest(gate,"Projekt löschen","Das Projekt wird gerade gelöscht.",compose.loadingOverlayPoint(main));
                 assertEquals("Testprojekt",new JSONObject(gate.body).getString("confirm_name"));
-                assertFalse("Navigation must not open while deletion is pending",controlExists("Intent-Verarbeitung pausieren"));
+                assertFalse("Deleting a project must not reopen its menu",controlExists("Factory-Menü"));
             }
             waitLabel("Overview");assertEquals(1,factory.count("DELETE "+PROJECT));
         });
@@ -1253,7 +1298,7 @@ public final class AppFlowTest {
             factory.reply(conversation,200,"{\"entries\":[]}");
             factory.reply("GET /v1/tasks/intent/history",200,"{\"entries\":[]}");
             click("Anmelden");click("Navigation öffnen");selectProject("Projekt auswählen","Testprojekt");
-            waitView("Intent-Verarbeitung pausieren",false);click("Overview");
+            waitView("Factory-Menü",false);click("Overview");
 
             View routed=windowControl("Testintent",false);
             var pager=ancestor(routed,androidx.viewpager.widget.ViewPager.class);
@@ -1329,7 +1374,7 @@ public final class AppFlowTest {
                 assertEquals("other",query.getString("project"));
                 assertEquals("other",query.getString("overview_project"));
             }
-            waitView("Intent-Verarbeitung pausieren",false);
+            waitView("Factory-Menü",false);
             instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
             View other=waitLabel("Anderer Intent");
             assertFalse(controlExists("Testintent"));
@@ -1390,35 +1435,44 @@ public final class AppFlowTest {
         withDelayedFactory((factory,vault)->{
             selectDemo();click("Overview");
             for(boolean paused:new boolean[]{false,true}){
-                String button=paused?"Intent-Verarbeitung fortsetzen":"Intent-Verarbeitung pausieren";
+                compose.awaitActivityInput(activity);
+                String button=paused?"Projekt fortsetzen":"Projekt pausieren";
                 View refresh=windowControl("Aktualisieren",false);
                 factory.reply(SNAPSHOT,503,"{}");
                 factory.reply("GET /v1/health",503,"{}");
                 int before=factory.count(SNAPSHOT);
                 try(var gate=factory.hold(SNAPSHOT,503,"{}")){
                     tap(center(refresh));
-                    probeRequest(gate,"Factory-Stand aktualisieren","Der Factory-Stand wird gerade geladen.",center(refresh));
+                    gate.await();
+                    compose.assertLoadingOverlayReason((MainActivity)activity,"Der Factory-Stand wird gerade geladen.");
+                    compose.assertActionEnabled("Aktualisieren",false);
+                    compose.assertActionReason("Aktualisieren","Der Factory-Stand wird gerade geladen.");
+                    probeRequest(gate,"Factory-Stand aktualisieren","Der Factory-Stand wird gerade geladen.",
+                        compose.loadingOverlayPoint((MainActivity)activity));
                 }
                 waitForReplacement("Aktualisieren",refresh);
-                assertEquals("Refresh retries one transient snapshot error",before+2,factory.count(SNAPSHOT));
+                assertEquals("Failed refresh sends one foreground view request",before+1,factory.count(SNAPSHOT));
                 click("Navigation öffnen");
-                View pause=windowControl(button,false);
-                // The drawer slides into place; the project control must be hit at its final position.
-                Thread.sleep(250);
-                probeBlocked(button+" (offline)","Keine Verbindung zur Factory.",center(pause),()->{
-                    compose.assertActionEnabled(button,false);
-                    assertEquals(0,factory.count("POST "+PROJECT+"/pause"));
-                });
+                click("Factory-Menü");
+                compose.assertActionEnabled(button,false);
+                compose.assertActionReason(button,"Keine Verbindung zur Factory.");
+                compose.assertActionEnabled("Verbrauch",false);
+                compose.showActionTooltip(button);
+                compose.waitForPopupText("Keine Verbindung zur Factory.");
+                assertEquals(0,factory.count("POST "+PROJECT+"/pause"));
+                instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
                 click("Overview");
+                compose.awaitActivityInput(activity);
                 View offlineRefresh=windowControl("Aktualisieren",false);
                 factory.reply(SNAPSHOT,200,snapshot(true));
                 factory.reply("GET /v1/health",200,"{}");
                 tap(center(offlineRefresh));waitForReplacement("Aktualisieren",offlineRefresh);
                 click("Navigation öffnen");
-                View resumed=windowControl("Intent-Verarbeitung fortsetzen",false);
-                compose.assertActionEnabled("Intent-Verarbeitung fortsetzen",true);
-                compose.assertActionReason("Intent-Verarbeitung fortsetzen",
+                click("Factory-Menü");
+                compose.assertActionEnabled("Projekt fortsetzen",true);
+                compose.assertActionReason("Projekt fortsetzen",
                     "Pausiert die Intent-Verarbeitung und blockiert neue Releases. Laufende Prozesse werden nicht gestoppt.");
+                instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
                 click("Overview");
             }
         });
@@ -2063,7 +2117,7 @@ public final class AppFlowTest {
         if(!edit&&view instanceof NavigationRowView row&&row.textBlocks().contains(text))return view;
         if(!edit&&view instanceof WorkCardView card&&card.textBlocks().contains(text))return view;
         if(!edit&&view instanceof CollectionContent collection&&collection.textBlocks().contains(text))return view;
-        if(!edit&&view instanceof ProjectPauseView pause&&pause.textBlocks().contains(text))return view;
+        if(!edit&&view instanceof ProjectFactoryMenuView&&text.equals("Factory-Menü"))return view;
         if(!edit&&view instanceof NavigationActionView action&&action.getLabel().equals(text))return view;
         if(!edit&&view instanceof PhaseSelectorView phase&&phase.textBlocks().contains(text))return view;
         if(!edit&&view instanceof ConversationActionView action&&action.textBlocks().contains(text))return view;
@@ -2294,13 +2348,13 @@ public final class AppFlowTest {
             compose.waitForProjectPopupClosed();
 
             selectProject("Projekt auswählen","Android acceptance");
-            View pause=waitView("Intent-Verarbeitung pausieren",false);
-            instrument.runOnMainSync(pause::performClick);
+            View pause=waitView("Factory-Menü",false);
+            click("Factory-Menü");click("Projekt pausieren");
             waitForProjectPause(endpoint,key,true);
             long deadline=System.nanoTime()+5_000_000_000L;
             while(pause.isAttachedToWindow()&&System.nanoTime()<deadline)Thread.sleep(50);
             assertFalse(pause.isAttachedToWindow());
-            click("Navigation öffnen");click("Intent-Verarbeitung fortsetzen");
+            click("Navigation öffnen");click("Factory-Menü");click("Projekt fortsetzen");
             waitForProjectPause(endpoint,key,false);
         }finally{instrument.runOnMainSync(()->activity.finish());}
     }

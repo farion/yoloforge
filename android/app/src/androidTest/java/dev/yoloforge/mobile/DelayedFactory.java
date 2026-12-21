@@ -85,8 +85,15 @@ final class DelayedFactory implements AutoCloseable {
             for(String header;(header=line(input))!=null&&!header.isEmpty();)
                 if(header.toLowerCase(Locale.ROOT).startsWith("content-length:"))length=Integer.parseInt(header.substring(15).trim());
             String body=new String(input.readNBytes(length),StandardCharsets.UTF_8);
-            counts.computeIfAbsent(route,key->new AtomicInteger()).incrementAndGet();
-            Gate gate=gates.remove(route);
+            // Navigation metadata shares the endpoint, not the foreground read's gate or counter.
+            String scope=route;
+            if(route.equals("POST "+Api.VIEW_PATH)){
+                org.json.JSONObject query=new org.json.JSONObject(body);
+                if("metadata".equals(query.optString("view"))&&query.has("navigation_project")&&query.length()==2)
+                    scope=route+"#navigation";
+            }
+            counts.computeIfAbsent(scope,key->new AtomicInteger()).incrementAndGet();
+            Gate gate=gates.remove(scope);
             Reply reply;
             if(gate!=null){
                 gate.body=body;gate.arrived.countDown();
