@@ -29,7 +29,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 157;
+pub const SCHEMA_VERSION: u32 = 158;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -665,11 +665,18 @@ impl Store {
             version=156;
         }
         if version == 156 {
-            tx.execute_batch(include_str!("../postgres/157_local_checkout_quiet_period.sql"))?;
+            tx.execute_batch(include_str!("../postgres/157_factory_merger_internal_failure.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=157")?;
             version=157;
         }
+        if version == 157 {
+            tx.execute_batch(include_str!("../postgres/158_local_checkout_quiet_period.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=158")?;
+            version=158;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
+        intent_state::ensure_contract(&tx)
+            .map_err(|error|anyhow::anyhow!("Current Intent state contract installation failed: {error:?}"))?;
         tx.normalized_history.set(true);
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
         // and zero legacy document columns anywhere in PostgreSQL.

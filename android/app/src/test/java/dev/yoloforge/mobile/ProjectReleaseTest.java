@@ -6,6 +6,23 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectReleaseTest {
+    @Test public void titleExplainsAutomaticTagAndKeepsExistingTags() throws Exception {
+        JSONObject run = new JSONObject().put("status", "running").put("tag", " \t");
+        assertEquals("Tag wird noch automatisch gesetzt …", ProjectRelease.title(run));
+        for (String key : new String[]{"RESUME_TAG", "RELEASE_TAG", "TAG"}) {
+            run.put("attributes", new JSONObject().put(key, "v1.2.3"));
+            assertEquals("v1.2.3", ProjectRelease.title(run));
+        }
+        run.put("tag", "v2.0.0");
+        assertEquals("v2.0.0", ProjectRelease.title(run));
+        run.remove("tag");
+        run.remove("attributes");
+        for (String status : new String[]{"succeeded", "failed", "cancelled"}) {
+            run.put("status", status);
+            assertEquals("Kein Tag gesetzt", ProjectRelease.title(run));
+        }
+    }
+
     @Test public void durationUsesOnlyTheRecordedTerminalInterval() throws Exception {
         JSONObject run = new JSONObject().put("status", "running").put("started_unix_ms", 10000);
         assertNull(ProjectRelease.duration(run));

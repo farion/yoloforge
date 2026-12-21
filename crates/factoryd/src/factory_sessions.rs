@@ -734,6 +734,16 @@ fn interactive_progress(turn: factory_opencode::InteractiveTurn, waiting: bool) 
     }
 }
 
+fn execution_failure_blocker(error: &anyhow::Error, kind: CommandKind, claude_unconfigured: bool) -> &'static str {
+    if claude_unconfigured {"claude_agent_unconfigured"}
+    else if kind==CommandKind::PrepareWorkspace {"workspace_failed"}
+    else if error.downcast_ref::<factory_opencode::ObservationReadFailed>().is_some()
+        || error.downcast_ref::<reqwest::Error>().is_some()
+        || error.downcast_ref::<factory_opencode::RequestFailure>().is_some_and(|failure|!failure.permanent()) {
+        "opencode_unavailable"
+    } else {"internal_failure"}
+}
+
 pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Arc<AtomicBool>, claude: Option<std::path::PathBuf>,
     gateway: factoryd::model_gateway::Gateway, mcp_gateway: factoryd::remote_mcp::Gateway, engineer_lane: bool,
     config_directory: std::path::PathBuf) {
@@ -810,14 +820,13 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
                 let claude_unconfigured=error.downcast_ref::<ClaudeAgentUnavailable>().is_some()
                     || claude.is_none() && execution.command.agent_spec.as_ref()
                     .is_some_and(|spec|spec.profile.provider_id==factory_protocol::models::CLAUDE_AGENT_ACCESS);
-                let blocker=if claude_unconfigured {"claude_agent_unconfigured"}
-                    else if execution.command.kind==CommandKind::PrepareWorkspace {"workspace_failed"} else {"opencode_unavailable"};
+                let blocker=execution_failure_blocker(&error,execution.command.kind,claude_unconfigured);
                 let _=store.factory_merger_receipt(execution.command.id,execution.prompt_admitted,
                     execution.archive_cursor.as_deref(),Some(blocker));
                 let summary=if is_engineer(&execution.command) {
                     format!("Project Engineer: {error:#}. Der Zugriff auf dieselbe Ausführung wird automatisch erneut versucht; das Repository bleibt erhalten.")
                 } else {
-                    "Factory-Merger blockiert. Verbindung, Modellzugang und Merger-Arbeitsstand prüfen; automatischer Wiederholungsversuch folgt.".into()
+                    format!("Factory-Merger: {error:#}. Dieselbe Ausführung wird automatisch erneut versucht; Session und Arbeitsstand bleiben erhalten.")
                 };
                 let _=store.factory_merger_progress(execution.command.id,AgentPhase::Unknown,&summary);
             }
@@ -862,6 +871,18 @@ async fn connect_claude_agent(client:&OpenCodeClient,directory:&str,model:&str,c
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn storage_and_contract_errors_are_not_reported_as_connection_loss() {
+        use factory_core::CommandKind;
+        let internal=anyhow::anyhow!("tickets_status_check rejected integration_agent_merge")
+            .context("Merger receipt");
+        assert_eq!(super::execution_failure_blocker(&internal,CommandKind::RunAgent,false),"internal_failure");
+        let observation:anyhow::Error=factory_opencode::ObservationReadFailed("connection refused".into()).into();
+        assert_eq!(super::execution_failure_blocker(&observation,CommandKind::RunAgent,false),"opencode_unavailable");
+        assert_eq!(super::execution_failure_blocker(&internal,CommandKind::PrepareWorkspace,false),"workspace_failed");
+        assert_eq!(super::execution_failure_blocker(&internal,CommandKind::RunAgent,true),"claude_agent_unconfigured");
+    }
+
     #[test]
     fn archive_batches_keep_full_live_tail_and_the_added_prompt_within_message_limit() {
         let messages=(0..17).map(|id|serde_json::json!({"id":format!("msg_{id}"),"text":"native"}))

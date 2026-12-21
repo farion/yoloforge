@@ -575,7 +575,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         .auto_shrink([false, true])
         .show(ui, |ui| {
             for release in &o.history {
-                let title = release.display_tag().unwrap_or(crate::tr!("Release ohne Tag"));
+                let title = release_title(release);
                 let (status, color) = pill(release.status, release.cancel_requested);
                 let card = ui.push_id(release.id, |ui| {
                     design::intent_list_card(ui, color.gamma_multiply(0.8), true, |ui| {
@@ -607,6 +607,16 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         app.releases.output = Some((project, id));
         app.releases.next = None;
     }
+}
+
+fn release_title(run: &Release) -> &str {
+    run.display_tag().unwrap_or_else(|| {
+        if run.status == Status::Running {
+            crate::tr!("Tag wird noch automatisch gesetzt …")
+        } else {
+            crate::tr!("Kein Tag gesetzt")
+        }
+    })
 }
 
 fn duration_label(run: &Release) -> Option<String> {
@@ -961,6 +971,30 @@ fn compact_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn title_explains_automatic_tag_and_keeps_existing_tags() {
+        let mut run = Release {
+            id: RequestId::new(), project: ProjectId::new(), runner: RunnerId::new(),
+            status: Status::Running, cancel_requested: false, started_unix_ms: 0,
+            finished_unix_ms: None, script: String::new(), checkout_commit: None,
+            checkout_dirty: None, tag: None, attributes: Values::new(),
+        };
+        assert_eq!(release_title(&run), "Tag wird noch automatisch gesetzt …");
+        for key in ["RESUME_TAG", "RELEASE_TAG", "TAG"] {
+            run.attributes.clear();
+            run.attributes.insert(key.into(), json!("v1.2.3"));
+            assert_eq!(release_title(&run), "v1.2.3");
+        }
+        run.tag = Some("v2.0.0".into());
+        assert_eq!(release_title(&run), "v2.0.0");
+        run.tag = None;
+        run.attributes.clear();
+        for status in [Status::Succeeded, Status::Failed, Status::Cancelled] {
+            run.status = status;
+            assert_eq!(release_title(&run), "Kein Tag gesetzt");
+        }
+    }
+
     #[test]
     fn historical_pages_do_not_replace_live_admission_state_or_resurrect_cancelled_selection() {
         let mut app=crate::tests::fixture();

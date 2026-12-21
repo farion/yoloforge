@@ -29,12 +29,12 @@ fn stateless_native_result_grace_is_durable_and_automatic() {
 }
 
 pub(super) fn blocker_requires_input(code: &str) -> bool {
-    !matches!(code, "opencode_unavailable" | "prompt_unconfirmed" | "workspace_failed" | "archive_failed" | "busy" | "execution_idle" | "agent_failed")
+    !matches!(code, "opencode_unavailable" | "prompt_unconfirmed" | "workspace_failed" | "archive_failed" | "busy" | "execution_idle" | "agent_failed" | "internal_failure")
 }
 
 #[test]
 fn automatic_merger_retries_are_distinct_from_user_blockers() {
-    for code in ["opencode_unavailable", "prompt_unconfirmed", "workspace_failed", "archive_failed", "busy", "execution_idle", "agent_failed"] {
+    for code in ["opencode_unavailable", "prompt_unconfirmed", "workspace_failed", "archive_failed", "busy", "execution_idle", "agent_failed", "internal_failure"] {
         assert!(!blocker_requires_input(code), "{code}");
     }
     for code in ["git_failed", "model_missing", "claude_agent_unconfigured", "unknown"] {
@@ -52,6 +52,7 @@ pub(super) fn blocker_reason(code: &str) -> &'static str {
         "git_failed" => "Die Git-Prüfung des Merger-Arbeitsstands ist fehlgeschlagen. Im Merger-Tab den erhaltenen Arbeitsstand prüfen und den Git-Fehler beheben.",
         "claude_agent_unconfigured" => "Der Merger ist auf Claude Agent eingestellt, aber das Factory-OpenCode meldet das Modell nicht. Läuft factoryd ohne --claude-agent-config-dir, mit dieser Option neu starten; sonst den Benutzer von factoryd dort selbst in Claude Code anmelden (claude auth login). Der Merger versucht es danach jede Minute erneut; alternativ ein anderes Merger-Modell wählen.",
         "agent_failed" => "Der Integrator-Versuch ist beendet. Die Factory setzt die Konfliktlösung nach einer kurzen Wartezeit automatisch fort; Arbeitsstand und Verlauf bleiben erhalten.",
+        "internal_failure" => "Ein interner Factory-Fehler verhindert die Integration. Die konkrete Ursache steht im Merger-Verlauf und Serverlog. Dieselbe Ausführung wird automatisch erneut versucht; Session und Arbeitsstand bleiben erhalten.",
         _ => "Der Merger meldet eine nicht unterstützte Blocker-Kennung. Factory aktualisieren und die Diagnose im Merger-Tab prüfen.",
     }
 }
@@ -88,7 +89,7 @@ mod tests {
         for code in &explained {
             assert_ne!(blocker_reason(code), blocker_reason("unsupported"), "{code}");
         }
-        let migration = include_str!("../../postgres/138_factory_merger_blockers.sql");
+        let migration = include_str!("../../postgres/157_factory_merger_internal_failure.sql");
         let rule = migration.split_once("CHECK(blocker IN (").unwrap().1
             .split_once("))").unwrap().0;
         let allowed = rule.split('\'').skip(1).step_by(2)
@@ -97,7 +98,7 @@ mod tests {
         assert!(migration.contains("DROP CONSTRAINT factory_merger_executions_blocker_check"));
         assert!(migration.contains("ADD CONSTRAINT factory_merger_executions_blocker_check"));
         assert!(include_str!("../store.rs").contains(
-            "include_str!(\"../postgres/138_factory_merger_blockers.sql\")"));
+            "include_str!(\"../postgres/157_factory_merger_internal_failure.sql\")"));
     }
 
     #[test]

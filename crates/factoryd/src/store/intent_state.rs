@@ -416,11 +416,40 @@ pub(super) fn install_contract(tx: &Transaction<'_>) -> Result<()> {
     update_contract(tx, false)
 }
 
+fn contract_signature() -> String {
+    let codes=TicketState::ALL.iter().map(|state|state.code()).collect::<Vec<_>>().join(",");
+    format!("yoloforge:intent-contract:{:x}",Sha256::digest(format!("{codes}\n{}",lifecycle_sql()).as_bytes()))
+}
+
+fn contract_needs_refresh(installed: Option<&str>) -> bool {
+    installed!=Some(contract_signature().as_str())
+}
+
+/// State additions are not necessarily accompanied by a structural migration.
+/// Check the installed contract on every open, before admitting any work. The
+/// marker belongs to the actual constraint, so dropping it invalidates the marker.
+/// Unchanged startups do not rebuild constraints or lifecycle indexes.
+pub(super) fn ensure_contract(tx: &Transaction<'_>) -> Result<()> {
+    let installed:Option<String>=tx.query_row("SELECT obj_description(c.oid,'pg_constraint')
+        FROM pg_constraint c WHERE c.conrelid='tickets'::regclass
+            AND c.conname='tickets_status_check'",[],|r|r.get(0)).optional()?.flatten();
+    if contract_needs_refresh(installed.as_deref()) {install_contract(tx)?;}
+    Ok(())
+}
+
 fn update_contract(tx: &Transaction<'_>, classify_legacy: bool) -> Result<()> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS command_recovery_actions(
         command_id text PRIMARY KEY REFERENCES commands(id) ON DELETE CASCADE,
         action text NOT NULL CHECK(action IN ('reconnect_open_code','restore_session','deliver_prompt',
             'deliver_followup','model_missing','model_mismatch','wait_for_session','wait_for_prompt_receipt','wait_for_runtime')))")?;
+    tx.execute_batch(&lifecycle_sql())?;
+    tx.execute_batch(&contract_sql(classify_legacy)).map_err(|error| {
+        eprintln!("Canonical state contract: {error:?}"); StoreError::Internal
+    })?;
+    Ok(())
+}
+
+fn contract_sql(classify_legacy: bool) -> String {
     let codes=TicketState::ALL.iter().map(|state|format!("'{}'",state.code()))
         .collect::<Vec<_>>().join(",");
     // Schema 86 must classify the original statuses before retiring the legacy code.
@@ -430,22 +459,19 @@ fn update_contract(tx: &Transaction<'_>, classify_legacy: bool) -> Result<()> {
              revision=revision+1
              WHERE status='blocked';")
     };
-    tx.execute_batch(&lifecycle_sql())?;
-    tx.execute_batch(&format!("
+    format!("
         SET CONSTRAINTS ALL IMMEDIATE;
         DROP INDEX IF EXISTS tickets_project_lifecycle;
         DROP INDEX IF EXISTS tickets_execution_lifecycle;
         ALTER TABLE tickets DROP CONSTRAINT IF EXISTS tickets_status_check;
         {normalize}
         ALTER TABLE tickets ADD CONSTRAINT tickets_status_check CHECK(status IN ({codes}{legacy_code}));
+        COMMENT ON CONSTRAINT tickets_status_check ON tickets IS '{}';
         CREATE INDEX tickets_project_lifecycle ON tickets
             (project_id,factory_intent_lifecycle(status),created_ms,id);
         CREATE INDEX tickets_execution_lifecycle ON tickets
             (execution_command,factory_intent_lifecycle(status));
-        SET CONSTRAINTS ALL DEFERRED;")).map_err(|error| {
-                eprintln!("Canonical state contract: {error:?}"); StoreError::Internal
-            })?;
-    Ok(())
+        SET CONSTRAINTS ALL DEFERRED;",contract_signature())
 }
 
 pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
@@ -459,6 +485,32 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stateless_open_refreshes_stale_intent_contracts_without_rebuilding_current_ones() {
+        assert!(contract_needs_refresh(None));
+        assert!(contract_needs_refresh(Some("old-contract")));
+        assert!(!contract_needs_refresh(Some(&contract_signature())));
+        let lifecycle=lifecycle_sql();
+        let constraint=contract_sql(false);
+        let allowed=constraint.split_once("CHECK(status IN (").unwrap().1
+            .split_once("));").unwrap().0.split(',')
+            .map(|code|code.trim_matches('\'')).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(allowed,TicketState::ALL.iter().map(|state|state.code()).collect());
+        assert!(allowed.contains("integration_agent_merge"));
+        assert!(!allowed.contains("blocked"));
+        assert!(constraint.contains(&format!("COMMENT ON CONSTRAINT tickets_status_check ON tickets IS '{}'",contract_signature())));
+        for state in TicketState::ALL {
+            assert!(lifecycle.contains(&format!("WHEN '{}' THEN '{}'",
+                state.code(),state.lifecycle().code())));
+        }
+        assert!(lifecycle.contains("WHEN 'integration_agent_merge' THEN 'in_progress'"));
+        // The check must run for already-upgraded databases too, not only
+        // inside a migration that an older binary may already have applied.
+        let startup=include_str!("../store.rs");
+        let current=startup.split_once("anyhow::ensure!(version == SCHEMA_VERSION").unwrap().1;
+        assert!(current.split_once("tx.commit()?").unwrap().0.contains("intent_state::ensure_contract(&tx)"));
+    }
+
     #[test]
     fn stateless_internal_pause_and_compaction_operations_never_offer_manual_resume() {
         for review in [false,true] {
