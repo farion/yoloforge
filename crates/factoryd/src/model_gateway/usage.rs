@@ -140,12 +140,12 @@ impl Gateway {
             move ||store.model_usage_inputs()
         }).await?.map_err(|error|anyhow::anyhow!("Model catalog: {error:?}"))?;
         let mut view=self.0.usage_view.lock().await;
-        let identity=(catalog.revision,bindings);
+        let identity=(catalog.revision,bindings.clone());
         if view.begin(&identity) {
             let gateway=self.clone();
             tokio::spawn(async move {
                 let started=Instant::now();
-                let result=tokio::time::timeout(Duration::from_secs(15),gateway.load_provider_usage(store,None)).await;
+                let result=tokio::time::timeout(Duration::from_secs(15),gateway.load_provider_usage(catalog,bindings)).await;
                 if crate::read_diagnostics::enabled() {
                     eprintln!("factory_read_work operation=provider_usage duration_us={} succeeded={}",
                         started.elapsed().as_micros(),matches!(&result,Ok(Ok(_))));
@@ -165,11 +165,8 @@ impl Gateway {
         Ok(usage_rows(catalog,bindings,&view,&cache,claude))
     }
 
-    async fn load_provider_usage(&self, store: Store, claude: Option<ProviderUsage>) -> Result<Vec<ProviderUsage>> {
-        let catalog=tokio::task::spawn_blocking({
-            let store=store.clone();
-            move ||store.factory_models()
-        }).await?.map_err(|error|anyhow::anyhow!("Model catalog: {error:?}"))?;
+    async fn load_provider_usage(&self, catalog: factory_protocol::models::FactoryModelSettings,
+        bindings: BTreeMap<String,String>) -> Result<Vec<ProviderUsage>> {
         let entries=self.entries().await.context("Native credential store unavailable")?;
         let mut rows=Vec::new();
         // Single flight across desktop/Android clients. Cache contains quotas
@@ -178,13 +175,8 @@ impl Gateway {
             let mut row=ProviderUsage {access_id:access.id.clone(),name:access.name,
                 provider_id:access.id.clone(),..Default::default()};
             if access.id == CLAUDE_AGENT_ACCESS {
-                let sample = claude.clone().unwrap_or_else(|| ProviderUsage {
-                    issue: Some(UsageIssue::RequestFailed), ..Default::default()
-                });
-                row.windows = sample.windows;
-                row.plan = sample.plan;
-                row.checked_unix_ms = sample.checked_unix_ms;
-                row.issue = sample.issue;
+                // Runner telemetry is overlaid directly by the read endpoint.
+                row.issue=Some(UsageIssue::RequestFailed);
                 rows.push(row);
                 continue;
             }
@@ -193,8 +185,8 @@ impl Gateway {
                 rows.push(row);
                 continue;
             }
-            let Some(id)=self.binding(store.clone(),access.id.clone()).await else {continue;};
-            let Some(provider)=entries.iter().find(|entry|entry.id==id)
+            let Some(id)=bindings.get(&access.id) else {continue;};
+            let Some(provider)=entries.iter().find(|entry|entry.id==*id)
                 .and_then(|entry|bound_provider(&access.id,entry)) else {continue;};
             row.provider_id=provider.to_owned();
             if provider=="openai" {
