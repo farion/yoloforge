@@ -206,7 +206,7 @@ internal fun IntentFlow.projectPhaseStatus(
                 IntentState.TargetMainConfirmed, IntentState.WaitingAcceptance -> PhaseStatus.ACCEPTANCE
                 IntentState.Accepted, IntentState.Done -> PhaseStatus.FINISHED
                 IntentState.IntegrationQueued -> PhaseStatus.WAITING_INTEGRATION
-                IntentState.IntegrationRetry, IntentState.IntegrationCheckoutBlocked, IntentState.IntegrationCheckoutResume, IntentState.TargetMainPending -> if (online) PhaseStatus.WORKING else PhaseStatus.IDLE
+                IntentState.IntegrationRetry, IntentState.IntegrationAgentMerge, IntentState.IntegrationCheckoutBlocked, IntentState.IntegrationCheckoutResume, IntentState.TargetMainPending -> if (online) PhaseStatus.WORKING else PhaseStatus.IDLE
                 IntentState.MergerExhausted, IntentState.LegacyFactoryConfirmed -> PhaseStatus.QUESTION
                 IntentState.Cancelled -> PhaseStatus.IDLE
                 else -> null

@@ -10,6 +10,15 @@ def source(name):
 
 
 class FactoryMergeContracts(unittest.TestCase):
+    def test_agent_merge_remains_a_working_merger_phase_after_kotlin_migration(self):
+        state = source("IntentState")
+        self.assertIn('IntegrationAgentMerge("integration_agent_merge"', state)
+        runs = source("IntentFlowRuns")
+        branch = next(line for line in runs.splitlines() if "IntentState.IntegrationRetry," in line)
+        self.assertIn("IntentState.IntegrationAgentMerge,", branch)
+        self.assertIn("if (online) PhaseStatus.WORKING else PhaseStatus.IDLE", branch)
+        self.assertFalse((PACKAGE.parents[3] / "java/dev/yoloforge/mobile/IntentFlow.java").exists())
+
     def test_statistics_remain_compose_and_cancellable_without_snapshot_refresh(self):
         dialog = source("StatisticsDialog")
         self.assertIn("OutputDialogWindow", dialog)

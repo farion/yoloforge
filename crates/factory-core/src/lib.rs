@@ -587,7 +587,7 @@ pub const FACTORY_EXECUTOR_ID: &str = "00000000-0000-4000-8000-000000000001";
 pub const MERGER_ATTEMPTS_EXHAUSTED_NOTE: &str =
     "Der automatische Merger-Reparaturversuch ist beendet. Der Arbeitsstand bleibt erhalten; weitere Reparatur bewusst starten.";
 pub fn delivery_retry_pending(ticket: &Ticket) -> bool {
-    matches!(ticket.status, TicketState::SnapshotRetry | TicketState::IntegrationRetry
+    matches!(ticket.status, TicketState::SnapshotRetry | TicketState::IntegrationRetry | TicketState::IntegrationAgentMerge
         | TicketState::IntegrationQueued | TicketState::TargetMainPending)
 }
 

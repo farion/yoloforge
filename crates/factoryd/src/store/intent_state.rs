@@ -355,7 +355,7 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
         LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent
         WHERE t.project_id=$1 AND COALESCE(a.merge_source,parent.merge_source,
             a.approved_publication_source,c.id)=$2
-        AND t.status IN ('integration_queued','integration_retry','integration_checkout_blocked',
+         AND t.status IN ('integration_queued','integration_retry','integration_agent_merge','integration_checkout_blocked',
            'integration_checkout_resume','target_main_pending',
            'target_main_confirmed','legacy_factory_confirmed','validation_git_failure',
            'integration_model_problem','integration_failure','integration_reconnecting')
@@ -390,7 +390,8 @@ pub(super) fn integration_state(row:&factory_protocol::project_sync::Integration
             Some("execution_idle"|"internal_failure"|"workspace_failed")=>TicketState::IntegrationFailure,
             Some("opencode_unavailable"|"archive_failed"|"prompt_unconfirmed")=>TicketState::IntegrationReconnecting,
             Some(_)=>TicketState::IntegrationFailure,
-            None if row.working=>TicketState::IntegrationRetry,
+             None if row.working && row.status==IntegrationStatus::Conflict=>TicketState::IntegrationAgentMerge,
+             None if row.working=>TicketState::IntegrationRetry,
             None=>TicketState::IntegrationQueued,
         }
     }
@@ -518,6 +519,11 @@ mod tests {
         assert_eq!(integration_state(&integration),TicketState::IntegrationQueued);
         integration.working=true;
         assert_eq!(integration_state(&integration),TicketState::IntegrationRetry);
+        integration.status=IntegrationStatus::Conflict;
+        assert_eq!(integration_state(&integration),TicketState::IntegrationAgentMerge);
+        assert_eq!(integration_state(&integration).pill_status(),"working");
+        assert!(!integration_state(&integration).requires_attention());
+        integration.status=IntegrationStatus::Queued;
         integration.working=false;
         for (blocker,state) in [
             ("git_failed",TicketState::ValidationGitFailure),

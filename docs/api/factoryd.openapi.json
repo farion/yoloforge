@@ -35609,6 +35609,7 @@
           "validation_exhausted",
           "integration_queued",
           "integration_retry",
+          "integration_agent_merge",
           "integration_checkout_blocked",
           "integration_checkout_resume",
           "target_main_pending",
@@ -36303,11 +36304,22 @@
             "code": "integration_retry",
             "overview": "Validation",
             "labels": {
-              "de": "Integration läuft",
-              "en": "Integration running"
+              "de": "Git Merge",
+              "en": "Git Merge"
             },
             "actions": [
               "retry",
+              "cancel"
+            ]
+          },
+          {
+            "code": "integration_agent_merge",
+            "overview": "Validation",
+            "labels": {
+              "de": "Agent Merge",
+              "en": "Agent Merge"
+            },
+            "actions": [
               "cancel"
             ]
           },
@@ -36326,8 +36338,8 @@
             "code": "integration_checkout_resume",
             "overview": "Validation",
             "labels": {
-              "de": "Integration läuft",
-              "en": "Integration running"
+              "de": "Git Merge",
+              "en": "Git Merge"
             },
             "actions": [
               "cancel"
@@ -36337,8 +36349,8 @@
             "code": "target_main_pending",
             "overview": "Validation",
             "labels": {
-              "de": "Integration läuft",
-              "en": "Integration running"
+              "de": "Git Merge",
+              "en": "Git Merge"
             },
             "actions": [
               "cancel"
