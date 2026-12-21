@@ -29,11 +29,14 @@ fn relevant(event: &Event, roots: &[(PathBuf, bool)]) -> bool {
     event.paths.iter().any(|path| roots.iter().any(|(root, metadata)| {
         let Ok(relative) = path.strip_prefix(root) else { return root.starts_with(path); };
         let parts = relative.components().map(|p| p.as_os_str().to_string_lossy()).collect::<Vec<_>>();
-        if parts.iter().any(|p| p.ends_with(".lock") || p.as_ref() == ".factory-sync.lock") { return false; }
+        if parts.iter().any(|p| p.as_ref() == ".factory-sync.lock") { return false; }
         let git_parts = if *metadata { Some(parts.as_slice()) }
             else if parts.first().is_some_and(|p|p.as_ref()==".git") { Some(&parts[1..]) }
             else { None };
         if let Some(parts) = git_parts {
+            // Git's internal locks are housekeeping; tracked lockfiles such
+            // as Cargo.lock and yarn.lock are ordinary user content.
+            if parts.iter().any(|p| p.ends_with(".lock")) { return false; }
             if parts.is_empty() {
                 return matches!(event.kind, EventKind::Create(_) | EventKind::Remove(_))
                     || !metadata && matches!(event.kind, EventKind::Modify(notify::event::ModifyKind::Data(_)));
@@ -124,7 +127,7 @@ fn native_changes_ignore_reads_and_git_housekeeping_but_keep_user_changes() {
     use notify::event::{AccessKind, ModifyKind};
     use std::path::Path;
     let root = Path::new("/checkout").to_path_buf();
-    for path in ["file", ".git/HEAD", ".git/refs/heads/main", ".git/refs/tags/v1", ".git/packed-refs"] {
+    for path in ["file", "Cargo.lock", "nested/yarn.lock", ".git/HEAD", ".git/refs/heads/main", ".git/refs/tags/v1", ".git/packed-refs"] {
         assert!(relevant(&Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join(path)), &[(root.clone(),false)]));
     }
     for path in [".git/index", ".git/index.lock", ".git/objects/aa/object", ".git/logs/HEAD",

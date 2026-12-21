@@ -127,9 +127,10 @@ internal fun MainActivity.renderProjectSync() {
         SyncTile(copy.optString("name", "Client") + " (" + os.ifEmpty { "OS nicht gemeldet" } + ")",
             IntentFlow.field(copy, "path"), status, commit,
             sync.distance(commit, IntentFlow.child(sync.copies, "comparison")).orEmpty(),
-            messages = if (status == ProjectSync.Status.LOCAL_CHANGES)
+            messages = if (status == ProjectSync.Status.LOCAL_CHANGES && !copy.has("auto_submit_at_ms"))
                 listOf("Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein.") else emptyList(),
-            open = { localCopyDetails(project, copy) })
+            open = { localCopyDetails(project, copy) },
+            autoSubmitAtMs = if (copy.isNull("auto_submit_at_ms")) null else copy.optLong("auto_submit_at_ms"))
     }
     val runners = sync.rows.map { row ->
         val messages = mutableListOf<String>()

@@ -13,11 +13,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -27,6 +33,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
 internal data class SyncAction(val title: String, val run: () -> Unit)
 internal data class SyncTile(
@@ -34,6 +41,7 @@ internal data class SyncTile(
     val distance: String, val runnerStatus: String? = null, val messages: List<String> = emptyList(),
     val open: (() -> Unit)? = null, val action: SyncAction? = null,
     val messageColor: Int = FactoryStyle.MUTED,
+    val autoSubmitAtMs: Long? = null,
 )
 
 @Composable
@@ -50,7 +58,9 @@ internal fun SyncTileScreen(tile: SyncTile) {
         .then(if (tile.open == null) Modifier else Modifier.clickable(onClick = tile.open))
         .padding(horizontal = 12.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.Top) {
-            Icon(painterResource(tile.status.icon()), tile.runnerStatus ?: tile.status.label,
+            val icon = if (tile.status == ProjectSync.Status.LOCAL_CHANGES && tile.autoSubmitAtMs != null)
+                R.drawable.ic_clock else tile.status.icon()
+            Icon(painterResource(icon), tile.runnerStatus ?: tile.status.label,
                 Modifier.padding(end = 6.dp).size(18.dp).rotate(workRotation(tile.status == ProjectSync.Status.RUNNING)),
                 tint = Color(color))
             Column(Modifier.weight(1f)) {
@@ -76,6 +86,27 @@ internal fun SyncTileScreen(tile: SyncTile) {
             }
         }
         for (message in tile.messages) Text(message, color = Color(tile.messageColor), fontSize = 14.sp)
+        if (tile.status == ProjectSync.Status.LOCAL_CHANGES) tile.autoSubmitAtMs?.let { due ->
+            LocalCopyCountdown(due)
+        }
         tile.action?.let { TextButton(onClick = it.run) { Text(it.title, color = Color(FactoryStyle.BLUE)) } }
     }
+}
+
+internal fun localCopyCountdown(due: Long, now: Long): String {
+    val seconds = ((due - now).coerceAtLeast(0) + 999) / 1000
+    return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+}
+
+@Composable
+private fun LocalCopyCountdown(due: Long) {
+    var now by remember(due) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(due) {
+        while (now < due) {
+            delay(1000)
+            now = System.currentTimeMillis()
+        }
+    }
+    Text(stringResource(R.string.local_copy_countdown, localCopyCountdown(due, now)),
+        color = Color(FactoryStyle.AMBER), fontSize = 14.sp)
 }

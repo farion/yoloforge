@@ -4088,7 +4088,7 @@ fn local_copy_waiting_is_not_an_error_and_recovery_clears_only_its_own_toast() {
     let mut app = fixture();
     let project = app.settings.project.unwrap();
     let other = ProjectId::new();
-    let report = |phase| TargetReport {
+    let report = |phase| TargetReport {auto_submit_at_ms:None,
         name: "Desktop".into(), path: "/local/copy".into(),
         commit: (phase == TargetPhase::Current).then(|| "a".repeat(40)), phase,
     };
@@ -4126,14 +4126,14 @@ fn local_copy_failure_shows_the_concrete_blocker_without_a_second_generic_toast(
     let mut app=fixture();
     let project=app.settings.project.unwrap();
     app.backend.emit_for_test(Event::LocalSyncFailure(project,"Native Dateisystemüberwachung: permission denied".into()));
-    app.backend.emit_for_test(Event::LocalTarget(project,TargetReport {
+    app.backend.emit_for_test(Event::LocalTarget(project,TargetReport {auto_submit_at_ms:None,
         name:"Desktop".into(),path:"/checkout".into(),commit:None,phase:TargetPhase::Unavailable,
     }));
     app.receive();
     assert_eq!(app.notices.len(),1);
     assert_eq!(app.notices[0].0,"Native Dateisystemüberwachung: permission denied");
     assert_eq!(app.notices[0].2,ToastKind::Error);
-    app.backend.emit_for_test(Event::LocalTarget(project,TargetReport {
+    app.backend.emit_for_test(Event::LocalTarget(project,TargetReport {auto_submit_at_ms:None,
         name:"Desktop".into(),path:"/checkout".into(),commit:Some("a".repeat(40)),phase:TargetPhase::Current,
     }));
     app.receive();

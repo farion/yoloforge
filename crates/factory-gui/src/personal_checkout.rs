@@ -4,6 +4,10 @@ use factory_protocol::project_sync::TargetPhase;
 use std::{fs::File, path::{Path, PathBuf}, process::Command};
 
 pub(crate) fn git(path: &Path, args: &[&str]) -> Result<String> {
+    Ok(String::from_utf8_lossy(&git_bytes(path, args)?).trim_end().to_owned())
+}
+
+fn git_bytes(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let mut command = Command::new("git");
     for (key, _) in std::env::vars_os().filter(|(k,_)| k.to_string_lossy().starts_with("GIT_")) {
         command.env_remove(key);
@@ -13,7 +17,90 @@ pub(crate) fn git(path: &Path, args: &[&str]) -> Result<String> {
         .args(args).output()?;
     ensure!(out.status.success(), "Git-Arbeitskopie konnte nicht geprüft werden: {}",
         String::from_utf8_lossy(&out.stderr).trim());
-    Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
+    Ok(out.stdout)
+}
+
+/// Content identity, not merely the porcelain filename list. No index writes,
+/// object writes or stat-cache refreshes are needed to observe local edits.
+pub(crate) fn changes(path: &str) -> Result<Option<u64>> {
+    use std::hash::{Hash, Hasher};
+    let root = Path::new(path);
+    let status = git_bytes(root, &["status", "--porcelain", "-z", "--untracked-files=all"])?;
+    if status.is_empty() { return Ok(None); }
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    status.hash(&mut hash);
+    let mut names = match git_bytes(root, &["diff", "--name-only", "-z", "HEAD"]) {
+        Ok(names) => names,
+        Err(_) => git_bytes(root, &["ls-files", "--cached", "-z"])?,
+    };
+    names.extend(git_bytes(root, &["diff", "--cached", "--name-only", "-z"])?);
+    names.extend(git_bytes(root, &["ls-files", "--others", "--exclude-standard", "-z"])?);
+    let mut names = names.split(|b| *b == 0).filter(|name| !name.is_empty()).collect::<Vec<_>>();
+    names.sort_unstable();
+    names.dedup();
+    for name in names {
+        name.hash(&mut hash);
+        #[cfg(unix)]
+        let name = { use std::os::unix::ffi::OsStrExt; std::ffi::OsStr::from_bytes(name) };
+        #[cfg(not(unix))]
+        let name = std::ffi::OsStr::new(std::str::from_utf8(name)?);
+        let file = root.join(name);
+        match std::fs::symlink_metadata(&file) {
+            Ok(meta) => {
+                meta.permissions().readonly().hash(&mut hash);
+                #[cfg(unix)]
+                { use std::os::unix::fs::PermissionsExt; meta.permissions().mode().hash(&mut hash); }
+                if meta.file_type().is_symlink() {
+                    std::fs::read_link(&file)?.hash(&mut hash);
+                } else if meta.is_file() {
+                    use std::io::Read;
+                    let mut file = File::open(file)?;
+                    let mut buffer = [0; 65536];
+                    loop {
+                        let count = file.read(&mut buffer)?;
+                        if count == 0 { break; }
+                        hash.write(&buffer[..count]);
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(Some(hash.finish()))
+}
+
+/// Owned by the single checkout worker; all automatic/manual triggers pass
+/// through that worker and the cross-process CheckoutLock.
+#[derive(Default)]
+pub(crate) struct QuietPeriod {
+    observed: Option<u64>,
+    due: Option<std::time::Instant>,
+    reported_due_ms: Option<u64>,
+}
+
+impl QuietPeriod {
+    pub(crate) fn observe(&mut self, fingerprint: Option<u64>, now: std::time::Instant) {
+        if self.observed != fingerprint {
+            self.observed = fingerprint;
+            self.due = fingerprint.map(|_| now + std::time::Duration::from_secs(300));
+            self.reported_due_ms = None;
+        }
+    }
+
+    pub(crate) fn deadline(&self, now: std::time::Instant, force: bool) -> Option<std::time::Instant> {
+        self.due.filter(|due| !force && *due > now)
+    }
+
+    pub(crate) fn wake_at(&self) -> Option<std::time::Instant> { self.due }
+
+    pub(crate) fn deadline_ms(&mut self, now: std::time::Instant, unix_ms: u64, force: bool) -> Option<u64> {
+        let due = self.deadline(now, force)?;
+        // Keep the published deadline stable. Recomputing wall time on every
+        // observation would emit project.sync events for millisecond jitter.
+        Some(*self.reported_due_ms.get_or_insert_with(||
+            unix_ms.saturating_add(due.duration_since(now).as_millis() as u64)))
+    }
 }
 
 pub(crate) fn checked_copy(path: &str, head: &str) -> Result<PathBuf> {
@@ -98,6 +185,7 @@ impl Drop for CheckoutLock {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn lock(path: &str) -> Result<CheckoutLock> {
     try_lock(path)?.context("Eine andere Aktion bearbeitet diese lokale Kopie")
 }
@@ -116,13 +204,13 @@ pub(crate) fn try_lock(path: &str) -> Result<Option<CheckoutLock>> {
     }
 }
 
-pub(crate) fn local_phase(path: &str, head: &str) -> Result<(Option<String>,TargetPhase)> {
+pub(crate) fn local_phase(path: &str, head: &str) -> Result<(Option<String>,TargetPhase,Option<u64>)> {
     let current=current(path)?;
-    let dirty=!git(Path::new(path),&["status","--porcelain","--untracked-files=normal"])?.is_empty();
-    let phase=if dirty {TargetPhase::LocalChanges}
+    let fingerprint=changes(path)?;
+    let phase=if fingerprint.is_some() {TargetPhase::LocalChanges}
         else if current.as_deref()==Some(head) {TargetPhase::Current}
         else {TargetPhase::Waiting};
-    Ok((current,phase))
+    Ok((current,phase,fingerprint))
 }
 
 pub(crate) fn contains(path: &str, head: &str) -> bool {
@@ -193,8 +281,12 @@ pub(crate) fn commit_all(path: &str, head: &str) -> Result<String> {
     update_branch(path)?;
     if !git(&root,&["status","--porcelain","--untracked-files=normal"])?.is_empty() {
         git(&root,&["add","--all","--","."])?;
-        git(&root,&["-c","user.name=YoloForge","-c","user.email=desktop@yoloforge.invalid",
-            "commit","-m","Submit local changes to Factory"])?;
+        // Edits can be reverted between observation and staging. Never create
+        // an empty commit; edits arriving after staging remain in the worktree.
+        if !git(&root, &["diff", "--cached", "--name-only"])?.is_empty() {
+            git(&root,&["-c","user.name=YoloForge","-c","user.email=desktop@yoloforge.invalid",
+                "commit","-m","Submit local changes to Factory"])?;
+        }
     }
     let oid=git(&root,&["rev-parse","HEAD"])?;
     ensure!(valid_git_oid(&oid),"Kein lokaler Commit vorhanden");
@@ -269,6 +361,93 @@ mod tests {
         git(root,&["checkout","-b","other",&base]).unwrap();
         let divergent=commit(root,"Divergent Factory");
         assert!(!awaiting_integration(path,&divergent,Some(&local),scope).unwrap());
+    }
+
+    #[test]
+    fn quiet_period_uses_five_minutes_since_last_content_change() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let at = |seconds| now + Duration::from_secs(seconds);
+        let mut quiet = QuietPeriod::default();
+        quiet.observe(Some(1), now);
+        assert_eq!(quiet.deadline(at(299), false), Some(at(300)));
+        quiet.observe(Some(1), at(299)); // identical observation is not a write
+        assert_eq!(quiet.deadline(at(300), false), None);
+        assert_eq!(quiet.wake_at(), Some(at(300)), "an elapsed wakeup must not disappear during reporting");
+        quiet.observe(Some(2), at(300)); // same name, different content
+        assert_eq!(quiet.deadline(at(599), false), Some(at(600)));
+        assert_eq!(quiet.deadline(at(600), false), None);
+    }
+
+    #[test]
+    fn published_deadline_is_stable_across_observations_and_clock_adjustments() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let mut quiet = QuietPeriod::default();
+        quiet.observe(Some(1), now);
+        assert_eq!(quiet.deadline_ms(now, 1000, false), Some(301000));
+        quiet.observe(Some(1), now + Duration::from_secs(1));
+        assert_eq!(quiet.deadline_ms(now + Duration::from_secs(1), 2001, false), Some(301000));
+        assert_eq!(quiet.deadline_ms(now + Duration::from_secs(2), 90000, false), Some(301000));
+        assert_eq!(quiet.deadline_ms(now, 1000, true), None);
+        quiet.observe(None, now);
+        assert_eq!(quiet.deadline_ms(now, 1000, false), None);
+    }
+
+    #[test]
+    fn quiet_period_reverts_cancel_and_manual_trigger_skips_only_current_wait() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let mut quiet = QuietPeriod::default();
+        quiet.observe(Some(1), now);
+        assert_eq!(quiet.deadline(now, true), None);
+        assert!(quiet.deadline(now, false).is_some());
+        quiet.observe(None, now);
+        assert_eq!(quiet.deadline(now, false), None);
+        quiet.observe(Some(2), now + Duration::from_secs(10));
+        assert_eq!(quiet.deadline(now, false), Some(now + Duration::from_secs(310)));
+    }
+
+    #[test]
+    fn observation_detects_same_filename_edits_and_reversions_without_index_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+        prepare(path, "main").unwrap();
+        std::fs::write(dir.path().join("file"), b"base\0data").unwrap();
+        commit(dir.path(), "base");
+        assert_eq!(changes(path).unwrap(), None);
+        let untracked = if cfg!(windows) { "new-file" } else { "new\nfile" };
+        for name in ["file", untracked] {
+            std::fs::write(dir.path().join(name), b"edit\0one").unwrap();
+            let first = changes(path).unwrap().unwrap();
+            let status = git(dir.path(), &["status", "--porcelain", "-z"]).unwrap();
+            std::fs::write(dir.path().join(name), b"edit\0two").unwrap();
+            assert_eq!(git(dir.path(), &["status", "--porcelain", "-z"]).unwrap(), status);
+            assert_ne!(changes(path).unwrap(), Some(first));
+        }
+        std::fs::remove_file(dir.path().join(untracked)).unwrap();
+        std::fs::write(dir.path().join("file"), b"base\0data").unwrap();
+        assert_eq!(changes(path).unwrap(), None);
+    }
+
+    #[test]
+    fn competing_triggers_share_lock_and_cannot_create_duplicate_or_empty_commits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+        prepare(path, "main").unwrap();
+        std::fs::write(dir.path().join("file"), "base").unwrap();
+        let head = commit(dir.path(), "base");
+        std::fs::write(dir.path().join("file"), "edit").unwrap();
+        let automatic = lock(path).unwrap();
+        assert!(try_lock(path).unwrap().is_none(), "manual trigger must wait");
+        let oid = commit_all(path, &head).unwrap();
+        drop(automatic);
+        let _manual = lock(path).unwrap();
+        assert_eq!(commit_all(path, &head).unwrap(), oid);
+        // A later write stays visible and starts its own quiet period.
+        std::fs::write(dir.path().join("file"), "later edit").unwrap();
+        assert!(changes(path).unwrap().is_some());
+        assert_eq!(current(path).unwrap(), Some(oid));
     }
 
     fn commit(path: &Path, message: &str) -> String {

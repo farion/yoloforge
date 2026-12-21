@@ -1,4 +1,5 @@
 <resources>
+    <string name="local_copy_countdown">Lokale Änderungen – automatische Übernahme in %1$s, sofern keine weiteren Änderungen erfolgen.</string>
     <string name="statistics_details_expanded">− Details</string>
     <string name="statistics_details_collapsed">+ Details</string>
     <string name="statistics_section_details">%1$s: Details</string>

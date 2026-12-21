@@ -4510,21 +4510,6 @@ impl App {
                         if self.action_errors.len()>50 {self.action_errors.remove(0);}
                     }
                 }
-                Event::IntegrationWrite(project, result) => {
-                    if self.sync_details.project == Some(project) {
-                        self.sync_details.writing = false;
-                        match result {
-                            Ok(_) => self.notice(crate::tr!("Integrationsauftrag gespeichert.")),
-                            Err(error) => {
-                                self.action_errors.push((crate::overview::now_ms(),error.message));
-                                if self.action_errors.len()>50 {self.action_errors.remove(0);}
-                                self.notice_error(crate::tr!("Lokale Änderungen konnten nicht eingereicht werden. Sie bleiben in der Arbeitskopie erhalten; Details stehen im Log."));
-                            }
-                        }
-                        self.sync_details.refresh = true;
-                        self.local_copy_status.remove(&project);
-                    }
-                }
                 Event::TaskHistory(dialog, before, result) => {
                     if let Some(Dialog::Task(task) | Dialog::IntentHistory { task, .. }) = &mut self.dialog {
                         if task.id == dialog {

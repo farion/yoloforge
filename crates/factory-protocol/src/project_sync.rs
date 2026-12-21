@@ -246,6 +246,9 @@ pub enum TargetPhase { Waiting, Syncing, Current, LocalChanges, Unavailable }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LocalTarget {
+    /// Desktop-owned quiet-period deadline; clients count down without reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_submit_at_ms: Option<u64>,
     pub desktop: RequestId,
     pub name: String,
     pub path: String,
@@ -269,6 +272,9 @@ pub struct TargetPage {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TargetReport {
+    /// Present only while local contents are waiting for automatic submission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_submit_at_ms: Option<u64>,
     pub name: String,
     pub path: String,
     pub commit: Option<String>,
@@ -645,6 +651,23 @@ pub struct Resolve {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn checkout_deadline_is_optional_for_old_clients_and_round_trips_for_new_clients() {
+        let legacy = serde_json::json!({"name":"Desktop","path":"/checkout","commit":null,"phase":"local_changes"});
+        let mut report: super::TargetReport = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(report.auto_submit_at_ms, None);
+        assert_eq!(serde_json::to_value(&report).unwrap(), legacy);
+        report.auto_submit_at_ms = Some(301000);
+        let encoded = serde_json::to_value(&report).unwrap();
+        let decoded: super::TargetReport = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(decoded.auto_submit_at_ms, Some(301000));
+        let mut target = encoded;
+        target["desktop"] = serde_json::json!(factory_core::RequestId::new());
+        target["seen_ms"] = serde_json::json!(1000);
+        let decoded: super::LocalTarget = serde_json::from_value(target).unwrap();
+        assert_eq!(decoded.auto_submit_at_ms, Some(301000));
+    }
+
     use super::*;
 
     #[test]
@@ -663,7 +686,7 @@ mod tests {
 
     #[test]
     fn maximum_target_page_stays_below_uncompressed_desktop_limit() {
-        let page=TargetPage {entries:(0..TARGET_PAGE_SIZE).map(|_|LocalTarget {
+        let page=TargetPage {entries:(0..TARGET_PAGE_SIZE).map(|_|LocalTarget {auto_submit_at_ms:None,
             desktop:RequestId::new(),name:"\\".repeat(240),path:"\\".repeat(4096),
             commit:Some("a".repeat(64)),phase:TargetPhase::LocalChanges,seen_ms:u64::MAX,operating_system:None,
         }).collect(),next:Some(RequestId::new().to_string()),comparison:None};

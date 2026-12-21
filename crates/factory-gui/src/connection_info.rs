@@ -518,7 +518,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut check = |phase, commit, online, expected_sync, expected_color| {
             app.online = online;
-            app.local_copy_status.insert(project.id, project_sync::TargetReport {
+            app.local_copy_status.insert(project.id, project_sync::TargetReport {auto_submit_at_ms:None,
                 name: "Local".into(), path: path.clone(), commit, phase,
             });
             let _ = ctx.run(Default::default(), |ctx| {
@@ -956,7 +956,7 @@ mod tests {
         };
         for id in [project, other] {
             app.settings.local_copies.push(LocalCopy { import_existing: false, server: app.server.clone(), project: id, path: id.to_string() });
-            app.local_copy_status.insert(id, project_sync::TargetReport {
+            app.local_copy_status.insert(id, project_sync::TargetReport {auto_submit_at_ms:None,
                 name: "Local".into(), path: id.to_string(), commit: Some(head.clone()), phase: project_sync::TargetPhase::Current,
             });
         }

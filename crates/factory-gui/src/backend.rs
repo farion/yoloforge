@@ -140,7 +140,6 @@ pub enum Event {
     ProjectSyncStatus(ProjectId, u64, Option<project_sync::StatusView>),
     ProviderUsage(u64, Result<Vec<factory_protocol::provider_usage::ProviderUsage>,Failure>),
     TabStatus(u64, Vec<(desktop_reads::TabStatusTarget, desktop_reads::TabStatus)>),
-    IntegrationWrite(ProjectId, Result<project_sync::Integration, Failure>),
     LocalTarget(ProjectId, project_sync::TargetReport),
     LocalSyncFailure(ProjectId,String),
     LocalTargets(ProjectId, u64, Result<project_sync::TargetPage, Failure>),
@@ -287,6 +286,7 @@ pub struct Backend {
     connection: Option<tokio::task::JoinHandle<()>>,
     local_sync: Option<AbortTask>,
     local_sync_wakeup: std::sync::Arc<tokio::sync::Notify>,
+    local_sync_immediate: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<ProjectId>>>,
     local_copies: Vec<crate::persistence::LocalCopy>,
     intent_archive_read: Option<AbortTask>,
     desktop_scope: tokio::sync::watch::Sender<factory_protocol::desktop_reads::ViewQuery>,
@@ -345,6 +345,7 @@ impl Backend {
             connection: None,
             local_sync: None,
             local_sync_wakeup: Default::default(),
+            local_sync_immediate: Default::default(),
             local_copies: vec![],
             intent_archive_read: None,
             desktop_scope,
@@ -702,6 +703,7 @@ impl Backend {
     pub fn disconnect(&mut self) {
         self.local_sync=None;
         self.local_copies.clear();
+        self.local_sync_immediate.lock().unwrap().clear();
         self.desktop_pending=false;
         self.desktop_scope.send_replace(Default::default());
         self.cancel_intent_archive_read();
@@ -892,35 +894,58 @@ impl Backend {
         let sender=self.sender();
         let desktop=self.desktop_id;
         let changed=self.local_sync_wakeup.clone();
+        let immediate=self.local_sync_immediate.clone();
         self.local_sync=Some(AbortTask(self.runtime.spawn(async move {
             let name=std::env::var("COMPUTERNAME").or_else(|_|std::env::var("HOSTNAME"))
                 .unwrap_or_else(|_|"Desktop".into()).chars().take(80).collect::<String>();
             let result: anyhow::Result<()> = async {
                 let wake=changed.clone();
                 let mut watcher=factory_platform::file_changes::FileChanges::new(move ||wake.notify_one())?;
+                let mut quiet = std::collections::BTreeMap::new();
                 loop {
+                    let mut next = None;
                     watcher.update(copies.iter().map(|copy|PathBuf::from(&copy.path)).collect())?;
                     watcher.check()?;
                     for copy in &copies {
-                        let mut report=project_sync::TargetReport {name:name.clone(),path:copy.path.clone(),
+                        let mut report=project_sync::TargetReport {auto_submit_at_ms:None,name:name.clone(),path:copy.path.clone(),
                             commit:None,phase:project_sync::TargetPhase::Waiting};
-                        let result=sync_local_copy(&client,copy,&mut report,&sender,desktop).await;
-                        if matches!(result,Ok(false)) {continue;}
+                        let force = immediate.lock().unwrap().remove(&copy.project);
+                        let gate = quiet.entry(copy.project).or_insert_with(crate::personal_checkout::QuietPeriod::default);
+                        let result=sync_local_copy(&client,copy,&mut report,&sender,desktop,gate,force).await;
+                        if matches!(result,Ok(false)) {
+                            if force { immediate.lock().unwrap().insert(copy.project); }
+                            let due = std::time::Instant::now() + Duration::from_secs(1);
+                            next = Some(next.map_or(due, |old: std::time::Instant| old.min(due)));
+                            continue;
+                        }
                         if let Err(error)=result {
+                            if force { immediate.lock().unwrap().insert(copy.project); }
                             eprintln!("Local checkout {}/{}: {error:#}",copy.project,copy.path);
                             sender.send(Event::LocalSyncFailure(copy.project,error.to_string()));
                             report.phase=project_sync::TargetPhase::Unavailable;
+                            report.auto_submit_at_ms = None;
+                            let due = std::time::Instant::now() + Duration::from_secs(5);
+                            next = Some(next.map_or(due, |old: std::time::Instant| old.min(due)));
+                        }
+                        if let Some(due) = gate.wake_at().filter(|_|report.auto_submit_at_ms.is_some()) {
+                            next = Some(next.map_or(due, |old: std::time::Instant| old.min(due)));
                         }
                         let _=perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),&serde_json::json!(&report)).await;
                         sender.send(Event::LocalTarget(copy.project,report));
                     }
-                    changed.notified().await;
+                    match next {
+                        Some(due) => { tokio::select! {
+                            _ = changed.notified() => {},
+                            _ = tokio::time::sleep_until(due.into()) => {},
+                        } }
+                        None => changed.notified().await,
+                    }
                 }
             }.await;
             if let Err(error)=result {
                 for copy in &copies {
                     sender.send(Event::LocalSyncFailure(copy.project,error.to_string()));
-                    let report=project_sync::TargetReport {name:name.clone(),path:copy.path.clone(),
+                    let report=project_sync::TargetReport {auto_submit_at_ms:None,name:name.clone(),path:copy.path.clone(),
                         commit:None,phase:project_sync::TargetPhase::Unavailable};
                     let _=perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),&serde_json::json!(&report)).await;
                     sender.send(Event::LocalTarget(copy.project,report));
@@ -928,39 +953,9 @@ impl Backend {
             }
         })));
     }
-    pub(crate) fn submit_personal(&self, project: ProjectId, path: String, head: String) {
-        let Some(client) = self.client.clone() else { return; };
-        let desktop=self.desktop_id;
-        let sender = self.sender();
-        let changed=self.local_sync_wakeup.clone();
-        self.runtime.spawn(async move {
-            let result=async {
-                let check_path=path.clone();let check_head=head.clone();
-                let (lock,present)=tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-                    Ok((crate::personal_checkout::lock(&check_path)?,crate::personal_checkout::contains(&check_path,&check_head)))
-                }).await.map_err(local_failure)?.map_err(local_failure)?;
-                if !present {
-                    let dir=tempfile::tempdir().map_err(local_failure)?;
-                    let bundle=dir.path().join("factory.bundle");
-                    client.local_sync_bundle(project,&project_sync::Download {oid:head.clone(),from:None},&bundle)
-                        .await.map_err(local_failure)?;
-                    let import_path=path.clone();let import_head=head.clone();
-                    tokio::task::spawn_blocking(move ||crate::personal_checkout::import(&import_path,&import_head,&bundle))
-                        .await.map_err(local_failure)?.map_err(local_failure)?;
-                }
-                let (oid,_dir,bundle)=tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-                    let oid=crate::personal_checkout::commit_all(&path,&head)?;
-                    let (dir,bundle)=crate::personal_checkout::bundle(&path,&head,&oid)?;
-                    Ok((oid,dir,bundle))
-                }).await.map_err(local_failure)?.map_err(local_failure)?;
-                let result=client.submit_integration(&format!("/v1/projects/{project}/integrations"),None,
-                    &project_sync::PersonalSubmission {oid,runner:None,desktop},&bundle).await.map_err(Failure::from);
-                drop(lock);
-                result
-            }.await;
-            sender.send(Event::IntegrationWrite(project, result));
-            changed.notify_one();
-        });
+    pub(crate) fn take_over_local(&self, project: ProjectId) {
+        self.local_sync_immediate.lock().unwrap().insert(project);
+        self.local_sync_wakeup.notify_one();
     }
     pub fn reconcile(&self, id: u64, method: String, path: String, body: Value) {
         let Some(client) = self.client.clone() else { return; };
@@ -2152,19 +2147,28 @@ struct DurableRequest {
     body: Value,
 }
 async fn sync_local_copy(client: &FactoryClient, copy: &crate::persistence::LocalCopy,
-    report: &mut project_sync::TargetReport, sender: &Sender, desktop: Option<RequestId>) -> anyhow::Result<bool> {
+    report: &mut project_sync::TargetReport, sender: &Sender, desktop: Option<RequestId>,
+    quiet: &mut crate::personal_checkout::QuietPeriod, force: bool) -> anyhow::Result<bool> {
     let response=match perform_request(client,"GET",&format!("/v1/projects/{}/local-sync",copy.project),&Value::Null).await {
         Ok(value)=>value,Err(error)=>{
             eprintln!("Local checkout connection {}/{}: {}",copy.project,copy.path,error.message);
             return Ok(false);
         },
     };
-    sync_checkout(client, copy, report, sender, serde_json::from_value(response)?,desktop).await
+    sync_checkout_with_quiet(client, copy, report, sender, serde_json::from_value(response)?,desktop,quiet,force).await
 }
 
+#[cfg(test)]
 async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalCopy,
     report: &mut project_sync::TargetReport, sender: &Sender, state: project_sync::CheckoutState,
     desktop: Option<RequestId>) -> anyhow::Result<bool> {
+    sync_checkout_with_quiet(client, copy, report, sender, state, desktop,
+        &mut crate::personal_checkout::QuietPeriod::default(), true).await
+}
+
+async fn sync_checkout_with_quiet(client: &FactoryClient, copy: &crate::persistence::LocalCopy,
+    report: &mut project_sync::TargetReport, sender: &Sender, state: project_sync::CheckoutState,
+    desktop: Option<RequestId>, quiet: &mut crate::personal_checkout::QuietPeriod, force: bool) -> anyhow::Result<bool> {
     anyhow::ensure!(!state.conflicted,"Factory-Stand widersprüchlich; Synchronisation prüfen");
     // Project creation can be confirmed before its initial repository is ready.
     // The first Factory commit emits the event that resumes this checkout.
@@ -2179,7 +2183,7 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
         if importing { crate::personal_checkout::prepare_import(&path, &branch)?; }
         else { crate::personal_checkout::prepare(&path,&branch)?; }
         let Some(lock)=crate::personal_checkout::try_lock(&path)? else {return Ok(None);};
-        let (commit,phase)=crate::personal_checkout::local_phase(&path,&target)?;
+        let (commit,phase,fingerprint)=crate::personal_checkout::local_phase(&path,&target)?;
         let present=crate::personal_checkout::contains(&path,&target);
         let waiting=if phase==project_sync::TargetPhase::Waiting {
             match submission_scope.as_deref() {
@@ -2187,13 +2191,17 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
                 None=>false,
             }
         } else {false};
-        Ok(Some((lock,commit,phase,present,waiting)))
+        Ok(Some((lock,commit,phase,present,waiting,fingerprint)))
     }).await??;
     // A personal submission holds the same lock. Keep the last published
     // status; completing the submission wakes the checkout worker.
-    let Some((lock,commit,phase,present,waiting))=checkout else {return Ok(false);};
+    let Some((lock,commit,phase,present,waiting,fingerprint))=checkout else {return Ok(false);};
+    let now = std::time::Instant::now();
+    quiet.observe(fingerprint, now);
+    report.auto_submit_at_ms = quiet.deadline_ms(now, crate::overview::now_ms(), force);
     report.commit=commit;
     report.phase=phase;
+    if report.auto_submit_at_ms.is_some() { return Ok(true); }
     // Publishing the Factory upgrade uses the established main-sync API only.
     // Do not require a feature that the server being upgraded does not have.
     if phase==project_sync::TargetPhase::Current || waiting {return Ok(true);}
@@ -2208,21 +2216,30 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
     }
     let path=copy.path.clone();
     let target=head.clone();
-    let (commit,phase)=tokio::task::spawn_blocking(move || {
-        if present {crate::personal_checkout::advance(&path,&target)}
-        else {crate::personal_checkout::apply(&path,&target,&bundle)}
+    let (lock,(commit,phase))=tokio::task::spawn_blocking(move || {
+        let result = if present {crate::personal_checkout::advance(&path,&target)}
+            else {crate::personal_checkout::apply(&path,&target,&bundle)};
+        result.map(|state|(lock,state))
     }).await??;
     report.commit=commit;report.phase=phase;
     if phase==project_sync::TargetPhase::LocalChanges {
+        // A write can arrive during download/advance. Observe again before
+        // staging, not only before network I/O.
+        let path = copy.path.clone();
+        let fingerprint = tokio::task::spawn_blocking(move || crate::personal_checkout::changes(&path)).await??;
+        let now = std::time::Instant::now();
+        quiet.observe(fingerprint, now);
+        report.auto_submit_at_ms = quiet.deadline_ms(now, crate::overview::now_ms(), force);
+        if report.auto_submit_at_ms.is_some() { return Ok(true); }
         let desktop=desktop.ok_or_else(||anyhow::anyhow!("Desktop-Identität für automatische Integration fehlt"))?;
         let scope=format!("{}/{desktop}",copy.project);
         let path=copy.path.clone();let target=head.clone();let receipt_scope=scope.clone();
-        let (oid,submission)=tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let (lock,oid,submission)=tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
             if importing { crate::personal_checkout::attach_import_base(&path, &target)?; }
             let oid=crate::personal_checkout::commit_all(&path,&target)?;
             let submission=if crate::personal_checkout::submitted(&path,&receipt_scope)?.as_ref()==Some(&oid) {None}
                 else {Some(crate::personal_checkout::bundle(&path,&target,&oid)?)};
-            Ok((oid,submission))
+            Ok((lock,oid,submission))
         }).await??;
         if let Some((_dir,bundle))=submission {
             let result=client.submit_integration(&format!("/v1/projects/{}/integrations",copy.project),None,
@@ -2235,8 +2252,19 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
         // Upload is complete. Adoption and validation belong to the Factory;
         // no local worker is running while we wait for its next event.
         report.phase=project_sync::TargetPhase::Waiting;
+        quiet.observe(None, std::time::Instant::now());
+        drop(lock);
     }
-    drop(lock);
+    // Account for writes made while staging/uploading. They get a fresh quiet
+    // period and a wakeup even if native notifications were coalesced.
+    let path = copy.path.clone();
+    let remaining = tokio::task::spawn_blocking(move || crate::personal_checkout::changes(&path)).await??;
+    quiet.observe(remaining, std::time::Instant::now());
+    if remaining.is_some() {
+        report.phase = project_sync::TargetPhase::LocalChanges;
+        let now = std::time::Instant::now();
+        report.auto_submit_at_ms = quiet.deadline_ms(now, crate::overview::now_ms(), false);
+    }
     Ok(true)
 }
 
@@ -2263,15 +2291,139 @@ mod local_sync_tests {
         let client=FactoryClient::new_desktop(&copy.server,"desktop-sync-test-token-at-least-32-bytes",desktop).unwrap();
         let (tx,rx)=mpsc::channel();
         let sender=Sender {tx,ctx:egui::Context::default(),generation:0};
-        for _ in 0..2 {
+        let mut quiet=crate::personal_checkout::QuietPeriod::default();
+        for force in [false,true] {
             let mut report=project_sync::TargetReport {name:"Desktop".into(),path:path.into(),commit:None,
-                phase:project_sync::TargetPhase::Waiting};
-            assert!(sync_checkout(&client,&copy,&mut report,&sender,project_sync::CheckoutState {
-                head:Some(head.clone()),branch:"main".into(),conflicted:false},Some(desktop)).await.unwrap());
+                phase:project_sync::TargetPhase::Waiting,auto_submit_at_ms:None};
+            assert!(sync_checkout_with_quiet(&client,&copy,&mut report,&sender,project_sync::CheckoutState {
+                head:Some(head.clone()),branch:"main".into(),conflicted:false},Some(desktop),&mut quiet,force).await.unwrap());
             assert_eq!(report.phase,project_sync::TargetPhase::Waiting);
             assert_eq!(report.commit.as_ref(),Some(&local));
+            assert_eq!(report.auto_submit_at_ms,None);
             assert!(rx.try_recv().is_err(),"Waiting is not running a transfer");
         }
+    }
+
+    #[test]
+    fn immediate_triggers_are_coalesced_in_the_automatic_workers_queue() {
+        let backend = Backend::new(egui::Context::default());
+        let project = ProjectId::new();
+        backend.take_over_local(project);
+        backend.take_over_local(project);
+        let mut queue = backend.local_sync_immediate.lock().unwrap();
+        assert_eq!(queue.len(), 1);
+        assert!(queue.remove(&project));
+        assert!(!queue.remove(&project));
+    }
+
+    #[tokio::test]
+    async fn dirty_checkout_waits_without_network_or_commits_and_cancels_when_reverted() {
+        use crate::personal_checkout as checkout;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+        checkout::prepare(path, "main").unwrap();
+        std::fs::write(dir.path().join("file"), "base").unwrap();
+        checkout::git(dir.path(), &["add", "."]).unwrap();
+        checkout::git(dir.path(), &["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "-m", "base"]).unwrap();
+        let head = checkout::current(path).unwrap().unwrap();
+        let copy = crate::persistence::LocalCopy { import_existing: false, project: ProjectId::new(),
+            server: "http://127.0.0.1:1".into(), path: path.into() };
+        let client = FactoryClient::new(&copy.server, "desktop-sync-test-token-at-least-32-bytes").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let sender = Sender { tx, ctx: egui::Context::default(), generation: 0 };
+        let mut report = project_sync::TargetReport { auto_submit_at_ms: None,
+            name: "Desktop".into(), path: path.into(), commit: None, phase: project_sync::TargetPhase::Waiting };
+        let state = || project_sync::CheckoutState { head: Some(head.clone()), branch: "main".into(), conflicted: false };
+        let mut quiet = checkout::QuietPeriod::default();
+        std::fs::write(dir.path().join("file"), "edit one").unwrap();
+        assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), None, &mut quiet, false).await.unwrap());
+        assert_eq!(report.phase, project_sync::TargetPhase::LocalChanges);
+        assert!(report.auto_submit_at_ms.unwrap() > crate::overview::now_ms() + 299_000);
+        // Simulate 299 seconds of silence, then another write to the same file.
+        quiet.observe(None, std::time::Instant::now());
+        quiet.observe(checkout::changes(path).unwrap(), std::time::Instant::now() - Duration::from_secs(299));
+        std::fs::write(dir.path().join("file"), "edit two").unwrap();
+        assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), None, &mut quiet, false).await.unwrap());
+        assert!(report.auto_submit_at_ms.unwrap() > crate::overview::now_ms() + 299_000);
+        assert_eq!(checkout::current(path).unwrap(), Some(head.clone()));
+        std::fs::write(dir.path().join("file"), "base").unwrap();
+        assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), None, &mut quiet, false).await.unwrap());
+        assert_eq!(report.phase, project_sync::TargetPhase::Current);
+        assert_eq!(report.auto_submit_at_ms, None);
+        assert!(rx.try_recv().is_err(), "waiting/reverting must not start a syncing operation");
+    }
+
+    #[tokio::test]
+    async fn manual_takeover_preserves_edits_during_upload_and_restarts_the_quiet_period() {
+        use crate::personal_checkout as checkout;
+        use std::io::{Read, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+        checkout::prepare(path, "main").unwrap();
+        std::fs::write(dir.path().join("file"), "base").unwrap();
+        checkout::git(dir.path(), &["add", "."]).unwrap();
+        checkout::git(dir.path(), &["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "-m", "base"]).unwrap();
+        let head = checkout::current(path).unwrap().unwrap();
+        std::fs::write(dir.path().join("file"), "local edit").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let file = dir.path().join("file");
+        let worker = std::thread::spawn(move || {
+            for upload in [false, true] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut bytes = Vec::new();
+                let mut buffer = [0; 8192];
+                let end = loop {
+                    let n = stream.read(&mut buffer).unwrap();
+                    assert!(n > 0);
+                    bytes.extend_from_slice(&buffer[..n]);
+                    if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") { break end + 4; }
+                };
+                let header = String::from_utf8_lossy(&bytes[..end]).into_owned();
+                let length = header.lines().find_map(|line| line.to_ascii_lowercase()
+                    .strip_prefix("content-length:").and_then(|n| n.trim().parse::<usize>().ok())).unwrap_or(0);
+                while bytes.len() < end + length {
+                    let n = stream.read(&mut buffer).unwrap();
+                    assert!(n > 0);
+                    bytes.extend_from_slice(&buffer[..n]);
+                }
+                let body = if upload {
+                    assert!(header.contains("/integrations?"));
+                    let query = header.lines().next().unwrap().split_whitespace().nth(1).unwrap();
+                    let url = url::Url::parse(&format!("http://test{query}")).unwrap();
+                    let oid = url.query_pairs().find(|(k,_)| k == "oid").unwrap().1.into_owned();
+                    std::fs::write(&file, "edited during upload").unwrap();
+                    serde_json::json!({"sequence":1,"source":"desktop/test","oid":oid,
+                        "command":null,"status":"queued","base":null,"resolution":null,"result":null}).to_string()
+                } else {
+                    assert!(header.contains("/local-targets "));
+                    "null".into()
+                };
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let desktop = RequestId::new();
+        let copy = crate::persistence::LocalCopy { import_existing: false, project: ProjectId::new(),
+            server: server.clone(), path: path.into() };
+        let client = FactoryClient::new_desktop(&server, "desktop-sync-test-token-at-least-32-bytes", desktop).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let sender = Sender { tx, ctx: egui::Context::default(), generation: 0 };
+        let mut report = project_sync::TargetReport { auto_submit_at_ms: None,
+            name: "Desktop".into(), path: path.into(), commit: None, phase: project_sync::TargetPhase::Waiting };
+        let state = || project_sync::CheckoutState { head: Some(head.clone()), branch: "main".into(), conflicted: false };
+        let mut quiet = checkout::QuietPeriod::default();
+        assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), Some(desktop), &mut quiet, true).await.unwrap());
+        worker.join().unwrap();
+        let committed = checkout::current(path).unwrap();
+        assert_eq!(checkout::git(dir.path(), &["show", "HEAD:file"]).unwrap(), "local edit");
+        assert_eq!(std::fs::read_to_string(dir.path().join("file")).unwrap(), "edited during upload");
+        assert_eq!(report.phase, project_sync::TargetPhase::LocalChanges);
+        assert!(report.auto_submit_at_ms.unwrap() > crate::overview::now_ms() + 299_000);
+        assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), Some(desktop), &mut quiet, false).await.unwrap());
+        assert_eq!(checkout::current(path).unwrap(), committed);
     }
 
     #[test]
@@ -2352,7 +2504,7 @@ mod local_sync_tests {
         let client = FactoryClient::new(&copy.server, "desktop-sync-test-token-at-least-32-bytes").unwrap();
         let (tx, rx) = mpsc::channel();
         let sender = Sender { tx, ctx: egui::Context::default(), generation: 0 };
-        let mut report = project_sync::TargetReport {
+        let mut report = project_sync::TargetReport {auto_submit_at_ms:None,
             name: "Desktop".into(), path: copy.path.clone(), commit: None, phase: TargetPhase::Waiting,
         };
         let preparing = || project_sync::CheckoutState { head: None, branch: "main".into(), conflicted: false };
@@ -2451,9 +2603,15 @@ mod local_sync_tests {
         let client=FactoryClient::new_desktop(&server,"desktop-sync-test-token-at-least-32-bytes",desktop).unwrap();
         let (tx,_rx)=mpsc::channel();
         let sender=Sender {tx,ctx:egui::Context::default(),generation:0};
-        let mut report=project_sync::TargetReport {name:"Desktop".into(),path:path.into(),commit:None,phase:project_sync::TargetPhase::Waiting};
+        let mut report=project_sync::TargetReport {auto_submit_at_ms:None,name:"Desktop".into(),path:path.into(),commit:None,phase:project_sync::TargetPhase::Waiting};
         let state=|head: String|project_sync::CheckoutState {head:Some(head),branch:"main".into(),conflicted:false};
-        assert!(sync_checkout(&client,&copy,&mut report,&sender,state(head.clone()),Some(desktop)).await.unwrap());
+        let mut quiet = checkout::QuietPeriod::default();
+        assert!(sync_checkout_with_quiet(&client,&copy,&mut report,&sender,state(head.clone()),Some(desktop),&mut quiet,false).await.unwrap());
+        assert_eq!(report.phase,project_sync::TargetPhase::LocalChanges);
+        assert_eq!(checkout::current(path).unwrap(),Some(base.clone()));
+        quiet.observe(None, std::time::Instant::now());
+        quiet.observe(checkout::changes(path).unwrap(), std::time::Instant::now() - Duration::from_secs(300));
+        assert!(sync_checkout_with_quiet(&client,&copy,&mut report,&sender,state(head.clone()),Some(desktop),&mut quiet,false).await.unwrap());
         assert_eq!(report.phase,project_sync::TargetPhase::Waiting);
         let local=checkout::current(path).unwrap().unwrap();
         assert_ne!(local,base);
@@ -2506,7 +2664,7 @@ mod local_sync_tests {
         let client = FactoryClient::new(&copy.server, "desktop-sync-test-token-at-least-32-bytes").unwrap();
         let (tx, rx) = mpsc::channel();
         let sender = Sender { tx, ctx: egui::Context::default(), generation: 0 };
-        let mut report = project_sync::TargetReport {
+        let mut report = project_sync::TargetReport {auto_submit_at_ms:None,
             name: "Desktop".into(), path: copy.path.clone(), commit: None, phase: TargetPhase::Waiting,
         };
 
