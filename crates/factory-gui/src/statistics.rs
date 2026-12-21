@@ -127,7 +127,7 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut App) {
                             let rows: Vec<&StatisticRow> = statistics.rows.iter().filter(|r|r.section==section).collect();
                             row(ui,primary,rows.iter().find(|r|r.metric==primary && r.dimension.is_empty())
                                 .and_then(|r|r.value.as_deref()));
-                            egui::CollapsingHeader::new(crate::tr!("Details")).id_salt(section).show(ui,|ui| {
+                            let details=egui::CollapsingHeader::new(crate::tr!("Details")).id_salt(section).show(ui,|ui| {
                                 for (_,metric) in factory_core::statistics::STATISTIC_METRICS.iter()
                                     .filter(|(s,m)|*s==section&&*m!=primary) {
                                     row(ui,metric,rows.iter().find(|r|r.metric==*metric&&r.dimension.is_empty())
@@ -139,6 +139,11 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut App) {
                                     row(ui,&r.metric,r.value.as_deref());
                                 }
                             });
+                            #[cfg(test)]
+                            ctx.data_mut(|d|d.insert_temp(egui::Id::new(("test-statistics-details",section)),
+                                (details.header_response.rect,details.body_response.is_some())));
+                            #[cfg(not(test))]
+                            let _=details;
                         }
                     }
                 }
@@ -153,6 +158,57 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn metric_rows_have_finite_compact_height_and_visible_wrapped_values() {
+        for width in [260.0,720.0] {
+            for value in [None,Some("123456"),Some("1234567890".repeat(12)).as_deref()] {
+                let ctx=egui::Context::default();
+                let output=ctx.run(egui::RawInput::default(),|ctx| {
+                    egui::CentralPanel::default().show(ctx,|ui| {
+                        ui.set_width(width);
+                        egui::ScrollArea::vertical().show(ui,|ui| {
+                            let top=ui.cursor().top();
+                            row(ui,"active_elapsed_ms",value);
+                            let height=ui.cursor().top()-top;
+                            assert!(height.is_finite() && height<200.0,"row height: {height}");
+                        });
+                    });
+                });
+                let value=value.unwrap_or_else(||crate::tr!("Nicht erfasst"));
+                let text=output.shapes.iter().find_map(|s|match &s.shape {
+                    egui::epaint::Shape::Text(text) if text.galley.text()==value=>Some(text),
+                    _=>None,
+                }).expect("metric value must be painted in the scroll viewport");
+                assert!(text.pos.y.is_finite() && text.pos.y<200.0,"value at {:?}",text.pos);
+                assert!(text.galley.size().x<=width/2.0,"value must wrap within its column");
+            }
+        }
+    }
+
+    #[test]
+    fn section_details_expand_independently() {
+        let mut app=crate::tests::fixture();
+        let ctx=app.backend.context().clone();
+        app.statistics=State {target:Some(Target {kind:"intent",id:"scope".into()}),
+            result:Some(Ok(Statistics::default())),..Default::default()};
+        let frame=|app:&mut App,events|ctx.run(egui::RawInput {
+            screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1000.0,1200.0))),
+            events,..Default::default()
+        },|ctx|show(ctx,app));
+        let details=|section|ctx.data(|d|d.get_temp::<(egui::Rect,bool)>(
+            egui::Id::new(("test-statistics-details",section)))).unwrap();
+        for _ in 0..3 {let _=frame(&mut app,vec![]);}
+        let tokens=details("tokens").0;
+        let workflow=details("workflow").0;
+        assert!(tokens.bottom()<workflow.top());
+        let _=frame(&mut app,crate::tests::click_events(tokens.center()));
+        for _ in 0..3 {let _=frame(&mut app,vec![]);}
+        assert!(details("tokens").1,"clicked details must expand");
+        for section in ["workflow","files","tools","time","cost","reviews","coverage"] {
+            assert!(!details(section).1,"{section} must remain collapsed");
+        }
+    }
+
     #[test]
     fn statistics_targets_are_scoped_reads() {
         assert_eq!(Target {kind:"intent",id:"a".into()}.path(),"/v1/tickets/a/statistics");
