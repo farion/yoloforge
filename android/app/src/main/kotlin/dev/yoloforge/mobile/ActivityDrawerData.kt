@@ -14,10 +14,10 @@ internal fun MainActivity.refreshProviderUsage() {
         interval = 2000L
         break
     }
-    if (providerUsageError != null) interval = 2000L
+    if (providerUsageError != null || providerUsageRows.length() == 0) interval = 2000L
     if (!online || providerUsageLoading || SystemClock.elapsedRealtime() - providerUsagePolled < interval && providerUsagePolled != 0L) return
     providerUsageLoading = true
-    renderProviderUsage()
+    if (providerUsageRows.length() == 0) renderProviderUsage()
     val request = ++providerUsageRequest
     val watch = connectionWatch
     background(MainActivity.Work {
@@ -40,6 +40,11 @@ internal fun MainActivity.refreshProviderUsage() {
 
 internal fun MainActivity.renderProviderUsage() {
     val target = providerUsageMenuRows ?: return
+    val renderKey = listOf(providerUsageRows.toString(), online, providerUsageError,
+        if (providerUsageRows.length() == 0) providerUsageLoading else false,
+        providerUsagePolled != 0L, System.currentTimeMillis() / 30000L)
+    if (target.tag == renderKey) return
+    target.tag = renderKey
     target.removeAllViews()
     for (row in records(providerUsageRows)) target.addView(
         ProviderUsageView.row(this, row, online, providerUsageError), LinearLayout.LayoutParams(-1, -2))

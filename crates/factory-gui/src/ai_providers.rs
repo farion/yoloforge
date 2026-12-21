@@ -32,7 +32,7 @@ pub(crate) fn poll(app: &mut App, ctx: &egui::Context) {
         *state=State {scope,request:state.request,..Default::default()};
     }
     if !app.online || !app.backend.is_connected() || scope.is_none() || state.loading {return;}
-    let interval=Duration::from_secs(if state.error.is_some() || state.rows.iter().any(|row|
+    let interval=Duration::from_secs(if state.error.is_some() || state.rows.is_empty() || state.rows.iter().any(|row|
         row.issue.is_none() && row.checked_unix_ms.is_none()
         || matches!(row.issue,Some(UsageIssue::RequestFailed | UsageIssue::AuthenticationRequired))) {2} else {30});
     let remaining=state.polled.map_or(Duration::ZERO,|last|interval.saturating_sub(last.elapsed()));

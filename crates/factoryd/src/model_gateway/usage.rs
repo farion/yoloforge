@@ -162,24 +162,7 @@ impl Gateway {
             .await?.map_err(|error|anyhow::anyhow!("Model catalog: {error:?}"))?;
         let view=self.0.usage_view.lock().await;
         let cache=self.0.usage_cache.lock().await;
-        let current=view.identity.as_ref()==Some(&(catalog.revision,bindings.clone()));
-        Ok(catalog.accesses.into_iter().map(|access| {
-            let mut row=if current {view.rows.iter().find(|row|row.access_id==access.id).cloned().unwrap_or_default()}
-                else {ProviderUsage::default()};
-            // Read the latest account sample, not the inventory's older copy.
-            if let Some(sample)=bindings.get(&access.id).and_then(|id|cache.get(id)) {
-                row=sample.value.clone();
-                row.provider_id="openai".into();
-            }
-            row.access_id=access.id.clone();row.name=access.name;
-            if row.provider_id.is_empty() {row.provider_id=access.id.clone();}
-            if access.id==CLAUDE_AGENT_ACCESS {
-                let sample=claude.clone().unwrap_or_else(||ProviderUsage {issue:Some(UsageIssue::RequestFailed),..Default::default()});
-                row.plan=sample.plan;row.windows=sample.windows;row.checked_unix_ms=sample.checked_unix_ms;row.issue=sample.issue;
-            } else if access.id==OPENCODE_FREE_ACCESS {row.issue=Some(UsageIssue::NotReported);}
-            else if current && view.failed && row.checked_unix_ms.is_none() {row.issue=Some(UsageIssue::RequestFailed);}
-            row
-        }).collect())
+        Ok(usage_rows(catalog,bindings,&view,&cache,claude))
     }
 
     async fn load_provider_usage(&self, store: Store, claude: Option<ProviderUsage>) -> Result<Vec<ProviderUsage>> {
@@ -191,7 +174,6 @@ impl Gateway {
         let mut rows=Vec::new();
         // Single flight across desktop/Android clients. Cache contains quotas
         // only, no tokens, login copies, database tables or per-client counters.
-        let mut cache=self.0.usage_cache.lock().await;
         for access in catalog.accesses {
             let mut row=ProviderUsage {access_id:access.id.clone(),name:access.name,
                 provider_id:access.id.clone(),..Default::default()};
@@ -216,6 +198,7 @@ impl Gateway {
                 .and_then(|entry|bound_provider(&access.id,entry)) else {continue;};
             row.provider_id=provider.to_owned();
             if provider=="openai" {
+                let mut cache=self.0.usage_cache.lock().await;
                 let entry=cache.entry(id.clone()).or_insert_with(||Cached {
                     sampled:None,loading:false,value:ProviderUsage::default()});
                 row.plan=entry.value.plan.clone();
@@ -225,9 +208,31 @@ impl Gateway {
             } else { row.issue=Some(UsageIssue::NotReported); }
             rows.push(row);
         }
-        cache.retain(|id,_|entries.iter().any(|entry|entry.id==*id));
+        self.0.usage_cache.lock().await.retain(|id,_|entries.iter().any(|entry|entry.id==*id));
         Ok(rows)
     }
+}
+
+fn usage_rows(catalog: factory_protocol::models::FactoryModelSettings, bindings: BTreeMap<String,String>,
+    view: &UsageView, cache: &BTreeMap<String,Cached>, claude: Option<ProviderUsage>) -> Vec<ProviderUsage> {
+    let current=view.identity.as_ref()==Some(&(catalog.revision,bindings.clone()));
+    catalog.accesses.into_iter().map(|access| {
+        let mut row=if current {view.rows.iter().find(|row|row.access_id==access.id).cloned().unwrap_or_default()}
+            else {ProviderUsage::default()};
+        // Account samples are authoritative immediately, independently of inventory age.
+        if let Some(sample)=bindings.get(&access.id).and_then(|id|cache.get(id)) {
+            row=sample.value.clone();
+            row.provider_id="openai".into();
+        }
+        row.access_id=access.id.clone();row.name=access.name;
+        if row.provider_id.is_empty() {row.provider_id=access.id.clone();}
+        if access.id==CLAUDE_AGENT_ACCESS {
+            let sample=claude.clone().unwrap_or_else(||ProviderUsage {issue:Some(UsageIssue::RequestFailed),..Default::default()});
+            row.plan=sample.plan;row.windows=sample.windows;row.checked_unix_ms=sample.checked_unix_ms;row.issue=sample.issue;
+        } else if access.id==OPENCODE_FREE_ACCESS {row.issue=Some(UsageIssue::NotReported);}
+        else if current && view.failed && row.checked_unix_ms.is_none() {row.issue=Some(UsageIssue::RequestFailed);}
+        row
+    }).collect()
 }
 
 async fn fetch_usage(client: &reqwest::Client, endpoint: &str, access: &str, account: &str) -> ProviderUsage {
