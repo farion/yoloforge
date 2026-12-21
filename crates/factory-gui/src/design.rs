@@ -2424,6 +2424,14 @@ pub fn content_header<const N: usize>(
     content_header_impl(ui, title, actions.map(|(glyph, label)| (glyph, label, None)), status, pill_action, single_line, with_close, None)
 }
 
+pub fn intent_content_header<const N: usize>(
+    ui: &mut egui::Ui, title: &str, actions: [(&str, &str, Option<&str>); N],
+    status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
+) -> ([egui::Response; N], Option<egui::Response>) {
+    let (_, actions, accept) = content_header_impl(ui, title, actions, status, pill_action, true, false, None);
+    (actions, accept)
+}
+
 pub fn session_content_header<const N: usize>(
     ui: &mut egui::Ui, title: &str, actions: [(&str, &str, Option<&str>); N], status: Option<(&str, Color32)>,
 ) -> [egui::Response; N] {

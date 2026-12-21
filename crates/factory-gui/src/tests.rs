@@ -8926,6 +8926,43 @@ fn acceptance_checkmark_sits_between_status_and_menu_in_opencode() {
 }
 
 #[test]
+fn intent_statistics_is_immediately_left_of_more_and_opens_dialog() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        snapshot.tickets[0].title = "Ein sehr langer Intent-Titel ".repeat(12);
+        let id = snapshot.tickets[0].id;
+        app.view_intent(id);
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events, ..Default::default()
+        }, |ctx| {
+            app.draw_shell(ctx);
+            crate::statistics::show(ctx, app);
+        });
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, vec![]);
+        let rect = |name| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(name)))
+            .unwrap_or_else(|| panic!("missing {name}, size={size:?}"));
+        let statistics = rect("test-statistics-button");
+        let more = rect("test-session-more");
+        let pill = rect("test-intent-title-pill");
+        assert!(pill.right() < statistics.left());
+        assert!(statistics.right() <= more.left());
+        assert!((statistics.center().y - more.center().y).abs() < 1.0);
+        assert!(more.left() - statistics.right() <= crate::design::ICON_BUTTON_SIZE);
+        let _ = draw(&mut app, click_events(statistics.center()));
+        let output = draw(&mut app, vec![]);
+        let mut text = Vec::new();
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        assert!(text.iter().any(|text| text == crate::tr!("Statistik")),
+            "The statistics click opens the dialog at {size:?}");
+    }
+}
+
+#[test]
 fn intent_tab_has_a_separate_history_dialog_and_is_reused() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
