@@ -240,7 +240,8 @@ internal fun MainActivity.intentCard(
         IntentFlow.child(flow.find("projects", ticket.optString("project_id")), "profile")
     val model = intentModel(profile, "provider_id")
     val activityRun = flow.overviewActivityRun(ticket)
-    val inlinePreview = preview && activityRun != null
+    val gitCommands = flow.overviewGitCommands(ticket)
+    val inlinePreview = preview && (activityRun != null || gitCommands.isNotEmpty())
     val metadata = actor + (if (model.isEmpty()) "" else " · " + model)
     val card = WorkCardView(this)
     val state = WorkCard(
@@ -253,7 +254,7 @@ internal fun MainActivity.intentCard(
         footer = if (overview) { if (inlinePreview) "" else metadata } else intentListFooter(ticket),
         compact = overview, error = if (overview) overviewDismissals.error(overviewCloseKey(ticket.optString("id"))) else null,
         milestones = intentMilestones(IntentFlow.state(ticket), flow.milestoneWorking(ticket)),
-        activityRole = if (activityRun == null) "" else IntentFlow.runRole(activityRun),
+        activityRole = if (activityRun != null) IntentFlow.runRole(activityRun) else if (gitCommands.isNotEmpty()) "Git Merge" else "",
         canAccept = IntentFlow.permits(ticket, "accept"),
         acceptBlocked = if (IntentFlow.permits(ticket, "accept")) intentActionBlocker(flow, ticket, IntentAction.Accept) else null,
     )
@@ -264,7 +265,11 @@ internal fun MainActivity.intentCard(
         }
     }, { sendIntentAction(ticket, IntentAction.Accept) })
     list.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-    if (inlinePreview) loadOverviewText(flow, activityRun!!, OverviewTarget(card::preview))
+    if (inlinePreview) {
+        val target = OverviewTarget(card::preview)
+        if (activityRun != null) loadOverviewText(flow, activityRun, target)
+        else target.show(gitCommands.map { OpenCodeTranscript.PreviewLine(it, FactoryStyle.MUTED, false) })
+    }
     return card
 }
 

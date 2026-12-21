@@ -80,6 +80,35 @@ public final class IntentFlowTest {
         }
     }
 
+    @Test public void overviewUsesIntegrationActivityInsteadOfThePreviousImplementer() throws Exception {
+        var implementer=new JSONObject().put("id","implementer").put("kind","run_agent");
+        var merger=new JSONObject().put("id","merger").put("kind","run_agent");
+        var ticket=new JSONObject().put("id","ticket").put("status","integration_agent_merge")
+            .put("execution_command","implementer");
+        var activity=new JSONObject().put("command","merger")
+            .put("git_commands",new JSONArray().put("git status"));
+        var snapshot=new JSONObject().put("commands",new JSONArray().put(implementer).put(merger))
+            .put("intent_integration_activity",new JSONObject().put("ticket",activity));
+        var flow=new IntentFlow(snapshot);
+        assertSame(merger,flow.overviewActivityRun(ticket));
+        assertTrue(flow.overviewGitCommands(ticket).isEmpty());
+        activity.put("command","missing");
+        assertNull(flow.overviewActivityRun(ticket));
+        activity.put("command",JSONObject.NULL).put("git_commands",new JSONArray()
+            .put("old").put("git status").put("").put("git merge").put("git diff").put(" "));
+        assertNull(flow.overviewActivityRun(ticket));
+        assertEquals(List.of("git status","git merge","git diff"),flow.overviewGitCommands(ticket));
+        for(String status:List.of("waiting_acceptance","target_main_confirmed")){
+            ticket.put("status",status);
+            assertNull(flow.overviewActivityRun(ticket));
+            assertTrue(flow.overviewGitCommands(ticket).isEmpty());
+        }
+        ticket.put("status","in_progress");
+        snapshot.remove("intent_integration_activity");
+        assertSame(implementer,flow.overviewActivityRun(ticket));
+        assertTrue(flow.overviewGitCommands(ticket).isEmpty());
+    }
+
     @Test public void nativePromptQueueAcceptsFollowupsBeforeRunnerStarts() throws Exception {
         String capability="session-prompt-queue-v1";
         JSONObject runner=new JSONObject().put("id","runner").put("capabilities",new JSONArray().put(capability));

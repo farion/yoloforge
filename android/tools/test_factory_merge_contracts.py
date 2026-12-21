@@ -10,6 +10,21 @@ def source(name):
 
 
 class FactoryMergeContracts(unittest.TestCase):
+    def test_integration_overview_preview_follows_the_kotlin_migration(self):
+        runs = source("IntentFlowRuns")
+        overview_run = runs.split("internal fun IntentFlow.projectOverviewActivityRun", 1)[1].split(
+            "internal fun IntentFlow.projectCurrentRun", 1)[0]
+        self.assertIn('if (permits(ticket, "accept")) return null', overview_run)
+        self.assertIn('child(child(snapshot, "intent_integration_activity"), field(ticket, "id"))', overview_run)
+        self.assertIn('if (activity != null) return find("commands", field(activity, "command"))', overview_run)
+        self.assertIn('.filter { it.isNotBlank() }.takeLast(3)', overview_run)
+        overview = source("ActivityOverview")
+        self.assertIn("flow.overviewGitCommands(ticket)", overview)
+        self.assertIn("activityRun != null || gitCommands.isNotEmpty()", overview)
+        self.assertIn("if (activityRun != null) loadOverviewText(flow, activityRun, target)", overview)
+        self.assertIn("target.show(gitCommands.map", overview)
+        self.assertFalse((PACKAGE.parents[3] / "java/dev/yoloforge/mobile/MainActivity.java").exists())
+
     def test_integration_activity_pages_follow_the_kotlin_api_migration(self):
         pages = source("ApiViewPages")
         branch = next(line for line in pages.splitlines() if 'for (field in listOf(' in line)

@@ -318,7 +318,21 @@ internal fun IntentFlow.projectPublicationSource(command: JSONObject?): JSONObje
 }
 
 internal fun IntentFlow.projectOverviewActivityRun(ticket: JSONObject): JSONObject? {
-    return if (permits(ticket, "accept")) null else currentRun(ticket)
+    if (permits(ticket, "accept")) return null
+    val activity = overviewIntegrationActivity(ticket)
+    if (activity != null) return find("commands", field(activity, "command"))
+    return currentRun(ticket)
+}
+
+internal fun IntentFlow.overviewIntegrationActivity(ticket: JSONObject): JSONObject? =
+    child(child(snapshot, "intent_integration_activity"), field(ticket, "id"))
+
+internal fun IntentFlow.projectOverviewGitCommands(ticket: JSONObject): List<String> {
+    val activity = overviewIntegrationActivity(ticket) ?: return emptyList()
+    if (field(activity, "command").isNotEmpty() || permits(ticket, "accept")) return emptyList()
+    val commands = activity.optJSONArray("git_commands") ?: return emptyList()
+    return (0 until commands.length()).map { commands.optString(it) }
+        .filter { it.isNotBlank() }.takeLast(3)
 }
 
 internal fun IntentFlow.projectCurrentRun(ticket: JSONObject?): JSONObject? {

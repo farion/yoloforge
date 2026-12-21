@@ -221,6 +221,8 @@ internal class IntentFlow(snapshot: JSONObject?) {
 
     fun overviewActivityRun(ticket: JSONObject): JSONObject? = projectOverviewActivityRun(ticket)
 
+    fun overviewGitCommands(ticket: JSONObject): List<String> = projectOverviewGitCommands(ticket)
+
     fun currentRun(ticket: JSONObject?): JSONObject? = projectCurrentRun(ticket)
 
     fun runner(command: JSONObject?): JSONObject? = projectRunner(command)
