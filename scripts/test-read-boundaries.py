@@ -241,6 +241,7 @@ class ReadBoundaries(unittest.TestCase):
         for previous, current, name in (
             (151, 152, "automatic_integration_recovery"),
             (152, 153, "statistics"),
+            (153, 154, "token_projection_work"),
         ):
             self.assertIn(
                 f'if version == {previous} {{\n'
@@ -249,7 +250,7 @@ class ReadBoundaries(unittest.TestCase):
                 f'            version={current};\n'
                 '        }', store)
             self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
-        self.assertIn("pub const SCHEMA_VERSION: u32 = 153;", store)
+        self.assertIn(f"pub const SCHEMA_VERSION: u32 = {current};", store)
         for module in ("usage_totals", "statistics", "statistics_native"):
             self.assertIn(f"mod {module};", store)
 
