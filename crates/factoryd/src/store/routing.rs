@@ -506,6 +506,73 @@ pub(super) fn advance_queued_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -
     Ok(())
 }
 
+/// Skip expensive title inputs only when the occupied Orchestrator is certain
+/// to be retained. Outside the policy, evaluate must check the selected model
+/// on the live runner first: even an accepted command may need recovery.
+fn title_must_wait(tx: &Transaction<'_>, p: &SchedulerPolicy, id: TicketId) -> Result<bool> {
+    let occupied: Option<(bool, bool)> = tx.query_row(
+        "SELECT s.runner_id=ANY($2::text[]),
+            EXISTS(SELECT 1 FROM task_title_runs r LEFT JOIN commands own ON own.id=r.command_id
+                WHERE r.ticket_id=$3 AND r.resolved IS NOT TRUE
+                    AND COALESCE(own.state,'') NOT IN ('pending','accepted'))
+         FROM orchestrators o JOIN streams s ON s.id=o.stream_id
+         WHERE o.project_id=$1 AND EXISTS(
+             SELECT 1 FROM commands c WHERE c.stream_id=s.id AND c.state IN ('pending','accepted'))",
+        params![p.project_id.to_string(),
+            p.runner_ids.iter().map(ToString::to_string).collect::<Vec<_>>(), id.to_string()],
+        |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    Ok(occupied.is_some_and(|(policy_runner, own_result)|
+        waits_for_occupied_orchestrator(policy_runner, own_result)))
+}
+
+/// Shared runner-retention rule for the fast path and the full routing path.
+/// A live runner outside the policy is reusable only with a ready title model.
+fn retains_orchestrator_runner(policy_runner: bool, live_title_runner: bool) -> bool {
+    policy_runner || live_title_runner
+}
+
+fn waits_for_occupied_orchestrator(policy_runner: bool, own_result: bool) -> bool {
+    // Model readiness has not been loaded yet. Fall through to full routing for
+    // runners outside the policy rather than treating acceptance as readiness.
+    !own_result && retains_orchestrator_runner(policy_runner, false)
+}
+
+#[test]
+fn stateless_title_wait_fast_path_keeps_finished_results_processable() {
+    assert!(waits_for_occupied_orchestrator(true, false),
+        "An occupied policy runner cannot start another title");
+    for policy_runner in [false, true] {
+        assert!(!waits_for_occupied_orchestrator(policy_runner, true),
+            "A finished own title must be processed even while another command is running");
+    }
+}
+
+#[test]
+fn stateless_title_wait_fast_path_never_hides_cross_runner_failover() {
+    assert!(!waits_for_occupied_orchestrator(false, false),
+        "Neither pending nor accepted commands prove readiness on another runner");
+    assert!(!retains_orchestrator_runner(false, false),
+        "A disconnected runner or a runner without the selected Claude model is replaced");
+    assert!(retains_orchestrator_runner(false, true),
+        "Full routing can retain a live runner after checking the selected model");
+}
+
+#[test]
+fn stateless_title_wait_fast_path_only_skips_a_runner_full_routing_retains() {
+    for policy_runner in [false, true] {
+        for live_title_runner in [false, true] {
+            assert_eq!(retains_orchestrator_runner(policy_runner, live_title_runner),
+                policy_runner || live_title_runner);
+            for own_result in [false, true] {
+                if waits_for_occupied_orchestrator(policy_runner, own_result) {
+                    assert!(retains_orchestrator_runner(policy_runner, live_title_runner));
+                    assert!(!own_result);
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn title_input_event(db: &Connection, id: TicketId) -> Result<Option<u64>> {
     Ok(db.query_row("SELECT title_input_event FROM tickets WHERE id=$1", [id.to_string()], |r| r.get(0))?)
 }
@@ -523,6 +590,7 @@ fn evaluate(
     let note = |tx: &Transaction<'_>, t: &mut Ticket, text: &str| {
         if title_only { Ok(()) } else { note(tx, t, text) }
     };
+    if title_only && title_must_wait(tx, p, t.id)? { return Ok(Route::Pending); }
     let project=super::relational::load_project(tx,t.project_id)?;
     let pins = super::models::ticket(tx, t.id)?;
     let repo_skills = super::skills::for_ticket(tx, t.id, t.project_id)?;
@@ -795,7 +863,7 @@ fn evaluate(
         }
     } else {false};
     let owner = if let Some(owner) = controller.filter(|owner|
-        (p.runner_ids.contains(&owner.runner_id) || live_title_runner)
+        retains_orchestrator_runner(p.runner_ids.contains(&owner.runner_id), live_title_runner)
         && (title_only || owner.checkpoint.as_ref() == seed)
         && Some(owner.id) != failed_workspace
     ) {

@@ -452,7 +452,7 @@ internal class ActivityMergerTimeline(
         }
     }
 
-    private fun showTasks(view: JSONObject, entries: List<TimelineEntry>) {
+    private fun showTasks(view: JSONObject, entries: MutableList<TimelineEntry>) {
         with(owner) {
             with(this@ActivityMergerTimeline) {
                 for (task in tasks.update(view, entries, nativePage!!.messages())) {
