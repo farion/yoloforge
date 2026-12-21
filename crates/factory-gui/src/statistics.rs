@@ -163,8 +163,11 @@ mod tests {
         for width in [260.0,720.0] {
             for value in [None,Some("123456"),Some("1234567890".repeat(12)).as_deref()] {
                 let ctx=egui::Context::default();
-                let output=ctx.run(egui::RawInput::default(),|ctx| {
-                    egui::Area::new(egui::Id::new("metric-row-test")).show(ctx,|ui| {
+                let output=ctx.run(egui::RawInput {
+                    screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(width+16.0,600.0))),
+                    ..Default::default()
+                },|ctx| {
+                    egui::CentralPanel::default().show(ctx,|ui| {
                         ui.set_width(width);
                         egui::ScrollArea::vertical().show(ui,|ui| {
                             let top=ui.cursor().top();
