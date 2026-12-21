@@ -15,6 +15,14 @@ export async function scanFiles(root, previous = new Map(), paths) {
   const files = new Map();
   const unknown = new Map(), prefixes = new Set();
   let bytes = 0, missing = false;
+  // Compare canonical paths on both sides of the checkout boundary. Windows
+  // temporary directories can contain short-name aliases; assigned checkouts
+  // can also be reached through a symlink or junction.
+  try { root = await realpath(root); }
+  catch (error) {
+    if (error.code !== "ENOENT") { missing = true; prefixes.add(""); }
+    return { files, missing, unknown, prefixes };
+  }
   async function file(relative) {
     relative = portablePath(relative);
     const absolute = path.resolve(root, relative);
