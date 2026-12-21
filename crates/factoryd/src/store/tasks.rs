@@ -1063,6 +1063,11 @@ const STOPPED_RECOVERY_CANDIDATES: &str =
               ORDER BY c.rowid NULLS FIRST,c.id LIMIT 25";
 
 fn automatic_retry_allowed(failed: &RunnerCommand, legacy_outage: bool, explicitly_stopped: bool) -> bool {
+    // Legacy terminal-result fallback, not managed-server crash recovery.
+    // Native execution claims now keep interrupted turns ACCEPTED for every
+    // role (including chats/read-only controllers). The Runner reattaches the
+    // same turn; do not extend this prompt-producing fallback to those roles.
+    // Otherwise native recovery and a new Factory continuation could both run.
     !explicitly_stopped && failed.state==CommandState::Failed && failed.kind==CommandKind::RunAgent
         && (resumable_interrupted_implementation(failed)
         || legacy_outage && !failed.requires_target_git() && is_implementer(failed)

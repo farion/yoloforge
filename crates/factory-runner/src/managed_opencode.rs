@@ -40,18 +40,26 @@ pub(crate) struct ManagedChild {
 }
 
 impl ManagedChild {
-    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+    pub fn try_wait(&mut self) -> std::io::Result<Option<String>> {
         if let Some(child) = &mut self.child {
-            return child.try_wait();
+            return child.try_wait().map(|status| status.map(|status| status.to_string()));
         }
         #[cfg(target_os = "linux")]
         if let Some((path, identity)) = &self.adopted {
-            if fs::read_to_string(path).ok().as_deref()
-                .and_then(process_start_identity) == Some(identity.as_str()) {
-                return Ok(None);
+            match fs::read_to_string(path) {
+                Ok(stat) => {
+                    let current = process_start_identity(&stat).ok_or_else(||
+                        std::io::Error::other("Factory-OpenCode-Prozessidentität ist nicht lesbar"))?;
+                    let zombie = stat.rsplit_once(") ").is_some_and(|(_, tail)| tail.starts_with("Z "));
+                    return Ok((current != identity || zombie)
+                        .then(|| "adopted process ended or identity changed".into()));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound =>
+                    return Ok(Some("adopted process ended".into())),
+                Err(error) => return Err(error),
             }
         }
-        Err(std::io::Error::other("Wiederangebundener Factory-OpenCode-Prozess wurde beendet"))
+        Err(std::io::Error::other("Factory-OpenCode-Prozessidentität fehlt"))
     }
 }
 
@@ -69,6 +77,42 @@ fn adopted_process_identity_uses_start_time_not_pid_or_name() {
     assert_eq!(process_start_identity(&stat), Some("987654"));
     assert_eq!(process_start_identity("invalid"), None);
     assert_eq!(process_start_identity("123 (opencode) S 1"), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn adopted_process_replacement_requires_death_not_an_unreadable_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("stat");
+    let tail = (5..=21).map(|i| i.to_string()).collect::<Vec<_>>().join(" ");
+    let mut child = ManagedChild { child: None, adopted: Some((path.clone(), "987654".into())) };
+    fs::write(&path, format!("123 (opencode) S 1 {tail} 987654 0")).unwrap();
+    assert!(child.try_wait().unwrap().is_none());
+    fs::write(&path, "invalid observation").unwrap();
+    assert!(child.try_wait().is_err(), "An inspection failure does not authorize another process");
+    fs::write(&path, format!("123 (opencode) Z 1 {tail} 987654 0")).unwrap();
+    assert!(child.try_wait().unwrap().is_some(), "An unreaped orphan is no longer alive");
+    fs::write(&path, format!("123 (opencode) S 1 {tail} 987655 0")).unwrap();
+    assert!(child.try_wait().unwrap().is_some(), "PID reuse proves the original owner has ended");
+    fs::remove_file(&path).unwrap();
+    assert!(child.try_wait().unwrap().is_some());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn owned_process_exit_is_observed_and_reaped_before_replacement() {
+    let child = tokio::process::Command::new("/bin/sh").args(["-c", "exit 17"])
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .kill_on_drop(true).spawn().unwrap();
+    let mut managed = ManagedChild { child: Some(child), #[cfg(target_os = "linux")] adopted: None };
+    let status = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let Some(status) = managed.try_wait().unwrap() { break status; }
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    assert!(status.contains("17"));
+    assert_eq!(managed.try_wait().unwrap(), Some(status), "The reaped owner cannot become alive again");
 }
 
 #[cfg(target_os = "linux")]
@@ -259,6 +303,77 @@ fn replace_private(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Retain three bounded previous process tails, not an ever-growing append log.
+/// Rotation happens only when actually spawning, never when adopting a live process.
+fn startup_log(path: &Path) -> Result<fs::File> {
+    use std::io::{Read, Seek, SeekFrom};
+    const TAIL: u64 = 256 * 1024;
+    let previous = |index| path.with_file_name(format!("opencode-startup.{index}.log"));
+    for index in (1..=3).rev() {
+        let source = if index == 1 { path.to_owned() } else { previous(index - 1) };
+        let mut file = match fs::File::open(&source) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        factory_platform::ensure_private(&source)?;
+        let length = file.metadata()?.len();
+        file.seek(SeekFrom::Start(length.saturating_sub(TAIL)))?;
+        let mut tail = Vec::new();
+        file.take(TAIL).read_to_end(&mut tail)?;
+        replace_private(&previous(index), &tail)?;
+    }
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().context("Missing log directory")?)?;
+    factory_platform::private_file(file.path())?;
+    writeln!(file, "Factory OpenCode event=process_start unix_ms={}",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis())?;
+    Ok(file.persist(path)?)
+}
+
+fn server_password(registration: &Path, url: &str) -> Result<String> {
+    if exists(registration)? {
+        factory_platform::ensure_private(registration)?;
+        let value: Value = serde_json::from_slice(&fs::read(registration)?)?;
+        if value["url"] == url {
+            return value["password"].as_str().filter(|password| !password.is_empty())
+                .map(str::to_owned).context("Gespeichertes OpenCode-Passwort fehlt");
+        }
+    }
+    Ok(format!("{}{}", RequestId::new(), RequestId::new()))
+}
+
+#[test]
+fn successor_retains_credentials_so_parallel_live_observers_can_reconnect() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("registration.json");
+    let url = "http://127.0.0.1:4096";
+    let password = server_password(&path, url).unwrap();
+    replace_private(&path, &serde_json::to_vec(&serde_json::json!({"url":url,"password":password})).unwrap()).unwrap();
+    assert_eq!(server_password(&path, url).unwrap(), password);
+    assert_ne!(server_password(&path, "http://127.0.0.1:4097").unwrap(), password);
+    replace_private(&path, br#"{"url":"http://127.0.0.1:4096","password":""}"#).unwrap();
+    assert!(server_password(&path, url).is_err(), "Do not replace an invalid identity silently");
+}
+
+#[test]
+fn process_logs_retain_three_private_bounded_previous_tails() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("opencode-startup.log");
+    for index in 0..5u8 {
+        let mut log = startup_log(&path).unwrap();
+        log.write_all(&vec![index; 300 * 1024]).unwrap();
+    }
+    for index in 1..=3u8 {
+        let previous = root.path().join(format!("opencode-startup.{index}.log"));
+        let bytes = fs::read(&previous).unwrap();
+        assert_eq!(bytes.len(), 256 * 1024);
+        assert!(bytes.iter().all(|byte| *byte == 4 - index));
+        factory_platform::ensure_private(&previous).unwrap();
+    }
+    assert!(!root.path().join("opencode-startup.4.log").exists());
+    factory_platform::ensure_private(&path).unwrap();
+}
+
 #[test]
 fn private_replacement_supports_long_paths_and_existing_files() {
     let temp = tempfile::tempdir().unwrap();
@@ -311,8 +426,10 @@ pub(crate) async fn start(
     let binary = distribution::binary(&root, settings.binary.as_deref().or(override_path.as_deref())).await?;
     let rtk = factory_opencode::rtk::binary(&root).await?;
     let claude_agent = settings.claude_agent_config_dir.is_some();
-    let password = format!("{}{}", RequestId::new(), RequestId::new());
     let url = format!("http://127.0.0.1:{port}");
+    // Existing SSE observers and session clients belong to this same private
+    // endpoint. Rotating its password on every crash strands all of them.
+    let password = server_password(registration, &url)?;
     let command = || {
         let mut command = tokio::process::Command::from(factory_platform::background_command(&binary));
         command
@@ -368,9 +485,7 @@ pub(crate) async fn start(
         eprintln!("Claude Agent: macOS-Schlüsselbund nicht verfügbar: {error:#}");
     }
     let stderr_path = root.join("opencode-startup.log");
-    let stderr = tempfile::NamedTempFile::new_in(&root)?;
-    factory_platform::private_file(stderr.path())?;
-    let stderr = stderr.persist(&stderr_path)?;
+    let stderr = startup_log(&stderr_path)?;
     #[cfg(windows)]
     let job = factory_platform::child_job::ChildJob::new()?;
     let mut child = factory_opencode::isolated_runtime::server_command(
@@ -380,6 +495,7 @@ pub(crate) async fn start(
         .stderr(Stdio::from(stderr))
         .spawn()
         .context("Factory-OpenCode konnte nicht gestartet werden")?;
+    eprintln!("Factory OpenCode event=process_started pid={:?} port={port} log={}", child.id(), stderr_path.display());
     #[cfg(windows)]
     job.assign(child.id().context("Managed OpenCode exited before job assignment")?, &binary)?;
     let probe = tempfile::NamedTempFile::new_in(&root)?;

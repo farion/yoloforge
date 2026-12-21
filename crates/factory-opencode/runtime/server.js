@@ -12,6 +12,7 @@ import { Watcher } from "@opencode/core/filesystem/watcher";
 import { WellKnown } from "@opencode/core/wellknown";
 import { Automation } from "@opencode/core/automation";
 import { SessionSearchBuild } from "@opencode/core/session/search-build";
+import { SessionRestart } from "@opencode/core/session/execution/restart";
 import { FSUtil } from "@opencode/util/fs-util";
 import { Global } from "@opencode/util/global";
 import { AppProcess } from "@opencode/util/process";
@@ -26,6 +27,7 @@ import { discoveryRoot, scopedDiscovery, serverOptions, locationOptions } from "
 import { nativePlugin } from "./native-runtime.js";
 import { initializePluginRuntime } from "./plugin-runtime.js";
 import { statisticsOverrides, statisticsLog } from "./statistics-runtime.js";
+import { FactoryContinuity, continuityOverride } from "./continuity.js";
 
 // Do not make an agent's later `opencode` invocations behave as Bun commands.
 delete process.env.BUN_BE_BUN;
@@ -69,6 +71,7 @@ const configuration = makeLocationNode({
 
 const overrides = [
   ...statisticsOverrides,
+  continuityOverride,
   Config.node.replace(configuration),
   // Native instruction discovery already stops at project.directory. Its HOME
   // is our private HOME, so it cannot pick up the user's global instructions.
@@ -78,7 +81,8 @@ const options = serverOptions(process.env, repo);
 // The published server declaration's output union widens to `any`. Specify
 // the native services consumed here, retaining all declared input services.
 /** @type {Layer.Layer<
- * HttpRouter.HttpRouter | Automation.Service | SessionSearchBuild.Service,
+ * HttpRouter.HttpRouter | Automation.Service | SessionSearchBuild.Service | SessionRestart.Service |
+ * FactoryContinuity,
  * Error,
  * import("effect/FileSystem").FileSystem | import("effect/Path").Path |
  * import("effect/http/Etag").Generator | import("effect/http/HttpPlatform").HttpPlatform
@@ -86,16 +90,27 @@ const options = serverOptions(process.env, repo);
 const routes = createRoutes(options, () => [`http://127.0.0.1:${port}`], overrides);
 const program = Effect.gen(function* () {
   const context = yield* Layer.build(routes.pipe(Layer.provideMerge(NodeHttpServer.layerHttpServices)));
+  // Bind first: only the successor owning this runner's fixed port may sweep
+  // orphaned execution claims. An adopted live process must never be swept.
+  const server = yield* NodeHttpServer.make(() => createServer(), { host: "127.0.0.1", port });
+  const suspended = yield* Context.get(context, FactoryContinuity).pending;
+  console.error(`Factory OpenCode event=native_recovery_start candidates=${suspended.length}`);
+  for (const session of suspended) console.error(`Factory OpenCode event=native_recovery_candidate session=${session}`);
+  // Finish the sweep before exposing observations. Otherwise an idle read can
+  // terminalize a delivered turn while its native recovery is still pending.
+  // The native service forks resumed executions into its application scope;
+  // this waits for reconciliation, NOT for models, tools or user answers.
+  yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions;
+  console.error("Factory OpenCode event=native_recovery_reconciled; retained sessions reattached");
   yield* Effect.forkScoped(Context.get(context, Automation.Service).run);
   yield* Effect.forkScoped(Context.get(context, SessionSearchBuild.Service).run);
-  const server = yield* NodeHttpServer.make(() => createServer(), { host: "127.0.0.1", port });
   /** @type {import("@opencode/server/process").Transform} */
   const protectSite = RequestSite.middleware(options);
   const nativeApp = Context.get(context, HttpRouter.HttpRouter).asHttpEffect();
   const app = Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = new URL(request.url, "http://127.0.0.1");
-    if (url.pathname !== "/factory-statistics") return yield* nativeApp;
+    if (!["/factory-statistics", "/factory-continuity"].includes(url.pathname)) return yield* nativeApp;
     const authorization = `Basic ${Buffer.from(`opencode:${process.env.OPENCODE_PASSWORD}`).toString("base64")}`;
     if (request.method !== "GET" || request.headers.authorization !== authorization)
       return HttpServerResponse.empty({status:401});
@@ -103,6 +118,11 @@ const program = Effect.gen(function* () {
     const after = Number(url.searchParams.get("after") ?? "0");
     if (!session || session.length>200 || !/^ses_[A-Za-z0-9_-]+$/u.test(session) || !Number.isSafeInteger(after) || after < 0)
       return HttpServerResponse.empty({status:400});
+    if (url.pathname === "/factory-continuity") {
+      // Read the native durable claim, not an idle timestamp or a Factory role.
+      // Factory must not terminalize or enqueue a replacement for a claimed turn.
+      return HttpServerResponse.jsonUnsafe(yield* Context.get(context, FactoryContinuity).read(session));
+    }
     return yield* Effect.tryPromise(() => statisticsLog(session,after)).pipe(
       Effect.map(value => HttpServerResponse.jsonUnsafe(value)),
       Effect.catchCause(() => Effect.succeed(HttpServerResponse.empty({status:503}))),

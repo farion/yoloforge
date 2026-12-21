@@ -978,10 +978,17 @@ pub async fn pause(
                 && execution.matches_session_directory(&record.command, s)),
         "Session identity changed"
     );
-    if !record.agent.as_ref().unwrap().interrupt_attempted {
-        record.agent.as_mut().unwrap().interrupt_attempted = true;
-        tokio::task::block_in_place(|| journal.save(record))?;
-        let _ = client.interrupt(&record.command.session_id()).await;
+    // This is a durable stream hold, not a one-shot ESC against an old turn.
+    // A lost stop request or native process restart must not leave the held
+    // session executing forever merely because dispatch was once attempted.
+    // The caller rechecks the current control before every pass; idle/settled
+    // sessions are never interrupted again, and failures remain retryable.
+    if client.active(&record.command.session_id()).await? {
+        if !record.agent.as_ref().unwrap().interrupt_attempted {
+            record.agent.as_mut().unwrap().interrupt_attempted = true;
+            tokio::task::block_in_place(|| journal.save(record))?;
+        }
+        client.interrupt(&record.command.session_id()).await?;
     }
     // Reconcile even after a lost interrupt response or runner restart. Never
     // infer process-tree quiescence from the native session's terminal outcome.
@@ -1616,6 +1623,18 @@ async fn advance(
         record_idle_observation(journal, record, false)?;
         return Ok(progress(&command, if waiting>0 {AgentPhase::WaitingInput} else {AgentPhase::Starting},
             factory_protocol::directs::PROMPT_QUEUED_WAIT));
+    }
+    // Native recovery owns already delivered turns for EVERY role. An idle
+    // projection while its durable claim is retained is not a stopped command
+    // and must not trigger Factory's legacy implementation-continuation path.
+    // Contained/external servers do not expose this managed-host contract.
+    if args.managed_opencode.is_some() && execution.runtime.is_none() && admitted
+        && client.native_recovery_pending(&session_id).await?
+    {
+        record_idle_observation(journal, record, false)?;
+        return Ok(progress(&command, if waiting > 0 { AgentPhase::WaitingInput } else { AgentPhase::Finalizing },
+            if waiting > 0 { "OpenCode wartet auf offene Fragen/Berechtigungen" }
+            else { "OpenCode bindet den unterbrochenen Auftrag nativ wieder an; kein erneutes Senden" }));
     }
     // A provider/configuration failure can terminate before an assistant
     // message exists. Old native forms must not keep that failed turn in
@@ -3026,6 +3045,14 @@ mod tests {
         }
         if request.method() != axum::http::Method::GET {
             fake.posts.fetch_add(1, Ordering::SeqCst);
+            if request.uri().path().ends_with("/interrupt") {
+                assert_eq!(request.uri().query(),Some("resume=false"));
+                if fake.mode.load(Ordering::SeqCst)==42 {
+                    return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+                }
+                if fake.mode.load(Ordering::SeqCst)==44 { fake.mode.store(43,Ordering::SeqCst); }
+                return Json(json!({"data":{"interrupted":true}})).into_response();
+            }
             if matches!(fake.mode.load(Ordering::SeqCst), 29 | 32 | 33) {
                 let body=axum::body::to_bytes(request.into_body(), 16_384).await.unwrap();
                 let body: serde_json::Value=serde_json::from_slice(&body).unwrap();
@@ -3062,8 +3089,11 @@ mod tests {
             json!({"version":"2.0.27"})
         } else if path == "/api/model/default" {
             json!({"location":{"directory":"/prepared"},"data":{"providerID":"openai","id":if mode==0 {"test"}else{"changed-default"}}})
+        } else if path == "/factory-continuity" {
+            if mode == 41 { return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response(); }
+            json!({"claimed":matches!(mode,38|39|40),"active":mode==39})
         } else if path == "/api/session/active" {
-            if matches!(mode, 6 | 15 | 17 | 24 | 34) {
+            if matches!(mode, 6 | 15 | 17 | 24 | 34 | 39 | 42 | 44) {
                 json!({"data":{id.clone():{}}})
             } else {
                 json!({"data":{}})
@@ -3076,14 +3106,14 @@ mod tests {
             let mut session = json!({"data":{"id":id,"title":"OpenCode: Implement archive capture","metadata":{"factory_command":fake.command.session_root()},"location":{"directory":"/prepared"},
                 "cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},
                 "permissions":if spec.read_only {json!([{"action":"*","resource":"*","effect":"deny"}])}else{json!(null)},
-                "model":{"providerID":spec.profile.provider_id,"id":if mode==28 {"other"} else {spec.profile.model_id.as_str()}},"outcome":if matches!(mode,4|6|7|8|36) {"interrupted"} else {"succeeded"}}});
+                "model":{"providerID":spec.profile.provider_id,"id":if mode==28 {"other"} else {spec.profile.model_id.as_str()}},"outcome":if matches!(mode,4|6|7|8|36|43) {"interrupted"} else {"succeeded"}}});
             if matches!(mode, 30 | 31 | 32 | 33 | 34 | 35) {
                 session["data"]["metadata"]["factory_turn_signal"] = json!({
                     "status": if mode == 31 {"idle"} else if mode == 32 {"invalid"} else {"needs_input"},
                     "reason":"Offered Intent creation needs approval","message_id":"msg_signal_source"});
             }
             session
-        } else if path.ends_with("/form") && matches!(mode, 9 | 35) {
+        } else if path.ends_with("/form") && matches!(mode, 9 | 35 | 40) {
             json!({"data":[{"id":"frm_waiting","sessionID":id,"fields":[{"key":"q0","type":"string","title":"Your decision"}]}]})
         } else if path.ends_with("/form/frm_waiting") && mode == 10 {
             json!({"data":{"id":"frm_waiting","sessionID":id,"fields":[{"key":"q0","type":"string","title":"Your decision"}],
@@ -3325,6 +3355,56 @@ mod tests {
         };
         record.command.agent_progress=Some(progress(&record.command,AgentPhase::Running,"Native execution confirmed"));
         journal.save(&record).unwrap();
+        if !automatic_model {
+            // Same retained command/session for workers, manual chats and
+            // read-only controllers. Native claims fence legacy Factory retry
+            // even if an old completed assistant is still projected.
+            let mut managed = args.clone();
+            managed.managed_opencode = Some("unused-settings.json".into());
+            let recovery_journal = Journal::open(&dir.path().join("native-recovery.db"),
+                "http://localhost:7432",runner).unwrap();
+            let mut retained = recovery_journal.receive(record.command.clone()).unwrap();
+            retained.agent = record.agent.clone();
+            let execution = retained.agent.as_mut().unwrap();
+            execution.session_attempted = true;
+            execution.prompt_attempted = true;
+            execution.idle_without_result_since_ms = Some(1);
+            let session = retained.command.session_id();
+            let workspace = execution.workspace.clone();
+            recovery_journal.save(&retained).unwrap();
+            mode.store(38,Ordering::SeqCst);
+            for _ in 0..2 {
+                let recovering = step(&recovery_journal,&mut retained,&managed,None).await.unwrap();
+                assert_eq!(recovering.phase,AgentPhase::Finalizing,"{role:?}: {}",recovering.summary);
+                assert!(recovering.summary.contains("nativ wieder an"));
+                assert!(retained.result.is_none());
+                assert!(retained.agent.as_ref().unwrap().idle_without_result_since_ms.is_none());
+                retained = serde_json::from_slice(&serde_json::to_vec(&retained).unwrap()).unwrap();
+            }
+            mode.store(39,Ordering::SeqCst);
+            assert_eq!(step(&recovery_journal,&mut retained,&managed,None).await.unwrap().phase,AgentPhase::Running);
+            mode.store(40,Ordering::SeqCst);
+            assert_eq!(step(&recovery_journal,&mut retained,&managed,None).await.unwrap().phase,AgentPhase::WaitingInput);
+            assert_eq!(retained.question_snapshot.as_ref().unwrap().len(),1);
+            mode.store(41,Ordering::SeqCst);
+            assert!(step(&recovery_journal,&mut retained,&managed,None).await.is_err());
+            assert_eq!(retained.command.session_id(),session);
+            assert_eq!(retained.agent.as_ref().unwrap().workspace,workspace);
+            assert_eq!(posts.load(Ordering::SeqCst),0,"Recovery never submits replacement prompts");
+            mode.store(42,Ordering::SeqCst);
+            assert!(pause(&recovery_journal,&mut retained,&managed).await.is_err(),
+                "A failed pause dispatch must remain visible and retryable");
+            assert!(retained.agent.as_ref().unwrap().interrupt_attempted);
+            retained = serde_json::from_slice(&serde_json::to_vec(&retained).unwrap()).unwrap();
+            // The held native turn is running again after reconnection/restart.
+            mode.store(44,Ordering::SeqCst);
+            assert_eq!(pause(&recovery_journal,&mut retained,&managed).await.unwrap().0,PauseState::SessionInterrupted);
+            assert_eq!(pause(&recovery_journal,&mut retained,&managed).await.unwrap().0,PauseState::SessionInterrupted);
+            assert_eq!(posts.load(Ordering::SeqCst),2,"Never interrupt an already settled pause again");
+            posts.store(0,Ordering::SeqCst);
+            mode.store(0,Ordering::SeqCst);
+            info_reads.store(0,Ordering::SeqCst);
+        }
         if recovery_turn.is_some() {
             let mut journal=journal;
             assert!(reconciles_prompt_admission(&record.command));
@@ -3662,7 +3742,7 @@ mod tests {
             pause(&journal, &mut record, &args).await.unwrap().0,
             PauseState::InterruptUnverified
         );
-        assert_eq!(posts.load(Ordering::SeqCst), 1);
+        assert_eq!(posts.load(Ordering::SeqCst), 0,"An idle session does not need another interrupt");
         let command = record.command.clone();
         drop(journal);
         let journal = Journal::open(args.journal.as_ref().unwrap(), &args.server, runner).unwrap();
@@ -3674,8 +3754,8 @@ mod tests {
         );
         assert_eq!(
             posts.load(Ordering::SeqCst),
-            1,
-            "uncertain interrupt must not be reposted after restart"
+            0,
+            "An idle session remains untouched after restart"
         );
         for blocked in [6, 7, 8] {
             mode.store(blocked, Ordering::SeqCst);

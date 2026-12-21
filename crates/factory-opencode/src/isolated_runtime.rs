@@ -9,6 +9,7 @@ const FILES: &[(&str, &[u8])] = &[
     ("package.json", include_bytes!("../runtime/package.json")),
     ("bun.lock", include_bytes!("../runtime/bun.lock")),
     ("server.js", include_bytes!("../runtime/server.js")),
+    ("continuity.js", include_bytes!("../runtime/continuity.js")),
     ("plugin-runtime.js", include_bytes!("../runtime/plugin-runtime.js")),
     ("statistics-capture.js", include_bytes!("../runtime/statistics-capture.js")),
     ("statistics-runtime.js", include_bytes!("../runtime/statistics-runtime.js")),
