@@ -192,14 +192,33 @@ public class ProjectSyncTest {
         assertEquals(ProjectSync.Status.RETRYING,ProjectSync.fromStatus(response,"p",true).factoryStatus(true));
         JSONObject check=new JSONObject().put("state","running");
         integration.put("check",check);
-        assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,"p",true).summary);
+        assertEquals(ProjectSync.Status.RETRYING,ProjectSync.fromStatus(response,"p",true).summary);
         check.put("state","failed").put("repair_state","accepted");
-        assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,"p",true).summary);
+        assertEquals(ProjectSync.Status.RETRYING,ProjectSync.fromStatus(response,"p",true).summary);
         assertEquals(ProjectSync.Status.RETRYING,ProjectSync.fromStatus(response,"p",true).factoryStatus(true));
         response.put("requires_input",true);
-        assertEquals(ProjectSync.Status.NEEDS_INPUT,ProjectSync.fromStatus(response,"p",true).summary);
+        assertEquals(ProjectSync.Status.RETRYING,ProjectSync.fromStatus(response,"p",true).summary);
         copies.put("working",true);
-        assertEquals(ProjectSync.Status.NEEDS_INPUT,ProjectSync.fromStatus(response,"p",true).summary);
+        assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,"p",true).summary);
+    }
+
+    @Test public void failedCandidateOverridesAStaleBusyCopyUntilRepairActuallyStarts() throws Exception {
+        JSONObject check=new JSONObject().put("integration",1714).put("state","failed").put("exit_code",1);
+        JSONObject state=new JSONObject().put("head","main")
+            .put("local_targets",new JSONObject().put("working",true))
+            .put("integration",new JSONObject().put("check",check));
+        JSONObject response=new JSONObject().put("state",state).put("runners",new JSONArray());
+        ProjectSync sync=ProjectSync.fromStatus(response,"p",true);
+        assertEquals(ProjectSync.Status.CHECK_FAILED,sync.summary);
+        assertEquals(FactoryStyle.RED,sync.summary.color());
+        assertTrue(sync.validationMessages().get(0).contains("#1714"));
+        check.put("repair_state","pending");
+        assertEquals(ProjectSync.Status.INTEGRATION_WAITING,ProjectSync.fromStatus(response,"p",true).summary);
+        check.put("repair_state","accepted");
+        assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,"p",true).summary);
+        check.put("state","succeeded");
+        state.put("local_targets",new JSONObject());
+        assertEquals(ProjectSync.Status.CURRENT,ProjectSync.fromStatus(response,"p",true).summary);
     }
     @Test public void menuChecksTheConfirmedHeadAndActiveCheckouts() throws Exception {
         String head="a".repeat(40), offline=java.util.UUID.randomUUID().toString();

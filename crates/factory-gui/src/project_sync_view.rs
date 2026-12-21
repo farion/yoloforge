@@ -628,7 +628,9 @@ fn summary(app: &App) -> Status {
     if !app.online { return Status::Offline; }
     let state = state(app, project);
     let local_phase = app.local_copy_status.get(&project).map(|copy| copy.phase);
-    if let Some(status)=state.and_then(|state|state.integration.check.as_ref()).and_then(check_status) {
+    if let Some(status)=state.filter(|state|state.conflict.is_empty()
+        && !rows.iter().any(|row|row.status==Status::Retrying))
+        .and_then(|state|state.integration.check.as_ref()).and_then(check_status) {
         if current_view(app,project).is_some_and(|view|view.requires_input) {return Status::NeedsInput;}
         return status;
     }

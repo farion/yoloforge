@@ -2244,6 +2244,36 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
 mod local_sync_tests {
     use super::*;
 
+    #[tokio::test]
+    async fn uploaded_clean_tip_waits_without_network_or_busy_events() {
+        let directory=tempfile::tempdir().unwrap();
+        let path=directory.path().to_str().unwrap();
+        let git=|args:&[&str]|crate::personal_checkout::git(directory.path(),args).unwrap();
+        git(&["init","-b","main"]);
+        let commit=|message:&str| {
+            git(&["-c","user.name=Test","-c","user.email=test@example.invalid",
+                "commit","--allow-empty","-m",message]);
+            git(&["rev-parse","HEAD"])
+        };
+        let head=commit("Factory");
+        let local=commit("Local");
+        let project=ProjectId::new();let desktop=RequestId::new();
+        crate::personal_checkout::acknowledge_submission(path,&format!("{project}/{desktop}"),&local).unwrap();
+        let copy=crate::persistence::LocalCopy {import_existing:false,server:"http://127.0.0.1:1".into(),project,path:path.into()};
+        let client=FactoryClient::new_desktop(&copy.server,"desktop-sync-test-token-at-least-32-bytes",desktop).unwrap();
+        let (tx,rx)=mpsc::channel();
+        let sender=Sender {tx,ctx:egui::Context::default(),generation:0};
+        for _ in 0..2 {
+            let mut report=project_sync::TargetReport {name:"Desktop".into(),path:path.into(),commit:None,
+                phase:project_sync::TargetPhase::Waiting};
+            assert!(sync_checkout(&client,&copy,&mut report,&sender,project_sync::CheckoutState {
+                head:Some(head.clone()),branch:"main".into(),conflicted:false},Some(desktop)).await.unwrap());
+            assert_eq!(report.phase,project_sync::TargetPhase::Waiting);
+            assert_eq!(report.commit.as_ref(),Some(&local));
+            assert!(rx.try_recv().is_err(),"Waiting is not running a transfer");
+        }
+    }
+
     #[test]
     fn local_sync_starts_and_resumes_without_a_separate_sync_events_route() {
         use std::io::{Read, Write};
