@@ -38,7 +38,7 @@ class ReadBoundaries(unittest.TestCase):
         wrapper = function(path, "download_bundle")
         self.assertIn("sync_download_cache::get(", wrapper)
         builder = function(path, "build_download_bundle")
-        self.assertNotIn("ancestor(", builder)
+        self.assertIn("!ancestor(repo, oid, from)?", builder)
         self.assertIn('"rev-parse","--verify","--quiet"', builder)
         self.assertIn('"pack.threads=1"', builder)
         self.assertIn('"pack.windowMemory=32m"', builder)

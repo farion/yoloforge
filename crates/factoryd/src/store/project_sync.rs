@@ -57,8 +57,9 @@ mod tests {
         let root=checked(repo,&["commit-tree",&tree,"-m","root"]).unwrap();
         let head=checked(repo,&["commit-tree",&tree,"-p",&root,"-m","head"]).unwrap();
         let fork=checked(repo,&["commit-tree",&tree,"-p",&root,"-m","fork"]).unwrap();
+        let descendant=checked(repo,&["commit-tree",&tree,"-p",&head,"-m","descendant"]).unwrap();
         let missing="0".repeat(40);
-        for from in [&root,&fork,&missing] {
+        for from in [&root,&fork,&missing,&head,&descendant] {
             let receiver=tempfile::tempdir().unwrap();
             checked(receiver.path(),&["init","--bare"]).unwrap();
             if from!=&missing {
@@ -907,16 +908,16 @@ fn build_download_bundle(repo: &Path, oid: &str, from: Option<&str>) -> Result<(
         "bundle", "create", bundle.to_str().ok_or(StoreError::Internal)?, &reference];
     let exclude;
     if let Some(from) = from.filter(|from| *from != oid && valid_git_oid(from)) {
-        // The receiver owns `from`; Git can exclude that reachable set even
-        // after branches diverged. A separate ancestry walk duplicates the
-        // expensive traversal and missing receiver-only commits are normal.
+        // Receiver-only commits are normal. Diverged bases can still exclude
+        // their reachable objects, but a descendant would exclude the entire
+        // requested head and Git refuses to create that empty bundle.
         let available=git_output(repo,&["rev-parse","--verify","--quiet",&format!("{from}^{{commit}}")],&[])?;
         let available=match available.status.code() {
             Some(0)=>true,
             Some(1) if available.stderr.is_empty()=>false,
             _=>return Err(StoreError::Invalid("Git-Basiscommit konnte nicht geprüft werden")),
         };
-        if available {
+        if available && !ancestor(repo, oid, from)? {
             exclude = format!("^{from}");
             args.push(&exclude);
         }
