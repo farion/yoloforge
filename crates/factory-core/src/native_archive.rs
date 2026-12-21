@@ -63,8 +63,10 @@ impl NativeArchiveMessage {
     /// Validate and encode once for relational writers that do not need an
     /// additional owned copy of the complete original message.
     pub fn storage_from_wire(value:&Value)->Result<Value,AdapterError> {
-        if value.get(tool_payload::NATIVE_FIELD).is_some() {
-            return Err(missing(&format!("message.{}",tool_payload::NATIVE_FIELD),"field"));
+        for field in [tool_payload::NATIVE_FIELD,tool_payload::METADATA_FIELD] {
+            if value.get(field).is_some() {
+                return Err(missing(&format!("message.{field}"),"field"));
+            }
         }
         let stored=tool_payload::encode(value);
         validate_record(0,&stored,"message")?;
@@ -412,7 +414,7 @@ mod tests {
     #[test]
     fn unknown_adapters_fail_without_discarding_originals() {
         for value in [
-            json!({"id":"msg","metadata":{"unknown":true}}),
+            json!({"id":"msg","unknown":true}),
             json!({"id":"msg","type":"future"}),
         ] {
             let original=value.clone();

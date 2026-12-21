@@ -27,6 +27,16 @@ def function(path, name):
 
 
 class ReadBoundaries(unittest.TestCase):
+    def test_archive_cursors_never_scan_the_global_sequence_index(self):
+        path = "crates/factoryd/src/store/desktop.rs"
+        for name in ("scoped_conversation_window", "archive_window"):
+            body = function(path, name)
+            self.assertIn("latest_archive_sequence(", body)
+            self.assertNotIn("SELECT COALESCE(MAX(sequence),0) FROM archive_messages", body)
+        helper = function(path, "latest_archive_sequence")
+        self.assertIn("ROOT_ARCHIVE_LATEST", helper)
+        self.assertIn("CHILD_ARCHIVE_LATEST", helper)
+
     def test_intent_integrator_reuses_scoped_project_model_and_task_renderer(self):
         body = function("crates/factoryd/src/store/desktop_reads.rs", "intent_integration")
         self.assertIn("project_merger::integration_view(", body)
@@ -267,7 +277,10 @@ class ReadBoundaries(unittest.TestCase):
                 f'            version={current};\n'
                 '        }', store)
             self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
-        self.assertIn(f"pub const SCHEMA_VERSION: u32 = {current};", store)
+        self.assertIn("pub const SCHEMA_VERSION: u32 = 160;", store)
+        self.assertIn("if version == 158 {\n"
+                      "            structured_storage::ensure_metadata_payload(&tx)?;", store)
+        self.assertIn('include_str!("../postgres/160_archive_root_sequence.sql")', store)
         for module in ("usage_totals", "statistics", "statistics_native"):
             self.assertIn(f"mod {module};", store)
 

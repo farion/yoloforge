@@ -48,7 +48,7 @@ root = dict(texts("id","sessionID","type","role","agent","text","description","t
     skills=arr(dict(texts("id","name","text"),mention=mention)),
     snapshot=dict(texts("start","end"),files=arr(T)), native=native,
     cost="NumberText",tokens=object_number(dict(nums("input","output","reasoning"),cache=nums("read","write"))),
-    native_payload=payload,
+    native_payload=payload,metadata_payload=payload,
     error=error,retry=dict(nums("attempt","at"),error=error),
     location=texts("directory"),
     previous=mixed(dict(model,location=texts("directory"),projectID=T,subpath=T)),
@@ -257,6 +257,13 @@ outputs[ROOT/"crates/factoryd/postgres/105_archive_tool_payload.sql"]=tool_paylo
 outputs[ROOT/"crates/factory-runner/src/journal/archive_tool_payload.sql"]=tool_payload_upgrade(runner_ddl(),sqlite=True)
 outputs[ROOT/"crates/factoryd/postgres/124_archive_native_payload.sql"]=native_payload_upgrade("\n".join(sql))
 outputs[ROOT/"crates/factory-runner/src/journal/archive_native_payload.sql"]=native_payload_upgrade(runner_ddl(),sqlite=True)
+def metadata_payload_upgrade(ddl,sqlite=False):
+    out=[add_columns_upgrade(ddl,sqlite=sqlite,prefixes=("metadata_payload",),
+        description="open native message metadata")]
+    out.extend(re.findall(r"CREATE TABLE(?: IF NOT EXISTS)? archive_native_metadata_payload \(\n.*?\n\);",ddl,re.S))
+    return "\n".join(out)+"\n"
+outputs[ROOT/"crates/factoryd/postgres/159_archive_metadata_payload.sql"]=metadata_payload_upgrade("\n".join(sql))
+outputs[ROOT/"crates/factory-runner/src/journal/archive_metadata_payload.sql"]=metadata_payload_upgrade(runner_ddl(),sqlite=True)
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--check",action="store_true",help="Read-only: fail if any shared Rust/Factory SQL/Runner SQL output is stale")
 args=parser.parse_args()

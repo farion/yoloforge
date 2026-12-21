@@ -23,6 +23,71 @@ fn engineer_archive_sources(tx: &Transaction<'_>, id: CommandId) -> Result<Vec<S
         .collect::<pg::Result<_>>()?)
 }
 
+// A global MAX with command_id=ANY can choose the sequence primary key and
+// walk the entire archive backwards for an empty/old conversation. Each source
+// instead performs one bounded lookup on its command/session index.
+const ROOT_ARCHIVE_LATEST: &str = "SELECT COALESCE(MAX(latest.sequence),0)
+    FROM unnest($1::text[]) AS source(command_id)
+    CROSS JOIN LATERAL (SELECT sequence FROM archive_messages
+        WHERE command_id=source.command_id AND child_session_id IS NULL
+        ORDER BY sequence DESC LIMIT 1) latest";
+const CHILD_ARCHIVE_LATEST: &str = "SELECT COALESCE(MAX(latest.sequence),0)
+    FROM unnest($1::text[]) AS source(command_id)
+    CROSS JOIN LATERAL (SELECT sequence FROM archive_messages
+        WHERE command_id=source.command_id AND child_session_id=$2
+        ORDER BY sequence DESC LIMIT 1) latest";
+const ROOT_ARCHIVE_AFTER: &str = "SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,
+    (SELECT MIN(m.sequence) FROM archive_messages m
+        WHERE m.command_id=a.command_id AND m.message_id=a.message_id AND m.child_session_id IS NULL)
+    FROM unnest($1::text[]) AS source(command_id)
+    CROSS JOIN LATERAL (SELECT command_id,message_id,sequence,sample_revision,captured_unix_ms,estimated_bytes
+        FROM archive_messages WHERE command_id=source.command_id AND child_session_id IS NULL AND sequence>$2
+        ORDER BY sequence ASC LIMIT 33) a
+    ORDER BY a.sequence ASC LIMIT 33";
+const ROOT_ARCHIVE_BEFORE: &str = "SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,NULL::bigint
+    FROM unnest($1::text[]) AS source(command_id)
+    CROSS JOIN LATERAL (SELECT sequence,sample_revision,captured_unix_ms,estimated_bytes
+        FROM archive_messages WHERE command_id=source.command_id AND child_session_id IS NULL AND sequence<$2
+        ORDER BY sequence DESC LIMIT 33) a
+    ORDER BY a.sequence DESC LIMIT 33";
+const CHILD_ARCHIVE_BEFORE: &str = "SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,a.sequence
+    FROM unnest($1::text[]) AS source(command_id)
+    CROSS JOIN LATERAL (SELECT sequence,sample_revision,captured_unix_ms,estimated_bytes
+        FROM archive_messages WHERE command_id=source.command_id AND child_session_id=$3 AND sequence<$2
+        ORDER BY sequence DESC LIMIT 33) a
+    ORDER BY a.sequence DESC LIMIT 33";
+
+fn latest_archive_sequence(tx:&Transaction<'_>,sources:&[String],child:Option<&str>)->Result<u64> {
+    Ok(if let Some(child)=child {
+        tx.query_row(CHILD_ARCHIVE_LATEST,params![sources.to_vec(),child],|r|r.get(0))?
+    } else {
+        tx.query_row(ROOT_ARCHIVE_LATEST,[sources.to_vec()],|r|r.get(0))?
+    })
+}
+
+#[test]
+fn stateless_archive_cursor_uses_command_scoped_index_probes_including_empty_sessions() {
+    for sql in [ROOT_ARCHIVE_LATEST,CHILD_ARCHIVE_LATEST] {
+        assert!(sql.contains("FROM unnest($1::text[])"));
+        assert!(sql.contains("CROSS JOIN LATERAL"));
+        assert!(sql.contains("WHERE command_id=source.command_id"));
+        assert!(sql.contains("ORDER BY sequence DESC LIMIT 1"));
+        assert!(sql.contains("COALESCE(MAX(latest.sequence),0)"));
+        assert!(!sql.contains("command_id=ANY"));
+    }
+    assert!(ROOT_ARCHIVE_LATEST.contains("child_session_id IS NULL"));
+    assert!(CHILD_ARCHIVE_LATEST.contains("child_session_id=$2"));
+    for sql in [ROOT_ARCHIVE_AFTER,ROOT_ARCHIVE_BEFORE,CHILD_ARCHIVE_BEFORE] {
+        assert!(sql.contains("FROM unnest($1::text[])"));
+        assert!(sql.contains("WHERE command_id=source.command_id"));
+        assert!(sql.contains("CROSS JOIN LATERAL"));
+        assert_eq!(sql.matches("LIMIT 33").count(),2,"bound both each source and the combined page");
+        assert!(!sql.contains("command_id=ANY"));
+    }
+    let index=include_str!("../../postgres/160_archive_root_sequence.sql");
+    assert!(index.contains("ON archive_messages(command_id,sequence) WHERE child_session_id IS NULL"));
+}
+
 #[test]
 fn stateless_engineer_history_is_project_scoped_without_copying_or_discarding_legacy_messages() {
     assert!(ENGINEER_ARCHIVE_SOURCES.contains("owner.project_id=s.project_id"));
@@ -299,15 +364,9 @@ impl Store {
         }
         let status = if child.is_none() { super::archive_state_storage::status(&tx, id)? } else { None };
         let sources=if child.is_none() {engineer_archive_sources(&tx,id)?} else {vec![id.to_string()]};
-        let latest_sequence = tx.query_row(
-            "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=ANY($1::text[]) AND
-                (($2::text IS NULL AND child_session_id IS NULL) OR child_session_id=$2)",
-            params![sources.clone(),child],
-            |r| r.get(0),
-        )?;
+        let latest_sequence = latest_archive_sequence(&tx,&sources,child)?;
         let mut stmt = if child.is_some() {
-            tx.prepare("SELECT sequence,sample_revision,captured_unix_ms,estimated_bytes,sequence FROM archive_messages
-                WHERE command_id=ANY($1::text[]) AND sequence<$2 AND child_session_id=$3 ORDER BY sequence DESC LIMIT 33")?
+            tx.prepare(CHILD_ARCHIVE_BEFORE)?
         } else {
             tx.prepare("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,m.position FROM archive_messages a
                 JOIN (SELECT message_id,MIN(sequence) position,MAX(sequence) latest FROM archive_messages WHERE command_id=ANY($1::text[])
@@ -831,15 +890,11 @@ impl Store {
         }
         let status = super::archive_state_storage::status(&tx, id)?;
         let sources=engineer_archive_sources(&tx,id)?;
-        let latest_sequence = tx.query_row(
-            "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=ANY($1::text[]) AND child_session_id IS NULL",
-            [sources.clone()],
-            |r| r.get(0),
-        )?;
+        let latest_sequence = latest_archive_sequence(&tx,&sources,None)?;
         let (sql, cursor) = if let Some(after) = after {
-            ("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,(SELECT MIN(m.sequence) FROM archive_messages m WHERE m.command_id=a.command_id AND m.message_id=a.message_id AND m.child_session_id IS NULL) FROM archive_messages a WHERE a.command_id=ANY($1::text[]) AND a.child_session_id IS NULL AND a.sequence>$2 ORDER BY a.sequence ASC NULLS FIRST LIMIT 33", after)
+            (ROOT_ARCHIVE_AFTER, after)
         } else {
-            ("SELECT sequence,sample_revision,captured_unix_ms,estimated_bytes,NULL::bigint FROM archive_messages WHERE command_id=ANY($1::text[]) AND child_session_id IS NULL AND sequence<$2 ORDER BY sequence DESC NULLS LAST LIMIT 33", before.unwrap_or(i64::MAX as u64))
+            (ROOT_ARCHIVE_BEFORE, before.unwrap_or(i64::MAX as u64))
         };
         let mut stmt = tx.prepare(sql)?;
         let rows = stmt.query_map(params![sources, cursor], |r| {

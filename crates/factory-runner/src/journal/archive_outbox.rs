@@ -55,6 +55,14 @@ pub(super) fn migrate_native_payload(tx:&Transaction<'_>)->Result<()> {
     let present:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native')
         WHERE name='native_payload_state')",[],|row|row.get(0))?;
     if !present {tx.execute_batch(include_str!("archive_native_payload.sql"))?;}
+    migrate_metadata_payload(tx)?;
+    Ok(())
+}
+
+pub(super) fn migrate_metadata_payload(tx:&Transaction<'_>)->Result<()> {
+    let present:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('archive_native')
+        WHERE name='metadata_payload_state')",[],|row|row.get(0))?;
+    if !present {tx.execute_batch(include_str!("archive_metadata_payload.sql"))?;}
     Ok(())
 }
 
@@ -1513,6 +1521,57 @@ mod tests {
             "files": [],
             "exit": "Infinity"
         })
+    }
+
+    #[test]
+    fn metadata_payload_upgrade_preserves_legacy_columns_and_open_metadata_after_reopen() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("metadata.db");
+        let mut db=Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
+        // A genuine pre-extension schema, without later columns or relations.
+        let mut old_lines=vec![];
+        let mut skipping=false;
+        for line in DDL.lines() {
+            if line.starts_with("CREATE TABLE archive_native_metadata_payload ") {skipping=true;}
+            if skipping {
+                if line==");" {skipping=false;}
+            } else if !line.contains("metadata_payload") {old_lines.push(line);}
+        }
+        db.execute_batch(&old_lines.join("\n")).unwrap();
+        let id=CommandId::new();
+        insert_command(&db,id);
+        let tx=db.transaction().unwrap();
+        save(&tx,&record(id)).unwrap();
+        tx.commit().unwrap();
+        db.execute("INSERT INTO archive_native(command_id,message_ordinal,native_id_present,message_id,
+            metadata_state,metadata_factory_command_state,metadata_factory_command_utf8)
+            VALUES(?1,0,1,'legacy',2,2,?2)",params![id.to_string(),b"old".as_slice()]).unwrap();
+        let tx=db.transaction().unwrap();
+        migrate_metadata_payload(&tx).unwrap();
+        migrate_metadata_payload(&tx).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(load_native(&db,id).unwrap()[0].value,
+            json!({"id":"legacy","metadata":{"factory_command":"old"}}));
+        let mut original=record(id);
+        let messages=vec![
+            json!({"id":"msg_merger","type":"synthetic","text":"prompt","metadata":{
+                "agent":"merger","plugin":{"nested":[null,{},[],false,u64::MAX,i64::MIN,-0.0,"\0λ"]}}}),
+            json!({"id":"empty","type":"user","metadata":{}}),
+            json!({"id":"null","type":"user","metadata":null}),
+            json!({"id":"absent","type":"user"})];
+        original.archive.pending=Some(ArchiveBatch {session_id:"ses_metadata".into(),revision:1,captured_unix_ms:1,
+            final_scan_complete:true,messages:messages.clone()});
+        let tx=db.transaction().unwrap();
+        save(&tx,&original).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(db.query_row("SELECT metadata_state FROM archive_native WHERE command_id=?1 AND message_ordinal=0",
+            [id.to_string()],|r|r.get::<_,i64>(0)).unwrap(),0,"metadata must not be duplicated");
+        drop(db);
+        let db=Connection::open(&path).unwrap();
+        let restored=load(&db,id).unwrap().pending.unwrap().messages;
+        assert!(factory_core::native_value_exact_eq(&json!(restored),&json!(messages)));
+        assert_eq!(db.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     }
 
     #[test]

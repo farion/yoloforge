@@ -611,6 +611,9 @@ pub(super) fn prepare_legacy_archive(tx:&Transaction<'_>)->Result<bool> {
 pub(super) fn ensure_native_payload(tx:&Transaction<'_>)->Result<()> {
     native_archive_storage::ensure_native_payload(tx)
 }
+pub(super) fn ensure_metadata_payload(tx:&Transaction<'_>)->Result<()> {
+    native_archive_storage::ensure_metadata_payload(tx)
+}
 pub(super) fn remove_legacy_archive(tx:&Transaction<'_>)->Result<()> {
     native_archive_storage::remove_legacy_tool_storage(tx)
 }

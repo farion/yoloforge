@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 
 pub(super) const FIELD: &str = "tool_payload";
 pub(super) const NATIVE_FIELD: &str = "native_payload";
+pub(super) const METADATA_FIELD: &str = "metadata_payload";
 use super::schema::TOOL_HEADER_FIELDS as HEADER;
 
 fn invalid(message: &str) -> AdapterError {
@@ -63,6 +64,14 @@ pub(super) fn encode(value: &Value) -> Value {
         let mut nodes = vec![];
         move_open_native(object, &mut nodes);
         if !nodes.is_empty() { object.insert(NATIVE_FIELD.into(), Value::Array(nodes)); }
+        // Message metadata is an open object in the native API, just like tool
+        // metadata. Store it once as typed rows, never a per-plugin field catalog.
+        if object.get("metadata").is_some_and(Value::is_object) {
+            let metadata=object.remove("metadata").expect("metadata checked above");
+            let mut nodes=vec![];
+            append(&mut nodes,metadata,None,Some("metadata".into()));
+            object.insert(METADATA_FIELD.into(),Value::Array(nodes));
+        }
     }
     for collection in ["content", "parts"] {
         for part in stored.get_mut(collection).and_then(Value::as_array_mut).into_iter().flatten() {
@@ -157,6 +166,9 @@ pub(super) fn decode(value: &Value) -> Result<Value, AdapterError> {
         if let Some(payload) = object.remove(NATIVE_FIELD) {
             restore(object, payload, |key| key == "native")?;
         }
+        if let Some(payload) = object.remove(METADATA_FIELD) {
+            restore(object, payload, |key| key == "metadata")?;
+        }
     }
     for collection in ["content", "parts"] {
         for part in wire.get_mut(collection).and_then(Value::as_array_mut).into_iter().flatten() {
@@ -174,6 +186,43 @@ mod tests {
     use super::*;
     use crate::native_archive::NativeArchiveMessage;
     use serde_json::json;
+
+    #[test]
+    fn message_metadata_is_an_open_lossless_contract_not_a_field_catalog() {
+        for metadata in [json!({}),json!({"agent":"merger"}),json!({
+            "agent":{"name":"merger","options":[null,{},[],true,false,u64::MAX,i64::MIN,-0.0]},
+            "instruction":{"paths":["a\0λ"],"future":{"flag":true}},
+            "factory_command":"command","metadata_payload":{"native":"not a storage marker"},
+            "plugin.工具":{"nested":{"text":"\0λ"}}})] {
+            let value=json!({"id":"msg_metadata","type":"synthetic","text":"prompt","metadata":metadata});
+            let parsed=NativeArchiveMessage::from_wire(&value).unwrap();
+            let stored=parsed.to_storage();
+            assert!(stored.get("metadata").is_none(),"metadata must not be stored twice");
+            assert!(stored[METADATA_FIELD].is_array());
+            let restored=NativeArchiveMessage::from_storage(&stored).unwrap().into_wire();
+            assert!(crate::native_value_exact_eq(&value,&restored));
+        }
+        for value in [json!({"id":"absent","type":"idle"}),
+            json!({"id":"null","type":"idle","metadata":null})] {
+            let stored=NativeArchiveMessage::from_wire(&value).unwrap().to_storage();
+            assert!(stored.get(METADATA_FIELD).is_none());
+            assert!(crate::native_value_exact_eq(&value,
+                &NativeArchiveMessage::from_storage(&stored).unwrap().into_wire()));
+        }
+    }
+
+    #[test]
+    fn historical_metadata_columns_remain_readable_and_payload_conflicts_are_rejected() {
+        let legacy=json!({"id":"legacy","type":"user","metadata":{"factory_command":"old",
+            "instruction":{"paths":["old\0λ"]}}});
+        assert!(crate::native_value_exact_eq(&legacy,
+            &NativeArchiveMessage::from_storage(&legacy).unwrap().into_wire()));
+        let mut stored=NativeArchiveMessage::from_wire(&legacy).unwrap().to_storage();
+        stored["metadata"]=json!({"factory_command":"duplicate"});
+        assert!(NativeArchiveMessage::from_storage(&stored).is_err());
+        assert!(NativeArchiveMessage::from_wire(&json!({"type":"idle","metadata_payload":[]})).is_err());
+        assert!(NativeArchiveMessage::from_wire(&json!({"type":"idle","metadata":"not an object"})).is_err());
+    }
 
     #[test]
     fn arbitrary_tools_and_nested_payloads_round_trip_without_a_catalog() {

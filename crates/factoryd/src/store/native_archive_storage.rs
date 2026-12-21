@@ -237,6 +237,15 @@ pub(super) fn ensure_native_payload(tx:&Transaction<'_>)->Result<()> {
         WHERE table_schema=current_schema() AND table_name='archive_native'
             AND column_name='native_payload_state')",[],|row|row.get(0))?;
     if !present {tx.execute_batch(include_str!("../../postgres/124_archive_native_payload.sql"))?;}
+    ensure_metadata_payload(tx)?;
+    Ok(())
+}
+
+pub(super) fn ensure_metadata_payload(tx:&Transaction<'_>)->Result<()> {
+    let present:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM information_schema.columns
+        WHERE table_schema=current_schema() AND table_name='archive_native'
+            AND column_name='metadata_payload_state')",[],|row|row.get(0))?;
+    if !present {tx.execute_batch(include_str!("../../postgres/159_archive_metadata_payload.sql"))?;}
     Ok(())
 }
 
