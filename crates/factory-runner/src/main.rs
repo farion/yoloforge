@@ -58,6 +58,7 @@ mod project_sync;
 mod questions;
 mod recovery;
 mod runtime;
+mod lifecycle;
 mod releases;
 mod project_checks;
 mod setup;
@@ -1473,7 +1474,11 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                             workspace_root: path.into_owned(),
                             filesystem: factory_protocol::project_sync::FilesystemScope::current(),
                         };
-                        tokio::spawn(async move { let _ = client.report_sync_storage(id, reg, &storage).await; });
+                        lifecycle::spawn(async move {
+                            if let Err(error) = client.report_sync_storage(id, reg, &storage).await {
+                                eprintln!("Runner storage report deferred: {error}");
+                            }
+                        });
                     }
                     *departure.lock().unwrap() = Some((client.clone(), args.id, current.registration_id));
                     let mut lease = heartbeat::Lease::start(
@@ -1493,9 +1498,9 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                 waiting_for_registration = false;
                 if args.containment.is_none() {
                     release_listener.start(&client, args.id, current.registration_id,
-                        args.workspace_root.as_deref().expect("resolved runner workspace"));
+                        args.workspace_root.as_deref().expect("resolved runner workspace")).await?;
                 }
-                let command_result = {
+                let command_result = lifecycle::scope(async {
                     let (stop, cancelled) = tokio::sync::oneshot::channel::<()>();
                     let registration_id = current.registration_id;
                     let connection = registration.as_ref().expect("active lease").connection();
@@ -1505,11 +1510,13 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                         let journal = journal.maintenance_lane()?;
                         spawn_maintenance(move || {
                             tokio::runtime::Handle::current().block_on(async move {
-                                tokio::select! {
+                                let result = tokio::select! {
                                     biased;
                                     _ = interrupt_cancelled => Ok(()),
                                     result = agent::interrupts(&client,&journal,&args,registration_id) => result,
-                                }
+                                };
+                                lifecycle::observe(&result);
+                                result
                             })
                         })
                     };
@@ -1518,11 +1525,13 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                         let journal = journal.maintenance_lane()?;
                         spawn_maintenance(move || {
                             tokio::runtime::Handle::current().block_on(async move {
-                                tokio::select! {
+                                let result = tokio::select! {
                                     biased;
                                     _ = cancelled => Ok(()),
                                     result = maintain(&client, &journal, &args, &health, registration_id, connection) => result,
-                                }
+                                };
+                                lifecycle::observe(&result);
+                                result
                             })
                         })
                     };
@@ -1554,12 +1563,12 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                     drop(stop);
                     drop(interrupt_stop);
                     result
-                };
+                }).await;
                 if let Err(error) = command_result {
                     match error.downcast_ref::<ClientError>() {
                         Some(client_error) if heartbeat::registration_lost(client_error) => {
                             eprintln!("Factory command registration expired or returned 404; renewing runner registration, journal retained: {error:#}");
-                            registration = None;
+                            clear_registration(&mut registration, &mut release_listener).await?;
                         }
                         Some(ClientError::Transport) => {}
                         Some(ClientError::Http { status, .. }) if status.is_server_error() => {}
@@ -1582,12 +1591,12 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                     eprintln!("Runner ID still registered by another instance; waiting for its heartbeat lease to expire and retrying automatically (normally up to 60 seconds after shutdown)");
                 }
                 waiting_for_registration = true;
-                registration = None;
+                clear_registration(&mut registration, &mut release_listener).await?;
                 delay = Duration::from_secs(3);
             }
             Err(error) if heartbeat::registration_lost(&error) => {
                 eprintln!("Factory runner registration expired or returned 404; renewing registration: {error}");
-                registration = None;
+                clear_registration(&mut registration, &mut release_listener).await?;
                 delay = Duration::from_secs(3);
             }
             Err(ClientError::Http { status, .. }) if status.is_server_error() => {
@@ -1611,9 +1620,17 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
     }
 }
 
-fn spawn_maintenance<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> tokio::task::JoinHandle<T> {
+async fn clear_registration(
+    registration: &mut Option<heartbeat::Lease>, releases: &mut releases::Listener,
+) -> Result<()> {
+    let released = releases.stop().await;
+    let stopped = if let Some(mut lease) = registration.take() { lease.shutdown().await } else { Ok(()) };
+    released.and(stopped)
+}
+
+fn spawn_maintenance<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> lifecycle::Task<T> {
     // A separate thread also isolates synchronous Git, filesystem and SQLite work.
-    tokio::task::spawn_blocking(job)
+    lifecycle::spawn_blocking(job)
 }
 
 async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health: &health::Health,
@@ -1625,7 +1642,7 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
     let mut next_publication_recovery = 0usize;
     let mut next_publication_check = std::time::Instant::now();
     let mut next_presence = std::time::Instant::now();
-    let mut mcp_probe: Option<tokio::task::JoinHandle<()>> = None;
+    let mut mcp_probe: Option<lifecycle::Task<()>> = None;
     let mut next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
     let _project_sync = connected_sync::spawn(connection, {
         let (client, args, journal) = (client.clone(), args.clone(), journal.path().to_owned());
@@ -1651,7 +1668,7 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
                      if args.managed_opencode.is_some() && mcp_probe.as_ref().is_none_or(|task| task.is_finished()) {
                          let client = client.clone();
                          let probe_args = args.clone();
-                         mcp_probe = Some(tokio::spawn(async move {
+                          mcp_probe = Some(lifecycle::spawn(async move {
                              local_mcp::test_next(&client, &probe_args, registration).await;
                          }));
                      }
@@ -1796,15 +1813,26 @@ async fn serve(args: Args) -> Result<()> {
         std::future::pending::<()>().await;
     };
     let departure = Departure::default();
-    let result = tokio::select! {
+    let (control_done, control_result) = tokio::sync::oneshot::channel();
+    let work = lifecycle::scope(async { tokio::select! {
         result = Box::pin(run(args, departure.clone())) => result,
         _ = tokio::signal::ctrl_c() => Ok(()),
         _ = terminate => Ok(()),
         Ok(()) = gui_shutdown => Ok(()),
-        result = control::serve(&control) => result,
+        result = control_result => result.unwrap_or_else(|_| Err(anyhow::anyhow!("Runner control channel closed"))),
+    } });
+    tokio::pin!(work);
+    // Pings continue during draining, not just while run is being polled.
+    // A control error requests shutdown; it must not drop the draining scope.
+    let result = tokio::select! {
+        result = &mut work => result,
+        result = control::serve(&control) => {
+            let _ = control_done.send(result);
+            work.await
+        }
     };
-    // The work loop is dropped, but detached tasks may still finish; the server fences them by
-    // registration. Keep answering pings so a stopping GUI waits until the process can exit.
+    // All work, including blocking jobs, has stopped before releasing registration.
+    // Keep answering pings during the departure request.
     let departed = departure.lock().unwrap().take();
     if let Some((client, id, registration)) = departed {
         let released = tokio::select! {

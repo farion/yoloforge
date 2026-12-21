@@ -193,7 +193,7 @@ pub(crate) async fn check_personal_path(client: &FactoryClient, args: &Args, reg
     let Ok(Some(work)) = client.checkout_verification(args.id, reg).await else { return; };
     let request = work.request;
     let Some(root) = args.workspace_root.clone() else { return; };
-    let verified = tokio::task::spawn_blocking(move || verify_personal_path(&work.path, &work.base, &root))
+    let verified = crate::lifecycle::spawn_blocking(move || verify_personal_path(&work.path, &work.base, &root))
         .await.is_ok_and(|result| result.is_ok());
     let _ = client.finish_checkout_verification(args.id, reg, &wire::CheckoutVerificationResult { request, verified }).await;
 }

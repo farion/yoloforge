@@ -396,7 +396,7 @@ pub(crate) async fn start(
             ensure!(version == VERSION, "Unerwartete Factory-OpenCode-Version");
             replace_private(registration, &descriptor)?;
             if claude_agent {
-                tokio::spawn(link_claude_agent(client, base.to_string_lossy().into_owned(), Duration::from_secs(1)));
+                crate::lifecycle::spawn(link_claude_agent(client, base.to_string_lossy().into_owned(), Duration::from_secs(1)));
             }
             return Ok(ManagedChild { child: Some(child), #[cfg(target_os = "linux")] adopted: None, #[cfg(windows)] _job: job });
         }

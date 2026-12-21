@@ -105,7 +105,7 @@ pub async fn configure(
     directory: &str,
     factory: Option<(&FactoryClient, RegistrationId)>,
     command: &RunnerCommand,
-) -> Result<Vec<tokio::task::JoinHandle<()>>> {
+) -> Result<Vec<crate::lifecycle::Task<()>>> {
     let spec = command
         .agent_spec
         .as_ref()
@@ -116,7 +116,7 @@ pub async fn configure(
         let Ok(name) = remote_name(mcp) else { continue; };
         let (client, factory, directory, mcp) = (client.clone(), factory.clone(), directory.to_owned(), mcp.clone());
         let (runner, id) = (command.runner_id, command.id);
-        tasks.push(tokio::spawn(async move {
+        tasks.push(crate::lifecycle::spawn(async move {
             // A denied lease skips only this MCP. The relay revalidates access
             // on every tool request, including previously connected transports.
             let result = async {
@@ -134,7 +134,7 @@ pub async fn configure(
         let client = client.clone();
         let directory = directory.to_owned();
         let command = mcp.command.clone();
-        tasks.push(tokio::spawn(async move {
+        tasks.push(crate::lifecycle::spawn(async move {
             let result = client.connect_local_mcp(&directory, &name, &command).await;
             if let Err(error) = result {
                 eprintln!("OpenCode MCP-Registrierung für {name} fehlgeschlagen: {error:#}");

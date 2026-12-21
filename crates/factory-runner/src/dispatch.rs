@@ -19,7 +19,7 @@ fn chat_main_pending(command: &RunnerCommand, root: Option<&Path>) -> bool {
 
 struct Lane {
     scope: Scope,
-    task: tokio::task::JoinHandle<Pass>,
+    task: lifecycle::Task<Pass>,
     _stop: tokio::sync::oneshot::Sender<()>,
 }
 
@@ -78,7 +78,7 @@ impl Scope {
 #[derive(Default)]
 pub(super) struct Lanes {
     active: HashMap<CommandId, Lane>,
-    wait_reports: HashMap<CommandId, tokio::task::JoinHandle<Result<()>>>,
+    wait_reports: HashMap<CommandId, lifecycle::Task<Result<()>>>,
     reported_wait: HashMap<CommandId, AgentProgress>,
     publication_retry_after: HashMap<CommandId, std::time::Instant>,
     output: Output,
@@ -192,7 +192,7 @@ impl Lanes {
                     && self.reported_wait.get(&command.id)!=Some(&report.progress) {
                     self.reported_wait.insert(command.id,report.progress.clone());
                     let (client,runner,id)=(client.clone(),args.id,command.id);
-                    self.wait_reports.insert(id,tokio::spawn(async move {
+                    self.wait_reports.insert(id,lifecycle::spawn(async move {
                         client.observe_agent_report(runner,registration,id,&report).await?;
                         Ok(())
                     }));

@@ -2,9 +2,9 @@
 //! completed Git transactions and the execution journal remain untouched.
 use factory_protocol::Registration;
 use std::future::Future;
-use tokio::{sync::watch, task::JoinHandle};
+use tokio::sync::watch;
 
-pub(crate) struct Task(JoinHandle<()>);
+pub(crate) struct Task(crate::lifecycle::Task<()>);
 
 impl Drop for Task {
     fn drop(&mut self) { self.0.abort(); }
@@ -17,7 +17,7 @@ where
     F: FnMut() -> W + Send + 'static,
     W: Future<Output = ()> + Send + 'static,
 {
-    Task(tokio::spawn(async move {
+    Task(crate::lifecycle::spawn(async move {
         loop {
             if connection.wait_for(Option::is_some).await.is_err() { return; }
             // Work owns its event subscriptions. Completion/error does not

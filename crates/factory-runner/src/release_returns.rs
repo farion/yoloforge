@@ -79,7 +79,7 @@ async fn return_one(client: &FactoryClient, runner: RunnerId, registration: Regi
     let work=job.clone();
     let path=root.join(".project-releases").join(job.project.to_string()).join(job.release.to_string());
     let root=root.to_path_buf();
-    let captured=tokio::task::spawn_blocking(move ||capture(&root,&work)).await??;
+    let captured=crate::lifecycle::spawn_blocking(move ||capture(&root,&work)).await??;
     let mut input=ReturnCommit {oid:captured.oid,tags_returned:false};
     let result=client.return_release(runner,registration,job.release,&input,
         captured.bundle.as_ref().map(|(_,bundle)|bundle.as_path())).await?;

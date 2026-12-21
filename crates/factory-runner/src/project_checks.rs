@@ -36,7 +36,7 @@ pub(crate) fn cache(root:&Path,project:ProjectId) -> Result<std::path::PathBuf> 
 pub(crate) async fn publish_engineer(client: &FactoryClient,runner: RunnerId,reg: RegistrationId,
     checkout: &factory_protocol::releases::Checkout,command: CommandId) -> Result<()> {
     let checkout=checkout.clone();
-    let (project,oid,_dir,bundle)=tokio::task::spawn_blocking(move || -> Result<_> {
+    let (project,oid,_dir,bundle)=crate::lifecycle::spawn_blocking(move || -> Result<_> {
         let (path,oid)=crate::releases::checked_checkout(&checkout)?;
         let (dir,bundle)=crate::project_sync::bundle(&path,&oid,None)?;
         Ok((checkout.project,oid,dir,bundle))
@@ -104,7 +104,7 @@ pub(crate) async fn execute(client:&FactoryClient,runner:RunnerId,reg:Registrati
     let offset=Arc::new(AtomicU64::new(0));
     let mut heartbeat={
         let (client,offset,job)=(client.clone(),offset.clone(),job.clone());
-        tokio::spawn(async move {
+        crate::lifecycle::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 report(&client,runner,reg,job.id,
@@ -157,7 +157,7 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
     let root=directory.path().join("source");
     let source=root.clone();
     let oid=job.commit.clone();
-    tokio::task::spawn_blocking(move ||prepare(&source,&bundle,&oid)).await??;
+    crate::lifecycle::spawn_blocking(move ||prepare(&source,&bundle,&oid)).await??;
     let script=root.join(wire::SCRIPT);
     let entry=crate::workspace::git(&root,&["ls-tree","-z",&job.commit,"--",wire::SCRIPT])?;
     ensure!(entry.starts_with("100644 blob ") || entry.starts_with("100755 blob "),
@@ -185,8 +185,8 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
     let mut child=command.spawn().context("Cannot start validation Bash interpreter")?;
     let mut group=ProcessGroup(child.id());
     let (sender,mut receiver)=mpsc::channel(16);
-    let stdout=tokio::spawn(pipe(child.stdout.take().context("Missing stdout")?,sender.clone()));
-    let stderr=tokio::spawn(pipe(child.stderr.take().context("Missing stderr")?,sender));
+    let stdout=crate::lifecycle::spawn(pipe(child.stdout.take().context("Missing stdout")?,sender.clone()));
+    let stderr=crate::lifecycle::spawn(pipe(child.stderr.take().context("Missing stderr")?,sender));
     let outcome=async {
         let mut finished=None;
         loop {
@@ -209,7 +209,7 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
         group.stop();
         if status.success() {
             let source=root.clone();let oid=job.commit.clone();
-            tokio::task::spawn_blocking(move || -> Result<()> {
+            crate::lifecycle::spawn_blocking(move || -> Result<()> {
                 ensure!(crate::workspace::git(&source,&["rev-parse","HEAD"])?==oid,
                     "Validator changed its pinned commit");
                 ensure!(crate::workspace::git(&source,&["diff","--name-only","HEAD","--"])?.is_empty(),

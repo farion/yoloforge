@@ -21,7 +21,7 @@ pub(crate) async fn listen(
             Ok(Some(job)) => {
                 let id = job.id;
                 let journal = journal.clone();
-                let result = tokio::task::spawn_blocking(move || resolve(&journal, runner, job))
+                let result = crate::lifecycle::spawn_blocking(move || resolve(&journal, runner, job))
                     .await
                     .unwrap_or(Preview::WorkspaceUnavailable);
                 let _ = client
