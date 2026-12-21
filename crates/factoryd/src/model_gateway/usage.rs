@@ -254,6 +254,33 @@ async fn fetch_usage(client: &reqwest::Client, endpoint: &str, access: &str, acc
 mod tests {
     use super::*;
     #[test]
+    fn stateless_quota_read_uses_completed_sample_without_waiting_for_inventory_refresh() {
+        let catalog:factory_protocol::models::FactoryModelSettings=serde_json::from_value(json!({
+            "revision":1,"accesses":[{"id":"factory-test","name":"Work","models":[]}],
+            "default_model":null,"roles":{}
+        })).unwrap();
+        let bindings=BTreeMap::from([("factory-test".into(),"account".into())]);
+        let mut view=UsageView::default();
+        assert!(view.begin(&(catalog.revision,bindings.clone())));
+        assert!(view.finish(&(catalog.revision,bindings.clone()),Some(vec![ProviderUsage {
+            access_id:"factory-test".into(),issue:Some(UsageIssue::RequestFailed),..Default::default()
+        }])));
+        let cache=BTreeMap::from([("account".into(),Cached {sampled:Some(Instant::now()),loading:false,
+            value:parse(&json!({"rate_limit":{"primary_window":{
+                "used_percent":23,"limit_window_seconds":18000,"reset_at":4_000_000_000u64}}}),100)})]);
+        let rows=usage_rows(catalog.clone(),bindings.clone(),&view,&cache,None);
+        assert_eq!(rows[0].remaining_percent(100),Some(77.0));
+        assert_eq!(rows[0].name,"Work");
+        assert_eq!(rows[0].access_id,"factory-test");
+        assert_eq!(rows[0].provider_id,"openai");
+        assert!(!view.begin(&(catalog.revision,bindings)),"Inventory is still cached");
+        let rebound=BTreeMap::from([("factory-test".into(),"another-account".into())]);
+        let rows=usage_rows(catalog,rebound,&view,&cache,None);
+        assert_eq!(rows[0].checked_unix_ms,None,"A rebound access must not inherit the previous account's quota");
+        assert!(rows[0].windows.is_empty());
+    }
+
+    #[test]
     fn stateless_quota_inventory_is_single_flight_and_reconnect_fences_old_results() {
         let old=(factory_core::Revision(1),BTreeMap::from([("alias".into(),"binding-old".into())]));
         let new=(factory_core::Revision(1),BTreeMap::from([("alias".into(),"binding-new".into())]));

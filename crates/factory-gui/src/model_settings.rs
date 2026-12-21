@@ -2401,6 +2401,30 @@ mod tests {
     }
 
     #[test]
+    fn checking_provider_preserves_sidebar_quota_across_frames() {
+        let mut app=crate::tests::fixture();
+        seed(&mut app,true);
+        let ctx=app.backend.context().clone();
+        crate::ai_providers::poll(&mut app,&ctx);
+        crate::ai_providers::receive(&mut app,0,Ok(vec![factory_protocol::provider_usage::ProviderUsage {
+            access_id:"factory-test".into(),provider_id:"openai".into(),name:"Work".into(),
+            checked_unix_ms:Some(1),
+            windows:vec![factory_protocol::provider_usage::UsageWindow {
+                scope:None,duration_seconds:18000,remaining_percent:77.0,resets_unix_ms:None}],
+            ..Default::default()
+        }]));
+        for state in ["ready","checking","checking","ready"] {
+            app.models.pane.status.get_mut("factory-test").unwrap().value=Some(Status {state:state.into()});
+            let _=ctx.run(egui::RawInput::default(),|ctx| {
+                egui::CentralPanel::default().show(ctx,|ui|crate::ai_providers::menu(ui,&app));
+            });
+            let (_,remaining,_)=ctx.data(|data|data.get_temp::<(egui::Rect,Option<f64>,egui::Color32)>(
+                egui::Id::new(("test-provider-bar","factory-test"))).unwrap());
+            assert_eq!(remaining,app.online.then_some(77.0),"{state}");
+        }
+    }
+
+    #[test]
     fn connected_provider_remains_in_sidebar_when_quota_route_is_missing_or_empty() {
         for failed in [false,true] {
             let mut app=crate::tests::fixture();

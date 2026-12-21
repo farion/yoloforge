@@ -104,6 +104,18 @@ public class ProviderUsageTest {
         assertEquals(0,empty.rows().length());
         assertNull(empty.error());
     }
+    @Test public void checkingProviderStaysVisibleWithoutInventingAQuotaFailure()throws Exception{
+        ProviderUsage.Read result=ProviderUsage.read(path->{
+            if(path.equals("/v1/models/usage"))return new JSONArray();
+            if(path.equals("/v1/model-settings"))return new JSONObject().put("accesses",new JSONArray()
+                .put(new JSONObject().put("id","factory-test").put("name","Work")));
+            return new JSONObject().put("state","checking");
+        });
+        assertNull(result.error());
+        assertEquals(1,result.rows().length());
+        assertEquals("Work",result.rows().getJSONObject(0).getString("name"));
+        assertTrue(result.rows().getJSONObject(0).isNull("issue"));
+    }
 
     private JSONObject window(Double percent,Long reset,String scope)throws Exception{
         return new JSONObject().put("remaining_percent",percent==null?JSONObject.NULL:percent)
