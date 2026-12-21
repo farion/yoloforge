@@ -85,10 +85,12 @@ fn label(metric: &str) -> &str {
     }
 }
 fn row(ui: &mut egui::Ui, metric: &str, value: Option<&str>) {
-    ui.horizontal(|ui| {
-        ui.label(label(metric));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(value.unwrap_or_else(||crate::tr!("Nicht erfasst")));
+    // Scroll content has unbounded height: vertically centering a horizontal
+    // value layout there would place the value outside the visible dialog.
+    ui.columns(2, |columns| {
+        columns[0].add(egui::Label::new(label(metric)).wrap());
+        columns[1].with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+            ui.add(egui::Label::new(value.unwrap_or_else(||crate::tr!("Nicht erfasst"))).wrap());
         });
     });
 }
@@ -125,7 +127,7 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut App) {
                             let rows: Vec<&StatisticRow> = statistics.rows.iter().filter(|r|r.section==section).collect();
                             row(ui,primary,rows.iter().find(|r|r.metric==primary && r.dimension.is_empty())
                                 .and_then(|r|r.value.as_deref()));
-                            ui.collapsing(crate::tr!("Details"),|ui| {
+                            egui::CollapsingHeader::new(crate::tr!("Details")).id_salt(section).show(ui,|ui| {
                                 for (_,metric) in factory_core::statistics::STATISTIC_METRICS.iter()
                                     .filter(|(s,m)|*s==section&&*m!=primary) {
                                     row(ui,metric,rows.iter().find(|r|r.metric==*metric&&r.dimension.is_empty())
