@@ -39,8 +39,12 @@ for choice in "$rs9tm" "$local_runner" "$play"; do
 done
 [[ $rs9tm == true || $local_runner == true || $play == true ]] || die 'Mindestens ein Release-Ziel auswählen.'
 export YOLOFORGE_RELEASE_ANDROID=$play
+export YOLOFORGE_RELEASE_SERVER=$rs9tm
+export YOLOFORGE_RELEASE_LOCAL_RUNNER=$local_runner
 gate=(--scope source --scope native)
 if [[ $play == true ]]; then gate+=(--scope android); fi
+if [[ $rs9tm == true ]]; then gate+=(--product server); fi
+if [[ $local_runner == true ]]; then gate+=(--product local-runner); fi
 tag=${FACTORY_RELEASE_RESUME_TAG:-}
 if [[ -n $tag ]]; then
     [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Release-Tag im Format vX.Y.Z angeben.'
@@ -126,14 +130,14 @@ fi
 python3 scripts/release-check.py "${gate[@]}" --require --commit "$commit"
 printf 'Release %s: Bei einem Fehler nach dem Tag dasselbe Release mit RESUME_TAG=%s wiederholen.\n' "$tag" "$tag"
 
-# Build artifacts from the same commit the gate verified, not a mutable checkout.
-mkdir "$scratch/source"
-git archive "$commit" | tar -x -C "$scratch/source"
+# Native artifacts already belong to the exact commit verified by the gate.
 if [[ $local_runner == true ]]; then
-    runner_target="$scratch/runner-target"
-    (cd "$scratch/source"; cargo build --locked --release -p factory-runner --target-dir "$runner_target")
+    runner_binaries=$(python3 scripts/release-check.py "${gate[@]}" --require \
+        --commit "$commit" --binaries local-runner)
 fi
 if [[ $play == true ]]; then
+    mkdir "$scratch/source"
+    git archive "$commit" | tar -x -C "$scratch/source"
     printf 'Signierter Android-Build für %s\n' "$tag"
     (cd "$scratch/source"; python3 scripts/android-release.py)
     printf 'Signiertes AAB für %s an Google Play Internal Testing übergeben\n' "$tag"
@@ -147,5 +151,5 @@ if [[ $rs9tm == true ]]; then
     bash "$deploy" --queue "$tag"
 fi
 if [[ $local_runner == true ]]; then
-    bash scripts/release-runner-local.sh "$runner_target/release/factory-runner"
+    bash scripts/release-runner-local.sh "$runner_binaries/factory-runner"
 fi
