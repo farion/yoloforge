@@ -57,6 +57,7 @@ mod publication;
 mod project_sync;
 mod questions;
 mod recovery;
+mod opencode_supervisor;
 mod runtime;
 mod releases;
 mod project_checks;
@@ -1371,22 +1372,14 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
         println!("Ergebnis bereitgestellt: {}", target.display());
         return Ok(());
     }
-    let mut managed_child = if let Some(settings) = &args.managed_opencode {
-        Some(managed_opencode::start(settings, args.opencode_registration.as_deref()
-            .expect("managed registration configured"), &args.server, args.allows_local_models(), args.replace_managed_opencode).await?)
-    } else {
-        None
-    };
+    let health = health::Health::default();
+    let managed_server = opencode_supervisor::Supervisor::spawn(&args, &health);
     let instance_id = args.instance_id.unwrap_or_else(InstanceId::new);
     let mut registration: Option<heartbeat::Lease> = None;
-    let health = health::Health::default();
     let startup_readiness = std::sync::Arc::new(startup::Readiness::default());
     let mut waiting_for_registration = false;
     let mut release_listener = releases::Listener::default();
     loop {
-        if let Some(child) = &mut managed_child {
-            anyhow::ensure!(child.try_wait()?.is_none(), "Verwaltetes OpenCode wurde beendet");
-        }
         let result = if let Some(lease) = &mut registration {
             lease.ready().await
         } else {
@@ -1530,8 +1523,12 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                         let mut known = Vec::new();
                         let mut lanes = dispatch::Lanes::default();
                         loop {
-                            if let Some(child) = &mut managed_child {
-                                anyhow::ensure!(child.try_wait()?.is_none(), "Verwaltetes OpenCode wurde beendet");
+                            if managed_server.as_ref().is_some_and(|server| !server.ready()) {
+                                // Keep lanes, their session claims and live output.
+                                // Recovery owns the process, never this dispatch loop.
+                                lanes.collect(&health).await?;
+                                tokio::time::sleep(Duration::from_millis(250)).await;
+                                continue;
                             }
                             registration.as_mut().expect("active lease").ready().await?;
                             let result = commands(&client, &journal, &args, registration_id,

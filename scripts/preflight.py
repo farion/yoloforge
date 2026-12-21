@@ -83,6 +83,7 @@ def checks(scopes, target=None, *, packages=None):
             ["node", "--test", "crates/factory-opencode/tests/turn_signal.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/native_access.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/native_provider_runtime.test.mjs"],
+            ["node", "--test", "crates/factory-opencode/tests/continuity_runtime.test.mjs"],
             ["node", "--test", "crates/factory-opencode/runtime/scope.test.mjs"],
             ["node", "--test", "crates/factory-opencode/runtime/plugin-runtime.test.mjs"],
             ["node", "--test", "crates/factory-opencode/runtime/statistics-capture.test.mjs",

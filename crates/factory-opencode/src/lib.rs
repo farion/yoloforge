@@ -37,6 +37,7 @@ mod excerpt;
 mod admission;
 pub use admission::validate_prompt_input;
 mod interactive;
+mod continuity;
 pub use interactive::{interactive_turn, InteractiveTurn};
 mod live_output;
 mod statistics;
