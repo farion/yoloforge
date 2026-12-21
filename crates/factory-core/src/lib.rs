@@ -483,6 +483,14 @@ pub fn implementation_complete(command: &RunnerCommand) -> bool {
             if agent_execution_succeeded(agent))
 }
 
+/// Handoff requires both a completed turn and the Runner's saved snapshot.
+/// A stopped turn can have a snapshot but must be resumed, not reviewed.
+pub fn review_handoff_ready(command: &RunnerCommand) -> bool {
+    implementation_complete(command)
+        && matches!(&command.result, Some(CommandOutput::Agent { agent })
+            if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX))
+}
+
 pub fn agent_execution_succeeded(agent: &AgentProgress) -> bool {
     agent.phase == AgentPhase::Succeeded
         && !agent.summary.starts_with(SESSION_STOPPED_PREFIX)

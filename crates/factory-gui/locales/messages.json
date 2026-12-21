@@ -1133,7 +1133,7 @@
   "Diskussionsaktion abgelehnt. Prüfe, ob die laufende Antwort abgeschlossen ist.": ["Diskussionsaktion abgelehnt. Prüfe, ob die laufende Antwort abgeschlossen ist.", "Discussion action rejected. Check whether the current response has finished."],
   "Die App gleicht die Zustellung automatisch ab.": ["Die App gleicht die Zustellung automatisch ab.", "The app checks delivery automatically."],
   "Der laufende Factory-Prompt wird noch abgeschlossen.": ["Der laufende Factory-Prompt wird noch abgeschlossen.", "Waiting for the current Factory prompt to finish."],
-  "Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein.": ["Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein.", "An OpenCode prompt must finish successfully before handoff."],
+  "Der Runner hat noch keinen abgeschlossenen Review-Snapshot gespeichert.": ["Der Runner hat noch keinen abgeschlossenen Review-Snapshot gespeichert.", "The Runner has not yet saved a completed review snapshot."],
   "Session-Wechsel nicht bestätigt. Details stehen im Log.": ["Session-Wechsel nicht bestätigt. Details stehen im Log.", "Session handoff was not confirmed. See the log for details."],
   "Antwort abgeben": ["Antwort abgeben", "Submit answer"],
   "Antwort nicht bestätigt. Bitte die Zustellung im Log prüfen.": ["Antwort nicht bestätigt. Bitte die Zustellung im Log prüfen.", "Answer not confirmed. Check delivery in the log."],

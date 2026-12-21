@@ -15,10 +15,13 @@ test("interaction statistics respect ephemeral publish and the durable-only batc
   try {
     await writeFile(path.join(directory,"package.json"),'{"type":"module"}');
     await symlink(modules,path.join(directory,"node_modules"));
-    for (const file of ["statistics-runtime.js","statistics-capture.js"])
+    for (const file of ["statistics-runtime.js","statistics-capture.js","event-publication.js"])
       await writeFile(path.join(directory,file),await readFile(new URL(`../runtime/${file}`,import.meta.url)));
     const {Effect,Schema}=await import(pathToFileURL(path.join(modules,"effect/dist/index.js")));
     const {Bus}=await import(pathToFileURL(path.join(modules,"@opencode/core/dist/bus.js")));
+    const {Event:PermissionEvent}=await import(pathToFileURL(path.join(modules,"@opencode/core/dist/permission.js")));
+    const {Event:FormEvent}=await import(pathToFileURL(path.join(modules,"@opencode/core/dist/form.js")));
+    const definitions = [...PermissionEvent.Definitions, ...FormEvent.Definitions];
     const {wrapBus,wrapSession,wrapSnapshot}=await import(pathToFileURL(path.join(directory,"statistics-runtime.js")));
     const interactions=[
       ["form.created",{form:{sessionID:"ses_test",id:"form_answer"}}],
@@ -27,7 +30,7 @@ test("interaction statistics respect ephemeral publish and the durable-only batc
       ["form.cancelled",{sessionID:"ses_test",id:"form_cancel"}],
       ["permission.asked",{sessionID:"ses_test",id:"permission",permission:"shell",patterns:["*"]}],
       ["permission.replied",{sessionID:"ses_test",requestID:"permission",reply:"reject"}],
-    ].map(([type,data])=>[Bus.ephemeral({type,schema:{}}),data,
+    ].map(([type,data])=>[definitions.find(definition=>definition.type===type),data,
       {id:`native:${type}`,metadata:{native:true},global:true}]);
     const durable=Bus.durable({type:"session.revert.staged",
       durable:{aggregate:"sessionID",version:1},schema:{sessionID:Schema.String}});
@@ -60,6 +63,14 @@ test("interaction statistics respect ephemeral publish and the durable-only batc
         }),
       };
       const bus=wrapBus(native);
+      // Reproduce the historical shared failure before exercising the repair:
+      // neither question (Form.Created) nor handoff (Permission.Asked) may be
+      // sent through the durable-only batch API by the host integration.
+      for (const type of ["form.created","permission.asked"]) {
+        const event=interactions.find(([definition])=>definition.type===type);
+        await assert.rejects(Effect.runPromise(native.publishAll([event])),
+          /durable|aggregate/u);
+      }
       for (const args of interactions) {
         assert.equal(args[0].durable,undefined);
         const result=await Effect.runPromise(bus.publish(...args));
@@ -106,7 +117,7 @@ test("statistics host overrides load the pinned server graph without starting se
   try {
     await writeFile(path.join(directory,"package.json"),'{"type":"module"}');
     await symlink(modules,path.join(directory,"node_modules"));
-    for (const file of ["server.js","continuity.js","scope.js","plugin-runtime.js","statistics-runtime.js","statistics-capture.js",
+    for (const file of ["server.js","continuity.js","scope.js","plugin-runtime.js","statistics-runtime.js","statistics-capture.js","event-publication.js",
       "native-runtime.js","native-models.js","native-auth.js","native-scope.js","native-catalog.js"]) {
       await writeFile(path.join(directory,file),await readFile(new URL(`../runtime/${file}`,import.meta.url)));
     }
@@ -119,7 +130,7 @@ test("native wrappers preserve tool results/errors and record shell and revert f
   try {
     await writeFile(path.join(directory,"package.json"),'{"type":"module"}');
     await symlink(modules,path.join(directory,"node_modules"));
-    for (const file of ["statistics-runtime.js","statistics-capture.js"])
+    for (const file of ["statistics-runtime.js","statistics-capture.js","event-publication.js"])
       await writeFile(path.join(directory,file),await readFile(new URL(`../runtime/${file}`,import.meta.url)));
     const { Effect,Schema,Stream,Fiber,Scope,Exit } = await import(pathToFileURL(path.join(modules,"effect/dist/index.js")));
     const {wrapSession,wrapTool,wrapSnapshot,wrapBus,statisticsLog,wrapRipgrep,wrapEnvironment} =

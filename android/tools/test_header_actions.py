@@ -56,6 +56,14 @@ class HeaderActionsTest(unittest.TestCase):
         delivery = (SOURCES / "ActivityDeliveryTransport.kt").read_text(encoding="utf-8")
         self.assertIn("liveConversation?.handoffLink?.visibility = View.GONE", delivery)
 
+    def test_handoff_is_in_session_menu_with_the_same_blockers_and_endpoint(self):
+        source = (SOURCES / "ActivitySessions.kt").read_text(encoding="utf-8")
+        menu = source.split("if (live.controls?.handoff == true)", 1)[1].split(
+            "if (live.ticket != null)", 1)[0]
+        self.assertIn('menu.action("An Factory übergeben"', menu)
+        self.assertIn("sessionWriteBlocker() ?: live.controls!!.handoffBlocked", menu)
+        self.assertIn("setManual(IntentFlow.root(live.run), false)", menu)
+
 
 if __name__ == "__main__":
     unittest.main()

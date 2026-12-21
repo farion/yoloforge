@@ -287,14 +287,15 @@ internal fun sessionControls(
         )
             "In dieser Session läuft noch ein Auftrag."
         else
-            if (!IntentFlow.hasReviewSnapshot(latest)) "Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein." else null
+            if (!IntentFlow.hasReviewSnapshot(latest)) "Der Runner hat noch keinen abgeschlossenen Review-Snapshot gespeichert." else null
     return MainActivity.SessionControls(
         if (manual || canTakeOver && chat) (if (queued) queuedPromptPath(root) else "/v1/commands/" + root + MANUAL_PROMPT) else null,
         blocked,
         if (discussionOpen) ticket else null,
         discussionBlocked,
         canTakeOver && !chat && flow.supports("manual-session-v1"),
-        manual && !discussionOpen,
+        !discussionOpen && (manual || canTakeOver && IntentFlow.field(latest, "state") == "succeeded"
+            && IntentFlow.permits(ticket, "handoff")),
         handoffBlocked
     )
 }
@@ -366,6 +367,11 @@ internal fun MainActivity.bindSessionMenu(header: LinearLayout, live: ActivityCo
                 0,
                 live.controls!!.discussionBlocked,
                 Runnable { discussion(live.controls!!.discussion, "implement") })
+        }
+        if (live.controls?.handoff == true) {
+            menu.action("An Factory übergeben", 0,
+                sessionWriteBlocker() ?: live.controls!!.handoffBlocked,
+                Runnable { setManual(IntentFlow.root(live.run), false) })
         }
         if (live.ticket != null) intentActionMenu(
             menu!!,

@@ -1577,7 +1577,9 @@ impl App {
     }
 
     pub(crate) fn manual_session_idle(&self, root: CommandId) -> bool {
-        self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root)
+        // Turn settlement is independent of manual ownership. A failed native
+        // handoff tool must not hide a successful Factory turn's fallback.
+        self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c| c.session_root() == root)
             && !s.deferred_manual_turns.iter().any(|c| c.session_root() == root && c.state == CommandState::Pending)
             && !s.commands.iter().any(|c| c.session_root() == root
                 && matches!(c.state, CommandState::Pending | CommandState::Accepted))
