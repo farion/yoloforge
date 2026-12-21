@@ -511,6 +511,31 @@ mod tests {
     }
 
     #[test]
+    fn stateless_integration_distinguishes_git_from_agent_and_returns_to_git() {
+        use factory_protocol::project_sync::{Integration,IntegrationStatus};
+        let mut row=Integration {sequence:1,source:"intent".into(),command:Some(CommandId::new()),
+            oid:"a".repeat(40),status:IntegrationStatus::Queued,base:None,resolution:None,result:None,
+            target_confirmed:false,delivery_reason:None,merger_retry_available:false,working:true,blocker:None};
+        for (stage,state,label) in [
+            (IntegrationStatus::Queued,TicketState::IntegrationRetry,"Git Merge"),
+            (IntegrationStatus::Conflict,TicketState::IntegrationAgentMerge,"Agent Merge"),
+            (IntegrationStatus::Proposed,TicketState::IntegrationRetry,"Git Merge"),
+        ] {
+            row.status=stage;
+            assert_eq!(integration_state(&row),state);
+            assert_eq!(state.label_de(),label);
+            assert_eq!(state.label_en(),label);
+            assert_eq!(state.pill_status(),"working");
+            row.working=false;
+            assert_eq!(integration_state(&row),TicketState::IntegrationQueued);
+            row.working=true;
+        }
+        row.status=IntegrationStatus::Conflict;
+        row.blocker=Some("model_missing".into());
+        assert_eq!(integration_state(&row),TicketState::IntegrationModelProblem);
+    }
+
+    #[test]
     fn stateless_integration_failure_is_red_and_clears_after_factory_integration() {
         use factory_protocol::project_sync::{Integration,IntegrationStatus};
         let mut integration=Integration {sequence:1,source:"intent".into(),command:Some(CommandId::new()),
