@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Offline release cache, artifact handoff and product-selection tests."""
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import preflight
+import release_native as native
+
+SPEC = importlib.util.spec_from_file_location(
+    "release_check", Path(__file__).with_name("release-check.py"))
+release = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(release)
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class NativeTests(unittest.TestCase):
+    def fixture_build(self, product="server", fail=False):
+        root = Path(self.directory)
+        source = root / "source"
+        source.mkdir(exist_ok=True)
+        code = source / "fixture.rs"
+        code.write_text("exported source")
+        os.utime(code, (1, 1))
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append(command)
+            self.assertGreater(code.stat().st_mtime, 1)
+            if fail:
+                raise subprocess.CalledProcessError(101, command)
+            if command[0] == "docker":
+                mounts = [command[i + 1] for i, arg in enumerate(command) if arg == "-v"]
+                target = Path(next(value[:-7] for value in mounts if value.endswith(":/build")))
+                self.assertIn("image-sha", command)
+                self.assertNotIn("factory-gui", command)
+                self.assertIn("linux/amd64", command)
+            else:
+                target = Path(kwargs["env"]["CARGO_TARGET_DIR"])
+                self.assertEqual(command[-2:], ["-p", "factory-runner"])
+            (target / "release").mkdir(exist_ok=True)
+            for name in native.PRODUCTS[product]:
+                (target / "release" / name).write_bytes((name + str(len(calls))).encode())
+            return subprocess.CompletedProcess(command, 0)
+
+        return source, calls, run
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.directory = self.temp.name
+        self.env = {"FACTORY_PROJECT_CACHE": self.directory}
+
+    def test_warm_cache_reuses_exact_artifacts_and_cargo_paths_across_commits(self):
+        source, calls, run = self.fixture_build()
+        with patch.object(native, "identity", return_value={"builder": "image-sha"}), \
+                patch.object(native.subprocess, "run", side_effect=run):
+            first = native.build(source, self.directory, "a" * 40, "server", self.env)
+            again = native.build(source, self.directory, "a" * 40, "server", self.env)
+            self.assertEqual(first, again)
+            self.assertEqual(len(calls), 1)
+            second = native.build(source, self.directory, "b" * 40, "server", self.env)
+        mounts = lambda cmd: [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-v"]
+        self.assertEqual(mounts(calls[0]), mounts(calls[1]))
+        self.assertNotEqual(first["directory"], second["directory"])
+        self.assertEqual(native.verify(first, "a" * 40, "server"), Path(first["directory"]))
+        self.assertNotEqual(first["files"], second["files"])
+        self.assertTrue((Path(first["directory"]) / "receipt.json").is_file())
+
+    def test_toolchain_changes_get_separate_caches(self):
+        source, calls, run = self.fixture_build()
+        with patch.object(native, "identity", side_effect=[
+                {"builder": "image-sha", "version": "one"},
+                {"builder": "image-sha", "version": "two"}]), \
+                patch.object(native.subprocess, "run", side_effect=run):
+            first = native.build(source, self.directory, "a" * 40, "server", self.env)
+            second = native.build(source, self.directory, "a" * 40, "server", self.env)
+        self.assertEqual(len(calls), 2)
+        self.assertNotEqual(first["directory"], second["directory"])
+
+    def test_corrupt_missing_and_foreign_artifacts_are_rejected_and_rebuilt(self):
+        source, calls, run = self.fixture_build()
+        with patch.object(native, "identity", return_value={"builder": "image-sha"}), \
+                patch.object(native.subprocess, "run", side_effect=run):
+            receipt = native.build(source, self.directory, "a" * 40, "server", self.env)
+            with self.assertRaises(ValueError):
+                native.verify(receipt, "b" * 40, "server")
+            with self.assertRaises(ValueError):
+                native.verify(receipt, "a" * 40, "local-runner")
+            for damage in ("changed", "missing", "symlink"):
+                binary = Path(receipt["directory"]) / "factoryd"
+                binary.unlink()
+                if damage == "changed":
+                    binary.write_bytes(b"bad")
+                elif damage == "symlink":
+                    binary.symlink_to(source / "fixture.rs")
+                with self.assertRaises(ValueError):
+                    native.verify(receipt, "a" * 40, "server")
+                receipt = native.build(source, self.directory, "a" * 40, "server", self.env)
+                native.verify(receipt, "a" * 40, "server")
+        self.assertEqual(len(calls), 4)
+
+    def test_build_failure_publishes_no_artifact_receipt(self):
+        source, _, run = self.fixture_build(fail=True)
+        with patch.object(native, "identity", return_value={"builder": "image-sha"}), \
+                patch.object(native.subprocess, "run", side_effect=run):
+            with self.assertRaises(subprocess.CalledProcessError):
+                native.build(source, self.directory, "a" * 40, "server", self.env)
+        self.assertEqual(list(Path(self.directory).rglob("receipt.json")), [])
+
+    def test_local_runner_build_uses_host_toolchain_and_only_runner(self):
+        source, calls, run = self.fixture_build("local-runner")
+        with patch.object(native, "identity", return_value={"builder": "host-rustc"}), \
+                patch.object(native.subprocess, "run", side_effect=run):
+            receipt = native.build(source, self.directory, "a" * 40, "local-runner", self.env)
+        self.assertEqual(calls[0][0], "cargo")
+        self.assertEqual(set(receipt["files"]), {"factory-runner"})
+
+    def test_container_image_is_pulled_only_when_missing(self):
+        for missing in (False, True):
+            result = subprocess.CompletedProcess([], int(missing), stdout="image-sha\n")
+            found = subprocess.CompletedProcess([], 0, stdout="image-sha\n")
+            with self.subTest(missing=missing), \
+                    patch.object(native.subprocess, "run",
+                                 side_effect=[result, found, found] if missing else [found]) as run:
+                self.assertEqual(native.identity("server", self.env)["builder"], "image-sha")
+                self.assertEqual(run.call_count, 3 if missing else 1)
+                if missing:
+                    self.assertEqual(run.call_args_list[1].args[0][:2], ["docker", "pull"])
+
+    def test_gate_selects_products_builds_after_tests_and_requires_exact_artifacts(self):
+        commit = "a" * 40
+        source, _, _ = self.fixture_build()
+        build_receipt = {"fixture": True}
+
+        def check(actual, scopes, target, env, **kwargs):
+            self.assertEqual(actual, commit)
+            self.assertEqual(env["YOLOFORGE_RELEASE_PACKAGES"], "factory-runner factoryd")
+            self.assertNotIn("release_build", kwargs)
+            kwargs["release_action"](source, env)
+            return 0
+
+        with patch.object(release, "git", side_effect=[commit, self.directory]), \
+                patch.object(preflight, "check_commit", side_effect=check), \
+                patch.object(native, "build", return_value=build_receipt) as build, \
+                patch("sys.argv", ["release-check.py", "--product", "server"]), \
+                patch("sys.stdout", new_callable=io.StringIO):
+            release.main()
+        self.assertEqual(build.call_count, 1)
+        evidence = json.loads((Path(self.directory) / "yoloforge-release-check.json").read_text())
+        self.assertEqual(evidence["products"], ["server"])
+        for product, accepted in (("server", True), ("local-runner", False)):
+            with self.subTest(product=product), \
+                    patch.object(release, "git", side_effect=[commit, self.directory]), \
+                    patch.object(native, "verify", return_value=source) as verify, \
+                    patch("sys.argv", ["release-check.py", "--require", "--product", product,
+                                       "--binaries", product]), \
+                    patch("sys.stdout", new_callable=io.StringIO) as output:
+                if accepted:
+                    release.main()
+                    self.assertEqual(output.getvalue(), str(source) + "\n")
+                    verify.assert_called_with(build_receipt, commit, product)
+                else:
+                    with self.assertRaises(SystemExit):
+                        release.main()
+
+    def test_failed_checks_do_not_build_or_leave_a_success_receipt(self):
+        proof = Path(self.directory) / "yoloforge-release-check.json"
+        proof.write_text('{"complete":true}')
+        with patch.object(release, "git", side_effect=["a" * 40, self.directory]), \
+                patch.object(preflight, "check_commit", return_value=1), \
+                patch.object(native, "build") as build, \
+                patch("sys.argv", ["release-check.py", "--product", "server"]):
+            with self.assertRaises(SystemExit):
+                release.main()
+        build.assert_not_called()
+        self.assertFalse(proof.exists())
+
+    def test_server_plan_excludes_gui_but_keeps_service_free_domain_tests(self):
+        commands = [command for _, command in preflight.checks(
+            ["native"], packages=["factoryd", "factory-runner"])]
+        for command in commands:
+            self.assertNotIn("factory-gui", command)
+            self.assertNotIn("--workspace", command)
+        self.assertIn(["cargo", "check", "--locked", "-p", "factoryd",
+                       "-p", "factory-runner", "--all-targets"], commands)
+        self.assertTrue(any("factory-core" in command for command in commands))
+        self.assertTrue(any("factoryd" in command and "stateless_" in command for command in commands))
+
+    def test_upload_and_runner_handoff_use_checked_binaries_not_another_build(self):
+        upload = (ROOT / "scripts/build-upload-local.sh").read_text()
+        factory = (ROOT / ".factory/release.sh").read_text()
+        self.assertIn('--binaries server', upload)
+        self.assertIn('--binaries "$binaries"', upload)
+        self.assertNotIn("cargo build", upload)
+        self.assertNotIn("cargo build", factory)
+        self.assertIn("--binaries local-runner", factory)
+        self.assertIn('"$runner_binaries/factory-runner"', factory)
+        for path in [".factory/release.sh", "scripts/deploy-local-main.sh",
+                     "scripts/build-upload-local.sh"]:
+            subprocess.run(["bash", "-n", str(ROOT / path)], check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

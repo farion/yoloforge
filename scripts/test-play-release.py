@@ -220,7 +220,7 @@ else:
         self.assertNotIn("pip", calls)
         self.assertNotIn("android-release.py", calls)
         self.assertNotIn("android_signing.py", calls)
-        self.assertIn("scripts/release-check.py --scope source --scope native --require", calls)
+        self.assertIn("scripts/release-check.py --scope source --scope native --product local-runner --require", calls)
         self.assertNotIn("--scope android", calls)
 
     def test_missing_signing_blocks_only_android_before_prepare_on_both_paths(self):
