@@ -872,6 +872,18 @@ async fn connect_claude_agent(client:&OpenCodeClient,directory:&str,model:&str,c
 #[cfg(test)]
 mod tests {
     #[test]
+    fn storage_and_contract_errors_are_not_reported_as_connection_loss() {
+        use factory_core::CommandKind;
+        let internal=anyhow::anyhow!("tickets_status_check rejected integration_agent_merge")
+            .context("Merger receipt");
+        assert_eq!(super::execution_failure_blocker(&internal,CommandKind::RunAgent,false),"internal_failure");
+        let observation:anyhow::Error=factory_opencode::ObservationReadFailed("connection refused".into()).into();
+        assert_eq!(super::execution_failure_blocker(&observation,CommandKind::RunAgent,false),"opencode_unavailable");
+        assert_eq!(super::execution_failure_blocker(&internal,CommandKind::PrepareWorkspace,false),"workspace_failed");
+        assert_eq!(super::execution_failure_blocker(&internal,CommandKind::RunAgent,true),"claude_agent_unconfigured");
+    }
+
+    #[test]
     fn archive_batches_keep_full_live_tail_and_the_added_prompt_within_message_limit() {
         let messages=(0..17).map(|id|serde_json::json!({"id":format!("msg_{id}"),"text":"native"}))
             .collect::<Vec<_>>();
