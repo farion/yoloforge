@@ -131,9 +131,8 @@ internal fun MainActivity.renderReleaseMenu(data: JSONObject?) {
     val row = releasesMenuRow ?: return
     val running = online && ProjectRelease.hasRunningRelease(data)
     releaseMenuRunning = running
-    row.item = row.item.copy(icon = if (running) R.drawable.ic_gear_six else R.drawable.ic_play,
-        blocked = if (projectId == null) "Wähle zuerst ein Projekt aus." else if (!online) "Keine Verbindung zur Factory." else null,
-        hint = if (running) "Release läuft" else "", working = running)
+    row.item = row.item.withReleaseActivity(running,
+        if (projectId == null) "Wähle zuerst ein Projekt aus." else if (!online) "Keine Verbindung zur Factory." else null)
 }
 
 internal fun MainActivity.renderConnectionHeader() {

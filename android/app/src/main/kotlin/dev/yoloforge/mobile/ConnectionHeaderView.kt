@@ -66,7 +66,7 @@ internal class ConnectionHeaderView(context: Context) : AbstractComposeView(cont
 @Composable
 internal fun ConnectionHeaderScreen(items: List<ConnectionHeader.Item>, open: (String) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columnWidth = maxWidth / 4
+        val columnWidth = (maxWidth / 4).coerceAtMost(64.dp)
         Row(Modifier.horizontalScroll(rememberScrollState()).semantics { contentDescription = "Verbindungsübersicht" }) {
             for (item in items) ConnectionHeaderCard(item, Modifier.width(columnWidth)) { open(item.key()) }
         }
@@ -81,7 +81,7 @@ private fun ConnectionHeaderCard(item: ConnectionHeader.Item, modifier: Modifier
         tooltip = { PlainTooltip { Text(item.hint()) } },
         state = rememberTooltipState(),
     ) {
-        Column(modifier.heightIn(min = 64.dp).semantics {
+        Column(modifier.heightIn(min = 48.dp).semantics {
             contentDescription = item.hint()
             stateDescription = item.sync()?.label ?: ""
         }.clickable(role = Role.Button, onClick = open).padding(horizontal = 3.dp, vertical = 4.dp),
@@ -89,8 +89,10 @@ private fun ConnectionHeaderCard(item: ConnectionHeader.Item, modifier: Modifier
             Icon(painterResource(item.icon()), null, Modifier.size(16.dp), tint = Color(item.color()))
             Box(Modifier.padding(vertical = 2.dp).size(16.dp, 4.dp)
                 .background(item.sync()?.let { Color(it.color()) } ?: Color.Transparent))
-            Text(item.name(), color = Color(item.color()), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(item.detail(), color = Color(FactoryStyle.MUTED), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.name(), color = Color(FactoryStyle.TEXT), fontSize = 10.sp, lineHeight = 12.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.detail(), color = Color(FactoryStyle.MUTED), fontSize = 9.sp, lineHeight = 11.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

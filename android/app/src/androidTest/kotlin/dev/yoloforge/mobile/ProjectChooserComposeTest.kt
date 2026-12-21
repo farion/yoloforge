@@ -7,6 +7,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -60,5 +64,26 @@ class ProjectChooserComposeTest {
             .captureToImage().toPixelMap()
         assertEquals(0xff1267a9.toInt(), pixels[pixels.width / 2, pixels.height / 2].toArgb())
         compose.onNodeWithContentDescription(OverviewAttention.QUESTIONS.hint, useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun dropdownIsWiderThanTheTriggerAndMissingLogosKeepTheirSlot() {
+        val logo = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
+        compose.setContent {
+            YoloTheme {
+                Box(Modifier.width(180.dp)) {
+                    ProjectChooserScreen(listOf(ProjectChoice("one", "Mit Logo", logo),
+                        ProjectChoice("two", "Ohne Logo")), "one", { true }, {})
+                }
+            }
+        }
+        val trigger = compose.onNodeWithTag("project-chooser").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("project-chooser").performClick()
+        val popup = compose.onNodeWithTag("project-options").fetchSemanticsNode().boundsInRoot
+        assertTrue(popup.width > trigger.width)
+        val withLogo = compose.onNodeWithTag("project-label-one", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val withoutLogo = compose.onNodeWithTag("project-label-two", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        assertEquals(withLogo.left, withoutLogo.left, .5f)
     }
 }
