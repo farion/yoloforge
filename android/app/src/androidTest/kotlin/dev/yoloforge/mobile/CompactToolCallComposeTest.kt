@@ -1,0 +1,61 @@
+package dev.yoloforge.mobile
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class CompactToolCallComposeTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun headerTextDoesNotMoveWhenTheSpinnerStartsOrStops() {
+        val state = mutableStateOf(TranscriptDisclosureState(
+            AnnotatedString("1 Tool"), false, false, false, null, "", activityGroup = true))
+        compose.setContent {
+            Box(Modifier.width(300.dp)) { YoloTheme { TranscriptDisclosureScreen(state.value) {} } }
+        }
+        val original = compose.onNodeWithText("1 Tool").fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { state.value = state.value.copy(active = true) }
+        assertEquals(original, compose.onNodeWithText("1 Tool").fetchSemanticsNode().boundsInRoot)
+        compose.runOnIdle { state.value = state.value.copy(active = false, open = true) }
+        assertEquals(original, compose.onNodeWithText("1 Tool").fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test fun runningAndFailedCallsOpenFromTheirOnlyLineAndEllipsisTracksWidth() {
+        val width = mutableStateOf(240)
+        val call = mutableStateOf(CompactToolCall("shell", "very long command ".repeat(40), "running"))
+        var opened = 0
+        compose.setContent {
+            Box(Modifier.width(width.value.dp)) {
+                YoloTheme { CompactToolCallScreen(call.value, call.value.status == "running") { opened++ } }
+            }
+        }
+        fun layout(): TextLayoutResult {
+            val result = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(call.value.input).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
+            return result.single()
+        }
+        val narrow = layout()
+        assertEquals(1, narrow.lineCount)
+        assertTrue(narrow.isLineEllipsized(0))
+        compose.onNodeWithText("shell").performClick()
+        compose.runOnIdle { width.value = 320; call.value = call.value.copy(status = "error") }
+        val wide = layout()
+        assertEquals(1, wide.lineCount)
+        assertTrue(wide.isLineEllipsized(0))
+        assertTrue(wide.size.width > narrow.size.width)
+        compose.onNodeWithText("shell").performClick()
+        compose.runOnIdle { assertEquals(2, opened) }
+    }
+}

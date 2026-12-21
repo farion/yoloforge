@@ -1,0 +1,122 @@
+   Compiling factory-gui v0.2.127 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/638701a8b1384d6892f4664ba507f15f/crates/factory-gui)
+    Finished `test` profile [unoptimized] target(s) in 19.40s
+     Running unittests src/main.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/87a61ca993b36b9c7151884d9aea686cafdc7b7db107c28628af36d6bf381a55/debug/deps/yoloforge_gui-c6b58e0d7afd1647)
+
+running 1 test
+anchor layout=false prior=None follow=false passive=true activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=true prior=Some((6A54, 8.0)) follow=false passive=true activity=false revision=(17525134389196060695, 1143926784) selecting=false
+anchor layout=true prior=Some((6A54, 8.0)) follow=false passive=true activity=false revision=(17525134389196060695, 1143929344) selecting=false
+anchor layout=false prior=None follow=false passive=true activity=false revision=(17525134389196060695, 1143929344) selecting=false
+anchor layout=true prior=Some((6A54, 8.0)) follow=false passive=true activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+anchor layout=false prior=None follow=false passive=false activity=false revision=(17525134389196060695, 1143930880) selecting=false
+
+thread 'tests::opencode_selects_past_both_viewport_edges_without_drag_scrolling_inside' (1587559) panicked at crates/factory-gui/src/tests.rs:14261:9:
+continuous edge scroll (-1)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test tests::opencode_selects_past_both_viewport_edges_without_drag_scrolling_inside ... FAILED
+
+failures:
+
+failures:
+    tests::opencode_selects_past_both_viewport_edges_without_drag_scrolling_inside
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 919 filtered out; finished in 0.39s
+
+error: test failed, to rerun pass `-p factory-gui --bin yoloforge-gui`

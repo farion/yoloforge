@@ -3645,6 +3645,7 @@ impl App {
         }
         // A second layout pass must not replay interaction with the question or composer.
         let passive_frame = ui.input(|input| !input.pointer.any_down()
+            && input.smooth_scroll_delta == egui::Vec2::ZERO
             && input.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))));
         let merger_tab=self.tabs[index].merger;
         let show_handoff = !merger_tab && integrator.is_none() && discussion_decision.is_none()
@@ -3835,14 +3836,10 @@ impl App {
             && (archive_loading || !archive_ready && !awaiting_session
                 && !direct.as_ref().is_some_and(|d| d.selection.is_none()));
         let list_key = integrator.map_or_else(|| format!("archive/{root}"), |ticket| format!("intent-integrator/{ticket}"));
+        let content_revision = hash_of(rows.iter().map(conversation::TranscriptRow::key).collect::<Vec<_>>());
         let mut list = self.take_list(
             &list_key,
-            hash_of(
-                rows
-                    .iter()
-                    .map(conversation::TranscriptRow::key)
-                    .collect::<Vec<_>>(),
-            ),
+            content_revision,
         );
         // A solid scrollbar animates the available width and makes the virtual
         // list remeasure and restore its scroll position on successive frames.
@@ -3869,9 +3866,16 @@ impl App {
             .stick_to_bottom(follow && !selecting);
         let display_rows = conversation::display_rows_with_execution(&rows, show_versions, self.snapshot.as_deref());
         let anchor_id = ui.make_persistent_id(("session-history-anchor", root));
-        let prior_anchor = if history_prepended && !jump_to_end {
+        let layout_revision = content_revision;
+        let layout_changed = ui.data_mut(|data| {
+            let previous = data.get_temp::<u64>(anchor_id.with("layout-revision"));
+            data.insert_temp(anchor_id.with("layout-revision"), layout_revision);
+            previous.is_some_and(|previous| previous != layout_revision)
+        });
+        let prior_anchor = if (history_prepended || layout_changed && !follow && passive_frame) && !jump_to_end && !activity_layout {
             ui.data(|data| data.get_temp::<Option<(egui::Id, f32)>>(anchor_id)).flatten()
         } else { None };
+        let scroll = if prior_anchor.is_some() { scroll.animated(false) } else { scroll };
         let mut next_anchor = None;
         #[cfg(test)]
         let mut row_positions = Vec::new();
@@ -3920,7 +3924,7 @@ impl App {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
                 if next_anchor.is_none() && ui.next_widget_position().y > visible.top() && top < visible.bottom() {
-                    next_anchor = Some((display_rows[index].anchor_key(show_versions), top - visible.top()));
+                    next_anchor = Some(conversation::history_row_anchor(ui, &display_rows[index], show_versions, top, visible));
                 }
                 1
             });
@@ -4044,13 +4048,15 @@ impl App {
             // frame. The existing prepend anchor keeps native rows in place.
             load_older=true;
         }
-        if !awaiting_session && !toggled_activity && over_transcript && wheel != 0.0 {
+        if !awaiting_session && !toggled_activity && over_transcript
+            && (wheel != 0.0 || ui.input(|input| input.pointer.any_down())) {
             self.tabs[index].follow = scroll.state.offset.y + scroll.inner_rect.height()
-                >= scroll.content_size.y - 4.0;
+                >= scroll.content_size.y - 0.5;
         }
         conversation::settle_transcript_end(ui.ctx(), &scroll, self.tabs[index].follow && follow,
             passive_frame && !history_prepended && !toggled_activity && new_prompt.is_none());
         self.put_list(list_key, list);
+        let next_anchor = next_anchor.map(|(key, y)| (key, y - (scroll.state.offset.y - scroll.inner)));
         ui.data_mut(|data| data.insert_temp(anchor_id, next_anchor));
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-row-positions"), row_positions));

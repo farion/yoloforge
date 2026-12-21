@@ -18,9 +18,11 @@ internal object TranscriptAnchors {
     fun capture(messages: ViewGroup, scroll: ScrollView): Anchor? {
         for (i in 0 until messages.childCount) {
             val child = messages.getChildAt(i)
-            val key = child.tag ?: continue
             val y = relativeY(child, scroll)
-            if (y + child.height > 0 && y < scroll.height) return Anchor(key, y)
+            if (y + child.height > 0 && y < scroll.height) {
+                (child as? ViewGroup)?.let { capture(it, scroll) }?.let { return it }
+                child.tag?.let { return Anchor(it, y) }
+            }
         }
         return null
     }
@@ -34,11 +36,21 @@ internal object TranscriptAnchors {
         complete: Consumer<Boolean>,
     ) {
         OneShotPreDrawListener.add(scroll) {
-            val child = if (current.asBoolean) messages.findViewWithTag<View>(anchor.key()) else null
+            val child = if (current.asBoolean) find(messages, anchor.key()) else null
             if (child != null) scroll.scrollBy(0, relativeY(child, scroll) - anchor.y())
             complete.accept(child != null)
         }
         scroll.invalidate()
+    }
+
+    private fun find(parent: ViewGroup, key: Any): View? {
+        parent.findViewWithTag<View>(key)?.let { return it }
+        for (i in 0 until parent.childCount) {
+            val child = parent.getChildAt(i)
+            if (child is TranscriptDisclosure && child.containsAnchor(key)) return child
+            if (child is ViewGroup) find(child, key)?.let { return it }
+        }
+        return null
     }
 
     @JvmStatic
