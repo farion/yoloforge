@@ -30,6 +30,19 @@ def function(path, name):
 
 
 class ReadBoundaries(unittest.TestCase):
+    def test_sync_exports_release_database_before_filesystem_and_coalesce_duplicate_work(self):
+        path = "crates/factoryd/src/store/project_sync.rs"
+        download = function(path, "sync_download")
+        self.assertLess(download.index("drop(db)"), download.index("self.sync_repo("))
+        self.assertLess(download.index("drop(db)"), download.index("download_bundle("))
+        wrapper = function(path, "download_bundle")
+        self.assertIn("sync_download_cache::get(", wrapper)
+        builder = function(path, "build_download_bundle")
+        self.assertNotIn("ancestor(", builder)
+        self.assertIn('"rev-parse","--verify","--quiet"', builder)
+        self.assertIn('"pack.threads=1"', builder)
+        self.assertIn('"pack.windowMemory=32m"', builder)
+
     def test_native_inventory_matches_open_message_metadata_without_opening_the_envelope(self):
         scratch = "/tmp/opencode" if Path("/tmp/opencode").is_dir() else None
         with tempfile.TemporaryDirectory(dir=scratch) as directory:

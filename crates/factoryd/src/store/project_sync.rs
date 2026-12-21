@@ -49,6 +49,36 @@ mod tests {
     }
 
     #[test]
+    fn stateless_sync_bundle_supports_receiver_only_and_diverged_delta_bases() {
+        let source=tempfile::tempdir().unwrap();
+        let repo=source.path();
+        checked(repo,&["init","--bare"]).unwrap();
+        let tree=checked(repo,&["mktree"]).unwrap();
+        let root=checked(repo,&["commit-tree",&tree,"-m","root"]).unwrap();
+        let head=checked(repo,&["commit-tree",&tree,"-p",&root,"-m","head"]).unwrap();
+        let fork=checked(repo,&["commit-tree",&tree,"-p",&root,"-m","fork"]).unwrap();
+        let missing="0".repeat(40);
+        for from in [&root,&fork,&missing] {
+            let receiver=tempfile::tempdir().unwrap();
+            checked(receiver.path(),&["init","--bare"]).unwrap();
+            if from!=&missing {
+                let seed=source.path().join(format!("{from}.bundle"));
+                checked(repo,&["update-ref","refs/heads/seed",from]).unwrap();
+                checked(repo,&["bundle","create",seed.to_str().unwrap(),"refs/heads/seed"]).unwrap();
+                checked(receiver.path(),&["bundle","unbundle",seed.to_str().unwrap()]).unwrap();
+            }
+            let (directory,_,bytes)=download_bundle(repo,&head,Some(from)).unwrap();
+            assert!(bytes>0);
+            let path=directory.path().join("base.bundle");
+            checked(receiver.path(),&["bundle","verify",path.to_str().unwrap()]).unwrap();
+            checked(receiver.path(),&["bundle","unbundle",path.to_str().unwrap()]).unwrap();
+            assert_eq!(checked(receiver.path(),&["cat-file","-t",&head]).unwrap(),"commit");
+            assert_eq!(checked(repo,&["bundle","list-heads",path.to_str().unwrap()]).unwrap(),
+                format!("{head} refs/factory/commits/{head}"));
+        }
+    }
+
+    #[test]
     fn stateless_commit_distance_counts_the_two_sides_of_real_git_history() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();

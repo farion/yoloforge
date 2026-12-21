@@ -121,6 +121,32 @@ mod tests {
     }
 
     #[test]
+    fn stateless_unrelated_exports_cannot_multiply_pack_memory_and_io() {
+        let cache=Cache::default();
+        let active=AtomicUsize::new(0);
+        let peak=AtomicUsize::new(0);
+        let start=std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            let threads=(0..4).map(|key| {
+                let (cache,active,peak,start)=(&cache,&active,&peak,&start);
+                scope.spawn(move || {
+                    start.wait();
+                    cache.get(Path::new("/repo"),&key.to_string(),None,|| {
+                        let running=active.fetch_add(1,Ordering::SeqCst)+1;
+                        peak.fetch_max(running,Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        let result=artifact();
+                        active.fetch_sub(1,Ordering::SeqCst);
+                        result
+                    }).unwrap();
+                })
+            }).collect::<Vec<_>>();
+            for thread in threads {thread.join().unwrap();}
+        });
+        assert_eq!(peak.load(Ordering::SeqCst),1);
+    }
+
+    #[test]
     fn stateless_sync_export_cache_is_bounded_and_eviction_keeps_existing_stream_alive() {
         let cache=Cache::default();
         let (directory,mut file,_)=cache.get(Path::new("/repo"),"first",None,artifact).unwrap();
