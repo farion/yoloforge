@@ -157,6 +157,15 @@ internal fun MainActivity.discussionPromptBlocker(flow: IntentFlow): String? {
 }
 
 internal fun MainActivity.completedPromptBlocker(flow: IntentFlow, capability: String?): String? {
+    return completedPromptBlocker(flow, capability, online, intentStateIncompatible)
+}
+
+internal fun completedPromptBlocker(
+    flow: IntentFlow,
+    capability: String?,
+    online: Boolean,
+    intentStateIncompatible: Boolean
+): String? {
     if (intentStateIncompatible) return IncompatibleServer().message
     if (!online) return "Keine Verbindung zur Factory."
     return if (flow.supports(capability)) null else "Die Factory-Version unterstützt diese Aktion noch nicht."
@@ -166,6 +175,15 @@ internal fun MainActivity.sessionControls(
     flow: IntentFlow,
     shown: JSONObject?,
     ticket: JSONObject?
+): SessionControls = sessionControls(flow, shown, ticket, online, intentStateIncompatible, ::sessionClosed)
+
+internal fun sessionControls(
+    flow: IntentFlow,
+    shown: JSONObject?,
+    ticket: JSONObject?,
+    online: Boolean,
+    intentStateIncompatible: Boolean,
+    sessionClosed: (JSONObject) -> Boolean
 ): SessionControls {
     var ticket = ticket
     val root = IntentFlow.root(shown)
@@ -178,7 +196,7 @@ internal fun MainActivity.sessionControls(
         && (shown == null || IntentFlow.discussion(shown))
     ) return MainActivity.SessionControls(
         discussionPromptPath(ticket),
-        discussionPromptBlocker(flow)!!,
+        completedPromptBlocker(flow, "intent-discussion-prompt-v1", online, intentStateIncompatible),
         null,
         null,
         false,
@@ -191,7 +209,7 @@ internal fun MainActivity.sessionControls(
         )
     ) return MainActivity.SessionControls(
         implementationPromptPath(ticket),
-        completedPromptBlocker(flow, "intent-implementation-prompt-v1")!!,
+        completedPromptBlocker(flow, "intent-implementation-prompt-v1", online, intentStateIncompatible),
         null,
         null,
         false,
@@ -272,7 +290,7 @@ internal fun MainActivity.sessionControls(
             if (!IntentFlow.hasReviewSnapshot(latest)) "Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein." else null
     return MainActivity.SessionControls(
         if (manual || canTakeOver && chat) (if (queued) queuedPromptPath(root) else "/v1/commands/" + root + MANUAL_PROMPT) else null,
-        blocked!!,
+        blocked,
         if (discussionOpen) ticket else null,
         discussionBlocked,
         canTakeOver && !chat && flow.supports("manual-session-v1"),

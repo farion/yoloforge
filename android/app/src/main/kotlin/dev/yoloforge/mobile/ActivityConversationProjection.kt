@@ -201,7 +201,7 @@ internal fun ActivityConversation.update(
                             && flow.supports("intent-discussion-prompt-v1")
                         ) discussionPromptPath(ticket) else null
                     updateEditor(
-                        path!!,
+                        path,
                         path,
                         if (reopeningRevision > 0) reopeningBlocker() else discussionPromptBlocker(
                             flow
