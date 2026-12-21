@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -107,7 +108,8 @@ internal fun WorkCardScreen(
             Column(Modifier.fillMaxWidth()
                 .workCardSurface(card.color)
                 .clickable(onClick = open).semantics { contentDescription = card.title }.padding(12.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
                     if (card.status.isNotEmpty()) androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
                         ComposeStatusPill(
                             if (card.reference.isEmpty()) card.status else "${card.reference}: ${card.status}", card.color,
