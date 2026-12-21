@@ -57,6 +57,7 @@ pub struct DurableSnapshot {
     pub project_sync: std::collections::BTreeMap<ProjectId, factory_protocol::project_sync::State>,
     pub release_failures: Vec<factory_protocol::releases::FailureNotice>,
     pub intent_routing_commands: std::collections::BTreeMap<TicketId, CommandId>,
+    pub intent_integration_activity: std::collections::BTreeMap<TicketId, factory_protocol::desktop_reads::IntegrationPreview>,
     pub manual_sessions: Vec<CommandId>,
     pub prompt_deliveries: Vec<PromptDeliveryState>,
     pub deferred_manual_turns: Vec<RunnerCommand>,

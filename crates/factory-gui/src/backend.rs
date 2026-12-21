@@ -1492,6 +1492,9 @@ mod indexed_reads_tests {
         pages[4].rows.retain(|row| row.created_unix_ms <= 4);
         let oldest = pages[4].rows.last().unwrap().id;
         pages[4].snapshot.intent_routing_commands.insert(oldest, older);
+        let activity=desktop_reads::IntegrationPreview {command:Some(older),
+            git_commands:vec!["$ git merge-tree base source".into()]};
+        pages[4].snapshot.intent_integration_activity.insert(oldest,activity.clone());
         pages[4].next = None;
         let mut pages = pages.into_iter();
         let (board, _) = read_desktop_view(&query, |request| {
@@ -1501,6 +1504,7 @@ mod indexed_reads_tests {
         assert_eq!(board.rows.len(), 100, "overlapping rows must not be duplicated");
         assert!(board.rows.iter().any(|row| row.id == oldest));
         assert_eq!(board.snapshot.intent_routing_commands[&oldest], older);
+        assert_eq!(board.snapshot.intent_integration_activity[&oldest], activity);
         assert!(board.next.is_none() && board.previous.is_none());
         assert_eq!(requests[0], query);
         assert_eq!(requests[1..].iter().map(|q| q.before_key.unwrap()).collect::<Vec<_>>(), [76, 52, 28, 4]);
