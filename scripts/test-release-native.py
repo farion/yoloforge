@@ -117,6 +117,17 @@ class NativeTests(unittest.TestCase):
                 native.build(source, self.directory, "a" * 40, "server", self.env)
         self.assertEqual(list(Path(self.directory).rglob("receipt.json")), [])
 
+    def test_invalid_cached_receipts_are_rebuilt_not_left_stuck(self):
+        source, calls, run = self.fixture_build()
+        with patch.object(native, "identity", return_value={"builder": "image-sha"}), \
+                patch.object(native.subprocess, "run", side_effect=run):
+            receipt = native.build(source, self.directory, "a" * 40, "server", self.env)
+            for content in ("{broken", "null", "[]", '{"files":null}'):
+                (Path(receipt["directory"]) / "receipt.json").write_text(content)
+                receipt = native.build(source, self.directory, "a" * 40, "server", self.env)
+                native.verify(receipt, "a" * 40, "server")
+        self.assertEqual(len(calls), 5)
+
     def test_local_runner_build_uses_host_toolchain_and_only_runner(self):
         source, calls, run = self.fixture_build("local-runner")
         with patch.object(native, "identity", return_value={"builder": "host-rustc", "target": "fixture-host"}), \

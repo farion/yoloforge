@@ -50,10 +50,14 @@ def identity(product, env, source=None):
 
 
 def verify(receipt, commit, product):
-    if (receipt.get("policy") != POLICY or receipt.get("commit") != commit
+    if (not isinstance(receipt, dict)
+            or receipt.get("policy") != POLICY or receipt.get("commit") != commit
             or receipt.get("product") != product
+            or not isinstance(receipt.get("files"), dict)
             or set(receipt.get("files", {})) != set(PRODUCTS[product])):
         raise ValueError("Release artifact receipt does not match commit/product")
+    if not isinstance(receipt.get("directory"), str):
+        raise ValueError("Release artifact directory is missing")
     directory = Path(receipt["directory"])
     if not directory.is_absolute():
         raise ValueError("Release artifacts must have an absolute path")
@@ -77,8 +81,8 @@ def build(source, common, commit, product, env):
         destination = cache / "artifacts" / commit
         receipt_path = destination / "receipt.json"
         if receipt_path.is_file():
-            receipt = json.loads(receipt_path.read_text())
             try:
+                receipt = json.loads(receipt_path.read_text())
                 verify(receipt, commit, product)
                 return receipt
             except (ValueError, OSError):

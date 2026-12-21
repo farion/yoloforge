@@ -35,6 +35,8 @@ def main():
     common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
     proof = common / "yoloforge-release-check.json"
     scopes = tuple(scope for scope in preflight.SCOPES if scope in (args.scope or preflight.SCOPES))
+    if products and "native" not in scopes:
+        parser.error("--product requires the native verification scope")
     if args.require:
         evidence = json.loads(proof.read_text()) if proof.is_file() else {}
         if (evidence.get("commit") != commit or evidence.get("policy") != POLICY
