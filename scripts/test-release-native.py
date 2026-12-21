@@ -20,6 +20,7 @@ SPEC.loader.exec_module(release)
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@unittest.skipUnless(os.name == "posix", "Release builders run on POSIX runners (native or WSL)")
 class NativeTests(unittest.TestCase):
     def fixture_build(self, product="server", fail=False):
         root = Path(self.directory)
