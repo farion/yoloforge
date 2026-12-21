@@ -23,6 +23,7 @@ internal class ActivityHeader(context: Context) : LinearLayout(context) {
     @JvmField val project = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
     @JvmField val heading = HeaderTitleView(context)
     @JvmField var back: View? = null
+    internal var navigation: View? = null
 
     interface Actions {
         fun navigation()
@@ -39,9 +40,11 @@ internal class ActivityHeader(context: Context) : LinearLayout(context) {
     fun bind(title: String, conversation: Boolean, policy: ActivityHeaderActions, backAction: Runnable?, actions: Actions) {
         removeAllViews()
         back = null
+        navigation = null
         if (backAction != null) {
             back = button(R.drawable.ic_arrow_left, "Zurück", backAction)
-        } else if (policy.navigation) button(R.drawable.ic_menu, "Navigation öffnen", actions::navigation)
+            navigation = back
+        } else if (policy.navigation) navigation = button(R.drawable.ic_menu, "Navigation öffnen", actions::navigation)
         else addView(CollectionContent(context).apply {
             show(emptyList()) {
                 androidx.compose.material3.Icon(

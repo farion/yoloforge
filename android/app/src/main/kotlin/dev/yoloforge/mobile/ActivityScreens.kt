@@ -86,6 +86,7 @@ internal fun MainActivity.screen(
         releaseOutput = null
     }
     releaseList = null
+    chatListShell = null
     newReleaseButton = null
     syncPage = null
     syncPageProject = null

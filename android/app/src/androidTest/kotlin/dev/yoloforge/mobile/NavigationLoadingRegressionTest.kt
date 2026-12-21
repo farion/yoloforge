@@ -1,0 +1,117 @@
+package dev.yoloforge.mobile
+
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class NavigationLoadingRegressionTest {
+    @Test fun sectionReadStartsWithItsFinalNavigationIconAndKeepsItUsable() {
+        withActivity { activity ->
+            activity.snapshot = JSONObject()
+                .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
+                .put("projects", JSONArray().put(JSONObject().put("id", "project").put("name", "Project")))
+            activity.projectId = "project"
+            for ((view, section) in listOf("tasks" to Section.INTENTS, "sessions" to Section.SESSIONS,
+                "overview" to Section.OVERVIEW, "infrastructure" to Section.INFRASTRUCTURE)) {
+                activity.section = section
+                assertFalse(activity.scopedView(view, "", "directs", false, "active", Runnable {}))
+                assertNull(activity.screenHeader.back)
+                val navigation = activity.screenHeader.navigation as NavigationActionView
+                assertEquals(R.drawable.ic_menu, navigation.icon)
+                assertNull(navigation.loadingReason)
+                assertNotNull(activity.loading)
+                activity.cancelNavigationLoad()
+            }
+        }
+    }
+
+    @Test fun newlyCreatedChatWithoutCommandOpensWithoutCrashing() {
+        withActivity { activity ->
+            val direct = JSONObject().put("id", "new-chat").put("project_id", "project")
+                .put("state", "open")
+            activity.snapshot = JSONObject()
+                .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
+                .put("_query", JSONObject().put("direct", "new-chat"))
+                .put("directs", JSONArray().put(direct))
+            activity.online = false
+            activity.intentStateIncompatible = false
+            activity.directSession(direct)
+            assertNotNull(activity.liveConversation)
+            val live = requireNotNull(activity.liveConversation)
+            assertNull(live.run)
+            assertTrue(activity.pageBody is ConversationViewport)
+            activity.vault.put("credentials", JSONObject().put("base", "http://127.0.0.1:1").put("token", "test"))
+            activity.renderDirectOptions(live, "/v1/directs/new-chat/prompt",
+                listOf(JSONObject().put("id", "runner").put("name", "Runner")), "", DirectOptions())
+            assertNotNull(live.editor)
+            assertNotNull(live.initialOptionsView)
+        }
+    }
+
+    @Test fun chatFilterReadAndResponseKeepTheSameHeaderAndTabs() {
+        withActivity { activity ->
+            activity.snapshot = JSONObject()
+                .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
+                .put("projects", JSONArray().put(JSONObject().put("id", "project").put("name", "Project")))
+            activity.projectId = "project"
+            activity.sessionList()
+            activity.cancelNavigationLoad()
+            val header = activity.screenHeader
+            val shell = requireNotNull(activity.chatListShell)
+            val filters = shell.filters
+            val generation = activity.generation
+            activity.snapshot!!.put("_query", JSONObject(activity.viewQuery.toString()))
+            activity.sessionList()
+            activity.sessionArchive = true
+            activity.sessionList()
+            activity.cancelNavigationLoad()
+            assertSame(header, activity.screenHeader)
+            assertSame(shell, activity.chatListShell)
+            assertSame(filters, activity.chatListShell!!.filters)
+            assertEquals(generation, activity.generation)
+            assertNull(activity.loading)
+            assertTrue(shell.rows.getChildAt(0) is ContentSkeleton)
+            activity.snapshot!!.put("_query", JSONObject(activity.viewQuery.toString()))
+            activity.sessionList()
+            assertSame(header, activity.screenHeader)
+            assertSame(filters, requireNotNull(activity.chatListShell).filters)
+            assertFalse(shell.rows.getChildAt(0) is ContentSkeleton)
+            activity.selectProject("another-project")
+            assertNull(activity.chatListShell)
+        }
+    }
+
+    @Test fun chatWithoutProjectReplacesItsLoadingRowsInsteadOfAppendingMessages() {
+        withActivity { activity ->
+            activity.snapshot = JSONObject()
+                .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
+                .put("projects", JSONArray().put(JSONObject().put("id", "project")))
+            activity.projectId = null
+            activity.sessionList()
+            activity.cancelNavigationLoad()
+            activity.snapshot!!.put("_query", JSONObject(activity.viewQuery.toString()))
+            repeat(2) { activity.sessionList() }
+            assertEquals(1, activity.page.childCount)
+            assertEquals(1, requireNotNull(activity.chatListShell).rows.childCount)
+        }
+    }
+
+    private fun withActivity(test: (MainActivity) -> Unit) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val vault = Vault(context)
+        val previous = vault.get("credentials")
+        try {
+            vault.put("credentials", null)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    test(activity)
+                }
+            }
+        } finally {
+            vault.put("credentials", previous)
+        }
+    }
+}

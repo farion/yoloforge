@@ -53,7 +53,7 @@ internal class ChatStartOptionsView private constructor(
         require(models.isNotEmpty() && model in models.indices)
         val view = ComposeView(parent.context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
-            setContent { Content() }
+            setContent { this@ChatStartOptionsView.Content() }
         }
         parent.addView(view, LinearLayout.LayoutParams(-1, -2))
     }

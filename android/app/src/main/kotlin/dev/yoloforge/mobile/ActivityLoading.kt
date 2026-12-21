@@ -17,7 +17,7 @@ internal fun MainActivity.loading(active: Boolean) {
         loading = null
     }
     if (!active) return
-    loading = PageLoadingOverlay(frame, surface, screenHeader, headerBack)
+    loading = PageLoadingOverlay(frame, surface, screenHeader, screenHeader.navigation)
 }
 
 internal fun MainActivity.cancelNavigationLoad() {
@@ -60,7 +60,7 @@ internal fun MainActivity.contentLoading(reason: String?) {
         "OpenCode", "Intent" -> ContentSkeleton.Kind.HISTORY
         else -> ContentSkeleton.Kind.ROWS
     }
-    loading = PageLoadingOverlay(frame, surface, screenHeader, headerBack, kind)
+    loading = PageLoadingOverlay(frame, surface, screenHeader, screenHeader.navigation, kind)
     loading!!.reason(reason)
     FactoryStyle.actionAvailability(loading!!, reason, null)
 }

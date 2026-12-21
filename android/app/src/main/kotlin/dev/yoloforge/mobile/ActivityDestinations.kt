@@ -45,6 +45,7 @@ internal fun MainActivity.separateSyncStatus(): Boolean {
 
 internal fun MainActivity.selectProject(project: String?) {
     if (projectId != project) {
+        chatListShell = null
         overviewScrolls = null
         overviewMotion = null
         Arrays.fill(overviewScrollY, 0)
