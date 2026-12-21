@@ -53,15 +53,48 @@ async fn archive_execution(store: &Store, client: &OpenCodeClient, execution: &E
     if !complete {
         include_live_prompt(client,&session,&agent_message_id(command.id),&mut messages).await?;
     }
-    store.report_archive(command.runner_id,command.id,ReportArchive {
-        ownership_epoch:command.ownership_epoch,
-        batch:ArchiveBatch {session_id:session,revision:execution.archive_revision+1,
-            captured_unix_ms:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64,
-            messages,final_scan_complete:complete && next.is_none()},
-    }).map_err(store_error)?;
+    let captured=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
+    for batch in archive_batches(&session,execution.archive_revision,captured,messages,
+        complete && next.is_none(),8 * 1024 * 1024)? {
+        store.report_archive(command.runner_id,command.id,ReportArchive {
+            ownership_epoch:command.ownership_epoch,batch,
+        }).map_err(store_error)?;
+    }
+    // Advance the native cursor only after every chunk was accepted. On a
+    // partial failure the next pass reloads the durable archive revision and
+    // replays this page; unchanged messages are deduplicated by the Store.
     store.factory_merger_receipt(command.id,true,
         next.as_deref(),blocker).map_err(store_error)?;
     Ok(())
+}
+
+fn archive_batches(session:&str,previous_revision:u64,captured:u64,
+    messages:Vec<serde_json::Value>,complete:bool,max_bytes:usize) -> Result<Vec<ArchiveBatch>> {
+    let mut batches=vec![];
+    let mut batch=ArchiveBatch {session_id:session.into(),
+        revision:previous_revision.checked_add(1).context("Archive revision overflow")?,
+        captured_unix_ms:captured,messages:vec![],final_scan_complete:false};
+    let mut bytes=serde_json::to_vec(&batch)?.len();
+    ensure!(bytes<=max_bytes,"Archive envelope exceeds batch byte limit");
+    for message in messages {
+        let size=serde_json::to_vec(&message)?.len();
+        let comma=usize::from(!batch.messages.is_empty());
+        if !batch.messages.is_empty() && (batch.messages.len()==16 || bytes+comma+size>max_bytes) {
+            let revision=batch.revision.checked_add(1).context("Archive revision overflow")?;
+            batches.push(batch);
+            batch=ArchiveBatch {session_id:session.into(),revision,captured_unix_ms:captured,
+                messages:vec![],final_scan_complete:false};
+            bytes=serde_json::to_vec(&batch)?.len();
+        }
+        let comma=usize::from(!batch.messages.is_empty());
+        ensure!(bytes+comma+size<=max_bytes,"Single native message exceeds archive batch byte limit");
+        ensure!(batch.revision<=i64::MAX as u64,"Archive revision exceeds database range");
+        bytes+=comma+size;
+        batch.messages.push(message);
+    }
+    batch.final_scan_complete=complete;
+    batches.push(batch);
+    Ok(batches)
 }
 
 async fn include_live_prompt(client:&OpenCodeClient,session:&str,prompt:&str,
