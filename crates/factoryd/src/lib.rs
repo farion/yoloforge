@@ -1408,6 +1408,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
         project_sync: durable.project_sync,
         release_failures: durable.release_failures,
         intent_routing_commands: durable.intent_routing_commands,
+        intent_integration_activity: Default::default(),
         manual_sessions: durable.manual_sessions,
         prompt_deliveries: durable.prompt_deliveries,
         deferred_manual_turns: durable.deferred_manual_turns,

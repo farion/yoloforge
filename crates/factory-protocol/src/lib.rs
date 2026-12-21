@@ -581,6 +581,8 @@ pub struct Snapshot {
     pub release_failures: Vec<releases::FailureNotice>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub intent_routing_commands: std::collections::BTreeMap<TicketId, CommandId>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub intent_integration_activity: std::collections::BTreeMap<TicketId, desktop_reads::IntegrationPreview>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manual_sessions: Vec<CommandId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

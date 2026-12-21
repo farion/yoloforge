@@ -395,7 +395,9 @@ impl Store {
                     Ok((ticket.parse().map_err(|_| StoreError::Internal)?,
                         command.parse().map_err(|_| StoreError::Internal)?))
                 }).collect::<Result<_>>()?;
+                snapshot.intent_integration_activity=overview_integration_activity(&tx,&ticket_ids)?;
                 let ids = ids.into_iter().chain(snapshot.intent_routing_commands.values().map(ToString::to_string))
+                    .chain(snapshot.intent_integration_activity.values().filter_map(|activity|activity.command).map(|id|id.to_string()))
                     .chain(snapshot.tickets.iter().filter_map(|t| t.requested_session).map(|id| id.to_string()))
                     .collect::<Vec<_>>();
                 // Include the current agent even when it runs on a separate controller,
@@ -1050,6 +1052,41 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
     let commands=super::command_storage::list_select(tx,"SELECT c.id FROM commands c
         WHERE c.id=ANY($1::text[]) ORDER BY c.rowid",[ids])?;
     Ok(SessionPage {commands,directs,next,previous,counts})
+}
+
+fn overview_integration_activity(db: &Connection, tickets: &[String])
+    -> Result<std::collections::BTreeMap<TicketId,IntegrationPreview>> {
+    // Same source identity as integration_transition; never borrow the project's
+    // head-of-queue or another intent's Integrator. All data is already stored.
+    let rows=db.prepare("SELECT t.id,
+        CASE WHEN i.status='conflict' AND mc.state IN ('pending','accepted') THEN mc.id END,
+        g.sequence,substring(string_agg(a.value,' ' ORDER BY a.position) FROM 1 FOR 321)
+        FROM tickets t JOIN commands c ON c.id=t.execution_command
+        LEFT JOIN command_agents owner ON owner.command_id=c.id
+        LEFT JOIN command_agents parent ON parent.command_id=owner.merge_parent
+        JOIN project_integrations i ON i.project_id=t.project_id
+            AND i.command_id=COALESCE(owner.merge_source,parent.merge_source,owner.approved_publication_source,c.id)
+        LEFT JOIN commands mc ON mc.id=COALESCE(i.merger_command,i.merger_prepare)
+        LEFT JOIN LATERAL (SELECT sequence FROM project_merger_git_operations
+            WHERE project_id=i.project_id AND integration_sequence=i.sequence AND integration_step IS NULL
+            ORDER BY sequence DESC LIMIT 3) g ON true
+        LEFT JOIN project_merger_git_arguments a ON a.operation_sequence=g.sequence AND a.position>=6
+        WHERE t.id=ANY($1::text[]) AND i.status<>'integrated'
+        GROUP BY t.id,i.status,mc.state,mc.id,g.sequence ORDER BY t.id,g.sequence")?
+        .query_map([tickets.to_vec()],|row|Ok((row.get::<_,String>(0)?,
+            row.get::<_,Option<String>>(1)?,row.get::<_,Option<String>>(3)?)))?
+        .collect::<pg::Result<Vec<_>>>()?;
+    let mut result=std::collections::BTreeMap::<TicketId,IntegrationPreview>::new();
+    for (ticket,command,line) in rows {
+        let activity=result.entry(ticket.parse().map_err(|_|StoreError::Internal)?).or_default();
+        activity.command=command.map(|id|id.parse().map_err(|_|StoreError::Internal)).transpose()?;
+        if let Some(line)=line.filter(|line|!line.is_empty()) {
+            activity.git_commands.push(format!("$ git {}",if line.chars().count()>320 {
+                line.chars().take(320).chain(std::iter::once('…')).collect::<String>()
+            } else {line}));
+        }
+    }
+    Ok(result)
 }
 
 fn intent_integration(db: &crate::database::Transaction<'_>, ticket: &IntentRow) -> Result<Option<IntentIntegration>> {
