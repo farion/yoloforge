@@ -1,3 +1,5 @@
+#[macro_use]
+mod process_logging;
 pub mod database;
 pub mod orchestration;
 mod sync_work;

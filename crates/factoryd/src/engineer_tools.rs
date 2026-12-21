@@ -13,6 +13,12 @@ pub(crate) enum Tool {
     ReadSession { root: CommandId, before: Option<u64> },
     SessionLog { command: CommandId, after: Option<u64>, before: Option<u64> },
     ProjectLog { before: Option<u64> },
+    ServerLogs {
+        cursor: Option<String>,
+        since_ms: Option<u64>,
+        until_ms: Option<u64>,
+        lines: Option<usize>,
+    },
     IntentAction { intent: TicketId, body: RunIntentAction },
     CreateIntent { body: CreateTicket },
     PromptSession { root: CommandId, body: PromptSession },
@@ -41,6 +47,11 @@ pub(super) async fn agent(State(app): State<App>,
         Err(_)=>return db_error(StoreError::Internal,RequestId::new()),
     };
     let response=match tool {
+        Tool::ServerLogs {cursor,since_ms,until_ms,lines}=>{
+            Json(factory_protocol::process_logs::page(&factory_protocol::runner_diagnostics::Query {
+                runner:None,cursor,since_ms,until_ms,lines,
+            })).into_response()
+        },
         Tool::Releases {before}=>super::releases::overview(State(app),Path(project),
             axum::extract::Query(super::releases::HistoryQuery {before})).await,
         Tool::StartRelease {body}=>super::releases::start(State(app),Path(project),Ok(Json(body))).await,

@@ -132,6 +132,7 @@ impl Store {
             },
             Tool::ValidationRuns {before}=>output(self.project_check_runs(project,None,before)?),
             Tool::ReleaseDetail {release}=>output(self.release_detail(project,release)?),
+            Tool::ServerLogs {..}=>Err(StoreError::Invalid("Server logs require the process log buffer")),
             Tool::StartRelease {..}|Tool::Releases {..}=>Err(StoreError::Invalid("Release operations require the release worker")),
         }
     }

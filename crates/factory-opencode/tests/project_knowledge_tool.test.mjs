@@ -102,7 +102,7 @@ test("Engineer tools are root-only, independently granted, whitelisted and never
   }
   assert.deepEqual(await visible(root), ["unrelated"])
   enabled = true
-  assert.equal((await visible(root)).length, 17)
+   assert.equal((await visible(root)).length, 18)
   for (const sessionID of ["child", "foreign"]) {
     assert.deepEqual(await visible(sessionID), ["unrelated"])
     assert.match((await tools.factory_read_session.execute({ root: command }, { sessionID })).content, /Not available/)
@@ -113,11 +113,18 @@ test("Engineer tools are root-only, independently granted, whitelisted and never
   assert.deepEqual(JSON.parse(calls[0].options.body), { action: "read_session", root: command })
   assert.equal(calls[0].options.redirect, "error")
   assert.equal(calls[0].options.headers.authorization, "Bearer opaque")
+  assert.deepEqual(tools.factory_server_logs.input.required, [])
+  await tools.factory_server_logs.execute({
+    lines: 30, since_ms: 10, until_ms: 20, cursor: "boot:1", runner: "foreign", action: "start_release",
+  }, { sessionID: root })
+  assert.deepEqual(JSON.parse(calls[1].options.body), {
+    action: "server_logs", lines: 30, since_ms: 10, until_ms: 20, cursor: "boot:1",
+  })
   status = 409
   const result = await tools.factory_intent_action.execute({ intent: command,
     body: { request_id: command, expected_revision: 3, action: "validate" } }, { sessionID: root })
   assert.match(result.content, /HTTP 409/)
-  assert.equal(calls.length, 2, "Conflicts do not cause hidden mutation retries")
+  assert.equal(calls.length, 3, "Conflicts do not cause hidden mutation retries")
   enabled = false
   assert.deepEqual(await visible(root), ["unrelated"])
 })
