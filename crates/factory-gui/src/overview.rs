@@ -1914,6 +1914,47 @@ mod tests {
     }
 
     #[test]
+    fn overview_tile_renders_git_commands_then_the_integrator_transcript() {
+        use factory_protocol::desktop_reads::IntegrationPreview;
+        let mut app=crate::tests::fixture();
+        app.settings.page=Page::Overview;
+        app.settings.hide_overview_session_activity=false;
+        app.factory_flow.motion=false;
+        let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        s.tickets.truncate(1);
+        let ticket=s.tickets[0].id;
+        s.tickets[0].execution_command=Some(s.commands[0].id);
+        s.tickets[0].status=TicketState::IntegrationRetry;
+        s.intent_integration_activity.insert(ticket,IntegrationPreview {
+            command:None,git_commands:vec!["$ git merge-tree --write-tree base source".into()]});
+        let size=egui::vec2(1600.0,1000.0);
+        let _=frame(&mut app,size,vec![]);
+        let output=frame(&mut app,size,vec![]);
+        let text=|output:&egui::FullOutput|output.shapes.iter().filter_map(|entry|match &entry.shape {
+            egui::Shape::Text(t)=>Some(t.galley.job.text.clone()),_=>None,
+        }).collect::<Vec<_>>();
+        let lines=text(&output);
+        assert!(lines.iter().any(|line|line=="$ git merge-tree --write-tree base source"),"{lines:?}");
+        assert!(lines.iter().any(|line|line=="Git Merge"),"{lines:?}");
+        let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let mut integrator=s.commands[0].clone();
+        integrator.id=CommandId::new();
+        integrator.agent_spec.as_mut().unwrap().role=MERGER_ROLE.into();
+        let command=integrator.id;
+        s.commands.push(integrator);
+        s.tickets[0].status=TicketState::IntegrationAgentMerge;
+        s.intent_integration_activity.get_mut(&ticket).unwrap().command=Some(command);
+        app.factory_flow.activity.entry(command).or_default().lines=vec![
+            LayoutJob::simple("Resolving merge conflict".into(),activity_font(),Color32::LIGHT_GRAY,f32::INFINITY).into()];
+        let output=frame(&mut app,size,vec![]);
+        let lines=text(&output);
+        assert!(lines.iter().any(|line|line=="Integrator"),"{lines:?}");
+        assert!(lines.iter().any(|line|line=="Resolving merge conflict"),"{lines:?}");
+        assert!(!lines.iter().any(|line|line=="$ git merge-tree --write-tree base source"),"{lines:?}");
+    }
+
+    #[test]
     fn acceptance_never_exposes_overview_activity_but_keeps_the_session() {
         let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
         s.tickets[0].execution_command = Some(s.commands[0].id);
