@@ -494,6 +494,22 @@ public final class IntentFlowTest {
         assertNull(flow.integrationTimeline(new JSONObject("{\"id\":\"other-intent\"}")));
     }
 
+    @Test public void optionalIntegrationTimelineDoesNotBlockArchivedIntentHistory() throws Exception {
+        JSONObject ticket=new JSONObject("{\"id\":\"intent\"}");
+        for(String context:new String[]{
+            "{}",
+            "{\"intent\":{\"id\":\"intent\"}}",
+            "{\"intent\":{\"id\":\"intent\"},\"integration\":null}",
+            "{\"intent\":{\"id\":\"intent\"},\"integration\":{}}",
+            "{\"intent\":{\"id\":\"intent\"},\"integration\":{\"timeline\":null}}",
+            "{\"intent\":{\"id\":\"other\"},\"integration\":{\"timeline\":{\"tasks\":[]}}}"
+        }){
+            IntentFlow flow=new IntentFlow(new JSONObject().put("_intent_context",new JSONObject(context)));
+            assertNull(context,flow.integrationTimeline(ticket));
+            assertEquals(context,List.of(),ConversationHistory.sources(flow,null,ticket,true));
+        }
+    }
+
     @Test public void intentTimelineMergesFactoryLogWithIntegrationStepsByTime() throws Exception {
         JSONObject integration=new JSONObject("""
             {"progress":{"integration":1},"steps":[
