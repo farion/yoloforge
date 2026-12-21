@@ -92,6 +92,7 @@ fn archive_batches(session:&str,previous_revision:u64,captured:u64,
         bytes+=comma+size;
         batch.messages.push(message);
     }
+    ensure!(batch.revision<=i64::MAX as u64,"Archive revision exceeds database range");
     batch.final_scan_complete=complete;
     batches.push(batch);
     Ok(batches)
