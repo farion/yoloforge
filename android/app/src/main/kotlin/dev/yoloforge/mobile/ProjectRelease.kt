@@ -4,6 +4,21 @@ import org.json.JSONException
 import org.json.JSONObject
 
 internal object ProjectRelease {
+    @JvmStatic fun duration(release: JSONObject?): String? {
+        if (release == null || release.optString("status") !in listOf("succeeded", "failed", "cancelled") ||
+            release.isNull("finished_unix_ms") || release.isNull("started_unix_ms")) return null
+        val start = release.optLong("started_unix_ms", -1)
+        val end = release.optLong("finished_unix_ms", -1)
+        if (start < 0 || end < start) return null
+        val seconds = (end - start) / 1000
+        val value = when {
+            seconds >= 3600 -> "${seconds / 3600} h ${seconds / 60 % 60} min ${seconds % 60} s"
+            seconds >= 60 -> "${seconds / 60} min ${seconds % 60} s"
+            else -> "$seconds s"
+        }
+        return "Dauer: $value"
+    }
+
     @JvmStatic fun busyReason(overview: JSONObject?) = if (hasRunningRelease(overview))
         "Ein anderer Release reserviert Tags und Veröffentlichung. Nach seinem Abschluss wird der Release-Start automatisch freigegeben."
         else "Das Projekt ist pausiert. Projekt fortsetzen, um ein Release zu starten."

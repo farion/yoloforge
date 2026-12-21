@@ -1,4 +1,5 @@
 {
+  "Dauer: {}": ["Dauer: {}", "Duration: {}"],
   "Kein Runner online.": ["Kein Runner online.", "No Runner online."],
   "Shell": ["Shell", "Shell"],
   "Tools ohne vollständige Dateiänderungsdaten": ["Tools ohne vollständige Dateiänderungsdaten", "Tools without complete file-change measurements"],

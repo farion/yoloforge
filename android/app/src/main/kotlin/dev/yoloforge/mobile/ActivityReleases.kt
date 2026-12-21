@@ -153,7 +153,8 @@ internal fun MainActivity.renderReleases(data: JSONObject?, failed: Boolean) {
         val color = IntentFlow.pillColor(status)
         val title = ProjectRelease.title(release)
         val card = WorkCardView(this)
-        card.show(WorkCard(title, "", status, color, metadata = date(release.optLong("started_unix_ms"))),
+        val metadata = listOfNotNull(date(release.optLong("started_unix_ms")), ProjectRelease.duration(release)).joinToString(" · ")
+        card.show(WorkCard(title, "", status, color, metadata = metadata),
             { openRelease(release.optString("id"), release) })
         list.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
     }

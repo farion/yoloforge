@@ -6,6 +6,27 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectReleaseTest {
+    @Test public void durationUsesOnlyTheRecordedTerminalInterval() throws Exception {
+        JSONObject run = new JSONObject().put("status", "running").put("started_unix_ms", 10000);
+        assertNull(ProjectRelease.duration(run));
+        run.put("finished_unix_ms", 3671999);
+        assertNull(ProjectRelease.duration(run));
+        for (String status : new String[]{"succeeded", "failed", "cancelled"}) {
+            run.put("status", status);
+            assertEquals("Dauer: 1 h 1 min 1 s", ProjectRelease.duration(run));
+        }
+        run.remove("finished_unix_ms");
+        assertNull(ProjectRelease.duration(run));
+        run.put("finished_unix_ms", 9999);
+        assertNull(ProjectRelease.duration(run));
+        long[] intervals = {999, 59000, 60000, 3600000, 90061000};
+        String[] durations = {"0 s", "59 s", "1 min 0 s", "1 h 0 min 0 s", "25 h 1 min 1 s"};
+        for (int i = 0; i < intervals.length; i++) {
+            run.put("finished_unix_ms", 10000 + intervals[i]);
+            assertEquals("Dauer: " + durations[i], ProjectRelease.duration(run));
+        }
+    }
+
     private JSONObject definition(String script,String manifest)throws Exception{
         return new JSONObject().put("script",script).put("manifest_blob",manifest)
             .put("manifest",new JSONObject().put("attributes",new JSONArray()

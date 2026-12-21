@@ -48,7 +48,7 @@ fn release_admission_reason_tracks_publication_and_automatically_clears() {
     assert_eq!(busy_reason(&overview), Some(crate::tr!("Das Projekt ist pausiert. Projekt fortsetzen, um ein Release zu starten.")));
     overview.history.push(Release {
         id: RequestId::new(), project: ProjectId::new(), runner: RunnerId::new(),
-        status: Status::Running, cancel_requested: false, started_unix_ms: 0,
+        status: Status::Running, cancel_requested: false, started_unix_ms: 0, finished_unix_ms: None,
         script: String::new(), checkout_commit: Some("a".repeat(40)),
         checkout_dirty: None, tag: None, attributes: Values::new(),
     });
@@ -583,6 +583,9 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
                             |ui, width| design::IntentCardPill::status(ui, "", status, color, None, width),
                             |_| {});
                         design::intent_list_metadata(ui, timestamp(release.started_unix_ms));
+                        if let Some(duration) = duration_label(release) {
+                            design::intent_list_metadata(ui, duration);
+                        }
                     })
                 }).inner;
                 if card.clicked() {
@@ -604,6 +607,10 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         app.releases.output = Some((project, id));
         app.releases.next = None;
     }
+}
+
+fn duration_label(run: &Release) -> Option<String> {
+    run.duration_text().map(|duration| crate::tr!("Dauer: {}", duration))
 }
 
 fn show_output(ctx: &egui::Context, app: &mut App, project: ProjectId, id: RequestId) {
@@ -641,6 +648,7 @@ fn show_output(ctx: &egui::Context, app: &mut App, project: ProjectId, id: Reque
                     let (status, color) = pill(run.status, run.cancel_requested);
                     crate::app::status_badge(ui, status, color);
                     ui.label(runner);
+                    if let Some(duration) = duration_label(run) { ui.label(duration); }
                     if run.status == Status::Running && !run.cancel_requested {
                         cancel = design::button(
                             ui,
@@ -979,7 +987,7 @@ mod tests {
         let project = app.settings.project.unwrap();
         let runner = app.snapshot.as_ref().unwrap().runners[0].id;
         let release = |id| Release { id, project, runner, status: Status::Succeeded,
-            cancel_requested: false, started_unix_ms: 10, script: String::new(),
+            cancel_requested: false, started_unix_ms: 10, finished_unix_ms: None, script: String::new(),
             checkout_commit: None, checkout_dirty: None, tag: None, attributes: Default::default() };
         let owned = RequestId::new();
         let unrelated = RequestId::new();
@@ -1064,7 +1072,7 @@ mod tests {
             app.releases.details.insert((project, id), Detail {
                 release: Release {
                     id, project, runner, tag: None, status: Status::Running,
-                    cancel_requested: false, started_unix_ms: 0, script: "test-script".into(),
+                    cancel_requested: false, started_unix_ms: 0, finished_unix_ms: None, script: "test-script".into(),
                     checkout_commit: None, checkout_dirty: None, attributes: Values::new(),
                 },
                 log: log.into(),
@@ -1207,6 +1215,7 @@ mod tests {
             status: Status::Running,
             cancel_requested: false,
             started_unix_ms: 0,
+            finished_unix_ms: None,
             script: "test-script".into(),
             checkout_commit: None,
             checkout_dirty: None,

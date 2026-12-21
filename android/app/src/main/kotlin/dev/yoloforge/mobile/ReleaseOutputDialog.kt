@@ -66,6 +66,7 @@ internal object ReleaseLogProjection {
         if (run != null) {
             details.add(date(run.optLong("started_unix_ms")))
             details.add("Runner: " + runner(run.optString("runner")))
+            ProjectRelease.duration(run)?.let { details.add(it) }
             if (!run.isNull("checkout_commit")) details.add("Ausgangscommit: " + run.optString("checkout_commit"))
             if (run.optBoolean("checkout_dirty")) details.add("Der Checkout enthielt lokale Änderungen.")
             run.optJSONObject("attributes")?.let { values ->

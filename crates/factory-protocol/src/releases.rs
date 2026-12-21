@@ -231,6 +231,8 @@ pub struct Release {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cancel_requested: bool,
     pub started_unix_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_unix_ms: Option<u64>,
     pub script: String,
     pub checkout_commit: Option<String>,
     pub checkout_dirty: Option<bool>,
@@ -240,6 +242,30 @@ pub struct Release {
 }
 
 impl Release {
+    /// Record the first terminal transition, not later log/result returns.
+    pub fn finish(&mut self, status: Status, now_ms: u64) {
+        if self.status == Status::Running && status != Status::Running {
+            self.status = status;
+            self.finished_unix_ms = Some(now_ms.max(self.started_unix_ms));
+        }
+    }
+
+    pub fn duration_ms(&self) -> Option<u64> {
+        if self.status == Status::Running { return None; }
+        self.finished_unix_ms?.checked_sub(self.started_unix_ms)
+    }
+
+    pub fn duration_text(&self) -> Option<String> {
+        let seconds = self.duration_ms()? / 1000;
+        Some(if seconds >= 3600 {
+            format!("{} h {} min {} s", seconds / 3600, seconds / 60 % 60, seconds % 60)
+        } else if seconds >= 60 {
+            format!("{} min {} s", seconds / 60, seconds % 60)
+        } else {
+            format!("{seconds} s")
+        })
+    }
+
     pub fn display_tag(&self) -> Option<&str> {
         self.tag.as_deref().or_else(|| {
             ["RESUME_TAG", "RELEASE_TAG", "TAG"].into_iter().find_map(|key| {
@@ -365,6 +391,54 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn timed_release() -> Release {
+        Release {
+            id: RequestId::new(), project: ProjectId::new(), runner: RunnerId::new(),
+            status: Status::Running, cancel_requested: false,
+            started_unix_ms: 10_000, finished_unix_ms: None,
+            script: String::new(), checkout_commit: None, checkout_dirty: None,
+            tag: None, attributes: Values::new(),
+        }
+    }
+
+    #[test]
+    fn release_duration_is_fixed_at_the_first_terminal_transition() {
+        for status in [Status::Succeeded, Status::Failed, Status::Cancelled] {
+            let mut run = timed_release();
+            assert_eq!(run.duration_ms(), None);
+            run.finish(Status::Running, 11_000);
+            assert_eq!(run.finished_unix_ms, None);
+            run.finish(status, 3_671_999);
+            assert_eq!(run.duration_ms(), Some(3_661_999));
+            assert_eq!(run.duration_text().as_deref(), Some("1 h 1 min 1 s"));
+            run.finish(Status::Failed, 9_000_000);
+            assert_eq!(run.status, status);
+            assert_eq!(run.finished_unix_ms, Some(3_671_999));
+            let encoded = serde_json::to_value(&run).unwrap();
+            let restored: Release = serde_json::from_value(encoded).unwrap();
+            assert_eq!(restored.duration_ms(), run.duration_ms());
+        }
+    }
+
+    #[test]
+    fn release_duration_handles_legacy_data_and_clock_boundaries() {
+        let mut run = timed_release();
+        let legacy = serde_json::to_value(&run).unwrap();
+        assert!(legacy.get("finished_unix_ms").is_none());
+        let mut restored: Release = serde_json::from_value(legacy).unwrap();
+        restored.status = Status::Succeeded;
+        assert_eq!(restored.duration_ms(), None);
+        run.finish(Status::Succeeded, 9_000);
+        assert_eq!(run.duration_text().as_deref(), Some("0 s"));
+        run.finished_unix_ms = Some(9_000);
+        assert_eq!(run.duration_ms(), None);
+        for (elapsed, expected) in [(999, "0 s"), (59_000, "59 s"), (60_000, "1 min 0 s"),
+            (3_600_000, "1 h 0 min 0 s"), (90_061_000, "25 h 1 min 1 s")] {
+            run.finished_unix_ms = Some(run.started_unix_ms + elapsed);
+            assert_eq!(run.duration_text().as_deref(), Some(expected));
+        }
+    }
+
     #[test]
     fn release_repair_requires_an_explicit_product_failure_receipt() {
         for finish in [None,Some(Status::Running),Some(Status::Succeeded),Some(Status::Failed),Some(Status::Cancelled)] {
@@ -430,4 +504,3 @@ mod tests {
     }
 
 }
-

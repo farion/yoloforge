@@ -196,7 +196,7 @@ fn stateless_engineer_cleanup_trims_only_old_factory_timeline_rows() {
     };
     let release = |status| Release {
         id: RequestId::new(), project, runner, status, cancel_requested: false,
-        started_unix_ms: 10, script: String::new(), checkout_commit: None,
+        started_unix_ms: 10, finished_unix_ms: None, script: String::new(), checkout_commit: None,
         checkout_dirty: None, tag: None, attributes: Default::default(),
     };
     let history = vec![release(Status::Succeeded), release(Status::Running)];
@@ -330,7 +330,7 @@ impl Store {
             for (runner, registration, definition, checkout,observed_commit) in candidates {
                 definition.manifest.validate().map_err(StoreError::Invalid)?;
                 let mut run = Release { id: body.request_id, project: id, runner, status: Status::Running, cancel_requested: false,
-                    started_unix_ms: crate::unix_ms(), script: definition.script.clone(), checkout_commit: observed_commit,
+                    started_unix_ms: crate::unix_ms(), finished_unix_ms: None, script: definition.script.clone(), checkout_commit: observed_commit,
                      checkout_dirty: None, tag: None, attributes: definition.manifest.values(body.attributes.clone()).map_err(StoreError::Invalid)? };
                 let engineer_request = tx.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_release_requests q
                      JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id
@@ -344,7 +344,7 @@ impl Store {
                     // settings error visible in release history without sending a repair agent.
                     Err(StoreError::ValueInput(message)) if engineer_request => {
                         super::catalog_storage::insert_release(tx, registration, run.started_unix_ms + ADMISSION_LEASE_MS, &run)?;
-                        run.status = Status::Failed;
+                        run.finish(Status::Failed, crate::unix_ms());
                         save(tx,&run,&format!("{message}\n"))?;
                         return Ok(run);
                     }
@@ -467,7 +467,7 @@ impl Store {
         }
         append(&mut log, &update.log);
         if let Some(finish) = update.finish {
-            release.status = finish;
+            release.finish(finish, crate::unix_ms());
         }
         save(&tx, &release, &log)?;
         if update.finish==Some(Status::Failed) {
@@ -523,7 +523,7 @@ pub(super) fn fail_active(tx: &Transaction<'_>, expired_at: Option<u64>) -> Resu
     )?;
     let changed = !rows.is_empty();
     for (mut release, mut log, _) in rows {
-        release.status = Status::Failed;
+        release.finish(Status::Failed, crate::unix_ms());
         let reason = if expired_at.is_some() {
             "Runner connection lost."
         } else {
