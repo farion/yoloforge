@@ -6,7 +6,6 @@ import { Bus } from "@opencode/core/bus";
 import { Ripgrep } from "@opencode/core/ripgrep";
 import { Environment } from "@opencode/core/environment/index";
 import { FileCapture, scanFiles, changedFiles } from "./statistics-capture.js";
-import { observePublication } from "./event-publication.js";
 
 class RestoreMeasurement extends Context.Service("yoloforge/RestoreMeasurement") {}
 const capture = new FileCapture();
@@ -183,18 +182,41 @@ export const wrapBus = native => {
     const acknowledge = prepared => {
       if (prepared.restore) prepared.restore.published=true;
     };
-    const record = (definition,data) => Effect.gen(function* () {
-      const prepared = yield* prepare(definition,data);
-      if (!prepared.files && !prepared.fact) return;
-      // The native revert has already committed. A failed statistics write
-      // must not turn it into a synthetic session.revert.failed fact.
-      acknowledge(prepared);
+    const factFor = (definition,data,prepared) => prepared.fact ?? {
+         sessionID:data.sessionID,kind:definition.type,...data.id ? {id:data.id} : {},...prepared.files,
+      };
+    const publishAll = events => Effect.gen(function* () {
+      const prepared = yield* Effect.forEach(events,([definition,data])=>prepare(definition,data));
+      if (!prepared.some(item=>item.files || item.fact)) return yield* native.publishAll(events);
       yield* initialize;
-      yield* native.publish(Fact,prepared.fact ?? {
-        sessionID:data.sessionID,kind:definition.type,...data.id ? {id:data.id} : {},...prepared.files,
-      });
-    }).pipe(Effect.catchCause(() => Effect.void));
-    return observePublication(native, record, Effect.gen);
+      const entries=[...events];
+      for (const [index,item] of prepared.entries()) {
+        if (item.files || item.fact) entries.push([Fact,factFor(events[index][0],events[index][1],item)]);
+      }
+      const result=yield* native.publishAll(entries);
+      prepared.forEach(acknowledge);
+      return result.slice(0,events.length);
+    });
+    return { ...native,
+      publish: (definition, data, options) => Effect.gen(function* () {
+        const prepared=yield* prepare(definition,data);
+        if (!prepared.files && !prepared.fact) return yield* native.publish(definition,data,options);
+        // Only durable events can share the statistics transaction. In
+        // particular permission.asked/replied must retain native live delivery.
+        if (definition.durable) {
+          return (yield* publishAll([[definition,data,options]]))[0];
+        }
+        const result = yield* native.publish(definition,data,options);
+        // Live delivery has already succeeded. Optional statistics must not
+        // turn a native question or handoff into a failed tool invocation.
+        acknowledge(prepared);
+        yield* initialize.pipe(
+          Effect.flatMap(() => native.publish(Fact,factFor(definition,data,prepared))),
+          Effect.catchCause(() => Effect.void));
+        return result;
+      }),
+      publishAll,
+    };
   };
 
 // Host-only, authenticated source endpoint. Native Session.log intentionally
