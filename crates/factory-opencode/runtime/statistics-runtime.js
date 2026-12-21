@@ -182,32 +182,37 @@ export const wrapBus = native => {
     const acknowledge = prepared => {
       if (prepared.restore) prepared.restore.published=true;
     };
-    const record = (definition,data) => Effect.gen(function* () {
-      const prepared = yield* prepare(definition,data);
-      if (!prepared.files && !prepared.fact) return;
-      // The native revert has already committed. A failed statistics write
-      // must not turn it into a synthetic session.revert.failed fact.
-      acknowledge(prepared);
+    const factFor = (definition,data,prepared) => prepared.fact ?? {
+         sessionID:data.sessionID,kind:definition.type,...data.id ? {id:data.id} : {},...prepared.files,
+      };
+    const publishAll = events => Effect.gen(function* () {
+      const prepared = yield* Effect.forEach(events,([definition,data])=>prepare(definition,data));
+      if (!prepared.some(item=>item.files || item.fact)) return yield* native.publishAll(events);
       yield* initialize;
-      yield* native.publish(Fact,prepared.fact ?? {
-        sessionID:data.sessionID,kind:definition.type,...data.id ? {id:data.id} : {},...prepared.files,
-      });
-    }).pipe(Effect.catchCause(() => Effect.void));
+      const entries=[...events];
+      for (const [index,item] of prepared.entries()) {
+        if (item.files || item.fact) entries.push([Fact,factFor(events[index][0],events[index][1],item)]);
+      }
+      const result=yield* native.publishAll(entries);
+      prepared.forEach(acknowledge);
+      return result.slice(0,events.length);
+    });
     return { ...native,
       publish: (definition, data, options) => Effect.gen(function* () {
-        // publish accepts ephemeral AND durable definitions; publishAll only
-        // accepts durable definitions from one aggregate. Never batch native
-        // interactions with statistics or let a statistics failure roll them back.
+        const prepared=yield* prepare(definition,data);
+        if (!prepared.files && !prepared.fact) return yield* native.publish(definition,data,options);
+        // Only durable events can share the statistics transaction. In
+        // particular permission.asked/replied must retain native live delivery.
+        if (definition.durable) {
+          return (yield* publishAll([[definition,data,options]]))[0];
+        }
         const result = yield* native.publish(definition,data,options);
-        yield* record(definition,data,options);
+        yield* initialize;
+        yield* native.publish(Fact,factFor(definition,data,prepared));
+        acknowledge(prepared);
         return result;
       }),
-      publishAll: events => Effect.gen(function* () {
-        // Preserve the native batch's validation, transaction, options and results.
-        const result = yield* native.publishAll(events);
-        for (const args of events) yield* record(...args);
-        return result;
-      }),
+      publishAll,
     };
   };
 

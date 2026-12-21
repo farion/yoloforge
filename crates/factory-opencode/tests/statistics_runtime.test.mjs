@@ -25,7 +25,7 @@ test("interaction statistics respect ephemeral publish and the durable-only batc
       ["form.replied",{sessionID:"ses_test",id:"form_answer",answers:[["yes"]]}],
       ["form.created",{form:{sessionID:"ses_test",id:"form_cancel"}}],
       ["form.cancelled",{sessionID:"ses_test",id:"form_cancel"}],
-      ["permission.asked",{sessionID:"ses_test",id:"permission",permission:"shell",patterns:["*"]}],
+      ["permission.asked",{sessionID:"ses_test",id:"permission",permission:"factory_handoff",patterns:["*"]}],
       ["permission.replied",{sessionID:"ses_test",requestID:"permission",reply:"reject"}],
     ].map(([type,data])=>[Bus.ephemeral({type,schema:{}}),data,
       {id:`native:${type}`,metadata:{native:true},global:true}]);
@@ -34,17 +34,20 @@ test("interaction statistics respect ephemeral publish and the durable-only batc
     const batch=[[durable,{sessionID:"ses_test"},{id:"batch:1"}],
       [durable,{sessionID:"ses_test"},{id:"batch:2"}]];
     for (const fault of [undefined,"registration","statistics","defect"]) {
-      const calls=[],facts=[],batches=[];
+      const calls=[],facts=[],batches=[],persisted=[];
       const nativeFailure={reason:"native permission failure"};
       let rejectNative=false;
+      const storeFact=data=>{
+        if (fault==="statistics") throw new Error("statistics storage failed");
+        if (fault==="defect") throw new Error("statistics defect");
+        facts.push(data);
+      };
       const native={
         project:()=>fault==="registration" ? Effect.fail(new Error("statistics registration failed")) : Effect.void,
         publish:(...args)=>Effect.suspend(()=>{
           if (args[0].type==="rpc.yoloforge.statistics") {
             assert.ok(args[0].durable);
-            if (fault==="statistics") return Effect.fail(new Error("statistics storage failed"));
-            if (fault==="defect") return Effect.die(new Error("statistics defect"));
-            facts.push(args[1]);
+            storeFact(args[1]);
             return Effect.succeed({statistics:true});
           }
           calls.push(args);
@@ -55,15 +58,24 @@ test("interaction statistics respect ephemeral publish and the durable-only batc
           // every entry to belong to the same aggregate before publishing.
           const aggregates=entries.map(([definition,data])=>data[definition.durable.aggregate]);
           assert.ok(aggregates.every(id=>typeof id==="string" && id===aggregates[0]));
+          // Validate the entire transaction before committing any event.
+          if (fault && entries.some(([definition])=>definition.type==="rpc.yoloforge.statistics"))
+            throw new Error("statistics transaction failed");
+          const ids=entries.map(([, ,options])=>options?.id).filter(Boolean);
+          assert.equal(new Set(ids).size,ids.length);
+          assert.ok(ids.every(id=>!persisted.includes(id)));
           batches.push(entries);
+          persisted.push(...ids);
+          for (const [definition,data] of entries)
+            if (definition.type==="rpc.yoloforge.statistics") storeFact(data);
           return entries;
         }),
       };
       const bus=wrapBus(native);
       for (const args of interactions) {
         assert.equal(args[0].durable,undefined);
-        const result=await Effect.runPromise(bus.publish(...args));
-        assert.strictEqual(result,calls.at(-1));
+        if (fault) await assert.rejects(Effect.runPromise(bus.publish(...args)));
+        else assert.strictEqual(await Effect.runPromise(bus.publish(...args)),calls.at(-1));
         args.forEach((value,index)=>assert.strictEqual(calls.at(-1)[index],value));
       }
       assert.equal(batches.length,0);
@@ -83,11 +95,32 @@ test("interaction statistics respect ephemeral publish and the durable-only batc
           clear:()=>Effect.void,commit:()=>Effect.void,
         },
       });
-      assert.strictEqual(await Effect.runPromise(session.revert.stage({sessionID:"ses_test"})),batch);
-      assert.strictEqual(batches[0],batch);
+      if (fault) await assert.rejects(Effect.runPromise(session.revert.stage({sessionID:"ses_test"})));
+      else {
+        assert.deepEqual(await Effect.runPromise(session.revert.stage({sessionID:"ses_test"})),batch);
+        assert.deepEqual(batches[0].slice(0,2),batch);
+        assert.equal(batches[0].length,4);
+      }
       if (!fault) {
         assert.deepEqual(facts.slice(-2).map(f=>f.kind),["session.revert.staged","session.revert.staged"]);
         assert.ok(facts.slice(-2).every(f=>f.sessionID==="ses_test" && !f.missing));
+        const before=facts.length;
+        // Retrying already persisted native IDs must not append duplicate facts.
+        await assert.rejects(Effect.runPromise(bus.publishAll(batch)));
+        assert.equal(facts.length,before);
+        const durablePermission=Bus.durable({type:"permission.asked",
+          durable:{aggregate:"sessionID",version:1},schema:{sessionID:Schema.String,id:Schema.String}});
+        const data={sessionID:"ses_test",id:"durable_handoff"};
+        const options={id:"durable:handoff",metadata:{native:true}};
+        const result=await Effect.runPromise(bus.publish(durablePermission,data,options));
+        assert.strictEqual(result,batches.at(-1)[0]);
+        assert.strictEqual(result[2],options);
+        assert.equal(facts.length,before+1);
+        assert.equal(facts.at(-1).id,"permission:durable_handoff");
+      } else {
+        assert.equal(batches.length,0);
+        assert.equal(persisted.length,0);
+        assert.equal(facts.length,0);
       }
       // The decorator must not "fix" invalid callers by making volatile events
       // durable or by splitting a native transaction into individual publishes.
