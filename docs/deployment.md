@@ -258,7 +258,8 @@ im Archiv.
 Der Katalog lässt sich ohne Datenbank, Dienste oder Benutzer-GUIs prüfen:
 
 ```sh
-python3 scripts/generate-intent-states.py --check --verify-java
+python3 scripts/generate-intent-states.py --check
+(cd android && ./gradlew --no-daemon :app:testDebugUnitTest --tests dev.yoloforge.mobile.IntentStateContractTest)
 cargo test --locked -p factory-core intent_state::tests
 cargo test --locked -p factory-protocol --features client intent_state_contract_tests
 ```

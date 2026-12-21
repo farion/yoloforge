@@ -1,6 +1,5 @@
 package dev.yoloforge.mobile;
 
-import android.graphics.drawable.ColorDrawable;
 import android.widget.LinearLayout;
 import androidx.test.platform.app.InstrumentationRegistry;
 import org.json.JSONObject;
@@ -19,8 +18,9 @@ public final class OpenCodePromptMarkerTest {
             var renderer=new OpenCodeTranscript(rows);
             int[] reports={0};
             Runnable report=()->{
-                var block=(LinearLayout)rows.getChildAt(rows.getChildCount()-1);
-                assertEquals(BLUE,((ColorDrawable)block.getChildAt(0).getBackground()).getColor());
+                var block=(TranscriptPromptView)rows.getChildAt(rows.getChildCount()-1);
+                assertEquals(BLUE,block.state().getMarker());
+                assertSame(rows,block.getParent());
                 reports[0]++;
             };
             renderer.onBluePromptRendered(report);

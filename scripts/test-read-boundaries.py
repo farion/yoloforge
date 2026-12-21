@@ -42,9 +42,10 @@ class ReadBoundaries(unittest.TestCase):
         desktop = function("crates/factory-gui/src/views.rs", "session_content")
         self.assertIn("if merger_tab || integrator.is_some()", desktop)
         self.assertNotIn("TimelineStep::IntentLog", desktop)
-        android = source("android/app/src/main/java/dev/yoloforge/mobile/MainActivity.java")
-        self.assertIn("intentMerger.renderIntent(", android)
-        self.assertNotIn('readIntentLog(client,ticketId,"integrator"', android)
+        android = source("android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityConversationTranscript.kt")
+        self.assertIn("intentMerger!!.renderIntent(", android)
+        history = source("android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityConversationHistory.kt")
+        self.assertNotIn('readIntentLog(client, ticketId, "integrator"', history)
         self.assertNotIn("ProjectAutomation.intentTimeline(integration", android)
 
     def test_repaired_proposals_queue_validation_and_scheduler_recovers_missing_runs(self):
@@ -133,7 +134,7 @@ class ReadBoundaries(unittest.TestCase):
 
     def test_both_sync_views_do_not_invent_background_work(self):
         for path in ["crates/factory-gui/src/project_sync_view.rs",
-                     "android/app/src/main/java/dev/yoloforge/mobile/ProjectSync.java"]:
+                     "android/app/src/main/kotlin/dev/yoloforge/mobile/ProjectSync.kt"]:
             text = source(path)
             self.assertNotIn("Hintergrundverarbeitung", text)
             self.assertNotIn("automatische Wiederholung folgt", text)
@@ -191,7 +192,7 @@ class ReadBoundaries(unittest.TestCase):
     def test_both_clients_opt_into_continuation_metadata_contract(self):
         self.assertIn("PAGE_CONTEXT_CAPABILITY", source("crates/factory-gui/src/backend.rs"))
         self.assertIn('request.overview_page_only', source("crates/factory-gui/src/backend.rs"))
-        self.assertIn('request.put("overview_page_only",true)', source("android/app/src/main/java/dev/yoloforge/mobile/Api.java"))
+        self.assertIn('request.put("overview_page_only", true)', source("android/app/src/main/kotlin/dev/yoloforge/mobile/ApiViewPages.kt"))
 
     def test_overview_page_membership_is_independent_of_optional_counts(self):
         body = function("crates/factoryd/src/store/desktop_reads.rs", "intent_list_selected")

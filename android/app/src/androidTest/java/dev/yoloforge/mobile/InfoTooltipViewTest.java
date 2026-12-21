@@ -20,7 +20,9 @@ public class InfoTooltipViewTest {
             var view=new TextView(instrumentation.getTargetContext());
             FactoryStyle.infoTooltip(view,info);
             assertEquals(info.plainText(),view.getContentDescription());
-            var text=(Spanned)view.getTooltipText();
+            assertNull("Tooltip content is Compose, not a native text tooltip",view.getTooltipText());
+            assertTrue(view.isLongClickable());
+            var text=(Spanned)FactoryStyle.infoText(info);
             assertEquals(info.plainText(),text.toString());
             var spans=text.getSpans(0,text.length(),StyleSpan.class);
             assertEquals(3,spans.length);

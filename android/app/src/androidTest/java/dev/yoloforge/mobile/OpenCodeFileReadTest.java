@@ -42,6 +42,7 @@ public final class OpenCodeFileReadTest {
     }
 
     private static int countText(View view,String text){
+        if(view instanceof ToolCardView tool)return (int)tool.textBlocks().stream().filter(text::equals).count();
         if(view instanceof TextView row)return text.contentEquals(row.getText())?1:0;
         int count=0;
         if(view instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++)count+=countText(group.getChildAt(i),text);

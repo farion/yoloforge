@@ -5,14 +5,17 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.Test;
+import org.junit.Rule;
 
 import static org.junit.Assert.*;
 
 public final class ConversationViewportTest {
+    @Rule public final AttachedActivityViews host=new AttachedActivityViews();
     @Test public void neutralLoadingDoesNotResizeTheTranscript(){
         var instrumentation=InstrumentationRegistry.getInstrumentation();
         instrumentation.runOnMainSync(()->{
-            var viewport=new ConversationViewport(instrumentation.getTargetContext());
+            var viewport=new ConversationViewport(host.context());
+            host.attach(viewport);
             ContentSkeleton spinner=null;
             for(int i=0;i<viewport.getChildCount();i++)
                 if(viewport.getChildAt(i) instanceof ContentSkeleton bar)spinner=bar;
@@ -38,8 +41,9 @@ public final class ConversationViewportTest {
     @Test public void loadingExcludesContentHintAndJumpActionAcrossUpdates(){
         var instrumentation=InstrumentationRegistry.getInstrumentation();
         instrumentation.runOnMainSync(()->{
-            var context=instrumentation.getTargetContext();
+            var context=host.context();
             var viewport=new ConversationViewport(context);
+            host.attach(viewport);
             var messages=new LinearLayout(context);
             messages.setOrientation(LinearLayout.VERTICAL);
             viewport.scroll.addView(messages);

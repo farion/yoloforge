@@ -1,0 +1,109 @@
+package dev.yoloforge.mobile
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextReplacement
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import androidx.compose.ui.viewinterop.AndroidView
+
+class CollectionsComposeTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun acceptingDoesNotAlsoOpenTheCardAndRecompositionDoesNothing() {
+        var model by mutableStateOf(WorkCard("Titel", "DEMO-1", "Abnahme", FactoryStyle.PURPLE, canAccept = true))
+        var opens = 0
+        var accepts = 0
+        compose.setContent { YoloTheme { WorkCardScreen(model, open = { opens++ }, accept = { accepts++ }) } }
+        compose.runOnIdle { model = model.copy(footer = "Neue Metadaten"); assertEquals(0, opens); assertEquals(0, accepts) }
+        compose.onNodeWithText("DEMO-1: Abnahme", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription(IntentAction.Accept.label).performClick()
+        compose.runOnIdle { assertEquals(1, accepts); assertEquals(0, opens) }
+        compose.onNodeWithContentDescription("Titel").performClick()
+        compose.runOnIdle { assertEquals(1, opens) }
+    }
+
+    @Test fun blockedAcceptRemainsDisabledWhileTheCardCanStillBeOpened() {
+        val card = WorkCard("Titel", "", "Abnahme", FactoryStyle.PURPLE,
+            canAccept = true, acceptBlocked = "Keine Verbindung zur Factory.")
+        var opens = 0
+        compose.setContent { YoloTheme { WorkCardScreen(card, open = { opens++ }, accept = { fail("Blocked accept") }) } }
+        compose.onNodeWithContentDescription(IntentAction.Accept.label).assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Titel").performClick()
+        compose.runOnIdle { assertEquals(1, opens) }
+    }
+
+    @Test fun filterChangesAndSearchRequireExplicitInputActions() {
+        val searches = ArrayList<String>()
+        val filters = ArrayList<Int>()
+        compose.setContent { YoloTheme {
+            CollectionFilters(listOf(CollectionTab("Queue", 1), CollectionTab("Entwurf", 2)), 0,
+                filters::add, "", searches::add)
+        } }
+        compose.onNodeWithContentDescription("Intents durchsuchen …").performTextReplacement("letzte Eingabe")
+        compose.runOnIdle { assertTrue(searches.isEmpty()); assertTrue(filters.isEmpty()) }
+        compose.onNodeWithContentDescription("Intents durchsuchen …").performImeAction()
+        compose.onNodeWithText("Entwurf (2)").performClick()
+        compose.runOnIdle { assertEquals(listOf("letzte Eingabe"), searches); assertEquals(listOf(1), filters) }
+    }
+
+    @Test fun nestedDrawerAddActionDoesNotNavigateAndBlockedRowsExplainTheirState() {
+        var opens = 0
+        var adds = 0
+        val item = NavigationItem("Intents", R.drawable.ic_list_checks,
+            blocked = "Wähle zuerst ein Projekt aus.", addLabel = "+ Intent")
+        compose.setContent { YoloTheme { NavigationRowScreen(item, { opens++ }, { adds++ }) } }
+        compose.onNodeWithContentDescription("Intents").assertIsNotEnabled()
+        compose.onNodeWithText("+ Intent").performClick()
+        compose.runOnIdle { assertEquals(0, opens); assertEquals(1, adds) }
+    }
+
+    @Test fun syncRepairActionDoesNotOpenTheRunnerAndFullCommitRemainsAccessible() {
+        var opens = 0
+        var repairs = 0
+        val tile = SyncTile("Runner", "/workspace", ProjectSync.Status.CURRENT, "123456789abcdef", "Referenzstand",
+            messages = listOf("Literal **Text**"), open = { opens++ },
+            action = SyncAction("Factory-Stand übernehmen") { repairs++ })
+        compose.setContent { YoloTheme { SyncTileScreen(tile) } }
+        compose.onNodeWithContentDescription("123456789abcdef", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Literal **Text**", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Factory-Stand übernehmen").performClick()
+        compose.runOnIdle { assertEquals(1, repairs); assertEquals(0, opens) }
+    }
+
+    @Test fun boardCaptureKeepsDetachedComposeContentUntilTheLastAnimationOwnerReleasesIt() {
+        lateinit var board: android.widget.FrameLayout
+        lateinit var card: WorkCardView
+        compose.setContent {
+            AndroidView(factory = { context ->
+                android.widget.FrameLayout(context).also { root ->
+                    board = root
+                    card = WorkCardView(context).also {
+                        it.show(WorkCard("Titel", "", "Bereit", FactoryStyle.GREEN), {})
+                        root.addView(it, android.widget.FrameLayout.LayoutParams(-1, -2))
+                    }
+                }
+            })
+        }
+        compose.runOnIdle {
+            val motion = OverviewMotion(board, 4)
+            motion.track("card", 0)
+            motion.add("card", 0, card)
+            val snapshot = motion.capture()
+            board.removeView(card)
+            assertTrue(card.hasComposition)
+            motion.playFrom(snapshot, board)
+            snapshot.release()
+            motion.finish()
+            assertFalse(card.hasComposition)
+        }
+    }
+}

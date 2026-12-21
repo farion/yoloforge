@@ -1,0 +1,64 @@
+package dev.yoloforge.mobile
+
+import androidx.compose.ui.text.AnnotatedString
+import org.junit.Assert.*
+import org.junit.Test
+
+class TranscriptDisclosureTest {
+    @Test
+    fun anySavedActivityRestoresTheWholeGroupAndToggleUpdatesOnlyItsStableKeys() {
+        val saved = mutableSetOf("activity/second", "unrelated")
+        val expansion = TranscriptDisclosureExpansion(saved, listOf("activity/first", "activity/second"))
+        assertTrue(expansion.open)
+        assertFalse(expansion.toggle())
+        assertEquals(setOf("unrelated"), saved)
+        assertTrue(expansion.toggle())
+        assertEquals(setOf("unrelated", "activity/first", "activity/second"), saved)
+        assertTrue(TranscriptDisclosureExpansion(saved, listOf("activity/first", "activity/second")).open)
+    }
+
+    @Test
+    fun factoryDisclosureUsesItsOriginalKeyWithoutAddingActivityPrefixes() {
+        val saved = mutableSetOf<String>()
+        val expansion = TranscriptDisclosureExpansion(saved, listOf("message/native-user/0"))
+        assertFalse(expansion.open)
+        expansion.toggle()
+        assertEquals(setOf("message/native-user/0"), saved)
+        expansion.toggle()
+        assertTrue(saved.isEmpty())
+    }
+
+    @Test
+    fun taskResultOverridesActivityAndKeepsExistingStatusIconsAndColors() {
+        val state = TranscriptDisclosureState(AnnotatedString("Task"), false, true, true, null, "")
+        val waiting = state.copy(result = 2)
+        assertFalse(waiting.working)
+        assertEquals("wartet", waiting.statusDescription)
+        assertEquals(R.drawable.ic_clock, waiting.icon)
+        assertEquals(FactoryStyle.AMBER, waiting.iconColor)
+        val success = state.copy(result = 1)
+        assertFalse(success.working)
+        assertEquals("abgeschlossen", success.statusDescription)
+        assertEquals(R.drawable.ic_check_circle, success.icon)
+        assertEquals(FactoryStyle.GREEN, success.iconColor)
+        val failure = state.copy(result = -1)
+        assertFalse(failure.working)
+        assertEquals("fehlgeschlagen", failure.statusDescription)
+        assertEquals(R.drawable.ic_x, failure.icon)
+        assertEquals(FactoryStyle.RED, failure.iconColor)
+        assertTrue(state.copy(active = false, result = 0).working)
+    }
+
+    @Test
+    fun factoryPromptRemainsPetrolAndExpansionHasAnAccessibleTextLabel() {
+        val prompt = TranscriptDisclosureState(AnnotatedString("Factory Prompt"), false, true, false, null, "")
+        assertEquals(FactoryStyle.PETROL, prompt.color)
+        assertEquals(FactoryStyle.PETROL, prompt.iconColor)
+        assertEquals(R.drawable.ic_plus, prompt.icon)
+        assertEquals("Factory Prompt · ausklappen", prompt.description())
+        val open = prompt.copy(open = true)
+        assertEquals(R.drawable.ic_minus, open.icon)
+        assertEquals("Factory Prompt · einklappen", open.description())
+        assertEquals(FactoryStyle.MUTED, prompt.copy(caption = AnnotatedString("Native commands")).color)
+    }
+}

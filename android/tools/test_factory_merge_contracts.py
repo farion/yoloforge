@@ -1,0 +1,66 @@
+"""Source contracts for newer Factory features across the Kotlin migration."""
+from pathlib import Path
+import unittest
+
+PACKAGE = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yoloforge/mobile"
+
+
+def source(name):
+    return (PACKAGE / f"{name}.kt").read_text()
+
+
+class FactoryMergeContracts(unittest.TestCase):
+    def test_statistics_remain_compose_and_cancellable_without_snapshot_refresh(self):
+        dialog = source("StatisticsDialog")
+        self.assertIn("OutputDialogWindow", dialog)
+        self.assertIn("runInterruptible(Dispatchers.IO)", dialog)
+        self.assertIn("reads.cancel()", dialog)
+        self.assertIn("StatisticsData.find(", dialog)
+        for legacy in ("Executor", "android.widget.", "new Thread"):
+            self.assertNotIn(legacy, dialog)
+        events = source("SnapshotEvents")
+        self.assertIn('if (decoder.kind == "statistics.updated") statisticsChanged.accept(decoder.aggregateId)', events)
+        self.assertIn("else changed.run()", events)
+        self.assertIn("statisticsButton(header", source("ActivityIntentDetails"))
+        self.assertIn("statisticsButton(header", source("ActivitySessions"))
+
+    def test_tokens_use_exact_intent_and_session_totals_in_pills(self):
+        self.assertIn("BigInteger", source("TokenTotals"))
+        self.assertIn('mergeMap(target, totals, "by_intent")', source("ApiViewPages"))
+        overview = source("ActivityOverview")
+        self.assertIn("TokenTotals.intentTooltip(", overview)
+        self.assertIn('tokens = if (overview) "" else TokenTotals.intent(', overview)
+        self.assertNotIn('"by_execution"', overview)
+        sessions = source("ActivitySessionLists")
+        self.assertIn('TokenTotals.label(snapshot, "by_session", root)', sessions)
+        self.assertIn("tokens = tokens", sessions)
+        self.assertIn("ComposeStatusPill(card.tokens", source("WorkCardView"))
+
+    def test_scoped_integrator_reuses_task_renderer_and_native_archive_order(self):
+        transcript = source("ActivityConversationTranscript")
+        self.assertIn("intentMerger!!.renderIntent(", transcript)
+        self.assertNotIn("ProjectAutomation.chronological(", transcript)
+        self.assertNotIn("ProjectAutomation.intentTimeline(", transcript)
+        history = source("ActivityConversationHistory")
+        self.assertNotIn('"integrator"', history)
+        merger = source("ActivityMergerTimeline")
+        self.assertIn("ProjectAutomation.ownedMessages(view, page.messages())", merger)
+        self.assertIn("tasks.tasks.keys.retainAll(owned)", merger)
+        self.assertIn("val jobs = task.agentMessages()", merger)
+        self.assertIn("if (intentScoped) lastView!! else view", merger)
+
+    def test_follow_up_is_consumed_only_after_delivery_and_engineer_reset_is_not_project_mutation(self):
+        transcript = source("ActivityConversationTranscript")
+        self.assertIn("composeDirectAction = actionKey", transcript)
+        self.assertIn("mode.next, composeDirectAction", source("ActivityComposer"))
+        self.assertIn("DirectAction.confirmedFollowUp(pending)", source("ActivityDeliveryTransport"))
+        self.assertIn('path.endsWith("/engineer/reset")', source("ActivityDeliveryTransport"))
+        agents = source("ActivityAgents")
+        self.assertIn('if (role == "engineer") "/reset" else "/cleanup"', agents)
+        self.assertIn('row.optString("root") == IntentFlow.field(currentEngineer, "root_command_id")', agents)
+        self.assertIn('"Sessions auswählen"', agents)
+        self.assertNotIn("matchingRunners", source("ProjectRelease") + source("ActivityReleases") + source("ActivitySubagents"))
+
+
+if __name__ == "__main__":
+    unittest.main()

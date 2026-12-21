@@ -1,0 +1,88 @@
+package dev.yoloforge.mobile
+
+internal data class SkeletonShape(
+    val x: Float, val y: Float, val width: Float, val height: Float, val radius: Float = 4f, val panel: Boolean = false,
+)
+
+/** Density-independent placeholder geometry; no synthetic messages, roles or statuses. */
+internal object SkeletonGeometry {
+    fun layout(kind: ContentSkeleton.Kind, width: Float, height: Float): List<SkeletonShape> = buildList {
+        fun bar(x: Float, y: Float, w: Float, h: Float, radius: Float = 4f, panel: Boolean = false) {
+            add(SkeletonShape(x, y, w.coerceAtLeast(0f), h, radius, panel))
+        }
+        fun listCard(x: Float, y: Float, w: Float) {
+            bar(x, y, w, 96f, 8f, true)
+            val inset = minOf(16f, w * .5f)
+            val inner = maxOf(0f, w - 2 * inset)
+            val pill = minOf(90f, inner * .42f)
+            bar(x + inset, y + 14, pill, 18f, 9f)
+            if (kind == ContentSkeleton.Kind.CHATS) bar(x + w - inset - pill, y + 14, pill, 18f, 9f)
+            bar(x + inset, y + 44, inner * .9f, 10f)
+            bar(x + inset, y + 64, inner * .6f, 8f)
+            if (kind == ContentSkeleton.Kind.INTENTS) {
+                val radius = minOf(8f, inner / 14)
+                repeat(5) { index -> bar(x + w - inset - 2 * radius - index * radius * 3, y + 80 - radius,
+                    2 * radius, 2 * radius, radius) }
+            }
+        }
+        if (kind == ContentSkeleton.Kind.OVERVIEW || kind == ContentSkeleton.Kind.INFRASTRUCTURE) {
+            val overview = kind == ContentSkeleton.Kind.OVERVIEW
+            val lanes = if (overview) 4 else 3
+            val columns = if (width >= 600) lanes else 1
+            val columnWidth = maxOf(0f, (width - 32 - 16 * (columns - 1)) / columns)
+            repeat(lanes) { lane ->
+                val x = 16 + (lane % columns) * (columnWidth + 16)
+                val y = 20f + (lane / columns) * if (overview) 300 else 330
+                if (overview) {
+                    bar(x, y, columnWidth, 54f, 8f, true)
+                    bar(x + 12, y + 17, 20f, 20f)
+                    bar(x + 42, y + 21, maxOf(0f, columnWidth - 58) * .7f, 12f)
+                } else bar(x + columnWidth * .3f, y + 4, columnWidth * .4f, 12f)
+                val top = y + if (overview) 68 else 42
+                val inner = maxOf(0f, columnWidth - 32)
+                repeat(if (overview) 2 else 1) { row ->
+                    val cardY = top + row * 110
+                    bar(x, cardY, columnWidth, if (overview) 96f else 244f, 8f, true)
+                    if (overview) {
+                        bar(x + 16, cardY + 16, minOf(inner, 90f), 16f)
+                        bar(x + 16, cardY + 44, inner * .9f, 10f)
+                        bar(x + 16, cardY + 66, inner * .65f, 10f)
+                    } else {
+                        bar(x + 16, cardY + 16, 24f, 24f)
+                        bar(x + 52, cardY + 22, maxOf(0f, columnWidth - 68) * .8f, 12f)
+                        bar(x + 16, cardY + 58, minOf(inner, 100f), 18f)
+                        listOf(.85f, .6f, .75f, .5f, .65f).forEachIndexed { index, fraction ->
+                            bar(x + 16, cardY + 96 + index * 26, inner * fraction, 10f)
+                        }
+                    }
+                }
+            }
+        } else {
+            val columnWidth = maxOf(0f, width - 32)
+            val step = when (kind) {
+                ContentSkeleton.Kind.HISTORY -> 24
+                ContentSkeleton.Kind.ROWS -> 64
+                ContentSkeleton.Kind.FORM -> 84
+                else -> 112
+            }
+            for (row in 0 until 5) {
+                val y = 20f + row * step
+                if (y >= height) break
+                when (kind) {
+                    ContentSkeleton.Kind.INTENTS, ContentSkeleton.Kind.CHATS -> listCard(16f, y, columnWidth)
+                    ContentSkeleton.Kind.CARDS -> {
+                        bar(16f, y, columnWidth, 96f, 8f, true)
+                        bar(32f, y + 16, maxOf(0f, columnWidth - 32) * .7f, 12f)
+                        bar(32f, y + 38, maxOf(0f, columnWidth - 32) * .9f, 10f)
+                        bar(32f, y + 62, maxOf(0f, minOf(90f, columnWidth - 32)), 16f)
+                    }
+                    else -> {
+                        bar(16f, y + 4, columnWidth * if (row % 2 == 0) .68f else .46f, 10f)
+                        if (kind != ContentSkeleton.Kind.HISTORY)
+                            bar(16f, y + 26, columnWidth * .3f, if (kind == ContentSkeleton.Kind.FORM) 32f else 10f)
+                    }
+                }
+            }
+        }
+    }
+}

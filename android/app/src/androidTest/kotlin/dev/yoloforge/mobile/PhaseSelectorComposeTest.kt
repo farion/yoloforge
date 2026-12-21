@@ -1,0 +1,101 @@
+package dev.yoloforge.mobile
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class PhaseSelectorComposeTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun actionsAddedLaterStillPrecedeTheComposedOverflowAction() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        instrument.runOnMainSync {
+            val context = instrument.targetContext
+            val header = android.widget.LinearLayout(context)
+            val back = ActivityHeader.actionButton(context, R.drawable.ic_arrow_left, "Zurück", null)
+            val menu = ActivityHeader.actionButton(context, R.drawable.ic_dots_three, "Menü", null)
+            val later = ActivityHeader.actionButton(context, R.drawable.ic_plus, "Später", null)
+            HeaderNavigation.addAction(header, back, false)
+            HeaderNavigation.addAction(header, menu, true)
+            HeaderNavigation.addAction(header, later, false)
+            assertSame(back, header.getChildAt(0))
+            assertSame(later, header.getChildAt(1))
+            assertSame(menu, header.getChildAt(2))
+        }
+    }
+
+    @Test fun narrowAndWideLargeFontLayoutsKeepBothHalvesSeparateAndTheOriginalSurfaceColors() {
+        var width by mutableStateOf(240)
+        val entry = PhaseSelectorView.Entry("Implementer mit langem Titel", R.drawable.ic_lightbulb,
+            FactoryStyle.BLUE, true, Runnable {}, emptyList())
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(.5f, 2f)) {
+                YoloTheme { Box(Modifier.requiredWidth(width.dp)) {
+                    PhaseSelectorScreen(listOf(entry),
+                        PhasePill("Warte auf Runner-Rückmeldung", FactoryStyle.BLUE, R.drawable.ic_gear_six, true), {})
+                } }
+            }
+        }
+        for (next in listOf(240, 320, 600)) {
+            compose.runOnIdle { width = next }
+            val root = compose.onNodeWithTag("phase-strip").fetchSemanticsNode().boundsInRoot
+            val selection = compose.onNodeWithTag("phase-selector").fetchSemanticsNode().boundsInRoot
+            val slot = compose.onNodeWithTag("phase-status-slot").fetchSemanticsNode().boundsInRoot
+            val pill = compose.onNodeWithTag("phase-pill").fetchSemanticsNode().boundsInRoot
+            assertTrue(selection.width <= root.width / 2)
+            assertTrue(selection.right <= slot.left)
+            assertEquals(slot.width, pill.width, 1f)
+            assertEquals(selection.width - 4f, slot.width, 1f)
+            assertTrue(selection.height >= 32f)
+            assertTrue(root.height >= 40f)
+            assertTrue(selection.top - root.top >= 4f)
+            assertTrue(root.bottom - selection.bottom >= 4f)
+            compose.onNodeWithTag("phase-icon", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithTag("phase-caret", useUnmergedTree = true).assertIsDisplayed()
+            val image = compose.onNodeWithTag("phase-selector").captureToImage().toPixelMap()
+            assertEquals(FactoryStyle.CELL, image[1, image.height / 2].toArgb())
+        }
+        assertTrue(android.graphics.Color.luminance(FactoryStyle.CELL) > android.graphics.Color.luminance(FactoryStyle.SHELL))
+    }
+
+    @Test fun selectionAndAttemptsAreExplicitAndAnEmptySelectionDoesNotHideTheStatus() {
+        val status = PhaseStatusState().apply { show("Bereit", FactoryStyle.GREEN) }
+        lateinit var host: PhaseSelectorView
+        val opens = ArrayList<String>()
+        compose.setContent { AndroidView(factory = { context -> PhaseSelectorView(context, status).also {
+            host = it
+            val attempt = PhaseSelectorView.Entry("Versuch 1", R.drawable.ic_clock, FactoryStyle.BLUE,
+                false, Runnable { opens.add("attempt") }, emptyList())
+            it.render(listOf(PhaseSelectorView.Entry("Implementer", R.drawable.ic_gear_six, FactoryStyle.BLUE,
+                true, Runnable { opens.add("main") }, listOf(attempt))))
+        } }) }
+        compose.runOnIdle { assertTrue(opens.isEmpty()) }
+        compose.onNodeWithContentDescription("Ansicht auswählen: Implementer").performClick()
+        compose.onNodeWithText("Implementer · Versuche").performClick()
+        compose.onNodeWithText("Versuch 1").performClick()
+        compose.runOnIdle { assertEquals(listOf("attempt"), opens); host.render(emptyList()) }
+        compose.onNodeWithContentDescription("Ansicht auswählen: Implementer").assertDoesNotExist()
+        compose.onNodeWithText("Bereit").assertExists()
+    }
+}

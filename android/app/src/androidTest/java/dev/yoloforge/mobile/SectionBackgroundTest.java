@@ -16,9 +16,9 @@ public final class SectionBackgroundTest {
         var assets=InstrumentationRegistry.getInstrumentation().getTargetContext().getAssets();
         var background=new SectionBackground();
         var artwork=new HashSet<String>();
-        for(var section:MainActivity.Section.values()){
+        for(var section:Section.values()){
             var drawable=background.drawable(assets,section.artwork);
-            if(section==MainActivity.Section.LOG){
+            if(section==Section.LOG){
                 assertNull(drawable);
                 continue;
             }

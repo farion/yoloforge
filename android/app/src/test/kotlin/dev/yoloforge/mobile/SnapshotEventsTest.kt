@@ -1,0 +1,112 @@
+package dev.yoloforge.mobile
+
+import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.*
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SnapshotEventsTest {
+    @Test
+    fun statisticsEventsOnlyInvalidateTheirDialogAndReconnectInvalidatesBoth() = runTest {
+        var changes = 0
+        val statistics = mutableListOf<String>()
+        val events = SnapshotEvents(5, { changes++ }, {
+            Connection(text = "data: {\"sequence\":6,\"kind\":\"statistics.updated\",\"aggregate_id\":\"chat\"}\n\n" +
+                "data: {\"sequence\":7,\"kind\":\"project.updated\"}\n\n")
+        }, StandardTestDispatcher(testScheduler), java.util.function.Consumer { statistics.add(it) })
+        try {
+            runCurrent()
+            assertEquals(7L, events.cursor())
+            assertEquals(1, changes)
+            assertEquals(listOf("chat"), statistics)
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(2, changes)
+            assertEquals(listOf("chat", ""), statistics)
+            events.close()
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(listOf("chat", ""), statistics)
+        } finally {
+            events.close()
+        }
+    }
+
+    private class Connection(private val status: Int = 200, text: String = "") :
+        HttpURLConnection(URL("https://factory.example/events")) {
+        private val bytes = text.toByteArray()
+        var disconnected = false
+        override fun getResponseCode(): Int = status
+        override fun getInputStream() = ByteArrayInputStream(bytes)
+        override fun connect() = Unit
+        override fun usingProxy() = false
+        override fun disconnect() { disconnected = true }
+    }
+
+    @Test
+    fun reconnectResumesFromLatestCursorAndInvalidatesOnlyAfterARealConnection() = runTest {
+        val connections = mutableListOf<Connection>()
+        var changes = 0
+        val events = SnapshotEvents(5, { changes++ }, {
+            Connection(text = "data: {\"sequence\":6}\n\ndata: {\"sequence\":4}\n\n")
+                .also(connections::add)
+        }, StandardTestDispatcher(testScheduler))
+        try {
+            runCurrent()
+            assertEquals(6L, events.cursor())
+            assertEquals(1, changes)
+            assertEquals("5", connections[0].getRequestProperty("Last-Event-ID"))
+            assertTrue(connections[0].disconnected)
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(2, connections.size)
+            assertEquals("6", connections[1].getRequestProperty("Last-Event-ID"))
+            assertEquals(2, changes) // Reconnect invalidates; duplicate/older events do not.
+            events.close()
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(2, connections.size)
+            assertFalse(events.connected())
+        } finally {
+            events.close()
+        }
+    }
+
+    @Test
+    fun unsupportedOptionalStreamDoesNotRetryOrBlockOtherWork() = runTest {
+        for (status in listOf(401, 403, 404, 405)) {
+            var requests = 0
+            val events = SnapshotEvents(1, { fail("Rejected stream must not invalidate") }, {
+                requests++
+                Connection(status)
+            }, StandardTestDispatcher(testScheduler))
+            try {
+                runCurrent()
+                advanceTimeBy(60_000)
+                runCurrent()
+                assertEquals(1, requests)
+                assertEquals(1L, events.cursor())
+                assertFalse(events.connected())
+            } finally {
+                events.close()
+            }
+        }
+    }
+
+    @Test
+    fun closeBeforeStartNeverOpensNetwork() = runTest {
+        val events = SnapshotEvents(7, { fail("Closed stream delivered") }, {
+            error("Closed stream opened network")
+        }, StandardTestDispatcher(testScheduler))
+        events.close()
+        runCurrent()
+        assertEquals(7L, events.cursor())
+    }
+}
