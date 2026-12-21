@@ -6,6 +6,8 @@ macro_rules! eprintln {
         std::eprintln!("{}", text);
     }};
 }
+// The library currently only emits stderr; the binary uses both macros.
+#[allow(unused_macros)]
 macro_rules! println {
     ($($arg:tt)*) => {{
         let text = format!($($arg)*);
