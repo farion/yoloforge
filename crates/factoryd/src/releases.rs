@@ -66,7 +66,7 @@ fn stateless_release_dispatch_bridges_closed_poll_exactly_once() {
     };
     let job = Job {
         run: Release { id: RequestId::new(), project, runner: RunnerId::new(),
-            status: Status::Running, cancel_requested: false, started_unix_ms: 0,
+            status: Status::Running, cancel_requested: false, started_unix_ms: 0, finished_unix_ms: None,
             script: "a".repeat(40), checkout_commit: Some("b".repeat(40)),
             checkout_dirty: None, tag: None, attributes: Values::new() },
         checkout: Checkout { project, branch: "main".into(), path: PROJECT_CHECKOUT.into() },
@@ -85,7 +85,7 @@ fn stateless_release_dispatch_bridges_closed_poll_exactly_once() {
     slot.sender = Some(sender);
     let job = Job {
         run: Release { id, project, runner: RunnerId::new(), status: Status::Running,
-            cancel_requested: false, started_unix_ms: 0, script: "a".repeat(40),
+            cancel_requested: false, started_unix_ms: 0, finished_unix_ms: None, script: "a".repeat(40),
             checkout_commit: Some("b".repeat(40)), checkout_dirty: None, tag: None, attributes: Values::new() },
         checkout: Checkout { project, branch: "main".into(), path: PROJECT_CHECKOUT.into() },
         definition: Definition { script: "a".repeat(40), manifest_blob: None, manifest: Manifest::default() },

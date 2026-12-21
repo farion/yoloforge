@@ -253,10 +253,14 @@ class ReadBoundaries(unittest.TestCase):
             (152, 153, "statistics"),
             (153, 154, "token_projection_work"),
             (154, 155, "integration_preview_index"),
+            (155, 156, "release_duration"),
         ):
+            history = ('            tx.execute_batch(include_str!("../postgres/156_release_duration_history.sql"))?;\n'
+                       if current == 156 else "")
             self.assertIn(
                 f'if version == {previous} {{\n'
                 f'            tx.execute_batch(include_str!("../postgres/{current}_{name}.sql"))?;\n'
+                f'{history}'
                 f'            tx.execute_batch("UPDATE factory_schema SET version={current}")?;\n'
                 f'            version={current};\n'
                 '        }', store)

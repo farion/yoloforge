@@ -1,6 +1,49 @@
 use super::*;
 
 #[test]
+fn completed_release_duration_is_visible_in_list_and_output() {
+    let mut app = crate::tests::fixture();
+    let project = app.settings.project.unwrap();
+    app.settings.page = Page::Releases;
+    let id = RequestId::new();
+    let release = Release {
+        tag: Some("v1.2.3".into()), id, project,
+        runner: app.snapshot.as_ref().unwrap().runners[0].id,
+        status: Status::Succeeded, cancel_requested: false,
+        started_unix_ms: 10_000, finished_unix_ms: Some(75_000),
+        script: "test-script".into(), checkout_commit: None, checkout_dirty: None,
+        attributes: Default::default(),
+    };
+    app.releases.overviews.insert(project, Overview {
+        history: vec![release.clone()], ..Default::default()
+    });
+    app.releases.details.insert((project, id), Detail { release, log: "done".into() });
+    let ctx = egui::Context::default();
+    crate::app::configure_style(&ctx);
+    let has_duration = |output: &egui::FullOutput| output.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Dauer: 1 min 5 s")
+    });
+    let list = ctx.run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| show(ui, &mut app));
+    });
+    assert!(has_duration(&list));
+    app.releases.overviews.get_mut(&project).unwrap().history.clear();
+    app.releases.output = Some((project, id));
+    let _ = ctx.run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| show(ui, &mut app));
+        show_dialog(ctx, &mut app);
+    });
+    let detail = ctx.run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| show(ui, &mut app));
+        show_dialog(ctx, &mut app);
+    });
+    assert!(has_duration(&detail), "output={:?}, labels={:?}", app.releases.output,
+        detail.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some(&text.galley.job.text), _ => None
+        }).collect::<Vec<_>>());
+}
+
+#[test]
 fn running_release_shows_a_standard_pill_before_the_runner() {
     let mut app = crate::tests::fixture();
     let project = app.settings.project.unwrap();
@@ -15,6 +58,7 @@ fn running_release_shows_a_standard_pill_before_the_runner() {
         status: Status::Running,
         cancel_requested: false,
         started_unix_ms: 0,
+        finished_unix_ms: None,
         script: "test-script".into(),
         checkout_commit: None,
         checkout_dirty: None,

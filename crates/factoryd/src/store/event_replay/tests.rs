@@ -6,6 +6,31 @@ fn assert_exact(actual: &V, expected: &V) {
 }
 
 #[test]
+fn stateless_release_duration_history_cells_match_migration_and_round_trip() {
+    let migration = include_str!("../../../postgres/156_release_duration_history.sql");
+    let schema = find("Release").unwrap();
+    let table = &TABLES[schema.start];
+    let column = table.columns.iter().find(|c| c.path == ["finished_unix_ms"]).unwrap();
+    for (name, ty) in cells(column) {
+        assert!(migration.contains(&format!("ADD COLUMN IF NOT EXISTS {name} {ty}")));
+    }
+    let release = json!({
+        "id": RequestId::new(), "project": ProjectId::new(), "runner": RunnerId::new(),
+        "status": "succeeded", "started_unix_ms": 1000, "finished_unix_ms": 61000,
+        "script": "script", "checkout_commit": null, "checkout_dirty": null, "attributes": {}
+    });
+    let mut legacy = release.clone();
+    legacy.as_object_mut().unwrap().remove("finished_unix_ms");
+    for original in [release, legacy] {
+        let groups = prepare(schema, &original).unwrap();
+        let restored = reassemble(schema, groups).unwrap().remove(&0).unwrap();
+        assert_exact(&restored, &original);
+        assert_eq!(decode(column, &encode(column, original.get("finished_unix_ms")).unwrap()).unwrap(),
+            original.get("finished_unix_ms").cloned());
+    }
+}
+
+#[test]
 fn stateless_history_attachment_relations_share_exact_bytes_and_collect_after_purge() {
     let sql=include_str!("../../../postgres/145_history_attachment_blobs.sql");
     let attachments=TABLES.iter().filter(|table|attachment_table(table)).collect::<Vec<_>>();

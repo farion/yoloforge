@@ -959,6 +959,7 @@ Column { path:&["runner"],name:"runner",kind:Kind::Text,source:None,scope:false 
 Column { path:&["status"],name:"status",kind:Kind::Text,source:Some("entity_state"),scope:false },
 Column { path:&["cancel_requested"],name:"cancel_requested",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["started_unix_ms"],name:"started_unix_ms",kind:Kind::Unsigned,source:None,scope:false },
+Column { path:&["finished_unix_ms"],name:"finished_unix_ms",kind:Kind::Unsigned,source:None,scope:false },
 Column { path:&["script"],name:"script",kind:Kind::Text,source:None,scope:false },
 Column { path:&["checkout_commit"],name:"checkout_commit",kind:Kind::Text,source:None,scope:false },
 Column { path:&["checkout_dirty"],name:"checkout_dirty",kind:Kind::Boolean,source:None,scope:false },

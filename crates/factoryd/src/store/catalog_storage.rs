@@ -274,7 +274,7 @@ fn release_projection(db: &Connection, predicate: &str, values: impl pg::Params,
     };
     let log=if detail {"log"} else {"''::text AS log"};
     let mut stmt = db.prepare(&format!(
-        "SELECT id,project_id,runner_id,status,started_ms::text AS started_ms,script,
+        "SELECT id,project_id,runner_id,status,started_ms::text AS started_ms,finished_ms::text AS finished_ms,script,
             checkout_commit,checkout_dirty,{log},{tag} AS tag,active<>0 AS is_active,cancelled<>0 AS is_cancelled
          FROM project_releases {predicate}"
     ))?;
@@ -290,6 +290,7 @@ fn release_projection(db: &Connection, predicate: &str, values: impl pg::Params,
                 status,
                 cancel_requested: status == ReleaseStatus::Running && active && cancelled,
                 started_unix_ms: num(row, "started_ms")?,
+                finished_unix_ms: opt_id(row, "finished_ms")?,
                 script: row.get("script")?,
                 checkout_commit: row.get("checkout_commit")?,
                 checkout_dirty: row.get("checkout_dirty")?,
@@ -332,7 +333,7 @@ pub(super) fn insert_release(tx: &Transaction<'_>, registration: RegistrationId,
 
 pub(super) fn update_release_row(tx: &Transaction<'_>, active: bool, lease_until: u64, run: &Release, log: &str) -> Result<()> {
     tx.execute(
-        "UPDATE project_releases SET active=$1,lease_until=$2,status=$3,checkout_commit=$4,checkout_dirty=$5,log=$6 WHERE id=$7",
+        "UPDATE project_releases SET active=$1,lease_until=$2,status=$3,checkout_commit=$4,checkout_dirty=$5,log=$6,finished_ms=COALESCE(finished_ms,$8) WHERE id=$7",
         params![
             i64::from(active),
             lease_until,
@@ -341,6 +342,7 @@ pub(super) fn update_release_row(tx: &Transaction<'_>, active: bool, lease_until
             run.checkout_dirty,
             log,
             run.id.to_string(),
+            run.finished_unix_ms,
         ],
     )?;
     write_release_attributes(tx, run.id, &run.attributes)

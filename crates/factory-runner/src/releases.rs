@@ -840,7 +840,7 @@ mod tests {
         let job = Job {
             run: Release {
                 id: RequestId::new(), project, runner: RunnerId::new(), status: Status::Running,
-                cancel_requested: false, started_unix_ms: 0, script: definition.script.clone(),
+                cancel_requested: false, started_unix_ms: 0, finished_unix_ms: None, script: definition.script.clone(),
                 checkout_commit: Some(commit.clone()), checkout_dirty: None, tag: None, attributes: Values::new(),
             },
             checkout, definition, script_inputs: Default::default(),
@@ -946,7 +946,7 @@ mod tests {
             let job=Job {
                 run:Release {
                     tag:None,id:RequestId::new(),project,runner:RunnerId::new(),status:Status::Running,
-                    cancel_requested:false,started_unix_ms:0,script:definition.script.clone(),
+                    cancel_requested:false,started_unix_ms:0,finished_unix_ms:None,script:definition.script.clone(),
                     checkout_commit:None,checkout_dirty:None,attributes:Values::new(),
                 },
                 checkout,definition,script_inputs:Default::default(),
@@ -1020,6 +1020,7 @@ mod tests {
             status: Status::Running,
             cancel_requested: false,
             started_unix_ms: 0,
+            finished_unix_ms: None,
             script: definition.script.clone(),
             checkout_commit: None,
             checkout_dirty: None,
