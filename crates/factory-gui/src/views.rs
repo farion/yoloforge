@@ -2745,13 +2745,14 @@ impl App {
         let mut go_back = false;
         let statistics_target = tab.intent.map(|id|crate::statistics::Target {kind:"intent",id:id.to_string()})
             .or_else(||tab.direct_id.map(|id|crate::statistics::Target {kind:"chat",id:id.to_string()}));
+        let is_intent = tab.intent.is_some();
         let mut open_statistics = false;
         let controls = page_header_row(ui, |ui| {
                 let back = design::flat_icon_button(ui, egui_phosphor::regular::ARROW_LEFT, crate::tr!("Zurück"), None);
                 #[cfg(test)]
                 ui.data_mut(|d| d.insert_temp(egui::Id::new("test-session-back"), back.rect));
                 go_back = back.clicked();
-                if statistics_target.is_some() {
+                if statistics_target.is_some() && !is_intent {
                     let statistics=design::flat_icon_button(ui,egui_phosphor::regular::CHART_BAR,
                         crate::tr!("Statistik"),(!self.online).then_some(crate::tr!("Offline")));
                     open_statistics=statistics.clicked();
@@ -2799,6 +2800,16 @@ impl App {
                     #[cfg(test)]
                     ui.data_mut(|d| d.insert_temp(egui::Id::new("test-direct-trash"), trash.rect));
                     Some((more, None, trash.clicked(), false))
+                } else if is_intent {
+                    let ([more, statistics], accept) = design::intent_content_header(ui, &title, [
+                        (more_action.0, more_action.1, None),
+                        (egui_phosphor::regular::CHART_BAR, crate::tr!("Statistik"),
+                            (!self.online).then_some(crate::tr!("Offline"))),
+                    ], status, accept);
+                    open_statistics = statistics.clicked();
+                    #[cfg(test)]
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new("test-statistics-button"), statistics.rect));
+                    Some((more, accept, false, false))
                 } else {
                     let (_, [more], accept) = design::content_header(ui, &title, [more_action], status, accept, true, false);
                     Some((more, accept, false, false))
