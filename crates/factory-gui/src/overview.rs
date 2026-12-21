@@ -464,11 +464,11 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
     let failure = (!waiting && ticket.status.requires_attention()
         && matches!(ticket.status.tone(), "warning" | "error"))
         .then(|| task_display_status(s, ticket));
-    let command_active = ticket.status.overview() != IntentOverviewColumn::Hidden
+    let command_active = ticket.status.pill_status() == "working"
         && !waiting && failure.is_none() && command.is_some_and(|c|
         c.state == CommandState::Accepted);
     let running = command_active && command.is_some_and(|c| agent_running(s, c));
-    let analyzing = intent_analyzing(ticket);
+    let analyzing = intent_analyzing(ticket) && ticket.status.pill_status() == "working";
     Card { ticket, command, stage, waiting, failure, active: command_active || analyzing,
         working: running || analyzing, success: false }
 }
@@ -523,7 +523,7 @@ impl Card<'_> {
     }
 
     fn color(&self, _s: &Snapshot) -> Color32 {
-        crate::views::intent_pill_color(self.ticket.status)
+        crate::views::intent_wait_color(self.ticket.status, self.ticket.state_changed_unix_ms)
     }
     fn status(&self, s: &Snapshot) -> &'static str {
         task_display_status(s, self.ticket)
@@ -544,13 +544,8 @@ pub(crate) fn intent_card_appearance(s: &Snapshot, ticket: &Ticket) -> (Color32,
     (c.color(s), card_border_color(s, &c, false, 0), c.working)
 }
 
-pub(crate) fn intent_milestones(s: &Snapshot, ticket: &Ticket) -> design::IntentMilestones {
-    let merging = ticket.status == TicketState::IntegrationQueued
-        && ticket.execution_command.is_some_and(|id| s.commands.iter().any(|command|
-            command.id == id && command.state == CommandState::Accepted
-                && command.agent_spec.as_ref().is_some_and(|spec|
-                    matches!(spec.role.as_str(), MERGER_ROLE | APPROVED_PUBLICATION_ROLE))));
-    design::IntentMilestones::new(ticket.status, merging)
+pub(crate) fn intent_milestones(_s: &Snapshot, ticket: &Ticket) -> design::IntentMilestones {
+    design::IntentMilestones::new(ticket.status, false)
 }
 
 struct Lane<'a> {
@@ -1834,7 +1829,8 @@ mod tests {
                         assert_eq!(intent_status_label(&s, &s.tickets[0]), label);
                         let tone_color = match status.pill_status() {
                             "inactive" => MUTED, "working" => BLUE, "user" => crate::app::PURPLE, "error" => RED,
-                            "ready" => GREEN, "technical" => AMBER,
+                            "ready" => GREEN, "technical" if status.wait_yellow_after_ms().is_none() => BLUE,
+                            "technical" => AMBER,
                             tone => panic!("Unknown canonical tone {tone}"),
                         };
                         assert_eq!(tile.color(&s), tone_color, "{} {language:?}", status.code());
@@ -2593,6 +2589,23 @@ mod tests {
         let tile = card(&s, &s.tickets[0]);
         assert_eq!(tile.status(&s), crate::model::task_status(&s, &s.tickets[0]));
         assert_eq!(tile.status_gear_angle(true, 300), None);
+    }
+
+    #[test]
+    fn canonical_wait_does_not_inherit_active_work_from_an_old_command() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        s.questions.clear();
+        s.commands[0].state = CommandState::Accepted;
+        s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        for &state in TicketState::ALL.iter().filter(|state| state.pill_status() == "technical") {
+            s.tickets[0].status = state;
+            s.tickets[0].state_changed_unix_ms = now_ms();
+            let tile = card(&s, &s.tickets[0]);
+            assert!(!tile.working && !tile.active, "{state:?}");
+            assert_eq!(tile.color(&s), BLUE, "{state:?}");
+            assert_eq!(tile.status_gear_angle(true, 300), None);
+            assert!(!state.milestone_working(), "{state:?}");
+        }
     }
 
     #[test]

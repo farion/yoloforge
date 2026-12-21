@@ -35805,8 +35805,8 @@
             "code": "rework_queued",
             "overview": "Orchestrator",
             "labels": {
-              "de": "Wartet auf Implementer (Nacharbeit)",
-              "en": "Waiting for Implementer (rework)"
+              "de": "Wartet auf Implementer",
+              "en": "Waiting for Implementer"
             },
             "actions": [
               "manual",
@@ -36020,8 +36020,8 @@
             "code": "discussion_waiting_runner",
             "overview": "Implementer",
             "labels": {
-              "de": "Verbindung wird wiederhergestellt",
-              "en": "Reconnecting"
+              "de": "Verbinde …",
+              "en": "Connecting …"
             },
             "actions": [
               "cancel"
@@ -36089,8 +36089,8 @@
             "code": "implementation_waiting_runner",
             "overview": "Implementer",
             "labels": {
-              "de": "Verbindung wird wiederhergestellt",
-              "en": "Reconnecting"
+              "de": "Verbinde …",
+              "en": "Connecting …"
             },
             "actions": [
               "cancel"
@@ -36100,8 +36100,8 @@
             "code": "execution_reconnecting",
             "overview": "Implementer",
             "labels": {
-              "de": "Verbindung wird wiederhergestellt",
-              "en": "Reconnecting"
+              "de": "Verbinde …",
+              "en": "Connecting …"
             },
             "actions": [
               "cancel"
@@ -36189,8 +36189,8 @@
             "code": "execution_waiting_prompt_receipt",
             "overview": "Implementer",
             "labels": {
-              "de": "Wartet auf Prompt-Annahme durch OpenCode",
-              "en": "Waiting for OpenCode prompt admission"
+              "de": "Wartet auf OpenCode",
+              "en": "Waiting for OpenCode"
             },
             "actions": [
               "cancel"
@@ -36200,8 +36200,8 @@
             "code": "execution_waiting_runtime",
             "overview": "Implementer",
             "labels": {
-              "de": "Wartet auf OpenCode-Laufzeitumgebung",
-              "en": "Waiting for OpenCode runtime"
+              "de": "Wartet auf OpenCode",
+              "en": "Waiting for OpenCode"
             },
             "actions": [
               "cancel"
@@ -36687,8 +36687,8 @@
             "code": "waiting_capacity",
             "overview": "Orchestrator",
             "labels": {
-              "de": "Wartet auf freien Implementer",
-              "en": "Waiting for available Implementer"
+              "de": "Wartet auf Implementer",
+              "en": "Waiting for Implementer"
             },
             "actions": [
               "cancel"
@@ -36744,8 +36744,8 @@
             "code": "integration_reconnecting",
             "overview": "Validation",
             "labels": {
-              "de": "Verbindung wird wiederhergestellt",
-              "en": "Reconnecting"
+              "de": "Verbinde …",
+              "en": "Connecting …"
             },
             "actions": [
               "cancel"
@@ -36937,8 +36937,8 @@
             "code": "execution_paused",
             "overview": "Implementer",
             "labels": {
-              "de": "Wartet auf automatische Fortsetzung",
-              "en": "Waiting for automatic resumption"
+              "de": "Wartet auf Fortsetzung",
+              "en": "Waiting for resumption"
             },
             "actions": [
               "cancel"
@@ -36970,8 +36970,8 @@
             "code": "validation_paused",
             "overview": "Validation",
             "labels": {
-              "de": "Wartet auf automatische Fortsetzung",
-              "en": "Waiting for automatic resumption"
+              "de": "Wartet auf Fortsetzung",
+              "en": "Waiting for resumption"
             },
             "actions": [
               "cancel"
@@ -42974,6 +42974,10 @@
                 "type": "null"
               }
             ]
+          },
+          "intent_state_changed_unix_ms": {
+            "type": "integer",
+            "minimum": 0
           },
           "awaiting_title": {
             "type": "boolean"

@@ -56,7 +56,8 @@ internal fun MainActivity.intentDetails(ticket: JSONObject?) {
     val status = flow.status(ticket).orEmpty()
     collectionContent(labels = listOf(status)) {
         ActionHelp(flow.statusDescription(ticket).orEmpty(), null) {
-            ComposeStatusPill(status, IntentFlow.intentColor(ticket))
+            ComposeStatusPill(status, intentWaitColor(IntentFlow.state(ticket),
+                ticket.optLong("state_changed_unix_ms"), IntentFlow.intentColor(ticket)))
         }
     }
     if (IntentFlow.state(ticket).allowsRunnerReassignment(

@@ -828,7 +828,11 @@ internal class IntentFlow(snapshot: JSONObject?) {
         }
 
         @JvmStatic
-        fun intentColor(ticket: JSONObject?): Int {
+        fun intentColor(ticket: JSONObject?): Int = intentColorAt(ticket, System.currentTimeMillis())
+
+        internal fun intentColorAt(ticket: JSONObject?, now: Long): Int {
+            if (state(ticket).presentationStatus(ticket?.optLong("state_changed_unix_ms") ?: 0L,
+                    now) == "waiting") return FactoryStyle.BLUE
             return stateColor(state(ticket))
         }
 
@@ -836,7 +840,7 @@ internal class IntentFlow(snapshot: JSONObject?) {
             return when (state.pillStatus()) {
                 "ready" -> FactoryStyle.GREEN
                 "working" -> FactoryStyle.BLUE
-                "technical" -> FactoryStyle.AMBER
+                "technical" -> if (state.waitYellowAfterMs < 0) FactoryStyle.BLUE else FactoryStyle.AMBER
                 "user" -> FactoryStyle.PURPLE
                 "error" -> FactoryStyle.RED
                 "inactive" -> FactoryStyle.MUTED

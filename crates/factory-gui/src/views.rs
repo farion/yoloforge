@@ -1159,7 +1159,7 @@ impl App {
     fn intent_header_status(&self, snapshot: &Snapshot, ticket: &Ticket, run: Option<&RunnerCommand>) -> design::SessionTabStatus {
         use design::RunTabStatus::*;
         let label = task_display_status(snapshot, ticket);
-        let color = intent_pill_color(ticket.status);
+        let color = intent_wait_color(ticket.status, ticket.state_changed_unix_ms);
         if ticket.status.pill_status() != "working" {
             return design::SessionTabStatus { label: Some(label.into()), glyph: design::labeled_status_icon(label, color), color, working: false };
         }
@@ -1240,7 +1240,7 @@ impl App {
         let label = tab.title_intent(s).map(|ticket| task_display_status(s, ticket)).or(execution_status);
         status.label = label.map(Into::into);
         status.color = tab.title_intent(s).map_or_else(
-            || label.map_or(MUTED, pill_status_color), |ticket| intent_pill_color(ticket.status));
+            || label.map_or(MUTED, pill_status_color), |ticket| intent_wait_color(ticket.status, ticket.state_changed_unix_ms));
         status.working = self.online && execution.is_some_and(|command| crate::overview::agent_running(s, command))
             && self.session_working(index, s.questions.iter().filter(|q| question_blocks_prompt(q) && tab.has_question(s, q)));
         if let Some(ticket) = tab.title_intent(s) {
@@ -1741,7 +1741,7 @@ impl App {
         let status = if crate::i18n::is_german() { row.status.label_de() } else { row.status.label_en() };
         let tokens = snapshot.token_totals.by_intent.get(&row.id).copied();
         let clickable = self.online && self.opening_archived_intent.is_none();
-        let color = intent_pill_color(row.status);
+        let color = intent_wait_color(row.status, row.state_changed_unix_ms);
         let card = design::intent_list_card(&mut inner, color.gamma_multiply(0.8), clickable, |ui| {
             ui.set_min_height(84.0);
             ui.horizontal_top(|ui| {
@@ -1849,7 +1849,7 @@ impl App {
                 ui.separator();
                 if let Some(note) = visible_routing_note(t) {
                     design::routing_note_spacing(ui);
-                    ui.colored_label(intent_pill_color(t.status), note);
+                    ui.colored_label(intent_wait_color(t.status, t.state_changed_unix_ms), note);
                 }
                 if t.status == TicketState::IntegrationQueued && ui.link(crate::tr!("Zu Sync")).clicked() {
                     self.set_project(Some(t.project_id));
@@ -2724,7 +2724,7 @@ impl App {
             })
         } else {
             intent.map(|(s, ticket)| (
-                crate::overview::intent_status_label(s, ticket), intent_pill_color(ticket.status),
+                crate::overview::intent_status_label(s, ticket), intent_wait_color(ticket.status, ticket.state_changed_unix_ms),
             ))
         };
         let status = status.as_ref().map(|(label, color)| (label.as_ref(), *color));
@@ -2998,8 +2998,8 @@ impl App {
         if matches!(ticket.status, IntegrationQueued | IntegrationRetry | IntegrationAgentMerge | IntegrationCheckoutBlocked
             | IntegrationCheckoutResume | TargetMainPending | TargetMainConfirmed | WaitingAcceptance
             | Accepted | Done | MergerExhausted | LegacyFactoryConfirmed | Cancelled) {
-            let color = intent_pill_color(ticket.status);
-            return Some(if color == BLUE {
+            let color = intent_wait_color(ticket.status, ticket.state_changed_unix_ms);
+            return Some(if ticket.status.pill_status() == "working" {
                 if self.online { Working(BLUE) } else { Idle }
             } else {
                 let label = crate::model::intent_status_label(ticket.status);
@@ -3025,6 +3025,17 @@ impl App {
         use crate::app::PURPLE;
         use egui_phosphor::regular::{CHECK, PAUSE, QUESTION, WARNING, X};
         let stage = intent_run_stage(run);
+        let current_phase = match ticket.status.overview() {
+            factory_core::IntentOverviewColumn::Orchestrator => stage == "Orchestrator",
+            factory_core::IntentOverviewColumn::Implementer => matches!(stage, "Implementer" | "Discussion"),
+            factory_core::IntentOverviewColumn::Validation => matches!(stage, "Reviewer" | "Integrator" | "Git Merge"),
+            _ => false,
+        };
+        if current_phase && ticket.status.pill_status() == "technical" {
+            return Glyph(egui_phosphor::regular::CLOCK,
+                intent_wait_color(ticket.status, ticket.state_changed_unix_ms),
+                crate::model::intent_status_label(ticket.status));
+        }
         let status = session_status(snapshot, run);
         if stage == "Implementer" && status == crate::tr!("Braucht Antwort") {
             return Glyph(QUESTION, PURPLE, status);
@@ -4468,7 +4479,7 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand, last_task: Opt
     if page == Page::Sessions && !session_closed(s, c) {
         if let Some(ticket) = last_task {
             let status = task_display_status(s, ticket);
-            return (status, intent_pill_color(ticket.status));
+            return (status, intent_wait_color(ticket.status, ticket.state_changed_unix_ms));
         }
     }
     if let Some(status) = merger_pending_status(s, c) {
@@ -4499,7 +4510,7 @@ fn analysis_gear_angle(ui: &egui::Ui, animate: bool) -> f32 {
 
 fn intent_status_badge(ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket, animate: bool) {
     let label = implementation_startup_label(snapshot, ticket).unwrap_or_else(|| task_display_status(snapshot, ticket).into());
-    let color=intent_pill_color(ticket.status);
+    let color=intent_wait_color(ticket.status, ticket.state_changed_unix_ms);
     ui.scope(|ui|design::status_badge(ui,label,color,animate)).response.on_hover_ui(|ui| {
         ui.add(egui::Label::new(egui::RichText::new(crate::model::intent_status_description(snapshot,ticket))
             .color(color)).wrap());
@@ -4510,12 +4521,19 @@ pub(crate) fn intent_pill_color(state: TicketState) -> egui::Color32 {
     match state.pill_status() {
         "ready" => GREEN,
         "working" => BLUE,
+        "technical" if state.wait_yellow_after_ms().is_none() => BLUE,
         "technical" => AMBER,
         "user" => crate::app::PURPLE,
         "error" => RED,
         "inactive" => MUTED,
         status => unreachable!("Invalid pill status: {status}"),
     }
+}
+
+pub(crate) fn intent_wait_color(state: TicketState, since: u64) -> egui::Color32 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_millis() as u64;
+    if state.presentation_status(since, now) == "waiting" { BLUE } else { intent_pill_color(state) }
 }
 
 /// Status pills are independent of log levels and native OpenCode content.

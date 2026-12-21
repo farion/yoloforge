@@ -64,6 +64,10 @@ const STATUS_ICON_SIZE: f32 = 12.0;
 pub(crate) const ACCEPTANCE_ICON: &str = egui_phosphor::regular::CHECK_CIRCLE;
 
 pub(crate) fn labeled_status_icon(label: &str, color: Color32) -> &'static str {
+    if factory_core::TicketState::ALL.iter().any(|state|
+        state.pill_status() == "technical" && [state.label_de(), state.label_en()].contains(&label)) {
+        return egui_phosphor::regular::CLOCK;
+    }
     let acceptance = factory_core::TicketState::WaitingAcceptance;
     if color == crate::app::PURPLE && [acceptance.label_de(), acceptance.label_en()].contains(&label) {
         ACCEPTANCE_ICON
@@ -96,7 +100,7 @@ fn paint_status_contents(
         painter.galley(origin, label, Color32::WHITE);
     }
     if let Some((inset, color, angle, glyph)) = icon {
-        let angle = if color == crate::app::BLUE { angle } else { 0.0 };
+        let angle = if color == crate::app::BLUE && glyph == egui_phosphor::regular::GEAR_SIX { angle } else { 0.0 };
         // The pill already conveys the status color; keep its icon neutral.
         let color = Color32::WHITE;
         let mut glyph = painter.layout_no_wrap(
@@ -579,7 +583,7 @@ pub(crate) fn status_badge(ui: &mut egui::Ui, text: String, color: Color32, anim
     if label.elided { response.on_hover_text(label.text()); }
     if ui.is_rect_visible(rect) {
         ui.painter().rect_filled(rect, 6, pill_fill(color));
-        let angle = gear_angle(ui, animate && color == crate::app::BLUE);
+        let angle = gear_angle(ui, animate && glyph == egui_phosphor::regular::GEAR_SIX && color == crate::app::BLUE);
         paint_status_contents(&ui.painter().with_clip_rect(rect), rect, label_inset, label,
             Some((left + STATUS_ICON_SIZE / 2.0, color, angle, glyph)));
     }
@@ -740,7 +744,8 @@ fn show_compact_status_pill(
     if ui.is_rect_visible(rect) {
         ui.painter().rect_filled(rect, 6, pill_fill(color));
         let left = f32::from(COMPACT_STATUS_PADDING.left);
-        let angle = gear_angle(ui, color == crate::app::BLUE);
+        let angle = gear_angle(ui, color == crate::app::BLUE &&
+            labeled_status_icon(text, color) == egui_phosphor::regular::GEAR_SIX);
         paint_status_contents(ui.painter(), rect, left + STATUS_ICON_WIDTH, galley,
             Some((left + STATUS_ICON_SIZE / 2.0, color, angle, labeled_status_icon(text, color))));
     }

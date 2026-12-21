@@ -73,7 +73,7 @@ internal fun InfoTooltipScreen(info: InfoTooltip) {
 internal fun ComposeStatusPill(text: String, color: Int, modifier: Modifier = Modifier,
     icon: Int = FactoryStyle.labeledStatusIcon(text, color)) {
     val motion = remember { ValueAnimator.areAnimatorsEnabled() }
-    val angle = if (icon != 0 && color == FactoryStyle.BLUE && motion) {
+    val angle = if (icon == R.drawable.ic_gear_six && color == FactoryStyle.BLUE && motion) {
         val angle by rememberInfiniteTransition(label = "Status activity").animateFloat(0f, 360f,
             infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "Status icon rotation")
         angle

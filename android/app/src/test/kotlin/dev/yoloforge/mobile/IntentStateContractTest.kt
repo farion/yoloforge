@@ -48,6 +48,22 @@ class IntentStateContractTest {
             val pill = listOf("ready", "working", "technical", "user", "error", "inactive")
                 .single { contains("pill_$it", variant) }
             assertEquals(code, pill, state.pillStatus())
+            val limit = listOf(60, 300, 900).firstOrNull { contains("wait_yellow_$it", variant) }
+                ?.times(1000L) ?: -1L
+            assertEquals(code, limit, state.waitYellowAfterMs)
+            val since = 1_000_000L
+            if (pill == "technical") {
+                assertFalse(state.milestoneWorking)
+                assertFalse(state.requiresAttention())
+                assertEquals(code, "waiting", state.presentationStatus(since, since - 1))
+                if (limit >= 0) {
+                    assertEquals(code, "waiting", state.presentationStatus(since, since + limit - 1))
+                    repeat(3) { assertEquals(code, "technical", state.presentationStatus(since, since + limit)) }
+                } else {
+                    assertTrue(contains("wait_always_blue", variant))
+                    assertEquals(code, "waiting", state.presentationStatus(since, Long.MAX_VALUE))
+                }
+            } else assertEquals(code, pill, state.presentationStatus(since, Long.MAX_VALUE))
             val completed = listOf(0, 2, 3, 4, 5).firstOrNull { contains("progress_$it", variant) }
                 ?: if (column == "Validation") { if (parent == "InProgress") 3 else 2 } else 1
             assertEquals(code, completed, state.completedMilestones)
@@ -65,5 +81,28 @@ class IntentStateContractTest {
             assertThrows(IllegalArgumentException::class.java) { IntentState.parse(code) }
         assertEquals("Wartet auf Integration", IntentState.IntegrationQueued.label(true))
         assertEquals("technical", IntentState.IntegrationQueued.pillStatus())
+    }
+
+    @Test fun blueWaitsKeepClockIconsAndIgnoreRetryNoteAndUpdateTimes() {
+        val since = 1_000_000L
+        for (state in IntentState.entries.filter { it.pillStatus == "technical" }) {
+            val ticket = org.json.JSONObject().put("status", state.code)
+                .put("state_changed_unix_ms", since)
+            for (german in listOf(true, false)) {
+                assertEquals(state.code, R.drawable.ic_clock,
+                    FactoryStyle.labeledStatusIcon(state.label(german), FactoryStyle.BLUE))
+                assertEquals(state.code, R.drawable.ic_clock,
+                    FactoryStyle.labeledStatusIcon(state.label(german), FactoryStyle.AMBER))
+            }
+            assertEquals(state.code, FactoryStyle.BLUE, IntentFlow.intentColorAt(ticket, since))
+            val limit = state.waitYellowAfterMs
+            if (limit >= 0) {
+                assertEquals(state.code, FactoryStyle.BLUE, IntentFlow.intentColorAt(ticket, since + limit - 1))
+                repeat(3) { retry ->
+                    ticket.put("updated_unix_ms", since + limit + retry).put("routing_note", "Retry $retry")
+                    assertEquals(state.code, FactoryStyle.AMBER, IntentFlow.intentColorAt(ticket, since + limit))
+                }
+            } else assertEquals(state.code, FactoryStyle.BLUE, IntentFlow.intentColorAt(ticket, Long.MAX_VALUE))
+        }
     }
 }

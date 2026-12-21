@@ -40,6 +40,8 @@ pub struct TabStatusQuery {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabStatus {
     pub intent_status: Option<TicketState>,
+    #[serde(default)]
+    pub intent_state_changed_unix_ms: u64,
     pub awaiting_title: bool,
     pub session: TabSessionStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]

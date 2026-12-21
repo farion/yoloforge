@@ -190,6 +190,18 @@ internal fun IntentFlow.projectPhaseStatus(
     online: Boolean,
     turnEnded: Predicate<JSONObject>
 ): PhaseStatus {
+    val intentState = ticket?.takeIf { field(it, "status").isNotEmpty() }?.let { state(it) }
+    val currentPhase = when (intentState?.column) {
+        "Orchestrator" -> tab.phase == RunPhase.ORCHESTRATOR
+        "Implementer" -> tab.phase == RunPhase.IMPLEMENTER
+        "Validation" -> tab.phase == RunPhase.REVIEW || tab.phase == RunPhase.MERGER
+        else -> false
+    }
+    if (currentPhase && intentState?.pillStatus == "technical") return when (tab.phase) {
+        RunPhase.MERGER -> PhaseStatus.WAITING_INTEGRATION
+        RunPhase.REVIEW -> PhaseStatus.WAITING_REVIEW
+        else -> PhaseStatus.QUEUED
+    }
     val state: String = field(shown, "state")
     val status = sessionStatus(shown)
     val implementer = tab.phase == RunPhase.IMPLEMENTER

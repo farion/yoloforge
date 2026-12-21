@@ -42,12 +42,7 @@ internal fun IntentFlow.projectIntentClarifications(ticket: JSONObject?): Mutabl
 }
 
 internal fun IntentFlow.projectMilestoneWorking(ticket: JSONObject?): Boolean {
-    val status: IntentState = state(ticket)
-    if (status != IntentState.IntegrationQueued) return status.milestoneWorking
-    val assigned = find("commands", field(ticket, "execution_command"))
-    val role: String = role(assigned)
-    return "accepted" == field(assigned, "state")
-            && ("merger" == role || "approved-publication" == role)
+    return state(ticket).milestoneWorking
 }
 
 internal fun IntentFlow.projectIntentBlockerDetail(ticket: JSONObject?): String {
