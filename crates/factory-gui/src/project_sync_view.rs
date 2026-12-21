@@ -232,6 +232,7 @@ fn personal_copy_status(app: &App, copy: &crate::persistence::LocalCopy) -> (cra
         wire::TargetPhase::Unavailable=>(SyncBar::Failed,crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen.")),
         wire::TargetPhase::Syncing=>(SyncBar::Syncing,crate::tr!("Sync läuft")),
         wire::TargetPhase::LocalChanges=>(SyncBar::Action,crate::tr!("Lokale Änderungen einreichen")),
+        wire::TargetPhase::Waiting if report.commit.is_some() => (SyncBar::Technical,crate::tr!("Warte auf Integration")),
         wire::TargetPhase::Current if report.commit.is_some()
             && report.commit.as_ref()==state.and_then(|state|state.head.as_ref())=>(SyncBar::Current,crate::tr!("Synchron")),
         wire::TargetPhase::Current if state.and_then(|state|state.head.as_ref()).is_none() =>
@@ -321,14 +322,14 @@ fn show_factory_head(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, stat
     });
 }
 
-fn target_label(phase: wire::TargetPhase, current: bool, connected: bool) -> &'static str {
+fn target_label(phase: wire::TargetPhase, current: bool, connected: bool, has_commit: bool) -> &'static str {
     if !connected {return crate::tr!("Warte auf Sync · GUI offline");}
     match phase {
         wire::TargetPhase::Syncing=>crate::tr!("Synchronisieren"),
         wire::TargetPhase::LocalChanges if !current=>crate::tr!("Lokale Kopie nicht synchron"),
         wire::TargetPhase::LocalChanges=>crate::tr!("Lokale Änderungen vorhanden"),
         wire::TargetPhase::Unavailable=>crate::tr!("Warte auf Sync · Kopie nicht verfügbar"),
-        wire::TargetPhase::Waiting if !current=>crate::tr!("Warte auf Integration"),
+        wire::TargetPhase::Waiting if !current && has_commit=>crate::tr!("Warte auf Integration"),
         _ if current=>crate::tr!("Synchron"),
         _=>crate::tr!("Warte auf Sync"),
     }
@@ -368,7 +369,7 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             let title = format!("{} ({os})", target.name);
             let distance = distance_label(state, target.commit.as_deref(), comparison.as_ref());
             let response = design::sync_status_tile(ui, design::SyncTile {
-                title: &title, subtitle: Some(&target.path), status: target_label(target.phase, current, connected),
+                title: &title, subtitle: Some(&target.path), status: target_label(target.phase, current, connected, target.commit.is_some()),
                 icon: if !connected {Status::Offline.icon()}
                     else if target.phase == wire::TargetPhase::LocalChanges {Status::LocalChanges.icon()}
                     else {design::status_icon(color)}, color, working,
@@ -1454,7 +1455,7 @@ mod tests {
     }
 
     #[test]
-    fn validation_and_repairs_never_animate_or_discolor_confirmed_sync() {
+    fn validation_and_repairs_report_actual_work_wait_or_failure_without_changing_factory_reference() {
         let mut app=fixture();
         let project=app.settings.project.unwrap();
         for phase in ["queued","running","failed","script_error","interrupted","succeeded"] {
@@ -1463,7 +1464,13 @@ mod tests {
                 *activity=wire::IntegrationActivity {waiting:7,working:true,blocked:true,
                     check:Some(wire::IntegrationCheck {integration:380,state:phase.into(),exit_code:Some(1),
                         repair_command:Some(CommandId::new()),repair_role:Some("merger".into()),repair_state:Some(repair.into())})};
-                assert_eq!(summary(&app),Status::Current,"{phase}/{repair}");
+                let expected=match (phase,repair) {
+                    ("running",_) | ("failed"|"script_error","accepted")=>Status::Syncing,
+                    ("queued",_) | ("failed"|"script_error","pending")=>Status::IntegrationWaiting,
+                    ("failed"|"script_error",_)=>Status::CheckFailed,
+                    _=>Status::Current,
+                };
+                assert_eq!(summary(&app),expected,"{phase}/{repair}");
                 for size in [egui::vec2(820.0,720.0),egui::vec2(1440.0,1000.0)] {
                     let output=frame(&mut app,size,vec![]);
                     let (tile,color)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,Color32)>(

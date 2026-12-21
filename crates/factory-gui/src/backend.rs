@@ -2181,8 +2181,12 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
         let Some(lock)=crate::personal_checkout::try_lock(&path)? else {return Ok(None);};
         let (commit,phase)=crate::personal_checkout::local_phase(&path,&target)?;
         let present=crate::personal_checkout::contains(&path,&target);
-        let waiting=phase==project_sync::TargetPhase::Waiting && submission_scope.as_ref().is_some_and(|scope|
-            crate::personal_checkout::awaiting_integration(&path,&target,commit.as_deref(),scope).unwrap_or(false));
+        let waiting=if phase==project_sync::TargetPhase::Waiting {
+            match submission_scope.as_deref() {
+                Some(scope)=>crate::personal_checkout::awaiting_integration(&path,&target,commit.as_deref(),scope)?,
+                None=>false,
+            }
+        } else {false};
         Ok(Some((lock,commit,phase,present,waiting)))
     }).await??;
     // A personal submission holds the same lock. Keep the last published

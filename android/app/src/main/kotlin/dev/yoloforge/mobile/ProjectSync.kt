@@ -25,14 +25,15 @@ internal class ProjectSync private constructor(
         RUNNING("Sync läuft"), CURRENT("Synchron"), OFFLINE("Offline · Warte auf Verbindung"),
         QUEUED("Warte auf Runner-Start"), UNKNOWN("Kein Sync-Status vorhanden"),
         LOCAL_CHANGES("Lokale Änderungen vorhanden"), LOCAL_BEHIND("Lokale Kopie nicht synchron"),
+        CHECK_FAILED("Integrationsprüfung fehlgeschlagen"), INTEGRATION_WAITING("Warte auf Integration"),
         UNAVAILABLE("Lokale Kopie nicht verfügbar");
 
         fun runnerLabel() = if (this == OFFLINE) "Synchronisation wartet auf Runner-Verbindung" else label
         fun color(): Int = when (this) {
             CURRENT -> GREEN
             RUNNING -> BLUE
-            RETRYING, UNAVAILABLE -> RED
-            QUEUED, LOCAL_BEHIND, OFFLINE, LOCAL_CHANGES -> AMBER
+            RETRYING, UNAVAILABLE, CHECK_FAILED -> RED
+            QUEUED, LOCAL_BEHIND, OFFLINE, LOCAL_CHANGES, INTEGRATION_WAITING -> AMBER
             NEEDS_INPUT -> PURPLE
             UNKNOWN -> MUTED
         }
@@ -105,7 +106,8 @@ internal class ProjectSync private constructor(
 
     private fun summarize(online: Boolean): Status {
         if (!online) return Status.OFFLINE
-        // Integrator progress is not the health of the current Git checkouts.
+        checkStatus()?.let { return if (requiresInput) Status.NEEDS_INPUT else it }
+        // General Integrator jobs are independent of candidate validation.
         val copies = child(state, "local_targets")
         return when {
             flag(copies, "blocked") -> Status.NEEDS_INPUT
@@ -118,6 +120,29 @@ internal class ProjectSync private constructor(
             head.isNotEmpty() && rows.filter { it.connected }.all { it.status == Status.CURRENT } -> Status.CURRENT
             else -> Status.UNKNOWN
         }
+    }
+
+    private fun checkStatus(): Status? {
+        val check = child(child(state, "integration"), "check")
+        val phase = field(check, "state")
+        val repair = field(check, "repair_state")
+        return when {
+            phase == "running" -> Status.RUNNING
+            phase in listOf("failed", "script_error") -> when (repair) {
+                "accepted" -> Status.RUNNING
+                "pending" -> Status.INTEGRATION_WAITING
+                else -> Status.CHECK_FAILED
+            }
+            phase == "queued" -> Status.INTEGRATION_WAITING
+            else -> null
+        }
+    }
+
+    fun validationMessages(): List<String> {
+        val check = child(child(state, "integration"), "check") ?: return emptyList()
+        if (field(check, "state") !in listOf("failed", "script_error")) return emptyList()
+        return listOf("Integrationsprüfung #${check.optLong("integration")} fehlgeschlagen (Exitcode ${field(check, "exit_code").ifEmpty { "—" }}).",
+            checkStatus()!!.label)
     }
 
     fun factoryStatus(online: Boolean) = when {
@@ -133,6 +158,7 @@ internal class ProjectSync private constructor(
             "syncing" -> Status.RUNNING
             "unavailable" -> Status.UNAVAILABLE
             "local_changes" -> Status.LOCAL_CHANGES
+            "waiting" -> if (field(copy, "commit").isNotEmpty()) Status.INTEGRATION_WAITING else Status.QUEUED
             else -> if (field(copy, "commit").isNotEmpty() && head == field(copy, "commit"))
                 Status.CURRENT else Status.QUEUED
         }

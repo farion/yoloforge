@@ -80,7 +80,7 @@ public class ProjectSyncTest {
         assertEquals("Synchronisation wartet auf Runner-Verbindung",ProjectSync.Status.OFFLINE.runnerLabel());
     }
 
-    @Test public void validationAndRepairsNeverAnimateOrDiscolorConfirmedSync() throws Exception {
+    @Test public void validationAndRepairsReportWorkWaitAndFailureWithoutChangingFactoryReference() throws Exception {
         JSONObject check=new JSONObject().put("integration",380).put("state","failed").put("exit_code",1)
             .put("repair_role","engineer").put("repair_state","accepted");
         JSONObject state=new JSONObject().put("head","a".repeat(40)).put("integration",
@@ -93,8 +93,14 @@ public class ProjectSyncTest {
                     response.put("requires_input",input);
                     ProjectSync sync=ProjectSync.fromStatus(response,"p",true);
                     assertEquals(phase+"/"+repair,ProjectSync.Status.CURRENT,sync.factoryStatus(true));
-                    assertEquals(phase+"/"+repair,ProjectSync.Status.CURRENT,sync.summary);
-                    assertEquals(FactoryStyle.GREEN,sync.summary.color());
+                    ProjectSync.Status expected=ProjectSync.Status.CURRENT;
+                    if(phase.equals("running") || ((phase.equals("failed") || phase.equals("script_error")) && repair.equals("accepted")))
+                        expected=ProjectSync.Status.RUNNING;
+                    else if(phase.equals("queued") || ((phase.equals("failed") || phase.equals("script_error")) && repair.equals("pending")))
+                        expected=ProjectSync.Status.INTEGRATION_WAITING;
+                    else if(phase.equals("failed") || phase.equals("script_error")) expected=ProjectSync.Status.CHECK_FAILED;
+                    if(input && expected!=ProjectSync.Status.CURRENT) expected=ProjectSync.Status.NEEDS_INPUT;
+                    assertEquals(phase+"/"+repair,expected,sync.summary);
                     assertEquals(ProjectSync.Status.OFFLINE,sync.factoryStatus(false));
                 }
             }
@@ -186,14 +192,14 @@ public class ProjectSyncTest {
         assertEquals(ProjectSync.Status.RETRYING,ProjectSync.fromStatus(response,"p",true).factoryStatus(true));
         JSONObject check=new JSONObject().put("state","running");
         integration.put("check",check);
-        assertEquals(ProjectSync.Status.RETRYING,ProjectSync.fromStatus(response,"p",true).summary);
+        assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,"p",true).summary);
         check.put("state","failed").put("repair_state","accepted");
-        assertEquals(ProjectSync.Status.RETRYING,ProjectSync.fromStatus(response,"p",true).summary);
+        assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,"p",true).summary);
         assertEquals(ProjectSync.Status.RETRYING,ProjectSync.fromStatus(response,"p",true).factoryStatus(true));
         response.put("requires_input",true);
-        assertEquals(ProjectSync.Status.RETRYING,ProjectSync.fromStatus(response,"p",true).summary);
+        assertEquals(ProjectSync.Status.NEEDS_INPUT,ProjectSync.fromStatus(response,"p",true).summary);
         copies.put("working",true);
-        assertEquals(ProjectSync.Status.RUNNING,ProjectSync.fromStatus(response,"p",true).summary);
+        assertEquals(ProjectSync.Status.NEEDS_INPUT,ProjectSync.fromStatus(response,"p",true).summary);
     }
     @Test public void menuChecksTheConfirmedHeadAndActiveCheckouts() throws Exception {
         String head="a".repeat(40), offline=java.util.UUID.randomUUID().toString();
