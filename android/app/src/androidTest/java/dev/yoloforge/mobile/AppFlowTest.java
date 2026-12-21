@@ -2365,7 +2365,7 @@ public final class AppFlowTest {
             dialogNode("SIMULATED: no script executed\n");
             assertTrue(dialogNode("Release-Log schließen").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
             waitLabel("Release-Verlauf");
-            click("Release ohne Tag");
+            click("Kein Tag gesetzt");
             dialogNode("SIMULATED: no script executed\n");
             assertTrue(dialogNode("Release-Log schließen").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
 

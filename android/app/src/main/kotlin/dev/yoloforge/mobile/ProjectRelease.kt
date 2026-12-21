@@ -36,7 +36,8 @@ internal object ProjectRelease {
             val value = attributes.opt(key)
             if (value is String && value.trim { it <= ' ' }.isNotEmpty()) return value
         }
-        return "Release ohne Tag"
+        return if (IntentFlow.field(release, "status") == "running")
+            "Tag wird noch automatisch gesetzt …" else "Kein Tag gesetzt"
     }
 
     @JvmStatic fun definition(runner: JSONObject?): JSONObject? {
