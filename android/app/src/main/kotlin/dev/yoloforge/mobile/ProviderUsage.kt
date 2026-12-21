@@ -51,10 +51,11 @@ internal object ProviderUsage {
                     val id = access.getString("id")
                     val status = reader.read("/v1/model-settings/accesses/$id/status") as JSONObject
                     val state = status.getString("state")
-                    if (state != "ready" && state != "local_only") continue
+                    if (state != "ready" && state != "local_only" && state != "checking") continue
                     rows.put(JSONObject().put("access_id", id).put("name", access.getString("name"))
                         .put("provider_id", id).put("windows", JSONArray()).put("plan", JSONObject.NULL)
-                        .put("checked_unix_ms", JSONObject.NULL).put("issue", "request_failed"))
+                        .put("checked_unix_ms", JSONObject.NULL)
+                        .put("issue", if (error == null) JSONObject.NULL else "request_failed"))
                 } catch (_: Exception) { incomplete = true }
             }
         } catch (_: Exception) { incomplete = true }

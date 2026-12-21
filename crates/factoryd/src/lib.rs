@@ -702,6 +702,7 @@ pub fn router_with_model_gateway(
     let router = router_with_shutdown(token, store.clone(), stopping.clone());
     match gateway {
         Some(gateway) => {
+            gateway.start_usage_refresh(store.clone(), stopping.clone());
             model_gateway::start_credential_cleanup(gateway.clone(), store.clone(), stopping);
             router
             .layer(axum::Extension(gateway.clone()))

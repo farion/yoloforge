@@ -67,7 +67,7 @@ fn menu_rows(app: &App) -> Vec<ProviderUsage> {
         app.models.factory.value.as_ref().is_none_or(|settings|
             settings.accesses.iter().any(|access|access.id==row.access_id))
             && app.models.access_state(&row.access_id)
-                .is_none_or(|status|matches!(status,"ready"|"local_only"))
+                .is_none_or(|status|matches!(status,"ready"|"local_only"|"checking"))
     }).cloned().collect::<Vec<_>>();
     // The existing connected-access catalog is authoritative even when the
     // independent quota endpoint fails, is missing on an older server, or
@@ -77,7 +77,7 @@ fn menu_rows(app: &App) -> Vec<ProviderUsage> {
             row.name=access.name;
         } else {
             rows.push(ProviderUsage {provider_id:access.id.clone(),access_id:access.id,name:access.name,
-                issue:Some(UsageIssue::RequestFailed),..Default::default()});
+                issue:app.ai_providers.error.as_ref().map(|_|UsageIssue::RequestFailed),..Default::default()});
         }
     }
     rows

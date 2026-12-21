@@ -90,6 +90,40 @@ fn parse(value: &Value, now: u64) -> ProviderUsage {
 }
 
 impl Gateway {
+    pub(crate) fn start_usage_refresh(&self, store: Store, stopping: Arc<std::sync::atomic::AtomicBool>) {
+        let Ok(runtime)=tokio::runtime::Handle::try_current() else {return;};
+        let gateway=self.clone();
+        runtime.spawn(async move {
+            let mut timer=tokio::time::interval(Duration::from_secs(1));
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                timer.tick().await;
+                if stopping.load(std::sync::atomic::Ordering::Relaxed) {break;}
+                let _=gateway.refresh_usage_inventory(store.clone()).await;
+                // Refresh each account independently of inventory and UI polling.
+                let ids=gateway.0.usage_cache.lock().await.keys().cloned().collect::<Vec<_>>();
+                for id in ids {gateway.refresh_usage_sample(&id).await;}
+            }
+        });
+    }
+
+    async fn refresh_usage_sample(&self, id: &str) {
+        let mut cache=self.0.usage_cache.lock().await;
+        let Some(entry)=cache.get_mut(id) else {return;};
+        if entry.loading || entry.sampled.is_some_and(|sampled|sampled.elapsed()<refresh_interval(&entry.value)) {return;}
+        entry.loading=true;
+        let gateway=self.clone();
+        let credential=id.to_owned();
+        tokio::spawn(async move {
+            let value=gateway.sample_usage(&credential).await;
+            if let Some(entry)=gateway.0.usage_cache.lock().await.get_mut(&credential) {
+                entry.value=value;
+                entry.loading=false;
+                entry.sampled=Some(Instant::now());
+            }
+        });
+    }
+
     async fn sample_usage(&self, id: &str) -> ProviderUsage {
         match self.native_snapshot(id).await {
             Ok(auth)=>fetch_usage(&self.0.client,"https://chatgpt.com/backend-api/wham/usage",
@@ -100,7 +134,7 @@ impl Gateway {
         }
     }
 
-    pub(crate) async fn provider_usage(&self, store: Store, claude: Option<ProviderUsage>) -> Result<Vec<ProviderUsage>> {
+    async fn refresh_usage_inventory(&self, store: Store) -> Result<()> {
         let (catalog,bindings)=tokio::task::spawn_blocking({
             let store=store.clone();
             move ||store.model_usage_inputs()
@@ -120,15 +154,30 @@ impl Gateway {
                 view.finish(&identity,result.ok().and_then(Result::ok));
             });
         }
+        Ok(())
+    }
+
+    pub(crate) async fn provider_usage(&self, store: Store, claude: Option<ProviderUsage>) -> Result<Vec<ProviderUsage>> {
+        let (catalog,bindings)=tokio::task::spawn_blocking(move ||store.model_usage_inputs())
+            .await?.map_err(|error|anyhow::anyhow!("Model catalog: {error:?}"))?;
+        let view=self.0.usage_view.lock().await;
+        let cache=self.0.usage_cache.lock().await;
+        let current=view.identity.as_ref()==Some(&(catalog.revision,bindings.clone()));
         Ok(catalog.accesses.into_iter().map(|access| {
-            let mut row=view.rows.iter().find(|row|row.access_id==access.id).cloned().unwrap_or_default();
+            let mut row=if current {view.rows.iter().find(|row|row.access_id==access.id).cloned().unwrap_or_default()}
+                else {ProviderUsage::default()};
+            // Read the latest account sample, not the inventory's older copy.
+            if let Some(sample)=bindings.get(&access.id).and_then(|id|cache.get(id)) {
+                row=sample.value.clone();
+                row.provider_id="openai".into();
+            }
             row.access_id=access.id.clone();row.name=access.name;
             if row.provider_id.is_empty() {row.provider_id=access.id.clone();}
             if access.id==CLAUDE_AGENT_ACCESS {
                 let sample=claude.clone().unwrap_or_else(||ProviderUsage {issue:Some(UsageIssue::RequestFailed),..Default::default()});
                 row.plan=sample.plan;row.windows=sample.windows;row.checked_unix_ms=sample.checked_unix_ms;row.issue=sample.issue;
             } else if access.id==OPENCODE_FREE_ACCESS {row.issue=Some(UsageIssue::NotReported);}
-            else if view.failed {row.issue=Some(UsageIssue::RequestFailed);}
+            else if current && view.failed && row.checked_unix_ms.is_none() {row.issue=Some(UsageIssue::RequestFailed);}
             row
         }).collect())
     }
@@ -169,27 +218,10 @@ impl Gateway {
             if provider=="openai" {
                 let entry=cache.entry(id.clone()).or_insert_with(||Cached {
                     sampled:None,loading:false,value:ProviderUsage::default()});
-                if !entry.loading && entry.sampled.is_none_or(|sampled|sampled.elapsed()>=refresh_interval(&entry.value)) {
-                    entry.loading=true;
-                    let gateway=self.clone();
-                    let credential=id.clone();
-                    // A slow provider must never block the navigation or any
-                    // other provider's quota. Only this read-only refresh waits.
-                    tokio::spawn(async move {
-                        let value=gateway.sample_usage(&credential).await;
-                        if let Some(entry)=gateway.0.usage_cache.lock().await.get_mut(&credential) {
-                            entry.value=value;
-                            entry.loading=false;
-                            entry.sampled=Some(Instant::now());
-                        }
-                    });
-                }
-                if let Some(sample)=cache.get(&id) {
-                    row.plan=sample.value.plan.clone();
-                    row.windows=sample.value.windows.clone();
-                    row.checked_unix_ms=sample.value.checked_unix_ms;
-                    row.issue=sample.value.issue;
-                }
+                row.plan=entry.value.plan.clone();
+                row.windows=entry.value.windows.clone();
+                row.checked_unix_ms=entry.value.checked_unix_ms;
+                row.issue=entry.value.issue;
             } else { row.issue=Some(UsageIssue::NotReported); }
             rows.push(row);
         }
