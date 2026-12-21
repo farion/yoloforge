@@ -27,6 +27,14 @@ fn validation_repair_prompt(base: &str, source: &str, log: &[u8]) -> String {
         super::project_checks::excerpt(log))
 }
 
+fn integration_repair_prompt(status: &str, base: &str, source: &str, check: Option<(&str,&[u8])>) -> Option<String> {
+    match (status,check) {
+        ("conflict",_)=>Some(embedded_prompt!("merger/project-integration.md",base=base,source=source).to_string()),
+        ("proposed",Some(("failed"|"script_error",log)))=>Some(validation_repair_prompt(base,source,log)),
+        _=>None,
+    }
+}
+
 fn automatic_merger_retry(state: &str, blocker: Option<&str>, waiting_input: bool, stopped: bool) -> bool {
     matches!(state,"failed"|"succeeded") && !waiting_input && !stopped
         && blocker.is_none_or(|code|!super::factory_merger::blocker_requires_input(code))
@@ -173,6 +181,8 @@ fn progress_items(db: &Connection, project: ProjectId, paused: bool, blocker: Op
         CROSS JOIN LATERAL (SELECT COALESCE(CASE i.status
             WHEN 'queued' THEN i.processing_until_ms>$2
             WHEN 'proposed' THEN v.state='running'
+                OR (mc.state='accepted' AND ce.command_id IS NOT NULL AND ce.blocker IS NULL)
+                OR (mp.state='accepted' AND pe.command_id IS NOT NULL AND pe.blocker IS NULL)
             WHEN 'conflict' THEN (mc.state='accepted' AND ce.command_id IS NOT NULL AND ce.blocker IS NULL)
                 OR (mp.state='accepted' AND pe.command_id IS NOT NULL AND pe.blocker IS NULL)
             ELSE false END,false) AS working) activity
@@ -190,7 +200,7 @@ fn progress_items(db: &Connection, project: ProjectId, paused: bool, blocker: Op
                 else if !sync_ready {Some("factory_state")}
                 else if item.status==Status::Integrated {item.blocker.as_deref()}
                 else if failed {Some("git_failed")}
-                else if item.status==Status::Proposed && matches!(row.get::<_,Option<String>>(13)?.as_deref(),
+                else if !working && item.status==Status::Proposed && matches!(row.get::<_,Option<String>>(13)?.as_deref(),
                     Some("failed"|"script_error")) {Some("validation_failed")}
                 else if item.status==Status::Conflict && !working {
                     execution_blocker.as_deref().or(blocker).or(retryable.then_some("agent_failed"))
@@ -787,14 +797,14 @@ impl Store {
             super::intent_state::integration_transition(&db,project,sequence)?;
             super::sync_targets::changed(&db,project)?;
         }
-        let rows = db.prepare(&format!("SELECT i.project_id,i.sequence,COALESCE(i.resolution_oid,i.oid),i.base_oid
+        let rows = db.prepare(&format!("SELECT i.project_id,i.sequence,COALESCE(i.resolution_oid,i.oid),i.base_oid,i.status
             FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
             WHERE (i.status='conflict' OR ({FAILED_CANDIDATE})) AND i.merger_command IS NULL AND NOT p.paused
             AND i.retry_after_ms<=$1
             ORDER BY i.sequence LIMIT 16 FOR UPDATE OF i SKIP LOCKED"))?
             .query_map([now], |r| Ok((r.get::<_, String>(0)?,r.get::<_, u64>(1)?,r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?)))?.collect::<pg::Result<Vec<_>>>()?;
-        for (project, sequence, oid, pinned) in rows {
+                r.get::<_, String>(3)?,r.get::<_,String>(4)?)))?.collect::<pg::Result<Vec<_>>>()?;
+        for (project, sequence, oid, pinned, status) in rows {
             // Model/runner availability and preparation are asynchronous. Give
             // later conflicts a turn even when the oldest batch cannot start.
             db.execute("UPDATE project_integrations SET retry_after_ms=$1 WHERE sequence=$2",
@@ -806,12 +816,14 @@ impl Store {
             }
             let cause=super::agent_policy::Repair::Integration(sequence);
             if !super::agent_policy::available(&db,cause)? {continue;}
-            let failure=db.query_row("SELECT v.log_utf8 FROM project_validation_runs v
+            let failure=db.query_row("SELECT v.state,v.log_utf8 FROM project_validation_runs v
                 JOIN project_integrations checked ON checked.sequence=v.integration
                 JOIN project_integrations i ON i.project_id=checked.project_id
                 WHERE i.sequence=$1 AND i.status='proposed' AND v.commit_oid=i.resolution_oid
                 ORDER BY v.sequence DESC LIMIT 1",
-                [sequence],|r|r.get::<_,Vec<u8>>(0)).optional()?;
+                [sequence],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?))).optional()?;
+            let Some(instruction)=integration_repair_prompt(&status,&pinned,&oid,
+                failure.as_ref().map(|(state,log)|(state.as_str(),log.as_slice()))) else {continue;};
             let repairs=db.prepare("SELECT DISTINCT p.commit_oid FROM project_validation_runs v
                 JOIN project_engineer_publications p ON p.command_id=v.engineer_command
                 WHERE v.integration=$1")?.query_map([sequence],|r|r.get::<_,String>(0))?
@@ -837,10 +849,6 @@ impl Store {
                     Previous command: {previous}\nPrevious result:\n{summary}")
             } else {String::new()};
             db.execute_batch("SAVEPOINT start_project_merger")?;
-            let instruction=match failure.as_deref() {
-                Some(log)=>validation_repair_prompt(&pinned,&oid,log),
-                None=>embedded_prompt!("merger/project-integration.md",base=pinned,source=oid).to_string(),
-            };
             match super::project_merger::enqueue_integration(&db,id,sequence,
                 format!("{PERSONAL_MERGER_PREFIX}{sequence} {pinned} {oid}\n\n{instruction}{script_repairs}{recovery}")) {
                 Ok(command)=>{
@@ -1089,7 +1097,7 @@ mod tests {
             .split("const PERSONAL_RETRYABLE").next().unwrap();
         assert!(source.contains("OR ({FAILED_CANDIDATE})"));
         assert!(!source.contains("SET {REPAIR_CONFLICT_SET}"));
-        assert!(source.contains("validation_repair_prompt(&pinned,&oid,log)"));
+        assert!(source.contains("integration_repair_prompt(&status,&pinned,&oid,"));
         assert!(source.contains("SET repair_command=$1"));
         assert!(FAILED_CANDIDATE.contains("v.commit_oid=i.resolution_oid"));
         assert!(FAILED_CANDIDATE.contains("ORDER BY v.sequence DESC LIMIT 1"));
@@ -1098,6 +1106,14 @@ mod tests {
         for required in ["`base`","`candidate`","schema is stale","not a Git conflict",
             "Do not weaken, skip or remove checks","validates the result again"] {
             assert!(prompt.contains(required),"{required}");
+        }
+        for status in ["queued","proposed","conflict","integrated"] {
+            for check in [None,Some("queued"),Some("running"),Some("succeeded"),Some("interrupted"),
+                Some("failed"),Some("script_error")] {
+                let prompt=integration_repair_prompt(status,"base","source",check.map(|state|(state,b"failure".as_slice())));
+                assert_eq!(prompt.is_some(),status=="conflict" ||
+                    status=="proposed" && matches!(check,Some("failed"|"script_error")),"{status}/{check:?}");
+            }
         }
     }
 

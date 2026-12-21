@@ -116,11 +116,19 @@ fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Res
         // A validation or its automatic repair is real integration work too.
         // Read only the newest candidate's scalar state, never its potentially large log.
         let mut statement=db.prepare("SELECT DISTINCT ON (i.project_id) i.project_id,i.sequence,v.state,v.exit_code,
-             c.id,c.state,CASE WHEN c.id IS NOT NULL THEN 'merger' END
-            FROM project_integrations i JOIN project_validation_runs v ON v.integration=i.sequence
+             c.id,CASE WHEN ce.blocker IS NOT NULL THEN 'blocked' ELSE c.state END,
+             CASE WHEN c.id IS NOT NULL THEN 'merger' END
+            FROM project_integrations i
+              JOIN LATERAL (SELECT v.state,v.exit_code,v.sequence FROM project_validation_runs v
+                  JOIN project_integrations checked ON checked.sequence=v.integration
+                  WHERE checked.project_id=i.project_id AND v.commit_oid=i.resolution_oid
+                  ORDER BY v.sequence DESC LIMIT 1) v ON true
               LEFT JOIN commands c ON c.id=i.merger_command AND i.status IN ('conflict','proposed')
+              LEFT JOIN factory_merger_executions ce ON ce.command_id=c.id
             WHERE i.project_id=ANY($1::text[]) AND i.status IN ('proposed','conflict')
-             ORDER BY i.project_id,i.sequence DESC,v.sequence DESC")?;
+             ORDER BY i.project_id,COALESCE(v.state='running' OR
+                 (c.state IN ('pending','accepted') AND ce.blocker IS NULL),false) DESC,
+                 i.sequence DESC,v.sequence DESC")?;
         for row in statement.query_map([keys.clone()],|r|Ok((r.get::<_,String>(0)?,wire::IntegrationCheck {
             integration:r.get(1)?,state:r.get(2)?,exit_code:r.get(3)?,
             repair_command:r.get::<_,Option<String>>(4)?.map(|s|s.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
