@@ -1,7 +1,6 @@
 package dev.yoloforge.mobile
 
 import android.annotation.SuppressLint
-import android.graphics.Rect
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -18,7 +17,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import java.util.IdentityHashMap
 
-/** Placement/input boundary: only the header's Back action stays available while content loads. */
+/** Placement/input boundary: navigation stays usable while dependent header actions wait for data. */
 @SuppressLint("ViewConstructor")
 internal class PageLoadingOverlay @JvmOverloads constructor(
     private val frame: FrameLayout,
@@ -30,7 +29,6 @@ internal class PageLoadingOverlay @JvmOverloads constructor(
     private val enabled = IdentityHashMap<View, Boolean>()
     private val composed = java.util.Collections.newSetFromMap(IdentityHashMap<NavigationActionView, Boolean>())
     private var reason = "Die Ansicht wird gerade geladen."
-    private val bounds = OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> position() }
     private val availability = ViewTreeObserver.OnPreDrawListener { disable(header); true }
 
     init {
@@ -43,10 +41,8 @@ internal class PageLoadingOverlay @JvmOverloads constructor(
                 setContent { YoloTheme { LoadingOverlayProgress() } }
             }, LayoutParams(FactoryStyle.dp(context, 40), FactoryStyle.dp(context, 40), Gravity.CENTER))
         } else addView(ContentSkeleton(context, kind), LayoutParams(-1, -1))
-        frame.addView(this, LayoutParams(0, 0))
-        surface.addOnLayoutChangeListener(bounds)
+        frame.addView(this, LayoutParams(-1, -1, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         header.viewTreeObserver.addOnPreDrawListener(availability)
-        position()
     }
 
     private fun disable(view: View) {
@@ -68,21 +64,19 @@ internal class PageLoadingOverlay @JvmOverloads constructor(
         composed.forEach { it.loadingReason = reason }
     }
 
-    private fun position() {
-        val rect = Rect()
-        surface.getDrawingRect(rect)
-        frame.offsetDescendantRectToMyCoords(surface, rect)
-        val top = header.bottom + FactoryStyle.dp(context, 1)
-        layoutParams = (layoutParams as LayoutParams).apply {
-            width = surface.width
-            height = maxOf(0, surface.height - top)
-            leftMargin = rect.left - frame.paddingLeft
-            topMargin = rect.top + top - frame.paddingTop
-        }
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // FrameLayout measures the surface first. Size the overlay in the same
+        // measure pass, not in an onLayout callback: a requestLayout there can
+        // leave its children measured at the initial 0×0 size indefinitely.
+        val top = header.measuredHeight + FactoryStyle.dp(context, 1)
+        (layoutParams as LayoutParams).topMargin = top
+        super.onMeasure(
+            MeasureSpec.makeMeasureSpec(surface.measuredWidth, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(maxOf(0, surface.measuredHeight - top), MeasureSpec.EXACTLY),
+        )
     }
 
     fun dismiss() {
-        surface.removeOnLayoutChangeListener(bounds)
         if (header.viewTreeObserver.isAlive) header.viewTreeObserver.removeOnPreDrawListener(availability)
         frame.removeView(this)
         enabled.forEach { (view, wasEnabled) -> view.isEnabled = wasEnabled }

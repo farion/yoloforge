@@ -189,6 +189,7 @@ class MainActivity : ComponentActivity() {
     internal val sectionBackground = SectionBackground()
 
     internal var sessionArchive = false
+    internal var chatListShell: ChatListShell? = null
 
     internal var overviewPreview = true
 

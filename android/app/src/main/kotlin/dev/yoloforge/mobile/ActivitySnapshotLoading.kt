@@ -321,25 +321,10 @@ internal fun MainActivity.scopedView(
     role: String?,
     closed: Boolean,
     bucket: String?,
-    render: Runnable
+    render: Runnable,
+    preserveScreen: Boolean = false
 ): Boolean {
     try {
-        val previousSection = displayedSection
-        val previousQuery =
-            if (snapshot == null) JSONObject() else snapshot!!.optJSONObject("_query")
-        val back = Runnable {
-            section = previousSection
-            viewKey = ""
-            viewQuery = if (previousQuery == null) JSONObject() else previousQuery
-            intentQuery = viewQuery.optString("q")
-            intentBucket = when (viewQuery.optString("bucket")) {
-                "draft" -> 1
-                "archive" -> 2
-                else -> 0
-            }
-            sessionArchive = viewQuery.optBoolean("closed")
-            showSection()
-        }
         val wanted = JSONObject().put("view", view).put("q", query).put("role", role)
             .put("closed", closed).put("bucket", bucket).put("page_size", 25)
         if (projectId != null) wanted.put("project", projectId)
@@ -362,10 +347,10 @@ internal fun MainActivity.scopedView(
             "infrastructure" -> "Infrastructure"
             else -> "Overview"
         }
-        screen(title, !overview, back, find("projects", projectId))
-        displayedSection = previousSection
-        pageBody!!.setBackground(sectionBackground.drawable(getAssets(), section.artwork))
-        contentLoading("Die Ansicht wird gerade geladen.")
+        if (!preserveScreen) {
+            sectionScreen(title, !overview, find("projects", projectId))
+            contentLoading("Die Ansicht wird gerade geladen.")
+        }
         val started = generation
         val request = JSONObject(viewQuery.toString())
         navigationRead(MainActivity.Work {
@@ -383,6 +368,7 @@ internal fun MainActivity.scopedView(
                 ui(Runnable ui@{
                     if (generation != started || request.toString() != viewQuery.toString()) return@ui
                     loading(false)
+                    if (preserveScreen) chatListShell?.rows?.removeAllViews()
                     val fallback =
                         "Ansicht konnte nicht geladen werden. Server und App müssen aktuell sein."
                     if (overview) {
@@ -390,7 +376,8 @@ internal fun MainActivity.scopedView(
                         text(if (failure is IncompatibleServer) failure.message else "Overview konnte nicht geladen werden.")
                     }
                     reportReadFailure(failure, if (overview) "" else fallback)
-                    button("Erneut versuchen", render)
+                    if (preserveScreen) collectionAction(requireNotNull(chatListShell).rows, "Erneut versuchen", render)
+                    else button("Erneut versuchen", render)
                 })
             }
         })
@@ -400,11 +387,11 @@ internal fun MainActivity.scopedView(
     return false
 }
 
-internal fun MainActivity.pageNavigation(render: Runnable) {
+internal fun MainActivity.pageNavigation(render: Runnable, target: android.widget.LinearLayout = page) {
     if (snapshot == null) return
     val next = snapshot!!.optJSONObject("_page")
     val sequence = !snapshot!!.isNull("_sequence")
-    if (viewQuery.has("before_id") || viewQuery.has("before_sequence")) collectionAction(page,
+    if (viewQuery.has("before_id") || viewQuery.has("before_sequence")) collectionAction(target,
         "Erste Seite",
         Runnable {
             viewQuery.remove("before_key")
@@ -412,7 +399,7 @@ internal fun MainActivity.pageNavigation(render: Runnable) {
             viewQuery.remove("before_sequence")
             render.run()
         })
-    if (next != null || sequence) collectionAction(page, "Nächste Seite", Runnable {
+    if (next != null || sequence) collectionAction(target, "Nächste Seite", Runnable {
         try {
             if (next != null) {
                 viewQuery.put("before_key", next.getLong("sort_key"))

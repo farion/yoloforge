@@ -118,18 +118,33 @@ internal fun MainActivity.createDirect() {
 internal fun MainActivity.sessionList() {
     if (showEmptyProjectPage()) return
     section = Section.SESSIONS
+    if (chatListShell == null) {
+        sectionScreen("Chats")
+        chatListShell = ChatListShell(this) { archived ->
+            if (sessionArchive != archived) {
+                sessionArchive = archived
+                sessionList()
+            }
+        }.also { page!!.addView(it.view) }
+    }
+    val shell = requireNotNull(chatListShell)
+    shell.filters(sessionArchive, snapshot?.optJSONObject("_direct_counts"))
     if (!scopedView(
             "sessions",
             "",
             "directs",
             sessionArchive,
             "active",
-            Runnable { this.sessionList() })
-    ) return
-    sectionScreen("Chats")
+            Runnable { this.sessionList() },
+            preserveScreen = true)
+    ) {
+        shell.loading()
+        return
+    }
+    shell.rows.removeAllViews()
     val project = find("projects", projectId)
     if (project == null) {
-        collectionContent(labels = listOf("Wähle im Menü ein Projekt aus.")) { CollectionMessage("Wähle im Menü ein Projekt aus.") }
+        collectionContent(shell.rows, listOf("Wähle im Menü ein Projekt aus.")) { CollectionMessage("Wähle im Menü ein Projekt aus.") }
         return
     }
     val directs: MutableList<JSONObject> = records(array("directs")).stream()
@@ -139,18 +154,7 @@ internal fun MainActivity.sessionList() {
             )
         }.collect(Collectors.toList())
     val flow = IntentFlow(snapshot)
-    val counts = snapshot!!.optJSONObject("_direct_counts")
-    collectionContent(labels = listOf("Offen", "Archiviert")) {
-        CollectionFilters(listOf("Offen", "Archiviert").mapIndexed { index, title ->
-            CollectionTab(title, counts?.optInt(if (index == 1) "archive" else "active", -1) ?: -1)
-        }, if (sessionArchive) 1 else 0, { index ->
-            sessionArchive = index == 1
-            sessionList()
-        })
-    }
-    val list = LinearLayout(this)
-    list.setOrientation(LinearLayout.VERTICAL)
-    page!!.addView(list)
+    val list = shell.rows
     var empty = true
     for (direct in directs) {
         if (sessionArchive != ("archived" == direct.optString("state"))) continue
@@ -176,7 +180,7 @@ internal fun MainActivity.sessionList() {
         empty = false
     }
     if (empty) emptyList(list, "Keine Chats in dieser Ansicht.")
-    pageNavigation(Runnable { this.sessionList() })
+    pageNavigation(Runnable { this.sessionList() }, list)
 }
 
 internal fun MainActivity.sessionListCard(
