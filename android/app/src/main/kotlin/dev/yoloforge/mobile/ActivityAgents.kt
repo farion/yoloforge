@@ -25,14 +25,29 @@ import java.util.stream.Collectors
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal fun MainActivity.projectAgents() {
+/** Owns its polling lifecycle; metadata events must not recreate this page. */
+internal class ProjectAgentsPage(private val project: String, private val online: Boolean) {
+    var initialReadPending = online
+        private set
+
+    fun matches(project: String?, online: Boolean): Boolean = this.project == project && this.online == online
+    fun readFinished() { initialReadPending = false }
+}
+
+internal fun MainActivity.projectAgents(force: Boolean = false) {
     if (showEmptyProjectPage()) return
     if (projectId == null) {
         projectPage(null)
         return
     }
+    val currentPage = agentsPage
+    if (!force && currentPage?.matches(projectId, online) == true) {
+        if (!currentPage.initialReadPending) loading(false)
+        return
+    }
     section = Section.ACTIVITY
     sectionScreen("Agenten")
+    agentsPage = ProjectAgentsPage(projectId!!, online)
     val cards = column()
     page!!.addView(cards)
     val directCard = column()
@@ -79,6 +94,7 @@ internal fun MainActivity.renderProjectAgents(
         project,
         started,
         Consumer readProjectAgents@{ data ->
+            agentsPage?.readFinished()
             val current = online.toString() + ":" + data
             connectionHandler.postDelayed(Runnable {
                 if (generation == started && !isDestroyed()) renderProjectAgents(
@@ -150,6 +166,7 @@ internal fun MainActivity.renderProjectAgents(
             }
         },
         Runnable {
+            agentsPage?.readFinished()
             renderDirectAgent(
                 directCard,
                 project,
@@ -300,7 +317,7 @@ internal fun MainActivity.readProjectAgents(
                     if (navigation) loading(false)
                     onFailure.run()
                     reportReadFailure(failure, "Agenten konnten nicht geladen werden.")
-                    button("Erneut versuchen", Runnable { this.projectAgents() })
+                    button("Erneut versuchen", Runnable { this.projectAgents(force = true) })
                 }
             })
         }

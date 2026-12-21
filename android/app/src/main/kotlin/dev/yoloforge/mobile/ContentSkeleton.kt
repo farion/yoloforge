@@ -28,7 +28,7 @@ import kotlin.math.sin
 /** Neutral Compose placeholder. Creating/recomposing it performs no I/O. */
 internal class ContentSkeleton @JvmOverloads constructor(context: Context, private val kind: Kind = Kind.ROWS) :
     AbstractComposeView(context) {
-    enum class Kind { ROWS, CARDS, INTENTS, CHATS, OVERVIEW, INFRASTRUCTURE, FORM, HISTORY }
+    enum class Kind { ROWS, CARDS, AGENTS, INTENTS, CHATS, OVERVIEW, INFRASTRUCTURE, FORM, HISTORY }
 
     init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
 

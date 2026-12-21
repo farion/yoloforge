@@ -4,6 +4,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ActivityLayoutPolicyTest {
+    @Test fun screensSelectTheirOwnSkeletonInsteadOfGenericRows() {
+        for ((title, kind) in listOf(
+            "Agenten" to ContentSkeleton.Kind.AGENTS,
+            "Intents" to ContentSkeleton.Kind.INTENTS, "Chats" to ContentSkeleton.Kind.CHATS,
+            "Overview" to ContentSkeleton.Kind.OVERVIEW, "Infrastructure" to ContentSkeleton.Kind.INFRASTRUCTURE,
+            "Projekteinstellungen" to ContentSkeleton.Kind.FORM, "Synchronisierung" to ContentSkeleton.Kind.CARDS,
+            "OpenCode" to ContentSkeleton.Kind.HISTORY, "Intent" to ContentSkeleton.Kind.HISTORY,
+            "Archiv" to ContentSkeleton.Kind.HISTORY, "Log" to ContentSkeleton.Kind.HISTORY,
+            "Releases" to ContentSkeleton.Kind.ROWS, "Projekte" to ContentSkeleton.Kind.ROWS,
+        )) assertEquals(title, kind, contentSkeletonKind(title))
+    }
+
+    @Test fun agentSkeletonUsesTitleStatusAndDescriptionCards() {
+        val shapes = SkeletonGeometry.layout(ContentSkeleton.Kind.AGENTS, 360f, 600f)
+        assertEquals(5, shapes.count { it.panel })
+        val first = shapes.take(5)
+        assertTrue(first[0].panel)
+        assertEquals(18f, first[1].height, 0f)
+        assertTrue(first[2].y < first[3].y)
+        assertEquals(9f, first[3].radius, 0f)
+        assertTrue(first[3].y + first[3].height < first[4].y)
+        assertTrue(first[4].y + first[4].height < first[0].y + first[0].height)
+    }
+
     @Test fun headerActionsPreserveScreenSpecificNavigationAndRefreshRules() {
         assertEquals(ActivityHeaderActions(false, false, false), ActivityHeaderActions.forScreen("Anmeldung", true, true, false))
         assertEquals(ActivityHeaderActions(true, false, false), ActivityHeaderActions.forScreen("Verbinden", false, false, false))

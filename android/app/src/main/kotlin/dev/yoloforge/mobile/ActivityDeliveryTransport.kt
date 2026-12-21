@@ -163,7 +163,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                         } else if (path.endsWith("/agents/merger/cleanup")) {
                             if (mergerTimeline != null) mergerTimeline!!.page(0)
                         } else {
-                            projectAgents()
+                            projectAgents(force = true)
                             toast("Aufräumauftrag gespeichert.")
                         }
                     }

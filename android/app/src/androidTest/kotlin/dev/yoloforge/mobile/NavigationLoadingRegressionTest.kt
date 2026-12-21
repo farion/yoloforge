@@ -8,6 +8,42 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NavigationLoadingRegressionTest {
+    @Test fun agentMetadataRefreshKeepsThePageHeaderScrollAndPollingGeneration() {
+        withActivity { activity ->
+            activity.snapshot = JSONObject()
+                .put("projects", JSONArray().put(JSONObject().put("id", "project")))
+            activity.projectId = "project"
+            activity.online = false
+            activity.projectAgents()
+            val header = activity.screenHeader
+            val page = activity.page
+            val generation = activity.generation
+            val owner = requireNotNull(activity.agentsPage)
+            // Snapshot refresh dispatches showSection; the page owns its own data reads.
+            repeat(6) { activity.showSection() }
+            assertSame(owner, activity.agentsPage)
+            assertSame(header, activity.screenHeader)
+            assertSame(page, activity.page)
+            assertEquals(generation, activity.generation)
+            assertNull(activity.loading)
+            activity.projectAgents(force = true)
+            assertNotSame(owner, activity.agentsPage)
+            assertTrue(activity.generation > generation)
+            // While the initial online read is pending, reuse must retain its skeleton.
+            activity.online = true
+            activity.agentsPage = ProjectAgentsPage("project", true)
+            activity.contentLoading("Die Agenten werden gerade geladen.")
+            val skeleton = activity.loading
+            repeat(6) { activity.showSection() }
+            assertSame(skeleton, activity.loading)
+            requireNotNull(activity.agentsPage).readFinished()
+            activity.showSection()
+            assertNull(activity.loading)
+            activity.screen("Log")
+            assertNull(activity.agentsPage)
+        }
+    }
+
     @Test fun sectionReadStartsWithItsFinalNavigationIconAndKeepsItUsable() {
         withActivity { activity ->
             activity.snapshot = JSONObject()

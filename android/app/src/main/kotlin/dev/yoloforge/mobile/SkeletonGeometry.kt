@@ -70,6 +70,14 @@ internal object SkeletonGeometry {
                 if (y >= height) break
                 when (kind) {
                     ContentSkeleton.Kind.INTENTS, ContentSkeleton.Kind.CHATS -> listCard(16f, y, columnWidth)
+                    ContentSkeleton.Kind.AGENTS -> {
+                        bar(16f, y, columnWidth, 96f, 8f, true)
+                        val inner = maxOf(0f, columnWidth - 32)
+                        bar(32f, y + 14, minOf(18f, inner), 18f)
+                        bar(62f, y + 18, maxOf(0f, inner - 30) * .7f, 12f)
+                        bar(32f, y + 42, minOf(90f, inner), 18f, 9f)
+                        bar(32f, y + 72, inner * .9f, 10f)
+                    }
                     ContentSkeleton.Kind.CARDS -> {
                         bar(16f, y, columnWidth, 96f, 8f, true)
                         bar(32f, y + 16, maxOf(0f, columnWidth - 32) * .7f, 12f)

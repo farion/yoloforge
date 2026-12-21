@@ -51,19 +51,24 @@ fun MainActivity.loading(reason: String?) {
 
 internal fun MainActivity.contentLoading(reason: String?) {
     if (loading != null) loading!!.dismiss()
-    val kind = when (screenTitle) {
-        "Intents" -> ContentSkeleton.Kind.INTENTS
-        "Chats" -> ContentSkeleton.Kind.CHATS
-        "Overview", "Projektaktivität" -> ContentSkeleton.Kind.OVERVIEW
-        "Infrastructure" -> ContentSkeleton.Kind.INFRASTRUCTURE
-        "Projekteinstellungen" -> ContentSkeleton.Kind.FORM
-        "OpenCode", "Intent" -> ContentSkeleton.Kind.HISTORY
-        else -> ContentSkeleton.Kind.ROWS
-    }
+    val kind = contentSkeletonKind(screenTitle)
     loading = PageLoadingOverlay(frame, surface, screenHeader, screenHeader.navigation, kind)
     loading!!.reason(reason)
     FactoryStyle.actionAvailability(loading!!, reason, null)
 }
+
+internal fun contentSkeletonKind(title: String?): ContentSkeleton.Kind =
+    when (title) {
+        "Intents" -> ContentSkeleton.Kind.INTENTS
+        "Chats" -> ContentSkeleton.Kind.CHATS
+        "Overview", "Projektaktivität" -> ContentSkeleton.Kind.OVERVIEW
+        "Infrastructure" -> ContentSkeleton.Kind.INFRASTRUCTURE
+        "Agenten" -> ContentSkeleton.Kind.AGENTS
+        "Synchronisierung" -> ContentSkeleton.Kind.CARDS
+        "Projekteinstellungen" -> ContentSkeleton.Kind.FORM
+        "OpenCode", "Intent", "Archiv", "Log" -> ContentSkeleton.Kind.HISTORY
+        else -> ContentSkeleton.Kind.ROWS
+    }
 
 internal fun MainActivity.message(value: String?) {
     loading(false)
