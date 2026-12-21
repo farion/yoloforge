@@ -41,7 +41,6 @@ internal fun MainActivity.refreshProviderUsage() {
 internal fun MainActivity.renderProviderUsage() {
     val target = providerUsageMenuRows ?: return
     val renderKey = listOf(providerUsageRows.toString(), online, providerUsageError,
-        if (providerUsageRows.length() == 0) providerUsageLoading else false,
         providerUsagePolled != 0L, System.currentTimeMillis() / 30000L)
     if (target.tag == renderKey) return
     target.tag = renderKey
@@ -50,7 +49,7 @@ internal fun MainActivity.renderProviderUsage() {
         ProviderUsageView.row(this, row, online, providerUsageError), LinearLayout.LayoutParams(-1, -2))
     if (providerUsageRows.length() == 0) {
         val message = if (!online) "Keine Verbindung zur Factory."
-            else if (providerUsageLoading || providerUsagePolled == 0L) "Provider werden geladen …"
+            else if (providerUsagePolled == 0L) "Provider werden geladen …"
             else if (providerUsageError != null) "Provider konnten nicht geladen werden. Wird automatisch erneut versucht."
             else "Keine aktiven Provider"
         val detail = providerUsageError ?: message

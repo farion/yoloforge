@@ -219,7 +219,16 @@ class ReadBoundaries(unittest.TestCase):
     def test_provider_inventory_is_not_in_status_request(self):
         body = function("crates/factoryd/src/model_gateway/usage.rs", "provider_usage")
         self.assertNotIn("self.entries()", body)
-        self.assertIn("tokio::spawn", body)
+        self.assertNotIn("tokio::spawn", body)
+        self.assertNotIn("load_provider_usage(", body)
+        self.assertNotIn("refresh_usage", body)
+        self.assertIn("usage_rows(", body)
+        refresh = function("crates/factoryd/src/model_gateway/usage.rs", "start_usage_refresh")
+        self.assertIn("runtime.spawn", refresh)
+        self.assertIn("refresh_usage_inventory", refresh)
+        self.assertIn("refresh_usage_sample", refresh)
+        self.assertIn("gateway.start_usage_refresh(",
+                      function("crates/factoryd/src/lib.rs", "router_with_model_gateway"))
         body = function("crates/factoryd/src/model_gateway.rs", "status")
         self.assertIn("observed_access_status", body)
         self.assertNotIn("gateway.access_status(", body)

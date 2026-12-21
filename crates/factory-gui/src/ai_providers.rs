@@ -201,7 +201,7 @@ pub(crate) fn menu(ui: &mut egui::Ui, app: &App) {
     for value in &rows {row(ui,value,app.online,now,app.ai_providers.error.as_deref());}
     if rows.is_empty() {
         let label=if !app.online {crate::tr!("Keine Verbindung zur Factory.")}
-        else if app.ai_providers.loading || app.ai_providers.polled.is_none() {
+        else if app.ai_providers.polled.is_none() {
             crate::tr!("Provider werden geladen …")
         } else if app.ai_providers.error.is_some() {
             crate::tr!("Provider konnten nicht geladen werden. Wird automatisch erneut versucht.")
