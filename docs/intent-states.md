@@ -100,10 +100,11 @@ ist sein Icon lila und animiert nicht.
 | `validation_blocked` | Interner Fehler | Internal error | Validierung | error |
 | `validation_exhausted` | Entscheidung benötigt | Decision needed | Validierung | user |
 | `integration_queued` | Wartet auf Integration | Waiting for integration | Validierung | technical |
-| `integration_retry` | Integration läuft | Integration running | Validierung | working |
+| `integration_retry` | Git Merge | Git Merge | Validierung | working |
+| `integration_agent_merge` | Agent Merge | Agent Merge | Validierung | working |
 | `integration_checkout_blocked` | Automatische Reparatur läuft | Automatic repair running | Validierung | working |
-| `integration_checkout_resume` | Integration läuft | Integration running | Validierung | working |
-| `target_main_pending` | Integration läuft | Integration running | Validierung | working |
+| `integration_checkout_resume` | Git Merge | Git Merge | Validierung | working |
+| `target_main_pending` | Git Merge | Git Merge | Validierung | working |
 | `target_main_confirmed` | Wartet auf Abnahme | Waiting for acceptance | Warten auf Abnahme | user |
 | `waiting_acceptance` | Wartet auf Abnahme | Waiting for acceptance | Warten auf Abnahme | user |
 | `accepted` | Abgeschlossen | Completed | Nicht im Overview | ready |

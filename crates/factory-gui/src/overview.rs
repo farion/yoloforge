@@ -756,7 +756,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         .filter_map(|card| overview_activity_run(&s, card.ticket).map(|run| (card.ticket.id, run)))
         .collect();
     let git_activity: BTreeMap<_,Vec<PreviewLine>> = s.intent_integration_activity.iter()
-        .filter(|(_,activity)|activity.command.is_none() && !activity.git_commands.is_empty())
+        .filter(|(ticket,activity)|activity.command.is_none() && !activity.git_commands.is_empty()
+            && s.tickets.iter().any(|row|row.id==**ticket && !row.status.permits("accept")))
         .map(|(ticket,activity)|(*ticket,activity.git_commands.iter().map(|line|
             egui::text::LayoutJob::simple(line.clone(),activity_font(),Color32::LIGHT_GRAY,f32::INFINITY).into()).collect()))
         .collect();

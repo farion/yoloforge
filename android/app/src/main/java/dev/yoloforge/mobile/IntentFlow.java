@@ -605,7 +605,7 @@ final class IntentFlow {
         if(permits(ticket,"accept"))return null;
         JSONObject activity=overviewIntegrationActivity(ticket);
         if(activity!=null)return find("commands",field(activity,"command"));
-        return permits(ticket,"accept")?null:currentRun(ticket);
+        return currentRun(ticket);
     }
     JSONObject overviewIntegrationActivity(JSONObject ticket){
         return child(child(snapshot,"intent_integration_activity"),field(ticket,"id"));
