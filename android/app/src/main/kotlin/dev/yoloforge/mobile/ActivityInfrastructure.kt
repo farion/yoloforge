@@ -140,16 +140,19 @@ internal fun MainActivity.openInfrastructureNode(
 internal fun MainActivity.showLog() {
     section = Section.LOG
     val header = sectionScreen("Log", false, null)
-    iconButton(
-        header,
-        R.drawable.ic_arrow_clockwise,
-        "Aktualisieren",
-        Runnable { loadLog(0, true) })
-    logView = ComponentLogView(
-        this,
-        componentLog,
-        Runnable { loadLog(componentLog.before(), true) },
-        Runnable { this.chooseLogExport() })
+    val actions = iconButton(header, R.drawable.ic_dots_three, "Log-Aktionen", null)
+    OverflowMenu.bind(actions, java.util.function.Consumer { menu ->
+        val blocked = if (!online) "Keine Verbindung zur Factory."
+            else if (logLoading) "Logeinträge werden gerade geladen." else null
+        menu.action("Aktualisieren", R.drawable.ic_arrow_clockwise, blocked,
+            Runnable { loadLog(0, true) })
+        if (componentLog.before() != 0L && componentLog.selected != ComponentLog.GUI) {
+            menu.action("Ältere Einträge laden", 0, blocked,
+                Runnable { loadLog(componentLog.before(), true) })
+        }
+        menu.action(getString(R.string.component_log_export), Runnable { chooseLogExport() })
+    })
+    logView = ComponentLogView(this, componentLog)
     page!!.addView(logView!!.root, LinearLayout.LayoutParams(-1, -1))
     componentLog.observeRunners(snapshot)
     logView!!.show(componentLog, online, false)

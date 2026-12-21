@@ -27,6 +27,22 @@ class HeaderActionsTest(unittest.TestCase):
             r'navigationIcon\(header,\s*R\.drawable\.ic_plugs_connected,\s*"Integrator öffnen"'
         ))
 
+    def test_log_actions_are_in_header_overflow_not_above_the_console(self):
+        source = (SOURCES / "ActivityInfrastructure.kt").read_text()
+        show = source.split("internal fun MainActivity.showLog()", 1)[1].split(
+            "internal fun MainActivity.chooseLogExport()", 1
+        )[0]
+        self.assertIn('iconButton(header, R.drawable.ic_dots_three, "Log-Aktionen", null)', show)
+        menu = show.split("OverflowMenu.bind(", 1)[1].split("logView =", 1)[0]
+        self.assertIn('menu.action("Aktualisieren"', menu)
+        self.assertIn('menu.action("Ältere Einträge laden"', menu)
+        self.assertIn('menu.action(getString(R.string.component_log_export)', menu)
+        self.assertIn("logLoading", menu)
+        self.assertIn("!online", menu)
+        console = (SOURCES / "ComponentLogView.kt").read_text()
+        self.assertNotIn('Text("Ältere Einträge laden")', console)
+        self.assertNotIn("Text(stringResource(R.string.component_log_export))", console)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.referentialEqualityPolicy
@@ -29,10 +30,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,7 +53,7 @@ private class LogRowsKey(private val rows: List<ComponentLog.Entry>) {
 }
 
 /** Mounting boundary only. Filtering, console, selection, actions and scroll anchoring are Compose. */
-internal class ComponentLogView(context: Context, private val log: ComponentLog, loadOlder: Runnable, exportLog: Runnable) {
+internal class ComponentLogView(context: Context, private val log: ComponentLog) {
     private var state by mutableStateOf(project(log, false, false), referentialEqualityPolicy())
     @JvmField val root = ComposeView(context).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
@@ -65,7 +64,7 @@ internal class ComponentLogView(context: Context, private val log: ComponentLog,
                         log.selected = selected
                         show(log, state.online, state.loading)
                     }
-                }, { if (state.blocked == null) loadOlder.run() }, { exportLog.run() })
+                })
             }
         }
     }
@@ -84,20 +83,20 @@ internal class ComponentLogView(context: Context, private val log: ComponentLog,
 }
 
 @Composable
-internal fun ComponentLogScreen(
-    state: ComponentLogUiState, select: (String) -> Unit, older: () -> Unit, export: () -> Unit,
-) {
+internal fun ComponentLogScreen(state: ComponentLogUiState, select: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    val list = rememberLazyListState()
-    // At the newest row updates follow the head; otherwise LazyColumn preserves the
-    // stable source/sequence key and pixel offset when history is prepended.
-    val atHead by remember { derivedStateOf {
+    val list = key(state.selected) { rememberLazyListState() }
+    // Rows are newest-first in the model. Reverse layout puts index 0 at the bottom,
+    // including on first load, without copying or sorting the full history.
+    // Away from the bottom stable keys preserve the visible row and pixel offset.
+    // Capture before the updated rows are measured: stable-key anchoring can move
+    // index 0 to index 1 during that measure even though the reader was at bottom.
+    val atBottom = remember(list) { derivedStateOf {
         list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
-    } }
+    } }.value
     LaunchedEffect(LogRowsKey(state.rows), state.selected) {
-        if (atHead) list.scrollToItem(0)
+        if (atBottom) list.scrollToItem(0)
     }
-    LaunchedEffect(state.selected) { list.scrollToItem(0) }
     Column(Modifier.fillMaxSize().padding(10.dp)) {
         Box {
             OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth().semantics {
@@ -114,21 +113,13 @@ internal fun ComponentLogScreen(
                 }
             }
         }
-        if (state.hasOlder) ActionHelp("Ältere Einträge laden", state.blocked) {
-            OutlinedButton(onClick = older, enabled = state.blocked == null,
-                modifier = Modifier.fillMaxWidth().semantics { stateDescription = state.blocked ?: "" }) {
-                Text("Ältere Einträge laden")
-            }
-        }
-        OutlinedButton(onClick = export, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.component_log_export))
-        }
         Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black)) {
             when {
                 state.initial -> Box(Modifier.fillMaxWidth().height(144.dp)) { SkeletonScreen(ContentSkeleton.Kind.HISTORY) }
                 state.rows.isEmpty() -> Text("Keine Logeinträge für diese Auswahl.", Modifier.padding(10.dp),
                     color = Color(FactoryStyle.MUTED), fontFamily = FontFamily.Monospace, fontSize = 14.sp)
-                else -> LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(10.dp).testTag("component-log-rows")) {
+                else -> LazyColumn(state = list, reverseLayout = true,
+                    modifier = Modifier.fillMaxSize().padding(10.dp).testTag("component-log-rows")) {
                     items(state.rows, key = { "${it.source}/${it.sequence}" }) { entry ->
                         SelectionContainer {
                             Text(ComponentLog.rawLine(entry, state.names[entry.source], ZoneId.systemDefault()),
