@@ -3635,6 +3635,10 @@ impl App {
         let passive_frame = ui.input(|input| !input.pointer.any_down()
             && input.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))));
         let merger_tab=self.tabs[index].merger;
+        let show_handoff = !merger_tab && integrator.is_none() && discussion_decision.is_none()
+            && !self.session_prompt_pending(index)
+            && self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root))
+            && self.manual_session_idle(root) && self.manual_session_blocker(root, true).is_none();
         let factory_agent = if merger_tab || integrator.is_some() { Some("Integrator") } else {
             execution.or_else(|| self.tabs[index].phase_commands.get(&selected.unwrap_or(root)))
                 .and_then(|command| command.agent_spec.as_ref())
@@ -3666,29 +3670,35 @@ impl App {
                            crate::directs::tab_controls(ui, self, index, direct,
                                if direct_queue { answering } else { prompt_blocked }, &mut footer)
                       });
-                        if let Some(question) = composer_question.filter(|_| answering) {
+                        let submitted = if let Some(question) = composer_question.filter(|_| answering) {
                            ui.push_id(root, |ui| crate::dialogs::session_question_prompt(ui, self, root, question, &mut footer));
-                        } else if let Some(agent) = factory_agent {
+                           direct_prompt
+                       } else if let Some(agent) = factory_agent {
                           if !merger_tab {
                             egui::Frame::new().fill(design::HOVER_FILL)
                                .inner_margin(egui::Margin::symmetric(13, 11)).show(ui, |ui| {
                                    ui.set_width(ui.available_width());
                                    ui.colored_label(MUTED, crate::tr!("Der {} ist ein Factory-Agent und kann nicht direkt gesteuert werden.", agent));
                                 });
-                          }
-                      } else if awaiting_session && !show_composer {
+                           }
+                           direct_prompt
+                       } else if awaiting_session && !show_composer {
                          let blocked = design::offline(self.online)
                              .unwrap_or(crate::tr!("Senden ist erst nach dem Start der OpenCode-Session möglich."));
-                         ui.push_id(root, |ui| crate::dialogs::waiting_session_prompt(ui, root, &mut footer, blocked));
+                          ui.push_id(root, |ui| crate::dialogs::waiting_session_prompt(ui, root, &mut footer, blocked));
+                          direct_prompt
                       } else if direct_id.is_none() {
                         let mut composer = self.session_prompts.remove(&root)
                             .unwrap_or_else(|| crate::dialogs::TaskDialog::session(self, project, root));
                         let submitted = ui.push_id(root, |ui| composer.show_session_prompt(ui, self, send_blocked, &mut footer)).inner;
                         self.session_prompts.insert(root, composer);
-                        return submitted;
-                    }
-                     if !merger_tab {footer.ensure_visible(ui);}
-                    direct_prompt
+                        submitted
+                    } else { direct_prompt };
+                      if !merger_tab {footer.ensure_visible(ui);}
+                      if show_handoff && submitted.is_none() {
+                          self.manual_session_link(ui, root);
+                      }
+                    submitted
                 });
         let new_prompt = _panel.inner;
         if let Some(action)=footer.discussion_action.take() {
@@ -4081,7 +4091,7 @@ impl App {
         }
     }
 
-    fn manual_session_action(&mut self, ui: &mut egui::Ui, root: CommandId, manual: bool) {
+    fn manual_session_blocker(&self, root: CommandId, manual: bool) -> Option<&'static str> {
         let path = format!("/v1/commands/{root}/manual");
         let supported = self.snapshot.as_ref().is_some_and(|s| server_supports(s, MANUAL_SESSION_CAPABILITY));
         let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
@@ -4089,16 +4099,31 @@ impl App {
             .is_some_and(|c| c.state == CommandState::Succeeded
                 && matches!(&c.result, Some(CommandOutput::Agent { agent })
                     if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX)));
-        let label = if manual { crate::tr!("An Factory übergeben") } else { crate::tr!("Session übernehmen") };
         let state_blocked = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t|
             t.execution_command.is_some_and(|id| s.commands.iter().any(|c| c.id == id && c.session_root() == root))))
             .filter(|t| !t.status.permits(if manual { "handoff" } else { "manual" }))
             .map(|_| crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt."));
-        let blocked = design::offline(self.online).or(design::incompatible(!supported)).or(design::pending(pending))
+        design::offline(self.online).or(design::incompatible(!supported)).or(design::pending(pending))
             .or(state_blocked)
             .or_else(|| self.session_chat_blocker(root))
             .or((manual && !self.manual_session_idle(root)).then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
-            .or((manual && !has_snapshot).then_some(crate::tr!("Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein.")));
+            .or((manual && !has_snapshot).then_some(crate::tr!("Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein.")))
+    }
+
+    fn manual_session_link(&mut self, ui: &mut egui::Ui, root: CommandId) {
+        let button = ui.link(egui::RichText::new(crate::tr!("An Factory übergeben")).color(crate::app::PURPLE));
+        #[cfg(test)]
+        ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-manual-session-link", root)), button.rect));
+        if button.clicked() && self.manual_session_blocker(root, true).is_none() {
+            self.write(crate::tr!("An Factory übergeben"), "POST", format!("/v1/commands/{root}/manual"),
+                json!(SetSessionManual { request_id: RequestId::new(), manual: false }));
+        }
+    }
+
+    fn manual_session_action(&mut self, ui: &mut egui::Ui, root: CommandId, manual: bool) {
+        let path = format!("/v1/commands/{root}/manual");
+        let label = if manual { crate::tr!("An Factory übergeben") } else { crate::tr!("Session übernehmen") };
+        let blocked = self.manual_session_blocker(root, manual);
         let button = session_menu_item(ui, label, blocked);
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-manual-session-action", root)),

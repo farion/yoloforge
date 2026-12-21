@@ -77,4 +77,24 @@ class SessionControlsTest {
         assertNull(state.blocked)
         assertFalse(state.handoff)
     }
+
+    @Test fun handoffLinkOnlyAppearsForReadyManualSessionAndDisappearsForNextPrompt() {
+        val run = JSONObject().put("id", "run").put("state", "succeeded").put("kind", "run_agent")
+            .put("result", JSONObject().put("kind", "agent").put("agent",
+                JSONObject().put("summary", IntentFlow.PUBLICATION_PREPARED + "\nReady")))
+        val ticket = ticket(IntentState.ManualHeld).put("execution_command", "run")
+        val flow = flow(run)
+        val ready = controls(flow, run, ticket)
+        assertTrue(ready.showHandoffLink(null))
+        assertFalse(ready.showHandoffLink("Der vorherige Auftrag wird gerade übermittelt."))
+        assertFalse(controls(flow, run, ticket, online = false).showHandoffLink(null))
+        run.put("state", "accepted")
+        assertFalse(controls(flow, run, ticket).showHandoffLink(null))
+        run.put("state", "failed")
+        assertFalse(controls(flow, run, ticket).showHandoffLink(null))
+        run.put("state", "succeeded")
+        assertTrue(controls(flow, run, ticket).showHandoffLink(null))
+        ticket.put("status", IntentState.HandoffPending.code)
+        assertFalse(controls(flow, run, ticket).showHandoffLink(null))
+    }
 }
