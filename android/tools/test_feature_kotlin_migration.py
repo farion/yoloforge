@@ -94,10 +94,28 @@ class FeatureKotlinMigration(unittest.TestCase):
         for forbidden in ("EditText", "TextView", "ImageView", "onboardingTile", "factoryArtwork"):
             self.assertNotIn(forbidden, source)
         self.assertIn("LoginScreen(form", source)
-        self.assertIn("OnboardingScreen", source)
+        self.assertNotIn("OnboardingScreen", source)
         form = (ROOT / "kotlin" / PACKAGE / "LoginFormState.kt").read_text()
         self.assertNotIn("rememberSaveable(", form)
         self.assertNotIn("data class LoginRequest", form)
+
+    def test_mobile_entry_points_open_remote_login_without_mode_selection(self):
+        sources = ROOT / "kotlin" / PACKAGE
+        activity = (sources / "MainActivity.kt").read_text()
+        self.assertIn('if (vault.get("credentials") == null) login()', activity)
+        settings = (sources / "ActivitySettings.kt").read_text()
+        disconnect = settings.split("internal fun MainActivity.disconnect(", 1)[1].split(
+            "internal fun MainActivity.appSettings(", 1)[0]
+        self.assertIn("login(endpoint)", disconnect)
+        controller = (sources / "ActivityOnboarding.kt").read_text()
+        self.assertIn('screen("Mit Remote-Factory verbinden")', controller)
+        self.assertIn("LoginFormState(previousEndpoint.orEmpty())", controller)
+        for path in sources.glob("*.kt"):
+            with self.subTest(path=path.name):
+                source = path.read_text()
+                for obsolete in ("fun OnboardingScreen(", "OnboardingTile(", "onboarding(",
+                                 "Lokale Factory starten", "Wie möchtest du deine Factory nutzen?"):
+                    self.assertNotIn(obsolete, source)
 
     def test_completed_page_paths_do_not_build_native_content_or_legacy_cards(self):
         for name in ("ActivityDrawer", "ActivityDrawerData", "ActivitySync", "ActivityOverview",

@@ -27,7 +27,7 @@ internal fun MainActivity.connectionDetails() {
     try {
         endpoint = api().base
     } catch (failure: Exception) {
-        onboarding("")
+        login()
         return
     }
     screen(
@@ -64,7 +64,7 @@ internal fun MainActivity.disconnect(endpoint: String?) {
     preparingDirectPrompts.clear()
     deliveryAuthNotice = null
     nextDeliveryAttempt = 0
-    onboarding(endpoint)
+    login(endpoint)
     toast("Von der Factory getrennt.")
 }
 

@@ -6,16 +6,6 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import dev.yoloforge.mobile.MainActivity.SignInAttempt
 import org.json.JSONArray
 
-internal fun MainActivity.onboarding(previousEndpoint: String?) {
-    resetSignInState()
-    screen("Willkommen bei YoloForge")
-    val content = ComposeView(this).apply {
-        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
-        setContent { YoloTheme { OnboardingScreen { login(previousEndpoint) } } }
-    }
-    page!!.addView(content, LinearLayout.LayoutParams(-1, -2))
-}
-
 internal fun MainActivity.resetSignInState() {
     if (liveConversation != null) {
         liveConversation!!.close()
@@ -47,7 +37,7 @@ internal fun MainActivity.resetSignInState() {
 
 internal fun MainActivity.login(previousEndpoint: String? = "") {
     resetSignInState()
-    screen("Anmeldung", Runnable { onboarding(previousEndpoint) }, null)
+    screen("Mit Remote-Factory verbinden")
     val form = LoginFormState(previousEndpoint.orEmpty())
     val content = ComposeView(this).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)

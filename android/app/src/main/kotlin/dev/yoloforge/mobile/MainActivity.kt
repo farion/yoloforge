@@ -544,7 +544,7 @@ class MainActivity : ComponentActivity() {
         }
         if (saved == null && opensOverview(getIntent())) resetToOverview()
         try {
-            if (vault.get("credentials") == null) onboarding("")
+            if (vault.get("credentials") == null) login()
             else {
                 if (saved != null && saved.getBoolean("connectionDetails")) connectionDetails()
                 else if (saved != null && "APP" == saved.getString("settingsPage")) appSettings()
@@ -552,7 +552,7 @@ class MainActivity : ComponentActivity() {
                 refresh()
             }
         } catch (error: Exception) {
-            onboarding("")
+            login()
             message(error.message)
         }
     }
@@ -569,11 +569,11 @@ class MainActivity : ComponentActivity() {
         }
         try {
             if (vault.get("credentials") == null) {
-                onboarding("")
+                login()
                 return
             }
         } catch (failure: Exception) {
-            onboarding("")
+            login()
             return
         }
         refresh()

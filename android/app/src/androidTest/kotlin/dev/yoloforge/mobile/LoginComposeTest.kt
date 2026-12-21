@@ -56,12 +56,16 @@ class LoginComposeTest {
         compose.runOnIdle { assertEquals(1, submits) }
     }
 
-    @Test fun onboardingDoesNotPretendToStartLocalServicesAndConnectRequiresAClick() {
-        var connects = 0
-        compose.setContent { YoloTheme { OnboardingScreen { connects++ } } }
-        compose.onNodeWithText("Lokale Factory starten").assertExists()
-        compose.runOnIdle { assertEquals(0, connects) }
-        compose.onNodeWithText("Mit laufender Factory verbinden").performClick()
-        compose.runOnIdle { assertEquals(1, connects) }
+    @Test fun remoteLoginShowsCredentialsDirectlyWithoutFactoryModeSelection() {
+        val form = LoginFormState("https://factory.example")
+        var submits = 0
+        compose.setContent { YoloTheme { LoginScreen(form, { submits++ }, {}) } }
+        compose.onNodeWithContentDescription("Factory-Adresse (HTTPS)").assertIsEnabled()
+        compose.onNodeWithContentDescription("Zugangsschlüssel").assertIsEnabled()
+        compose.onNodeWithText("Lokale Factory starten").assertDoesNotExist()
+        compose.onNodeWithText("Wie möchtest du deine Factory nutzen?").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, submits) }
+        compose.onNodeWithText("Anmelden").performClick()
+        compose.runOnIdle { assertEquals(1, submits) }
     }
 }
