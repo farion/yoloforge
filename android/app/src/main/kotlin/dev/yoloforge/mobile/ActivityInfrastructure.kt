@@ -108,10 +108,12 @@ internal fun MainActivity.openInfrastructureNode(
         return
     }
     if (node.kind() == Infrastructure.Kind.THIS_DEVICE) {
-        appSettings()
+        appSettings(back ?: Runnable { showSection() })
         return
     }
-    screen(if (node.kind() == Infrastructure.Kind.RUNNER) "Runner" else "Client", back)
+    if (node.kind() == Infrastructure.Kind.RUNNER) {
+        dialogScreen("Runner", back ?: Runnable { showSection() })
+    } else screen("Client", back)
     sectionLabel(page!!, node.title())
     if (node.kind() == Infrastructure.Kind.RUNNER) {
         runnerDetailsStatus = collectionContent(labels = listOf(node.status())) { IntentLiteralScreen(node.status(), node.color()) }

@@ -30,7 +30,7 @@ internal fun MainActivity.connectionDetails() {
         login()
         return
     }
-    screen(
+    dialogScreen(
         "Factory-Verbindung",
         Runnable { if (snapshot == null) screen("Verbinden") else showSection() },
         null
@@ -68,8 +68,8 @@ internal fun MainActivity.disconnect(endpoint: String?) {
     toast("Von der Factory getrennt.")
 }
 
-internal fun MainActivity.appSettings() {
-    screen("App-Einstellungen", Runnable { this.showSection() })
+internal fun MainActivity.appSettings(close: Runnable = Runnable { this.showSection() }) {
+    dialogScreen("App-Einstellungen", close)
     settingsPage = SettingsPage.APP
     app(
         page,
