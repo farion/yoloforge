@@ -41144,6 +41144,12 @@
               "$ref": "#/components/schemas/core.CommandId"
             }
           },
+          "intent_integration_activity": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/protocol.desktop_reads.IntegrationPreview"
+            }
+          },
           "manual_sessions": {
             "type": "array",
             "items": {
@@ -41993,6 +41999,31 @@
           "working",
           "needs_input",
           "working_needs_input"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
+      "protocol.desktop_reads.IntegrationPreview": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "git_commands": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "git_commands"
         ],
         "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
       },

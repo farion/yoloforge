@@ -221,7 +221,7 @@ pub(super) fn awaiting(tx: &Transaction<'_>, stream: StreamId) -> Result<bool> {
         "SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
           WHERE r.stream_id=$1 AND t.execution_command=r.agent_id
             AND (factory_intent_lifecycle(t.status) IN ('validating','rework_queued')
-                 OR t.status IN ('snapshot_retry','integration_retry')))",
+                 OR t.status IN ('snapshot_retry','integration_retry','integration_agent_merge')))",
         params![stream.to_string()], |r| r.get(0),
     )?)
 }

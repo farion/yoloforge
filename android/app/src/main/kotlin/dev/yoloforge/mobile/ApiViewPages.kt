@@ -42,7 +42,7 @@ internal object ApiViewPages {
             }
             rows.append(page)
             for (entries in context) entries.append(source)
-            for (field in listOf("intent_routing_commands", "intent_session_activity", "command_failed_unix_ms", "session_states")) {
+            for (field in listOf("intent_routing_commands", "intent_integration_activity", "intent_session_activity", "command_failed_unix_ms", "session_states")) {
                 mergeMap(snapshot, source, field)
             }
             val totals = source.optJSONObject("token_totals")

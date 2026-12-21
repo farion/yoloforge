@@ -10,6 +10,13 @@ def source(name):
 
 
 class FactoryMergeContracts(unittest.TestCase):
+    def test_integration_activity_pages_follow_the_kotlin_api_migration(self):
+        pages = source("ApiViewPages")
+        branch = next(line for line in pages.splitlines() if 'for (field in listOf(' in line)
+        self.assertIn('"intent_integration_activity"', branch)
+        self.assertIn("mergeMap(snapshot, source, field)", pages)
+        self.assertFalse((PACKAGE.parents[3] / "java/dev/yoloforge/mobile/Api.java").exists())
+
     def test_agent_merge_remains_a_working_merger_phase_after_kotlin_migration(self):
         state = source("IntentState")
         self.assertIn('IntegrationAgentMerge("integration_agent_merge"', state)

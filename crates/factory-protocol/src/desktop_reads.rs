@@ -10,6 +10,13 @@ pub const TAB_ACTIVITY_CAPABILITY: &str = "desktop-tab-activity-v1";
 pub const TAB_STATUS_CAPABILITY: &str = "desktop-tab-status-v1";
 pub const PAGE_CONTEXT_CAPABILITY: &str = "overview-page-context-v1";
 
+/// Stored integration activity for a tile; never triggers Git or OpenCode work.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntegrationPreview {
+    pub command: Option<CommandId>,
+    pub git_commands: Vec<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TabActivityQuery {
