@@ -1425,6 +1425,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
             .map(|(id, e)| e.view(*id, None)).collect())
     };
     let mut snapshot=Snapshot {
+        project_capacity: app.store.observed_capacity(),
         session_states: Default::default(),
         server_resources: factory_platform::resources::latest(),
         intent_archive: durable.intent_archive,

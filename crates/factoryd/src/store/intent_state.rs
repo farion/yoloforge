@@ -93,7 +93,7 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     let Some(command)=ticket.execution_command else {return Ok(());};
     let eligible=ticket.status.is_discussion() || ticket.status.is_execution_recovery() || matches!(ticket.status,
         TicketState::InProgress|TicketState::ImplementationPreparing|TicketState::ImplementationStarting
-        |TicketState::ImplementationNeedsReply|TicketState::ImplementationNeedsApproval|TicketState::ImplementationWaitingRunner|TicketState::ManualHeld|TicketState::HandoffPending);
+        |TicketState::ImplementationNeedsReply|TicketState::ImplementationNeedsApproval|TicketState::ImplementationWaitingRunner|TicketState::ManualHeld|TicketState::HandoffPending|TicketState::ExecutionWaitingCapacity);
     if !eligible {return Ok(());}
     let command=command_storage::load(tx,command)?;
     if let Some(activity)=pause_activity(tx,&command,false)? {
@@ -139,6 +139,11 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
         if discussion {TicketState::DiscussionWaitingRunner} else {TicketState::ImplementationWaitingRunner}
     } else if handoff_pending {
         TicketState::HandoffPending
+    } else if manually_held && !matches!(command.state,CommandState::Pending|CommandState::Accepted)
+        && manual_sessions::has_deferred(tx,command.session_root())?
+        && !scheduler::capacity_available(tx,ticket.project_id,Some(command.stream_id))? {
+        ticket.routing_note=TicketState::ExecutionWaitingCapacity.explanation(true).into();
+        TicketState::ExecutionWaitingCapacity
     } else if discussion && command.kind==CommandKind::PrepareWorkspace {
         // A prepared checkout is not a completed native discussion turn.
         if command.state==CommandState::Failed {TicketState::RecoveryQueued}

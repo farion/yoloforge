@@ -191,17 +191,16 @@ internal fun MainActivity.renderStages(columns: Array<OverviewLane>, motion: Ove
         val stage = flow.stage(t)
         if (stage >= 0) lanes.get(stage).add(t)
     }
-    val project = find("projects", projectId)
-    val implementationLimit = if (project == null) 0 else project.optInt("max_sessions")
+    val capacity = OverviewCapacity.from(snapshot, projectId)
+    val implementationLimit = find("projects", projectId)?.optInt("max_sessions") ?: 0
     for (i in OVERVIEW_STAGES.indices) {
         val stage = i
         val lane = lanes.get(i)
         flow.sortOverviewLane(i, lane)
         val column = columns[i]
-        column.setCount(
-            lane.size,
-            if (i == IntentFlow.EXECUTION) implementationLimit else 0
-        )
+        if (i == IntentFlow.EXECUTION && capacity != null) {
+            column.setCapacity(capacity.occupied, capacity.limit, capacity.waiting)
+        } else column.setCount(lane.size, if (i == IntentFlow.EXECUTION) implementationLimit else 0)
         for (ticket in lane) motion.track(ticket.optString("id"), stage)
         column.setCards(
             lane.size, overviewExpanded!![i],

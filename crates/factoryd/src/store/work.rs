@@ -86,27 +86,6 @@ fn stateless_automatic_maintenance_starts_a_fresh_native_turn_context() {
     assert!(!scoped_merger_prompt("Continue an interactive Merger conversation"));
 }
 
-const ACCEPTED_SESSION_COUNT_SQL: &str =
-    "SELECT COUNT(DISTINCT c.stream_id) FROM commands c JOIN streams s ON s.id=c.stream_id
-     LEFT JOIN command_agents a ON a.command_id=c.id
-     WHERE s.project_id=$1 AND c.state='accepted' AND c.kind='run_agent'
-         AND NOT COALESCE(a.read_only,false) AND NOT (COALESCE(a.role,'')=ANY($2::text[]))
-         AND (NOT EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id)
-              OR EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id
-                  AND NOT EXISTS(SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=linked.ticket_id)))";
-
-#[test]
-fn stateless_deleted_intents_do_not_consume_start_admission_slots() {
-    assert!(ACCEPTED_SESSION_COUNT_SQL.contains("COUNT(DISTINCT c.stream_id)"));
-    assert!(ACCEPTED_SESSION_COUNT_SQL.contains("c.state='accepted'"));
-    assert!(ACCEPTED_SESSION_COUNT_SQL.contains(
-        "NOT EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id)"));
-    assert!(ACCEPTED_SESSION_COUNT_SQL.contains(
-        "OR EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id"));
-    assert!(ACCEPTED_SESSION_COUNT_SQL.contains(
-        "NOT EXISTS(SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=linked.ticket_id)"));
-}
-
 fn uses_factory_session_slot(kind: CommandKind, agent: Option<(&str, bool)>) -> bool {
     kind == CommandKind::RunAgent && agent.is_some_and(|(role, read_only)|
         !read_only && !INDEPENDENT_SESSION_ROLES.contains(&role))
@@ -428,6 +407,12 @@ impl Store {
             if *assigned {
                 return Err(StoreError::WorkConflict);
             }
+        }
+        // Linking active Intents reserves capacity even before the first
+        // command exists. Fence this admission too, including the public API.
+        if !body.ticket_ids.is_empty()
+            && !super::scheduler::capacity_available(tx, body.project_id, None)? {
+            return Err(StoreError::WorkConflict);
         }
         let id = StreamId::new();
         let value = Workstream {
@@ -1125,6 +1110,13 @@ impl Store {
 
     pub(super) fn queue_command(tx: &Transaction<'_>, owner: &mut Workstream, value: &RunnerCommand) -> Result<()> {
         if value.state!=CommandState::Pending {return Err(StoreError::WorkConflict);}
+        let intent_preparation = value.kind == CommandKind::PrepareWorkspace && !owner.ticket_ids.is_empty()
+            && !tx.query_row("SELECT EXISTS(SELECT 1 FROM directs WHERE stream_id=$1)",
+                [owner.id.to_string()], |r|r.get::<_,bool>(0))?;
+        if (is_implementer(value) || intent_preparation)
+            && !super::scheduler::capacity_available(tx, owner.project_id, Some(owner.id))? {
+            return Err(StoreError::WorkConflict);
+        }
         super::command_storage::insert(tx,value)?;
         if value.kind == CommandKind::RunAgent {
             for ticket in &owner.ticket_ids { super::input_purges::remember(tx, *ticket, value.id)?; }
@@ -1214,18 +1206,11 @@ impl Store {
                     let paused:bool=tx.query_row("SELECT p.paused FROM active_projects p JOIN streams s ON s.project_id=p.id WHERE s.id=$1",[value.stream_id.to_string()],|r|r.get(0))?;if paused{return Err(StoreError::WorkConflict);}
                     // Directs and the Project Engineer are started by the user, not
                     // by the Factory scheduler. They neither need nor take its slots.
-                    if uses_factory_session_slot(value.kind, value.agent_spec.as_ref().map(|a| (a.role.as_str(), a.read_only))) {
+                    if is_implementer(&value) || uses_factory_session_slot(value.kind, value.agent_spec.as_ref().map(|a| (a.role.as_str(), a.read_only))) {
                         let owner=stream(tx,value.stream_id)?;
-                        let limit = tx.query_row(
-                            "SELECT max_sessions FROM active_projects WHERE id=$1",
-                            [owner.project_id.to_string()],
-                            |r| r.get::<_, Option<u8>>(0),
-                        )?.unwrap_or_else(default_session_limit);
-                        let active: u64 = tx.query_row(
-                             ACCEPTED_SESSION_COUNT_SQL,
-                            params![owner.project_id.to_string(), INDEPENDENT_SESSION_ROLES.map(str::to_owned).to_vec()], |r| r.get(0),
-                        )?;
-                        if active>=u64::from(limit) {return Err(StoreError::WorkConflict);}
+                        if !super::scheduler::capacity_available(tx, owner.project_id, Some(owner.id))? {
+                            return Err(StoreError::WorkConflict);
+                        }
                     }
                     value.state = CommandState::Accepted;
                     super::command_storage::save_observation(tx,&value)?;

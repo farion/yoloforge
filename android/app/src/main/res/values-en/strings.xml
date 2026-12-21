@@ -30,7 +30,8 @@
     <string name="overview_create_validation">Create one with the Project Engineer</string>
     <string name="required_field_title">%1$s *</string>
     <string name="overview_lane_count">%1$s (%2$d)</string>
-    <string name="overview_lane_count_limit">%1$s (%2$d/%3$d)</string>
+    <string name="overview_lane_count_limit">%1$s (%2$d Intents) · limit %3$d</string>
+    <string name="overview_lane_capacity">%1$s (%2$d/%3$d) · %4$d waiting</string>
     <string name="value_unknown">Unknown</string>
     <string name="values_load_failed">Values and secrets could not be loaded.</string>
     <string name="secret_replace">Replace secret</string>

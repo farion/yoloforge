@@ -50,7 +50,7 @@ const CAPACITY_SQL: &str = "WITH eligible AS (
              OR EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id
                  AND NOT EXISTS(SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=linked.ticket_id)))
     ), active AS (
-    SELECT s.runner_id FROM eligible s WHERE
+    SELECT s.id,s.runner_id FROM eligible s WHERE
         EXISTS(SELECT 1 FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
             WHERE c.stream_id=s.id AND c.state IN ('pending','accepted')
                 AND COALESCE(a.role,'') NOT IN ($2,'orchestrator'))
@@ -64,7 +64,28 @@ const CAPACITY_SQL: &str = "WITH eligible AS (
             AND EXISTS(SELECT 1 FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
                 WHERE st.stream_id=s.id AND t.project_id=$1 AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled'))
         )
-    ) SELECT runner_id,count(*) AS active FROM active GROUP BY runner_id";
+    ) SELECT runner_id,count(*) AS active,string_agg(id,',') AS streams FROM active GROUP BY runner_id";
+
+/// All callers hold the Immediate transaction's schema-wide writer lock.
+/// Pending commands reserve a slot before delivery; a continuation of that
+/// same stream reuses the reservation, rather than admitting a second session.
+pub(super) fn capacity_available(tx: &Transaction<'_>, project: ProjectId, stream: Option<StreamId>) -> Result<bool> {
+    let limit: usize = tx.query_row("SELECT max_sessions FROM active_projects WHERE id=$1",
+        [project.to_string()], |r|r.get(0))?;
+    let mut active = 0;
+    let mut reserved = false;
+    for row in tx.prepare(CAPACITY_SQL)?.query_map(params![project.to_string(),MERGER_ROLE], |r|
+        Ok((r.get::<_,usize>("active")?,r.get::<_,String>("streams")?)))? {
+        let (count, streams) = row?;
+        active += count;
+        reserved |= stream.is_some_and(|id|streams.split(',').any(|stream|stream==id.to_string()));
+    }
+    Ok(admit_capacity(active, limit, reserved))
+}
+
+fn admit_capacity(active: usize, limit: usize, reserved: bool) -> bool {
+    reserved || active < limit
+}
 
 fn capacity(tx: &Transaction<'_>, project: ProjectId, runners: &[RunnerId]) -> Result<(usize,BTreeMap<RunnerId,usize>)> {
     let mut counts=runners.iter().map(|id|(*id,0)).collect::<BTreeMap<_,_>>();
@@ -127,6 +148,42 @@ mod relational_scheduler_query_tests {
     use super::*;
 
     #[test]
+    fn stateless_capacity_admission_reuses_stream_reservations_without_clamping() {
+        for limit in 1..=16 {
+            for active in 0..=20 {
+                assert_eq!(admit_capacity(active,limit,false),active<limit);
+                assert!(admit_capacity(active,limit,true),
+                    "An existing session retains its slot, including after a limit reduction");
+            }
+        }
+    }
+
+    #[test]
+    fn stateless_automatic_and_manual_admission_share_the_serialized_writer_boundary() {
+        // Model the same serialized decision + reservation used under Immediate.
+        // In either arrival order only one new stream can take the last slot.
+        for order in [[false,true],[true,false]] {
+            let mut active=2;
+            let mut admitted=Vec::new();
+            for manual in order {
+                if admit_capacity(active,3,false) {
+                    active+=1;
+                    admitted.push(manual);
+                }
+            }
+            assert_eq!(active,3);
+            assert_eq!(admitted,vec![order[0]]);
+        }
+        let database=include_str!("../database.rs");
+        assert!(database.contains("BEGIN; SELECT pg_advisory_xact_lock"));
+        let store=include_str!("../store.rs");
+        assert!(store.contains("let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;"));
+        let work=include_str!("work.rs");
+        assert!(!work.contains("ACCEPTED_SESSION_COUNT_SQL"));
+        assert!(work.contains("scheduler::capacity_available(tx, owner.project_id, Some(owner.id))?"));
+    }
+
+    #[test]
     fn stateless_synchronization_waits_never_hide_concrete_checkout_or_git_errors() {
         let mut sync=factory_protocol::project_sync::State::default();
         let (state,note)=synchronization_blocker(&sync,false);
@@ -171,7 +228,7 @@ mod relational_scheduler_query_tests {
         assert!(sql.contains(">($3::boolean,$4::smallint,$5::bigint,$6::text)"));
         assert!(sql.contains("$8::boolean AND NOT EXISTS(SELECT 1 FROM stream_tickets"));
         assert!(sql.contains("t.session_prompt_request IS NOT NULL"));
-        assert!(CAPACITY_SQL.contains("count(*) AS active FROM active GROUP BY runner_id"));
+        assert!(CAPACITY_SQL.contains("string_agg(id,',') AS streams FROM active GROUP BY runner_id"));
         assert!(!CAPACITY_SQL.contains("t.data"));
         for excluded in ["directs","orchestrators","supervisor_policies","validation_controllers"] {
             assert!(CAPACITY_SQL.contains(excluded));
@@ -1884,7 +1941,7 @@ impl Store {
                  if candidate.assigned {
                      continue;
                  }
-                 if active >= p.max_parallel as usize {
+                 if !capacity_available(&tx,p.project_id,None)? {
                      if logic::capacity_wait(t.status) {
                          t.status=TicketState::WaitingCapacity;
                          super::routing::note(&tx,&mut t,&format!(
@@ -2191,7 +2248,23 @@ impl Store {
             }
             tx.execute_batch("RELEASE memory_extraction")?;
         }
+        // Compute once in the background, never in an Overview request.
+        let mut projection = BTreeMap::new();
+        let projects = tx.prepare("SELECT p.id,p.max_sessions,
+            (SELECT count(*) FROM tickets t WHERE t.project_id=p.id
+                AND t.status IN ('waiting_capacity','execution_waiting_capacity')
+                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id))
+            FROM active_projects p")?.query_map([], |r|
+                Ok((r.get::<_,String>(0)?,r.get::<_,usize>(1)?,r.get::<_,usize>(2)?)))?
+            .collect::<pg::Result<Vec<_>>>()?;
+        for (project,limit,waiting) in projects {
+            let project=project.parse().map_err(|_|StoreError::Internal)?;
+            let (occupied,_)=capacity(&tx,project,&[])?;
+            projection.insert(project,factory_protocol::ProjectCapacity {occupied,waiting,limit});
+        }
         tx.commit()?;
+        // Never hold the read-cache mutex across database I/O.
+        self.4.lock().map_err(|_|StoreError::Internal)?.capacity=projection;
         Ok(())
     }
 }

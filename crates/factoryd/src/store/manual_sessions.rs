@@ -1,6 +1,51 @@
 use super::*;
 use factory_protocol::models::ModelSelection;
 
+fn defer_turn(previous_busy: bool, capacity_available: bool) -> bool {
+    previous_busy || !capacity_available
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+
+    #[test]
+    fn stateless_manual_messages_wait_for_both_the_predecessor_and_capacity() {
+        assert!(defer_turn(true,true));
+        assert!(defer_turn(true,false));
+        assert!(defer_turn(false,false));
+        assert!(!defer_turn(false,true));
+        // A stored turn keeps its identity and continuation across repeated
+        // scheduler ticks. Only the tick with both gates open can take it.
+        let root=CommandId::new();
+        let previous=CommandId::new();
+        let turn=CommandId::new();
+        let mut queued=Some((root,previous,turn));
+        let mut delivered=Vec::new();
+        for (busy,available) in [(true,true),(false,false),(false,false),(false,true),(false,true)] {
+            if !defer_turn(busy,available) {
+                if let Some(message)=queued.take() {delivered.push(message);}
+            }
+        }
+        assert_eq!(delivered,vec![(root,previous,turn)]);
+    }
+
+    #[test]
+    fn stateless_deferred_dispatch_keeps_assignment_and_consumes_only_after_queueing() {
+        let source=include_str!("manual_sessions.rs");
+        let dispatch=source.rsplit("pub(super) fn advance_deferred").next().unwrap()
+            .split("impl Store").next().unwrap();
+        assert!(dispatch.contains("ORDER BY rowid NULLS FIRST,root_id"));
+        let capacity=dispatch.find("scheduler::capacity_available").unwrap();
+        let queue=dispatch.find("Store::queue_command").unwrap();
+        let assign=dispatch.find("assign_turn(tx").unwrap();
+        let consume=dispatch.rfind("remove(tx)?").unwrap();
+        assert!(capacity<queue && queue<assign && assign<consume);
+        assert!(!dispatch.contains("StreamId::new()"));
+        assert!(!dispatch.contains("CommandId::new()"));
+    }
+}
+
 pub(super) fn migrate_held_statuses(tx: &Transaction<'_>) -> Result<()> {
     let mut tickets = super::relational::select_tickets(tx,
         "SELECT t.id FROM tickets t WHERE t.status='manual_held'", [])?;
@@ -256,7 +301,7 @@ pub(super) fn advance_deferred(tx: &Transaction<'_>) -> Result<()> {
     // Its questions, pause and cancellation must still target that execution.
     let rows = super::workflow_storage::query_deferred_turns(
         tx,
-        "SELECT root_id FROM deferred_manual_turns WHERE state='pending' ORDER BY rowid NULLS FIRST",
+        "SELECT root_id FROM deferred_manual_turns WHERE state='pending' ORDER BY rowid NULLS FIRST,root_id",
         [],
         true,
     )?;
@@ -289,6 +334,12 @@ pub(super) fn advance_deferred(tx: &Transaction<'_>) -> Result<()> {
             || tx.query_row("SELECT paused FROM active_projects WHERE id=$1",
                 [owner.project_id.to_string()], |r| r.get::<_, bool>(0))?
         { continue; }
+        if !super::scheduler::capacity_available(tx, owner.project_id, Some(owner.id))? {
+            if ticket.status != TicketState::ExecutionWaitingCapacity {
+                super::scheduler::save_ticket(tx, &mut ticket)?;
+            }
+            continue;
+        }
         Store::queue_command(tx, &mut owner, &command)?;
         assign_turn(tx, &command, &mut ticket)?;
         remove(tx)?;
@@ -487,10 +538,12 @@ impl Store {
                      AND (state IN ('pending','answer_queued','rejected')
                          OR ($2 AND state='unknown')))",
             params![previous.id.to_string(), previous.state == CommandState::Accepted,FACTORY_HANDOFF_ACTION], |row| row.get::<_, bool>(0))?;
-        let deferred = !discussion_reply && !idle(tx, &previous)?;
-        if question_open || has_deferred(tx, root)? || discussion && deferred {
+        let previous_busy = !discussion_reply && !idle(tx, &previous)?;
+        if question_open || has_deferred(tx, root)? || discussion && previous_busy {
             return Err(StoreError::WorkConflict);
         }
+        let deferred = defer_turn(previous_busy,
+            super::scheduler::capacity_available(tx, owner.project_id, Some(owner.id))?);
         validate_prompt(body)?;
         super::statistics::user_prompt(tx,body.request_id,"intent",&ticket.id.to_string())?;
         super::sessions::reopen_for_prompt(tx, root, ticket.id)?;
@@ -541,6 +594,7 @@ impl Store {
         if discussion {
             discussion_spec(&mut command)?;
         } else {
+            ticket.status = TicketState::ManualHeld;
             ticket.routing_note.clear();
         }
         if deferred {

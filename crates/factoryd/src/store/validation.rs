@@ -764,6 +764,7 @@ pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -
         }
         if !super::delivery::ready(tx, ticket.id, "rework")? { continue; }
         let owner = super::work::stream(tx, previous.stream_id)?;
+        if !super::scheduler::capacity_available(tx, project, Some(owner.id))? { continue; }
         if owner.ticket_ids.as_slice() != [ticket.id] {
             ticket.status = TicketState::RecoveryQueued;
             let reason = "Diese historische Session gehört mehreren Intents. Den Verlauf prüfen und den Auftrag ausdrücklich in einer eigenen Session neu starten.";

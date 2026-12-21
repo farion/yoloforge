@@ -87,6 +87,7 @@ ist sein Icon lila und animiert nicht.
 | `execution_restoring_session` | Automatische Reparatur läuft | Automatic repair running | Implementer | working |
 | `execution_delivering_prompt` | Wird gestartet | Starting | Implementer | working |
 | `execution_delivering_followup` | Wird gestartet | Starting | Implementer | working |
+| `execution_waiting_capacity` | Wartet auf Kapazität | Waiting for capacity | Implementer | technical |
 | `execution_model_missing` | Modellproblem | Model problem | Implementer | error |
 | `execution_model_mismatch` | Interner Fehler | Internal error | Implementer | error |
 | `execution_waiting_session` | Interner Fehler | Internal error | Implementer | error |

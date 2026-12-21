@@ -46,6 +46,11 @@ internal class OverviewLane(
         heading.labels(listOf(caption))
     }
 
+    fun setCapacity(occupied: Int, limit: Int, waiting: Int) {
+        caption = context.getString(R.string.overview_lane_capacity, title, occupied, limit, waiting)
+        heading.labels(listOf(caption))
+    }
+
     fun setCards(count: Int, expanded: Boolean, addCard: IntConsumer, toggle: Runnable) {
         cards.removeAllViews()
         val shown = if (expanded) count else min(count, VISIBLE_CARDS)

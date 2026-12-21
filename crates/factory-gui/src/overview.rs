@@ -734,8 +734,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     if missing_validation(app, project) && validation_notice(ui) {
         crate::releases::open_engineer(app, project);
     }
-    let implementation_limit = s.projects.iter().find(|p| p.id == project && !p.deleted)
-        .map(|p| p.max_sessions);
+    let implementation_capacity = s.project_capacity.get(&project);
+    let implementation_limit = s.projects.iter().find(|p| p.id == project && !p.deleted).map(|p|p.max_sessions);
     let project = Some(project);
     let layout = (project, ui.available_width().round() as u32);
     if app.factory_flow.layout != Some(layout) {
@@ -872,8 +872,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     egui::StrokeKind::Inside,
                 );
                 let count = lane.cards.len();
-                let title = match (lane.stage, implementation_limit) {
-                    (Stage::Execution, Some(limit)) => format!("{} ({count}/{limit})", lane.title),
+                let title = match (lane.stage, implementation_capacity) {
+                    (Stage::Execution, Some(capacity)) => crate::tr!("{} ({}/{}) · {} wartend",
+                        lane.title, capacity.occupied, capacity.limit, capacity.waiting),
+                    (Stage::Execution, None) if implementation_limit.is_some() =>
+                        crate::tr!("{} ({} Intents) · Limit {}", lane.title, count, implementation_limit.unwrap()),
                     _ => format!("{} ({count})", lane.title),
                 };
                 text(
@@ -892,6 +895,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     ui.visuals().text_color(),
                     header.width() - 50.0,
                 );
+                ui.interact(header,egui::Id::new(("flow-lane-caption",&lane.key)),Sense::hover())
+                    .on_hover_text(&title);
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(egui::Id::new(("test-flow-lane", &lane.key)), header)
@@ -3419,7 +3424,7 @@ mod tests {
         });
         let output = frame(&mut app, size, vec![]);
         assert!(text_rect(&output, "Warten auf Abnahme (21)").is_some());
-        assert!(text_rect(&output, "Implementer (1/8)").is_some());
+        assert!(text_rect(&output, "Implementer (1 Intents) · Limit 8").is_some());
         assert!(text_rect(&output, "Nächste Seite").is_none());
         assert!(text_rect(&output, "Erste Seite").is_none());
         assert!(!rendered(&app));
@@ -3427,7 +3432,32 @@ mod tests {
         let expanded = frame(&mut app, size, vec![]);
         assert!(rendered(&app));
         assert!(text_rect(&expanded, "Weniger anzeigen").is_some());
-        assert!(text_rect(&expanded, "Implementer (1/8)").is_some());
+        assert!(text_rect(&expanded, "Implementer (1 Intents) · Limit 8").is_some());
+    }
+
+    #[test]
+    fn overview_capacity_header_does_not_count_or_hide_waiting_session_cards() {
+        crate::i18n::set_language(crate::i18n::Language::German);
+        let mut app=crate::tests::fixture();
+        app.settings.page=Page::Overview;
+        app.factory_flow.motion=false;
+        let project=app.settings.project.unwrap();
+        let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let template=snapshot.tickets[0].clone();
+        snapshot.tickets=(0..4).map(|i| Ticket {
+            id:TicketId::new(),project_id:project,
+            status:if i==3 {TicketState::ExecutionWaitingCapacity} else {TicketState::InProgress},
+            ..template.clone()
+        }).collect();
+        snapshot.project_capacity.insert(project,factory_protocol::ProjectCapacity {occupied:3,limit:3,waiting:1});
+        let output=frame(&mut app,egui::vec2(1680.0,1400.0),vec![]);
+        assert!(output.shapes.iter().any(|entry|matches!(&entry.shape,egui::Shape::Text(t)
+            if t.galley.job.text=="Implementer (3/3) · 1 wartend")));
+        let snapshot=app.snapshot.as_ref().unwrap();
+        let lanes=lanes(snapshot,&app.factory_flow,Some(project));
+        assert_eq!(lanes.iter().find(|lane|lane.stage==Stage::Execution).unwrap().cards.len(),4);
+        assert_eq!(TicketState::ExecutionWaitingCapacity.pill_status(),"technical");
+        assert!(!TicketState::ExecutionWaitingCapacity.requires_attention());
     }
 
     #[test]
@@ -3677,7 +3707,7 @@ mod tests {
             egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
             _ => None,
         }).collect();
-        for label in ["Orchestrator (0)", "Implementer (3/5)", "Validierung (0)", "Warten auf Abnahme (0)"] {
+        for label in ["Orchestrator (0)", "Implementer (3 Intents) · Limit 5", "Validierung (0)", "Warten auf Abnahme (0)"] {
             assert!(labels.contains(&label), "Missing {label}: {labels:?}");
         }
         for label in ["Eingang (0)", "Reviewer (0)", "Integrator (0)", "Verteilung", "Ausführung", "Ergebnis", "Test-Runner (2)", "Idle-Runner (0)"] {
@@ -3710,7 +3740,7 @@ mod tests {
             egui::Shape::Text(text) if header.contains(text.pos) => Some(text),
             _ => None,
         }).collect();
-        assert!(header_text.iter().any(|text| text.galley.job.text == "Implementer (3/5)"));
+        assert!(header_text.iter().any(|text| text.galley.job.text == "Implementer (3 Intents) · Limit 5"));
         assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Circle(circle) if header.shrink(6.0).contains(circle.center))));
         assert!(second.right() < size.x && second.bottom() < size.y);

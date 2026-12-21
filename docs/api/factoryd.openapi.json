@@ -35595,6 +35595,7 @@
           "execution_restoring_session",
           "execution_delivering_prompt",
           "execution_delivering_followup",
+          "execution_waiting_capacity",
           "execution_model_missing",
           "execution_model_mismatch",
           "execution_waiting_session",
@@ -36133,6 +36134,17 @@
             "labels": {
               "de": "Wird gestartet",
               "en": "Starting"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "execution_waiting_capacity",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Wartet auf Kapazität",
+              "en": "Waiting for capacity"
             },
             "actions": [
               "cancel"
@@ -39602,6 +39614,29 @@
         "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
+      "protocol.ProjectCapacity": {
+        "type": "object",
+        "properties": {
+          "occupied": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "occupied",
+          "waiting",
+          "limit"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
       "protocol.ProjectLogoUpdate": {
         "type": "object",
         "properties": {
@@ -41145,6 +41180,12 @@
       "protocol.Snapshot": {
         "type": "object",
         "properties": {
+          "project_capacity": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/protocol.ProjectCapacity"
+            }
+          },
           "session_states": {
             "type": "object",
             "additionalProperties": {

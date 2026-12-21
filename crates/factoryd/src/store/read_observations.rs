@@ -1,11 +1,12 @@
-//! Transient observations of immutable Git identities. No domain state is copied
-//! or persisted. Only the background worker computes; requests only look up.
+//! Transient read projections, never independently persisted domain state.
+//! Only background workers compute; requests only look up cached observations.
 use super::*;
 use factory_protocol::project_sync::{CommitDistance, ObservationStatus};
 use std::{collections::BTreeMap, time::{Duration, Instant}};
 
 #[derive(Default)]
 pub(super) struct Observations {
+    pub(super) capacity: BTreeMap<ProjectId, factory_protocol::ProjectCapacity>,
     scripts: BTreeMap<(ProjectId, String), Sample<bool>>,
     distances: BTreeMap<(ProjectId, String, String), Sample<CommitDistance>>,
     errors: BTreeMap<(ProjectId, String, String), String>,
@@ -31,6 +32,10 @@ fn status<T>(sample: Option<&Sample<T>>) -> ObservationStatus {
 }
 
 impl Store {
+    pub(crate) fn observed_capacity(&self) -> BTreeMap<ProjectId, factory_protocol::ProjectCapacity> {
+        self.4.lock().map(|cache|cache.capacity.clone()).unwrap_or_default()
+    }
+
     pub(super) fn observed_script(&self, project: ProjectId, head: &str) -> Option<bool> {
         self.4.lock().ok()?.scripts.get(&(project, head.to_owned()))?.value
     }

@@ -565,6 +565,9 @@ pub const INTENT_ATTENTION_EVENT: &str = "intent.attention_required";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// Background scheduler projection; independent of pagination and filters.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub project_capacity: std::collections::BTreeMap<ProjectId, ProjectCapacity>,
     /// Server-derived operating state. Older servers may omit this projection.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub session_states: std::collections::BTreeMap<CommandId, interactive::InteractiveState>,
@@ -651,6 +654,13 @@ pub struct Snapshot {
     pub questions: Vec<Question>,
     #[serde(default)]
     pub controls: Vec<StreamControl>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectCapacity {
+    pub occupied: usize,
+    pub waiting: usize,
+    pub limit: usize,
 }
 
 pub mod desktop_reads;
@@ -974,6 +984,8 @@ pub const SESSION_CHAT_CAPABILITY: &str = "session-chat-v1";
 pub struct ManualPromptReceipt {
     #[serde(flatten)]
     pub command: RunnerCommand,
+    /// Compatibility name: the turn is durably deferred until its predecessor
+    /// settles and project capacity is available, not yet in the Runner outbox.
     #[serde(default)]
     pub waiting_for_previous: bool,
 }
