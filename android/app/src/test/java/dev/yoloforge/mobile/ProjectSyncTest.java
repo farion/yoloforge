@@ -78,6 +78,38 @@ public class ProjectSyncTest {
 
     @Test public void offlineRunnerNamesConnectionWait() {
         assertEquals("Synchronisation wartet auf Runner-Verbindung",ProjectSync.Status.OFFLINE.runnerLabel());
+        assertEquals(FactoryStyle.AMBER,ProjectSync.Status.OFFLINE.color());
+    }
+
+    @Test public void offlineCopiesAreNeutralRegardlessOfLastReportedPhase() throws Exception {
+        ProjectSync sync=ProjectSync.fromStatus(new JSONObject()
+            .put("state",new JSONObject().put("head","main")),"p",true);
+        for(String phase:new String[]{"current","syncing","local_changes","waiting","unavailable"}){
+            for(boolean online:new boolean[]{false,true})for(boolean fresh:new boolean[]{false,true}){
+                if(online && fresh) continue;
+                JSONObject copy=new JSONObject().put("phase",phase).put("fresh",fresh).put("commit","main");
+                ProjectSync.Status status=sync.copyStatus(copy,online);
+                assertEquals(phase+"/"+online+"/"+fresh,ProjectSync.Status.COPY_OFFLINE,status);
+                assertEquals(FactoryStyle.MUTED,status.color());
+                assertEquals("Warte auf Sync · GUI offline",status.label);
+                assertEquals(R.drawable.ic_minus,status.icon());
+            }
+        }
+    }
+
+    @Test public void connectedCopiesKeepTheirActualStatusColors() throws Exception {
+        ProjectSync sync=ProjectSync.fromStatus(new JSONObject()
+            .put("state",new JSONObject().put("head","main")),"p",true);
+        String[] phases={"current","syncing","local_changes","waiting","unavailable"};
+        ProjectSync.Status[] statuses={ProjectSync.Status.CURRENT,ProjectSync.Status.RUNNING,
+            ProjectSync.Status.LOCAL_CHANGES,ProjectSync.Status.INTEGRATION_WAITING,ProjectSync.Status.UNAVAILABLE};
+        int[] colors={FactoryStyle.GREEN,FactoryStyle.BLUE,FactoryStyle.AMBER,FactoryStyle.AMBER,FactoryStyle.RED};
+        for(int i=0;i<phases.length;i++){
+            JSONObject copy=new JSONObject().put("phase",phases[i]).put("fresh",true).put("commit","main");
+            ProjectSync.Status status=sync.copyStatus(copy,true);
+            assertEquals(phases[i],statuses[i],status);
+            assertEquals(phases[i],colors[i],status.color());
+        }
     }
 
     @Test public void validationAndRepairsReportWorkWaitAndFailureWithoutChangingFactoryReference() throws Exception {

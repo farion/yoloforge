@@ -23,6 +23,7 @@ internal class ProjectSync private constructor(
     enum class Status(@JvmField val label: String) {
         NEEDS_INPUT("Nutzeraktion für Sync erforderlich"), RETRYING("Synchronisation blockiert"),
         RUNNING("Sync läuft"), CURRENT("Synchron"), OFFLINE("Offline · Warte auf Verbindung"),
+        COPY_OFFLINE("Warte auf Sync · GUI offline"),
         QUEUED("Warte auf Runner-Start"), UNKNOWN("Kein Sync-Status vorhanden"),
         LOCAL_CHANGES("Lokale Änderungen vorhanden"), LOCAL_BEHIND("Lokale Kopie nicht synchron"),
         CHECK_FAILED("Integrationsprüfung fehlgeschlagen"), INTEGRATION_WAITING("Warte auf Integration"),
@@ -35,7 +36,7 @@ internal class ProjectSync private constructor(
             RETRYING, UNAVAILABLE, CHECK_FAILED -> RED
             QUEUED, LOCAL_BEHIND, OFFLINE, LOCAL_CHANGES, INTEGRATION_WAITING -> AMBER
             NEEDS_INPUT -> PURPLE
-            UNKNOWN -> MUTED
+            UNKNOWN, COPY_OFFLINE -> MUTED
         }
         fun icon() = if (this == LOCAL_CHANGES) R.drawable.ic_box_arrow_up else statusIcon(color())
     }
@@ -155,7 +156,7 @@ internal class ProjectSync private constructor(
     }
 
     fun copyStatus(copy: JSONObject, online: Boolean): Status {
-        if (!online || !copy.optBoolean("fresh")) return Status.OFFLINE
+        if (!online || !copy.optBoolean("fresh")) return Status.COPY_OFFLINE
         return when (field(copy, "phase")) {
             "syncing" -> Status.RUNNING
             "unavailable" -> Status.UNAVAILABLE
