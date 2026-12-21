@@ -239,7 +239,7 @@ internal fun MainActivity.archive(
         menu.action("Modell ändern", 0, blocked, Runnable {})
         menu.action("MCPs ändern", 0, blocked, Runnable {})
     })
-    loading(if (revision != null) "Die Archivseite wird gerade geladen." else "Das Archiv wird gerade geladen.")
+    contentLoading(if (revision != null) "Die Archivseite wird gerade geladen." else "Das Archiv wird gerade geladen.")
     val started = generation
     background(MainActivity.Work {
         val result = api().request(

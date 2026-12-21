@@ -865,10 +865,7 @@ impl App {
                 }
                 if self.connecting && self.error.is_none() && self.snapshot.is_none() && self.page()!=Page::Diagnostics {
                     use crate::skeleton::{self, Kind};
-                    skeleton::show(ui, match self.page() {
-                        Page::Tasks=>Kind::Intents, Page::Sessions=>Kind::Chats, Page::Overview=>Kind::Overview,
-                        Page::Infrastructure=>Kind::Infrastructure, _=>Kind::Rows,
-                    });
+                    skeleton::show(ui, if session_visible { Kind::History } else { skeleton::for_page(self.page()) });
                     return;
                 }
                 if !self.online && self.page() != Page::Diagnostics {
@@ -892,14 +889,7 @@ impl App {
                         return;
                     }
                     use crate::skeleton::{self, Kind};
-                    skeleton::show(ui, if session_visible { Kind::History } else { match self.page() {
-                        Page::Overview => Kind::Overview,
-                        Page::Infrastructure => Kind::Infrastructure,
-                        Page::Tasks => Kind::Intents,
-                        Page::Sessions => Kind::Chats,
-                        Page::Settings => Kind::Form,
-                        _ => Kind::Rows,
-                    } });
+                    skeleton::show(ui, if session_visible { Kind::History } else { skeleton::for_page(self.page()) });
                     return;
                 }
                 if self.active_tab > 0 {

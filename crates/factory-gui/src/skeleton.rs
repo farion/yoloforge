@@ -1,16 +1,32 @@
 //! Content placeholders only: never use these for writes or background refreshes.
 use egui::{Color32, Rect, Sense, Ui, Vec2};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Rows,
     Cards,
+    Agents,
     Intents,
     Chats,
     Overview,
     Infrastructure,
     Form,
     History,
+}
+
+pub(crate) fn for_page(page: crate::model::Page) -> Kind {
+    use crate::model::Page;
+    match page {
+        Page::Tasks => Kind::Intents,
+        Page::Sessions => Kind::Chats,
+        Page::Overview => Kind::Overview,
+        Page::Infrastructure => Kind::Infrastructure,
+        Page::ProjectActivity => Kind::Agents,
+        Page::Settings => Kind::Form,
+        Page::Synchronization => Kind::Cards,
+        Page::Orchestrator | Page::Reviewer | Page::Supervisor | Page::Memorizer | Page::Merger => Kind::Chats,
+        _ => Kind::Rows,
+    }
 }
 
 pub(crate) fn show(ui: &mut Ui, kind: Kind) {
@@ -34,6 +50,7 @@ pub(crate) fn show(ui: &mut Ui, kind: Kind) {
         return;
     }
     let height: f32 = match kind {
+        Kind::Agents => ui.available_height().max(0.0),
         Kind::History => 112.0,
         Kind::Rows => 240.0,
         Kind::Form => 288.0,
@@ -65,6 +82,28 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, kind: Kind) {
     if motion { ui.ctx().request_repaint_after(std::time::Duration::from_millis(40)); }
     if matches!(kind, Kind::Overview | Kind::Infrastructure) {
         paint_structure(&painter, rect, kind, color);
+        return;
+    }
+    if kind == Kind::Agents {
+        let columns = crate::project_agents::columns(rect.width());
+        let gap = crate::design::FLOW_COLUMN_GAP;
+        let width = ((rect.width() - gap * (columns - 1) as f32) / columns as f32).max(0.0);
+        for index in 0..8 {
+            let x = rect.left() + (index % columns) as f32 * (width + gap);
+            let y = rect.top() + (index / columns) as f32 * 112.0;
+            if y >= rect.bottom() { break; }
+            painter.rect_filled(Rect::from_min_size(egui::pos2(x, y), Vec2::new(width, 96.0)), 8,
+                Color32::from_rgb(27, 31, 39));
+            let inner = (width - 32.0).max(0.0);
+            for (left, top, w, h) in [
+                (16.0, 14.0, inner.min(18.0), 18.0),
+                (46.0, 18.0, (inner - 30.0).max(0.0) * 0.7, 12.0),
+                (16.0, 42.0, inner.min(90.0), 18.0),
+                (16.0, 72.0, inner * 0.9, 10.0),
+            ] {
+                painter.rect_filled(Rect::from_min_size(egui::pos2(x + left, y + top), Vec2::new(w, h)), 4, color);
+            }
+        }
         return;
     }
     let columns = 1;
@@ -179,6 +218,42 @@ pub(crate) mod tests {
                     && (43..=53).contains(&rect.fill.r())
                     && rect.fill.g() == rect.fill.r() + 5
                     && rect.fill.b() == rect.fill.r() + 12))
+    }
+
+    #[test]
+    fn loading_pages_select_their_content_structure() {
+        use crate::model::Page;
+        for (page, kind) in [
+            (Page::Tasks, Kind::Intents), (Page::Sessions, Kind::Chats),
+            (Page::Overview, Kind::Overview), (Page::Infrastructure, Kind::Infrastructure),
+            (Page::ProjectActivity, Kind::Agents), (Page::Settings, Kind::Form),
+            (Page::Synchronization, Kind::Cards), (Page::Releases, Kind::Rows),
+            (Page::Merger, Kind::Chats), (Page::Diagnostics, Kind::Rows),
+        ] {
+            assert_eq!(for_page(page), kind);
+        }
+    }
+
+    #[test]
+    fn agent_placeholders_follow_the_responsive_card_grid() {
+        for (width, columns) in [(300.0, 1), (600.0, 2), (1000.0, 3)] {
+            let ctx = egui::Context::default();
+            let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(width, 1000.0));
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(rect), ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| paint(ui, rect, Kind::Agents));
+            });
+            let cards: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.height() == 96.0 => Some(r.rect),
+                _ => None,
+            }).collect();
+            assert_eq!(cards.len(), 8);
+            assert_eq!(cards.iter().filter(|r| r.top() == 0.0).count(), columns);
+            assert!(cards.iter().all(|r| r.left() >= 0.0 && r.right() <= width + 0.01));
+            assert_eq!(cards[columns].top(), 112.0);
+            assert!(!overview_visible(&output));
+        }
     }
 
     #[test]
