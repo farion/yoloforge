@@ -1,7 +1,5 @@
 package dev.yoloforge.mobile
 
-import androidx.core.view.size
-
 import android.content.DialogInterface
 import android.util.Log
 import android.view.View
@@ -191,7 +189,17 @@ internal fun MainActivity.releaseEditor(
     back: Runnable? = Runnable { this.releases() },
     preferredRunner: String? = null
 ) {
-    screen("Neues Release", back)
+    var changed: () -> Boolean = { false }
+    val close = Runnable {
+        val leave = back ?: Runnable { releases() }
+        if (changed()) compactConfirmation(
+            "Änderungen verwerfen?",
+            "Die ungespeicherten Release-Eingaben werden verworfen.",
+            "Verwerfen",
+            leave
+        ) else leave.run()
+    }
+    dialogScreen("Release starten", close)
     val hint = "Das bestätigte Skript startet sofort auf dem Runner. Es gibt keine Warteschlange."
     val version = "Skriptversion: " + IntentFlow.field(definition, "script")
     collectionContent(labels = listOf(hint, version)) { CollectionMessage(hint); CollectionMessage(version) }
@@ -199,6 +207,7 @@ internal fun MainActivity.releaseEditor(
     if (manifest == null || runners.isEmpty()) return
     val attributes: MutableList<JSONObject> = records(manifest.optJSONArray("attributes"))
     val form = ReleaseFormState(attributes, runners, manifest.optBoolean("runner_selection"), preferredRunner)
+    changed = form::hasChanges
     collectionContent(labels = attributes.map { it.optString("label", it.optString("key")) }) { ReleaseFormScreen(form) }
     val submit: () -> Unit = submit@{
         try {
@@ -269,7 +278,7 @@ internal fun MainActivity.releaseEditor(
     val actions = CollectionContent(this).apply {
         show(listOf("Release starten")) { CollectionAction("Release starten", submit) }
     }
-    surface.addView(actions, surface.size - 2, LinearLayout.LayoutParams(-1, -2))
+    surface.addView(actions, LinearLayout.LayoutParams(-1, -2))
 }
 
 internal fun MainActivity.releaseText(target: LinearLayout, value: String?): CollectionContent {

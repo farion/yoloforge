@@ -94,7 +94,7 @@ internal class ReleaseOutputDialog(
     private val client: Client,
     private val online: BooleanSupplier,
     private val host: Host,
-) : OutputDialogWindow(context, "Release", "Release-Log schließen", 1100, true, 12) {
+) : OutputDialogWindow(context, "Release", "Release-Log schließen", null, true, 12, fullScreen = true) {
     fun interface Client {
         @Throws(Exception::class)
         fun get(): Api

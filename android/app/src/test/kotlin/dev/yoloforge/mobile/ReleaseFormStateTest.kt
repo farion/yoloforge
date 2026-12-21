@@ -58,4 +58,36 @@ class ReleaseFormStateTest {
         assertEquals("one", state(emptyList(), preferred = "missing").runnerId())
         assertNull(ReleaseFormState(emptyList(), emptyList(), true, null).runnerId())
     }
+
+    @Test fun discardGuardTracksEveryInputAndStopsGuardingAfterReverting() {
+        val form = state(listOf(
+            field("""{"key":"title","kind":"text","default":"Original"}"""),
+            field("""{"key":"flag","kind":"checkbox"}"""),
+            field("""{"key":"choice","kind":"choice","options":["a","b"],"default":"a"}""")))
+        assertFalse(form.hasChanges())
+        form.text.getValue("title").edit { replace(0, length, "Neu") }
+        assertTrue(form.hasChanges())
+        form.text.getValue("title").edit { replace(0, length, "Original") }
+        assertFalse(form.hasChanges())
+        form.choices["flag"] = false
+        assertTrue(form.hasChanges())
+        form.choices["flag"] = JSONObject.NULL
+        assertFalse(form.hasChanges())
+        form.choices["choice"] = "b"
+        assertTrue(form.hasChanges())
+        form.choices["choice"] = "a"
+        assertFalse(form.hasChanges())
+        form.runnerIndex = 0
+        assertTrue(form.hasChanges())
+        form.runnerIndex = 1
+        assertFalse(form.hasChanges())
+    }
+
+    @Test fun validationErrorsAndInactiveRunnerSelectionAreNotUnsavedChanges() {
+        val form = state(listOf(field("""{"key":"title","kind":"text","required":true}""")), selection = false)
+        assertNull(form.values())
+        assertFalse(form.hasChanges())
+        form.runnerIndex = 0
+        assertFalse(form.hasChanges())
+    }
 }

@@ -59,12 +59,20 @@ internal fun MainActivity.conversationScreen(
     return screen(title, true, back, project, true)
 }
 
+/** Full-screen dialog route: header X and system Back share the exact close action. */
+internal fun MainActivity.dialogScreen(
+    title: String,
+    close: Runnable,
+    project: JSONObject? = find("projects", projectId)
+): LinearLayout = screen(title, true, close, project, dialog = true)
+
 internal fun MainActivity.screen(
     title: String,
     scrollContent: Boolean,
     back: Runnable?,
     project: JSONObject?,
-    conversation: Boolean = false
+    conversation: Boolean = false,
+    dialog: Boolean = false
 ): LinearLayout {
     cancelNavigationLoad()
     projectValuesModel.close()
@@ -169,7 +177,7 @@ internal fun MainActivity.screen(
             override fun refresh() {
                 this@screen.refresh()
             }
-        })
+        }, dialog)
     headerBack = header.back
     if (back != null && Build.VERSION.SDK_INT >= 28) surface!!.setAccessibilityPaneTitle(title)
     updateHeaderProject(if ("Anmeldung" == title) null else project)

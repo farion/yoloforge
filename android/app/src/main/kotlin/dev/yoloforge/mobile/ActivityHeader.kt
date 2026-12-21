@@ -37,12 +37,14 @@ internal class ActivityHeader(context: Context) : LinearLayout(context) {
         setPadding(FactoryStyle.dp(context, 4), 0, FactoryStyle.dp(context, 12), 0)
     }
 
-    fun bind(title: String, conversation: Boolean, policy: ActivityHeaderActions, backAction: Runnable?, actions: Actions) {
+    fun bind(title: String, conversation: Boolean, policy: ActivityHeaderActions, backAction: Runnable?, actions: Actions,
+        dialog: Boolean = false) {
         removeAllViews()
         back = null
         navigation = null
         if (backAction != null) {
-            back = button(R.drawable.ic_arrow_left, "Zurück", backAction)
+            back = if (dialog) button(R.drawable.ic_x, "Schließen", backAction)
+                else button(R.drawable.ic_arrow_left, "Zurück", backAction)
             navigation = back
         } else if (policy.navigation) navigation = button(R.drawable.ic_menu, "Navigation öffnen", actions::navigation)
         else addView(CollectionContent(context).apply {

@@ -27,6 +27,13 @@ internal class ReleaseFormState(val attributes: List<JSONObject>, val runners: L
         }
     }
 
+    private val initialText = text.mapValues { it.value.text.toString() }
+    private val initialChoices = choices.toMap()
+    private val initialRunner = runnerId()
+
+    fun hasChanges(): Boolean = text.any { (key, value) -> value.text.toString() != initialText[key] } ||
+        choices.toMap() != initialChoices || runnerId() != initialRunner
+
     fun runnerId(): String? = if (runnerSelection) runners.getOrNull(runnerIndex)?.optString("id") else null
 
     fun values(): JSONObject? {
