@@ -235,11 +235,10 @@ internal fun MainActivity.renderConnectionState() {
     renderInfrastructure()
     if (logView != null) logView!!.availability(componentLog, online, logLoading)
     if (flyout != null) {
-        val pause = flyout!!.findViewWithTag<ProjectPauseView?>("project-pause")
-        if (pause != null) updatePauseAvailability(pause)
+        val menu = flyout!!.findViewWithTag<ProjectFactoryMenuView?>("project-factory-menu")
+        if (menu != null) {
+            val project = find("projects", projectId)
+            menu.state = ProjectFactoryMenuState(project != null, project?.optBoolean("paused") == true, online)
+        }
     }
-}
-
-internal fun MainActivity.updatePauseAvailability(pause: ProjectPauseView) {
-    pause.blocked = if (online) null else "Keine Verbindung zur Factory."
 }

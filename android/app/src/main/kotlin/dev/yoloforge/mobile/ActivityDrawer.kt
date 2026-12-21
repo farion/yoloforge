@@ -64,11 +64,24 @@ internal fun MainActivity.openFlyout() {
         val controls = LinearLayout(this)
         controls.gravity = Gravity.CENTER_VERTICAL
         controls.addView(projectChooser(project, scroll), LinearLayout.LayoutParams(0, -2, 1f))
-        if (project != null) controls.addView(ProjectPauseView(this).apply {
-            paused = project.optBoolean("paused")
-            tag = "project-pause"
-            action = { toggleProjectPause(project) }
-            updatePauseAvailability(this)
+        controls.addView(ProjectFactoryMenuView(this).apply {
+            tag = "project-factory-menu"
+            fun currentProject() = if (projectId == project?.optString("id")) find("projects", projectId) else null
+            fun update() {
+                val current = currentProject()
+                state = ProjectFactoryMenuState(current != null, current?.optBoolean("paused") == true, online)
+            }
+            update()
+            beforeOpen = {
+                if (flyoutClosing || !isAttachedToWindow) false else {
+                    scroll.animate().cancel()
+                    scroll.translationX = 0f
+                    update()
+                    true
+                }
+            }
+            pause = { currentProject()?.let { toggleProjectPause(it) } }
+            usage = { currentProject()?.let { projectUsage(it) } }
         }, LinearLayout.LayoutParams(-2, -2))
         rows.addView(controls, LinearLayout.LayoutParams(-1, -2))
     }
