@@ -5,6 +5,39 @@ import os from "node:os";
 import path from "node:path";
 import { scanFiles, changedFiles, FileCapture, portablePath } from "./statistics-capture.js";
 
+test("checkout aliases retain regular files without admitting external symlink targets", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "factory-statistics-alias-"));
+  try {
+    const root = path.join(directory, "checkout");
+    const alias = path.join(directory, "alias");
+    const outside = path.join(directory, "outside");
+    await mkdir(root);
+    await mkdir(outside);
+    await writeFile(path.join(root, "a.rs"), "before\n");
+    await writeFile(path.join(outside, "secret"), "outside");
+    const type = process.platform === "win32" ? "junction" : "dir";
+    await symlink(root, alias, type);
+    await symlink(outside, path.join(root, "external"), type);
+    for (const paths of [undefined, ["a.rs"]]) {
+      const before = await scanFiles(alias, new Map(), paths);
+      assert.equal(before.missing, false);
+      assert.deepEqual([...before.files.keys()], ["a.rs"]);
+    }
+    const capture = new FileCapture();
+    const finish = await capture.begin(alias);
+    await writeFile(path.join(root, "a.rs"), "after\n");
+    const change = await finish();
+    assert.equal(change.missing, false);
+    assert.deepEqual(change.files.map(file => file.path), ["a.rs"]);
+    assert.equal(Buffer.from(change.files[0].before, "hex").toString(), "before\n");
+    assert.equal(Buffer.from(change.files[0].after, "hex").toString(), "after\n");
+    const external = await scanFiles(alias, new Map(), ["external/secret"]);
+    assert.equal(external.missing, true);
+    assert.equal(external.files.size, 0);
+    assert.equal(external.unknown.get("external/secret"), "outside-checkout");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("shell boundaries include rename, deletion, binary and revert without a VCS operation", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "factory-statistics-"));
   try {
