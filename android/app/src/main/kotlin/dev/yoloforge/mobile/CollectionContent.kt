@@ -3,6 +3,7 @@ package dev.yoloforge.mobile
 import android.content.Context
 import android.widget.LinearLayout
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -69,7 +70,7 @@ internal fun CollectionFilters(
     query: String? = null, search: (String) -> Unit = {},
 ) {
     val input = remember(query) { TextFieldState(query.orEmpty()) }
-    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (query != null) OutlinedTextField(
             state = input,
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Intents durchsuchen …" },

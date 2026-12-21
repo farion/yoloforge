@@ -10,6 +10,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -53,6 +60,42 @@ class CollectionsComposeTest {
         compose.onNodeWithContentDescription("Intents durchsuchen …").performImeAction()
         compose.onNodeWithText("Entwurf (2)").performClick()
         compose.runOnIdle { assertEquals(listOf("letzte Eingabe"), searches); assertEquals(listOf(1), filters) }
+    }
+
+    @Test fun statusAndTokenPillsKeepTheirGapWithLongStatusOnNarrowCards() {
+        var width by mutableStateOf(240.dp)
+        var status by mutableStateOf("Wartet auf eine ausführliche Nutzerentscheidung")
+        compose.setContent { YoloTheme {
+            Box(Modifier.width(width)) {
+                WorkCardScreen(WorkCard("Titel", "DEMO-123", status, FactoryStyle.PURPLE,
+                    tokens = "123.456 Tks"), open = {})
+            }
+        } }
+        for ((cardWidth, label) in listOf(
+            240.dp to "Wartet auf eine ausführliche Nutzerentscheidung",
+            360.dp to "Bereit",
+        )) {
+            compose.runOnIdle { width = cardWidth; status = label }
+            val statusBounds = compose.onNode(SemanticsMatcher.expectValue(
+                SemanticsProperties.StateDescription, "DEMO-123: $label"), useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            val tokenBounds = compose.onNode(SemanticsMatcher.expectValue(
+                SemanticsProperties.StateDescription, "123.456 Tks"), useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            assertTrue("Pills need at least 8 dp gap: $statusBounds / $tokenBounds",
+                tokenBounds.left - statusBounds.right >= 7.5.dp)
+        }
+    }
+
+    @Test fun searchFieldKeepsTwelveDpAboveTheClickableTabs() {
+        compose.setContent { YoloTheme {
+            CollectionFilters(listOf(CollectionTab("Queue", 1), CollectionTab("Entwurf", 2)), 0, {}, "")
+        } }
+        val search = compose.onNodeWithContentDescription("Intents durchsuchen …").getUnclippedBoundsInRoot()
+        val tab = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+            .getUnclippedBoundsInRoot()
+        assertTrue("Search and tab touch areas need 12 dp gap: $search / $tab",
+            tab.top - search.bottom >= 11.5.dp)
     }
 
     @Test fun nestedDrawerAddActionDoesNotNavigateAndBlockedRowsExplainTheirState() {
