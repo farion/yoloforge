@@ -80,12 +80,9 @@ internal fun MainActivity.navigationRow(
 
 internal fun MainActivity.navigationIcon(parent: LinearLayout, icon: Int, label: String,
     blocked: String? = null, action: () -> Unit): NavigationActionView =
-    NavigationActionView(this).also {
-        it.icon = icon
-        it.label = label
+    iconButton(parent, icon, label, null).also {
         it.blocked = blocked
         it.action = action
-        parent.addView(it, LinearLayout.LayoutParams(dp(44), dp(44)))
     }
 
 internal fun MainActivity.text(value: String?) {

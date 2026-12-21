@@ -156,7 +156,7 @@ private fun MainActivity.renderOverview(
     val menu = navigationIcon(header, R.drawable.ic_dots_three, "Overview-Optionen") {}
     menu.action = { showOverviewOptions(menu, render) }
     val project = projectId
-    navigationIcon(header, R.drawable.ic_terminal_window, "Integrator öffnen", if (!online)
+    navigationIcon(header, R.drawable.ic_plugs_connected, "Integrator öffnen", if (!online)
             "Keine Verbindung zur Factory."
         else
             if (!IntentFlow(snapshot).supports(ProjectAutomation.MERGER_CAPABILITY)) "Diese Factory-Version unterstützt den Integrator noch nicht." else null,
