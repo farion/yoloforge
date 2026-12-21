@@ -44,7 +44,7 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
         images: vec![], files: vec![],
     };
     let prepare = store.prompt_direct(direct.id, first.clone()).unwrap().current_command_id.unwrap();
-    assert!(store.delete_direct(direct.id, DeleteDirect {request_id:RequestId::new()}).is_err());
+    assert!(store.delete_direct(direct.id, DeleteDirect {request_id:RequestId::new(), only_if_empty:false}).is_err());
     assert_eq!(store.prompt_direct(direct.id, first.clone()).unwrap().current_command_id, Some(prepare));
     assert!(store.prompt_direct(direct.id, PromptDirect { request_id: RequestId::new(), ..first }).is_err(),
         "A follow-up cannot change the Direct's pinned settings");
@@ -295,7 +295,7 @@ fn empty_direct_can_be_archived_without_creating_work_and_then_deleted() {
     assert_eq!(snapshot.directs[0].state, DirectState::Archived);
     assert!(store.prompt_direct(direct.id, PromptDirect { request_id: RequestId::new(),
         prompt: "Continue".into(), selection: None, images: vec![], files: vec![], }).is_err());
-    let delete = DeleteDirect { request_id: RequestId::new() };
+    let delete = DeleteDirect { request_id: RequestId::new(), only_if_empty:false };
     assert_eq!(store.delete_direct(direct.id, delete.clone()).unwrap().id, direct.id);
     assert_eq!(store.delete_direct(direct.id, delete).unwrap().id, direct.id);
     assert!(store.snapshot().unwrap().directs.is_empty());

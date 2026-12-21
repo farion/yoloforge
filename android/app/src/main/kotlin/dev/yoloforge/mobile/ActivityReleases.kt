@@ -366,7 +366,8 @@ internal fun MainActivity.directSession(
     val header = conversationScreen(
         flow.directTitle(direct),
         Runnable { this.showSection() },
-        find("projects", direct.optString("project_id"))
+        find("projects", direct.optString("project_id")),
+        nextDirect = id
     )
     openDirect = id
     val run: JSONObject? = directConversationRun(flow, direct)

@@ -39,6 +39,7 @@ pub const FOLLOW_UP_CAPABILITY: &str = "direct-follow-up-intent-v1";
 pub const PROPOSE_FINISH: &str = "factory_direct_propose_finish";
 pub const SESSION_OPTIONS_CAPABILITY: &str = "session-options-v1";
 pub const DELETE_CAPABILITY: &str = "direct-delete-v1";
+pub const EMPTY_DELETE_CAPABILITY: &str = "direct-delete-empty-v1";
 pub const ARCHIVE_CAPABILITY: &str = "direct-archive-v1";
 /// POST /v1/directs/{id}/prompt accepts work even when a manual Direct is busy.
 /// Its Direct response still describes the current turn, not the queued one.
@@ -161,6 +162,9 @@ pub enum SessionOptionChange {
 #[serde(deny_unknown_fields)]
 pub struct DeleteDirect {
     pub request_id: RequestId,
+    /// Leave a chat that has since received work untouched.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_if_empty: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -332,6 +336,45 @@ pub struct Direct {
     pub root_command_id: Option<CommandId>,
     pub current_command_id: Option<CommandId>,
     pub preparation_failed: bool,
+}
+
+impl Direct {
+    pub fn is_unused(&self) -> bool {
+        !self.release_agent && self.state == DirectState::Open
+            && self.selection.is_none() && self.stream_id.is_none()
+            && self.root_command_id.is_none() && self.current_command_id.is_none()
+            && self.queue_wait.is_none() && !self.decision_pending && !self.preparation_failed
+    }
+}
+
+#[test]
+fn unused_chat_deletion_never_matches_work_or_engineers() {
+    let empty: Direct = serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(), "project_id":ProjectId::new(), "state":"open",
+        "created_unix_ms":1, "stream_id":null, "selection":null,
+        "root_command_id":null, "current_command_id":null, "preparation_failed":false
+    })).unwrap();
+    assert!(empty.is_unused());
+    for (field, value) in [
+        ("release_agent", serde_json::json!(true)),
+        ("state", serde_json::json!("archived")),
+        ("state", serde_json::json!("archiving")),
+        ("stream_id", serde_json::json!(StreamId::new())),
+        ("root_command_id", serde_json::json!(CommandId::new())),
+        ("current_command_id", serde_json::json!(CommandId::new())),
+        ("selection", serde_json::json!({"runner_id":RunnerId::new(),"model":null,"optional_mcps":null})),
+        ("queue_wait", serde_json::json!({"kind":"admission"})),
+        ("decision_pending", serde_json::json!(true)),
+        ("preparation_failed", serde_json::json!(true)),
+    ] {
+        let mut wire = serde_json::to_value(&empty).unwrap();
+        wire[field] = value;
+        assert!(!serde_json::from_value::<Direct>(wire).unwrap().is_unused(), "{field}");
+    }
+    let legacy = serde_json::json!({"request_id":RequestId::new()});
+    let delete: DeleteDirect = serde_json::from_value(legacy.clone()).unwrap();
+    assert!(!delete.only_if_empty);
+    assert_eq!(serde_json::to_value(delete).unwrap(), legacy, "preserve receipt fingerprints");
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -43304,6 +43304,9 @@
         "properties": {
           "request_id": {
             "$ref": "#/components/schemas/core.RequestId"
+          },
+          "only_if_empty": {
+            "type": "boolean"
           }
         },
         "required": [

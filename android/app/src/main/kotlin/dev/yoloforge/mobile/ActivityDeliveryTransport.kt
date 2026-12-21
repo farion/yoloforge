@@ -432,6 +432,15 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                     }
                     if (generation == started && reason != null) loading(false)
                     markSnapshotDirty()
+                    if (pending.getJSONObject("body").optBoolean("only_if_empty")) {
+                        if (UnusedChat.unused(result)) {
+                            val directs = snapshot?.optJSONArray("directs")
+                            if (directs != null) for (i in directs.length() - 1 downTo 0) {
+                                if (directs.optJSONObject(i)?.optString("id") == result.optString("id")) directs.remove(i)
+                            }
+                        }
+                        return@ui
+                    }
                     if (generation == started && openDirect == result.optString("id")) {
                         openDirect = null
                         showSection()
@@ -468,7 +477,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
             }
             if ((releaseMutation || path == "/v1/directs") && result != null) {
                 ui(Runnable ui@{
-                    if (reconcile && generation != started) return@ui
+                    if (reconcile && generation != started && path != "/v1/directs") return@ui
                     if (path.endsWith("/release-agent") || path.endsWith("/project-engineer") || path == "/v1/directs") {
                         if (generation != started || projectId != IntentFlow.field(
                                 result,
@@ -477,6 +486,13 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                         ) {
                             if (generation == started) loading(false)
                             markSnapshotDirty()
+                            if (path == "/v1/directs" && UnusedChat.unused(result) &&
+                                IntentFlow(snapshot).supports(UnusedChat.CAPABILITY) && vault.get("pending") == null) {
+                                Outbox(vault).prepare(client, "DELETE", "/v1/directs/${result.optString("id")}",
+                                    newRequest().put("only_if_empty", true))
+                                nextDeliveryAttempt = 0
+                                retry(null)
+                            }
                             return@ui
                         }
                         openDirect = result.optString("id")
@@ -585,6 +601,8 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
         } finally {
             ui(Runnable ui@{
                 deliveryInFlight = false
+                if (nextDeliveryAttempt == 0L &&
+                    vault.get("pending")?.optJSONObject("body")?.optBoolean("only_if_empty") == true) retry(null)
                 if (connectionView != null) renderConnectionState()
             })
         }

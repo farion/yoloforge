@@ -883,6 +883,8 @@ pub struct App {
     pub(crate) agents: crate::project_agents::View,
     pub(crate) releases: crate::releases::State,
     pub session_prompts: BTreeMap<CommandId, Box<crate::dialogs::TaskDialog>>,
+    pub(crate) last_chat: Option<(String, directs::Direct, bool)>,
+    pub(crate) chat_creation: Option<(u64, usize, Page)>,
     pub(crate) session_attachment_target: Option<(CommandId, RequestId)>,
     pub(crate) question_attachment_target: Option<(CommandId, QuestionId)>,
     pub(crate) queued_session_prompts: BTreeMap<(CommandId, u64), (Option<TicketId>, Option<CommandId>, crate::conversation::SubmittedPrompt)>,
@@ -1094,6 +1096,8 @@ impl App {
             local_copy_picker: None,
             local_copy_generation:0,
             session_prompts: BTreeMap::new(),
+            last_chat: None,
+            chat_creation: None,
             session_attachment_target: None,
             question_attachment_target: None,
             queued_session_prompts: BTreeMap::new(),
@@ -1414,6 +1418,7 @@ impl App {
         true
     }
     pub fn disconnect(&mut self) {
+        crate::directs::leave_current_chat(self);
         self.local_startup = None;
         if !cfg!(test) {
             if let Err(error) = crate::persistence::save_disconnected_factory() {
@@ -3970,7 +3975,10 @@ impl App {
                          (r.path == "/v1/directs" || r.path.starts_with("/v1/directs/") && !r.path.contains("/finish/intent/"))).cloned()
                     {
                         match &result {
-                            Ok(value) if request.method == "DELETE" => {
+                            Ok(value) if request.method == "DELETE"
+                                && !(request.body["only_if_empty"] == true
+                                    && serde_json::from_value::<directs::Direct>(value.clone())
+                                        .is_ok_and(|direct| !direct.is_unused())) => {
                                 if request.server == self.server {
                                     if let Ok(direct) = serde_json::from_value::<CommandId>(value["id"].clone()) {
                                         if let Some(s) = &mut self.snapshot {
@@ -3993,11 +4001,16 @@ impl App {
                                         directs.retain(|previous| previous.id != direct.id);
                                         directs.insert(0, direct.clone());
                                     }
-                                     if request.path == "/v1/directs" {
-                                         if self.page() == Page::Sessions && self.settings.project == Some(direct.project_id) {
-                                             self.sessions_closed = false;
-                                         }
-                                         self.open_direct(&direct);
+                                      if request.path == "/v1/directs" && request.server == self.server {
+                                          let open = self.chat_creation.take().is_some_and(|(request_id, tab, page)|
+                                              request_id == id && tab == self.active_tab && page == self.page()
+                                                  && self.settings.project == Some(direct.project_id));
+                                          if open {
+                                              if self.page() == Page::Sessions { self.sessions_closed = false; }
+                                              self.open_direct(&direct);
+                                          } else if request.server == self.server {
+                                              crate::directs::discard_unused_chat(self, &direct);
+                                          }
                                      } else if request.path == format!("/v1/directs/{}/archive", direct.id)
                                          && direct.state == directs::DirectState::Archived {
                                          task_notice = Some(crate::tr!("Chat archiviert.").into());
@@ -4938,6 +4951,7 @@ impl App {
     }
 
     pub fn on_exit(&mut self) {
+        crate::directs::leave_current_chat(self);
         if let Some((language, ack)) = self.language_save.take() {
             if matches!(ack.recv_timeout(Duration::from_secs(5)), Ok(Ok(()))) {
                 self.settings.language = language;
@@ -5001,6 +5015,7 @@ impl App {
     }
 
     pub fn update(&mut self, ctx: &egui::Context) {
+        crate::directs::leave_unused_chat(self);
         self.poll_language_save();
         crate::i18n::set_language(self.settings.language);
         // Tiling compositors can ignore the requested minimum size. Keep controls
@@ -5116,6 +5131,7 @@ impl App {
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        crate::directs::leave_unused_chat(self);
     }
 }
 

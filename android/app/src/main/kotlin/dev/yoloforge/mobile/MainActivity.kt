@@ -613,7 +613,10 @@ class MainActivity : ComponentActivity() {
         if (nativeScriptOutput != null) nativeScriptOutput!!.dismiss()
         if (toolOutput != null) toolOutput!!.dismiss()
         if (archiveImageDialog != null) archiveImageDialog!!.dismiss()
-        if (liveConversation != null) liveConversation!!.close()
+        if (liveConversation != null) {
+            if (isFinishing) leaveUnusedChat(liveConversation!!)
+            liveConversation!!.close()
+        }
         super.onDestroy()
     }
 
