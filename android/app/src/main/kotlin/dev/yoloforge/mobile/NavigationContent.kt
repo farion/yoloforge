@@ -48,6 +48,11 @@ internal data class NavigationItem(
     val addLabel: String? = null, val addBlocked: String? = null,
 )
 
+internal fun NavigationItem.withReleaseActivity(running: Boolean, blocked: String?): NavigationItem =
+    copy(icon = R.drawable.ic_package, indicator = if (running) R.drawable.ic_gear_six else 0,
+        indicatorColor = FactoryStyle.BLUE, blocked = blocked,
+        hint = if (running) "Release läuft" else "", working = running)
+
 internal class NavigationRowView(context: Context) : AbstractComposeView(context) {
     var item by mutableStateOf(NavigationItem("", R.drawable.ic_minus))
     var open: () -> Unit = {}
@@ -83,35 +88,42 @@ internal fun NavigationRowScreen(item: NavigationItem, open: () -> Unit, add: ()
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
         .background(if (item.selected) Color(FactoryStyle.SELECTED) else Color.Transparent, RoundedCornerShape(4.dp)),
         verticalAlignment = Alignment.CenterVertically) {
-        ActionHelp(item.hint.ifEmpty { item.title }, item.blocked, Modifier.weight(1f)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                .clickable(enabled = item.blocked == null, onClick = open)
-                .semantics {
-                    contentDescription = item.title
-                    selected = item.selected
-                    stateDescription = item.blocked ?: item.hint
-                }, verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(3.dp).height(24.dp).background(
-                    if (item.selected) Color(FactoryStyle.BLUE) else Color.Transparent))
-                Icon(painterResource(item.icon), null, Modifier.padding(horizontal = 10.dp).size(19.dp)
-                    .rotate(workRotation(item.working && item.indicator == 0)),
-                    tint = Color(if (item.working && item.indicator == 0) FactoryStyle.BLUE else if (item.selected) FactoryStyle.TEXT else FactoryStyle.MUTED))
-                Text(item.title, Modifier.weight(1f), color = Color(if (item.selected) FactoryStyle.TEXT else FactoryStyle.MUTED),
-                    fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (item.indicator != 0) Icon(painterResource(item.indicator), item.hint,
-                    Modifier.padding(start = 4.dp).size(18.dp).rotate(workRotation(item.working)), tint = Color(item.indicatorColor))
-                if (item.count > 0) Text(item.count.toString(), Modifier.padding(start = 4.dp)
-                    .background(Color(item.countColor), RoundedCornerShape(5.dp)).padding(horizontal = 5.dp),
-                    color = Color.White, fontSize = 12.sp)
+        // Allocate row slots outside TooltipBox so its anchor cannot consume the action's width.
+        Box(Modifier.weight(1f)) {
+            ActionHelp(item.hint.ifEmpty { item.title }, item.blocked) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                    .padding(end = 14.dp)
+                    .clickable(enabled = item.blocked == null, onClick = open)
+                    .semantics {
+                        contentDescription = item.title
+                        selected = item.selected
+                        stateDescription = item.blocked ?: item.hint
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(3.dp).height(24.dp).background(
+                        if (item.selected) Color(FactoryStyle.BLUE) else Color.Transparent))
+                    Icon(painterResource(item.icon), null, Modifier.padding(horizontal = 10.dp).size(19.dp)
+                        .rotate(workRotation(item.working && item.indicator == 0)),
+                        tint = Color(if (item.working && item.indicator == 0) FactoryStyle.BLUE else if (item.selected) FactoryStyle.TEXT else FactoryStyle.MUTED))
+                    Text(item.title, Modifier.weight(1f), color = Color(if (item.selected) FactoryStyle.TEXT else FactoryStyle.MUTED),
+                        fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (item.indicator != 0) Icon(painterResource(item.indicator), item.hint,
+                        Modifier.padding(start = 6.dp).size(18.dp).rotate(workRotation(item.working)), tint = Color(item.indicatorColor))
+                    if (item.count > 0) Text(item.count.toString(), Modifier.padding(start = 6.dp)
+                        .background(Color(FactoryStyle.pillFill(item.countColor)), RoundedCornerShape(11.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                        color = Color.White, fontSize = 12.sp)
+                }
             }
         }
         item.addLabel?.let { label ->
-            ActionHelp(label, item.addBlocked, Modifier.padding(start = 12.dp)) {
-                Button(onClick = add, enabled = item.addBlocked == null,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(FactoryStyle.PRIMARY),
-                        contentColor = Color(FactoryStyle.TEXT)),
-                    shape = RoundedCornerShape(4.dp), contentPadding = PaddingValues(horizontal = 4.dp),
-                    modifier = Modifier.width(88.dp).heightIn(min = 44.dp)) { Text(label, maxLines = 1) }
+            Box(Modifier.padding(end = 5.dp).width(88.dp)) {
+                ActionHelp(label, item.addBlocked) {
+                    Button(onClick = add, enabled = item.addBlocked == null,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(FactoryStyle.PRIMARY),
+                            contentColor = Color(FactoryStyle.TEXT)),
+                        shape = RoundedCornerShape(4.dp), contentPadding = PaddingValues(horizontal = 4.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) { Text(label, maxLines = 1) }
+                }
             }
         }
     }

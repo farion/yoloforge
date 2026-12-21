@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -37,6 +38,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -59,6 +62,8 @@ internal fun ProjectChooserScreen(
     var expanded by remember { mutableStateOf(false) }
     val selected = options.firstOrNull { it.id == selectedId }
     val reason = if (options.isEmpty()) "Es sind keine Projekte vorhanden." else null
+    val windowWidth = LocalWindowInfo.current.containerSize.width
+    val menuWidth = (with(LocalDensity.current) { windowWidth.toDp() } - 32.dp).coerceIn(1.dp, 360.dp)
     Box(Modifier.fillMaxWidth()) {
         ActionHelp("Projekt auswählen", reason) {
             TextButton(
@@ -70,7 +75,8 @@ internal fun ProjectChooserScreen(
                 Icon(painterResource(R.drawable.ic_caret_down), null, Modifier.size(18.dp), tint = Color(FactoryStyle.TEXT))
             }
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
+            modifier = Modifier.width(menuWidth).testTag("project-options")) {
             if (selected == null) DropdownMenuItem(
                 modifier = Modifier.testTag("project-placeholder"),
                 text = { Text("Projekt auswählen") }, enabled = false, onClick = {},
@@ -92,9 +98,11 @@ private fun ProjectChoiceLabel(choice: ProjectChoice?, modifier: Modifier) {
         if (value == null) value = withContext(Dispatchers.IO) { choice?.loadLogo?.invoke() }
     }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        logo?.let { bitmap -> Image(bitmap.asImageBitmap(), "Projektlogo: $name",
-            Modifier.padding(end = 8.dp).size(24.dp)) }
-        Text(name, Modifier.weight(1f), color = Color(FactoryStyle.TEXT), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.padding(end = 8.dp).size(24.dp)) {
+            logo?.let { bitmap -> Image(bitmap.asImageBitmap(), "Projektlogo: $name", Modifier.size(24.dp)) }
+        }
+        Text(name, Modifier.weight(1f).testTag("project-label-${choice?.id.orEmpty()}"),
+            color = Color(FactoryStyle.TEXT), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

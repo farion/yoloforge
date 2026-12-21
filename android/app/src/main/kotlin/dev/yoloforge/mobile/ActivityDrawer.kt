@@ -25,7 +25,7 @@ internal fun MainActivity.openFlyout() {
     }
     var width = frame.width - frame.paddingLeft - frame.paddingRight
     if (width <= 0) width = dp(resources.configuration.screenWidthDp)
-    val drawerWidth = min(dp(304), max(dp(160), width - dp(52)))
+    val drawerWidth = min(dp(360), max(dp(160), width - dp(32)))
     flyout!!.addView(scroll, FrameLayout.LayoutParams(drawerWidth, -1, Gravity.START))
     scroll.translationX = (if (frame.layoutDirection == View.LAYOUT_DIRECTION_RTL) drawerWidth else -drawerWidth).toFloat()
     flyout!!.alpha = 0f
@@ -45,7 +45,10 @@ internal fun MainActivity.openFlyout() {
         infrastructureObservations.open(client.base, snapshot)
         loadInfrastructureClients(client)
     } catch (ignored: Exception) { }
-    if (snapshot == null) return
+    if (snapshot == null) {
+        drawerFooter(rows)
+        return
+    }
     sectionLabel(rows, "PROJEKT")
     val project = find("projects", projectId)
     val projectBlocker = if (project == null) "Wähle zuerst ein Projekt aus." else null
@@ -92,14 +95,12 @@ internal fun MainActivity.openFlyout() {
             indicatorColor = attention?.color ?: FactoryStyle.MUTED, hint = attention?.hint.orEmpty(),
             working = attention == IntentFlow.OverviewAttention.WORKING || attention == IntentFlow.OverviewAttention.WAITING)
     }
-    navigationRow(rows, R.drawable.ic_chart_line, "Verbrauch", false, 0, FactoryStyle.BLUE,
-        Runnable { projectUsage(project) }).apply { item = item.copy(blocked = projectBlocker) }
     if (flow.supports("project-releases-v1")) {
-        releasesMenuRow = navigationRow(rows, R.drawable.ic_play, "Releases", selected == Section.RELEASES,
+        releasesMenuRow = navigationRow(rows, R.drawable.ic_package, "Releases", selected == Section.RELEASES,
             0, FactoryStyle.AMBER, Runnable { releases() }).apply { item = item.copy(blocked = projectBlocker) }
         releaseMenuRunning = false
     }
-    syncMenuRow = navigationRow(rows, R.drawable.ic_arrow_clockwise, "Synchronisierung",
+    syncMenuRow = navigationRow(rows, R.drawable.ic_arrows_clockwise, "Synchronisierung",
         selected == Section.SYNC, 0, FactoryStyle.AMBER, Runnable { projectSync() }).apply {
         item = item.copy(blocked = projectBlocker)
     }
@@ -136,6 +137,7 @@ internal fun MainActivity.openFlyout() {
     refreshProviderUsage()
     sectionLabel(rows, "APP")
     navigationRow(rows, R.drawable.ic_gear, "App-Einstellungen", false, 0, Runnable { appSettings() })
+    drawerFooter(rows)
 }
 
 internal fun MainActivity.navigationAddButton(row: NavigationRowView, label: String?, blocked: String?, action: Runnable) {
