@@ -523,6 +523,28 @@ public final class IntentFlowTest {
         assertNull(flow.integrationTimeline(new JSONObject("{\"id\":\"other-intent\"}")));
     }
 
+    @Test public void overviewIntegrationSwitchesBetweenGitAndItsOwnIntegrator() throws Exception {
+        JSONObject ticket=new JSONObject("{\"id\":\"intent\",\"status\":\"integration_retry\",\"execution_command\":\"impl\"}");
+        JSONObject impl=new JSONObject("{\"id\":\"impl\",\"kind\":\"run_agent\",\"state\":\"succeeded\",\"agent_spec\":{\"role\":\"\"}}");
+        JSONObject integrator=new JSONObject("{\"id\":\"integrator\",\"kind\":\"run_agent\",\"state\":\"accepted\",\"agent_spec\":{\"role\":\"merger\"}}");
+        JSONObject activity=new JSONObject("{\"command\":null,\"git_commands\":[\"$ git merge-tree --write-tree base source\"]}");
+        JSONObject snapshot=new JSONObject().put("commands",new JSONArray().put(impl).put(integrator))
+            .put("intent_integration_activity",new JSONObject().put("intent",activity));
+        IntentFlow flow=new IntentFlow(snapshot);
+        assertNull(flow.overviewActivityRun(ticket));
+        assertEquals(List.of("$ git merge-tree --write-tree base source"),flow.overviewGitCommands(ticket));
+        assertEquals("Git Merge",IntentState.IntegrationRetry.de);
+        activity.put("command","integrator");
+        ticket.put("status","integration_agent_merge");
+        assertSame(integrator,flow.overviewActivityRun(ticket));
+        assertTrue(flow.overviewGitCommands(ticket).isEmpty());
+        assertEquals("Agent Merge",IntentFlow.state(ticket).de);
+        assertEquals("working",IntentFlow.state(ticket).pillStatus);
+        ticket.put("status","target_main_confirmed");
+        assertNull(flow.overviewActivityRun(ticket));
+        assertTrue(flow.overviewGitCommands(ticket).isEmpty());
+    }
+
     @Test public void optionalIntegrationTimelineDoesNotBlockArchivedIntentHistory() throws Exception {
         JSONObject ticket=new JSONObject("{\"id\":\"intent\"}");
         for(String context:new String[]{

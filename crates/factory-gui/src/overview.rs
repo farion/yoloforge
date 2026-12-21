@@ -1929,6 +1929,28 @@ mod tests {
     }
 
     #[test]
+    fn integration_preview_uses_its_own_integrator_instead_of_the_implementer() {
+        use factory_protocol::desktop_reads::IntegrationPreview;
+        let mut s=(*crate::tests::fixture().snapshot.unwrap()).clone();
+        let id=s.tickets[0].id;
+        s.tickets[0].execution_command=Some(s.commands[0].id);
+        s.tickets[0].status=TicketState::IntegrationRetry;
+        s.intent_integration_activity.insert(id,IntegrationPreview {
+            command:None,git_commands:vec!["$ git merge-tree --write-tree base source".into()]});
+        assert!(overview_activity_run(&s,&s.tickets[0]).is_none(),"Git work must never show stale Implementer output");
+        let mut integrator=s.commands[0].clone();
+        integrator.id=CommandId::new();
+        integrator.agent_spec.as_mut().unwrap().role=MERGER_ROLE.into();
+        let command=integrator.id;
+        s.commands.push(integrator);
+        s.tickets[0].status=TicketState::IntegrationAgentMerge;
+        s.intent_integration_activity.get_mut(&id).unwrap().command=Some(command);
+        assert_eq!(overview_activity_run(&s,&s.tickets[0]).unwrap().id,command);
+        s.tickets[0].status=TicketState::TargetMainConfirmed;
+        assert!(overview_activity_run(&s,&s.tickets[0]).is_none());
+    }
+
+    #[test]
     fn acceptance_never_exposes_overview_activity_but_keeps_the_session() {
         let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
         s.tickets[0].execution_command = Some(s.commands[0].id);
