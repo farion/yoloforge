@@ -180,7 +180,10 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
    Eingabefehler der Session-Promptleiste erscheinen als Toast statt unter der Promptbox.
    Die Punkte animieren bereits beim Absenden eines Prompts oder einer Antwort.
    Bei nachgewiesenem Abschluss oder beim Warten auf Nutzerinput bleiben sie dunkel.
-   „An Factory übergeben“ steht nur im Kopfmenü und startet den Review beim
+   „An Factory übergeben“ steht im Kopfmenü und bei übergabebereiten manuellen
+   Sessions zusätzlich als Link unter der Promptbox. Beim Absenden eines
+   weiteren Prompts verschwindet der Link bis zum erfolgreichen Abschluss.
+   Die Übergabe startet den Review beim
    nächsten Scheduler-Lauf ohne Bestätigungsdialog.
    Im Verlauf bleiben Übergabestatus und relevante Hinweise sichtbar; interne
    OpenCode-Anfrage und Factory-Entscheidung erscheinen nicht im Übergabeblock.

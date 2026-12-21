@@ -801,7 +801,10 @@ class MainActivity : ComponentActivity() {
         val takeOver: Boolean,
         val handoff: Boolean,
         val handoffBlocked: String?
-    )
+    ) {
+        fun showHandoffLink(writeBlocked: String?): Boolean =
+            handoff && handoffBlocked == null && writeBlocked == null
+    }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         return handleInterruptKey(event) || super.onKeyDown(keyCode, event)

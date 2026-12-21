@@ -1655,7 +1655,7 @@ fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box()
         assert!(app.snapshot.as_ref().unwrap().manual_sessions.contains(&root));
         assert_eq!(app.submitted_session_prompts(0).len(), 1, "Show the queued prompt exactly once");
 
-        // The handoff can be disabled, but it may only be rendered inside the opened menu.
+        // While a prompt is queued, handoff is available only as a disabled menu item.
         let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
         draw(&mut app, click_events(more.center()));
         let text = draw(&mut app, vec![]);
@@ -1676,8 +1676,32 @@ fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box()
         s.commands.push(turn);
         draw(&mut app, vec![]);
         assert!(enabled() && handoff().1);
-        assert_eq!(geometry(), initial_geometry);
-        draw(&mut app, click_events(handoff().0.center()));
+        // Close the menu: the ready handoff must be discoverable below the prompt.
+        draw(&mut app, vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None,
+            pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]);
+        let text = draw(&mut app, vec![]);
+        assert!(text.iter().any(|label| label == crate::tr!("An Factory übergeben")));
+        let link = ctx.data(|d| d.get_temp::<egui::Rect>(
+            egui::Id::new(("test-manual-session-link", root)))).expect("Ready handoff link");
+        assert!(geometry().0.contains_rect(link), "Link belongs under the prompt, outside the menu");
+        assert!(link.top() >= submit().bottom());
+        app.session_prompts.get_mut(&root).unwrap().draft.prompt = "Noch eine Änderung.".into();
+        draw(&mut app, vec![]);
+        let text = draw(&mut app, click_events(submit().center()));
+        assert!(!text.iter().any(|label| label == crate::tr!("An Factory übergeben")),
+            "Sending the next prompt hides handoff in the same frame");
+        let text = draw(&mut app, vec![]);
+        assert!(!text.iter().any(|label| label == crate::tr!("An Factory übergeben")),
+            "A pending prompt must not offer handoff of the previous result");
+        let request = app.settings.pending[0].id;
+        app.backend.emit_for_test(crate::backend::Event::Request(request, Err(crate::backend::Failure {
+            message: "Prompt rejected".into(), uncertain: false,
+        })));
+        app.receive();
+        draw(&mut app, vec![]);
+        let link = ctx.data(|d| d.get_temp::<egui::Rect>(
+            egui::Id::new(("test-manual-session-link", root)))).unwrap();
+        draw(&mut app, click_events(link.center()));
         let [request] = app.settings.pending.as_slice() else { panic!("Expected direct handoff"); };
         assert_eq!(request.path, format!("/v1/commands/{root}/manual"));
         assert_eq!(request.body["manual"], false);

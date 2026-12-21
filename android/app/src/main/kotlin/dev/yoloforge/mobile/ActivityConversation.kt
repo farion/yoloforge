@@ -159,6 +159,7 @@ internal class ActivityConversation(
     internal var extraAction: ConversationActionView? = null
 
     internal var decisionCloseAction: ConversationActionView? = null
+    internal var handoffLink: ConversationActionView? = null
 
     internal var infoKey: String? = with(owner) { with(this@ActivityConversation) { null } }
 
