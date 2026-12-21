@@ -756,7 +756,7 @@ internal object ProjectAutomation {
         var clearedThrough: Long = 0
         fun update(
             view: JSONObject,
-            entries: MutableList<TimelineEntry>,
+            entries: List<TimelineEntry>,
             messages: List<ConversationHistory.Message>
         ): MutableList<Task> {
             val cleared = view.optLong("cleared_through_ms")
