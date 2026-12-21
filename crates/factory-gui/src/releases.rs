@@ -759,7 +759,7 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
             draft.refresh(definition.clone());
         }
     }
-    let ready = overview
+    let runners = overview
         .into_iter()
         .flat_map(|o| o.runners.iter())
         .cloned()
@@ -773,14 +773,14 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
             ui.label(crate::tr!("Script-Version: {}", draft.definition.script));
             if let Some(message) = refresh_error {
                 ui.colored_label(RED, message);
-            } else if online && ready.is_empty() {
-                ui.label(crate::tr!("Runner-Synchronisierung läuft. Die Release-Konfiguration wird automatisch aktualisiert; Eingaben bleiben erhalten."));
+            } else if online && runners.is_empty() {
+                ui.label(crate::tr!("Kein Runner online."));
             }
-            design::action_scope(ui, design::pending(pending), |ui| fields(ui, draft, &ready));
+            design::action_scope(ui, design::pending(pending), |ui| fields(ui, draft, &runners));
             unavailable.or(design::pending(pending)).or(refresh_error)
-                .or(ready.is_empty().then_some(crate::tr!("Runner-Synchronisierung läuft. Die Release-Konfiguration wird automatisch aktualisiert; Eingaben bleiben erhalten.")))
+                .or(runners.is_empty().then_some(crate::tr!("Kein Runner online.")))
                 .or(overview.and_then(busy_reason))
-                .or((draft.definition.manifest.runner_selection && !ready.iter().any(|r| Some(r.id) == draft.runner))
+                .or((draft.definition.manifest.runner_selection && !runners.iter().any(|r| Some(r.id) == draft.runner))
                     .then_some(crate::tr!("Wähle einen verfügbaren Runner aus.")))
                 .or_else(|| draft.values().err())
         },
@@ -1398,6 +1398,47 @@ mod tests {
         assert_eq!(button_label_rect(draw(&mut app, vec![])), initial_rect);
         draw(&mut app, crate::tests::click_events(pos));
         assert_eq!(app.releases.modal, Some(project));
+    }
+
+    #[test]
+    fn release_dialog_lists_online_runners_without_configuration_filters() {
+        let mut app = crate::tests::fixture();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.protocol_version = factory_protocol::PROTOCOL_VERSION;
+        snapshot.server_capabilities.push(CAPABILITY.into());
+        let project = app.settings.project.unwrap();
+        let definition = Definition { script: "current".into(), manifest_blob: None,
+            manifest: Manifest { runner_selection: true, ..Default::default() } };
+        let configurations = [
+            Configuration::Ready(definition.clone()), Configuration::Missing, Configuration::Invalid,
+            Configuration::Ready(Definition { script: "older".into(), ..definition.clone() }),
+        ];
+        let runners = configurations.into_iter().enumerate().map(|(index, configuration)| AvailableRunner {
+            id: factory_core::RunnerId::new(), name: format!("Online {index}"),
+            configuration, checks: Default::default(), agent_ready: false,
+            checkout: Checkout { project, branch: String::new(), path: PROJECT_CHECKOUT.into() },
+        }).collect::<Vec<_>>();
+        app.releases.overviews.insert(project, Overview { runners: runners.clone(),
+            next_before: None, history: vec![], busy: false, validations: vec![], handoffs: vec![] });
+        app.releases.drafts.insert(project, Draft::new(definition));
+        app.releases.modal = Some(project);
+        let ctx = egui::Context::default();
+        crate::app::configure_style(&ctx);
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 800.))),
+            events, ..Default::default()
+        }, |ctx| show_dialog(ctx, app));
+        for _ in 0..3 { draw(&mut app, vec![]); }
+        let (_, button) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(
+            egui::Id::new("test-release-runner"))).unwrap();
+        draw(&mut app, crate::tests::click_events(button.center()));
+        for _ in 0..3 { draw(&mut app, vec![]); }
+        let output = draw(&mut app, vec![]);
+        for runner in runners {
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.job.text == runner.name)),
+                "Online Runner must remain selectable: {}", runner.name);
+        }
     }
 
     #[test]
