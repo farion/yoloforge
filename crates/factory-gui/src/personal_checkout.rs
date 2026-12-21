@@ -249,6 +249,28 @@ pub(crate) fn bundle(path: &str, head: &str, oid: &str) -> Result<(tempfile::Tem
 mod tests {
     use super::*;
 
+    #[test]
+    fn uploaded_tip_waits_without_transfer_but_new_factory_heads_still_reconcile() {
+        let directory=tempfile::tempdir().unwrap();
+        let root=directory.path();
+        let path=root.to_str().unwrap();
+        prepare(path,"main").unwrap();
+        let base=commit(root,"Factory");
+        let local=commit(root,"Local");
+        let scope="project/desktop";
+        assert!(!awaiting_integration(path,&base,Some(&local),scope).unwrap());
+        acknowledge_submission(path,scope,&local).unwrap();
+        assert!(awaiting_integration(path,&base,Some(&local),scope).unwrap());
+        assert!(!awaiting_integration(path,&base,Some(&local),"another/desktop").unwrap());
+        assert!(!awaiting_integration(path,&local,Some(&local),scope).unwrap());
+        assert!(!awaiting_integration(path,&base,None,scope).unwrap());
+        let newer=commit(root,"New Factory");
+        assert!(!awaiting_integration(path,&newer,Some(&local),scope).unwrap());
+        git(root,&["checkout","-b","other",&base]).unwrap();
+        let divergent=commit(root,"Divergent Factory");
+        assert!(!awaiting_integration(path,&divergent,Some(&local),scope).unwrap());
+    }
+
     fn commit(path: &Path, message: &str) -> String {
         git(path,&["add","--all"]).unwrap();
         git(path,&["-c","user.name=Test","-c","user.email=test@example.invalid","commit","--allow-empty","-m",message]).unwrap();

@@ -166,7 +166,9 @@ pub(super) fn permitted(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
                     WHERE i.sequence=$1 AND i.merger_command=$4
                     AND ($5 OR (i.base_oid=$2 AND COALESCE(i.resolution_oid,i.oid)=$3
                         AND (i.status='conflict' OR (i.status='proposed' AND EXISTS(
-                            SELECT 1 FROM project_validation_runs v WHERE v.integration=i.sequence
+                            SELECT 1 FROM project_validation_runs v
+                                JOIN project_integrations checked ON checked.sequence=v.integration
+                                WHERE checked.project_id=i.project_id
                                 AND v.commit_oid=i.resolution_oid AND v.repair_command=$4
                                 AND v.state IN ('failed','script_error'))))))
                     AND EXISTS(SELECT 1 FROM agent_repair_attempts repair WHERE repair.integration=i.sequence AND repair.command_id=$4))",

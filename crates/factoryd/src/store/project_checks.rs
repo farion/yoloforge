@@ -713,8 +713,10 @@ impl Store {
 
 pub(super) fn retry_failed_candidate(db:&Transaction<'_>,integration:u64,commit:&str)->Result<()> {
     db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms,queued_ms)
-        SELECT $1,$2,$3,'queued',$4,$4 WHERE EXISTS(SELECT 1 FROM project_validation_runs
-            WHERE integration=$2 AND commit_oid=$3 AND state IN ('failed','script_error'))
+        SELECT $1,$2,$3,'queued',$4,$4 WHERE EXISTS(SELECT 1 FROM project_validation_runs v
+            JOIN project_integrations checked ON checked.sequence=v.integration
+            JOIN project_integrations candidate ON candidate.project_id=checked.project_id
+            WHERE candidate.sequence=$2 AND v.commit_oid=$3 AND v.state IN ('failed','script_error'))
         ON CONFLICT(integration,commit_oid) WHERE state IN ('queued','running','succeeded') DO NOTHING",
         params![RequestId::new().to_string(),integration,commit,crate::unix_ms()])?;
     Ok(())

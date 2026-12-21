@@ -11,7 +11,8 @@ pub(super) const PROCESSING_RETRY_MS:u64=30_000;
 // an agent after a replacement candidate has been queued or validated.
 pub(super) const FAILED_CANDIDATE: &str = "i.status='proposed' AND
     (SELECT v.state IN ('failed','script_error') FROM project_validation_runs v
-     WHERE v.integration=i.sequence AND v.commit_oid=i.resolution_oid
+     JOIN project_integrations checked ON checked.sequence=v.integration
+     WHERE checked.project_id=i.project_id AND v.commit_oid=i.resolution_oid
      ORDER BY v.sequence DESC LIMIT 1)";
 
 fn validation_repair_prompt(base: &str, source: &str, log: &[u8]) -> String {
@@ -806,7 +807,8 @@ impl Store {
             let cause=super::agent_policy::Repair::Integration(sequence);
             if !super::agent_policy::available(&db,cause)? {continue;}
             let failure=db.query_row("SELECT v.log_utf8 FROM project_validation_runs v
-                JOIN project_integrations i ON i.sequence=v.integration
+                JOIN project_integrations checked ON checked.sequence=v.integration
+                JOIN project_integrations i ON i.project_id=checked.project_id
                 WHERE i.sequence=$1 AND i.status='proposed' AND v.commit_oid=i.resolution_oid
                 ORDER BY v.sequence DESC LIMIT 1",
                 [sequence],|r|r.get::<_,Vec<u8>>(0)).optional()?;
@@ -828,7 +830,7 @@ impl Store {
                     Some(CommandOutput::Agent {agent})=>agent.summary.as_str(),
                     _=>command.agent_progress.as_ref().map_or("",|agent|agent.summary.as_str()),
                 };
-                format!("\n\nA previous conflict-resolution attempt ended without an integrated result. \
+                format!("\n\nA previous integration-repair attempt ended without an integrated result. \
                     Inspect the existing worktree and diagnose the previous failure before continuing. \
                     Preserve useful existing changes; do not blindly repeat failed steps. \
                     If a concrete technical problem prevents progress, report its exact cause. \
@@ -846,9 +848,11 @@ impl Store {
                         super::agent_policy::claim(&db,cause,command.id)?;
                         if failure.is_some() {
                             db.execute("UPDATE project_validation_runs SET repair_command=$1
-                                WHERE id=(SELECT id FROM project_validation_runs WHERE integration=$2
-                                    AND commit_oid=$3 ORDER BY sequence DESC LIMIT 1)",
-                                params![command.id.to_string(),sequence,oid])?;
+                                WHERE id=(SELECT v.id FROM project_validation_runs v
+                                    JOIN project_integrations checked ON checked.sequence=v.integration
+                                    WHERE checked.project_id=$2 AND v.commit_oid=$3
+                                    ORDER BY v.sequence DESC LIMIT 1)",
+                                params![command.id.to_string(),project,oid])?;
                         }
                     }
                     db.execute("UPDATE project_integrations SET merger_prepare=(SELECT prepare_id FROM project_mergers WHERE project_id=$1),

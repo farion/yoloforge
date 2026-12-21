@@ -307,7 +307,7 @@ fn show_factory_head(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, stat
         if let Some(check)=state.integration.check.as_ref().filter(|check|
             matches!(check.state.as_str(),"failed"|"script_error")) {
             let status=check_status(check).unwrap();
-            ui.colored_label(status.color(), crate::tr!(
+            ui.colored_label(RED, crate::tr!(
                 "Integrationsprüfung #{} fehlgeschlagen (Exitcode {}).",
                 check.integration,check.exit_code.map_or_else(||"—".into(),|code|code.to_string())));
             ui.colored_label(status.color(),status.label());

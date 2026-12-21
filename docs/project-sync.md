@@ -71,6 +71,21 @@ bestimmen weder Statusfarbe noch Syncanimation: Dafür zählt die aktuelle
 Statusantwort. Tatsächlicher Checkout-Abgleich, Rückstände und konkrete
 Syncblocker bleiben unabhängig von allgemeiner Integrator-Arbeit sichtbar.
 
+Fehlgeschlagene Integrationsprüfungen starten automatisch eine kandidatgebundene
+Reparatur im isolierten Integrator-Arbeitsbereich. Sie bleiben Vorschläge, keine
+Git-Konflikte. Der Auftrag enthält die konkreten Prüfungsfehler; Originalcommit
+und Prüfprotokoll bleiben erhalten. Ein reparierter Commit muss beide gepinnten
+Stände enthalten und wird vor der Übernahme erneut geprüft. Auch ein unveränderter
+Commit nach einer Tooling-Reparatur wird erneut geprüft. Native Rückfragen,
+ausdrückliche Unterbrechungen und konkrete technische Blocker bleiben wirksam.
+Desktop und Android zeigen laufende Prüfungen/Reparaturen blau, eingereihte
+Arbeit gelb und Prüfungsfehler ohne laufende Reparatur rot.
+
+Nach einem erfolgreichen lokalen Upload meldet die Desktop-Kopie wartend statt
+laufend. Ein bereits quittierter, sauberer Commit vor dem Factory-Stand löst
+keinen erneuten Transfer aus. Neue lokale Änderungen sowie neuere oder
+abgezweigte Factory-Stände werden weiterhin normal verarbeitet.
+
 Die Kacheln stehen mit einheitlichem Abstand unter den Textüberschriften
 **Factory → Lokale Kopien → Runner**.
 Rechts steht der gemeldete Commit. Die Factory ist der Referenzstand; für
