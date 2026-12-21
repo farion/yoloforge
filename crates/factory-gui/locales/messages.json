@@ -1,4 +1,7 @@
 {
+  "Integrationsprüfung fehlgeschlagen": ["Integrationsprüfung fehlgeschlagen", "Integration check failed"],
+  "Warte auf Integration": ["Warte auf Integration", "Waiting for integration"],
+  "Integrationsprüfung #{} fehlgeschlagen (Exitcode {}).": ["Integrationsprüfung #{} fehlgeschlagen (Exitcode {}).", "Integration check #{} failed (exit code {})."],
   "Dauer: {}": ["Dauer: {}", "Duration: {}"],
   "Kein Runner online.": ["Kein Runner online.", "No Runner online."],
   "Shell": ["Shell", "Shell"],

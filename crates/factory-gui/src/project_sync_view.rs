@@ -245,6 +245,16 @@ fn check_working(check:&wire::IntegrationCheck)->bool {
         && check.repair_state.as_deref()==Some("accepted")
 }
 
+fn check_status(check: &wire::IntegrationCheck) -> Option<Status> {
+    if check_working(check) {return Some(Status::Syncing);}
+    match check.state.as_str() {
+        "failed" | "script_error" if check.repair_state.as_deref()==Some("pending") => Some(Status::IntegrationWaiting),
+        "failed" | "script_error" => Some(Status::CheckFailed),
+        "queued" => Some(Status::IntegrationWaiting),
+        _ => None,
+    }
+}
+
 pub(crate) fn integrator_status(app: &App, project: ProjectId) -> Option<(&'static str, Color32)> {
     let state = state(app, project)?;
     let activity = &state.integration;
@@ -261,6 +271,9 @@ pub(crate) fn integrator_status(app: &App, project: ProjectId) -> Option<(&'stat
 
 fn integrator_activity_status(activity: &wire::IntegrationActivity, requires_input: bool) -> (&'static str, Color32) {
     if requires_input { return (crate::tr!("Eingabe erforderlich"), crate::app::PURPLE); }
+    if let Some(status)=activity.check.as_ref().and_then(check_status) {
+        if status!=Status::Syncing {return (status.label(),status.color());}
+    }
     let repairing = activity.check.as_ref().is_some_and(|check|
         matches!(check.state.as_str(), "failed" | "script_error") && check_working(check));
     if repairing || activity.working && activity.blocked {
@@ -290,6 +303,14 @@ fn show_factory_head(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, stat
         icon: if app.online {design::status_icon(color)} else {Status::Offline.icon()}, color, working: false,
         clickable: false, commit: state.head.as_deref(), distance: Some(crate::tr!("Referenzstand")),
     }, |ui| {
+        if let Some(check)=state.integration.check.as_ref().filter(|check|
+            matches!(check.state.as_str(),"failed"|"script_error")) {
+            let status=check_status(check).unwrap();
+            ui.colored_label(status.color(), crate::tr!(
+                "Integrationsprüfung #{} fehlgeschlagen (Exitcode {}).",
+                check.integration,check.exit_code.map_or_else(||"—".into(),|code|code.to_string())));
+            ui.colored_label(status.color(),status.label());
+        }
         if let Some(error) = &app.sync_details.integration_error {
             show_read_error(ui, app.online, crate::tr!("Integrationsverlauf konnte nicht geladen werden."), error);
         }
@@ -307,6 +328,7 @@ fn target_label(phase: wire::TargetPhase, current: bool, connected: bool) -> &'s
         wire::TargetPhase::LocalChanges if !current=>crate::tr!("Lokale Kopie nicht synchron"),
         wire::TargetPhase::LocalChanges=>crate::tr!("Lokale Änderungen vorhanden"),
         wire::TargetPhase::Unavailable=>crate::tr!("Warte auf Sync · Kopie nicht verfügbar"),
+        wire::TargetPhase::Waiting if !current=>crate::tr!("Warte auf Integration"),
         _ if current=>crate::tr!("Synchron"),
         _=>crate::tr!("Warte auf Sync"),
     }
@@ -454,7 +476,7 @@ fn distance_label(state: &wire::State, commit: Option<&str>, comparison: Option<
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Status { NeedsInput, Retrying, LocalChanges, LocalBehind, Syncing, Current, Offline, Queued, Unknown }
+enum Status { NeedsInput, Retrying, CheckFailed, IntegrationWaiting, LocalChanges, LocalBehind, Syncing, Current, Offline, Queued, Unknown }
 
 impl Status {
     fn runner_label(self) -> &'static str {
@@ -466,6 +488,8 @@ impl Status {
         match self {
             Self::NeedsInput => crate::tr!("Nutzeraktion für Sync erforderlich"),
             Self::Retrying => crate::tr!("Synchronisation blockiert"),
+            Self::CheckFailed => crate::tr!("Integrationsprüfung fehlgeschlagen"),
+            Self::IntegrationWaiting => crate::tr!("Warte auf Integration"),
             Self::LocalChanges => crate::tr!("Lokale Änderungen vorhanden"),
             Self::LocalBehind => crate::tr!("Lokale Kopie nicht synchron"),
             Self::Syncing => crate::tr!("Synchronisieren"),
@@ -478,10 +502,10 @@ impl Status {
     fn color(self) -> Color32 {
         match self {
             Self::NeedsInput => crate::app::PURPLE,
-            Self::Retrying => RED,
+            Self::Retrying | Self::CheckFailed => RED,
             Self::LocalChanges => AMBER,
             Self::Syncing => BLUE,
-            Self::Queued | Self::LocalBehind | Self::Offline => AMBER,
+            Self::Queued | Self::IntegrationWaiting | Self::LocalBehind | Self::Offline => AMBER,
             Self::Unknown => MUTED,
             Self::Current => GREEN,
         }
@@ -489,7 +513,7 @@ impl Status {
     fn icon(self) -> &'static str {
         use egui_phosphor::regular as icons;
         match self {
-            Self::NeedsInput | Self::Retrying => icons::WARNING_CIRCLE, Self::Current => icons::CHECK_CIRCLE,
+            Self::NeedsInput | Self::Retrying | Self::CheckFailed => icons::WARNING_CIRCLE, Self::Current => icons::CHECK_CIRCLE,
             Self::Syncing => icons::GEAR_SIX,
             Self::LocalChanges => icons::BOX_ARROW_UP,
             Self::Offline => icons::CLOUD_SLASH,
@@ -603,6 +627,10 @@ fn summary(app: &App) -> Status {
     if !app.online { return Status::Offline; }
     let state = state(app, project);
     let local_phase = app.local_copy_status.get(&project).map(|copy| copy.phase);
+    if let Some(status)=state.and_then(|state|state.integration.check.as_ref()).and_then(check_status) {
+        if current_view(app,project).is_some_and(|view|view.requires_input) {return Status::NeedsInput;}
+        return status;
+    }
     if state.is_some_and(|s| s.local_targets.blocked)
         || local_phase == Some(wire::TargetPhase::Unavailable) {
         return Status::NeedsInput;

@@ -2174,22 +2174,25 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
     };
     let path=copy.path.clone();let branch=state.branch;let target=head.clone();
     let importing = copy.import_existing;
+    let submission_scope=desktop.map(|desktop|format!("{}/{desktop}",copy.project));
     let checkout=tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
         if importing { crate::personal_checkout::prepare_import(&path, &branch)?; }
         else { crate::personal_checkout::prepare(&path,&branch)?; }
         let Some(lock)=crate::personal_checkout::try_lock(&path)? else {return Ok(None);};
         let (commit,phase)=crate::personal_checkout::local_phase(&path,&target)?;
         let present=crate::personal_checkout::contains(&path,&target);
-        Ok(Some((lock,commit,phase,present)))
+        let waiting=phase==project_sync::TargetPhase::Waiting && submission_scope.as_ref().is_some_and(|scope|
+            crate::personal_checkout::awaiting_integration(&path,&target,commit.as_deref(),scope).unwrap_or(false));
+        Ok(Some((lock,commit,phase,present,waiting)))
     }).await??;
     // A personal submission holds the same lock. Keep the last published
     // status; completing the submission wakes the checkout worker.
-    let Some((lock,commit,phase,present))=checkout else {return Ok(false);};
+    let Some((lock,commit,phase,present,waiting))=checkout else {return Ok(false);};
     report.commit=commit;
     report.phase=phase;
     // Publishing the Factory upgrade uses the established main-sync API only.
     // Do not require a feature that the server being upgraded does not have.
-    if phase==project_sync::TargetPhase::Current {return Ok(true);}
+    if phase==project_sync::TargetPhase::Current || waiting {return Ok(true);}
     report.phase=project_sync::TargetPhase::Syncing;
     sender.send(Event::LocalTarget(copy.project,report.clone()));
     perform_request(client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),&serde_json::json!(&report))
@@ -2225,7 +2228,9 @@ async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalC
             tokio::task::spawn_blocking(move ||crate::personal_checkout::acknowledge_submission(&path,&scope,&uploaded)).await??;
         }
         report.commit=Some(oid);
-        report.phase=project_sync::TargetPhase::Syncing;
+        // Upload is complete. Adoption and validation belong to the Factory;
+        // no local worker is running while we wait for its next event.
+        report.phase=project_sync::TargetPhase::Waiting;
     }
     drop(lock);
     Ok(true)
@@ -2415,7 +2420,7 @@ mod local_sync_tests {
         let mut report=project_sync::TargetReport {name:"Desktop".into(),path:path.into(),commit:None,phase:project_sync::TargetPhase::Waiting};
         let state=|head: String|project_sync::CheckoutState {head:Some(head),branch:"main".into(),conflicted:false};
         assert!(sync_checkout(&client,&copy,&mut report,&sender,state(head.clone()),Some(desktop)).await.unwrap());
-        assert_eq!(report.phase,project_sync::TargetPhase::Syncing);
+        assert_eq!(report.phase,project_sync::TargetPhase::Waiting);
         let local=checkout::current(path).unwrap().unwrap();
         assert_ne!(local,base);
         assert!(git(target.path(),&["status","--porcelain"]).is_empty());

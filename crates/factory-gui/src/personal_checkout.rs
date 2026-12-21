@@ -213,6 +213,14 @@ pub(crate) fn acknowledge_submission(path: &str, scope: &str, oid: &str) -> Resu
     git(Path::new(path),&["update-ref",&format!("refs/factory/local-submitted/{scope}"),oid])?;
     Ok(())
 }
+
+/// A clean, uploaded tip ahead of the Factory has nothing left to transfer.
+/// A newer/divergent Factory head still needs normal checkout reconciliation.
+pub(crate) fn awaiting_integration(path: &str, head: &str, commit: Option<&str>, scope: &str) -> Result<bool> {
+    let Some(commit)=commit.filter(|commit|*commit!=head) else {return Ok(false);};
+    Ok(submitted(path,scope)?.as_deref()==Some(commit)
+        && git(Path::new(path),&["merge-base","--is-ancestor",head,commit]).is_ok())
+}
 pub(crate) fn bundle(path: &str, head: &str, oid: &str) -> Result<(tempfile::TempDir, PathBuf)> {
     ensure!(valid_git_oid(oid), "Ungültiger Commit");
     let source = checked_copy(path, head)?;
