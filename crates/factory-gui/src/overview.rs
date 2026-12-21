@@ -755,6 +755,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         .flat_map(|lane| lane.cards.iter().take(lane.shown_count(&app.factory_flow)))
         .filter_map(|card| overview_activity_run(&s, card.ticket).map(|run| (card.ticket.id, run)))
         .collect();
+    let git_activity: BTreeMap<_,Vec<PreviewLine>> = s.intent_integration_activity.iter()
+        .filter(|(_,activity)|activity.command.is_none() && !activity.git_commands.is_empty())
+        .map(|(ticket,activity)|(*ticket,activity.git_commands.iter().map(|line|
+            egui::text::LayoutJob::simple(line.clone(),activity_font(),Color32::LIGHT_GRAY,f32::INFINITY).into()).collect()))
+        .collect();
     let mut activity_runs = BTreeSet::new();
     if show_activity {
         activity_runs.extend(runs.values().map(|run| run.id));
@@ -789,6 +794,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     } else { 0.0 };
                     (card.ticket.id, card_height(ui, card, width)
                         + if runs.get(&card.ticket.id).is_some_and(|run| inline_activity(&app.factory_flow, run))
+                            || show_activity && git_activity.contains_key(&card.ticket.id)
                         { preview_height } else { 0.0 }
                         + app.factory_flow.close_errors.get(&card.ticket.id)
                             .map_or(0.0, |error| close_error_height(ui, error, width)))
@@ -988,9 +994,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 let (rect, action_rect) = design::intent_card_action_rects(rect, c.ticket.status.permits("accept"));
                 let accesses = app.models.factory.value.as_ref().map_or(&[][..], |settings| settings.accesses.as_slice());
                 let run = runs.get(&c.ticket.id).copied();
-                let activity = app.factory_flow.activity_lines(run.map(|r| r.id));
+                let activity = app.factory_flow.activity_lines(run.map(|r| r.id))
+                    .or_else(||git_activity.get(&c.ticket.id).map(Vec::as_slice));
                 let inline = run.filter(|run| inline_activity(&app.factory_flow, run)).map(|run|
-                    (intent_run_role(run), last_lines(activity.unwrap_or_default(), ACTIVITY_ROWS)));
+                    (intent_run_role(run), last_lines(activity.unwrap_or_default(), ACTIVITY_ROWS)))
+                    .or_else(||show_activity.then(||git_activity.get(&c.ticket.id))
+                        .flatten().map(|lines|(crate::tr!("Git Merge"),lines.as_slice())));
                 let visual_activity = inline.map(|(role, lines)| (role.to_owned(), lines.to_vec()));
                 // Child bounds never contribute translated animation geometry to the scroll area.
                 let mut card_ui = ui.new_child(egui::UiBuilder::new().id_salt(("flow-card", c.ticket.id)).max_rect(rect));
@@ -1106,6 +1115,9 @@ fn overview_question_command<'a>(s: &'a Snapshot, ticket: &Ticket) -> Option<&'a
 fn overview_activity_run<'a>(s: &'a Snapshot, ticket: &Ticket) -> Option<&'a RunnerCommand> {
     if ticket.status.permits("accept") {
         return None;
+    }
+    if let Some(activity)=s.intent_integration_activity.get(&ticket.id) {
+        return activity.command.and_then(|id|s.commands.iter().find(|run|run.id==id));
     }
     current_intent_run(s, ticket).or_else(|| {
         // A newly assigned Implementer may not yet have reported OpenCode progress.

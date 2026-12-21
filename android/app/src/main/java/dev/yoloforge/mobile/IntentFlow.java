@@ -602,7 +602,22 @@ final class IntentFlow {
         return null;
     }
     JSONObject overviewActivityRun(JSONObject ticket){
+        if(permits(ticket,"accept"))return null;
+        JSONObject activity=overviewIntegrationActivity(ticket);
+        if(activity!=null)return find("commands",field(activity,"command"));
         return permits(ticket,"accept")?null:currentRun(ticket);
+    }
+    JSONObject overviewIntegrationActivity(JSONObject ticket){
+        return child(child(snapshot,"intent_integration_activity"),field(ticket,"id"));
+    }
+    List<String> overviewGitCommands(JSONObject ticket){
+        JSONObject activity=overviewIntegrationActivity(ticket);
+        if(activity==null||!field(activity,"command").isEmpty()||permits(ticket,"accept"))return List.of();
+        JSONArray commands=activity.optJSONArray("git_commands");
+        List<String> result=new ArrayList<>();
+        if(commands!=null)for(int i=Math.max(0,commands.length()-3);i<commands.length();i++)
+            if(!commands.optString(i).isBlank())result.add(commands.optString(i));
+        return result;
     }
     JSONObject currentRun(JSONObject ticket){
         if(state(ticket)==IntentState.Draft)return null;

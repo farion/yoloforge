@@ -3453,7 +3453,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         bindIntentTitle(body,ticket,false,card);
         TextView meta=label(this,actor+(model.isEmpty()?"":" · "+model),FLOW_META_SIZE,MUTED);truncate(meta);
         JSONObject activityRun=flow.overviewActivityRun(ticket);
-        boolean inlinePreview=preview&&activityRun!=null;
+        List<String> gitCommands=flow.overviewGitCommands(ticket);
+        boolean inlinePreview=preview&&(activityRun!=null||!gitCommands.isEmpty());
         if(!overview||inlinePreview){meta.setPadding(0,dp(4),0,0);card.addView(meta);}
         if(!overview)addIntentListPreview(card,intentPrompt(ticket));
         TextView footerText=overview?(inlinePreview?null:meta):intentListFooterText(ticket);
@@ -3462,7 +3463,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             previewPanel.setVisibility(View.GONE);
             LinearLayout.LayoutParams previewParams=new LinearLayout.LayoutParams(-1,-2);
             previewParams.topMargin=dp(8);card.addView(previewPanel,previewParams);
-            TextView agent=label(this,IntentFlow.runRole(activityRun),12,MUTED);
+            TextView agent=label(this,activityRun==null?"Git Merge":IntentFlow.runRole(activityRun),12,MUTED);
             previewPanel.addView(agent,new LinearLayout.LayoutParams(-1,-2));
             LinearLayout trail=new LinearLayout(this);trail.setOrientation(LinearLayout.VERTICAL);
             trail.setPadding(dp(6),dp(6),dp(6),dp(6));trail.setBackground(fill(this,android.graphics.Color.BLACK,5));
@@ -3474,7 +3475,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 line.setLines(1);line.setHorizontallyScrolling(true);line.setEllipsize(null);
                 trail.addView(line,new LinearLayout.LayoutParams(-1,-2));lines.add(line);
             }
-            loadOverviewText(flow,activityRun,new OverviewTarget(previewPanel,lines));
+            OverviewTarget target=new OverviewTarget(previewPanel,lines);
+            if(activityRun!=null)loadOverviewText(flow,activityRun,target);
+            else target.show(gitCommands.stream().map(line->new OpenCodeTranscript.PreviewLine(line,MUTED,false)).toList());
         }
         String milestones=addIntentMilestones(card,footerText,IntentFlow.state(ticket),flow.milestoneWorking(ticket));
         String promptPreview=detailPreview(intentPrompt(ticket));
