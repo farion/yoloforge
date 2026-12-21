@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 POLICY = "native-artifacts-v1"
@@ -97,7 +98,13 @@ def build(source, common, commit, product, env):
             # Keep the host Runner distinct from the deployment container:
             # their ABI and architecture need not match.
             build_env = dict(env, CARGO_TARGET_DIR=str(target), CARGO_INCREMENTAL="0")
-        subprocess.run(command, cwd=source, env=build_env, check=True)
+        # Git archives retain old commit timestamps. A shared target directory
+        # must not mistake an older/different snapshot for unchanged source.
+        # Refresh only the exported copy, never the user's checkout.
+        for path in source.rglob("*"):
+            if path.is_file() and not path.is_symlink():
+                os.utime(path, None)
+        subprocess.run(command, cwd=source, env=build_env, check=True, stdout=sys.stderr)
         destination.parent.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="publish-", dir=destination.parent) as raw:
             staged = Path(raw)
@@ -116,3 +123,27 @@ def build(source, common, commit, product, env):
             (staged / "receipt.json").write_text(json.dumps(receipt))
             os.replace(staged / "receipt.json", receipt_path)
         return receipt
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, required=True,
+                        help="Disposable exported source directory, not the working checkout")
+    parser.add_argument("--common", type=Path, required=True)
+    args = parser.parse_args()
+    tree = hashlib.sha256()
+    for path in sorted(args.source.rglob("*")):
+        relative = str(path.relative_to(args.source)).encode()
+        if path.is_symlink():
+            tree.update(b"link\0" + relative + b"\0" + os.readlink(path).encode() + b"\0")
+        elif path.is_file():
+            tree.update(b"file\0" + relative + b"\0")
+            tree.update(str(path.stat().st_mode & 0o777).encode() + b"\0")
+            tree.update(bytes.fromhex(digest(path)))
+    receipt = build(args.source, args.common, tree.hexdigest(), "server", dict(os.environ))
+    print(verify(receipt, tree.hexdigest(), "server"))
+
+
+if __name__ == "__main__":
+    main()

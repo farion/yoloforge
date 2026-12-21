@@ -61,7 +61,7 @@ def main():
         for product in products:
             artifacts[product] = release_native.build(source, common, commit, product, build_env)
 
-    options = {"release_build": True}
+    options = {"release_build": "native" in scopes}
     if products:
         env["YOLOFORGE_RELEASE_PACKAGES"] = " ".join(sorted({
             package for product in products for package in release_native.PRODUCTS[product]}))

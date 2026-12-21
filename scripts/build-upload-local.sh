@@ -43,7 +43,7 @@ else
     if [[ -n $local_tag ]]; then
         # A release is an immutable, fully verified snapshot. Factory may
         # integrate newer work into main while the release gate/build runs.
-            python3 "$root/scripts/release-check.py" "${gate[@]}" --require --commit "$source_ref"
+        python3 "$root/scripts/release-check.py" "${gate[@]}" --require --commit "$source_ref"
         git -C "$root" merge-base --is-ancestor "$source_ref" refs/heads/main || {
             printf 'Verified release %s is no longer reachable from main.\n' "$source_ref" >&2
             exit 1
@@ -83,33 +83,15 @@ else
     else
         # Developer packaging also uses the persistent builder, but must not
         # reuse immutable artifacts under HEAD when local source differs.
-        binaries=$(python3 - "$root/scripts" "$build/source" "$common" <<'PY'
-import hashlib
-import os
-from pathlib import Path
-import sys
-sys.path.insert(0, sys.argv[1])
-import release_native
-source = Path(sys.argv[2])
-tree = hashlib.sha256()
-for path in sorted(source.rglob("*")):
-    if path.is_file():
-        tree.update(str(path.relative_to(source)).encode() + b"\0")
-        tree.update(bytes.fromhex(release_native.digest(path)))
-# Build output goes to stderr; command substitution returns only the path.
-with os.fdopen(os.dup(1), "w") as output:
-    os.dup2(2, 1)
-    receipt = release_native.build(source, sys.argv[3], tree.hexdigest(), "server", dict(os.environ))
-    print(release_native.verify(receipt, tree.hexdigest(), "server"), file=output)
-PY
-)
+        binaries=$(python3 "$root/scripts/release_native.py" \
+            --source "$build/source" --common "$common")
     fi
 
-for kind in server runner; do
-    python3 "$build/source/scripts/package-release.py" --kind "$kind" --os linux \
-        --arch x86_64 --version "$version" --binaries "$binaries" \
-        --output "$build/packages"
-done
+    for kind in server runner; do
+        python3 "$build/source/scripts/package-release.py" --kind "$kind" --os linux \
+            --arch x86_64 --version "$version" --binaries "$binaries" \
+            --output "$build/packages"
+    done
     prefix=local-build
 fi
 
