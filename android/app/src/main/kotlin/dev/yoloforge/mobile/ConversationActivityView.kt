@@ -44,6 +44,7 @@ internal data class ConversationActivityState(
     val statusVisible: Boolean = false,
     val waveVisible: Boolean = false,
     val working: Boolean = false,
+    val intentState: IntentState? = null, val stateSince: Long = 0,
 )
 
 /** Native placement boundary only; the complete activity/status content is Compose. */
@@ -69,13 +70,14 @@ internal class ConversationActivityView(context: Context) : AbstractComposeView(
 
 @Composable
 internal fun ConversationActivityScreen(state: ConversationActivityState) {
+    val statusColor = intentWaitColor(state.intentState, state.stateSince, state.color)
     Column(Modifier.background(Color.Black)) {
         if (state.waveVisible || state.statusVisible) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (state.waveVisible) OpenCodeWave(state.working)
                 if (state.statusVisible) {
                     Text(
-                        state.label, color = Color(state.color), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        state.label, color = Color(statusColor), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = TextStyle(fontSize = 13.sp, platformStyle = PlatformTextStyle(includeFontPadding = false)),
                     )
                 }

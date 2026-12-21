@@ -350,7 +350,7 @@ public final class IntentFlowTest {
             assertEquals(states[i].code,working[i],flow.milestoneWorking(ticket));
         }
         ticket.put("status",IntentState.IntegrationQueued.code).put("execution_command","git");
-        assertTrue(flow.milestoneWorking(ticket));
+        assertFalse("A queued Intent must not animate from a stale accepted command",flow.milestoneWorking(ticket));
     }
 
     @Test public void intentMilestonesUseBlueOnlyForTheActiveStep(){
@@ -1303,7 +1303,7 @@ public final class IntentFlowTest {
                 case "inactive" -> MUTED;
                 case "ready" -> GREEN;
                 case "working" -> BLUE;
-                case "technical" -> AMBER;
+                case "technical" -> state.waitYellowAfterMs < 0 ? BLUE : AMBER;
                 case "user" -> PURPLE;
                 case "error" -> RED;
                 default -> throw new AssertionError("Unsupported shared tone: "+state.tone());

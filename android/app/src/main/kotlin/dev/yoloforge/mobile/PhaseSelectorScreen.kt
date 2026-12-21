@@ -30,7 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal data class PhasePill(val text: String = "", val color: Int = FactoryStyle.MUTED,
-    val icon: Int = 0, val visible: Boolean = false)
+    val icon: Int = 0, val visible: Boolean = false,
+    val intentState: IntentState? = null, val stateSince: Long = 0)
 
 /** Observable presentation, not an unattached native widget used as a state container. */
 internal class PhaseStatusState {
@@ -40,6 +41,11 @@ internal class PhaseStatusState {
         value = PhasePill(text, color, icon, true)
     }
     fun hide() { value = value.copy(visible = false) }
+    fun showIntent(text: String, ticket: org.json.JSONObject) {
+        val color = IntentFlow.intentColor(ticket)
+        value = PhasePill(text, color, FactoryStyle.labeledStatusIcon(text, color), true,
+            IntentFlow.state(ticket), ticket.optLong("state_changed_unix_ms"))
+    }
 }
 
 @Composable
@@ -62,7 +68,7 @@ internal fun PhaseSelectorScreen(entries: List<PhaseSelectorView.Entry>, pill: P
             }
         }
         Box(Modifier.weight(1f).padding(start = 8.dp).testTag("phase-status-slot"), contentAlignment = Alignment.CenterEnd) {
-            if (pill.visible) ComposeStatusPill(pill.text, pill.color,
+            if (pill.visible) ComposeStatusPill(pill.text, intentWaitColor(pill.intentState, pill.stateSince, pill.color),
                 Modifier.fillMaxWidth().testTag("phase-pill"), icon = pill.icon)
         }
     }

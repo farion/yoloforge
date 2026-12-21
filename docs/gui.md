@@ -352,7 +352,13 @@ den neutralen Stationsköpfen ab. Sie tragen Phosphor-Icon, blaue Ticket-ID-Pill
 Titel und farbig gefüllte Status-Pill. Das Projekt ergibt sich aus der Ticket-ID;
 sein vollständiger Name bleibt im Tooltip verfügbar. Die ID-Farbe kennzeichnet die
 Aufgabe, nicht ihren Status: Entwürfe sind violett markiert, eingereihte/aktive
-Aufgaben blau, Rückfragen und erforderliche Nutzeraktionen lila, Wartezustände gelb, Fehler rot und Erfolge grün.
+Aufgaben blau, Rückfragen und erforderliche Nutzeraktionen lila, Fehler rot und Erfolge grün.
+Intent-Wartezustände sind zunächst blau und nach 1/5/15 Minuten gemäß
+`shared/intent-states.tsv` gelb; Compaction-Abgleichen bleibt dauerhaft blau.
+Die ruhende Statusuhr unterscheidet blaues Warten von aktiver Agentenarbeit.
+Desktop und Android verwenden `state_changed_unix_ms`, nicht die letzte Aktualisierung;
+Wiederholungen desselben Wartens setzen den Beginn nicht zurück. Geöffnete Ansichten
+wechseln die Farbe lokal, ohne zusätzliche Status- oder externe Live-Abfragen.
 Der Spaltenkopf zählt alle Intents dieser Station im ausgewählten Projekt.
 Auf dem Desktop sind pro Station zunächst bis zu drei Karten sichtbar; der
 Stapel klappt alle übrigen Karten der Station auf. Auf Android lässt sich jede

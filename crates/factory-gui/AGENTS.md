@@ -137,7 +137,8 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Unicode-Zeichen als Icon-Ersatz. Icon-Aktionen erhalten lokalisierte Tooltips und
   zugängliche Namen. Icons nur einsetzen, wenn sie eine Funktion unterstützen.
   Die Statusuhr für Wartezustände ist im oberen Intent-Tab und in allen
-  Phasen-Tabs gelb, unabhängig davon, welcher Tab ausgewählt ist.
+  Phasen-Tabs zunächst blau und nach der Grenze im gemeinsamen Statusvertrag gelb;
+  Compaction-Abgleichen bleibt blau. Auswahl und Farbe ändern das ruhende Uhrsymbol nicht.
 - **Handlungsbedarf:** Wiederherstellungsaktionen und Factory-Rückfragen am
   betroffenen Intent anzeigen. Native OpenCode-Fragen bleiben in der Session.
   Fehlerdetails und Wiederherstellungsaktionen gehören in den scrollbaren

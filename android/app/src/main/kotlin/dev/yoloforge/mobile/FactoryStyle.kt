@@ -599,6 +599,8 @@ internal object FactoryStyle {
 
     @JvmStatic
     fun labeledStatusIcon(status: String?, color: Int): Int {
+        if (IntentState.entries.any { it.pillStatus == "technical" && (it.de == status || it.en == status) })
+            return R.drawable.ic_clock
         val acceptance = IntentState.WaitingAcceptance
         return if (color == PURPLE && (acceptance.de == status || acceptance.en == status))
             dev.yoloforge.mobile.R.drawable.ic_check_circle

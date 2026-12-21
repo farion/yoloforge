@@ -182,7 +182,7 @@ internal fun ActivityConversation.renderMessages() {
             var activityColor: Int
             var statusVisible: Boolean
             var waveVisible: Boolean
-            val working: Boolean
+            var working: Boolean
             if (direct != null) {
                 val command = IntentFlow.field(run, "id")
                 val queuedFollowup = sentSessionPrompts.entries.stream()
@@ -230,6 +230,7 @@ internal fun ActivityConversation.renderMessages() {
                     )
                 )
                 waveVisible = working || composerVisible
+                if (ticket != null && IntentFlow.state(ticket).pillStatus == "technical") working = false
             }
             if (interruptEscape.armed(IntentFlow.field(run, "id"), SystemClock.uptimeMillis())) {
                 waveVisible = false
@@ -244,7 +245,9 @@ internal fun ActivityConversation.renderMessages() {
                     details,
                     statusVisible,
                     waveVisible,
-                    working
+                    working,
+                    if (ticket != null && activityColor != FactoryStyle.PURPLE) IntentFlow.state(ticket) else null,
+                    ticket?.optLong("state_changed_unix_ms") ?: 0L,
                 )
             )
             val key = (provisional.toString() + "\n" + provisional.stream()
