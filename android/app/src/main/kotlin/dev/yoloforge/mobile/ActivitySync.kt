@@ -74,8 +74,8 @@ internal fun MainActivity.projectSync() {
     if (!separateSyncStatus() && !scopedView("metadata", "", "", false, "active", Runnable { projectSync() })) return
     if (syncPage !== page || syncPageProject != projectId) {
         sectionScreen("Synchronisierung", true, find("projects", projectId))
-        val header = CollectionContent(this).apply { tag = "sync-header-integrator" }
-        screenHeader.addView(header, LinearLayout.LayoutParams(dp(150), -2))
+        val header = AgentNavigationView(this).apply { tag = "sync-header-integrator" }
+        screenHeader.addView(header, LinearLayout.LayoutParams(dp(48), -2))
         syncPage = page
         syncPageProject = projectId
     }
@@ -84,21 +84,23 @@ internal fun MainActivity.projectSync() {
     refreshProjectSync()
 }
 
+internal fun MainActivity.renderSyncIntegrator() {
+    if (syncPage == null || syncPage !== page || section != Section.SYNC || syncPageProject != projectId) return
+    screenHeader.findViewWithTag<AgentNavigationView>("sync-header-integrator")?.apply {
+        agents = listOf(NavigationAgent("Integrator", R.drawable.ic_plugs_connected,
+            online && agentsMenuActions?.agents?.getOrNull(1)?.working == true))
+        blocked = if (online) null else "Keine Verbindung zur Factory."
+        open = {
+            val check = IntentFlow.child(IntentFlow.child(projectSyncStatus(projectId).state, "integration"), "check")
+            if (check != null) projectMerger(projectId!!, check.optLong("integration", -1)) else projectMerger(projectId!!)
+        }
+    }
+}
+
 internal fun MainActivity.renderProjectSync() {
     if (syncPage == null || syncPage !== page || section != Section.SYNC || syncPageProject != projectId) return
     updateHeaderProject(find("projects", projectId))
-    screenHeader.findViewWithTag<CollectionContent>("sync-header-integrator")?.show(listOf("Integrator")) {
-        ActionHelp("Integrator", if (online) null else "Keine Verbindung zur Factory.") {
-            androidx.compose.material3.TextButton(enabled = online, onClick = {
-                val check = IntentFlow.child(IntentFlow.child(projectSyncStatus(projectId).state, "integration"), "check")
-                if (check != null) projectMerger(projectId!!, check.optLong("integration", -1)) else projectMerger(projectId!!)
-            }) {
-                androidx.compose.material3.Icon(
-                    androidx.compose.ui.res.painterResource(R.drawable.ic_plugs_connected), null)
-                androidx.compose.material3.Text("Integrator")
-            }
-        }
-    }
+    renderSyncIntegrator()
     val content = page.findViewWithTag<CollectionContent>("sync-content") ?:
         collectionContent {}.apply { tag = "sync-content" }
     val project = projectId

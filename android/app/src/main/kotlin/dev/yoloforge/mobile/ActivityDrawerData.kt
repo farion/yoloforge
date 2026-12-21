@@ -68,10 +68,10 @@ internal fun MainActivity.renderAgentsMenu(buttons: AgentNavigationView, project
     val roles = listOf("engineer", "merger", "orchestrator", "memorizer", "supervisor")
     val sessions = records(agents?.optJSONArray("sessions"))
     buttons.agents = buttons.agents.mapIndexed { index, agent ->
-        agent.copy(working = online && project == projectId &&
-            sessions.any { it.optString("role") == roles[index] && it.optString("state") in listOf("accepted", "finalizing") })
+        agent.copy(working = navigationAgentWorking(online, project == projectId, roles[index], sessions))
     }
     buttons.blocked = if (online) null else "Keine Verbindung zur Factory."
+    if (syncPageProject == project) renderSyncIntegrator()
 }
 
 internal fun MainActivity.renderDirectsMenu(navigation: JSONObject?) {

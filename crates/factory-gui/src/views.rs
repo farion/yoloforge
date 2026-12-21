@@ -762,10 +762,12 @@ impl App {
                             }
                         } else if let Some(project) = self.settings.project.filter(|_| page == Page::Synchronization) {
                             let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let open = design::button(ui, egui::Button::new(format!("{} {}",
-                                    egui_phosphor::regular::PLUGS_CONNECTED, crate::tr!("Integrator")))
-                                    .min_size(egui::vec2(0.0, design::ICON_BUTTON_SIZE)), design::offline(self.online))
-                                    .on_hover_text(crate::tr!("Integrator öffnen"));
+                                let color = crate::project_agents::navigation_role_working(self, project, "merger")
+                                    .then(|| if self.factory_flow.animations_enabled() {
+                                        crate::connection_info::pulse_color(ui.ctx(), BLUE)
+                                    } else { BLUE });
+                                let open = design::status_icon_button(ui, egui_phosphor::regular::PLUGS_CONNECTED,
+                                    crate::tr!("Integrator öffnen"), design::offline(self.online), color);
                                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(breadcrumb));
                                 open
                             }).inner;
