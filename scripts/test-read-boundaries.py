@@ -266,6 +266,23 @@ class ReadBoundaries(unittest.TestCase):
             "WHERE project_id=i.project_id AND integration_sequence=i.sequence AND integration_step IS NULL",
             reads)
 
+    def test_integration_tile_reads_only_bounded_stored_activity_of_its_own_job(self):
+        body = function("crates/factoryd/src/store/desktop_reads.rs", "overview_integration_activity")
+        for expected in (
+            "i.project_id=t.project_id",
+            "i.command_id=COALESCE(owner.merge_source,parent.merge_source,owner.approved_publication_source,c.id)",
+            "project_id=i.project_id AND integration_sequence=i.sequence",
+            "integration_step IS NULL",
+            "ORDER BY sequence DESC LIMIT 3",
+            "FROM 1 FOR 321",
+        ):
+            self.assertIn(expected, body)
+        for forbidden in ("git::", "sync_repo(", "integration_progress(", "opencode"):
+            self.assertNotIn(forbidden, body)
+        migration = source("crates/factoryd/postgres/155_integration_preview_index.sql")
+        self.assertIn("project_merger_git_operations(project_id,integration_sequence,sequence DESC)", migration)
+        self.assertIn("WHERE integration_step IS NULL", migration)
+
     def test_release_history_is_bounded_and_does_not_transfer_logs(self):
         body = function("crates/factoryd/src/store/releases.rs", "release_overview_page")
         self.assertIn("release_metadata", body)
