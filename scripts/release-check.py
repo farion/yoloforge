@@ -43,6 +43,8 @@ def main():
             raise SystemExit("Release gate has not passed for " + commit)
         if not set(products).issubset(evidence.get("products", [])):
             raise SystemExit("Release gate has not built the selected products")
+        if not products and evidence.get("products"):
+            raise SystemExit("Select the products verified by this release gate")
         artifacts = evidence.get("artifacts", {})
         for product in products:
             release_native.verify(artifacts.get(product, {}), commit, product)

@@ -124,8 +124,8 @@ class NativeTests(unittest.TestCase):
 
     def test_container_image_is_pulled_only_when_missing(self):
         for missing in (False, True):
-            result = subprocess.CompletedProcess([], int(missing), stdout="image-sha\n")
-            found = subprocess.CompletedProcess([], 0, stdout="image-sha\n")
+            result = subprocess.CompletedProcess([], int(missing), stdout="image-sha linux/amd64\n")
+            found = subprocess.CompletedProcess([], 0, stdout="image-sha linux/amd64\n")
             with self.subTest(missing=missing), \
                     patch.object(native.subprocess, "run",
                                  side_effect=[result, found, found] if missing else [found]) as run:

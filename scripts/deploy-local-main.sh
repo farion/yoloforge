@@ -32,7 +32,10 @@ esac
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$root"
-gate=(--scope source --scope native)
+gate=(--scope source)
+if [[ ${YOLOFORGE_RELEASE_SERVER:-true} == true || ${YOLOFORGE_RELEASE_LOCAL_RUNNER:-false} == true ]]; then
+    gate+=(--scope native)
+fi
 if [[ ${YOLOFORGE_RELEASE_ANDROID:-true} == true ]]; then gate+=(--scope android); fi
 if [[ ${YOLOFORGE_RELEASE_SERVER:-true} == true ]]; then gate+=(--product server); fi
 if [[ ${YOLOFORGE_RELEASE_LOCAL_RUNNER:-false} == true ]]; then gate+=(--product local-runner); fi

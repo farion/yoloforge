@@ -41,7 +41,8 @@ done
 export YOLOFORGE_RELEASE_ANDROID=$play
 export YOLOFORGE_RELEASE_SERVER=$rs9tm
 export YOLOFORGE_RELEASE_LOCAL_RUNNER=$local_runner
-gate=(--scope source --scope native)
+gate=(--scope source)
+if [[ $rs9tm == true || $local_runner == true ]]; then gate+=(--scope native); fi
 if [[ $play == true ]]; then gate+=(--scope android); fi
 if [[ $rs9tm == true ]]; then gate+=(--product server); fi
 if [[ $local_runner == true ]]; then gate+=(--product local-runner); fi
@@ -52,7 +53,8 @@ if [[ -n $tag ]]; then
         die "Tag $tag fehlt im Factory-Release-Checkout. Der Factory-Tag-Abgleich muss den Tag vor dem Fortsetzen übertragen."
 fi
 
-tools=(cargo python3)
+tools=(python3)
+if [[ $rs9tm == true || $local_runner == true ]]; then tools+=(cargo); fi
 if [[ $rs9tm == true ]]; then tools+=(docker ssh scp); fi
 for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || die "Auf diesem Runner fehlt $tool. Installieren oder einen anderen Runner auswählen."

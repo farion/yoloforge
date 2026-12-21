@@ -27,16 +27,23 @@ def cache_root(common, env):
 def identity(product, env):
     if product == "server":
         image = env.get("YOLOFORGE_BUILD_IMAGE", "rust:1.98-bookworm")
-        command = ["docker", "image", "inspect", "--format", "{{.Id}}", image]
+        command = ["docker", "image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", image]
         result = subprocess.run(command, env=env, text=True, capture_output=True)
-        if result.returncode:
+        if result.returncode or not result.stdout.strip().endswith(" linux/amd64"):
             subprocess.run(["docker", "pull", "--platform", "linux/amd64", image],
-                           env=env, check=True)
+                           env=env, check=True, stdout=sys.stderr)
             result = subprocess.run(command, env=env, text=True, capture_output=True, check=True)
-        return {"builder": result.stdout.strip(), "platform": "linux/amd64"}
+        image_id, platform = result.stdout.strip().split()
+        if platform != "linux/amd64":
+            raise ValueError(f"Server build requires linux/amd64, not {platform}")
+        return {"builder": image_id, "platform": platform}
     return {
         "builder": subprocess.check_output(["rustc", "-vV"], env=env, text=True),
         "platform": os.uname().sysname + "/" + os.uname().machine,
+        "flags": {key: value for key, value in env.items()
+                  if key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTUP_TOOLCHAIN")
+                  or key.startswith(("CARGO_PROFILE_", "CARGO_TARGET_", "CARGO_BUILD_"))
+                  and key != "CARGO_TARGET_DIR"},
     }
 
 
