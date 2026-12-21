@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Cache {
     cursor: Option<(u64,u64)>,
     totals: ObservedTokenTotals,
+    samples: BTreeMap<CommandId,Vec<Sample>>,
 }
 
 #[derive(Clone)]
@@ -120,11 +121,20 @@ impl Store {
 
     pub fn refresh_token_totals(&self) -> Result<()> {
         let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Tokens);
-        let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
+        // Share reserved background capacity with the other projections, never
+        // occupy a foreground read slot while decoding historical measurements.
+        let Some(mut db)=self.0.try_projection() else {return Ok(());};
         let tx=db.read_transaction()?;
         let cursor=tx.query_row("SELECT COALESCE((SELECT MAX(sequence) FROM events),0),
             COALESCE((SELECT MAX(sequence) FROM archive_messages),0)",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        if self.5.read().map_err(|_|StoreError::Internal)?.cursor==Some(cursor) {return Ok(());}
+        let dirty=tx.prepare("SELECT command_id,revision FROM token_projection_work ORDER BY revision LIMIT 64")?
+            .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?)))?
+            .collect::<pg::Result<Vec<_>>>()?;
+        let (previous_cursor,mut samples)={
+            let cache=self.5.read().map_err(|_|StoreError::Internal)?;
+            if cache.cursor==Some(cursor) && dirty.is_empty() {return Ok(());}
+            (cache.cursor,cache.samples.clone())
+        };
         let mut owners=BTreeMap::<CommandId,BTreeSet<TicketId>>::new();
         let mut stmt=tx.prepare(ASSIGNMENTS)?;
         for row in stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))? {
@@ -134,39 +144,74 @@ impl Store {
         }
         let mut prompts=BTreeMap::new();
         let mut previous=BTreeMap::new();
-        let mut stmt=tx.prepare("SELECT c.id,a.continuation_previous FROM commands c
+        let mut identities=BTreeMap::new();
+        let mut stmt=tx.prepare("SELECT c.id,a.continuation_previous,s.project_id,
+                COALESCE(a.continuation_root,c.id),c.rowid FROM commands c
+            JOIN streams s ON s.id=c.stream_id
             LEFT JOIN command_agents a ON a.command_id=c.id WHERE c.kind='run_agent'")?;
-        for row in stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?)))? {
-            let (id,parent)=row?;
-            let id=id.parse().map_err(|_|StoreError::Internal)?;
+        for row in stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,
+            r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,u64>(4)?)))? {
+            let (id,parent,project,root,order)=row?;
+            let id:CommandId=id.parse().map_err(|_|StoreError::Internal)?;
             prompts.insert(agent_message_id(id),id);
             if let Some(parent)=parent {previous.insert(id,parent.parse().map_err(|_|StoreError::Internal)?);}
+            identities.insert(id,(project.parse().map_err(|_|StoreError::Internal)?,
+                root.parse().map_err(|_|StoreError::Internal)?,order));
         }
         inherit_owners(&mut owners,&previous);
+        let changed=dirty.iter().map(|(id,_)|id.clone()).collect::<Vec<_>>();
+        for id in &changed {
+            samples.remove(&id.parse::<CommandId>().map_err(|_|StoreError::Internal)?);
+        }
+        let filter=if previous_cursor.is_none() {""} else {" AND m.command_id=ANY($1::text[])"};
+        // Only startup reads the full archive. Later passes reload dirty command
+        // headers, including in-place corrections and deletions at old sequences.
+        if previous_cursor.is_none() || !changed.is_empty() {
         let sql=super::structured_storage::archive_header_query(
-            "SELECT DISTINCT ON (m.command_id,m.message_id)
+            &format!("SELECT DISTINCT ON (m.command_id,m.message_id)
                 s.project_id,COALESCE(a.continuation_root,c.id),c.id,c.rowid,
                 m.sequence,m.native_session,m.message_id,m.message_type,m.created_ms,
                 CASE WHEN m.tokens_present AND m.tokens_input+m.tokens_output<=18446744073709551615::numeric
                     THEN (m.tokens_input+m.tokens_output)::text END
              FROM archive_messages m JOIN commands c ON c.id=m.command_id
              JOIN streams s ON s.id=c.stream_id LEFT JOIN command_agents a ON a.command_id=c.id
-             WHERE m.message_type IN ('user','assistant')
+              WHERE m.message_type IN ('user','assistant'){filter}
              ORDER BY m.command_id,m.message_id,
                 (m.tokens_present AND m.tokens_input+m.tokens_output<=18446744073709551615::numeric) DESC,
-                m.sequence DESC");
+                 m.sequence DESC"));
         let mut stmt=tx.prepare(&sql)?;
-        let samples=stmt.query_map([],|r|Ok(Sample {
+        let values=if previous_cursor.is_none() {vec![]} else {params![changed]};
+        for sample in stmt.query_map(values,|r|Ok(Sample {
             project:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
             root:r.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
             command:r.get::<_,String>(2)?.parse().map_err(|_|pg::Error::Conversion)?,
             command_order:r.get(3)?,sequence:r.get(4)?,native_session:r.get(5)?,
             message:r.get(6)?,user:r.get::<_,String>(7)?=="user",created:r.get(8)?,
             tokens:r.get::<_,Option<String>>(9)?.map(|s|s.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
-        }))?.collect::<pg::Result<Vec<_>>>()?;
-        let totals=aggregate(samples,&owners,&prompts);
+        }))? {
+            let sample=sample?;
+            samples.entry(sample.command).or_default().push(sample);
+        }
+        }
+        // Command ownership can change without another native message.
+        samples.retain(|id,rows| {
+            let Some(&(project,root,order))=identities.get(id) else {return false;};
+            for sample in rows {sample.project=project;sample.root=root;sample.command_order=order;}
+            true
+        });
+        let totals=aggregate(samples.values().flatten().cloned().collect(),&owners,&prompts);
         tx.commit()?;
-        *self.5.write().map_err(|_|StoreError::Internal)?=Cache {cursor:Some(cursor),totals};
+        // Publish before acknowledging. A failed acknowledgement is harmless:
+        // the next pass replaces the same command samples instead of adding.
+        *self.5.write().map_err(|_|StoreError::Internal)?=Cache {cursor:Some(cursor),totals,samples};
+        if !dirty.is_empty() {
+            let ack=db.projection_ack_transaction()?;
+            for (id,revision) in dirty {
+                ack.execute("DELETE FROM token_projection_work WHERE command_id=$1 AND revision=$2",
+                    params![id,revision])?;
+            }
+            ack.commit()?;
+        }
         Ok(())
     }
 }

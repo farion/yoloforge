@@ -29,7 +29,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 153;
+pub const SCHEMA_VERSION: u32 = 154;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -647,6 +647,11 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=153")?;
             version=153;
         }
+        if version == 153 {
+            tx.execute_batch(include_str!("../postgres/154_token_projection_work.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=154")?;
+            version=154;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         tx.normalized_history.set(true);
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
@@ -1039,20 +1044,22 @@ impl Store {
         let tx = db.read_transaction()?;
         let commands = command_storage::list_select(
             &tx,
-            "SELECT c.id FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
-             WHERE c.runner_id=$1 AND (
-                 (c.kind='run_agent'
-                  AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=COALESCE(a.continuation_root,c.id))
-                  AND NOT EXISTS(SELECT 1 FROM commands newer LEFT JOIN command_agents na ON na.command_id=newer.id
-                      WHERE newer.runner_id=$1 AND newer.kind='run_agent'
-                        AND COALESCE(na.continuation_root,newer.id)=COALESCE(a.continuation_root,c.id)
-                        AND newer.rowid>c.rowid))
-                 OR (c.kind='prepare_workspace' AND c.state='succeeded'
-                  AND NOT EXISTS(SELECT 1 FROM commands newer
-                      WHERE newer.stream_id=c.stream_id AND newer.runner_id=$1
-                        AND newer.kind='prepare_workspace' AND newer.state='succeeded'
-                        AND newer.rowid>c.rowid))
-             ) ORDER BY c.rowid NULLS FIRST",
+            "WITH agents AS (
+                SELECT c.id,c.rowid,COALESCE(a.continuation_root,c.id) AS root,
+                    MAX(c.rowid) OVER(PARTITION BY COALESCE(a.continuation_root,c.id)) AS latest
+                FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
+                WHERE c.runner_id=$1 AND c.kind='run_agent'
+             ), workspaces AS (
+                SELECT c.id,c.rowid,MAX(c.rowid) OVER(PARTITION BY c.stream_id) AS latest
+                FROM commands c
+                WHERE c.runner_id=$1 AND c.kind='prepare_workspace' AND c.state='succeeded'
+             ), candidates AS (
+                SELECT id,rowid FROM agents a
+                WHERE (rowid=latest OR rowid IS NULL)
+                    AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=a.root)
+                UNION ALL
+                SELECT id,rowid FROM workspaces WHERE rowid=latest OR rowid IS NULL
+             ) SELECT id FROM candidates ORDER BY rowid NULLS FIRST",
             [runner.to_string()],
         )?;
         tx.commit()?;
