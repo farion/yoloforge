@@ -174,7 +174,7 @@ CREATE TABLE archive_native (
     "tokens_cache_write_real" REAL,
     "tokens_cache_write_negative_zero" INTEGER,
     "native_payload_state" INTEGER NOT NULL DEFAULT 0,
-    "metadata_payload_state" INTEGER NOT NULL DEFAULT 0,
+    "metadata_payload_state" INTEGER NOT NULL DEFAULT 0 CHECK(metadata_payload_state=0 OR metadata_state=0),
     "error_state" INTEGER NOT NULL DEFAULT 0,
     "error_type_state" INTEGER NOT NULL DEFAULT 0,
     "error_type_utf8" BLOB,

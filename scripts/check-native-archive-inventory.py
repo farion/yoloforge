@@ -54,6 +54,12 @@ for line in args.inventory.read_text().splitlines():
             if kind not in {"object","array","text","int","uint","float","bool","null"}:
                 unknown.append((path,tool,kind,count))
             continue
+    # Native message metadata is an open object; only its root object/null
+    # shape is fixed. Descendants share the codec's typed value contract.
+    if path.startswith("metadata."):
+        if kind not in {"object","array","text","int","uint","float","bool","null"}:
+            unknown.append((path,tool,kind,count))
+        continue
     if kind not in expected.get(path, set()):
         unknown.append((path, tool, kind, count))
 print(f"Observed nodes: {total}; tools: {', '.join(sorted(tool_names))}")
@@ -61,4 +67,4 @@ for row in unknown:
     print("UNSUPPORTED " + "|".join(row))
 if unknown:
     raise SystemExit(f"{len(unknown)} unsupported path/type combinations")
-print("All observed envelope fields and schema-independent tool payloads are supported.")
+print("All observed envelope fields, open message metadata and schema-independent tool payloads are supported.")

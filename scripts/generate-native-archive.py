@@ -88,6 +88,8 @@ build("archive_native",None,[],[],root)
 def q(values):return "&["+",".join('"'+x+'"' for x in values)+"]"
 def cells(name,kind):
     columns=[(name+"_state","smallint NOT NULL DEFAULT 0 CHECK ("+name+"_state BETWEEN 0 AND 3)")]
+    if name=="metadata_payload":
+        columns[0]=(columns[0][0],columns[0][1]+" CHECK(metadata_payload_state=0 OR metadata_state=0)")
     if kind in ["Text","ObjectText","NumberText"]:columns.append((name+"_utf8","bytea"))
     if kind=="Bool":columns.append((name+"_value","boolean"))
     if kind in ["Number","NumberText","ObjectNumber"]:
@@ -166,7 +168,8 @@ def runner_ddl():
         ddl.extend(f'"{p}" INTEGER NOT NULL CHECK("{p}">=0)' for p in positions)
         for _,c,k in columns:
             state=quoted(c+"_state")
-            ddl.append(f"{state} INTEGER NOT NULL DEFAULT 0")
+            exclusive=" CHECK(metadata_payload_state=0 OR metadata_state=0)" if c=="metadata_payload" else ""
+            ddl.append(f"{state} INTEGER NOT NULL DEFAULT 0{exclusive}")
             slots=[]
             if k in ["Text","ObjectText","NumberText"]:slots.append(("utf8","BLOB"))
             if k=="Bool":slots.append(("value","INTEGER"))

@@ -5,8 +5,9 @@
 //! Root `id` is supplied by the owning message header, not duplicated in TABLES.
 //! The owner stores its presence separately (`native_id_present` in Factory),
 //! because legacy internal captures can omit the native identity.
-//! Unknown envelope fields never disappear. Tool names, arguments, results and
-//! metadata are open and are preserved without per-tool adapters.
+//! Unknown envelope fields never disappear. Tool names, arguments, results,
+//! tool metadata and native message metadata are open and preserved as typed
+//! relational value rows, without per-tool or per-plugin adapters.
 //!
 //! Coverage boundary: the published V2 API leaves `Session.Message.Native`
 //! open. A read-only rs9tm schema-72 census confirms five native text attributes:

@@ -244,7 +244,7 @@ CREATE TABLE IF NOT EXISTS archive_native (
     CHECK((tokens_cache_write_state IN (0,1) AND num_nonnulls(tokens_cache_write_signed,tokens_cache_write_unsigned,tokens_cache_write_real)=0) OR (tokens_cache_write_state=2 AND num_nonnulls(tokens_cache_write_signed,tokens_cache_write_unsigned,tokens_cache_write_real)=1)),
     native_payload_state smallint NOT NULL DEFAULT 0 CHECK (native_payload_state BETWEEN 0 AND 3),
     CHECK(native_payload_state<=2),
-    metadata_payload_state smallint NOT NULL DEFAULT 0 CHECK (metadata_payload_state BETWEEN 0 AND 3),
+    metadata_payload_state smallint NOT NULL DEFAULT 0 CHECK (metadata_payload_state BETWEEN 0 AND 3) CHECK(metadata_payload_state=0 OR metadata_state=0),
     CHECK(metadata_payload_state<=2),
     error_state smallint NOT NULL DEFAULT 0 CHECK (error_state BETWEEN 0 AND 3),
     CHECK(error_state<=2),

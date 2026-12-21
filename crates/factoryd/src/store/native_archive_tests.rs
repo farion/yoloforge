@@ -135,7 +135,8 @@ fn migration_preserves_official_variants_and_native_scalar_representations() {
         json!({"id":"msg_h","type":"idle","outcome":"interrupted"}),
         json!({"id":"msg_i","type":"system","text":"rules","metadata":{"instruction":{"paths":["AGENTS.md"]}}}),
         json!({"id":"msg_j","type":"skill","skill":"s","name":"n","text":"t"}),
-        json!({"id":"msg_k","type":"synthetic","text":"t","description":""}),
+        json!({"id":"msg_k","type":"synthetic","text":"t","description":"","metadata":{
+            "agent":"merger","plugin":{"values":[null,{},[],true,u64::MAX,i64::MIN,-0.0,"\0λ"]}}}),
         json!({"id":"msg_l","type":"assistant","tokens":-1,"cost":"unknown","content":[],"native":null}),
         json!({"id":"msg_m"}),
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
@@ -166,7 +167,7 @@ fn missing_adapter_rolls_back_migration_and_preserves_every_original() {
     let mut db=legacy_database();
     let tx=db.transaction().unwrap();
     let valid=json!({"id":"msg_ok","type":"user","text":"keep\u{0}界"});
-    let unknown=json!({"id":"msg_unknown","type":"assistant","metadata":{"unregistered_provider":{"retain":[1,2]}}});
+    let unknown=json!({"id":"msg_unknown","type":"assistant","unregistered_envelope":{"retain":[1,2]}});
     let first=original(&tx,&valid);
     let second=original(&tx,&unknown);
     tx.commit().unwrap();
@@ -174,7 +175,7 @@ fn missing_adapter_rolls_back_migration_and_preserves_every_original() {
         let tx=db.transaction().unwrap();
         let error=migrate(&tx).unwrap_err().to_string();
         assert!(error.contains("cmd_archive") && error.contains("msg_unknown")
-            && error.contains("missing adapter") && error.contains("metadata.unregistered_provider"),"{error}");
+            && error.contains("missing adapter") && error.contains("message.unregistered_envelope"),"{error}");
     }
     let exists:bool=db.query_row("SELECT to_regclass('archive_native') IS NOT NULL",[],|r|r.get(0)).unwrap();
     assert!(!exists,"DDL and partial migration must roll back together");
@@ -196,7 +197,7 @@ fn runtime_update_and_recovery_keep_absent_null_empty_and_order() {
     tx.commit().unwrap();
     assert_eq!(load(&db,&[seq]).unwrap()[&seq],second);
     let tx=db.transaction().unwrap();
-    let unknown=json!({"id":"msg_runtime","metadata":{"unknown":"retain"}});
+    let unknown=json!({"id":"msg_runtime","unregistered_envelope":"retain"});
     assert!(super::super::update_archive_message(&tx,seq,"bad",&unknown,1).is_err());
     drop(tx);
     assert_eq!(load(&db,&[seq]).unwrap()[&seq],second);

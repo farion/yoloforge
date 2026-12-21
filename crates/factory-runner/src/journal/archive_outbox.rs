@@ -5,8 +5,8 @@
 //! `factory_core::native_archive::TABLES` contract: every scalar keeps its JSON
 //! presence (absent/null/present), UTF-8 scalar bytes are BLOBs so NUL survives,
 //! u64 numbers that SQLite cannot hold in a signed INTEGER are decimal TEXT, and
-//! every collection is a typed child relation. There is no generic value tree
-//! and no JSON column in this schema.
+//! every collection is a typed child relation. Open tool/native/metadata
+//! attributes use the shared typed value relations, never JSON columns.
 //!
 //! `archive_cursors` replaces the former `commands.archive_*` header columns.
 //! With `c` the command row and `a` its cursor row, the list predicates are:
@@ -1547,12 +1547,17 @@ mod tests {
         db.execute("INSERT INTO archive_native(command_id,message_ordinal,native_id_present,message_id,
             metadata_state,metadata_factory_command_state,metadata_factory_command_utf8)
             VALUES(?1,0,1,'legacy',2,2,?2)",params![id.to_string(),b"old".as_slice()]).unwrap();
+        db.execute("UPDATE archive_outbox SET batch_present=1,session_id='ses_legacy',revision='1',
+            captured_ms='1',final_scan_complete=1 WHERE command_id=?1",[id.to_string()]).unwrap();
         let tx=db.transaction().unwrap();
         migrate_metadata_payload(&tx).unwrap();
         migrate_metadata_payload(&tx).unwrap();
         tx.commit().unwrap();
         assert_eq!(load_native(&db,id).unwrap()[0].value,
             json!({"id":"legacy","metadata":{"factory_command":"old"}}));
+        let legacy=id;
+        let id=CommandId::new();
+        insert_command(&db,id);
         let mut original=record(id);
         let messages=vec![
             json!({"id":"msg_merger","type":"synthetic","text":"prompt","metadata":{
@@ -1567,8 +1572,13 @@ mod tests {
         tx.commit().unwrap();
         assert_eq!(db.query_row("SELECT metadata_state FROM archive_native WHERE command_id=?1 AND message_ordinal=0",
             [id.to_string()],|r|r.get::<_,i64>(0)).unwrap(),0,"metadata must not be duplicated");
+        assert!(db.execute("UPDATE archive_native SET metadata_state=2
+            WHERE command_id=?1 AND message_ordinal=0",[id.to_string()]).is_err(),
+            "the schema must reject simultaneous legacy and open metadata authorities");
         drop(db);
         let db=Connection::open(&path).unwrap();
+        assert_eq!(load(&db,legacy).unwrap().pending.unwrap().messages,
+            vec![json!({"id":"legacy","metadata":{"factory_command":"old"}})]);
         let restored=load(&db,id).unwrap().pending.unwrap().messages;
         assert!(factory_core::native_value_exact_eq(&json!(restored),&json!(messages)));
         assert_eq!(db.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check",[],|r|r.get::<_,i64>(0)).unwrap(),0);

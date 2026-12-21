@@ -11,6 +11,21 @@ GUI und Runner verwenden beim Server-Upgrade die bereits vorhandenen
 Main-Sync- und Release-Endpunkte. Ein neuer Tag-Endpunkt ist keine Voraussetzung
 für die Veröffentlichung des Updates oder den Release-Start.
 
+### Archivabfragen und native Nachrichten-Metadaten
+
+Factory-Schema 159 und Runner-Journal 36 erhalten freie native
+Nachrichten-Metadaten (einschließlich `metadata.agent`) als typisierte relationale
+Werte. Bisherige feste Metadaten-Spalten bleiben lesbar; neue Nachrichten speichern
+Metadaten nicht zusätzlich in diesen Spalten. Factory und Runner gemeinsam
+aktualisieren, damit beide denselben nativen Archivvertrag verwenden.
+
+Schema 160 ergänzt den partiellen Index für Root-Nachrichten einer Session.
+Archivcursor und paginierte Rohhistorien lesen jede Quell-Session getrennt mit
+einem indexgestützten Limit und führen erst danach die Ergebnisse zusammen.
+Leere oder ältere Sessions verursachen dadurch keinen globalen Archivscan.
+
+### Release-Builds
+
 Release-Builds verwenden persistente Cargo-/Build-Caches unter
 `FACTORY_PROJECT_CACHE/release-native` (außerhalb der Factory unter
 `<Git-Common-Dir>/release-native`). Container-Image-ID beziehungsweise native

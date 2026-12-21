@@ -675,7 +675,8 @@ impl Store {
             version=158;
         }
         if version == 158 {
-            structured_storage::ensure_metadata_payload(&tx)?;
+            structured_storage::ensure_metadata_payload(&tx)
+                .map_err(|error|anyhow::anyhow!("Native metadata preparation failed: {error:?}"))?;
             tx.execute_batch("UPDATE factory_schema SET version=159")?;
             version=159;
         }

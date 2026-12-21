@@ -2,6 +2,9 @@
 """Database/service-free architecture contracts for Factory UI read paths."""
 from pathlib import Path
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +30,23 @@ def function(path, name):
 
 
 class ReadBoundaries(unittest.TestCase):
+    def test_native_inventory_matches_open_message_metadata_without_opening_the_envelope(self):
+        scratch = "/tmp/opencode" if Path("/tmp/opencode").is_dir() else None
+        with tempfile.TemporaryDirectory(dir=scratch) as directory:
+            inventory = Path(directory) / "inventory.txt"
+            command = [sys.executable, str(ROOT / "scripts/check-native-archive-inventory.py"), str(inventory)]
+            inventory.write_text("metadata|-|object|1\nmetadata.agent|-|text|1\n"
+                                 "metadata.plugin|-|object|1\nmetadata.plugin.values|-|array|1\n"
+                                 "metadata.plugin.values.[]|-|float|1\n")
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for invalid in ("metadata|-|text|1\n", "unknown_envelope|-|object|1\n",
+                            "metadata.agent|-|unsupported-kind|1\n"):
+                inventory.write_text(invalid)
+                result = subprocess.run(command, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("UNSUPPORTED", result.stdout)
+
     def test_archive_cursors_never_scan_the_global_sequence_index(self):
         path = "crates/factoryd/src/store/desktop.rs"
         for name in ("scoped_conversation_window", "archive_window"):
@@ -279,7 +299,7 @@ class ReadBoundaries(unittest.TestCase):
             self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
         self.assertIn("pub const SCHEMA_VERSION: u32 = 160;", store)
         self.assertIn("if version == 158 {\n"
-                      "            structured_storage::ensure_metadata_payload(&tx)?;", store)
+                      "            structured_storage::ensure_metadata_payload(&tx)", store)
         self.assertIn('include_str!("../postgres/160_archive_root_sequence.sql")', store)
         for module in ("usage_totals", "statistics", "statistics_native"):
             self.assertIn(f"mod {module};", store)
