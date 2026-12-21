@@ -43,7 +43,9 @@ class NativeTests(unittest.TestCase):
                 self.assertIn("linux/amd64", command)
             else:
                 target = Path(kwargs["env"]["CARGO_TARGET_DIR"])
-                self.assertEqual(command[-2:], ["-p", "factory-runner"])
+                self.assertEqual(command[-4:], ["-p", "factory-runner", "--target", "fixture-host"])
+                target = target / "fixture-host"
+                target.mkdir(exist_ok=True)
             (target / "release").mkdir(exist_ok=True)
             for name in native.PRODUCTS[product]:
                 (target / "release" / name).write_bytes((name + str(len(calls))).encode())
@@ -116,7 +118,7 @@ class NativeTests(unittest.TestCase):
 
     def test_local_runner_build_uses_host_toolchain_and_only_runner(self):
         source, calls, run = self.fixture_build("local-runner")
-        with patch.object(native, "identity", return_value={"builder": "host-rustc"}), \
+        with patch.object(native, "identity", return_value={"builder": "host-rustc", "target": "fixture-host"}), \
                 patch.object(native.subprocess, "run", side_effect=run):
             receipt = native.build(source, self.directory, "a" * 40, "local-runner", self.env)
         self.assertEqual(calls[0][0], "cargo")

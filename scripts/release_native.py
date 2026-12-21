@@ -24,7 +24,7 @@ def cache_root(common, env):
     return base / "release-native"
 
 
-def identity(product, env):
+def identity(product, env, source=None):
     if product == "server":
         image = env.get("YOLOFORGE_BUILD_IMAGE", "rust:1.98-bookworm")
         command = ["docker", "image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", image]
@@ -37,8 +37,10 @@ def identity(product, env):
         if platform != "linux/amd64":
             raise ValueError(f"Server build requires linux/amd64, not {platform}")
         return {"builder": image_id, "platform": platform}
+    compiler = subprocess.check_output(["rustc", "-vV"], cwd=source, env=env, text=True)
+    host = next(line.removeprefix("host: ") for line in compiler.splitlines() if line.startswith("host: "))
     return {
-        "builder": subprocess.check_output(["rustc", "-vV"], env=env, text=True),
+        "builder": compiler, "target": host,
         "platform": os.uname().sysname + "/" + os.uname().machine,
         "flags": {key: value for key, value in env.items()
                   if key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTUP_TOOLCHAIN")
@@ -66,7 +68,7 @@ def build(source, common, commit, product, env):
     # Linux release runners: flock fences shared Cargo output and artifact
     # publication across concurrent releases. No daemon or test DB is needed.
     import fcntl
-    builder = identity(product, env)
+    builder = identity(product, env, source)
     key = hashlib.sha256(json.dumps([POLICY, product, builder], sort_keys=True).encode()).hexdigest()
     cache = cache_root(common, env) / key
     cache.mkdir(parents=True, exist_ok=True)
@@ -105,6 +107,7 @@ def build(source, common, commit, product, env):
             # Keep the host Runner distinct from the deployment container:
             # their ABI and architecture need not match.
             build_env = dict(env, CARGO_TARGET_DIR=str(target), CARGO_INCREMENTAL="0")
+            command.extend(["--target", builder["target"]])
         # Git archives retain old commit timestamps. A shared target directory
         # must not mistake an older/different snapshot for unchanged source.
         # Refresh only the exported copy, never the user's checkout.
@@ -115,8 +118,9 @@ def build(source, common, commit, product, env):
         destination.parent.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="publish-", dir=destination.parent) as raw:
             staged = Path(raw)
+            binaries = target / "release" if product == "server" else target / builder["target"] / "release"
             for name in PRODUCTS[product]:
-                shutil.copy2(target / "release" / name, staged / name)
+                shutil.copy2(binaries / name, staged / name)
             receipt = {
                 "policy": POLICY, "commit": commit, "product": product,
                 "builder": builder, "directory": str(destination),
