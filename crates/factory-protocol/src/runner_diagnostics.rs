@@ -49,7 +49,7 @@ impl Page {
         serde_json::to_vec(self).is_ok_and(|v| v.len() <= MAX_BYTES)
             && match self {
                 Self::Ok { lines, next_cursor, .. } => lines.len() <= MAX_LINES && next_cursor.len() <= 80,
-                Self::Error { code } => ["invalid_query", "invalid_cursor", "runner_restarted", "cursor_expired"].contains(&code.as_str()),
+                Self::Error { code } => ["invalid_query", "invalid_cursor", "runner_restarted", "process_restarted", "cursor_expired"].contains(&code.as_str()),
             }
     }
 }

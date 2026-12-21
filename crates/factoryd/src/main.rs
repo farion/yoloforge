@@ -1,3 +1,5 @@
+#[macro_use]
+mod process_logging;
 use anyhow::{ensure, Context, Result};
 use clap::Parser;
 use std::{env, net::SocketAddr, path::PathBuf};
