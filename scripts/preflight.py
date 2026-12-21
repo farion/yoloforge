@@ -31,14 +31,15 @@ POSTGRES_RUNNER_TESTS = (
 )
 
 
-def source_checks(verify_java=False):
+def source_checks():
     python = sys.executable
     return [
+        [python, "android/tools/check_kotlin_size.py"],
+        [python, "-m", "unittest", "discover", "-s", "android/tools", "-p", "test_*.py"],
         [python, "scripts/test-read-boundaries.py"],
         [python, "docs/api/generate.py", "--check"],
         [python, "-m", "unittest", "discover", "-s", "docs/api", "-p", "test_*.py"],
-        [python, "scripts/generate-intent-states.py", "--check",
-         *(["--verify-java"] if verify_java else [])],
+        [python, "scripts/generate-intent-states.py", "--check"],
     ]
 
 
@@ -85,7 +86,8 @@ def checks(scopes, target=None):
              "crates/factory-opencode/tests/statistics_runtime.test.mjs"],
         ])
     if "android" in scopes:
-        result.append((False, [python, "scripts/generate-intent-states.py", "--check", "--verify-java"]))
+        # Compiled Kotlin/Java interop and all shared states run in IntentStateContractTest.
+        result.append((False, [python, "scripts/generate-intent-states.py", "--check"]))
         result.append((False, [python, "scripts/check-android-signing.py"]))
         result.append((True, ["./gradlew", "--no-daemon", ":app:testDebugUnitTest",
                               ":app:assembleDebug", ":app:lintDebug"]))

@@ -32,7 +32,7 @@ Technik: [`design.rs`](../crates/factory-gui/src/design.rs) koppelt Sperre und E
 | Mehr Intent-Verlauf; nächste OpenCode-Seite | Der jeweilige Verlauf wird bereits geladen. |
 | Buttons unter Lade-Overlays | Das Overlay selbst nennt die laufende Operation: Anmeldung, Laden des Factory-Stands, Update-Suche/Download, Markieren ungelesener Meldungen, Laden von Benachrichtigungen/Diagnose/Ereignisdetails oder Archiv, Übermittlung eines gespeicherten Auftrags. |
 
-[`FactoryStyle.java`](../android/app/src/main/java/dev/yoloforge/mobile/FactoryStyle.java) lässt die Aktionen deaktiviert: nativer Maus-Tooltip, Zustandsbeschreibung ab API 30 und Tooltip beim langen Drücken aus der Ereignisbehandlung des übergeordneten Fensters. Das Lade-Overlay nimmt selbst den Tooltip an, statt Hover oder langes Drücken vom verdeckten Button zu erwarten. Die `setEnabled`-Aufrufe für Androids nicht sichtbare Zurück-Callbacks sind keine UI-Buttons.
+[`FactoryStyle.kt`](../android/app/src/main/kotlin/dev/yoloforge/mobile/FactoryStyle.kt) lässt die Aktionen deaktiviert: nativer Maus-Tooltip, Zustandsbeschreibung ab API 30 und Tooltip beim langen Drücken aus der Ereignisbehandlung des übergeordneten Fensters. Das Lade-Overlay nimmt selbst den Tooltip an, statt Hover oder langes Drücken vom verdeckten Button zu erwarten. Die `setEnabled`-Aufrufe für Androids nicht sichtbare Zurück-Callbacks sind keine UI-Buttons.
 
 ### Android: Nachweis der einzelnen Sperrzustände
 

@@ -1,7 +1,5 @@
 package dev.yoloforge.mobile;
 
-import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.text.Spanned;
 import android.text.style.ImageSpan;
 import android.view.View;
@@ -29,11 +27,12 @@ public final class OpenCodeDesktopParityTest {
             var rows=new LinearLayout(context);rows.setOrientation(LinearLayout.VERTICAL);
             var transcript=new OpenCodeTranscript(rows);
             transcript.factoryControl("handoff",question,command);
-            var block=(LinearLayout)rows.getChildAt(rows.getChildCount()-1);
+            var handoff=(TranscriptHandoffView)rows.getChildAt(rows.getChildCount()-1);
             assertEquals(context.getString(R.string.open_code_handoff_preparing,"Reviewer"),
-                ((TextView)block.getChildAt(0)).getText().toString());
-            assertEquals(FactoryStyle.PETROL,((TextView)block.getChildAt(0)).getCurrentTextColor());
+                handoff.textBlocks().get(0));
+            assertEquals(FactoryStyle.PETROL,handoff.previewLines().get(0).color());
             assertNotEquals(FactoryStyle.PURPLE,FactoryStyle.PETROL);
+            var block=new LinearLayout(context);
             for(boolean right:new boolean[]{false,true}){
                 if(right)FactoryStyle.markFactoryHandoff(block);else FactoryStyle.markFactoryOrder(block);
                 var bitmap=android.graphics.Bitmap.createBitmap(200,40,android.graphics.Bitmap.Config.ARGB_8888);
@@ -65,15 +64,20 @@ public final class OpenCodeDesktopParityTest {
                 int before=rows.getChildCount();
                 transcript.append(marker);
                 assertEquals("No second status message",before,rows.getChildCount());
-                var footer=(TextView)rows.getChildAt(before-1);
-                assertTrue(footer.getText().toString().startsWith("native-model"));
-                assertEquals(1,((Spanned)footer.getText()).getSpans(0,footer.length(),ImageSpan.class).length);
-                assertNotNull(footer.getContentDescription());
+                var footer=(TranscriptFooterView)rows.getChildAt(before-1);
+                assertTrue(footer.state().text().startsWith("native-model"));
+                assertEquals(1,spansInLastRow(rows));
+                assertTrue(footer.state().description(id->instrumentation.getTargetContext().getString(id))
+                    .contains(instrumentation.getTargetContext().getString(switch(outcome){
+                        case "succeeded" -> R.string.open_code_turn_completed;
+                        case "failed" -> R.string.open_code_turn_failed;
+                        default -> R.string.open_code_turn_interrupted;
+                    })));
                 transcript.append(json("""
                     {"type":"factory_publication","publication":{"outcome":"local"}}
                     """));
                 assertEquals("Publication still belongs to the answer footer",before,rows.getChildCount());
-                assertTrue(footer.getText().toString().contains("Änderungen übernommen"));
+                assertTrue(footer.state().text().contains("Änderungen übernommen"));
                 // A user prompt starts a new turn; never attach to an older answer.
                 transcript.append(json("{\"id\":\"next\",\"type\":\"user\",\"text\":\"Next\"}"));
                 transcript.append(marker);
@@ -81,7 +85,7 @@ public final class OpenCodeDesktopParityTest {
                 transcript.append(json("""
                     {"id":"future","type":"idle","outcome":"succeeded","time":{"created":2002},"future":"Preserve me"}
                     """));
-                assertTrue(((TextView)rows.getChildAt(rows.getChildCount()-1)).getText().toString().contains("Preserve me"));
+                assertTrue(((TranscriptPanelView)rows.getChildAt(rows.getChildCount()-1)).textBlocks().get(0).contains("Preserve me"));
             });
         }
     }
@@ -95,10 +99,11 @@ public final class OpenCodeDesktopParityTest {
         instrumentation.runOnMainSync(()->{
             var rows=new LinearLayout(instrumentation.getTargetContext());rows.setOrientation(LinearLayout.VERTICAL);
             new OpenCodeTranscript(rows).append(marker);
-            assertEquals(1,((Spanned)((TextView)rows.getChildAt(0)).getText())
-                .getSpans(0,((TextView)rows.getChildAt(0)).length(),ImageSpan.class).length);
-            var error=(LinearLayout)rows.getChildAt(rows.getChildCount()-1);
-            assertEquals("Original failure message",((TextView)error.getChildAt(1)).getText().toString());
+            var footer=(TranscriptFooterView)rows.getChildAt(0);
+            var preview=(Spanned)footer.previewText();
+            assertEquals(1,preview.getSpans(0,preview.length(),ImageSpan.class).length);
+            var error=(TranscriptNoticeView)rows.getChildAt(rows.getChildCount()-1);
+            assertTrue(error.textBlocks().contains("Original failure message"));
         });
     }
 
@@ -114,33 +119,29 @@ public final class OpenCodeDesktopParityTest {
             var rows=new LinearLayout(context);rows.setOrientation(LinearLayout.VERTICAL);
             var transcript=new OpenCodeTranscript(rows);
             transcript.append(shell);transcript.append(tool);transcript.finish(false);
-            var group=(LinearLayout)rows.getChildAt(0);
-            var toggle=(TextView)group.getChildAt(0);
+            var group=(TranscriptDisclosure)rows.getChildAt(0);
+            var toggle=(TranscriptDisclosureView)group.getChildAt(0);
             assertNull("No card, button fill or hover fill",toggle.getBackground());
-            assertEquals(Typeface.MONOSPACE,toggle.getTypeface());
             assertEquals(0,toggle.getMinimumHeight());
             assertEquals(0,toggle.getPaddingTop());assertEquals(0,toggle.getPaddingBottom());
             assertEquals(context.getResources().getQuantityString(R.plurals.open_code_commands,1,1)+", "+
-                context.getResources().getQuantityString(R.plurals.open_code_tools,1,1),toggle.getText().toString());
-            assertTrue(toggle.performClick());
+                context.getResources().getQuantityString(R.plurals.open_code_tools,1,1),group.state().getCaption().getText());
+            group.toggle();
             var details=(LinearLayout)group.getChildAt(1);
             assertEquals(View.VISIBLE,details.getVisibility());
             assertEquals(2,details.getChildCount());
             for(int i=0;i<2;i++){
-                var block=(LinearLayout)details.getChildAt(i);
-                assertEquals(FactoryStyle.CELL,((ColorDrawable)block.getBackground()).getColor());
-                assertEquals(FactoryStyle.dp(context,14),block.getPaddingStart());
-                assertEquals(" ",((TextView)block.getChildAt(0)).getText().toString());
-                assertEquals(" ",((TextView)block.getChildAt(block.getChildCount()-1)).getText().toString());
+                var block=details.getChildAt(i);
+                assertTrue(block instanceof ToolCardView);
                 assertEquals(-1,block.getLayoutParams().width);
             }
-            assertTrue(toggle.performClick());
+            group.toggle();
             assertEquals(View.GONE,details.getVisibility());
         });
     }
 
     private static int spansInLastRow(LinearLayout rows){
-        var text=((TextView)rows.getChildAt(rows.getChildCount()-1)).getText();
+        var text=((TranscriptFooterView)rows.getChildAt(rows.getChildCount()-1)).previewText();
         return ((Spanned)text).getSpans(0,text.length(),ImageSpan.class).length;
     }
     private static JSONObject json(String text){

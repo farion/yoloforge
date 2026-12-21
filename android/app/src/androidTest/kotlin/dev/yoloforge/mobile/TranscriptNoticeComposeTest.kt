@@ -1,0 +1,117 @@
+package dev.yoloforge.mobile
+
+import androidx.compose.ui.test.assertIsDisplayed
+
+import android.widget.LinearLayout
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class TranscriptNoticeComposeTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun retryDetailsAndTechnicalDialogExposeAllCapturedFieldsOnlyAfterExplicitActions() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val detail = "Connection lost while reading the response: ECONNRESET"
+        val error = JSONObject().put("type", "provider.transport").put("message", detail).put("status", 200)
+            .put("response", JSONObject().put("body", """{"error":{"code":"server_error","param":null}}"""))
+        val message = JSONObject().put("type", "assistant").put("id", "msg_retry").put("agent", "build")
+            .put("retry", JSONObject().put("attempt", 2).put("at", 1796677127832L).put("error", error))
+        val expanded = HashSet<String>()
+        compose.setContent {
+            AndroidView(factory = { hostContext ->
+                TranscriptNoticeView.create(hostContext, requireNotNull(TranscriptNoticeProjection.retry(message)), expanded, "retry")
+            })
+        }
+        val heading = context.getString(R.string.open_code_retry_scheduled, 2L)
+        assertEquals(Color(FactoryStyle.AMBER), layout(heading).layoutInput.style.color)
+        compose.onNodeWithText(detail).assertExists()
+        compose.onNodeWithText("provider.transport", substring = true).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.open_code_details)).performClick()
+        compose.onNodeWithText(context.getString(R.string.open_code_error_type, "provider.transport")).assertExists()
+        compose.onNodeWithText(context.getString(R.string.open_code_http_status, "200")).assertExists()
+        compose.onNodeWithText("server_error", substring = true).assertDoesNotExist()
+        compose.runOnIdle { assertTrue("retry" in expanded) }
+        compose.onNodeWithText(context.getString(R.string.open_code_open_technical_details)).performClick()
+        compose.onNodeWithText("id: msg_retry", substring = true).assertExists()
+        compose.onNodeWithText("at: 1796677127832", substring = true).assertExists()
+        compose.onNodeWithText("code: server_error", substring = true).assertExists()
+        compose.onNodeWithText("param: null", substring = true).assertExists()
+        compose.onNodeWithText(context.getString(R.string.open_code_close_technical_details)).performClick()
+        compose.onNodeWithText("code: server_error", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun modelTurnAndMarkerFailuresKeepTheExactIntentionalInterruptionContract() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val current = mutableStateOf(JSONObject())
+        compose.setContent {
+            AndroidView(
+                factory = { host -> LinearLayout(host).apply { orientation = LinearLayout.VERTICAL } },
+                update = { rows ->
+                    rows.removeAllViews()
+                    OpenCodeTranscript(rows).append(current.value)
+                },
+            )
+        }
+        for (interrupted in listOf(true, false)) {
+            val detail = if (interrupted) "Step interrupted" else "Connection interrupted: ECONNRESET"
+            val error = JSONObject().put("message", detail).put("type", "provider.transport").put("status", 200)
+            val marker = JSONObject().put("type", "idle").put("id", "idle_interrupt").put("time", JSONObject().put("created", 1))
+                .put("outcome", if (interrupted) "interrupted" else "failed").put("error", error)
+            for ((index, message) in listOf(
+                JSONObject().put("type", "assistant").put("error", error),
+                marker,
+                JSONObject().put("type", "assistant").put("_factory_turn_marker", marker),
+            ).withIndex()) {
+                compose.runOnIdle { current.value = message }
+                val heading = context.getString(
+                    if (interrupted) R.string.open_code_turn_interrupted
+                    else if (index == 0) R.string.open_code_model_request_failed else R.string.open_code_turn_failed,
+                )
+                assertEquals(Color(if (interrupted) FactoryStyle.MUTED else FactoryStyle.RED), layout(heading).layoutInput.style.color)
+                compose.onNodeWithText(detail).assertExists()
+                compose.onNodeWithText(context.getString(R.string.open_code_details)).performClick()
+                compose.onNodeWithText(context.getString(R.string.open_code_open_technical_details)).assertExists()
+            }
+        }
+    }
+
+    @Test
+    fun malformedRetryKeepsItsEntireOriginalPayloadAsTheVisiblePlainFallback() {
+        val message = JSONObject("""{"type":"assistant","id":"msg_retry","retry":{"attempt":"2","at":1796677127832,"error":{"type":"provider.transport","message":"native message"}}}""")
+        lateinit var rows: LinearLayout
+        compose.setContent {
+            AndroidView(factory = { context ->
+                LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    rows = this
+                    OpenCodeTranscript(this).append(message)
+                }
+            })
+        }
+        compose.runOnIdle {
+            assertEquals(1, rows.childCount)
+            assertEquals(message.toString(), (rows.getChildAt(0) as TranscriptPanelView).textBlocks().single())
+        }
+        compose.onNodeWithText(message.toString()).assertIsDisplayed()
+    }
+
+    private fun layout(text: String): TextLayoutResult {
+        val result = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
+        return result.single()
+    }
+}

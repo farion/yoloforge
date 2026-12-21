@@ -1,0 +1,151 @@
+package dev.yoloforge.mobile
+
+import android.widget.LinearLayout
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import java.util.function.IntConsumer
+
+class TranscriptPromptComposeTest {
+    @get:Rule val compose = createComposeRule()
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test
+    fun imageOnlySubmittedPromptKeepsMarkerAttachmentAndOnlyExplicitPreviewEventsTogether() {
+        val image = JSONObject().put("name", "Screenshot").put("data", "")
+        val content = SubmittedPromptContent.create(listOf(image), listOf("notes.txt"), null, null)
+        val width = mutableStateOf(220)
+        val calls = mutableListOf<Int>()
+        lateinit var rows: LinearLayout
+        compose.setContent {
+            Box(Modifier.width(width.value.dp)) {
+                AndroidView(factory = { owner ->
+                    LinearLayout(owner).apply {
+                        orientation = LinearLayout.VERTICAL
+                        rows = this
+                        OpenCodeTranscript(this).submittedPrompt("", FactoryStyle.MUTED, content, IntConsumer(calls::add), null)
+                    }
+                })
+            }
+        }
+        compose.onNodeWithContentDescription("Bild vergrößern: Screenshot").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Bild entfernen: Screenshot").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Datei entfernen: notes.txt").assertDoesNotExist()
+        compose.onNodeWithText("notes.txt").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(1, rows.childCount)
+            assertTrue(calls.isEmpty())
+            width.value = 600
+        }
+        val pixels = compose.onNodeWithTag("transcript-prompt").captureToImage().toPixelMap()
+        assertEquals(Color(FactoryStyle.MUTED), pixels[0, pixels.height / 2])
+        val markerWidth = FactoryStyle.dp(context, 6)
+        assertEquals(Color(FactoryStyle.MUTED), pixels[markerWidth - 1, pixels.height / 2])
+        assertEquals(Color(FactoryStyle.CELL), pixels[markerWidth, pixels.height / 2])
+        assertEquals(Color(FactoryStyle.CELL), pixels[pixels.width - 1, pixels.height / 2])
+        compose.onNodeWithContentDescription("Bild vergrößern: Screenshot").performClick()
+        compose.runOnIdle { assertEquals(listOf(0), calls) }
+    }
+
+    @Test
+    fun submittedDeliveryOnlyWritesWhenAnEnabledActionIsExplicitlyClicked() {
+        val delivery = JSONObject().put("actual", "queue").put("prompt_request_id", "original")
+            .put("operation_id", "original").put("error", "Original delivery error")
+        val content = SubmittedPromptContent.create(emptyList(), listOf("file.txt"), delivery, null)
+        val calls = mutableListOf<String>()
+        val prompt = TranscriptPromptUi.create("Submitted prompt", "", false, FactoryStyle.BLUE, content)
+        compose.setContent {
+            YoloTheme { TranscriptPromptScreen(prompt, false, {}, null, {}, calls::add) }
+        }
+        compose.onNodeWithText("Original delivery error").assertIsDisplayed()
+        compose.onNodeWithText("file.txt").assertIsDisplayed()
+        compose.runOnIdle { assertTrue(calls.isEmpty()) }
+        compose.onNodeWithContentDescription(context.getString(R.string.prompt_delivery_steer)).performClick()
+        compose.runOnIdle { assertEquals(listOf("steer"), calls) }
+    }
+
+    @Test
+    fun pendingAndOfflineActionsRemainDisabledAndExposeTheirReason() {
+        val snapshot = mutableStateOf(SubmittedPromptContent.create(emptyList(), emptyList(),
+            JSONObject().put("actual", "queue").put("pending", true), "offline"))
+        var actions = 0
+        compose.setContent { YoloTheme { SubmittedPromptScreen(snapshot.value, {}, { actions++ }) } }
+        val label = context.getString(R.string.prompt_delivery_cancel)
+        compose.onNodeWithContentDescription(label).assertIsNotEnabled()
+        compose.onNodeWithContentDescription(label).assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.StateDescription, context.getString(R.string.prompt_delivery_pending)))
+        compose.runOnIdle {
+            snapshot.value = SubmittedPromptContent.create(emptyList(), emptyList(),
+                JSONObject().put("actual", "queue"), "offline")
+        }
+        compose.onNodeWithContentDescription(label).assertIsNotEnabled()
+        compose.onNodeWithContentDescription(label).assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.StateDescription, "offline"))
+        compose.runOnIdle { assertEquals(0, actions) }
+    }
+
+    @Test
+    fun factoryExpansionKeepsOriginalAnchorAndSavedKeyWithoutHidingUserOrUnknownContent() {
+        val saved = mutableSetOf("unrelated")
+        lateinit var rows: LinearLayout
+        lateinit var prompt: TranscriptPromptView
+        compose.setContent {
+            AndroidView(factory = { owner ->
+                LinearLayout(owner).apply {
+                    orientation = LinearLayout.VERTICAL
+                    rows = this
+                    val spec = JSONObject().put("prompt", "Original\n\nFactory instructions").put("user_prompt", "Original")
+                    OpenCodeTranscript(this, spec, saved).append(
+                        JSONObject().put("type", "user").put("text", "Original\n\nFactory instructions"), "native-user")
+                    prompt = getChildAt(0) as TranscriptPromptView
+                }
+            })
+        }
+        compose.onNodeWithText("Original\n").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Factory Prompt · ausklappen").performClick()
+        compose.onNodeWithText("Factory instructions", substring = true).assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals("message/native-user/0", prompt.tag)
+            assertEquals(setOf("unrelated", "message/native-user/0"), saved)
+            assertTrue(prompt.factoryOpen())
+            assertEquals("Original", OpenCodeTranscript.previewLines(prompt).last().text().toString())
+        }
+        compose.onNodeWithContentDescription("Factory Prompt · einklappen").performClick()
+        compose.runOnIdle { assertEquals(setOf("unrelated"), saved) }
+        compose.onNodeWithText("Factory instructions", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun factoryOrderKeepsItsPetrolMarkerOnTheLeftRatherThanTheHandoffEdge() {
+        val prompt = TranscriptPromptUi.create("", "Factory-only instructions", true, FactoryStyle.PETROL, null)
+        compose.setContent {
+            YoloTheme { TranscriptPromptScreen(prompt, false, {}, null, {}, {}) }
+        }
+        compose.onNodeWithText(context.getString(R.string.factory_order_prompt)).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Factory Prompt · ausklappen").assertIsDisplayed()
+        val pixels = compose.onNodeWithTag("transcript-prompt").captureToImage().toPixelMap()
+        assertEquals(Color(FactoryStyle.PETROL), pixels[0, pixels.height / 2])
+        assertEquals(Color(FactoryStyle.FACTORY_BACKGROUND), pixels[pixels.width - 1, pixels.height / 2])
+    }
+}

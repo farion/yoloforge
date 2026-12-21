@@ -1,0 +1,56 @@
+package dev.yoloforge.mobile
+
+import android.annotation.SuppressLint
+import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.AbstractComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import kotlin.math.roundToInt
+import java.util.function.Consumer
+
+/** Composition/window anchor only. Selection and status are rendered together in Compose. */
+@SuppressLint("ViewConstructor")
+internal class PhaseSelectorView(context: Context, private val status: PhaseStatusState) : AbstractComposeView(context) {
+    data class Entry(
+        val title: String, val icon: Int, val color: Int, val selected: Boolean,
+        val open: Runnable?, val attempts: List<Entry>,
+    ) {
+        fun title() = title
+        fun icon() = icon
+        fun color() = color
+        fun selected() = selected
+        fun open() = open
+        fun attempts() = attempts
+    }
+
+    private var entries by mutableStateOf<List<Entry>>(emptyList())
+    private var selectorBounds: OverflowAnchorBounds? = null
+    init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
+    fun render(entries: List<Entry>) { this.entries = entries.toList() }
+    fun textBlocks(): List<String> {
+        val selected = entries.firstOrNull { it.selected } ?: entries.firstOrNull()
+        return (selected?.let { listOf(it.title, "Ansicht auswählen: ${it.title}") } ?: emptyList()) +
+            if (status.value.visible) listOf(status.value.text) else emptyList()
+    }
+
+    @Composable override fun Content() {
+        YoloTheme { PhaseSelectorScreen(entries, status.value, open = {
+            OverflowMenu.open(this, Consumer { populate(it, entries) }, selectorBounds)
+        }, positioned = { rect ->
+            selectorBounds = OverflowAnchorBounds(rect.left.roundToInt(), rect.top.roundToInt(),
+                rect.right.roundToInt(), rect.bottom.roundToInt())
+        }) }
+    }
+
+    private fun populate(menu: OverflowMenu, entries: List<Entry>) {
+        for (entry in entries) {
+            menu.choice(entry.title, entry.selected, entry.icon, entry.color, entry.open)
+            if (entry.open != null && entry.attempts.isNotEmpty())
+                menu.submenu("${entry.title} · Versuche",
+                    { populate(it, entries) }, { populate(it, entry.attempts) })
+        }
+    }
+}

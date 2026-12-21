@@ -1,0 +1,69 @@
+package dev.yoloforge.mobile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+internal data class PhasePill(val text: String = "", val color: Int = FactoryStyle.MUTED,
+    val icon: Int = 0, val visible: Boolean = false)
+
+/** Observable presentation, not an unattached native widget used as a state container. */
+internal class PhaseStatusState {
+    var value by mutableStateOf(PhasePill())
+        private set
+    fun show(text: String, color: Int, icon: Int = FactoryStyle.labeledStatusIcon(text, color)) {
+        value = PhasePill(text, color, icon, true)
+    }
+    fun hide() { value = value.copy(visible = false) }
+}
+
+@Composable
+internal fun PhaseSelectorScreen(entries: List<PhaseSelectorView.Entry>, pill: PhasePill, open: () -> Unit,
+    positioned: (Rect) -> Unit = {}) {
+    val selected = entries.firstOrNull { it.selected } ?: entries.firstOrNull()
+    Row(Modifier.fillMaxWidth().testTag("phase-strip").background(Color(FactoryStyle.SHELL)).padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).heightIn(min = 64.dp), contentAlignment = Alignment.CenterStart) {
+            if (selected != null) TextButton(onClick = open,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("phase-selector")
+                    .onGloballyPositioned { positioned(it.boundsInRoot()) }
+                    .background(Color(FactoryStyle.CELL), RoundedCornerShape(4.dp))
+                    .semantics { contentDescription = "Ansicht auswählen: ${selected.title}" }) {
+                if (selected.icon != 0) Icon(painterResource(selected.icon), null,
+                    Modifier.padding(end = 6.dp).size(18.dp).testTag("phase-icon"), tint = Color(selected.color))
+                Text(selected.title, Modifier.weight(1f), color = Color(FactoryStyle.TEXT), fontSize = 14.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(painterResource(R.drawable.ic_caret_down), null, Modifier.size(18.dp).testTag("phase-caret"), tint = Color(FactoryStyle.MUTED))
+            }
+        }
+        Box(Modifier.weight(1f).padding(start = 8.dp).testTag("phase-status-slot"), contentAlignment = Alignment.CenterEnd) {
+            if (pill.visible) ComposeStatusPill(pill.text, pill.color,
+                Modifier.fillMaxWidth().testTag("phase-pill"), icon = pill.icon)
+        }
+    }
+}

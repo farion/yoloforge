@@ -1,0 +1,82 @@
+package dev.yoloforge.mobile
+
+import org.json.JSONObject
+
+internal enum class SubmittedDeliveryAction(val wire: String, val label: Int, val icon: Int) {
+    QUEUE("queue", R.string.prompt_delivery_queue, R.drawable.ic_clock),
+    STEER("steer", R.string.prompt_delivery_steer, R.drawable.ic_caret_right),
+    INTERRUPT("interrupt", R.string.prompt_delivery_interrupt, R.drawable.ic_pause),
+    CANCEL("cancel", R.string.prompt_delivery_cancel, R.drawable.ic_trash),
+}
+
+internal data class SubmittedDelivery(
+    val mode: Int,
+    val actions: List<SubmittedDeliveryAction>,
+    val blocked: String?,
+    val pending: Boolean,
+    val error: String,
+)
+
+/** Immutable display snapshot; references, IDs and writes remain with the existing caller. */
+internal data class SubmittedPromptContent(
+    val images: List<ComposerAttachment>,
+    val files: List<String>,
+    val delivery: SubmittedDelivery?,
+) {
+    companion object {
+        @JvmStatic
+        fun create(images: List<JSONObject>, files: List<String>, delivery: JSONObject?, blocker: String?): SubmittedPromptContent {
+            val status = delivery?.let {
+                val actual = it.optString("actual")
+                val canChange = PromptDelivery.canChange(
+                    actual, it.optBoolean("pending"), it.optString("operation_id"), it.optString("prompt_request_id"),
+                )
+                SubmittedDelivery(
+                    when (actual) {
+                        "queue", "preparing" -> R.string.prompt_mode_queue
+                        "interrupting" -> R.string.prompt_mode_interrupting
+                        else -> R.string.prompt_mode_steer
+                    },
+                    SubmittedDeliveryAction.entries.filter { action -> action.wire in PromptDelivery.actions(actual) },
+                    blocker, !canChange,
+                    if (it.isNull("error")) "" else it.optString("error"),
+                )
+            }
+            return SubmittedPromptContent(
+                images.mapIndexed { index, image -> ComposerAttachment(index, image.optString("name", "Bild"), image.optString("data")) },
+                files.toList(), status,
+            )
+        }
+    }
+}
+
+/** Keeps the existing literal/Markdown decision and spacing independently of composition. */
+internal data class TranscriptPromptUi(
+    val text: String,
+    val instructions: String,
+    val factoryOrder: Boolean,
+    val marker: Int,
+    val submitted: SubmittedPromptContent?,
+    val body: List<RichTranscriptBlock>,
+    val markdown: Boolean,
+    val literal: String,
+    val factoryCode: List<RichTranscriptBlock>,
+) {
+    val background: Int get() = if (factoryOrder) FactoryStyle.FACTORY_BACKGROUND else FactoryStyle.CELL
+    val empty: Boolean get() = text.isEmpty() && instructions.isEmpty() && submitted == null
+
+    companion object {
+        @JvmStatic
+        fun create(text: String, instructions: String, factoryOrder: Boolean, marker: Int, submitted: SubmittedPromptContent?): TranscriptPromptUi {
+            val markdown = TranscriptMarkdown.isPromptMarkdown(text)
+            return TranscriptPromptUi(
+                text, instructions, factoryOrder, marker, submitted,
+                if (markdown) TranscriptRichTextProjection.markdown(text) else emptyList(), markdown,
+                (if (instructions.isEmpty()) "\n" else "") + text + if (submitted == null) "\n" else "",
+                if (instructions.isEmpty()) emptyList() else listOf(
+                    RichTranscriptBlock.Code(TranscriptCode.project(instructions, "", false), FactoryStyle.MUTED, false),
+                ),
+            )
+        }
+    }
+}

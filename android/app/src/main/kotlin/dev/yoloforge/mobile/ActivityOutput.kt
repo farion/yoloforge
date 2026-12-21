@@ -1,0 +1,187 @@
+package dev.yoloforge.mobile
+
+import android.content.DialogInterface
+import android.graphics.Typeface
+import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import dev.yoloforge.mobile.IntentDraftState.Companion.key
+import dev.yoloforge.mobile.IntentSessionContext.read
+import dev.yoloforge.mobile.MainActivity.Work
+import dev.yoloforge.mobile.ModelLabels.label
+import dev.yoloforge.mobile.OpenCodeTranscript
+import dev.yoloforge.mobile.OpenCodeTranscript.ToolKey
+import dev.yoloforge.mobile.ProjectAutomation.TimelineEntry
+import dev.yoloforge.mobile.ProjectUsage.read
+import dev.yoloforge.mobile.PromptDelivery.target
+import java.util.concurrent.Callable
+import java.util.function.BiConsumer
+import java.util.function.BooleanSupplier
+import java.util.function.Consumer
+import org.json.JSONObject
+
+internal fun MainActivity.toolLinks(source: String): BiConsumer<ToolKey, OpenCodeTranscript.Activity> {
+    return BiConsumer { key, activity ->
+        if (toolOutput != null) toolOutput!!.dismiss()
+        val opened = ToolOutputDialog(this, source, key, activity)
+        toolOutput = opened
+        opened.setOnDismissListener(DialogInterface.OnDismissListener { d ->
+            if (toolOutput == opened) toolOutput = null
+        })
+        opened.show()
+    }
+}
+
+internal fun MainActivity.fileLinks(source: String?): Consumer<String> {
+    return Consumer { target ->
+        val dialog = FilePreviewDialog(
+            this, target, BooleanSupplier { !isFinishing() && !isDestroyed() },
+            Runnable { toast(getString(R.string.open_code_file_failed)) })
+        dialog.show()
+        val client: Api
+        try {
+            client = api()
+        } catch (unavailable: Exception) {
+            dialog.failed()
+            return@Consumer
+        }
+        dialog.load(
+            Callable {
+                client.request(
+                    "POST",
+                    "/v1/commands/" + source + "/file-preview",
+                    JSONObject().put("target", target)
+                )
+            })
+    }
+}
+
+internal fun MainActivity.openNativeScript(entry: TimelineEntry) {
+    if (nativeScriptOutput != null) nativeScriptOutput!!.dismiss()
+    val opened = NativeScriptOutputDialog(this, entry)
+    nativeScriptOutput = opened
+    opened.setOnDismissListener(DialogInterface.OnDismissListener { d ->
+        if (nativeScriptOutput == opened) nativeScriptOutput = null
+    })
+    opened.show()
+}
+
+internal fun MainActivity.openValidation(run: JSONObject) {
+    loadValidationLog(run.optString("project"), run.optString("id"))
+}
+
+internal fun MainActivity.showValidation(run: JSONObject) {
+    if (validationOutput != null) validationOutput!!.dismiss()
+    val opened = ValidationOutputDialog(
+        this, run, BooleanSupplier { online },
+        ValidationOutputDialog.Reader { project, id -> api().array("/v1/projects/" + project + "/validations?run=" + id) })
+    validationOutput = opened
+    opened.setOnDismissListener(DialogInterface.OnDismissListener { d ->
+        if (validationOutput == opened) validationOutput = null
+    })
+    opened.show()
+}
+
+internal fun MainActivity.intentLogRow(
+    target: LinearLayout,
+    row: JSONObject,
+    expanded: MutableSet<String>
+) {
+    val message = row.optString("message")
+    val key = "intent-log/" + row.optLong("sequence")
+    val title = date(row.optLong("created_unix_ms")) + " · " + message
+    val details = ProjectAutomation.intentLog(row, message)
+    if (details!!.trim { it <= ' ' }
+            .isEmpty() || details!!.trim { it <= ' ' } == message.trim { it <= ' ' }) {
+        collectionContent(target, listOf(title)) { FactoryTimelineScreen(title, false) }.tag = key
+        return
+    }
+    automationBlock(target, key, title, details!!, FactoryStyle.PETROL, expanded, false, null)
+}
+
+internal fun MainActivity.automationBlock(
+    target: LinearLayout,
+    key: String,
+    title: String,
+    details: String,
+    statusColor: Int,
+    expanded: MutableSet<String>,
+    statusBadge: Boolean = true,
+    fetchFull: Runnable? = null
+): View {
+    val content = AutomationPreview.from(title, details, statusBadge)
+    val full: (() -> Unit)? = if (content.cut || fetchFull != null)
+        { { if (fetchFull != null) fetchFull.run() else showAutomationLog(title, details) } } else null
+    return collectionContent(target, listOf(title, content.preview)) {
+        AutomationBlockScreen(key, title, content, statusColor, expanded, getString(R.string.factory_full_log), full)
+    }.apply { tag = key }
+}
+
+internal fun MainActivity.loadValidationLog(project: String?, run: String) {
+    if (!online) {
+        toast(getString(R.string.validation_log_offline))
+        return
+    }
+    val started = generation
+    try {
+        val client = api()
+        background(MainActivity.Work background@{
+            try {
+                for (result in records(client.array("/v1/projects/" + project + "/validations?run=" + run))) {
+                    if (run != result.optString("id")) continue
+                    ui(Runnable ui@{ if (generation == started) showValidation(result) })
+                    return@background
+                }
+                ui(Runnable ui@{ if (generation == started) toast(getString(R.string.validation_log_read_failed)) })
+            } catch (failure: Exception) {
+                Log.w("YoloForge", "Validation log read failed", failure)
+                ui(Runnable ui@{ if (generation == started) toast(getString(R.string.validation_log_read_failed)) })
+            }
+        })
+    } catch (failure: Exception) {
+        toast(getString(R.string.validation_log_read_failed))
+    }
+}
+
+internal fun MainActivity.loadGitLog(project: String?, sequence: Long, title: String) {
+    if (!online) {
+        toast(getString(R.string.validation_log_offline))
+        return
+    }
+    val started = generation
+    try {
+        val client = api()
+        background(MainActivity.Work {
+            try {
+                val result = client.request(
+                    "GET",
+                    "/v1/projects/" + project + "/merger/git/" + sequence,
+                    null
+                )
+                val details = ProjectAutomation.gitLog(
+                    result,
+                    getString(R.string.git_output_not_recorded),
+                    getString(R.string.git_output_empty),
+                    getString(R.string.git_output_truncated)
+                )
+                ui(Runnable ui@{ if (generation == started) showAutomationLog(title, details) })
+            } catch (failure: Exception) {
+                Log.w("YoloForge", "Git log read failed", failure)
+                ui(Runnable ui@{ if (generation == started) toast(getString(R.string.git_log_read_failed)) })
+            }
+        })
+    } catch (failure: Exception) {
+        toast(getString(R.string.git_log_read_failed))
+    }
+}
+
+internal fun MainActivity.showAutomationLog(title: String, details: String) {
+    AutomationLogDialog(this, title, details).show()
+}
+
+internal fun MainActivity.projectEngineerHeader(header: LinearLayout) {
+    val project = projectId
+    navigationIcon(header, R.drawable.ic_hard_hat, "Project Engineer",
+        if (online) null else "Keine Verbindung zur Factory.") { openProjectEngineer(project) }
+}
