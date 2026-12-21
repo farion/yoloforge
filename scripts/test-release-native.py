@@ -136,6 +136,38 @@ class NativeTests(unittest.TestCase):
                 if missing:
                     self.assertEqual(run.call_args_list[1].args[0][:2], ["docker", "pull"])
 
+    def test_wrong_cached_container_architecture_is_replaced_before_building(self):
+        wrong = subprocess.CompletedProcess([], 0, stdout="wrong linux/arm64\n")
+        correct = subprocess.CompletedProcess([], 0, stdout="image-sha linux/amd64\n")
+        with patch.object(native.subprocess, "run", side_effect=[wrong, correct, correct]) as run:
+            self.assertEqual(native.identity("server", self.env)["builder"], "image-sha")
+            self.assertEqual(run.call_args_list[1].args[0][:2], ["docker", "pull"])
+
+    def test_cache_lock_is_held_during_the_build(self):
+        import fcntl
+        source, _, run = self.fixture_build()
+
+        def locked(command, **kwargs):
+            lock_path, = Path(self.directory).rglob("build.lock")
+            with lock_path.open("a") as another:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(another, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return run(command, **kwargs)
+
+        with patch.object(native, "identity", return_value={"builder": "image-sha"}), \
+                patch.object(native.subprocess, "run", side_effect=locked):
+            native.build(source, self.directory, "a" * 40, "server", self.env)
+
+    def test_android_only_gate_does_not_build_native_programs(self):
+        with patch.object(release, "git", side_effect=["a" * 40, self.directory]), \
+                patch.object(preflight, "check_commit", return_value=0) as check, \
+                patch.object(native, "build") as build, \
+                patch("sys.argv", ["release-check.py", "--scope", "source", "--scope", "android"]), \
+                patch("sys.stdout", new_callable=io.StringIO):
+            release.main()
+        self.assertFalse(check.call_args.kwargs["release_build"])
+        build.assert_not_called()
+
     def test_gate_selects_products_builds_after_tests_and_requires_exact_artifacts(self):
         commit = "a" * 40
         source, _, _ = self.fixture_build()

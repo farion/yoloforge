@@ -57,6 +57,7 @@ def main():
         return
     proof.unlink(missing_ok=True)
     env = preflight.check_environment()
+    env.pop("YOLOFORGE_RELEASE_PACKAGES", None)
     artifacts = {}
 
     def build_products(source, build_env):
