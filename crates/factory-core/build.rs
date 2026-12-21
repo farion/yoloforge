@@ -90,7 +90,25 @@ fn main() {
         assert_eq!(statuses.len(),1,"Every Intent needs exactly one pill status: {}",row[0]);
         code.push_str(&format!("Self::{}=>{:?},",row[1],statuses[0]));
     }
-    code.push_str("}}\n/// Number of fulfilled Intent milestones, including skipped integration when no Git changes are needed.\n\
+    code.push_str("}}\npub const fn wait_yellow_after_ms(self)->Option<u64> {match self {");
+    let mut waits=BTreeSet::new();
+    for seconds in [60,300,900] {
+        for variant in setting(&format!("wait_yellow_{seconds}")).split(',') {
+            assert!(variants.contains(variant) && waits.insert(variant));
+            code.push_str(&format!("Self::{variant}=>Some({}),",seconds*1000));
+        }
+    }
+    for variant in setting("wait_always_blue").split(',') {
+        assert!(variants.contains(variant) && waits.insert(variant));
+    }
+    assert_eq!(waits,setting("pill_technical").split(',').collect());
+    code.push_str("_=>None}}\n");
+    code.push_str("pub fn presentation_status(self,since:u64,now:u64)->&'static str {
+        if self.pill_status()!=\"technical\" {return self.pill_status();}
+        if self.wait_yellow_after_ms().is_some_and(|limit|now.saturating_sub(since)>=limit) {
+            \"technical\"
+        } else {\"waiting\"}
+    }\n/// Number of fulfilled Intent milestones, including skipped integration when no Git changes are needed.\n\
         pub const fn completed_milestones(self)->usize {match self {");
     for row in &rows {
         let progress=[0,2,3,4,5].into_iter().filter(|count|

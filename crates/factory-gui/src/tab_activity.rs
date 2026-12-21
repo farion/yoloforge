@@ -124,7 +124,7 @@ pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
     let session = summary.map_or(Idle, |summary| summary.session);
     let pending = app.online && app.tab_prompt_pending_for(index, target.root);
     if let Some(intent) = summary.and_then(|summary| summary.intent_status) {
-        let color = crate::views::intent_pill_color(intent);
+        let color = crate::views::intent_wait_color(intent, summary.unwrap().intent_state_changed_unix_ms);
         let label = if summary.is_some_and(|summary| summary.awaiting_title)
             && crate::model::intent_analyzing_state(intent) && intent.pill_status() == "working" {
             crate::tr!("Analysiere Intent")
@@ -249,8 +249,8 @@ mod tests {
         let request = ready_read(&mut app);
         let active = target(&app, &app.tabs[0], server(&app));
         let queued = target(&app, &app.tabs[1], server(&app));
-        let running = TabStatus { direct: None, intent_status: None, awaiting_title: false, session: TabSessionStatus::Working };
-        let waiting = TabStatus { direct: None, intent_status: Some(TicketState::Backlog), awaiting_title: true, session: TabSessionStatus::Idle };
+        let running = TabStatus { intent_state_changed_unix_ms: 0, direct: None, intent_status: None, awaiting_title: false, session: TabSessionStatus::Working };
+        let waiting = TabStatus { intent_state_changed_unix_ms: 0, direct: None, intent_status: Some(TicketState::Backlog), awaiting_title: true, session: TabSessionStatus::Idle };
         receive(&mut app, request, vec![(active, running.clone()), (queued, waiting)]);
         let before = [icon(&app, 0), icon(&app, 1)];
         assert!(before[0].2);
@@ -302,7 +302,7 @@ mod tests {
         let request = ready_read(&mut app);
         let status_target = app.tab_activity.tabs[0];
         assert_eq!(status_target.root, CommandId(intent.0));
-        let running = TabStatus { direct: None, intent_status: Some(TicketState::InProgress), awaiting_title: false, session: TabSessionStatus::Working };
+        let running = TabStatus { intent_state_changed_unix_ms: 0, direct: None, intent_status: Some(TicketState::InProgress), awaiting_title: false, session: TabSessionStatus::Working };
         receive(&mut app, request, vec![(status_target, running.clone())]);
         let before = icon(&app, 0);
         assert!(before.2);
@@ -341,7 +341,7 @@ mod tests {
         let ctx = app.backend.context().clone();
         poll(&mut app, &ctx);
         let request = app.tab_activity.request;
-        let working = TabStatus { direct: None, intent_status: None, awaiting_title: false, session: TabSessionStatus::Working };
+        let working = TabStatus { intent_state_changed_unix_ms: 0, direct: None, intent_status: None, awaiting_title: false, session: TabSessionStatus::Working };
         receive(&mut app, old_request, vec![(old, working.clone())]);
         assert!(app.tab_activity.statuses.is_empty());
         receive(&mut app, request, vec![(current, working)]);
@@ -378,6 +378,7 @@ mod tests {
                 _=>factory_protocol::interactive::InteractiveState::Idle,
             };
             receive(&mut app, request, vec![(key, TabStatus {
+                intent_state_changed_unix_ms: 0,
                 direct: Some(factory_protocol::desktop_reads::DirectTabActivity {command_id:direct.current_command_id,state}),
                 intent_status: None,
                 awaiting_title: false, session })]);
@@ -410,6 +411,7 @@ mod tests {
             command.agent_progress = Some(factory_protocol::directs::startup_progress(command,
                 "runner_wait", detail));
             receive(&mut app, request, vec![(key, TabStatus {
+                intent_state_changed_unix_ms: 0,
                 direct: Some(factory_protocol::desktop_reads::DirectTabActivity {
                     command_id:direct.current_command_id,
                     state:factory_protocol::interactive::InteractiveState::Paused,
@@ -422,6 +424,7 @@ mod tests {
             let s=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
             s.directs[0].queue_wait=Some(factory_protocol::directs::DirectQueueWait::Publication);
             receive(&mut app,request,vec![(key,TabStatus {
+                intent_state_changed_unix_ms: 0,
                 direct:Some(factory_protocol::desktop_reads::DirectTabActivity {command_id:direct.current_command_id,
                     state:factory_protocol::interactive::InteractiveState::Finalizing}),
                 intent_status:None,awaiting_title:false,session})]);
@@ -431,9 +434,32 @@ mod tests {
         }
         prompt_accepted(&mut app,direct.id);
         assert!(direct_status(&app,0).is_none());
-        receive(&mut app,request,vec![(key,TabStatus {direct:None,intent_status:None,
+        receive(&mut app,request,vec![(key,TabStatus {intent_state_changed_unix_ms:0,direct:None,intent_status:None,
             awaiting_title:false,session:TabSessionStatus::Idle})]);
         assert!(direct_status(&app,0).is_none(),"A pre-write response cannot undo a new prompt receipt");
+    }
+
+    #[test]
+    fn wait_summary_carries_time_and_stays_a_clock_on_every_selected_tab() {
+        let mut app = crate::tests::fixture();
+        let intent = app.snapshot.as_ref().unwrap().tickets[0].id;
+        app.view_intent(intent);
+        let request = ready_read(&mut app);
+        let key = app.tab_activity.tabs[0];
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        for &state in factory_core::TicketState::ALL.iter().filter(|s| s.pill_status() == "technical") {
+            for since in [now, 1, now] {
+                receive(&mut app, request, vec![(key, TabStatus {
+                    intent_status: Some(state), intent_state_changed_unix_ms: since,
+                    awaiting_title: false, session: TabSessionStatus::Working, direct: None,
+                })]);
+                let expected = if since == now || state.wait_yellow_after_ms().is_none() { BLUE } else { AMBER };
+                let shown = icon(&app, 0);
+                assert_eq!((shown.0, shown.1, shown.2),
+                    (egui_phosphor::regular::CLOCK, expected, false), "{state:?}");
+                assert_eq!(app.tab_activity.request, request);
+            }
+        }
     }
 
     #[test]
@@ -486,7 +512,7 @@ mod tests {
         let key = target(&app, &app.tabs[0], server(&app));
         // A delayed native execution status must never dismiss user attention.
         for session in [TabSessionStatus::Idle, TabSessionStatus::Done, TabSessionStatus::Working] {
-            receive(&mut app, request, vec![(key, TabStatus { direct: None, intent_status: None,
+            receive(&mut app, request, vec![(key, TabStatus { intent_state_changed_unix_ms: 0, direct: None, intent_status: None,
                 awaiting_title: false, session })]);
             for pending in [true, false, true] {
                 Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].decision_pending = pending;
@@ -544,7 +570,7 @@ mod tests {
         app.queued_session_prompts.insert((direct.id, 1), (None, Some(next.id),
             crate::conversation::SubmittedPrompt::new("Hallo erneut", std::iter::empty())));
         for session in [TabSessionStatus::Idle, TabSessionStatus::Done] {
-            receive(&mut app, request, vec![(key, TabStatus { direct: None, intent_status: None, awaiting_title: false, session })]);
+            receive(&mut app, request, vec![(key, TabStatus { intent_state_changed_unix_ms: 0, direct: None, intent_status: None, awaiting_title: false, session })]);
             check(&mut app, crate::tr!("Antwort wird vorbereitet …"), BLUE, true);
         }
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -555,7 +581,7 @@ mod tests {
         let command = s.commands.iter_mut().find(|c| c.id == next.id).unwrap();
         command.state = CommandState::Succeeded;
         command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
-        receive(&mut app, request, vec![(key, TabStatus { direct: None, intent_status: None,
+        receive(&mut app, request, vec![(key, TabStatus { intent_state_changed_unix_ms: 0, direct: None, intent_status: None,
             awaiting_title: false, session: TabSessionStatus::Working })]);
         check(&mut app, crate::tr!("Bereit"), GREEN, false);
     }
@@ -649,6 +675,7 @@ mod tests {
         let request = ready_read(&mut app);
         let active = target(&app, &app.tabs[0], server(&app));
         receive(&mut app, request, vec![(active, TabStatus {
+            intent_state_changed_unix_ms: 0,
             direct: Some(factory_protocol::desktop_reads::DirectTabActivity {command_id:Some(root),
                 state:factory_protocol::interactive::InteractiveState::Working}),
             intent_status: None, awaiting_title: false, session: TabSessionStatus::Working,
@@ -678,6 +705,7 @@ mod tests {
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state=CommandState::Succeeded;
         check(&mut app, crate::tr!("Bereit"), false);
         receive(&mut app, request, vec![(active, TabStatus {
+            intent_state_changed_unix_ms: 0,
             direct: None, intent_status: None, awaiting_title: false, session: TabSessionStatus::WaitingRunner,
         })]);
         check(&mut app, crate::tr!("Bereit"), false);

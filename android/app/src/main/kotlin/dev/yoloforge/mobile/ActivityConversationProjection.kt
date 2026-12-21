@@ -108,10 +108,8 @@ internal fun ActivityConversation.update(
                     if (online && namedIntent != null) flow.implementationStartupLabel(namedIntent) else null
                 val starting = startup != null && startup == status
                 val headerActivity =
-                    if (starting) PhaseStatus.WORKING else if (namedIntent != null && flow.conversationColor(
-                            run,
-                            ticket
-                        ) == FactoryStyle.BLUE
+                    if (starting) PhaseStatus.WORKING else if (namedIntent != null &&
+                        IntentFlow.state(namedIntent).pillStatus == "working"
                     )
                         flow.headerActivity(
                             namedIntent,
@@ -151,7 +149,7 @@ internal fun ActivityConversation.update(
                     clarificationDrafts.clear()
                     if (namedIntent != null) {
                         bindIntentTitle(screenHeading!!, namedIntent, true)
-                        if (headerActivity == null) titleStatus!!.show(status, flow.conversationColor(run, ticket))
+                        if (headerActivity == null) titleStatus!!.showIntent(status, namedIntent)
                         else titleStatus!!.show(
                             if (headerActivity == PhaseStatus.WORKING) status else getString(headerActivity.label),
                             headerActivity.color, headerActivity.icon)

@@ -246,6 +246,7 @@ internal fun MainActivity.intentCard(
     val state = WorkCard(
         title = MainActivity.intentTitle(ticket), reference = ticketReference(ticket),
         status = flow.status(ticket).orEmpty(), color = statusColor,
+        intentState = IntentFlow.state(ticket), stateSince = ticket.optLong("state_changed_unix_ms"),
         description = TokenTotals.intentTooltip(snapshot, ticket, flow.statusDescription(ticket).orEmpty()),
         tokens = if (overview) "" else TokenTotals.intent(snapshot, ticket),
         preview = if (overview) "" else IntentFlow.listPreview(intentPrompt(ticket)).orEmpty(),

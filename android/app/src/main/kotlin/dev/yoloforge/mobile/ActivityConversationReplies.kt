@@ -78,7 +78,8 @@ internal fun ActivityConversation.updatePhaseTabs(flow: IntentFlow, owner: JSONO
                         .map<String> { choice -> choice!!.run().optString("id") }
                         .collect(Collectors.joining(","))
                 }
-                .collect(Collectors.joining("/")) + statuses + orchestratorStatus + integrationStatus
+                .collect(Collectors.joining("/")) + statuses + orchestratorStatus + integrationStatus +
+                "/" + IntentFlow.field(owner, "status") + "/" + IntentFlow.field(owner, "state_changed_unix_ms")
             if (key == phaseKey) return
             phaseKey = key
             phaseStrip!!.setVisibility(if (showTabs) View.VISIBLE else View.GONE)
@@ -174,7 +175,11 @@ internal fun ActivityConversation.updatePhaseTabs(flow: IntentFlow, owner: JSONO
                         )
                     } else null,
                     emptyList()))
-            phaseStrip!!.render(entries)
+            fun timed(entry: PhaseSelectorView.Entry): PhaseSelectorView.Entry = entry.copy(
+                intentState = if (entry.icon == R.drawable.ic_clock && owner != null) IntentFlow.state(owner) else null,
+                stateSince = owner?.optLong("state_changed_unix_ms") ?: 0L,
+                attempts = entry.attempts.map { timed(it) })
+            phaseStrip!!.render(entries.map { timed(it) })
 
         }
     }
