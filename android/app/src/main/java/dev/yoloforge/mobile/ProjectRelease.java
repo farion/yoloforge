@@ -28,14 +28,9 @@ final class ProjectRelease {
         JSONObject config=IntentFlow.child(runner,"configuration");
         return "ready".equals(IntentFlow.field(config,"state"))?IntentFlow.child(config,"definition"):null;
     }
-    static List<JSONObject> matchingRunners(List<JSONObject> runners,JSONObject pinned){
-        List<JSONObject> result=new ArrayList<>();
-        for(JSONObject runner:runners){
-            JSONObject candidate=definition(runner);
-            if(candidate!=null&&IntentFlow.field(pinned,"script").equals(IntentFlow.field(candidate,"script"))
-                &&IntentFlow.field(pinned,"manifest_blob").equals(IntentFlow.field(candidate,"manifest_blob")))result.add(runner);
-        }
-        return result;
+    static boolean sameDefinition(JSONObject pinned,JSONObject candidate){
+        return candidate!=null&&IntentFlow.field(pinned,"script").equals(IntentFlow.field(candidate,"script"))
+            &&IntentFlow.field(pinned,"manifest_blob").equals(IntentFlow.field(candidate,"manifest_blob"));
     }
     static JSONObject refreshedForm(JSONObject previous,JSONObject next,JSONObject values)throws JSONException{
         JSONObject refreshed=new JSONObject(next.toString());

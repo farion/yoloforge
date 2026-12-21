@@ -270,8 +270,6 @@ impl Store {
     pub(crate) fn release_overview_page(&self,id:ProjectId,runners:Vec<AvailableRunner>,before:Option<RequestId>) -> Result<Overview> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let p = project(&db, id)?;
-        let verified_head = db.query_row("SELECT head FROM project_sync WHERE project_id=$1",
-            [id.to_string()], |r| r.get::<_,Option<String>>(0)).optional()?.flatten();
         let mut rows = super::catalog_storage::release_metadata(
             &db,
             "WHERE project_id=$1 AND ($2::text IS NULL OR rowid<
@@ -286,11 +284,7 @@ impl Store {
             handoffs:super::project_checks::handoffs(&db,id,true)?,
             validations:super::project_checks::runs_metadata(&db,id,through)?,
             busy: p.paused || busy(&db, id)?,
-            runners: runners
-                .into_iter()
-                .filter(|r| release_checkout(&p) == r.checkout
-                    && pinned_commit(&r.checks.commit, verified_head.as_deref()).is_some())
-                .collect(),
+            runners,
             history: rows,
         };
         if let Some(through) = through { trim_engineer_timeline(&mut overview, through); }

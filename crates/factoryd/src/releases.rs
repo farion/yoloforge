@@ -97,7 +97,26 @@ fn stateless_release_dispatch_bridges_closed_poll_exactly_once() {
     assert!(!slot.fresh());
 }
 
-fn available(registry: &Registry, runners: &Runners, project: ProjectId) -> Vec<AvailableRunner> {
+// The picker describes online Runners, not release listener/checkout readiness.
+// Observations supply form metadata only; they never decide list membership.
+fn online_runners(registry: &Registry, runners: &Runners, project: ProjectId) -> Vec<AvailableRunner> {
+    registry.entries.iter().filter(|(_, entry)| entry.connection() == ConnectionState::Online)
+        .map(|(id, entry)| {
+            let observation = runners.get(id).into_iter().flat_map(|slot| &slot.observations)
+                .find(|observation| observation.checkout.project == project);
+            AvailableRunner {
+                id: *id,
+                name: entry.input.name.clone(),
+                configuration: observation.map_or(Configuration::Missing, |o| o.configuration.clone()),
+                checkout: observation.map_or(Checkout { project, branch: String::new(), path: PROJECT_CHECKOUT.into() },
+                    |o| o.checkout.clone()),
+                checks: observation.map_or_default(|o| o.checks.clone()),
+                agent_ready: matches!(entry.input.opencode, OpenCodeStatus::Ready { .. }),
+            }
+        }).collect()
+}
+
+fn dispatchable(registry: &Registry, runners: &Runners, project: ProjectId) -> Vec<AvailableRunner> {
     runners
         .iter()
         .filter_map(|(id, listening)| {
@@ -146,7 +165,7 @@ pub(super) async fn overview(State(app): State<App>, Path(project): Path<Project
     axum::extract::Query(query): axum::extract::Query<HistoryQuery>) -> Response {
     let runners = app.releases.lock().await;
     let registry = app.registry.read().await;
-    let choices = available(&registry, &runners, project);
+    let choices = online_runners(&registry, &runners, project);
     drop(registry);
     drop(runners);
     db_call(RequestId::new(), move || {
@@ -175,7 +194,7 @@ async fn start_admission(app: App, project: ProjectId, body: Start) -> Response 
     loop {
         let mut listeners = app.releases.lock().await;
         let registry = app.registry.read().await;
-        let candidates = available(&registry, &listeners, project)
+        let candidates = dispatchable(&registry, &listeners, project)
             .into_iter()
             .filter_map(|r| Some((listeners.get(&r.id)?.registration, r)))
             .collect();
@@ -362,7 +381,7 @@ async fn dispatch_engineer_release(app: &App,runner: RunnerId) {
     let projects=listeners.get(&runner).map(|slot|slot.observations.iter()
         .map(|o|o.checkout.project).collect::<Vec<_>>()).unwrap_or_default();
     for project in projects {
-        let choices=available(&registry,&listeners,project);
+        let choices=dispatchable(&registry,&listeners,project);
         let Some((release_runner,definition))=choices.iter().find_map(|r|match &r.configuration {
             Configuration::Ready(definition)=>Some((r.id,definition.clone())),_=>None,
         }) else {continue;};

@@ -4472,7 +4472,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 :definition==null?"Der Projekt-Engineer richtet das Release-Skript automatisch ein oder wartet auf einen geeigneten Runner.":null;
             actionAvailability(newReleaseButton,blocked,"Neues Release");
             newReleaseButton.setOnClickListener(v->{
-                if(blocked==null)releaseEditor(project,definition,ProjectRelease.matchingRunners(runners,definition));
+                if(blocked==null)releaseEditor(project,definition,runners);
             });
         }
         if(!failed){
@@ -4579,12 +4579,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     .put("attributes",values);
                 readRelease(releasesPath(project),fresh->{
                     List<JSONObject> current=records(fresh.optJSONArray("runners"));
-                    if(!current.isEmpty()&&ProjectRelease.matchingRunners(current,definition).isEmpty()){
+                    if(!current.isEmpty()&&current.stream().map(ProjectRelease::definition)
+                        .noneMatch(candidate->ProjectRelease.sameDefinition(definition,candidate))){
                         JSONObject updated=current.stream().map(ProjectRelease::definition).filter(Objects::nonNull).findFirst().orElse(null);
                         if(updated==null){toast("Das bestätigte Release-Skript oder Manifest fehlt oder ist ungültig.");return;}
                         try{
                             JSONObject form=ProjectRelease.refreshedForm(definition,updated,values);
-                            releaseEditor(project,form,ProjectRelease.matchingRunners(current,updated),back,
+                            releaseEditor(project,form,current,back,
                                 selectedRunner==null?null:runners.get(selectedRunner.getSelectedItemPosition()).optString("id"));
                             toast("Release-Konfiguration aktualisiert. Bitte die erhaltenen Eingaben prüfen und erneut starten.");
                         }catch(Exception invalid){toast("Release-Manifest konnte nicht aktualisiert werden.");}
@@ -7028,7 +7029,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             List<JSONObject> runners=records(data.optJSONArray("runners"));
             JSONObject definition=runners.stream().map(ProjectRelease::definition).filter(Objects::nonNull).findFirst().orElse(null);
             if(definition==null){toast("Kein erreichbarer Runner meldet eine gültige Release-Konfiguration.");return;}
-            releaseEditor(project,definition,ProjectRelease.matchingRunners(runners,definition),()->directSession(direct));
+            releaseEditor(project,definition,runners,()->directSession(direct));
         },ignored->message("Release-Daten konnten nicht geladen werden."));
     }
 

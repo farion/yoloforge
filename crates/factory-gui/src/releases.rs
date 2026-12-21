@@ -762,7 +762,6 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
     let ready = overview
         .into_iter()
         .flat_map(|o| o.runners.iter())
-        .filter(|r| configuration(r) == Some(&draft.definition))
         .cloned()
         .collect::<Vec<_>>();
     let (close, submit) = compact_dialog(
