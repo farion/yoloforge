@@ -254,6 +254,7 @@ class ReadBoundaries(unittest.TestCase):
             (153, 154, "token_projection_work"),
             (154, 155, "integration_preview_index"),
             (155, 156, "release_duration"),
+            (156, 157, "factory_merger_internal_failure"),
         ):
             history = ('            tx.execute_batch(include_str!("../postgres/156_release_duration_history.sql"))?;\n'
                        if current == 156 else "")
