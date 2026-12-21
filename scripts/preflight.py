@@ -43,7 +43,7 @@ def source_checks():
     ]
 
 
-def checks(scopes, target=None):
+def checks(scopes, target=None, *, packages=None):
     python = sys.executable
     cargo = ["cargo"]
     target_args = ["--target", target] if target else []
@@ -63,11 +63,13 @@ def checks(scopes, target=None):
             [python, "scripts/test-cargo-paths.py"],
             [python, "scripts/test-install-rtk.py"],
             [*CORE_RUST_CHECK, *target_args],
-            [*cargo, "check", "--locked", "--workspace", "--all-targets", *target_args],
+             [*cargo, "check", "--locked",
+              *([arg for package in packages for arg in ("-p", package)] if packages else ["--workspace"]),
+              "--all-targets", *target_args],
             [*cargo, "test", "--locked", "--no-fail-fast", *target_args,
               "-p", "factory-core", "-p", "factory-protocol", "-p", "factory-platform",
               "-p", "factory-client-core", "-p", "factory-opencode",
-              "-p", "factory-cli", "-p", "factory-gui", "--all-targets"],
+               *([] if packages else ["-p", "factory-cli", "-p", "factory-gui"]), "--all-targets"],
             [*cargo, "test", "--locked", *target_args, "-p", "factory-runner",
              "--bin", "factory-runner", "--",
              *[arg for name in POSTGRES_RUNNER_TESTS for arg in ("--skip", name)]],
@@ -248,7 +250,9 @@ def report_product_failure(env):
 def run_checks(source, scopes, target, env):
     failed = []
     product_failures = []
-    for android, command in checks(scopes, target):
+    packages = env.get("YOLOFORGE_RELEASE_PACKAGES", "").split()
+    plan = checks(scopes, target, packages=packages) if packages else checks(scopes, target)
+    for android, command in plan:
         label = shlex.join(command)
         print(f"\nPREFLIGHT: {label}", flush=True)
         lines = []
@@ -385,7 +389,7 @@ def push_commits(lines):
     return commits
 
 
-def check_commit(commit, scopes, target, env, *, release_build=False):
+def check_commit(commit, scopes, target, env, *, release_build=False, release_action=None):
     commit = git("rev-parse", "--verify", commit + "^{commit}")
     env = dict(env)
     if scopes is not None and "CARGO_TARGET_DIR" not in env:
@@ -413,6 +417,8 @@ def check_commit(commit, scopes, target, env, *, release_build=False):
         if status == 0 and release_build:
             print(f"RELEASE GATE: {shlex.join(NATIVE_RELEASE_BUILD)}", flush=True)
             status = subprocess.run(NATIVE_RELEASE_BUILD, cwd=source, env=env).returncode
+        if status == 0 and release_action:
+            release_action(source, env)
         return status
 
 

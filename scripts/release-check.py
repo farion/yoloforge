@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import preflight
+import release_native
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = "full-preflight-and-native-build-v1"
@@ -22,7 +23,14 @@ def main():
     parser.add_argument("--require", action="store_true", help="Require a successful gate for this exact commit")
     parser.add_argument("--scope", action="append", choices=preflight.SCOPES,
                         help="Verify only the selected deployment scopes")
+    parser.add_argument("--product", action="append", choices=release_native.PRODUCTS,
+                        help="Build and retain only the selected release products")
+    parser.add_argument("--binaries", choices=release_native.PRODUCTS,
+                        help="With --require, print the checked artifact directory")
     args = parser.parse_args()
+    if args.binaries and not args.require:
+        parser.error("--binaries requires --require")
+    products = sorted(set(args.product or []))
     commit = git("rev-parse", "--verify", args.commit + "^{commit}")
     common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
     proof = common / "yoloforge-release-check.json"
@@ -33,16 +41,39 @@ def main():
                 or evidence.get("complete") is not True
                 or not set(scopes).issubset(evidence.get("scopes", preflight.SCOPES))):
             raise SystemExit("Release gate has not passed for " + commit)
+        if not set(products).issubset(evidence.get("products", [])):
+            raise SystemExit("Release gate has not built the selected products")
+        artifacts = evidence.get("artifacts", {})
+        for product in products:
+            release_native.verify(artifacts.get(product, {}), commit, product)
+        if args.binaries:
+            if args.binaries not in products:
+                parser.error("--binaries must name a selected --product")
+            print(release_native.verify(artifacts[args.binaries], commit, args.binaries))
+            return
         print("Release gate verified:", commit)
         return
     proof.unlink(missing_ok=True)
-    status = preflight.check_commit(commit, scopes, None, preflight.check_environment(),
-                                    release_build=True)
+    env = preflight.check_environment()
+    artifacts = {}
+
+    def build_products(source, build_env):
+        for product in products:
+            artifacts[product] = release_native.build(source, common, commit, product, build_env)
+
+    options = {"release_build": True}
+    if products:
+        env["YOLOFORGE_RELEASE_PACKAGES"] = " ".join(sorted({
+            package for product in products for package in release_native.PRODUCTS[product]}))
+        options = {"release_action": build_products}
+    status = preflight.check_commit(commit, scopes, None, env, **options)
     if status:
         sys.exit(status)
     # A previous proof never authorizes a different commit.
-    proof.write_text(json.dumps({"commit": commit, "policy": POLICY, "complete": True,
-                                "scopes": scopes}, indent=2) + "\n")
+    evidence = {"commit": commit, "policy": POLICY, "complete": True, "scopes": scopes}
+    if products:
+        evidence.update(products=products, artifacts=artifacts)
+    proof.write_text(json.dumps(evidence, indent=2) + "\n")
     print("RELEASE GATE PASSED:", commit, flush=True)
 
 
