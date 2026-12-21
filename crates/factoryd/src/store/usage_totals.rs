@@ -24,6 +24,12 @@ struct Sample {
     tokens: Option<u64>,
 }
 
+fn replace_samples(samples:&mut BTreeMap<CommandId,Vec<Sample>>,
+    changed:impl IntoIterator<Item=CommandId>,fresh:Vec<Sample>) {
+    for id in changed {samples.remove(&id);}
+    for sample in fresh {samples.entry(sample.command).or_default().push(sample);}
+}
+
 fn inherit_owners(owners: &mut BTreeMap<CommandId,BTreeSet<TicketId>>,
     previous: &BTreeMap<CommandId,CommandId>) {
     loop {
@@ -160,9 +166,9 @@ impl Store {
         }
         inherit_owners(&mut owners,&previous);
         let changed=dirty.iter().map(|(id,_)|id.clone()).collect::<Vec<_>>();
-        for id in &changed {
-            samples.remove(&id.parse::<CommandId>().map_err(|_|StoreError::Internal)?);
-        }
+        let changed_ids=changed.iter().map(|id|id.parse::<CommandId>().map_err(|_|StoreError::Internal))
+            .collect::<Result<Vec<_>>>()?;
+        let mut fresh=vec![];
         let filter=if previous_cursor.is_none() {""} else {" AND m.command_id=ANY($1::text[])"};
         // Only startup reads the full archive. Later passes reload dirty command
         // headers, including in-place corrections and deletions at old sequences.
@@ -190,9 +196,10 @@ impl Store {
             tokens:r.get::<_,Option<String>>(9)?.map(|s|s.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
         }))? {
             let sample=sample?;
-            samples.entry(sample.command).or_default().push(sample);
+            fresh.push(sample);
         }
         }
+        replace_samples(&mut samples,changed_ids,fresh);
         // Command ownership can change without another native message.
         samples.retain(|id,rows| {
             let Some(&(project,root,order))=identities.get(id) else {return false;};
@@ -245,6 +252,53 @@ const ASSIGNMENTS: &str = "WITH assigned(ticket,id) AS (
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_totals_incremental_replacement_handles_corrections_deletion_and_replay() {
+        let a=CommandId::new();
+        let b=CommandId::new();
+        let mut cache=BTreeMap::new();
+        replace_samples(&mut cache,[],vec![sample(a,a,"a",1,Some(20)),sample(b,b,"b",2,Some(30))]);
+        let corrected=sample(a,a,"a",1,Some(5));
+        for _ in 0..2 {
+            replace_samples(&mut cache,[a],vec![corrected.clone()]);
+            let totals=aggregate(cache.values().flatten().cloned().collect(),&BTreeMap::new(),&BTreeMap::new());
+            assert_eq!(totals.by_execution.get(&a),Some(&5),"Corrections replace rather than accumulate");
+            assert_eq!(totals.by_execution.get(&b),Some(&30),"Unchanged commands are retained");
+            assert_eq!(cache[&a].len(),1,"Failed acknowledgement/replay must be idempotent");
+        }
+        replace_samples(&mut cache,[a],vec![]);
+        assert!(!cache.contains_key(&a),"Deletion at an old sequence must invalidate its measurements");
+        assert!(cache.contains_key(&b));
+    }
+
+    #[test]
+    fn stateless_totals_refresh_uses_dirty_commands_and_reserved_background_capacity() {
+        let source=include_str!("usage_totals.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(source.contains("self.0.try_projection()"));
+        assert!(!source.contains("self.0.read()"));
+        assert!(source.contains("m.command_id=ANY($1::text[])"));
+        assert!(source.contains("previous_cursor.is_none() || !changed.is_empty()"));
+        assert!(source.contains("command_id=$1 AND revision=$2"));
+        assert!(source.find("Cache {cursor:Some(cursor),totals,samples}").unwrap()
+            <source.find("let ack=db.projection_ack_transaction()").unwrap());
+        let schema=include_str!("../../postgres/154_token_projection_work.sql");
+        assert!(schema.contains("AFTER INSERT OR UPDATE OR DELETE ON archive_messages"));
+        assert!(schema.contains("revision bigserial"));
+        assert!(schema.contains("revision=excluded.revision"));
+    }
+
+    #[test]
+    fn stateless_runner_presence_query_selects_latest_per_session_without_quadratic_rescans() {
+        let source=include_str!("../store.rs");
+        let query=source.split("pub fn runner_presence_candidates(").nth(1).unwrap()
+            .split("fn snapshot_with_usage").next().unwrap();
+        assert!(query.contains("MAX(c.rowid) OVER(PARTITION BY COALESCE(a.continuation_root,c.id))"));
+        assert!(query.contains("MAX(c.rowid) OVER(PARTITION BY c.stream_id)"));
+        assert!(query.contains("rowid=latest OR rowid IS NULL"));
+        assert!(query.contains("session_closures sc WHERE sc.root_command_id=a.root"));
+        assert!(!query.contains("FROM commands newer"));
+    }
 
     fn sample(command: CommandId, root: CommandId, message: &str, time: i64, tokens: Option<u64>) -> Sample {
         Sample {project:"00000000-0000-0000-0000-000000000001".parse().unwrap(),root,command,command_order:1,sequence:time as u64,
