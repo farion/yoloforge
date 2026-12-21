@@ -20,7 +20,7 @@ public final class ApiOverviewTest {
                 .put("session_states",new JSONObject().put("run-"+last,new JSONObject().put("kind","recovering")))
                 .put("intent_routing_commands",new JSONObject().put("intent-"+last,"run-"+last))
                 .put("intent_integration_activity",new JSONObject().put("intent-"+last,
-                    new JSONObject().put("command","merge-"+last).put("git_commands",new JSONArray().put("$ git merge")))))
+                    new JSONObject().put("command","merge-"+last).put("git_commands",new JSONArray().put("$ git merge-tree base source")))))
             .put("next",more?new JSONObject().put("sort_key",last).put("id","intent-"+last):JSONObject.NULL);
     }
 
@@ -44,7 +44,7 @@ public final class ApiOverviewTest {
         assertEquals(5,integrations.length());
         assertEquals("merge-5",integrations.getJSONObject("intent-5").getString("command"));
         assertEquals("merge-1",integrations.getJSONObject("intent-1").getString("command"));
-        assertEquals("$ git merge",integrations.getJSONObject("intent-1").getJSONArray("git_commands").getString(0));
+        assertEquals("$ git merge-tree base source",integrations.getJSONObject("intent-1").getJSONArray("git_commands").getString(0));
         assertEquals(5,board.getJSONObject("snapshot").getJSONObject("session_states").length());
         assertEquals("recovering",board.getJSONObject("snapshot").getJSONObject("session_states").getJSONObject("run-1").getString("kind"));
         assertTrue(board.isNull("next"));
