@@ -15,6 +15,8 @@ export async function scanFiles(root, previous = new Map(), paths) {
   const files = new Map();
   const unknown = new Map(), prefixes = new Set();
   let bytes = 0, missing = false;
+  // The checkout itself may be reached through a link, as the temporary directory is on macOS.
+  const actualRoot = await realpath(root).catch(() => root);
   async function file(relative) {
     relative = portablePath(relative);
     const absolute = path.resolve(root, relative);
@@ -27,7 +29,7 @@ export async function scanFiles(root, previous = new Map(), paths) {
         return;
       }
       const actual = await realpath(absolute);
-      const relativeActual = path.relative(root, actual);
+      const relativeActual = path.relative(actualRoot, actual);
       if (path.isAbsolute(relativeActual) || relativeActual === ".." || relativeActual.startsWith(`..${path.sep}`)) {
         missing = true;unknown.set(relative,"outside-checkout");return;
       }
