@@ -164,7 +164,7 @@ mod tests {
             for value in [None,Some("123456"),Some("1234567890".repeat(12)).as_deref()] {
                 let ctx=egui::Context::default();
                 let output=ctx.run(egui::RawInput::default(),|ctx| {
-                    egui::CentralPanel::default().show(ctx,|ui| {
+                    egui::Area::new(egui::Id::new("metric-row-test")).show(ctx,|ui| {
                         ui.set_width(width);
                         egui::ScrollArea::vertical().show(ui,|ui| {
                             let top=ui.cursor().top();
@@ -180,7 +180,8 @@ mod tests {
                     _=>None,
                 }).expect("metric value must be painted in the scroll viewport");
                 assert!(text.pos.y.is_finite() && text.pos.y<200.0,"value at {:?}",text.pos);
-                assert!(text.galley.size().x<=width/2.0,"value must wrap within its column");
+                assert!(text.galley.size().x<=width/2.0,
+                    "value width {} must fit in a column of a {width}-point row",text.galley.size().x);
             }
         }
     }
