@@ -71,7 +71,7 @@ CREATE TABLE statistics_files (
     archive_sequence bigint NOT NULL REFERENCES archive_messages(sequence) ON DELETE CASCADE,
     path text NOT NULL,
     file_type text NOT NULL,
-    binary boolean NOT NULL,
+    "binary" boolean NOT NULL,
     before_hash text,
     after_hash text,
     at_ms bigint NOT NULL,

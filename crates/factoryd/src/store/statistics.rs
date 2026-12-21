@@ -374,7 +374,7 @@ fn summarize_file(tx:&Transaction<'_>,scope:&(String,String),path:&str)->Result<
     struct File {sequence:Option<u64>,native:Option<u64>,final_boundary:bool,change_observed:Option<bool>,
         position:usize,path:String,ty:String,binary:bool,
         before:Option<String>,after:Option<String>}
-    let files=tx.prepare("SELECT f.archive_sequence,f.position,f.path,f.file_type,f.binary,f.before_hash,f.after_hash,f.native_event_id,
+    let files=tx.prepare("SELECT f.archive_sequence,f.position,f.path,f.file_type,f.\"binary\",f.before_hash,f.after_hash,f.native_event_id,
             COALESCE(e.kind='intent.final',false),f.change_observed
          FROM statistics_files f JOIN statistics_sources s ON s.id=f.source_id
          LEFT JOIN statistics_native_events e ON e.id=f.native_event_id
@@ -566,6 +566,16 @@ fn update_open_activity(tx:&Transaction<'_>,changed:&mut BTreeSet<(String,String
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stateless_statistics_binary_column_is_quoted_for_postgres() {
+        let schema=include_str!("../../postgres/153_statistics.sql");
+        assert!(schema.contains("\"binary\" boolean NOT NULL"));
+        assert!(!schema.contains("\n    binary boolean"));
+        let source=include_str!("statistics.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(source.contains(r#"f.\"binary\""#));
+        assert!(!source.contains("f.binary,"));
+    }
+
     #[test]
     fn stateless_statistics_reads_never_touch_sources_or_git() {
         let source = include_str!("statistics.rs");
