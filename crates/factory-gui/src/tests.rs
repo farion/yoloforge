@@ -8528,7 +8528,8 @@ fn check_task_list_layout(size: egui::Vec2) {
     }
     assert!(text.contains(&format!("TEST-1: {}", crate::tr!("Entwurf"))));
     assert!(!text.iter().any(|s| s == "Bearbeiten" || s == "Einreihen"));
-    assert!(!text.iter().any(|s| s.ends_with(" Tks")));
+    assert!(text.iter().any(|s| s == "1.234 Tks"),
+        "Returning an Intent to draft must retain its lifetime token total");
     assert_eq!(app.snapshot.as_ref().unwrap().tickets[0].prompt.as_deref(), Some(draft_prompt));
     let mut compact_preview_visible = false;
     for shape in &output.shapes {
