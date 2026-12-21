@@ -43,7 +43,8 @@ else
     if [[ -n $local_tag ]]; then
         # A release is an immutable, fully verified snapshot. Factory may
         # integrate newer work into main while the release gate/build runs.
-        python3 "$root/scripts/release-check.py" "${gate[@]}" --require --commit "$source_ref"
+        binaries=$(python3 "$root/scripts/release-check.py" "${gate[@]}" --require \
+            --commit "$source_ref" --binaries server)
         git -C "$root" merge-base --is-ancestor "$source_ref" refs/heads/main || {
             printf 'Verified release %s is no longer reachable from main.\n' "$source_ref" >&2
             exit 1
@@ -77,10 +78,7 @@ else
         exit 1
     fi
 
-    if [[ -n $local_tag ]]; then
-        binaries=$(python3 "$root/scripts/release-check.py" "${gate[@]}" --require \
-            --commit "$source_ref" --binaries server)
-    else
+    if [[ -z $local_tag ]]; then
         # Developer packaging also uses the persistent builder, but must not
         # reuse immutable artifacts under HEAD when local source differs.
         binaries=$(python3 "$root/scripts/release_native.py" \

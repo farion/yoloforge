@@ -46,12 +46,12 @@ def main():
         if not products and evidence.get("products"):
             raise SystemExit("Select the products verified by this release gate")
         artifacts = evidence.get("artifacts", {})
-        for product in products:
-            release_native.verify(artifacts.get(product, {}), commit, product)
+        directories = {product: release_native.verify(artifacts.get(product, {}), commit, product)
+                       for product in products}
         if args.binaries:
             if args.binaries not in products:
                 parser.error("--binaries must name a selected --product")
-            print(release_native.verify(artifacts[args.binaries], commit, args.binaries))
+            print(directories[args.binaries])
             return
         print("Release gate verified:", commit)
         return

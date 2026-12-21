@@ -11,6 +11,25 @@ GUI und Runner verwenden beim Server-Upgrade die bereits vorhandenen
 Main-Sync- und Release-Endpunkte. Ein neuer Tag-Endpunkt ist keine Voraussetzung
 für die Veröffentlichung des Updates oder den Release-Start.
 
+Release-Builds verwenden persistente Cargo-/Build-Caches unter
+`FACTORY_PROJECT_CACHE/release-native` (außerhalb der Factory unter
+`<Git-Common-Dir>/release-native`). Container-Image-ID beziehungsweise native
+Rust-Toolchain und Zielplattform trennen die Caches; gleichzeitige Builds
+derselben Partition werden gesperrt. Der Serverpfad baut nur `factoryd` und
+`factory-runner`, nicht die Desktop-GUI. Der bestehende Upload liefert weiterhin
+beide Pakete. Ein lokales Runner-Upgrade baut ausschließlich den Runner für
+die Host-Plattform; ein reines Android-Release startet keine nativen Builds.
+
+Der Release-Check baut nach erfolgreichen Prüfungen direkt die später
+verwendeten Binaries. Unveränderliche Artefaktverzeichnisse enthalten Commit,
+Produkt, Builder und SHA-256-Prüfsummen; Upload und lokaler Runner-Tausch prüfen
+und verwenden diese Dateien ohne erneute Kompilierung. Fehlende oder veränderte
+Artefakte stoppen die Übergabe. Beim erneuten Release-Check werden beschädigte
+Artefakte neu gebaut. Ein unveränderter Commit mit intakten Artefakten benötigt
+keinen weiteren Release-Build; die vorgesehenen Tests laufen weiterhin.
+Server und lokaler Runner werden bei gemeinsamer Auswahl getrennt gebaut,
+damit Container-ABI und Host-Plattform nicht versehentlich vermischt werden.
+
 ### Lokalen Runner ohne Neustartsperre ersetzen
 
 Ein ausdrücklich angeforderter Runner-Neustart ist eine lokale Prozessaktion.
