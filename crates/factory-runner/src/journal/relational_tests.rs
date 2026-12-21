@@ -161,6 +161,74 @@ fn schema_has_no_record_tree_or_independent_header_projection() {
 }
 
 #[test]
+fn statistics_queue_preserves_full_unsigned_values_and_ordering() {
+    let dir=tempfile::tempdir().unwrap();
+    let runner=RunnerId::new();
+    let journal=Journal::open(&dir.path().join("journal.db"),"http://test",runner).unwrap();
+    let mut record=journal.receive(command(runner)).unwrap();
+    record.agent=Some(execution(record.command.stream_id));
+    journal.save(&record).unwrap();
+    let session=journal.statistics_session(0).unwrap().unwrap();
+    let source:String=journal.db.query_row("SELECT source_order FROM statistics_sessions WHERE session_id=?1",
+        [&session.id],|r|r.get(0)).unwrap();
+    assert_eq!(source,super::executions::unsigned(u64::MAX));
+    let high=i64::MAX as u64+1;
+    journal.statistics_progress(&session,&record,high,high,&[],Some("children"),high).unwrap();
+    assert_eq!(journal.statistics_cursor(&session.id).unwrap(),high);
+    assert!(journal.statistics_session(i64::MAX as u64).unwrap().is_none());
+    assert_eq!(journal.statistics_session(high).unwrap().unwrap().after,high);
+    assert!(!journal.statistics_can_finalize(record.command.id,high).unwrap());
+    journal.statistics_progress(&session,&record,u64::MAX,u64::MAX,&[],None,u64::MAX).unwrap();
+    journal.statistics_flushed(&record.command,&session.id,None,high).unwrap();
+    assert_eq!(journal.statistics_cursor(&session.id).unwrap(),u64::MAX);
+    assert!(journal.statistics_can_finalize(record.command.id,u64::MAX).unwrap());
+    journal.statistics_final_progress(&session,"file",false).unwrap();
+    assert_eq!(journal.statistics_session(u64::MAX).unwrap().unwrap().final_page,1);
+    journal.db.execute("UPDATE statistics_sessions SET final_page=?1",
+        [super::executions::unsigned(u64::MAX)]).unwrap();
+    assert!(journal.statistics_final_progress(&session,"changed",true).unwrap_err()
+        .to_string().contains("counter exhausted"));
+    let current=journal.statistics_session(u64::MAX).unwrap().unwrap();
+    assert_eq!(current.final_after,"file");
+    assert_eq!(current.final_page,u64::MAX);
+    assert!(!current.final_done);
+    journal.statistics_retired(&session.id).unwrap();
+    assert!(journal.statistics_session(u64::MAX-1).unwrap().is_none());
+}
+
+#[test]
+fn statistics_v34_migration_preserves_existing_queue_and_progress() {
+    let dir=tempfile::tempdir().unwrap();
+    let path=dir.path().join("journal.db");
+    let runner=RunnerId::new();
+    let journal=Journal::open(&path,"http://test",runner).unwrap();
+    let record=journal.receive(command(runner)).unwrap();
+    journal.db.execute_batch("DROP TABLE statistics_sessions;").unwrap();
+    journal.db.execute_batch(super::statistics::DDL).unwrap();
+    journal.db.execute("INSERT INTO statistics_sessions VALUES(?1,?2,?3,?4,?4,?4,?5,?4,?6,?4,1)",
+        params!["session",record.command.id.to_string(),"parent",i64::MAX,"cursor","path"]).unwrap();
+    journal.db.execute_batch("PRAGMA user_version=34").unwrap();
+    drop(journal);
+    let journal=Journal::open(&path,"http://test",runner).unwrap();
+    assert!(journal.statistics_session(i64::MAX as u64-1).unwrap().is_none());
+    let session=journal.statistics_session(i64::MAX as u64).unwrap().unwrap();
+    assert_eq!(session.id,"session");
+    assert_eq!(session.command,record.command.id);
+    assert_eq!(session.parent.as_deref(),Some("parent"));
+    assert_eq!(session.after,i64::MAX as u64);
+    assert_eq!(session.children_cursor.as_deref(),Some("cursor"));
+    assert_eq!(session.final_after,"path");
+    assert_eq!(session.final_page,i64::MAX as u64);
+    assert!(session.final_done);
+    assert_eq!(journal.statistics_cursor("session").unwrap(),i64::MAX as u64);
+    let source:String=journal.db.query_row("SELECT source_order FROM statistics_sessions",
+        [],|r|r.get(0)).unwrap();
+    assert_eq!(source,super::executions::unsigned(i64::MAX as u64));
+    assert_eq!(journal.db.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check",
+        [],|r|r.get::<_,i64>(0)).unwrap(),0);
+}
+
+#[test]
 fn completed_chats_with_only_a_live_prefix_are_repaired_before_history_backlogs() {
     let dir=tempfile::tempdir().unwrap();
     let runner=RunnerId::new();
