@@ -7,7 +7,6 @@ use factory_protocol::{
 use std::{path::PathBuf, time::Duration};
 use tokio::{
     sync::watch,
-    task::JoinHandle,
     time::{sleep_until, Instant},
 };
 
@@ -17,10 +16,11 @@ const RETRY_DELAY: Duration = Duration::from_secs(3);
 /// The work loop owns the lease: dropping it stops heartbeats for that registration.
 pub(crate) struct Lease {
     ready: watch::Receiver<Option<Registration>>,
-    task: JoinHandle<ClientError>,
-    file_previews: Option<JoinHandle<()>>,
-    diagnostics: Option<JoinHandle<()>>,
-    usage_task: Option<JoinHandle<()>>,
+    task: crate::lifecycle::Task<ClientError>,
+    task_joined: bool,
+    file_previews: Option<crate::lifecycle::Task<()>>,
+    diagnostics: Option<crate::lifecycle::Task<()>>,
+    usage_task: Option<crate::lifecycle::Task<()>>,
     usage: watch::Sender<Option<factory_protocol::provider_usage::ProviderUsage>>,
 }
 
@@ -62,7 +62,7 @@ impl Lease {
         let (status, ready) = watch::channel(Some(registration.clone()));
         let (usage, quota) = watch::channel(None);
         let mut next = Instant::now() + interval;
-        let task = tokio::spawn(async move {
+        let task = crate::lifecycle::spawn(async move {
             let mut retrying = false;
             loop {
                 sleep_until(next).await;
@@ -135,7 +135,7 @@ impl Lease {
                 }
             }
         });
-        Self { ready, task, file_previews: None, diagnostics: None, usage_task: None, usage }
+        Self { ready, task, task_joined: false, file_previews: None, diagnostics: None, usage_task: None, usage }
     }
 
     pub(crate) fn start_claude_usage(&mut self, settings: Option<PathBuf>) {
@@ -143,7 +143,7 @@ impl Lease {
         let quota = self.usage.clone();
         let Ok(client) = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none()).build() else { return; };
-        self.usage_task = Some(tokio::spawn(async move {
+        self.usage_task = Some(crate::lifecycle::spawn(async move {
             loop {
                 quota.send_replace(Some(super::claude_usage::sample(&settings, &client).await));
                 tokio::time::sleep(Duration::from_secs(30)).await;
@@ -152,8 +152,8 @@ impl Lease {
     }
 
     pub(crate) fn start_file_previews(&mut self, client: FactoryClient, runner: RunnerId, registration: factory_core::RegistrationId, journal: PathBuf) {
-        self.diagnostics = Some(tokio::spawn(super::runner_diagnostics::listen(client.clone(), runner, registration)));
-        self.file_previews = Some(tokio::spawn(super::file_preview::listen(client, runner, registration, journal)));
+        self.diagnostics = Some(crate::lifecycle::spawn(super::runner_diagnostics::listen(client.clone(), runner, registration)));
+        self.file_previews = Some(crate::lifecycle::spawn(super::file_preview::listen(client, runner, registration, journal)));
     }
 
     /// Called only at work-loop boundaries, so losing a lease does not cancel
@@ -164,9 +164,35 @@ impl Lease {
                 return Ok(status.as_ref().expect("ready lease").clone());
             }
         }
-        Err((&mut self.task)
-            .await
-            .unwrap_or(ClientError::InvalidResponse))
+        if self.task_joined { return Err(ClientError::InvalidResponse); }
+        let result = (&mut self.task).await;
+        self.task_joined = true;
+        // The lifecycle supervisor also preserves the original panic as an error.
+        Err(result.unwrap_or(ClientError::InvalidResponse))
+    }
+
+    pub(crate) async fn shutdown(&mut self) -> anyhow::Result<()> {
+        self.task.abort();
+        let tasks: Vec<_> = [&mut self.file_previews, &mut self.diagnostics, &mut self.usage_task]
+            .into_iter().filter_map(Option::take).collect();
+        for task in &tasks { task.abort(); }
+        let mut errors = Vec::new();
+        for task in tasks {
+            if let Err(error) = task.await {
+                if !error.is_cancelled() { errors.push(error.to_string()); }
+            }
+        }
+        if !self.task_joined {
+            let result = (&mut self.task).await;
+            self.task_joined = true;
+            match result {
+                Err(error) if !error.is_cancelled() => errors.push(error.to_string()),
+                Ok(error) => eprintln!("Runner heartbeat ended: {error}"),
+                _ => (),
+            }
+        }
+        anyhow::ensure!(errors.is_empty(), "Runner lease shutdown: {}", errors.join("; "));
+        Ok(())
     }
 }
 
@@ -199,6 +225,7 @@ pub(crate) fn registration_lost(error: &ClientError) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::task::JoinHandle;
     use axum::{http::StatusCode, response::IntoResponse, routing::post, Json, Router};
     use factory_core::{BootId, OpenCodeStatus, RegistrationId};
     use tokio::{

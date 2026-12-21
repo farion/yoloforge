@@ -72,7 +72,7 @@ impl Updates {
         let (sender, mut receiver) = watch::channel::<Option<(&'static str, String)>>(None);
         let client = client.clone();
         let command = command.clone();
-        tokio::spawn(async move {
+        crate::lifecycle::spawn(async move {
             while receiver.changed().await.is_ok() {
                 let step = receiver.borrow_and_update().clone();
                 if let Some((step, detail)) = step {

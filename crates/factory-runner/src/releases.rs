@@ -17,32 +17,41 @@ use tokio::{
 mod returns;
 
 #[derive(Default)]
-pub struct Listener(Option<(RegistrationId, tokio::task::JoinHandle<()>)>);
+pub struct Listener(Option<(RegistrationId, crate::lifecycle::Task<()>)>);
 
 impl Listener {
-    pub fn start(
+    pub async fn start(
         &mut self,
         client: &FactoryClient,
         runner: RunnerId,
         registration: RegistrationId,
         cache_root: &Path,
-    ) {
+    ) -> Result<()> {
         if self
             .0
             .as_ref()
             .is_some_and(|(id, task)| *id == registration && !task.is_finished())
         {
-            return;
+            return Ok(());
         }
-        if let Some((_, task)) = self.0.take() {
-            task.abort();
-        }
+        self.stop().await?;
         let client = client.clone();
         let cache_root=cache_root.to_path_buf();
         self.0 = Some((
             registration,
-            tokio::spawn(listen(client, runner, registration,cache_root)),
+            crate::lifecycle::spawn(listen(client, runner, registration,cache_root)),
         ));
+        Ok(())
+    }
+
+    pub async fn stop(&mut self) -> Result<()> {
+        if let Some((_, task)) = self.0.take() {
+            task.abort();
+            if let Err(error) = task.await {
+                if !error.is_cancelled() { return Err(error.into()); }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -92,7 +101,7 @@ async fn listen_automation(client: &FactoryClient, runner: RunnerId, registratio
         }
         if let Ok(checkouts) = client.release_checkouts(runner, registration).await {
             let workspace_root = cache_root.to_path_buf();
-            let observations = tokio::task::spawn_blocking(move || {
+            let observations = crate::lifecycle::spawn_blocking(move || {
                 checkouts
                     .iter()
                     .filter(|c| c.path == PROJECT_CHECKOUT)
@@ -110,7 +119,10 @@ async fn listen_automation(client: &FactoryClient, runner: RunnerId, registratio
                     .collect::<Vec<_>>()
             })
             .await
-            .unwrap_or_default();
+            .unwrap_or_else(|error| {
+                if error.is_panic() { std::panic::resume_unwind(error.into_panic()); }
+                Vec::new()
+            });
             match client
                 .listen_for_release(runner, registration, &observations)
                 .await
@@ -408,7 +420,7 @@ async fn execute(client: &FactoryClient, runner: RunnerId, registration: Registr
     let result = async {
         // The pre-upgrade Factory already pins the source commit. Its Runner
         // cache is sufficient; installing the server must not call new APIs.
-        let job = tokio::task::spawn_blocking(move ||snapshot_job(&inspect,&workspace_root)).await??;
+        let job = crate::lifecycle::spawn_blocking(move ||snapshot_job(&inspect,&workspace_root)).await??;
         let cache = crate::project_checks::cache(cache_root, job.run.project)?;
         execute_inner_in(&job, report, Some(&cache)).await
     }.await;
@@ -465,7 +477,7 @@ where
 {
     let inspect = job.clone();
     let (path, commit, dirty, file) =
-        tokio::task::spawn_blocking(move || prepare(&inspect)).await??;
+        crate::lifecycle::spawn_blocking(move || prepare(&inspect)).await??;
     match report(Update {
         checkout: Some((commit.clone(), dirty)),
         ..Default::default()
@@ -484,7 +496,7 @@ where
         Directive::Continue => {}
     }
     let checkout = job.checkout.clone();
-    let current = tokio::task::spawn_blocking(move || checked_checkout(&checkout)).await??;
+    let current = crate::lifecycle::spawn_blocking(move || checked_checkout(&checkout)).await??;
     ensure!(
         current == (path.clone(), commit),
         "Checkout changed before script launch; start a new release"
@@ -539,11 +551,11 @@ where
         child,
     };
     let (tx, mut rx) = mpsc::channel(8);
-    let out = tokio::spawn(copy_output(
+    let out = crate::lifecycle::spawn(copy_output(
         process.child.stdout.take().unwrap(),
         tx.clone(),
     ));
-    let err = tokio::spawn(copy_output(process.child.stderr.take().unwrap(), tx));
+    let err = crate::lifecycle::spawn(copy_output(process.child.stderr.take().unwrap(), tx));
     let _drain = Drain([out, err]);
     let mut interval = tokio::time::interval(Duration::from_millis(500));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -568,7 +580,7 @@ where
                         &std::fs::read_to_string(failure_receipt.path()).unwrap_or_default()));
                     if finish==Status::Succeeded {
                         let completed=job.clone();
-                        match tokio::task::spawn_blocking(move ||returns::record_completed(&completed)).await {
+                        match crate::lifecycle::spawn_blocking(move ||returns::record_completed(&completed)).await {
                             Ok(Ok(()))=>{},
                             result=>log.push_str(&format!("\nRelease-Ergebnis konnte noch nicht festgehalten werden: {result:?}. Die unabhängige Rückführung versucht es erneut; das Deployment wird nicht wiederholt.\n")),
                         }
@@ -596,7 +608,7 @@ where
     }
 }
 
-struct Drain([tokio::task::JoinHandle<()>; 2]);
+struct Drain([crate::lifecycle::Task<()>; 2]);
 impl Drop for Drain {
     fn drop(&mut self) {
         for task in &self.0 {

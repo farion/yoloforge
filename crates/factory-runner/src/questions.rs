@@ -610,11 +610,33 @@ mod tests {
         let registration = RegistrationId::new();
         if handoff {
             let api = OpenCodeClient::from_registration(args.opencode_registration.as_ref().unwrap()).unwrap();
-            if without_receipt {
-                fake.question.lock().unwrap().state = QuestionState::Unknown;
-            } else {
-                process(&client, &journal, &mut record, &args, registration).await.unwrap();
-            }
+            crate::lifecycle::scope(async {
+                let (_stop, stopped) = tokio::sync::oneshot::channel::<()>();
+                let (entered, started) = tokio::sync::oneshot::channel();
+                crate::spawn_maintenance(move || {
+                    tokio::runtime::Handle::current().block_on(async {
+                        let timer = tokio::time::sleep(std::time::Duration::from_secs(3600));
+                        tokio::pin!(timer);
+                        std::future::poll_fn(|cx| {
+                            use std::future::Future;
+                            assert!(timer.as_mut().poll(cx).is_pending());
+                            std::task::Poll::Ready(())
+                        }).await;
+                        entered.send(()).unwrap();
+                        tokio::select! { _ = stopped => (), _ = timer => () }
+                    });
+                });
+                started.await.unwrap();
+                if without_receipt {
+                    fake.question.lock().unwrap().state = QuestionState::Unknown;
+                } else {
+                    process(&client, &journal, &mut record, &args, registration).await?;
+                }
+                journal.save(&record)?;
+                // End a cycle with a live timer between native handoff and
+                // its durable completion receipt; recovery must not replay it.
+                Ok(())
+            }).await.unwrap();
             assert_eq!(fake.question.lock().unwrap().state, QuestionState::Unknown);
             assert_eq!(fake.posts.load(Ordering::SeqCst), 0);
             // No pending native permission, no active turn: only this exact
@@ -647,6 +669,9 @@ mod tests {
             drop(journal);
             let journal = Journal::open(&path, &endpoint, runner).unwrap();
             let mut record = journal.receive(command).unwrap();
+            let agent = record.agent.as_ref().unwrap();
+            assert!(agent.session_attempted && agent.prompt_attempted);
+            assert_eq!(record.command.session_id(), session);
             process(&client, &journal, &mut record, &args, registration).await.unwrap();
             assert_eq!(fake.question.lock().unwrap().state, QuestionState::Answered);
             assert_eq!(record.replies[&answer_request].state, Some(QuestionState::Answered));
