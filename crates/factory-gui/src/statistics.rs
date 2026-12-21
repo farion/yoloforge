@@ -101,11 +101,15 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut App) {
         .frame(egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING))
         .show(ctx,|ui| {
             ui.set_width(size.x.min(720.0));
+            // An auto-sized modal remembers its previous height (including the
+            // small loading state). Reset the content limit so the scroll area
+            // can grow when results arrive and when the window gets larger.
+            ui.set_max_height(size.y);
             let close_button=design::dialog_header(ui,crate::tr!("Statistik"));
             #[cfg(test)]
             ctx.data_mut(|d|d.insert_temp(egui::Id::new("test-statistics-close"),close_button.rect));
             let close=close_button.clicked();
-            egui::ScrollArea::vertical().max_height((size.y-70.0).max(40.0)).show(ui,|ui| {
+            egui::ScrollArea::vertical().max_height(ui.available_height()).show(ui,|ui| {
                 match &app.statistics.result {
                     None=>{ui.spinner();},
                     Some(Err(error))=>{ui.colored_label(crate::app::RED,error);},
@@ -158,6 +162,35 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn statistics_grows_after_loading_and_uses_available_window_height() {
+        let mut app=crate::tests::fixture();
+        let ctx=app.backend.context().clone();
+        app.statistics=State {target:Some(Target {kind:"intent",id:"scope".into()}),
+            ..Default::default()};
+        let frame=|app:&mut App,size| {
+            let _=ctx.run(egui::RawInput {
+                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                ..Default::default()
+            },|ctx|show(ctx,app));
+            ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-statistics-dialog"))).unwrap()
+        };
+        let large=egui::vec2(1400.0,1000.0);
+        for _ in 0..3 {frame(&mut app,large);}
+        let loading=frame(&mut app,large);
+        app.statistics.result=Some(Ok(Statistics::default()));
+        for size in [large,egui::vec2(460.0,720.0),large] {
+            for _ in 0..4 {
+                let rect=frame(&mut app,size);
+                assert!(rect.height()>loading.height()+200.0,
+                    "results must grow beyond the loading dialog: {rect:?}, loading {loading:?}");
+                assert!(rect.height()>size.y*0.5,"statistics must use available height: {rect:?}");
+                assert!(rect.height()<=size.y-60.0 && rect.width()<=size.x-60.0,
+                    "dialog must retain window margins: {rect:?} in {size:?}");
+            }
+        }
+    }
+
     #[test]
     fn metric_rows_have_finite_compact_height_and_visible_wrapped_values() {
         for width in [260.0,720.0] {
