@@ -1017,6 +1017,27 @@ mod tests {
     }
 
     #[test]
+    fn stateless_validation_repair_preserves_pinned_history_and_cannot_bypass_revalidation() {
+        let directory=tempfile::tempdir().unwrap();
+        let repo=directory.path();
+        git::checked(repo,&["init","--bare","--object-format=sha1"]).unwrap();
+        let tree=git::checked(repo,&["mktree"]).unwrap();
+        let base=git::checked(repo,&["commit-tree",&tree,"-m","Factory"]).unwrap();
+        let candidate=git::checked(repo,&["commit-tree",&tree,"-p",&base,"-m","Failed candidate"]).unwrap();
+        let repaired=git::checked(repo,&["commit-tree",&tree,"-p",&candidate,"-m","Repair"]).unwrap();
+        let unrelated=git::checked(repo,&["commit-tree",&tree,"-p",&base,"-m","Drops candidate"]).unwrap();
+        assert!(validate_resolution(repo,&base,&candidate,&repaired).is_ok());
+        assert!(validate_resolution(repo,&base,&candidate,&unrelated).is_err());
+        assert!(validate_resolution(repo,&base,&candidate,&candidate).is_ok(),"Tooling repair may leave the tip unchanged");
+        for result in [&candidate,&repaired] {
+            assert_ne!(result,&base);
+            assert_eq!(proposal_action(&base,&base,false),ProposalAction::Validate);
+        }
+        assert_eq!(proposal_action(&base,&base,true),ProposalAction::Advance);
+        assert_eq!(proposal_action(&base,&repaired,true),ProposalAction::Rebase);
+    }
+
+    #[test]
     fn stateless_later_git_failure_cannot_poison_a_valid_batch_owner() {
         let result=merge_queue("base",["clean","broken","later"].map(str::to_owned),|_,tip| {
             if tip=="broken" {Err(StoreError::Internal)} else {Ok(Some(tip.into()))}

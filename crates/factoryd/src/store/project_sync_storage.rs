@@ -78,7 +78,8 @@ pub(super) fn requires_input(db: &Connection, project: ProjectId) -> Result<bool
         return Ok(true);
     }
     let needs_merger: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM project_integrations WHERE project_id=$1 AND status='conflict')",
+        &format!("SELECT EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=$1
+            AND (i.status='conflict' OR ({})))",super::project_integrations::FAILED_CANDIDATE),
         [project.to_string()], |row| row.get(0))?;
     if needs_merger {
         let available = super::models::role_selection(db, project, MERGER_ROLE).and_then(|selection| {
