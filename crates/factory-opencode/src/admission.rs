@@ -46,7 +46,8 @@ impl OpenCodeClient {
     }
 
     /// Read the finite durable log, not just its asynchronously projected messages.
-    /// Any event, missing sync marker, read error or unsupported endpoint prevents replay.
+    /// Only session creation at sequence zero may precede the sync marker.
+    /// Any later event, missing sync marker or read failure prevents replay.
     pub async fn session_log_is_empty(&self, session: &str) -> Result<bool> {
         safe_id(session)?;
         let mut response = self.client.get(format!(
@@ -86,12 +87,26 @@ pub fn validate_prompt_input(value: &serde_json::Value, prompt: &str,
 fn empty_log(session: &str, bytes: &[u8]) -> Result<bool> {
     let text = std::str::from_utf8(bytes)?;
     let mut synced = false;
+    let mut created = false;
     for line in text.lines() {
         let Some(data) = line.strip_prefix("data:") else {
             ensure!(line.is_empty() || line.starts_with(':'), "Unexpected log frame");
             continue;
         };
         let event: serde_json::Value = serde_json::from_str(data.trim())?;
+        if event["type"] == "session.created" {
+            // OpenCode 2.4 records creation itself at seq=0. It is not a
+            // prompt admission or execution. Validate its identity and version
+            // rather than treating every freshly created session as used.
+            ensure!(!created && !synced, "Unexpected session creation frame");
+            ensure!(event["durable"]["aggregateID"] == session
+                && event["data"]["sessionID"] == session
+                && event["durable"]["version"].as_u64() == Some(1),
+                "Unexpected session creation identity or version");
+            if event["durable"]["seq"].as_u64() != Some(0) { return Ok(false); }
+            created = true;
+            continue;
+        }
         if event["type"] != "log.synced" { return Ok(false); }
         ensure!(event["aggregateID"] == session && !synced, "Unexpected log aggregate");
         let seq = event["seq"].as_u64().context("Missing log sequence")?;
@@ -100,6 +115,36 @@ fn empty_log(session: &str, bytes: &[u8]) -> Result<bool> {
     }
     ensure!(synced, "Log did not finish syncing");
     Ok(true)
+}
+
+#[test]
+fn newly_created_native_session_is_not_a_previous_prompt_execution() {
+    let created = serde_json::json!({
+        "id":"evt_created","created":1797887455569_u64,"type":"session.created",
+        "durable":{"aggregateID":"ses_test","seq":0,"version":1},
+        "data":{"sessionID":"ses_test","projectID":"project","agent":"build",
+            "location":{"directory":"/prepared"},"version":"2.4.1"}
+    });
+    let sync = "data: {\"type\":\"log.synced\",\"aggregateID\":\"ses_test\",\"seq\":0}\n\n";
+    let log = format!("data: {created}\n\n{sync}");
+    assert!(empty_log("ses_test",log.as_bytes()).unwrap());
+    assert!(empty_log("ses_other",log.as_bytes()).is_err());
+    assert!(empty_log("ses_test",format!("data: {created}\n\n").as_bytes()).is_err());
+    assert!(empty_log("ses_test",format!("data: {created}\n\ndata: {created}\n\n{sync}").as_bytes()).is_err());
+    assert!(empty_log("ses_test",format!("{sync}data: {created}\n\n").as_bytes()).is_err());
+    for (field,value) in [
+        ("/durable/seq",serde_json::json!(1)),
+        ("/durable/version",serde_json::json!(2)),
+        ("/data/sessionID",serde_json::json!("ses_other")),
+    ] {
+        let mut changed=created.clone();
+        *changed.pointer_mut(field).unwrap()=value;
+        assert!(!empty_log("ses_test",format!("data: {changed}\n\n{sync}").as_bytes()).unwrap_or(false),"{field}");
+    }
+    for kind in ["session.prompt","message.created","session.updated","unknown.event"] {
+        let log=format!("data: {created}\n\ndata: {{\"type\":\"{kind}\"}}\n\n{sync}");
+        assert!(!empty_log("ses_test",log.as_bytes()).unwrap(),"{kind}");
+    }
 }
 
 #[test]

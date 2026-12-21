@@ -1717,7 +1717,8 @@ async fn advance(
         {
             if record_idle_observation(journal, record, true)? {
                 record_idle_observation(journal, record, false)?;
-                // A zero-sequence durable log positively excludes earlier execution.
+                // Creation at sequence zero is allowed; later durable events
+                // exclude this initial-delivery recovery.
                 // Keep both the session and immutable message ID; never reset attempt flags.
                 record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::DeliverPrompt);
                 send_current_prompt(client,journal,&command,execution.input_prompt.as_deref().unwrap_or(&spec.prompt),
@@ -3114,7 +3115,8 @@ mod tests {
         } else if path == format!("/api/experimental/session/{id}/log") {
             if mode == 20 {return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();}
             if mode == 21 {return "data: broken\n\n".into_response();}
-            return format!("data: {{\"type\":\"log.synced\",\"aggregateID\":\"{id}\",\"seq\":{}}}\n\n",
+            return format!("data: {{\"type\":\"session.created\",\"durable\":{{\"aggregateID\":\"{id}\",\"seq\":0,\"version\":1}},\"data\":{{\"sessionID\":\"{id}\"}}}}\n\n\
+                data: {{\"type\":\"log.synced\",\"aggregateID\":\"{id}\",\"seq\":{}}}\n\n",
                 if mode == 19 {1} else {0}).into_response();
         } else {
             json!({"data":[]})
