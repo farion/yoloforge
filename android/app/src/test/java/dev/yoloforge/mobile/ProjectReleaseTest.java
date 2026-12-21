@@ -28,10 +28,11 @@ public class ProjectReleaseTest {
         assertEquals("new",form.getString("manifest_blob"));
     }
 
-    @Test public void sameScriptWithChangedManifestIsNotEligible()throws Exception{
+    @Test public void changedManifestRefreshesTheFormWithoutFilteringRunners()throws Exception{
         JSONObject old=definition("same","old"),next=definition("same","new");
         JSONObject runner=new JSONObject().put("configuration",new JSONObject().put("state","ready").put("definition",next));
-        assertTrue(ProjectRelease.matchingRunners(java.util.List.of(runner),old).isEmpty());
-        assertEquals(1,ProjectRelease.matchingRunners(java.util.List.of(runner),next).size());
+        assertFalse(ProjectRelease.sameDefinition(old,ProjectRelease.definition(runner)));
+        assertTrue(ProjectRelease.sameDefinition(next,ProjectRelease.definition(runner)));
+        assertFalse(ProjectRelease.sameDefinition(old,null));
     }
 }

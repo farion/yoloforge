@@ -281,7 +281,8 @@ public final class ContractTest {
         JSONObject ready=new JSONObject().put("configuration",new JSONObject().put("state","ready").put("definition",pin));
         JSONObject changed=new JSONObject().put("configuration",new JSONObject().put("state","ready")
             .put("definition",new JSONObject().put("script","one").put("manifest_blob","other")));
-        assertEquals(java.util.List.of(ready),ProjectRelease.matchingRunners(java.util.List.of(ready,changed),pin));
+        assertTrue(ProjectRelease.sameDefinition(pin,ProjectRelease.definition(ready)));
+        assertFalse(ProjectRelease.sameDefinition(pin,ProjectRelease.definition(changed)));
     }
     @Test public void openCodeRendersArchivedMessagesAndCollapsesToolActivity()throws Exception {
         JSONObject user=new JSONObject("{\"type\":\"user\",\"text\":\"Zeige den Status\"}");
