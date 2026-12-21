@@ -179,11 +179,13 @@ class PreflightTests(unittest.TestCase):
     def test_integration_keeps_source_checks_without_java(self):
         fast = preflight.source_checks()
         self.assertEqual([cmd[1] for cmd in fast], [
+            "android/tools/check_kotlin_size.py", "-m",
             "scripts/test-read-boundaries.py", "docs/api/generate.py", "-m", "scripts/generate-intent-states.py",
         ])
+        self.assertIn("android/tools", fast[1])
         self.assertTrue(all(cmd[0] == preflight.sys.executable for cmd in fast))
         self.assertNotIn("--verify-java", fast[-1])
-        self.assertIn((False, [*fast[-1], "--verify-java"]), preflight.checks(preflight.SCOPES))
+        self.assertIn((False, fast[-1]), preflight.checks(preflight.SCOPES))
 
     def test_integration_requires_both_branches_to_pass(self):
         for source, contracts in [(0, 0), (1, 0), (0, 1), (1, 2)]:

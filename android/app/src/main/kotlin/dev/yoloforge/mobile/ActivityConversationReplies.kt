@@ -1,0 +1,546 @@
+package dev.yoloforge.mobile
+
+import android.content.Intent
+import android.util.Log
+import android.view.View
+import dev.yoloforge.mobile.AndroidNavigationState.snapshot
+import dev.yoloforge.mobile.ConversationHistory.sources
+import dev.yoloforge.mobile.IntentDraftState.Companion.key
+import dev.yoloforge.mobile.IntentFlow.IncompatibleServer
+import dev.yoloforge.mobile.IntentFlow.PhaseStatus
+import dev.yoloforge.mobile.IntentFlow.PhaseTab
+import dev.yoloforge.mobile.IntentFlow.RunChoice
+import dev.yoloforge.mobile.IntentFlow.RunPhase
+import dev.yoloforge.mobile.IntentSessionContext.read
+import dev.yoloforge.mobile.MainActivity.Companion.MANUAL_PROMPT
+import dev.yoloforge.mobile.MainActivity.Companion.questionOpen
+import dev.yoloforge.mobile.ModelLabels.label
+import dev.yoloforge.mobile.OpenCodeQuestion.Reply
+import dev.yoloforge.mobile.ProjectUsage.read
+import dev.yoloforge.mobile.PromptDelivery.target
+import dev.yoloforge.mobile.PromptDeliveryNotices.changed
+import dev.yoloforge.mobile.SentDraft.matches
+import java.util.Objects
+import java.util.function.Consumer
+import java.util.function.Function
+import java.util.function.Predicate
+import java.util.function.Supplier
+import java.util.stream.Collectors
+import kotlin.math.min
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+internal fun ActivityConversation.updatePhaseTabs(flow: IntentFlow, owner: JSONObject?) {
+    with(this@updatePhaseTabs.owner) {
+        with(this@updatePhaseTabs) {
+            val showTabs = owner != null
+            val showLogs = showTabs && !owner.optBoolean("draft")
+            val showIntegration = showLogs && (integrator || flow.hasIntegration(owner))
+            val allPhases = if (showTabs) flow.phaseTabs(owner) else mutableListOf<PhaseTab?>()
+            val phases: MutableList<PhaseTab> = allPhases.stream()
+                .filter { p -> p!!.phase() != RunPhase.ORCHESTRATOR }
+                .collect(Collectors.toList())
+            val status = Function<PhaseTab, PhaseStatus> { phase ->
+                val shown = phase!!.shown(if (phase.phase() == RunPhase.MERGER) null else run)
+                flow.phaseStatus(
+                    owner,
+                    phase,
+                    if (shown == null) null else shown.run(),
+                    online,
+                    Predicate { command -> this.phaseTurnEnded(command) })
+            }
+            val statuses = phases.stream().map<PhaseStatus?> { phase -> status.apply(phase!!) }.collect(Collectors.toList())
+            val orchestratorStatus: PhaseStatus = allPhases.stream()
+                .filter { p -> p!!.phase() == IntentFlow.RunPhase.ORCHESTRATOR }
+                .findFirst().map<PhaseStatus?> { phase -> status.apply(phase!!) }.orElse(IntentFlow.PhaseStatus.IDLE)!!
+            val integrationStatus: PhaseStatus = allPhases.stream()
+                .filter { p -> p!!.phase() == IntentFlow.RunPhase.MERGER }
+                .findFirst().map<PhaseStatus?> { phase -> status.apply(phase!!) }.orElseGet(java.util.function.Supplier {
+                    flow.phaseStatus(
+                        owner,
+                        PhaseTab(
+                            IntentFlow.RunPhase.MERGER,
+                            mutableListOf<RunChoice>()
+                        ), null, online, java.util.function.Predicate { c -> false })
+                })!!
+            val orchestratorSelected = showingOrchestrator()
+            val intentSelected = intentPane == IntentPane.INTENT
+            val key = IntentFlow.field(
+                owner,
+                "id"
+            ) + "/" + showLogs + "/" + showIntegration + "/" + integrator + "/" + orchestratorSelected + "/" + intentSelected + "/" + IntentFlow.field(
+                run,
+                "id"
+            ) + "/" + phases.stream()
+                .map<String> { phase ->
+                    phase!!.phase().toString() + ":" + phase.attempts().stream()
+                        .map<String> { choice -> choice!!.run().optString("id") }
+                        .collect(Collectors.joining(","))
+                }
+                .collect(Collectors.joining("/")) + statuses + orchestratorStatus + integrationStatus
+            if (key == phaseKey) return
+            phaseKey = key
+            phaseStrip!!.setVisibility(if (showTabs) View.VISIBLE else View.GONE)
+            val entries = ArrayList<PhaseSelectorView.Entry>()
+            if (showTabs) entries.add(
+                PhaseSelectorView.Entry(
+                    "Intent",
+                    R.drawable.ic_lightbulb,
+                    FactoryStyle.BLUE,
+                    intentSelected,
+                    Runnable {
+                        if (!intentSelected) session(
+                            null,
+                            owner,
+                            back,
+                            -1,
+                            false,
+                            IntentPane.INTENT
+                        )
+                    },
+                    emptyList()
+                )
+            )
+            if (showTabs) entries.add(
+                PhaseSelectorView.Entry(
+                    "Orchestrator",
+                    orchestratorStatus.icon,
+                    orchestratorStatus.color,
+                    orchestratorSelected,
+                    if (showLogs) Runnable {
+                        if (!orchestratorSelected) openOrchestrator(
+                            owner,
+                            back
+                        )
+                    } else null,
+                    emptyList()))
+            var i = 0
+            while (showTabs && i < phases.size) {
+                val phase = phases.get(i)
+                if (phase.phase() == RunPhase.MERGER) {
+                    i++
+                    continue
+                }
+                val shown = phase.shown(run)
+                val selected =
+                    shown != null && !integrator && !orchestratorSelected && !intentSelected && shown.matches(
+                        run
+                    )
+                val phaseLabel = phase.phase().label
+                val attempts = ArrayList<PhaseSelectorView.Entry>()
+                if (phase.attempts().size > 1) {
+                    for (attempt in phase.attempts()) {
+                        val `when` = date(attempt.run().optLong("created_unix_ms"))
+                        val label = attempt.label() + (if (`when`.isEmpty()) "" else " · " + `when`)
+                        attempts.add(
+                            PhaseSelectorView.Entry(
+                                label,
+                                statuses.get(i)!!.icon,
+                                statuses.get(i)!!.color,
+                                attempt.matches(run),
+                                Runnable { session(attempt.run(), owner, back) },
+                                emptyList()
+                            )
+                        )
+                    }
+                }
+                entries.add(
+                    PhaseSelectorView.Entry(
+                        phaseLabel,
+                        statuses.get(i)!!.icon,
+                        statuses.get(i)!!.color,
+                        selected,
+                        if (showLogs && shown != null) Runnable {
+                            if (!selected) session(
+                                shown.run(),
+                                owner,
+                                back
+                            )
+                        } else null,
+                        attempts))
+                i++
+            }
+            if (showTabs) entries.add(
+                PhaseSelectorView.Entry(
+                    "Integrator",
+                    integrationStatus.icon,
+                    integrationStatus.color,
+                    integrator,
+                    if (showIntegration) Runnable {
+                        if (!integrator) openIntentIntegration(
+                            owner,
+                            back
+                        )
+                    } else null,
+                    emptyList()))
+            phaseStrip!!.render(entries)
+
+        }
+    }
+}
+
+internal fun ActivityConversation.resolvedQuestions(flow: IntentFlow): MutableList<JSONObject> {
+    with(this@resolvedQuestions.owner) {
+        with(this@resolvedQuestions) {
+            val rows: MutableMap<String, JSONObject> = LinkedHashMap<String, JSONObject>()
+            for (q in displayedQuestions!!) rows.put(q.optString("id"), q)
+            for (header in flow.list("questions")) {
+                var header = header
+                val id = header.optString("id")
+                val row = rows.get(id)
+                if (row != null && row.optLong("revision") > header.optLong("revision")) continue
+                if (!ConversationQuestions.Companion.metadata(header)) {
+                    // Live updates need not repeat the original receipt time.
+                    if (row != null && !row.isNull("observed_unix_ms") && header.isNull("observed_unix_ms")) {
+                        try {
+                            header = JSONObject(header.toString()).put(
+                                "observed_unix_ms",
+                                row.getLong("observed_unix_ms")
+                            )
+                        } catch (e: JSONException) {
+                            throw IllegalStateException(e)
+                        }
+                    }
+                    rows.put(id, header)
+                } else if (row != null && row.optLong("revision") < header.optLong("revision")) rows.remove(
+                    id
+                )
+            }
+            return ArrayList<JSONObject>(rows.values)
+
+        }
+    }
+}
+
+internal fun ActivityConversation.answerPath(question: OpenCodeQuestion): String {
+    with(this@answerPath.owner) {
+        with(this@answerPath) {
+            return "/v1/questions/" + question.id() + "/answer"
+
+        }
+    }
+}
+
+internal fun ActivityConversation.updateQuestionTool(
+    flow: IntentFlow,
+    open: MutableList<JSONObject>
+) {
+    with(this@updateQuestionTool.owner) {
+        with(this@updateQuestionTool) {
+            val sources: MutableSet<String> =
+                HashSet<String>(sources(flow, run, ticket, integrator))
+            sources.add(IntentFlow.field(run, "id"))
+            toolQuestions = resolvedQuestions(flow).stream()
+                .filter { q -> sources.contains(q!!.optString("command_id")) }
+                .map<OpenCodeQuestion> { row ->
+                    OpenCodeQuestion.Companion.from(
+                        row
+                    )
+                }.filter { obj -> Objects.nonNull(obj) }
+                .collect(Collectors.toList())
+            var pending: JSONObject? = null
+            try {
+                pending = vault.get("pending")
+                if (pending != null && api().base != pending.optString("base")) pending = null
+            } catch (e: Exception) {
+                Log.w("YoloForge", "Could not read pending answer", e)
+            }
+            for (q in toolQuestions) {
+                submittedAnswers.keys.removeIf { version ->
+                    version!!.startsWith(q.id() + ":") &&
+                            (version != q.version() || !questionOpen(q.row()))
+                }
+                if (questionOpen(q.row()) && pending != null && answerPath(q) == pending.optString("path")) {
+                    val body = pending.optJSONObject("body")
+                    if (body != null && body.optLong("expected_revision") == q.row()
+                            .optLong("revision")
+                    ) submittedAnswers.put(q.version(), body.optJSONObject("answer"))
+                }
+            }
+            val available = open.stream().map<OpenCodeQuestion> { row ->
+                OpenCodeQuestion.Companion.from(row)
+            }.filter { obj -> Objects.nonNull(obj) }
+                .filter { q ->
+                    !IntentFlow.factoryHandoff(q.row()) && (questionOpen(q.row()) || IntentFlow.answerQueued(
+                        q.row()
+                    )
+                            || "unknown" == q.row().optString("state") && q.row()
+                        .optJSONObject("answer") != null)
+                }
+                .sorted(
+                    Comparator.comparing<OpenCodeQuestion?, Boolean?>(Function { q ->
+                        !questionOpen(
+                            q.row()
+                        ) || submittedAnswers.containsKey(q.version())
+                    })
+                        .thenComparing<String>(Function { it.id() })
+                ).collect(Collectors.toList())
+            val next = if (available.isEmpty()) null else available.get(0)
+            val changed =
+                if (reply == null) next != null else next == null || next.version() != reply!!.question.version()
+            if (changed) {
+                val previous = reply
+                saveReplyDraft()
+                reply = null
+                directPromptInsteadOfAnswer = false
+                if (next != null) {
+                    var draft: JSONObject? = null
+                    try {
+                        if (questionOpen(next.row())) draft = vault.get(replyDraftKey(next))
+                    } catch (e: Exception) {
+                        Log.w("YoloForge", "Could not read question draft", e)
+                    }
+                    reply = Reply(next, draft)
+                    val restoredIndex =
+                        conversationModel.restoredReplyIndex(next.version(), reply!!.choices.size)
+                    if (restoredIndex != null) reply!!.index = restoredIndex
+                    else {
+                        if (previous != null && previous.question.id() == next.id()) reply!!.index =
+                            min(previous.index, reply!!.choices.size)
+                        if (reply!!.multi() && !questionOpen(next.row())) reply!!.index =
+                            reply!!.choices.size
+                    }
+                } else if (previous != null && toolQuestions.stream()
+                        .anyMatch { q ->
+                            q.id() == previous.question.id() && "answered" == q.row()
+                                .optString("state")
+                        }
+                ) {
+                    try {
+                        vault.put(replyDraftKey(previous.question), null)
+                    } catch (e: Exception) {
+                        Log.w("YoloForge", "Could not clear question draft", e)
+                    }
+                }
+            }
+            renderReplyControls()
+            updateReplyComposer()
+            renderMessages()
+
+        }
+    }
+}
+
+@Throws(Exception::class)
+internal fun ActivityConversation.replyDraftKey(question: OpenCodeQuestion): String {
+    with(this@replyDraftKey.owner) {
+        with(this@replyDraftKey) {
+            return "opencode-reply:" + api().base + ":" + question.id()
+
+        }
+    }
+}
+
+internal fun ActivityConversation.saveReplyDraft() {
+    with(this@saveReplyDraft.owner) {
+        with(this@saveReplyDraft) {
+            if (reply == null || !questionOpen(reply!!.question.row())) return
+            if (editor != null) editor!!.flushEdit()
+            try {
+                vault.put(replyDraftKey(reply!!.question), reply!!.draft())
+            } catch (e: Exception) {
+                Log.w("YoloForge", "Could not save question draft", e)
+            }
+
+        }
+    }
+}
+
+internal fun ActivityConversation.replyLocked(): Boolean {
+    with(this@replyLocked.owner) {
+        with(this@replyLocked) {
+            return reply != null && (!questionOpen(reply!!.question.row()) || submittedAnswers.containsKey(
+                reply!!.question.version()
+            ))
+
+        }
+    }
+}
+
+internal fun ActivityConversation.selectReplyTab(index: Int) {
+    with(this@selectReplyTab.owner) {
+        with(this@selectReplyTab) {
+            if (reply == null || reply!!.index == index) return
+            saveReplyDraft()
+            reply!!.index = index
+            renderReplyControls()
+            updateReplyComposer()
+
+        }
+    }
+}
+
+internal fun ActivityConversation.updateReplyTabs() {
+    with(this@updateReplyTabs.owner) {
+        with(this@updateReplyTabs) {
+            renderReplyControls()
+
+        }
+    }
+}
+
+internal fun ActivityConversation.renderReplyControls() {
+    with(this@renderReplyControls.owner) {
+        with(this@renderReplyControls) {
+            val directQueue = IntentFlow(snapshot).directPromptQueue(direct)
+            conversationModel.presentReply(
+                reply,
+                replyLocked(),
+                directQueue,
+                directPromptInsteadOfAnswer
+            )
+
+        }
+    }
+}
+
+internal fun ActivityConversation.questionBlocked(): String? {
+    with(this@questionBlocked.owner) {
+        with(this@questionBlocked) {
+            if (intentStateIncompatible) return IncompatibleServer().message
+            if (!online) return "Keine Verbindung zur Factory."
+            val delivery = sessionWriteBlocker()
+            if (delivery != null) return delivery
+            if (ticket != null && !IntentFlow.permits(
+                    ticket,
+                    "answer"
+                )
+            ) return "Der Intent-Zustand erlaubt derzeit keine Antwort."
+            return null
+
+        }
+    }
+}
+
+internal fun ActivityConversation.updateReplyComposer() {
+    with(this@updateReplyComposer.owner) {
+        with(this@updateReplyComposer) {
+            if (reply != null && editor != null) editor!!.flushEdit()
+            if (reply == null || directPromptInsteadOfAnswer && IntentFlow(snapshot).directPromptQueue(
+                    direct
+                )
+            ) {
+                if (editor != null) {
+                    editor!!.leaveAnswerMode()
+                    showNormalPrompt()
+                }
+                return
+            }
+            if (editor == null) {
+                val root = IntentFlow.root(run)
+                val path =
+                    if (directId == null) "/v1/commands/" + root + MANUAL_PROMPT else "/v1/directs/" + directId + "/prompt"
+                editor = sessionComposer(path, path, null, normalEditorBlocker)
+                if (editor == null) return
+            }
+            val choice = reply!!.active()
+            val locked = replyLocked()
+            editor!!.answerMode(
+                if (choice == null) "" else choice.editorText(),
+                choice != null && choice.editable() && !locked,
+                Runnable answerMode@{
+                    if (replyLocked()) return@answerMode
+                    if (reply!!.multi() && !reply!!.review()) selectReplyTab(reply!!.choices.size) else submitReply()
+                },
+                if (choice == null) null else Consumer { text ->
+                    choice.text = text!!
+                    updateReplyTabs()
+                    updateReplyAction()
+                })
+            updateReplyAction()
+
+        }
+    }
+}
+
+internal fun ActivityConversation.updateReplyAction() {
+    with(this@updateReplyAction.owner) {
+        with(this@updateReplyAction) {
+            val navigation = reply!!.multi() && !reply!!.review()
+            val label =
+                if (navigation) "Prüfen & absenden" else if (reply!!.multi()) "Antworten absenden" else "Antwort abgeben"
+            var blocked =
+                if (replyLocked()) "Antwort wartet auf OpenCode." else if (navigation) null else questionBlocked()
+            if (!navigation && blocked == null && !reply!!.ready()) blocked =
+                "Ergänze die fehlenden oder ungültigen Antworten."
+            editor!!.action(label, blocked, true)
+            val current = reply
+            val target = editor
+            val locked = replyLocked()
+            target!!.answerImages(current!!.images, locked, Runnable { this.saveReplyDraft() })
+            target!!.pasteAnswerImage = null
+            if (questionImagesSupported(current!!.question.row())) {
+                val choice = current!!.active()
+                if (!locked && questionBlocked() == null && choice != null && choice.editable()) {
+                    target!!.pasteAnswerImage = Consumer { uri ->
+                        if (liveConversation != this || reply != current || editor != target || replyLocked() || questionBlocked() != null) return@Consumer
+                        try {
+                            appendImage(uri!!, current!!.images)
+                            saveReplyDraft()
+                            updateReplyAction()
+                        } catch (failure: Exception) {
+                            toast(failure.message)
+                        }
+                    }
+                }
+                target!!.answerAttachmentAction(
+                    if (locked) "Antwort wartet auf OpenCode." else questionBlocked(),
+                    Runnable {
+                        pickQuestionImage(Consumer pickQuestionImage@{ uri ->
+                            if (liveConversation != this || reply != current || editor != target || replyLocked()) return@pickQuestionImage
+                            try {
+                                appendImage(uri!!, current!!.images)
+                                saveReplyDraft()
+                                updateReplyAction()
+                            } catch (failure: Exception) {
+                                toast(failure.message)
+                            }
+                        })
+                    })
+            }
+
+        }
+    }
+}
+
+internal fun ActivityConversation.submitReply() {
+    with(this@submitReply.owner) {
+        with(this@submitReply) {
+            val current = reply
+            if (current == null || replyLocked() || questionBlocked() != null || !current.ready() || current.multi() && !current.review()) return
+            try {
+                if (vault.get("pending") != null) {
+                    deliveryNotice()
+                    return
+                }
+                val answer = current.answer()
+                if (!compatibleIntentSnapshot(true)) return
+                val body = answerRequest(current.question.row(), answer)
+                if (!current.images.isEmpty()) body.put("images", JSONArray(current.images))
+                saveReplyDraft()
+                Outbox(vault).prepare(api(), "POST", answerPath(current.question), body)
+                submittedAnswers.put(current.question.version(), answer)
+                retry(null)
+                update(IntentFlow(snapshot), run, ticket, direct)
+                scrollToEnd()
+            } catch (e: Exception) {
+                Log.w("YoloForge", "Could not prepare question reply", e)
+                toast("Antwort konnte nicht gesendet werden.")
+            }
+
+        }
+    }
+}
+
+internal fun ActivityConversation.answerRejected(path: String) {
+    with(this@answerRejected.owner) {
+        with(this@answerRejected) {
+            for (q in toolQuestions) if (path == answerPath(q)) submittedAnswers.remove(q.version())
+            renderReplyControls()
+            updateReplyComposer()
+            request(true)
+
+        }
+    }
+}

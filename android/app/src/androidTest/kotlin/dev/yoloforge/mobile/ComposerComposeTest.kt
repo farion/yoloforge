@@ -1,0 +1,87 @@
+package dev.yoloforge.mobile
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+@OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+class ComposerComposeTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun editingAndRecompositionNeverSubmitAndHardwareEnterSendsOnce() {
+        val text = ComposerTextState("draft")
+        val state = mutableStateOf(ComposerUiState())
+        val sent = mutableListOf<String>()
+        val edits = mutableListOf<String>()
+        compose.setContent {
+            YoloTheme {
+                Column {
+                    ComposerBody(
+                        text.field, state.value, remember { FocusRequester() }, 0,
+                        { if (text.observe(it)) edits.add(it) }, { sent.add(it) }, {}, {}, {},
+                    )
+                    ComposerActions(state.value, { sent.add(it) }, {})
+                }
+            }
+        }
+        val input = compose.onNodeWithContentDescription("OpenCode-Prompt")
+        input.performTextReplacement("edited draft")
+        compose.runOnIdle { state.value = state.value.copy(actionDescription = "Prompt senden"); assertTrue(sent.isEmpty()) }
+        input.performKeyInput { pressKey(Key.Enter) }
+        compose.runOnIdle { assertEquals(listOf("queue"), sent); assertEquals(listOf("edited draft"), edits) }
+        input.performKeyInput { keyDown(Key.ShiftLeft); pressKey(Key.Enter); keyUp(Key.ShiftLeft) }
+        compose.runOnIdle { assertEquals(1, sent.size); assertTrue(text.text().contains('\n')) }
+    }
+
+    @Test
+    fun blockerDisablesInputSendAndAttachmentAndExposesTheConcreteReason() {
+        val text = ComposerTextState("retained")
+        compose.setContent {
+            YoloTheme {
+                val state = ComposerUiState(editable = false, blocked = "Keine Verbindung zur Factory.", attachBlocked = "Keine Verbindung zur Factory.")
+                Column {
+                    ComposerBody(text.field, state, remember { FocusRequester() }, 0, {}, { fail("Unexpected send") }, {}, {}, {})
+                    ComposerActions(state, { fail("Unexpected send") }, { fail("Unexpected attachment picker") })
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("OpenCode-Prompt").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Prompt senden").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Bilder und Dateien hinzufügen").assertIsNotEnabled()
+        assertEquals("retained", text.text())
+    }
+
+    @Test
+    fun attachmentPreviewAndFileRemovalAreExplicitAndImagesHaveNoInlineDeleteControl() {
+        val calls = mutableListOf<String>()
+        compose.setContent {
+            YoloTheme {
+                ComposerAttachments(
+                    listOf(ComposerAttachment(7, "Screenshot")),
+                    listOf(ComposerAttachment(8, "notes.txt")), true,
+                    { calls.add("preview:$it") }, { calls.add("remove:$it") },
+                )
+            }
+        }
+        compose.runOnIdle { assertTrue(calls.isEmpty()) }
+        compose.onNodeWithContentDescription("Bild vergrößern: Screenshot").performClick()
+        compose.onNodeWithContentDescription("Bild entfernen: Screenshot").assertDoesNotExist()
+        compose.onNodeWithText("notes.txt").assertExists()
+        compose.onNodeWithContentDescription("Datei entfernen: notes.txt").performClick()
+        compose.runOnIdle { assertEquals(listOf("preview:7", "remove:8"), calls) }
+    }
+}

@@ -1,0 +1,60 @@
+package dev.yoloforge.mobile
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.viewinterop.AndroidView
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class ConversationActionsComposeTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun queuedConversationActionUsesTheCurrentBlockerAndCurrentCallback() {
+        lateinit var host: ConversationActionView
+        val calls = ArrayList<String>()
+        compose.setContent {
+            AndroidView(factory = { context -> ConversationActionView(context).also {
+                host = it
+                it.show("Umsetzung einreihen", null, Runnable { calls.add("old") })
+            } })
+        }
+        val click = requireNotNull(compose.onNodeWithContentDescription("Umsetzung einreihen")
+            .fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle {
+            host.show("Umsetzung einreihen", "Keine Verbindung zur Factory.", Runnable { calls.add("blocked") })
+            click()
+            assertTrue(calls.isEmpty())
+        }
+        compose.onNodeWithContentDescription("Umsetzung einreihen").assertIsNotEnabled()
+        compose.runOnIdle {
+            host.show("Umsetzung einreihen", null, Runnable { calls.add("new") })
+            click()
+            assertEquals(listOf("new"), calls)
+        }
+    }
+
+    @Test fun historyDisclosureIsLocalAndFullOutputOnlyLoadsAfterAnExplicitAction() {
+        val expanded = HashSet<String>()
+        val content = AutomationPreview.from("Factory · Git · Erfolgreich", "**wortgetreu**\noutput", true)
+        var loads = 0
+        compose.setContent { YoloTheme {
+            AutomationBlockScreen("git/1", "Factory · Git · Erfolgreich", content, FactoryStyle.GREEN,
+                expanded, "Vollständiges Log") { loads++ }
+        } }
+        compose.runOnIdle { assertTrue(expanded.isEmpty()); assertEquals(0, loads) }
+        compose.onNodeWithText(content.preview).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Factory · Git · Erfolgreich").performClick()
+        compose.onNodeWithText(content.preview).assertExists()
+        compose.runOnIdle { assertEquals(setOf("git/1"), expanded); assertEquals(0, loads) }
+        compose.onNodeWithText("Vollständiges Log").performClick()
+        compose.runOnIdle { assertEquals(1, loads) }
+        compose.onNodeWithContentDescription("Factory · Git · Erfolgreich").performClick()
+        compose.onNodeWithText(content.preview).assertDoesNotExist()
+        compose.runOnIdle { assertTrue(expanded.isEmpty()) }
+    }
+}

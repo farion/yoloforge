@@ -55,6 +55,14 @@ public final class OpenCodeReviewTest {
     }
 
     private static void collect(View view,List<String> text){
+        if(view instanceof TranscriptPanelView panel){
+            panel.textBlocks().stream().filter(value->!value.isBlank()).forEach(text::add);
+            return;
+        }
+        if(view instanceof TranscriptRichTextView rich){
+            rich.textBlocks().stream().filter(value->!value.isBlank()).forEach(text::add);
+            return;
+        }
         if(view instanceof TextView row&&!row.getText().toString().isBlank())text.add(row.getText().toString());
         if(view instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++)collect(group.getChildAt(i),text);
     }

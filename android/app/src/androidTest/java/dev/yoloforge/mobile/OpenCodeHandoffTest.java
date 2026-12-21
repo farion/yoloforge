@@ -1,7 +1,6 @@
 package dev.yoloforge.mobile;
 
 import android.widget.LinearLayout;
-import android.widget.TextView;
 import androidx.test.platform.app.InstrumentationRegistry;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -24,13 +23,11 @@ public final class OpenCodeHandoffTest {
             var expanded=new HashSet<String>();
             new OpenCodeTranscript(transcript,null,expanded).factoryControl("handoff",question);
 
-            var block=(LinearLayout)transcript.getChildAt(0);
-            assertEquals(2,block.getChildCount());
-            var status=(TextView)block.getChildAt(0);
-            assertEquals(context.getString(R.string.open_code_handoff_requested),status.getText().toString());
-            assertEquals(FactoryStyle.PETROL,status.getCurrentTextColor());
-            assertEquals(FactoryStyle.FACTORY_BACKGROUND,((android.graphics.drawable.ColorDrawable)block.getBackground()).getColor());
-            assertEquals("Runner sichert den Review-Snapshot.",((TextView)block.getChildAt(1)).getText().toString());
+            var block=(TranscriptHandoffView)transcript.getChildAt(0);
+            assertEquals(2,block.textBlocks().size());
+            assertEquals(context.getString(R.string.open_code_handoff_requested),block.textBlocks().get(0));
+            assertEquals(FactoryStyle.PETROL,block.previewLines().get(0).color());
+            assertEquals("Runner sichert den Review-Snapshot.",block.textBlocks().get(1));
             assertTrue(expanded.isEmpty());
 
             transcript.removeAllViews();
@@ -40,9 +37,9 @@ public final class OpenCodeHandoffTest {
                 command.put("agent_spec",new JSONObject().put("role","implementer"));
             }catch(org.json.JSONException e){throw new AssertionError(e);}
             new OpenCodeTranscript(transcript,null,expanded).factoryControl("handoff",question,command,true);
-            block=(LinearLayout)transcript.getChildAt(0);
-            assertEquals(1,block.getChildCount());
-            assertTrue(((TextView)block.getChildAt(0)).getText().toString().contains("Reviewer"));
+            block=(TranscriptHandoffView)transcript.getChildAt(0);
+            assertEquals(1,block.textBlocks().size());
+            assertTrue(block.textBlocks().get(0).contains("Reviewer"));
         });
     }
 }

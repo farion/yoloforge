@@ -297,105 +297,23 @@ public final class ContractTest {
                 var rows=new android.widget.LinearLayout(getInstrumentation().getTargetContext());
                 var renderer=new OpenCodeTranscript(rows);
                 renderer.append(user);renderer.append(assistant);renderer.finish();
-                var prompt=(android.widget.LinearLayout)rows.getChildAt(0);
-                assertEquals("\nZeige den Status\n",((android.widget.TextView)prompt.getChildAt(1)).getText().toString());
-                var group=(android.widget.LinearLayout)rows.getChildAt(2);
-                var button=(android.widget.Button)group.getChildAt(0);
+                var prompt=(TranscriptPromptView)rows.getChildAt(0);
+                assertEquals("\nZeige den Status\n",prompt.state().getLiteral());
+                var group=(TranscriptDisclosure)rows.getChildAt(2);
                 var details=(android.widget.LinearLayout)group.getChildAt(1);
-                assertEquals("2 Tools",button.getText().toString());
+                assertEquals("2 Tools",group.state().getCaption().getText());
                 assertEquals(android.view.View.GONE,details.getVisibility());
-                button.performClick();
+                group.toggle();
                 assertEquals(2,details.getChildCount());
-                var first=(android.widget.LinearLayout)details.getChildAt(0);
-                assertEquals("Dateiinhalt",((android.widget.TextView)first.getChildAt(1)).getText().toString());
+                var first=details.getChildAt(0);
+                assertTrue(OpenCodeTranscript.previewLines(first).stream().anyMatch(line->"Dateiinhalt".contentEquals(line.text())));
                 assertEquals("<b>Ergebnis</b> &lt;img&gt;",OpenCodeTranscript.markdownHtml("**Ergebnis** <img>"));
             }catch(Throwable error){failure[0]=error;}
         });
         if(failure[0]!=null)throw new AssertionError(failure[0]);
     }
-    @Test public void assistantMarkdownRendersLongWebLinksWithoutExposingTheDestination()throws Exception {
-        String url="https://github.com/example/project/blob/main/"+"long-path".repeat(35)+"/shell.rs?a=1&b=2#L317-L334";
-        String source="### Tool-Aufrufe eindeutig anzeigen\n\nDie [native OpenCode-TUI]("+url+") zeigt `Writing command…`.\n\n**Ziel:**\n- [Text](file:///tmp/test)";
-        var archive=new JSONObject().put("type","assistant").put("content",new JSONArray()
-            .put(new JSONObject().put("type","text").put("text",source)));
-        Throwable[] failure={null};
-        getInstrumentation().runOnMainSync(()->{try{
-            var rows=new android.widget.LinearLayout(getInstrumentation().getTargetContext());
-            var renderer=new OpenCodeTranscript(rows);
-            renderer.append(archive);renderer.finish();
-            var labels=new ArrayList<android.widget.TextView>();collectLabels(rows,labels);
-            var view=labels.stream().filter(label->label.getText().toString().startsWith("Tool-Aufrufe")).findFirst().orElseThrow();
-            var prose=(android.text.Spanned)view.getText();
-            assertEquals("Tool-Aufrufe eindeutig anzeigen\n\nDie native OpenCode-TUI zeigt Writing command….\n\nZiel:\n• Text",prose.toString());
-            var links=prose.getSpans(0,prose.length(),android.text.style.URLSpan.class);
-            assertEquals(1,links.length);
-            assertEquals(url,links[0].getURL());
-            assertEquals("native OpenCode-TUI",prose.subSequence(prose.getSpanStart(links[0]),prose.getSpanEnd(links[0])).toString());
-            assertEquals(2,prose.getSpans(0,prose.length(),android.text.style.StyleSpan.class).length);
-            assertEquals(android.text.method.LinkMovementMethod.getInstance(),view.getMovementMethod());
-            assertTrue(OpenCodeTranscript.isPromptMarkdown("[Dokumentation]("+url+")"));
-            assertEquals(1,prose.getSpans(0,prose.length(),android.text.style.ClickableSpan.class).length);
-            assertFalse(OpenCodeTranscript.markdownHtml("![Bild]("+url+") [Script](javascript:alert)").contains("<a "));
-        }catch(Throwable error){failure[0]=error;}});
-        if(failure[0]!=null)throw new AssertionError(failure[0]);
-    }
-    @Test public void archivedAndSubmittedPromptsRenderMarkdown()throws Exception {
-        String source="Projektauftrag\n\n## Ziel\n\n- **Prüfen** mit `cargo test`";
-        var archive=new JSONObject().put("type","user").put("parts",new JSONArray()
-            .put(new JSONObject().put("type","text").put("text",source)));
-        Throwable[] failure={null};
-        getInstrumentation().runOnMainSync(()->{try{
-            for(boolean archived:new boolean[]{false,true}){
-                var rows=new android.widget.LinearLayout(getInstrumentation().getTargetContext());
-                var renderer=new OpenCodeTranscript(rows);
-                if(archived)renderer.append(archive);else renderer.submittedPrompt(source,FactoryStyle.BLUE);
-                renderer.finish();
-                var labels=new ArrayList<android.widget.TextView>();collectLabels(rows,labels);
-                var prose=(android.text.Spanned)labels.stream().map(android.widget.TextView::getText)
-                    .filter(text->text.toString().startsWith("Projektauftrag")).findFirst().orElseThrow();
-                assertTrue(prose.toString().contains("Ziel\n\n• Prüfen mit cargo test"));
-                assertFalse(prose.toString().contains("##"));
-                assertEquals(2,prose.getSpans(0,prose.length(),android.text.style.StyleSpan.class).length);
-            }
-        }catch(Throwable error){failure[0]=error;}});
-        if(failure[0]!=null)throw new AssertionError(failure[0]);
-    }
-    @Test public void openCodeRendersNativeCompactionStatusSummaryAndError()throws Exception {
-        var completed=new JSONObject("""
-            {"type":"compaction","status":"completed","reason":"auto","metadata":{"keepID":"msg_keep"},
-            "summary":"## Objective\\n\\n- Fix the **sync indicator**.\\n\\n## Next Move\\n\\nCheck the green mark."}
-            """);
-        var running=new JSONObject("""
-            {"type":"compaction","status":"running","reason":"manual","summary":"Partial summary"}
-            """);
-        var failed=new JSONObject("""
-            {"type":"compaction","status":"failed","reason":"manual","error":{"message":"Model timed out"}}
-            """);
-        var unknown=new JSONObject("""
-            {"type":"compaction","status":"new-status","reason":"auto","summary":{"body":"Future payload"}}
-            """);
-        var excerpt=new JSONObject().put("kind","compaction").put("text","**Excerpt summary**");
-        Throwable[] failure={null};
-        getInstrumentation().runOnMainSync(()->{try{
-            var context=getInstrumentation().getTargetContext();
-            var rows=new android.widget.LinearLayout(context);
-            var renderer=new OpenCodeTranscript(rows);
-            for(var message:List.of(completed,running,failed,unknown,excerpt))renderer.append(message);
-            renderer.finish();
-            var labels=new java.util.ArrayList<android.widget.TextView>();
-            collectLabels(rows,labels);
-            var text=labels.stream().map(label->label.getText().toString()).collect(java.util.stream.Collectors.joining("\n"));
-            for(var expected:List.of(context.getString(R.string.open_code_compacted)+" · "+context.getString(R.string.open_code_compaction_auto),
-                "Objective","sync indicator","Next Move","Check the green mark.",context.getString(R.string.open_code_compacting),"Partial summary",
-                context.getString(R.string.open_code_compaction_failed),"Model timed out","new-status","Future payload","Excerpt summary")){
-                assertTrue("Missing "+expected+": "+text,text.contains(expected));
-            }
-            assertFalse(text.contains("keepID"));
-            assertFalse(text.contains("**sync indicator**"));
-            assertFalse(text.contains("**Excerpt summary**"));
-        }catch(Throwable error){failure[0]=error;}});
-        if(failure[0]!=null)throw new AssertionError(failure[0]);
-    }
+    // Rich prose, prompt and compaction rendering contracts now run against
+    // Compose semantics in TranscriptIntegrationComposeTest, not TextView internals.
     @Test public void encryptedReasoningRendersOnlyANonExpandableLabel()throws Exception {
         var message=new JSONObject("""
             {"type":"assistant","content":[{"type":"reasoning","text":"",
@@ -409,8 +327,8 @@ public final class ContractTest {
             var renderer=new OpenCodeTranscript(rows);
             renderer.append(message);renderer.finish();
             assertEquals(1,rows.getChildCount());
-            var status=(android.widget.TextView)rows.getChildAt(0);
-            assertEquals(context.getString(R.string.open_code_thinking),status.getText().toString());
+            var status=(TranscriptPanelView)rows.getChildAt(0);
+            assertEquals(context.getString(R.string.open_code_thinking),status.textBlocks().get(0));
             assertFalse(status.isClickable());
             assertFalse(status.performClick());
             assertEquals(1,rows.getChildCount());
@@ -446,25 +364,20 @@ public final class ContractTest {
                 if(answered)renderer.append(replyMessage);
                 renderer.finish();
                 assertEquals(3,rows.getChildCount());
-                var group=(android.widget.LinearLayout)rows.getChildAt(0);
-                var toggle=(android.widget.Button)group.getChildAt(0);
-                assertTrue(toggle.getText().toString().contains("2"));
+                var group=(TranscriptDisclosure)rows.getChildAt(0);
+                assertTrue(group.state().getCaption().getText().contains("2"));
                 if(!answered){
-                    var status=(android.widget.TextView)rows.getChildAt(2);
-                    assertEquals(rows.getContext().getString(R.string.open_code_thinking),status.getText().toString());
+                    var status=(TranscriptPanelView)rows.getChildAt(2);
+                    assertEquals(rows.getContext().getString(R.string.open_code_thinking),status.textBlocks().get(0));
                 }
             }
-            rows.measure(android.view.View.MeasureSpec.makeMeasureSpec(640,android.view.View.MeasureSpec.EXACTLY),
-                android.view.View.MeasureSpec.UNSPECIFIED);
-            rows.layout(0,0,640,rows.getMeasuredHeight());
             var group=(android.widget.LinearLayout)rows.getChildAt(0);
-            var toggle=(android.widget.Button)group.getChildAt(0);
+            var toggle=(TranscriptDisclosureView)group.getChildAt(0);
             var reply=(android.widget.LinearLayout)rows.getChildAt(2);
-            var text=(android.widget.TextView)reply.getChildAt(0);
             int marker=group.getLeft()+toggle.getLeft()+toggle.getPaddingLeft();
             assertTrue(marker>0);
-            assertEquals("Antwort im Verlauf",text.getText().toString());
-            assertEquals(marker,reply.getLeft()+text.getLeft()+text.getTotalPaddingLeft());
+            assertEquals("Antwort im Verlauf",OpenCodeTranscript.previewLines(reply).get(0).text().toString());
+            assertEquals(marker,reply.getLeft()+reply.getPaddingLeft());
         }catch(Throwable error){failure[0]=error;}});
         if(failure[0]!=null)throw new AssertionError(failure[0]);
     }
@@ -493,109 +406,8 @@ public final class ContractTest {
         for(long sequence:sequences)failures.put(new JSONObject().put("sequence",sequence).put("project","demo"));
         return new JSONObject().put("boot_id",boot).put("event_cursor",cursor).put("release_failures",failures);
     }
-    @Test public void transcriptWrapsTableAndRendersTypedPatchAndPublication()throws Exception{
-        var answer=new JSONObject().put("type","assistant").put("text", """
-            | Feld | Wert |
-            | --- | --- |
-            | Pfad | `a|b` mit einem längeren Text für den Umbruch |
-
-            ~~~diff
-            --- a/demo.py
-            +++ b/demo.py
-            @@ -20 +30 @@
-            -old = True
-            +new = False
-            ~~~
-
-            ```text
-            return 123
-            ```
-            """).put("time",new JSONObject().put("created",0).put("completed",1000));
-        var publication=new JSONObject().put("type","factory_publication").put("publication",new JSONObject().put("outcome","managed"));
-        var spec=new JSONObject().put("prompt","Original\n\nInterne Vorgabe").put("user_prompt","Original");
-        String instructions="\n\nInterne Vorgabe\n\nFactory workflow handoff:\nRunner-Zusatz";
-        var prompt=new JSONObject().put("type","user").put("id","msg_factory_run").put("parts",new org.json.JSONArray()
-            .put(new JSONObject().put("type","text").put("text","Original"+instructions))
-            .put(new JSONObject().put("type","file").put("name","Sichtbarer Anhang")));
-        Throwable[] failure={null};
-        getInstrumentation().runOnMainSync(()->{try{
-            for(int width:new int[]{220,900}){
-                var rows=new android.widget.LinearLayout(getInstrumentation().getTargetContext());
-                rows.setOrientation(android.widget.LinearLayout.VERTICAL);
-                var renderer=new OpenCodeTranscript(rows,new JSONObject().put("prompt","\n").put("factory_handoff",true));
-                renderer.append(prompt,"msg_factory_run",List.of(),TranscriptPrompt.Metadata.from(spec));
-                renderer.append(answer);renderer.append(publication);renderer.finish();
-                var labels=new ArrayList<android.widget.TextView>();collectLabels(rows,labels);
-                assertFalse(labels.stream().anyMatch(v->v.getText().toString().contains("Interne Vorgabe")));
-                var original=labels.stream().filter(v->v.getText().toString().startsWith("Original\n")
-                    &&v.getText().toString().contains("Sichtbarer Anhang")).findFirst().orElseThrow();
-                var toggle=labels.stream().filter(v->v instanceof android.widget.Button&&"Factory Prompt".contentEquals(v.getText()))
-                    .findFirst().orElseThrow(()->new AssertionError("Missing Factory Prompt toggle"));
-                var factory=(android.widget.LinearLayout)toggle.getParent();
-                var content=(android.widget.LinearLayout)factory.getParent();
-                var promptBox=(android.widget.LinearLayout)rows.getChildAt(0);
-                assertSame(promptBox.getChildAt(1),content);
-                assertSame(content,original.getParent());
-                assertSame(factory,content.getChildAt(0));
-                assertNotNull(promptBox.getBackground());
-                var details=factory.getChildAt(1);
-                assertEquals(android.view.View.GONE,details.getVisibility());
-                assertEquals("Factory Prompt · ausklappen",toggle.getContentDescription());
-                layoutTranscript(rows,width);
-                int collapsedHeight=promptBox.getHeight();
-                assertEquals(android.view.View.VISIBLE,original.getVisibility());
-                assertTrue(original.getHeight()>0);
-                assertEquals(collapsedHeight,promptBox.getChildAt(0).getHeight());
-                assertTrue(toggle.performClick());
-                assertEquals(android.view.View.VISIBLE,details.getVisibility());
-                assertEquals("Factory Prompt · einklappen",toggle.getContentDescription());
-                var expanded=new ArrayList<android.widget.TextView>();collectLabels(details,expanded);
-                assertTrue(expanded.stream().anyMatch(v->instructions.contentEquals(v.getText())));
-                layoutTranscript(rows,width);
-                assertTrue(promptBox.getHeight()>collapsedHeight);
-                assertEquals(promptBox.getHeight(),promptBox.getChildAt(0).getHeight());
-                assertTrue(original.getTop()>=factory.getBottom());
-                assertTrue(toggle.performClick());
-                assertEquals(android.view.View.GONE,details.getVisibility());
-                layoutTranscript(rows,width);
-                assertEquals(collapsedHeight,promptBox.getHeight());
-                assertTrue(labels.stream().anyMatch(v->v.getText().toString().contains("1.0 s · Änderungen übernommen")));
-                var cell=labels.stream().filter(v->v.getText().toString().startsWith("Wert: a|b")).findFirst().orElseThrow();
-                assertNotNull(cell.getLayout());if(width==220)assertTrue(cell.getLineCount()>1);
-                assertTrue(labels.stream().anyMatch(v->v.getText().toString().trim().equals("20  -old = True")));
-                var added=labels.stream().filter(v->v.getText().toString().trim().equals("30  +new = False")).findFirst().orElseThrow();
-                assertNotNull(added.getBackground());
-                assertEquals(1,((android.text.Spanned)added.getText()).getSpans(0,added.length(),android.text.style.ForegroundColorSpan.class).length);
-                var plain=labels.stream().filter(v->v.getText().toString().equals("return 123")).findFirst().orElseThrow();
-                assertEquals(0,((android.text.Spanned)plain.getText()).getSpans(0,plain.length(),android.text.style.ForegroundColorSpan.class).length);
-            }
-        }catch(Throwable error){failure[0]=error;}});
-        if(failure[0]!=null)throw new AssertionError(failure[0]);
-    }
-    @Test public void orchestratorJsonUsesSyntaxColorsAndPreservesOriginalText()throws Exception{
-        String json="{\"intent_title\":\"A **literal** title\",\"extra\":[true,-2,null]}";
-        var spec=new JSONObject().put("role","orchestrator");
-        var answer=new JSONObject().put("type","assistant").put("finish","stop")
-            .put("content",new org.json.JSONArray().put(new JSONObject().put("type","text").put("text",json)));
-        var prose=new JSONObject().put("type","assistant").put("text","{} **Weitere Details**");
-        Throwable[] failure={null};
-        getInstrumentation().runOnMainSync(()->{try{
-            var rows=new android.widget.LinearLayout(getInstrumentation().getTargetContext());
-            var renderer=new OpenCodeTranscript(rows,spec);
-            renderer.append(answer);renderer.append(prose);renderer.finish();
-            var labels=new ArrayList<android.widget.TextView>();collectLabels(rows,labels);
-            var code=labels.stream().filter(v->json.contentEquals(v.getText())).findFirst().orElseThrow();
-            assertNotNull(((android.view.View)code.getParent()).getBackground());
-            var spans=((android.text.Spanned)code.getText()).getSpans(0,code.length(),android.text.style.ForegroundColorSpan.class);
-            assertTrue(java.util.Arrays.stream(spans).mapToInt(span->span.getForegroundColor()).distinct().count()>1);
-            assertTrue(labels.stream().anyMatch(v->"{} Weitere Details".contentEquals(v.getText())));
-        }catch(Throwable error){failure[0]=error;}});
-        if(failure[0]!=null)throw new AssertionError(failure[0]);
-    }
-    private static void layoutTranscript(android.view.View rows,int width){
-        rows.measure(android.view.View.MeasureSpec.makeMeasureSpec(width,android.view.View.MeasureSpec.EXACTLY),0);
-        rows.layout(0,0,width,rows.getMeasuredHeight());
-    }
+    // Table wrapping, patch syntax, publication, Factory disclosure and orchestrator
+    // JSON contracts moved to TranscriptIntegrationComposeTest with an attached host.
     private static void collectLabels(android.view.View view,List<android.widget.TextView> labels){
         if(view instanceof android.widget.TextView text)labels.add(text);
         if(view instanceof android.view.ViewGroup group)

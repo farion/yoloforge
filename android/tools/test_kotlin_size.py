@@ -1,0 +1,49 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from check_kotlin_size import code_lines, violations
+
+
+class KotlinSizeTests(unittest.TestCase):
+    def test_blank_lines_and_nested_comments_are_not_code(self):
+        self.assertEqual(2, code_lines(
+            "// comment\n\nclass Example {\n/* outer\n/* inner */\n*/\n}\n"))
+
+    def test_strings_characters_and_backtick_names_are_not_comments(self):
+        self.assertEqual(5, code_lines(
+            'val url = "https://factory.example"\n'
+            'val escaped = "\\"/* still a string"\n'
+            'val quote = \'\\\'\'\n'
+            'val `/* not a comment */` = 1\n'
+            'val end = "end" // trailing comment\n'))
+
+    def test_raw_strings_count_content_and_do_not_hide_code(self):
+        self.assertEqual(5, code_lines(
+            'val content = """\n// content\n/* content */\n"""\nval end = 1\n'))
+
+    def test_exact_limit_is_allowed_and_nested_and_top_level_code_are_bounded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            allowed = root / "app/src/main/kotlin/Allowed.kt"
+            allowed.parent.mkdir(parents=True)
+            allowed.write_text("val value = 1\n" * 800)
+            self.assertEqual([], list(violations(root)))
+            allowed.write_text("class Outer {\nclass Inner {\n" + "val v = 1\n" * 797 + "}\n}\n")
+            self.assertEqual([(allowed, 801)], list(violations(root)))
+
+    def test_every_source_set_including_kotlin_tests_is_checked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for source in ("main", "test", "androidTest", "release"):
+                path = root / f"app/src/{source}/kotlin/Large.kt"
+                path.parent.mkdir(parents=True)
+                path.write_text("fun action() = Unit\n" * 801)
+            generated = root / "app/build/generated/Large.kt"
+            generated.parent.mkdir(parents=True)
+            generated.write_text("generated\n" * 801)
+            self.assertEqual(4, len(list(violations(root))))
+
+
+if __name__ == "__main__":
+    unittest.main()

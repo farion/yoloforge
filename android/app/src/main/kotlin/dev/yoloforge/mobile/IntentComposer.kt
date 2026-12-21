@@ -1,0 +1,113 @@
+package dev.yoloforge.mobile
+
+import android.content.Context
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import org.json.JSONObject
+import java.util.function.BiConsumer
+
+internal data class IntentComposerOptions(
+    val grillMe: Boolean,
+    val projectKnowledge: Boolean,
+    val runnerSelectable: Boolean,
+    val runnerLabel: String,
+)
+
+internal interface IntentComposerEvents {
+    fun chooseModel()
+    fun chooseMcps()
+    fun chooseRunner()
+    fun toggleGrillMe()
+    fun toggleProjectKnowledge()
+    fun pickAttachment()
+    fun pasteImage(uri: Uri)
+    fun deleteDraft()
+    fun submit(mode: IntentSubmitMode)
+    fun modeChanged(mode: IntentSubmitMode)
+    fun draftChanged()
+}
+
+/** Separate Intent editor with a canonical in-memory field; no networking or storage ownership. */
+internal class IntentComposer(
+    context: Context,
+    initialText: String,
+    private val pictures: MutableList<JSONObject>,
+    private val files: MutableList<JSONObject>,
+    private val queued: Boolean,
+    initialMode: IntentSubmitMode,
+    private val deleteVisible: Boolean,
+    private val deleteBlocked: String?,
+    private val events: IntentComposerEvents,
+    private val preview: BiConsumer<JSONObject, Runnable?>,
+) {
+    private val textState = ComposerTextState(initialText)
+    private val focus = FocusRequester()
+    private var focusRequests by mutableIntStateOf(0)
+    private var ui by mutableStateOf(ComposerUiState())
+    private var error by mutableStateOf<String?>(null)
+    private var mode by mutableStateOf(initialMode)
+    private var options by mutableStateOf(IntentComposerOptions(false, true, false, "Auto Runner"))
+
+    @JvmField val body = ComposeView(context).apply {
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
+        setContent {
+            YoloTheme {
+                ComposerBody(
+                    textState.field, ui, focus, focusRequests,
+                    edit = { if (textState.observe(it)) error = null },
+                    send = {}, paste = events::pasteImage, preview = ::openImage, removeFile = ::removeFile,
+                    description = "Was soll bearbeitet werden?", hint = "Was soll bearbeitet werden?",
+                    minLines = 5, maxLines = Int.MAX_VALUE, submitOnEnter = false, error = error,
+                )
+            }
+        }
+    }
+
+    @JvmField val actions = ComposeView(context).apply {
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
+        setContent {
+            YoloTheme {
+                IntentComposerActions(options, mode, queued, deleteVisible, deleteBlocked, events) { selected ->
+                    mode = selected
+                    events.modeChanged(selected)
+                }
+            }
+        }
+    }
+
+    init { refreshAttachments() }
+
+    fun text(): String = textState.text()
+    fun requestFocus() { focusRequests++ }
+    fun showError(message: String) { error = message }
+    fun configure(options: IntentComposerOptions) { this.options = options }
+
+    fun refreshAttachments() {
+        ui = ui.copy(
+            images = pictures.map { ComposerAttachment(System.identityHashCode(it), it.optString("name", "Bild"), it.optString("data")) },
+            files = files.map { ComposerAttachment(System.identityHashCode(it), it.optString("name", "Datei")) },
+        )
+    }
+
+    private fun openImage(id: Int) {
+        val image = pictures.firstOrNull { System.identityHashCode(it) == id } ?: return
+        preview.accept(image, Runnable {
+            pictures.remove(image)
+            refreshAttachments()
+            events.draftChanged()
+        })
+    }
+
+    private fun removeFile(id: Int) {
+        val file = files.firstOrNull { System.identityHashCode(it) == id } ?: return
+        files.remove(file)
+        refreshAttachments()
+        events.draftChanged()
+    }
+}

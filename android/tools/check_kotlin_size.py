@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Conservative Kotlin size gate: every source file is at most 800 code lines.
+
+The file-wide bound also bounds every nested/local/anonymous class and prevents
+moving a giant class into giant top-level functions. Tests use the same limit.
+Comments and blank lines do not count; multiline string content does.
+"""
+import argparse
+from pathlib import Path
+import sys
+
+LIMIT = 800
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def code_lines(text):
+    """Remove comments lexically, preserving strings, backticks and newlines."""
+    result = []
+    index = 0
+    block_depth = 0
+    quote = None
+    while index < len(text):
+        pair = text[index:index + 2]
+        triple = text[index:index + 3]
+        char = text[index]
+        if block_depth:
+            if pair == "/*":
+                block_depth += 1
+                index += 2
+            elif pair == "*/":
+                block_depth -= 1
+                index += 2
+            else:
+                if char == "\n":
+                    result.append("\n")
+                index += 1
+        elif quote:
+            if quote == '"""' and triple == quote:
+                result.append(triple)
+                index += 3
+                quote = None
+            elif quote != '"""' and char == quote:
+                result.append(char)
+                index += 1
+                quote = None
+            elif quote in ('"', "'") and char == "\\":
+                result.append(text[index:index + 2])
+                index += 2
+            else:
+                result.append(char)
+                index += 1
+        elif pair == "//":
+            end = text.find("\n", index)
+            index = len(text) if end < 0 else end
+        elif pair == "/*":
+            # Separate tokens on both sides of an inline comment.
+            result.append(" ")
+            block_depth = 1
+            index += 2
+        elif triple == '"""':
+            quote = triple
+            result.append(triple)
+            index += 3
+        elif char in ('"', "'", "`"):
+            quote = char
+            result.append(char)
+            index += 1
+        else:
+            result.append(char)
+            index += 1
+    return sum(bool(line.strip()) for line in "".join(result).splitlines())
+
+
+def violations(root):
+    # All Android source sets, including tests and future variants/modules.
+    for path in sorted(root.glob("*/src/**/*.kt")):
+        size = code_lines(path.read_text(encoding="utf-8"))
+        if size > LIMIT:
+            yield path, size
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=ROOT)
+    args = parser.parse_args()
+    failures = list(violations(args.root))
+    for path, size in failures:
+        print(f"{path}: {size} Kotlin code lines (maximum {LIMIT})", file=sys.stderr)
+    if failures:
+        return 1
+    print(f"Kotlin size check passed (maximum {LIMIT} code lines per file, including tests).")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

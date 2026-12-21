@@ -20,14 +20,13 @@ public final class OverviewPreviewTest {
             var transcript=new LinearLayout(instrumentation.getTargetContext());
             var renderer=new OpenCodeTranscript(transcript);
             renderer.append(reply,"reply");renderer.finish();
-            var group=(LinearLayout)transcript.getChildAt(0);
-            var toggle=(android.widget.Button)group.getChildAt(0);
-            assertTrue(OpenCodeRowActivity.active(toggle));
+            var group=(TranscriptDisclosure)transcript.getChildAt(0);
+            assertTrue(group.state().getWorking());
             assertTrue(OpenCodeTranscript.previewLines(transcript).get(0).active());
-            toggle.performClick();
+            group.toggle();
             var details=(LinearLayout)group.getChildAt(1);
-            var tool=(LinearLayout)details.getChildAt(0);
-            assertTrue(OpenCodeRowActivity.active((android.widget.TextView)tool.getChildAt(1)));
+            var tool=(ToolCardView)details.getChildAt(0);
+            assertTrue(tool.previewLines().get(0).active());
         });
         reply.getJSONArray("parts").getJSONObject(0).getJSONObject("state").put("status","completed");
         instrumentation.runOnMainSync(()->{
