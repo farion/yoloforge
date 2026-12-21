@@ -128,6 +128,23 @@ impl TicketState {
 mod tests {
     use super::*;
     #[test]
+    fn exhausted_review_is_automatically_resumed_without_becoming_approval() {
+        let state = TicketState::ValidationExhausted;
+        assert!(!state.requires_attention());
+        assert_eq!(state.pill_status(), "working");
+        assert!(state.permits("handoff"));
+        assert!(!state.completed());
+        for state in [TicketState::InProgress, TicketState::ManualHeld,
+            TicketState::ValidationBlocked, TicketState::HandoffBlocked] {
+            assert!(state.permits("handoff"));
+        }
+        for state in [TicketState::Validating, TicketState::ValidationQueued,
+            TicketState::HandoffPending, TicketState::WaitingAcceptance, TicketState::Cancelled] {
+            assert!(!state.permits("handoff"), "Do not duplicate review or replace acceptance");
+        }
+    }
+
+    #[test]
     fn implementation_queues_name_the_implementer_and_remain_automatic_waits() {
         for state in [TicketState::WaitingCapacity,TicketState::ReworkQueued] {
             assert!(state.label_de().contains("Wartet auf"));

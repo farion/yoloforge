@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YoloForge Factory API",
-    "version": "0.2.126",
+    "version": "0.2.127",
     "description": "Factory control API, runner protocol, SSE and MCP relay. All non-public control requests require Bearer credentials and x-factory-protocol: 1. Admin has full access; operators cannot access /v1/devices or /v1/runners; runner devices are limited to registration and their own runner prefix. Mutations use request_id and expected revisions where specified by their DTO. Dynamic responses are intentionally unconstrained; see x-rust-handler and linked source."
   },
   "servers": [
@@ -35710,6 +35710,7 @@
             "actions": [
               "prompt",
               "manual",
+              "handoff",
               "cancel"
             ]
           },
@@ -36243,6 +36244,7 @@
             "actions": [
               "prompt",
               "manual",
+              "handoff",
               "retry",
               "cancel"
             ]
@@ -36281,6 +36283,7 @@
             "actions": [
               "prompt",
               "manual",
+              "handoff",
               "validate",
               "approve",
               "cancel"
@@ -36290,12 +36293,13 @@
             "code": "validation_exhausted",
             "overview": "Validation",
             "labels": {
-              "de": "Entscheidung benötigt",
-              "en": "Decision needed"
+              "de": "Review wird fortgesetzt",
+              "en": "Resuming review"
             },
             "actions": [
               "prompt",
               "manual",
+              "handoff",
               "validate",
               "approve",
               "cancel"

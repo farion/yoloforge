@@ -13,6 +13,7 @@ const FILES: &[(&str, &[u8])] = &[
     ("plugin-runtime.js", include_bytes!("../runtime/plugin-runtime.js")),
     ("statistics-capture.js", include_bytes!("../runtime/statistics-capture.js")),
     ("statistics-runtime.js", include_bytes!("../runtime/statistics-runtime.js")),
+    ("event-publication.js", include_bytes!("../runtime/event-publication.js")),
     ("scope.js", include_bytes!("../runtime/scope.js")),
     ("native-runtime.js", include_bytes!("../runtime/native-runtime.js")),
     ("native-models.js", include_bytes!("../runtime/native-models.js")),
@@ -96,8 +97,12 @@ fn path_option(option: &str, path: &Path) -> OsString {
 }
 
 fn runtime_directory(root: &Path) -> PathBuf {
+    runtime_directory_for(root, FILES)
+}
+
+fn runtime_directory_for(root: &Path, files: &[(&str, &[u8])]) -> PathBuf {
     let mut digest = Sha256::new();
-    for (name, bytes) in FILES {
+    for (name, bytes) in files {
         digest.update(name.as_bytes());
         digest.update(bytes);
     }
@@ -252,6 +257,36 @@ mod tests {
         assert_ne!(runtime_directory(Path::new("other")), directory);
         assert_eq!(directory.file_name().unwrap().to_string_lossy().len(),
             "isolated-server-".len() + 64);
+        let mut old = FILES.to_vec();
+        let statistics = old.iter_mut().find(|(name, _)| *name == "statistics-runtime.js").unwrap();
+        statistics.1 = b"old integration: native.publishAll([ephemeral, statistics])";
+        assert_ne!(runtime_directory_for(root, &old), directory,
+            "The same pinned OpenCode version must not reuse a broken host integration");
+    }
+
+    #[test]
+    fn both_container_recipes_package_exactly_the_embedded_runtime() {
+        use std::collections::BTreeSet;
+        let embedded = FILES.iter().map(|(name, _)| name.to_string()).collect::<BTreeSet<_>>();
+        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
+        for dockerfile in [include_str!("../../../deploy/Dockerfile"),
+            include_str!("../../../deploy/Dockerfile.runner")] {
+            let mut packaged = BTreeSet::new();
+            for line in dockerfile.lines().filter(|line| line.starts_with("COPY ")) {
+                for source in line.split_whitespace().filter_map(|word|
+                    word.strip_prefix("crates/factory-opencode/runtime/")) {
+                    if source == "*.js" {
+                        packaged.extend(fs::read_dir(&runtime).unwrap().map(|entry|
+                            entry.unwrap().file_name().to_string_lossy().into_owned())
+                            .filter(|name| name.ends_with(".js")));
+                    } else {
+                        packaged.insert(source.to_owned());
+                    }
+                }
+            }
+            assert_eq!(packaged, embedded,
+                "Container and native runtime must include the same corrected host modules");
+        }
     }
 
     #[test]
@@ -294,6 +329,10 @@ mod tests {
         assert_eq!(preinstalled(directory.path()).unwrap(), expected);
         fs::write(directory.path().join("scope.js"), b"foreign source").unwrap();
         assert!(preinstalled(directory.path()).is_err());
+        fs::write(directory.path().join("scope.js"), include_bytes!("../runtime/scope.js")).unwrap();
+        fs::write(directory.path().join("statistics-runtime.js"), b"old faulty integration").unwrap();
+        assert!(preinstalled(directory.path()).is_err(),
+            "A matching package pin alone cannot admit old statistics code");
         assert!(preinstalled(Path::new("relative")).is_err());
     }
 
@@ -335,6 +374,10 @@ esac
         factory_platform::set_private_executable(&binary).unwrap();
         let script = prepare_private(directory.path(), &binary).await.unwrap();
         let root = script.parent().unwrap();
+        for (name, bytes) in FILES {
+            assert_eq!(fs::read(root.join(name)).unwrap(), *bytes,
+                "Managed preparation must install the exact corrected module: {name}");
+        }
         assert_eq!(fs::read(root.join("no-claude-binary/package.json")).unwrap(),
             include_bytes!("../runtime/no-claude-binary/package.json"));
         factory_platform::ensure_private(&root.join("no-claude-binary")).unwrap();

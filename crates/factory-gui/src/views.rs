@@ -3363,12 +3363,13 @@ impl App {
         let discussion = manual.then(|| self.discussion_ticket(root)).flatten();
         let legacy = !self.snapshot.as_ref().is_some_and(|s| server_supports(s, SESSION_CHAT_CAPABILITY));
         let takeover = legacy && !manual && self.snapshot.as_ref().is_some_and(|s| can_take_over_session(s, project, root));
+        let handoff = self.snapshot.as_ref().is_some_and(|s| can_offer_handoff(s, root));
         if let Some(ticket) = discussion {
             if intent.is_some() { ui.separator(); }
             self.discussion_menu_actions(ui, root, ticket);
-        } else if takeover || manual {
+        } else if takeover || manual || handoff {
             if intent.is_some() { ui.separator(); }
-            self.manual_session_action(ui, root, manual);
+            self.manual_session_action(ui, root, manual || handoff);
         }
         false
     }
@@ -4107,9 +4108,7 @@ impl App {
         let supported = self.snapshot.as_ref().is_some_and(|s| server_supports(s, MANUAL_SESSION_CAPABILITY));
         let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
         let has_snapshot = self.snapshot.as_ref().and_then(|s| s.commands.iter().rev().find(|c| c.session_root() == root))
-            .is_some_and(|c| c.state == CommandState::Succeeded
-                && matches!(&c.result, Some(CommandOutput::Agent { agent })
-                    if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX)));
+            .is_some_and(review_handoff_ready);
         let state_blocked = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t|
             t.execution_command.is_some_and(|id| s.commands.iter().any(|c| c.id == id && c.session_root() == root))))
             .filter(|t| !t.status.permits(if manual { "handoff" } else { "manual" }))
@@ -4118,7 +4117,7 @@ impl App {
             .or(state_blocked)
             .or_else(|| self.session_chat_blocker(root))
             .or((manual && !self.manual_session_idle(root)).then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
-            .or((manual && !has_snapshot).then_some(crate::tr!("Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein.")))
+            .or((manual && !has_snapshot).then_some(crate::tr!("Der Runner hat noch keinen abgeschlossenen Review-Snapshot gespeichert.")))
     }
 
     fn manual_session_link(&mut self, ui: &mut egui::Ui, root: CommandId) {

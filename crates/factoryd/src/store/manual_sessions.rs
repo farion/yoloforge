@@ -468,20 +468,26 @@ impl Store {
                 return Err(StoreError::WorkConflict);
             }
             let manual = held(tx, owner.id)?;
-            if body.manual == manual {
+            if body.manual && manual {
                 return Ok(manual);
             }
             if body.manual {
                 take_over(tx, &latest, &owner, &mut ticket)?;
             } else {
-                if has_deferred(tx, root)? || !idle(tx, &latest)? || latest.state != CommandState::Succeeded
-                    || !matches!(&latest.result, Some(CommandOutput::Agent { agent })
-                        if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX))
+                if has_deferred(tx, root)? || !idle(tx, &latest)? || !review_handoff_ready(&latest)
                 {
                     return Err(StoreError::Invalid("Wait for a completed OpenCode turn with a review snapshot"));
                 }
-                tx.execute("UPDATE manual_sessions SET held=0,review_source=$1 WHERE root_id=$2",
-                    params![latest.id.to_string(), root.to_string()])?;
+                // A failed native tool may never have taken manual ownership.
+                // The explicit handoff still reviews this exact saved turn.
+                tx.execute("INSERT INTO manual_sessions(root_id,stream_id,ticket_id,held,review_source)
+                    VALUES($1,$2,$3,0,$4) ON CONFLICT(root_id) DO UPDATE SET held=0,review_source=excluded.review_source",
+                    params![root.to_string(), owner.id.to_string(), ticket.id.to_string(), latest.id.to_string()])?;
+                tx.execute("UPDATE validations SET retired=1 WHERE source_id=$1 AND retired=0
+                    AND EXISTS(SELECT 1 FROM commands c WHERE c.id=validations.reviewer_id AND c.state IN ('succeeded','failed'))",
+                    [latest.id.to_string()])?;
+                super::delivery::clear(tx, ticket.id, "review")?;
+                super::delivery::clear(tx, ticket.id, "rework")?;
                 ticket.status = TicketState::Validating;
                 ticket.routing_note.clear();
                 event(tx, "session.manual", root.to_string(), &false)?;

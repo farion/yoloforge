@@ -232,20 +232,72 @@ abschließen, nicht behaupten, dass Review, Merge oder Deployment bereits erfolg
 seien. In manuell geführten Sessions wartet er auf die entsprechende
 Nutzerrichtung, statt jede fertige Antwort automatisch zurückzugeben.
 
-Nach Turn-Ende muss der Runner einen erfolgreichen Review-Snapshot und das
-vollständige Archiv melden. Erst dann gibt die Factory die Session frei und
+Nach Turn-Ende muss der Runner einen erfolgreichen Review-Snapshot und den
+lokal gesicherten Abschluss melden. Der Hintergrundexport des Archivs blockiert
+die Übergabe nicht. Erst dann gibt die Factory die Session frei und
 startet Review; Merger folgt nur nach der bestehenden Freigabe. Der Wunsch
 überlebt Neustarts. Wiederholte Anfragen erzeugen keine zweite Übergabe.
 Neuere manuelle oder eingereihte Nutzereingaben überholen ihn ausdrücklich:
 zuerst deren Inhalt bearbeiten, danach gegebenenfalls erneut übergeben.
-Ein fehlgeschlagener Turn, fehlender Snapshot oder unbestätigter Tool-Empfang
-führt zu einem konkreten Intent-Blocker mit Wiederaufnahmeaktion.
+Ein fehlgeschlagener Turn oder fehlender Snapshot führt zu einem konkreten
+Intent-Blocker mit Wiederaufnahmeaktion. Den Tool-Empfang gleicht der Runner
+automatisch ab; das ist keine Nutzerentscheidung.
 
-Die bestehende Kopfmenü-Aktion „An Factory übergeben“ bleibt erhalten.
+Die Kopfmenü-Aktion „An Factory übergeben“ steht auf Desktop und Android auch
+für abgeschlossene Factory-Turns ohne manuelle Übernahme bereit, wenn der
+Intent-Zustand eine Übergabe erlaubt. Sie prüft denselben gespeicherten
+Review-Snapshot, offene Eingaben und laufende Aufträge wie die Tool-Übergabe.
+Ein bereits laufender Review wird nicht doppelt gestartet.
 Bei übergabebereiten manuellen Sessions steht dieselbe Aktion zusätzlich als
 Link unter der Promptbox. Während weiterer laufender oder eingereihter Prompts
 wird der Link ausgeblendet. Desktop und Android verwenden dafür die bestehenden
 Übergaberegeln und denselben Übergabe-Endpunkt.
+
+### Wiederaufnahme nach fehlerhaften Interaktionsereignissen
+
+Der Fehler `definition.durable.aggregate` entstand in der älteren Factory-
+Statistikdekoration, nicht im Übergabe- oder Frage-Tool: `permission.asked` und
+`form.created` sind in OpenCode 2.4.1 flüchtige Ereignisse. `Bus.publishAll`
+akzeptiert ausschließlich dauerhafte Ereignisse desselben Aggregats. Die
+aktuelle Integration ruft zuerst unverändert `publish` auf und schreibt
+Statistikdaten danach unabhängig. Fehler der optionalen Statistik dürfen die
+native Frage oder Berechtigung nicht zurückrollen. Ein Upstream-Patch oder
+eine Lockerung der Tool-Berechtigungen ist dafür nicht nötig.
+Die Weiterleitung ist in `runtime/event-publication.js` von der Messung getrennt:
+einzelne native Ereignisse bleiben einzelne Publikationen; native dauerhafte
+Transaktionen bleiben unveränderte Batches mit ihren ursprünglichen Optionen.
+
+Die isolierte Runtime wird aus ihren eingebetteten Dateien adressiert; geänderte
+Integrationsdateien erhalten einen neuen Runtime-Pfad. Der verwaltete Runner-
+Start ersetzt eine verifizierte verwaiste alte Runtime, ohne die persistente
+OpenCode-Datenbank oder den Projektarbeitsstand auszutauschen.
+Beide Container-Rezepte liefern dieselben Runtime-Dateien wie die native
+Einbettung in `isolated_runtime.rs`, einschließlich Statistik-, Publikations-
+und Kontinuitätsmodulen. Ein Paketierungstest vergleicht die vollständigen
+Dateimengen; vorinstallierte Module mit altem Statistikcode werden auch bei
+unveränderter OpenCode-Paketversion abgelehnt. Die Integration erfolgt damit
+über die vorhandene Runtime-Vorbereitung bzw. Paketierung, nicht durch Änderungen
+an laufenden Servern oder deren Datenbanken.
+
+Die Übergabe behält nach einem Snapshot-Timeout dieselbe Command-, Stream- und
+Session-Identität. Erst Turn-Ende, gesicherter Snapshot und bestätigte native
+Antwort geben sie frei. Die Freigabe aktualisiert ausschließlich die noch
+gehaltene, exakt zugehörige Quelle (`held=1`) und erzeugt nur bei erfolgreicher
+Aktualisierung ein Übergabeereignis. Wiederholte Scheduler-Läufe führen dadurch
+weder die Implementierung erneut aus noch erzeugen sie eine zweite Übergabe.
+
+Historische `ValidationExhausted`-Fälle werden im Scheduler auf demselben
+Implementer-Ergebnis erneut geprüft. Technische Reviewer-Fehler werden mit
+dauerhafter Verzögerung wiederholt, konkrete Defekte automatisch nachgearbeitet;
+eine Anzahl von Nacharbeiten ist keine ausdrückliche Nutzerentscheidung.
+Alte aktive Review-Aufträge ohne die aktuelle Kontextversion werden ausgemustert,
+nicht als Freigabe übernommen. Review und Nacharbeit bekommen chronologische
+Nutzervorgaben einschließlich Antworten und eingereihter Prompts auch aus
+automatischen Nacharbeitsturns. Spätere Korrekturen haben Vorrang; erledigte
+externe Aktionen bleiben erledigt. Für YOLO-648 ist das regressionsgesicherte
+Beispiel: **Projekt pausieren/fortsetzen und Verbrauch, nicht Verlauf**.
+Die Wiederaufnahme greift erst mit der integrierten Korrektur im laufenden
+Factory-/Runner-Workflow; sie verändert keine Live-Daten durch einen Testlauf.
 Explizite Chat-Aufträge für Intents und Intent-Drafts sowie Folge-Intent-Vorschläge
 stehen direkt als Briefing in der Antwort mit dem Link
 `[Folge-Intent erstellen](yoloforge://direct/follow-up)`. Desktop und Android
@@ -265,7 +317,19 @@ Zusätzlicher zustandsloser Plugin-Test (Node.js ≥ 18):
 
 ```sh
 node --test crates/factory-runner/tests/factory_handoff_tool.test.mjs
+node --test crates/factory-opencode/runtime/event-publication.test.mjs
 ```
+
+Die zweite Prüfung benötigt keine installierten OpenCode-Module und läuft
+verbindlich in der nativen Preflight-Partition. Mit
+`FACTORY_TEST_OPENCODE_MODULES=<absoluter Pfad zu den gepinnten node_modules>`
+prüft zusätzlich
+`node --test crates/factory-opencode/tests/interaction_tools_runtime.test.mjs`
+das native Frage-Tool und den Factory-Übergabe-Plugin gegen die echten
+Form-/Permission-Implementierungen. Speicherung, Transport und alle übrigen
+Services sind explizite In-Memory-Fakes; weder operative Abhängigkeitsgraphen
+noch Datenbank-Layer werden erworben. Geprüft werden Antwort, einmalige
+Bestätigung, unveränderte Berechtigungsfehler und defekte optionale Statistik.
 
 ## Schnittstelle für die Oberfläche
 

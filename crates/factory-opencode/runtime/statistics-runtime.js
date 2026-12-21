@@ -6,6 +6,7 @@ import { Bus } from "@opencode/core/bus";
 import { Ripgrep } from "@opencode/core/ripgrep";
 import { Environment } from "@opencode/core/environment/index";
 import { FileCapture, scanFiles, changedFiles } from "./statistics-capture.js";
+import { observePublication } from "./event-publication.js";
 
 class RestoreMeasurement extends Context.Service("yoloforge/RestoreMeasurement") {}
 const capture = new FileCapture();
@@ -193,22 +194,7 @@ export const wrapBus = native => {
         sessionID:data.sessionID,kind:definition.type,...data.id ? {id:data.id} : {},...prepared.files,
       });
     }).pipe(Effect.catchCause(() => Effect.void));
-    return { ...native,
-      publish: (definition, data, options) => Effect.gen(function* () {
-        // publish accepts ephemeral AND durable definitions; publishAll only
-        // accepts durable definitions from one aggregate. Never batch native
-        // interactions with statistics or let a statistics failure roll them back.
-        const result = yield* native.publish(definition,data,options);
-        yield* record(definition,data,options);
-        return result;
-      }),
-      publishAll: events => Effect.gen(function* () {
-        // Preserve the native batch's validation, transaction, options and results.
-        const result = yield* native.publishAll(events);
-        for (const args of events) yield* record(...args);
-        return result;
-      }),
-    };
+    return observePublication(native, record, Effect.gen);
   };
 
 // Host-only, authenticated source endpoint. Native Session.log intentionally

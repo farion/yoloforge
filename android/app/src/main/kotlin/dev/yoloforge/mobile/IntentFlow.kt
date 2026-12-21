@@ -473,7 +473,7 @@ internal class IntentFlow(snapshot: JSONObject?) {
         fun intentHasBlocker(ticket: JSONObject?): Boolean {
             if (ticket == null) return false
             val status: IntentState = state(ticket)
-            return "error" == status.pillStatus() || status == IntentState.RecoveryQueued || status == IntentState.ValidationExhausted || status == IntentState.MergerExhausted
+            return "error" == status.pillStatus() || status == IntentState.RecoveryQueued || status == IntentState.MergerExhausted
         }
 
         @JvmStatic
@@ -606,11 +606,11 @@ internal class IntentFlow(snapshot: JSONObject?) {
 
         @JvmStatic
         fun hasReviewSnapshot(command: JSONObject?): Boolean {
-            return "succeeded" == field(command, "state") && (field(
-                result(command),
-                "summary"
-            ).split("\\r?\\n".toRegex(), limit = 2).toTypedArray()[0]
-                    == PUBLICATION_PREPARED)
+            val lines = field(result(command), "summary").lineSequence().toList()
+            return "succeeded" == field(command, "state") &&
+                "succeeded" == field(result(command), "phase") &&
+                lines.firstOrNull() == PUBLICATION_PREPARED &&
+                lines.drop(1).firstOrNull { it != "[yoloforge:no-git-changes]" } != "[yoloforge:session-stopped]"
         }
 
         @JvmStatic

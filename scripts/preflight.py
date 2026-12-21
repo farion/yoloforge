@@ -86,8 +86,10 @@ def checks(scopes, target=None, *, packages=None):
             ["node", "--test", "crates/factory-opencode/tests/continuity_runtime.test.mjs"],
             ["node", "--test", "crates/factory-opencode/runtime/scope.test.mjs"],
             ["node", "--test", "crates/factory-opencode/runtime/plugin-runtime.test.mjs"],
+            ["node", "--test", "crates/factory-opencode/runtime/event-publication.test.mjs"],
             ["node", "--test", "crates/factory-opencode/runtime/statistics-capture.test.mjs",
-             "crates/factory-opencode/tests/statistics_runtime.test.mjs"],
+             "crates/factory-opencode/tests/statistics_runtime.test.mjs",
+             "crates/factory-opencode/tests/interaction_tools_runtime.test.mjs"],
         ])
     if "android" in scopes:
         # Compiled Kotlin/Java interop and all shared states run in IntentStateContractTest.
