@@ -235,7 +235,7 @@ export async function registerEngineerTools(ctx, { grantFor = loadValuesGrant, r
           })
           if (!response.ok) return { content: `Factory Engineer request failed: HTTP ${response.status}. No automatic retry. Read current state before retrying a mutation.` }
           const text = await response.text()
-          if (new TextEncoder().encode(text).length > 1048576) throw new Error("Response too large")
+          if (new TextEncoder().encode(text).length > (action === "server_logs" ? 32768 : 1048576)) throw new Error("Response too large")
           JSON.parse(text)
           return { content: text }
         } catch { return { content: "Factory Engineer connection failed. Check state before retrying; an action may already have been accepted. Reuse its request_id for an identical retry." } }

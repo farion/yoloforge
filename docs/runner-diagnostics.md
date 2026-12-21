@@ -1,5 +1,32 @@
 # Remote Runner diagnostics
 
+## Factory server logs
+
+The project Engineer can also call `factory_server_logs` to read masked
+operational messages from the running **Factory server**. This is separate from
+`factory_project_log` (stored project events) and `factory_runner_logs` (Runner
+process messages). The existing active Engineer grant is required, including
+the role, command and closure checks; ordinary agents and subagents cannot use it.
+No device credentials, SSH access or filesystem paths are needed.
+
+Parameters are optional: `lines` (1–500, default 100), `since_ms`, `until_ms`
+(inclusive Unix milliseconds) and `cursor`. Responses are at most 32 KiB.
+Use `next_cursor` to continue. `process_restarted` or `cursor_expired` requires
+a fresh tail read without a cursor.
+
+These are **server-wide** operational diagnostics, not project-filtered events.
+The tool captures the server's own console messages from both its HTTP library
+and background workers, preserving the original console output. It does not read
+arbitrary log files, child-process output or logs from previous starts.
+Masking, bounded in-memory retention and pagination are shared with Runner
+diagnostics below. Capture happens when messages are emitted, not on requests.
+The authenticated endpoint is
+`POST /engineer-runtime/{runner}/{command}` with `action: "server_logs"`.
+Deploy the updated server and Factory agent plugin to make the tool available;
+no desktop/Android-specific implementation is needed.
+
+## Runner logs
+
 The project Engineer can diagnose remote Runners without SSH or local log files:
 
 1. Call `factory_list_runners` to discover Runners associated with the current

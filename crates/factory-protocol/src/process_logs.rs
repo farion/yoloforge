@@ -25,18 +25,18 @@ pub fn page(query: &Query) -> Page {
 
 impl Log {
     fn record(&mut self, at_ms: u64, text: String) {
-    let text = wire::redact(&text);
-    // Store complete messages only; do not expose fragments of PEMs or credentials.
-    let text = if text.len() > 4096 { "[diagnostic exceeds 4096 bytes]".into() } else { text };
-    for text in text.lines() {
-        let seq = self.next;
-        self.next += 1;
-        self.bytes += text.len();
-        self.lines.push_back((seq, Line { at_ms, text: text.into() }));
-    }
-    while self.bytes > 1024 * 1024 || self.lines.len() > 10000 {
-        if let Some((_, line)) = self.lines.pop_front() { self.bytes -= line.text.len(); }
-    }
+        let text = wire::redact(&text);
+        // Store complete messages only; do not expose fragments of PEMs or credentials.
+        let text = if text.len() > 4096 { "[diagnostic exceeds 4096 bytes]".into() } else { text };
+        for text in text.lines() {
+            let seq = self.next;
+            self.next += 1;
+            self.bytes += text.len();
+            self.lines.push_back((seq, Line { at_ms, text: text.into() }));
+        }
+        while self.bytes > 1024 * 1024 || self.lines.len() > 10000 {
+            if let Some((_, line)) = self.lines.pop_front() { self.bytes -= line.text.len(); }
+        }
     }
 
     fn page(&self, query: &Query) -> Page {
@@ -75,6 +75,30 @@ fn in_range(line: &Line, query: &Query) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn capture_masks_entire_messages_and_bounds_retention() {
+        let mut log = Log::default();
+        log.record(1, "safe prefix\nAuthorization: Bearer abc\nsafe suffix".into());
+        assert_eq!(log.lines.len(), 1);
+        assert!(log.lines[0].1.text.starts_with("[REDACTED"));
+        assert!(!log.lines[0].1.text.contains("abc"));
+        log.record(2, "short\ncause: connection refused".into());
+        assert_eq!(log.lines.len(), 3);
+        assert_eq!(log.lines[2].1.at_ms, 2);
+        log.record(3, "!".repeat(4097));
+        assert_eq!(log.lines[3].1.text, "[diagnostic exceeds 4096 bytes]");
+        for _ in 0..11000 { log.record(4, "operational error".into()); }
+        assert_eq!(log.lines.len(), 10000);
+        assert!(log.bytes <= 1024 * 1024);
+        for _ in 0..1000 { log.record(5, "!".repeat(4096)); }
+        assert!(log.bytes <= 1024 * 1024);
+        assert!(log.lines.len() < 1000);
+        let Page::Error { code } = log.page(&Query {
+            cursor: Some(format!("{}:0", log.boot)), ..Query::default()
+        }) else { panic!() };
+        assert_eq!(code, "cursor_expired");
+    }
+
     #[test]
     fn pages_are_bounded_and_continue_without_duplicates() {
         let mut log = Log::default();
