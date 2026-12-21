@@ -1,16 +1,46 @@
 package dev.yoloforge.mobile
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
 class ConnectionDetailsComposeTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun neutralTextInheritsTheDarkSurfaceForegroundWithoutAnOuterSurface() {
+        compose.setContent {
+            YoloTheme {
+                ConnectionDetailsScreen(
+                    ConnectionUiState(
+                        endpoint = "https://factory.example",
+                        serverVersion = "1.2.3",
+                        pendingCount = 1,
+                        role = "operator",
+                    ),
+                )
+            }
+        }
+        for (text in listOf("Dieses Gerät", "Factory-Server", "https://factory.example", "1.2.3", "operator")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+                it(layouts)
+            }
+            assertTrue("Missing text layout for $text", layouts.isNotEmpty())
+            assertEquals("Surface foreground for $text", Color(FactoryStyle.TEXT), layouts.single().layoutInput.style.color)
+        }
+    }
 
     @Test
     fun rendersCachedDetailsAndUpdatesWithoutARepositoryOrNetwork() {

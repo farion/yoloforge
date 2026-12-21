@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -29,6 +30,13 @@ import androidx.compose.ui.unit.dp
 /** Pure cached-data view. No request, storage read or refresh effect belongs here. */
 @Composable
 internal fun ConnectionDetailsScreen(state: ConnectionUiState) {
+    Surface {
+        ConnectionDetailsContent(state)
+    }
+}
+
+@Composable
+private fun ConnectionDetailsContent(state: ConnectionUiState) {
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 16.dp),
