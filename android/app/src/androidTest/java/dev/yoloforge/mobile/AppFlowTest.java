@@ -1099,9 +1099,10 @@ public final class AppFlowTest {
                     var header=type.getDeclaredField("screenHeader");header.setAccessible(true);
                     ViewGroup controls=(ViewGroup)header.get(activity);
                     View action=controls.findViewWithTag("sync-header-integrator");
-                    assertTrue("Integrator content must be Compose",action instanceof CollectionContent);
-                    CollectionContent integrator=(CollectionContent)action;
-                    assertTrue(integrator.textBlocks().contains("Integrator"));
+                    assertTrue("Integrator content must be icon-only agent navigation",action instanceof AgentNavigationView);
+                    AgentNavigationView integrator=(AgentNavigationView)action;
+                    assertEquals(1,integrator.getAgents().size());
+                    assertEquals("Integrator",integrator.getAgents().get(0).getLabel());
                     assertSame(controls,integrator.getParent());
                     assertSame(integrator,controls.getChildAt(controls.getChildCount()-1));
                     int before=generation.getInt(activity);
@@ -1121,8 +1122,8 @@ public final class AppFlowTest {
                     throw new AssertionError(failure);
                 }
             });
-            compose.waitForText("Integrator");
             assertEquals(detailReads,factory.count("GET /v1/projects/demo"));
+            assertFalse("Sync Integrator must not have a visible text label",compose.hasText("Integrator"));
             assertFalse(controlExists("Zum Integrator"));
             assertFalse(controlExists("Go to Integrator"));
             click("Integrator");

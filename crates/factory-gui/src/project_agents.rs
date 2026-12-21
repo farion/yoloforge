@@ -94,9 +94,14 @@ pub(crate) fn navigation_actions(app: &mut App, ui: &mut egui::Ui, blocked: Opti
 pub(crate) fn navigation_working(app: &mut App, ui: &egui::Ui) -> [bool; 5] {
     let Some(project) = app.settings.project else { return [false; 5]; };
     refresh(app, ui, project);
-    NAVIGATION_ROLES.map(|role| app.online && app.agents.data.as_ref().is_some_and(|data|
+    NAVIGATION_ROLES.map(|role| navigation_role_working(app, project, role))
+}
+
+pub(crate) fn navigation_role_working(app: &App, project: ProjectId, role: &str) -> bool {
+    app.online && app.agents.project == Some(project) && app.agents.server == app.server
+        && app.agents.data.as_ref().is_some_and(|data|
         data.sessions.iter().any(|session| session.role == role
-            && matches!(session.state.as_str(), "accepted" | "finalizing"))))
+            && matches!(session.state.as_str(), "accepted" | "finalizing")))
 }
 
 pub(crate) fn response(app: &mut App, id: u64, result: &Result<serde_json::Value, Failure>) -> bool {

@@ -131,6 +131,11 @@ internal fun NavigationRowScreen(item: NavigationItem, open: () -> Unit, add: ()
 
 internal data class NavigationAgent(val label: String, val icon: Int, val working: Boolean = false)
 
+internal fun navigationAgentWorking(online: Boolean, sameProject: Boolean, role: String, sessions: List<org.json.JSONObject>): Boolean =
+    online && sameProject && sessions.any {
+        it.optString("role") == role && it.optString("state") in listOf("accepted", "finalizing")
+    }
+
 internal class AgentNavigationView(context: Context) : AbstractComposeView(context) {
     var agents by mutableStateOf<List<NavigationAgent>>(emptyList())
     var blocked by mutableStateOf<String?>(null)

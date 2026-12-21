@@ -2206,7 +2206,13 @@ pub(crate) fn opencode_activity_toggle(ui: &mut egui::Ui, selected: bool) -> egu
 }
 
 pub fn icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
-    icon_button_impl(ui, icon, label, blocked, false)
+    icon_button_impl(ui, icon, label, blocked, false, None)
+}
+
+pub(crate) fn status_icon_button(
+    ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>, color: Option<Color32>,
+) -> egui::Response {
+    icon_button_impl(ui, icon, label, blocked, false, color)
 }
 
 pub(crate) fn primary_action_fill() -> Color32 {
@@ -2227,10 +2233,10 @@ pub(crate) fn navigation_action_button(ui: &mut egui::Ui, label: &str, blocked: 
 }
 
 pub fn flat_icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
-    icon_button_impl(ui, icon, label, blocked, true)
+    icon_button_impl(ui, icon, label, blocked, true, None)
 }
 
-fn icon_button_impl(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>, flat: bool) -> egui::Response {
+fn icon_button_impl(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>, flat: bool, color: Option<Color32>) -> egui::Response {
     let response = ui
         .scope(|ui| {
             ui.spacing_mut().button_padding = egui::vec2(6.0, 6.0);
@@ -2240,7 +2246,7 @@ fn icon_button_impl(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<
             action_widget(ui, |ui: &mut egui::Ui| {
                 let response = ui.add(egui::Button::new(()).min_size(egui::Vec2::splat(ICON_BUTTON_SIZE)));
                 if ui.is_rect_visible(response.rect) {
-                    let color = ui.style().interact(&response).text_color();
+                    let color = color.unwrap_or_else(|| ui.style().interact(&response).text_color());
                     let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(20.0), color);
                     // Font advance and line height don't describe the visible icon's center.
                     let pos = response.rect.center() - glyph.mesh_bounds.center().to_vec2();

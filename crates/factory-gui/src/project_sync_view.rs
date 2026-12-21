@@ -1281,13 +1281,13 @@ mod tests {
             assert!(button.center().x>header.center().x,"Integrator must be on the right");
             assert!(button.bottom()<tile.top(),"Integrator must stay above the scrollable tiles");
             assert_eq!(button.height(),design::ICON_BUTTON_SIZE);
-            assert!(button.width()>design::ICON_BUTTON_SIZE);
-            let caption=format!("{} {}",egui_phosphor::regular::PLUGS_CONNECTED,crate::tr!("Integrator"));
-            assert_eq!(occurrences(&output,&caption),1);
+            assert_eq!(button.width(),design::ICON_BUTTON_SIZE);
+            let caption=egui_phosphor::regular::PLUGS_CONNECTED;
             assert_eq!(output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Text(text)
                 if text.galley.text() == caption
                     && button.contains(text.pos))).count(),1);
             assert!(!shows(&output,crate::tr!("Zum Integrator")));
+            assert!(!shows(&output,crate::tr!("Integrator")));
             assert_eq!(occurrences(&output, crate::tr!("Integrator öffnen")), 0);
             assert!(!output.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Text(t)
                 if t.pos.y < tile.top() && t.pos.x >= tile.left() && t.galley.job.text == summary(&app).label())));
@@ -1308,6 +1308,38 @@ mod tests {
             frame(&mut app,size,vec![]);
             frame(&mut app,size,crate::tests::click_events(button.center()));
             assert_eq!(app.tabs.iter().filter(|tab|tab.merger&&tab.project==project).count(),1);
+        }
+    }
+
+    #[test]
+    fn sync_header_integrator_uses_factory_agent_activity_not_sync_work() {
+        use factory_protocol::project_agents::{AgentSession, ProjectAgents};
+        let mut app = fixture();
+        let project = app.settings.project.unwrap();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap()
+            .integration.working = true;
+        app.factory_flow.motion = false;
+        for state in ["accepted", "finalizing", "waiting_input", "pending", "failed", "completed"] {
+            crate::project_agents::set_test_data(&mut app, ProjectAgents {
+                sessions: vec![AgentSession { role: "merger".into(), root: CommandId::new(),
+                    latest: CommandId::new(), state: state.into(), created_unix_ms: 0 }],
+                ..Default::default()
+            });
+            let output = frame(&mut app, egui::vec2(820.0, 560.0), vec![]);
+            let ctx = app.backend.context();
+            let button = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-header-integrator"))).unwrap();
+            let colors: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if button.contains(text.pos)
+                    && text.galley.text() == egui_phosphor::regular::PLUGS_CONNECTED =>
+                    Some(text.galley.job.sections[0].format.color),
+                _ => None,
+            }).collect();
+            assert_eq!(colors.len(), 1);
+            assert_eq!(colors[0] == BLUE, matches!(state, "accepted" | "finalizing"), "{state}");
+            assert!(!crate::project_agents::navigation_role_working(&app, ProjectId::new(), "merger"));
+            app.online = false;
+            assert!(!crate::project_agents::navigation_role_working(&app, project, "merger"));
+            app.online = true;
         }
     }
 
