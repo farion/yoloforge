@@ -665,6 +665,8 @@ impl Store {
             version=156;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
+        intent_state::ensure_contract(&tx)
+            .map_err(|error|anyhow::anyhow!("Current Intent state contract installation failed: {error:?}"))?;
         tx.normalized_history.set(true);
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
         // and zero legacy document columns anywhere in PostgreSQL.
