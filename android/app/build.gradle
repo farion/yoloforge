@@ -6,6 +6,9 @@ def cargoVersion = (rootProject.file('../Cargo.toml').text =~ /(?m)^version\s*=\
 def versionParts = (cargoVersion =~ /^(\d+)\.(\d+)\.(\d+)/)[0]
 def androidVersionCode = versionParts[1].toInteger() * 1000000 + versionParts[2].toInteger() * 10000 + versionParts[3].toInteger() * 100 + (cargoVersion.contains('-') ? 1 : 99)
 def signingPath = System.getenv('YOLOFORGE_ANDROID_KEYSTORE')
+// Compose 1.10 fixes reentrant first-layout scroll waiters (AwaitFirstLayoutModifier).
+// Keep production and instrumentation on the same aligned dependency set.
+def composeBom = '2026.01.00'
 android {
     namespace = 'dev.yoloforge.mobile'
     compileSdk = 36
@@ -58,7 +61,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 dependencies {
     implementation 'androidx.activity:activity:1.10.1'
-    implementation platform('androidx.compose:compose-bom:2025.10.01')
+    implementation platform("androidx.compose:compose-bom:$composeBom")
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.foundation:foundation'
     implementation 'androidx.compose.material3:material3'
@@ -74,7 +77,7 @@ dependencies {
     // Compose otherwise pulls Espresso 3.5.0, whose hidden InputManager API
     // was removed on Android 17. Keep UI tests on the public service API.
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
-    androidTestImplementation platform('androidx.compose:compose-bom:2025.10.01')
+    androidTestImplementation platform("androidx.compose:compose-bom:$composeBom")
     androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
     debugImplementation 'androidx.compose.ui:ui-test-manifest'
 }

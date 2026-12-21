@@ -1,0 +1,73 @@
+--------- beginning of main
+12-21 22:45:52.411 11356 11356 I libprocessgroup: Created cgroup /sys/fs/cgroup/apps/uid_10266
+12-21 22:45:52.411 11356 11356 I libprocessgroup: Created cgroup /sys/fs/cgroup/apps/uid_10266/pid_11356
+12-21 22:45:52.418 11356 11356 I Zygote  : Process 11356 created for com.trigonmedia.yoloforge.smoke
+12-21 22:45:52.418 11356 11356 I yoloforge.smoke: Late-enabling -Xcheck:jni
+12-21 22:45:52.445 11356 11356 I yoloforge.smoke: Using generational CollectorTypeCMC GC.
+12-21 22:45:52.446 11356 11356 W yoloforge.smoke: Unexpected CPU variant for x86: x86_64.
+12-21 22:45:52.446 11356 11356 W yoloforge.smoke: Known variants: atom, sandybridge, silvermont, goldmont, goldmont-plus, goldmont-without-sha-xsaves, tremont, kabylake, alderlake, pantherlake, default
+12-21 22:45:52.455 11356 11356 D nativeloader: Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+--------- beginning of system
+12-21 22:45:52.491 11356 11356 W ActivityThread: Package uses different ABI(s) than its instrumentation: package[com.trigonmedia.yoloforge.smoke]: x86_64, null instrumentation[com.trigonmedia.yoloforge.smoke.test]: null, null
+12-21 22:45:52.492 11356 11356 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.extensions.jar
+12-21 22:45:52.492 11356 11356 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.sidecar.jar
+12-21 22:45:52.828 11356 11356 D nativeloader: Configuring clns-9 for other apk /data/app/~~mqqbUfjLYw988HA32UCZFw==/com.trigonmedia.yoloforge.smoke.test-en9KpQp0NJEhe-MxJayggQ==/base.apk:/data/app/~~dykDm2GC0lrVAB28kGkauA==/com.trigonmedia.yoloforge.smoke-5_RiC6Kmj7Gpawh0VBU_aw==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~mqqbUfjLYw988HA32UCZFw==/com.trigonmedia.yoloforge.smoke.test-en9KpQp0NJEhe-MxJayggQ==/lib/x86_64:/data/app/~~dykDm2GC0lrVAB28kGkauA==/com.trigonmedia.yoloforge.smoke-5_RiC6Kmj7Gpawh0VBU_aw==/lib/x86_64:/data/app/~~mqqbUfjLYw988HA32UCZFw==/com.trigonmedia.yoloforge.smoke.test-en9KpQp0NJEhe-MxJayggQ==/base.apk!/lib/x86_64:/data/app/~~dykDm2GC0lrVAB28kGkauA==/com.trigonmedia.yoloforge.smoke-5_RiC6Kmj7Gpawh0VBU_aw==/base.apk!/lib/x86_64, permitted_path=/data:/mnt/expand:/data/user/0/com.trigonmedia.yoloforge.smoke
+12-21 22:45:52.834 11356 11356 V GraphicsEnvironment: Currently set values for:
+12-21 22:45:52.834 11356 11356 V GraphicsEnvironment:   angle_gl_driver_selection_pkgs=[]
+12-21 22:45:52.835 11356 11356 V GraphicsEnvironment:   angle_gl_driver_selection_values=[]
+12-21 22:45:52.835 11356 11356 V GraphicsEnvironment: com.trigonmedia.yoloforge.smoke is not listed in per-application setting
+12-21 22:45:52.835 11356 11356 V GraphicsEnvironment: No special selections for ANGLE, returning default driver choice
+12-21 22:45:52.836 11356 11356 V GraphicsEnvironment: Neither updatable production driver nor prerelease driver is supported.
+12-21 22:45:53.089 11356 11356 I AndroidJUnitRunner: newApplication dev.yoloforge.mobile.YoloApplication
+12-21 22:45:53.102 11356 11356 I AndroidJUnitRunner: onCreate Bundle[mParcelledData.dataSize=772]
+12-21 22:45:53.103 11356 11356 D AndroidJUnitRunner: Use the raw file system for managing file I/O.
+12-21 22:45:53.117 11356 11356 V TestEventClient: No service name argument was given (testDiscoveryService, testRunEventService or orchestratorService)
+12-21 22:45:53.121 11356 11371 D AndroidJUnitRunner: onStart is called.
+12-21 22:45:53.134 11356 11371 I InstrConnection: Could not send broadcast or register receiver (isolatedProcess?)
+12-21 22:45:53.146 11356 11371 I TestRunner: run started: 2 tests
+12-21 22:45:53.147 11356 11371 I TestRunner: started: modelTurnAndMarkerFailuresKeepTheExactIntentionalInterruptionContract(dev.yoloforge.mobile.TranscriptNoticeComposeTest)
+12-21 22:45:53.210 11356 11371 I Tracing : Tracer added: class androidx.test.platform.tracing.AndroidXTracer
+12-21 22:45:53.218 11356 11371 D IdlingRegistry: Registering idling resources: [androidx.compose.ui.test.EspressoLink@77f0b13]
+12-21 22:45:53.227 11356 11371 W Settings: Setting always_finish_activities has moved from android.provider.Settings.System to android.provider.Settings.Global, returning read-only value.
+12-21 22:45:53.351 11356 11374 I DisplayManager: Choreographer implicitly registered for the refresh rate.
+12-21 22:45:53.380 11356 11356 D LifecycleMonitor: Lifecycle status change: androidx.activity.ComponentActivity@b6eb70a in: PRE_ON_CREATE
+12-21 22:45:53.380 11356 11356 V ActivityScenario: Activity lifecycle changed event received but ignored because the reported transition was not ON_CREATE while the last known transition was PRE_ON_CREATE
+12-21 22:45:53.394 11356 11374 I GFXSTREAM: [eglDisplay.cpp(297)] Opening libGLESv1_CM_emulation.so
+12-21 22:45:53.394 11356 11374 I GFXSTREAM: [eglDisplay.cpp(297)] Opening libGLESv2_emulation.so
+12-21 22:45:53.396 11356 11374 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-21 22:45:53.432 11356 11374 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+12-21 22:45:53.471 11356 11356 D CompatChangeReporter: Compat change id reported: 377864165; UID 10266; state: ENABLED
+12-21 22:45:53.533 11356 11356 D LifecycleMonitor: Lifecycle status change: androidx.activity.ComponentActivity@b6eb70a in: CREATED
+12-21 22:45:53.534 11356 11356 V ActivityScenario: Update currentActivityStage to CREATED, currentActivity=androidx.activity.ComponentActivity@b6eb70a
+12-21 22:45:53.534 11356 11356 D LifecycleMonitor: Lifecycle status change: androidx.activity.ComponentActivity@b6eb70a in: STARTED
+12-21 22:45:53.534 11356 11356 V ActivityScenario: Update currentActivityStage to STARTED, currentActivity=androidx.activity.ComponentActivity@b6eb70a
+12-21 22:45:53.541 11356 11356 D LifecycleMonitor: Lifecycle status change: androidx.activity.ComponentActivity@b6eb70a in: RESUMED
+12-21 22:45:53.541 11356 11356 V ActivityScenario: Update currentActivityStage to RESUMED, currentActivity=androidx.activity.ComponentActivity@b6eb70a
+12-21 22:45:53.613 11356 11356 W HWUI    : Unknown dataspace 0
+12-21 22:45:53.636 11356 11356 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.app.Activity$$ExternalSyntheticLambda0@11c3b40
+12-21 22:45:53.653 11356 11356 D VRI[ComponentActivity]: WindowInsets changed: 1080x1920 statusBars:[0,63,0,0] mandatorySystemGestures:[0,63,0,0] 
+12-21 22:45:53.706 11356 11356 I Surface : Creating surface for consumer unnamed-11356-0 with slotExpansion=1 for 64 slots
+12-21 22:45:53.718 11356 11356 I Surface : Creating surface for consumer VRI[ComponentActivity]#0(BLAST Consumer)0 with slotExpansion=1 for 64 slots
+12-21 22:45:53.833 11356 11379 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-21 22:45:54.062 11356 11356 D InsetsController: hide(ime())
+12-21 22:45:54.062 11356 11356 I ImeTracker: com.trigonmedia.yoloforge.smoke:4284d39d: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-21 22:45:54.180 11356 11384 I HWUI    : Using FreeType backend (prop=Auto)
+12-21 22:45:54.545 11356 11361 I yoloforge.smoke: Compiler allocated 5239KB to compile void android.view.ViewRootImpl.performTraversals(long)
+12-21 22:45:54.641 11356 11356 I yoloforge.smoke: hiddenapi: Accessing hidden method Landroid/os/SystemProperties;->addChangeCallback(Ljava/lang/Runnable;)V (runtime_flags=0, domain=platform, api=unsupported) from Landroidx/compose/ui/platform/AndroidComposeView$Companion; (domain=app, TargetSdkVersion=36) using reflection: allowed
+12-21 22:45:58.383 11356 11388 D ProfileInstaller: Installing profile for com.trigonmedia.yoloforge.smoke
+12-21 22:46:02.036 11356 11362 I yoloforge.smoke: Background young concurrent mark compact GC freed 4713KB AllocSpace bytes, 0(0B) LOS objects, 49% free, 4766KB/9476KB, paused 163us,6.567ms total 14.897ms
+12-21 22:46:03.121 11356 11362 I yoloforge.smoke: Background young concurrent mark compact GC freed 4869KB AllocSpace bytes, 0(0B) LOS objects, 50% free, 4774KB/9596KB, paused 374us,8.747ms total 21.197ms
+12-21 22:46:10.541 11356 11362 W yoloforge.smoke: Suspending all threads took: 15.358ms
+12-21 22:46:10.558 11356 11362 I yoloforge.smoke: Background young concurrent mark compact GC freed 5177KB AllocSpace bytes, 0(0B) LOS objects, 50% free, 4846KB/9812KB, paused 15.796ms,2.317ms total 44.234ms
+12-21 22:46:19.250 11356 11362 I yoloforge.smoke: Background young concurrent mark compact GC freed 4593KB AllocSpace bytes, 0(0B) LOS objects, 47% free, 4926KB/9348KB, paused 91us,5.967ms total 44.049ms
+12-21 22:46:22.666 11356 11362 I yoloforge.smoke: Background concurrent mark compact GC freed 4641KB AllocSpace bytes, 0(0B) LOS objects, 49% free, 4998KB/9996KB, paused 290us,9.345ms total 79.870ms
+12-21 22:46:28.252 11356 11362 I yoloforge.smoke: Background young concurrent mark compact GC freed 4657KB AllocSpace bytes, 0(0B) LOS objects, 49% free, 4694KB/9364KB, paused 195us,5.351ms total 15.546ms
+12-21 22:46:32.249 11356 11362 I yoloforge.smoke: Background young concurrent mark compact GC freed 4969KB AllocSpace bytes, 0(0B) LOS objects, 49% free, 4862KB/9692KB, paused 58us,5.054ms total 31.398ms
+12-21 22:47:00.110 11356 11362 W yoloforge.smoke: Suspending all threads took: 17.680ms
+12-21 22:47:00.146 11356 11362 I yoloforge.smoke: Background young concurrent mark compact GC freed 4953KB AllocSpace bytes, 0(0B) LOS objects, 45% free, 5106KB/9364KB, paused 18.195ms,9.137ms total 140.431ms
+12-21 22:47:02.448 11356 11362 I yoloforge.smoke: Background young concurrent mark compact GC freed 4805KB AllocSpace bytes, 0(0B) LOS objects, 47% free, 5010KB/9516KB, paused 106us,5.976ms total 93.830ms
+12-21 22:47:03.763 11356 11362 I yoloforge.smoke: Background young concurrent mark compact GC freed 5414KB AllocSpace bytes, 0(0B) LOS objects, 49% free, 5038KB/9956KB, paused 211us,16.916ms total 95.382ms
+12-21 22:47:43.957 11356 11358 I yoloforge.smoke: Thread[2,tid=11358,WaitingInMainSignalCatcherLoop,Thread*=0x723b01808380,peer=0x2000bd8,"Signal Catcher"]: reacting to signal 3
+12-21 22:47:43.957 11356 11358 I yoloforge.smoke: 
+12-21 22:47:44.215 11356 11358 I yoloforge.smoke: Wrote stack traces to tombstoned
+12-21 22:47:45.789 11356 11362 I yoloforge.smoke: Background young concurrent mark compact GC freed 4637KB AllocSpace bytes, 0(0B) LOS objects, 50% free, 4718KB/9580KB, paused 53us,5.493ms total 16.451ms

@@ -113,7 +113,7 @@ internal class TranscriptNoticeView(context: Context) : AbstractComposeView(cont
 @Composable
 internal fun TranscriptNoticeScreen(state: TranscriptNotice, expanded: Boolean, toggle: () -> Unit) {
     val context = LocalContext.current
-    val heading = context.getString(state.title, *state.titleArguments.toTypedArray())
+    val heading = stringResource(state.title, *state.titleArguments.toTypedArray())
     var technical by remember(state) { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth().background(Color(state.background)).padding(horizontal = 14.dp)) {
         SelectionContainer {

@@ -1,0 +1,209 @@
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-preflight.py
+.......................................
+----------------------------------------------------------------------
+Ran 39 tests in 0.117s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-play-release.py
+.........
+----------------------------------------------------------------------
+Ran 9 tests in 1.872s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-release-runner-local.py
+.............
+----------------------------------------------------------------------
+Ran 13 tests in 0.010s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-release-native.py
+..............
+----------------------------------------------------------------------
+Ran 14 tests in 0.031s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-android-signing.py
+..........
+----------------------------------------------------------------------
+Ran 10 tests in 0.126s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-app-icons.py
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.009s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 android/tools/check_kotlin_size.py
+Kotlin size check passed (maximum 800 code lines per file, including tests).
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 -m unittest discover -s android/tools -p 'test_*.py'
+.......................................
+----------------------------------------------------------------------
+Ran 39 tests in 0.090s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-read-boundaries.py
+.........................
+----------------------------------------------------------------------
+Ran 25 tests in 0.046s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 docs/api/generate.py --check
+factoryd: 266 paths, 326 operations, 410 schemas
+model-gateway: 6 paths, 6 operations, 2 schemas
+factory-gui: 1 paths, 1 operations, 0 schemas
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 -m unittest discover -s docs/api -p 'test_*.py'
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 2.114s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/generate-intent-states.py --check
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/generate-intent-states.py --check
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/check-android-signing.py
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Task :help
+
+Welcome to Gradle 9.6.1.
+
+To run a build, run gradlew <task> ...
+
+To see a list of available tasks, run gradlew tasks
+
+To see more detail about a task, run gradlew help --task <task>
+
+To see a list of command-line options, run gradlew --help
+
+For more detail on using Gradle, see https://docs.gradle.org/9.6.1/userguide/command_line_interface.html
+
+For troubleshooting, visit https://help.gradle.org
+
+BUILD SUCCESSFUL in 3s
+1 actionable task: 1 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.1/userguide/configuration_cache_enabling.html
+
+PREFLIGHT: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Task :app:checkKotlinSize
+Kotlin size check passed (maximum 800 code lines per file, including tests).
+
+> Task :app:preBuild
+> Task :app:preDebugBuild
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:processDebugNavigationResources
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:generateDebugRFile UP-TO-DATE
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:compileDebugNavigationResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:processDebugManifestForPackage
+> Task :app:processDebugResources
+> Task :app:preDebugUnitTestBuild
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets UP-TO-DATE
+> Task :app:compressDebugAssets UP-TO-DATE
+> Task :app:generateDebugGlobalSynthetics UP-TO-DATE
+> Task :app:checkDebugDuplicateClasses UP-TO-DATE
+> Task :app:desugarDebugFileDependencies UP-TO-DATE
+> Task :app:mergeExtDexDebug UP-TO-DATE
+> Task :app:mergeLibDexDebug UP-TO-DATE
+> Task :app:mergeDebugJniLibFolders UP-TO-DATE
+> Task :app:mergeDebugNativeLibs UP-TO-DATE
+> Task :app:stripDebugDebugSymbols UP-TO-DATE
+> Task :app:validateSigningDebug UP-TO-DATE
+> Task :app:writeDebugAppMetadata UP-TO-DATE
+> Task :app:writeDebugSigningConfigVersions UP-TO-DATE
+> Task :app:preDebugAndroidTestBuild SKIPPED
+> Task :app:extractProguardFiles
+> Task :app:compileDebugKotlin
+> Task :app:compileDebugJavaWithJavac
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:compressDebugJavaRes UP-TO-DATE
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:mergeDebugJavaResource UP-TO-DATE
+> Task :app:dexBuilderDebug
+> Task :app:mergeProjectDexDebug
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect
+> Task :app:assembleDebug
+> Task :app:generateDebugAndroidTestLintModel
+> Task :app:generateDebugLintReportModel
+> Task :app:generateDebugUnitTestLintModel
+> Task :app:compileDebugUnitTestKotlin
+> Task :app:compileDebugUnitTestJavaWithJavac
+> Task :app:compressDebugUnitTestJavaRes
+> Task :app:extractDebugUnitTestJavaRes
+
+> Task :app:testDebugUnitTest FAILED
+
+ConnectionHeaderTest > copyStatusMatchesSyncPageForAllPhasesAndStaleReports FAILED
+    java.lang.AssertionError at ConnectionHeaderTest.java:108
+
+607 tests completed, 1 failed
+
+> Task :app:lintAnalyzeDebug
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:testDebugUnitTest'.
+> There were failing tests. See the report at: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/4f7fde867b194c1cbbf28b67db915420/android/app/build/reports/tests/testDebugUnitTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 1m 14s
+52 actionable tasks: 28 executed, 24 up-to-date
+
+PREFLIGHT FAILED:
+
+  ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+  exit status: 1
+> Task :app:testDebugUnitTest FAILED
+
+ConnectionHeaderTest > copyStatusMatchesSyncPageForAllPhasesAndStaleReports FAILED
+    java.lang.AssertionError at ConnectionHeaderTest.java:108
+
+607 tests completed, 1 failed
+
+> Task :app:lintAnalyzeDebug
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:testDebugUnitTest'.
+> There were failing tests. See the report at: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/4f7fde867b194c1cbbf28b67db915420/android/app/build/reports/tests/testDebugUnitTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 1m 14s
+52 actionable tasks: 28 executed, 24 up-to-date
