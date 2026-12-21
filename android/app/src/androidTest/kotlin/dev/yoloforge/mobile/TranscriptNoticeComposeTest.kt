@@ -3,9 +3,13 @@ package dev.yoloforge.mobile
 import androidx.compose.ui.test.assertIsDisplayed
 
 import android.widget.LinearLayout
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -57,14 +61,22 @@ class TranscriptNoticeComposeTest {
     fun modelTurnAndMarkerFailuresKeepTheExactIntentionalInterruptionContract() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val current = mutableStateOf(JSONObject())
+        var mountedMessages = 0
+        var expectedMounts = 1 // Initial empty message.
         compose.setContent {
-            AndroidView(
-                factory = { host -> LinearLayout(host).apply { orientation = LinearLayout.VERTICAL } },
-                update = { rows ->
-                    rows.removeAllViews()
-                    OpenCodeTranscript(rows).append(current.value)
-                },
-            )
+            val message = current.value
+            // The renderer owns Compose state (e.g. TranscriptFooterView.markOutcome).
+            // Do not observe its reads/writes from AndroidView.update: that would
+            // invalidate the update and reconstruct the transcript indefinitely.
+            key(message) {
+                AndroidView(factory = { host ->
+                    mountedMessages++
+                    LinearLayout(host).apply {
+                        orientation = LinearLayout.VERTICAL
+                        OpenCodeTranscript(this).append(message)
+                    }
+                })
+            }
         }
         for (interrupted in listOf(true, false)) {
             val detail = if (interrupted) "Step interrupted" else "Connection interrupted: ECONNRESET"
@@ -85,6 +97,7 @@ class TranscriptNoticeComposeTest {
                 compose.onNodeWithText(detail).assertExists()
                 compose.onNodeWithText(context.getString(R.string.open_code_details)).performClick()
                 compose.onNodeWithText(context.getString(R.string.open_code_open_technical_details)).assertExists()
+                compose.runOnIdle { assertEquals(++expectedMounts, mountedMessages) }
             }
         }
     }
@@ -111,7 +124,10 @@ class TranscriptNoticeComposeTest {
 
     private fun layout(text: String): TextLayoutResult {
         val result = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
+        // The outcome footer can expose the same label as the notice heading.
+        // Its content description identifies that separate status element.
+        compose.onNode(hasText(text) and SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
         return result.single()
     }
 }

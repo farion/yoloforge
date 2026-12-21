@@ -105,7 +105,7 @@ public class ConnectionHeaderTest {
         copy.put("phase","syncing");
         assertEquals(ProjectSync.Status.RUNNING,sync.copyStatus(copy,true));
         copy.put("fresh",false);
-        assertEquals(ProjectSync.Status.OFFLINE,sync.copyStatus(copy,true));
+        assertEquals(ProjectSync.Status.COPY_OFFLINE,sync.copyStatus(copy,true));
         copy.put("fresh",true).put("phase","idle").put("commit","old");
         assertEquals(ProjectSync.Status.QUEUED,sync.copyStatus(copy,true));
     }
