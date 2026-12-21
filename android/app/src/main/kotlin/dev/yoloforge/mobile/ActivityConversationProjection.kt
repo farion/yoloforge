@@ -89,6 +89,7 @@ internal fun ActivityConversation.update(
             ticket = currentTicket
             direct = currentDirect
             if (decisionCloseAction != null) decisionCloseAction!!.setVisibility(View.GONE)
+            handoffLink?.visibility = View.GONE
             if (directId == null) {
                 val passive = showingOrchestrator() || intentPane == IntentPane.INTENT
                 transcript.setVisibility(
@@ -254,11 +255,19 @@ internal fun ActivityConversation.update(
                     "Session übernehmen",
                     if (online) null else "Keine Verbindung zur Factory.",
                     Runnable { setManual(root, true) })
-                else if (controls!!.handoff) extraAction(
-                    "An Factory übergeben",
-                    controls!!.handoffBlocked,
-                    Runnable { setManual(root, false) })
-                else if (extraAction != null) extraAction!!.setVisibility(View.GONE)
+                else {
+                    extraAction?.visibility = View.GONE
+                    if (controls!!.showHandoffLink(sessionWriteBlocker())) {
+                        if (handoffLink == null) {
+                            handoffLink = ConversationActionView(owner, link = true)
+                            surface!!.addView(handoffLink, LinearLayout.LayoutParams(-1, -2))
+                        }
+                        handoffLink!!.visibility = View.VISIBLE
+                        handoffLink!!.show("An Factory übergeben", null, Runnable {
+                            if (sessionWriteBlocker() == null) setManual(root, false)
+                        })
+                    }
+                }
             } else if (directId != null && direct != null) updateDirect(flow)
             val full = resolvedQuestions(flow)
             val open: MutableList<JSONObject> = full.stream().filter { q ->

@@ -44,5 +44,18 @@ class HeaderActionsTest(unittest.TestCase):
         self.assertNotIn("Text(stringResource(R.string.component_log_export))", console)
 
 
+    def test_ready_handoff_is_a_link_below_the_composer_not_a_transcript_control(self):
+        source = (SOURCES / "ActivityConversationProjection.kt").read_text()
+        self.assertIn("handoffLink?.visibility = View.GONE", source)
+        link = source.split("if (controls!!.showHandoffLink(sessionWriteBlocker()))", 1)[1]
+        self.assertIn("ConversationActionView(owner, link = true)", link)
+        self.assertIn("surface!!.addView(handoffLink", link)
+        self.assertIn('handoffLink!!.show("An Factory übergeben"', link)
+        self.assertIn("setManual(root, false)", link)
+        self.assertNotIn("addControl(extra, handoffLink", source)
+        delivery = (SOURCES / "ActivityDeliveryTransport.kt").read_text()
+        self.assertIn("liveConversation?.handoffLink?.visibility = View.GONE", delivery)
+
+
 if __name__ == "__main__":
     unittest.main()

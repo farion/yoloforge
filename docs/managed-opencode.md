@@ -242,6 +242,10 @@ Ein fehlgeschlagener Turn, fehlender Snapshot oder unbestätigter Tool-Empfang
 führt zu einem konkreten Intent-Blocker mit Wiederaufnahmeaktion.
 
 Die bestehende Kopfmenü-Aktion „An Factory übergeben“ bleibt erhalten.
+Bei übergabebereiten manuellen Sessions steht dieselbe Aktion zusätzlich als
+Link unter der Promptbox. Während weiterer laufender oder eingereihter Prompts
+wird der Link ausgeblendet. Desktop und Android verwenden dafür die bestehenden
+Übergaberegeln und denselben Übergabe-Endpunkt.
 Explizite Chat-Aufträge für Intents und Intent-Drafts sowie Folge-Intent-Vorschläge
 stehen direkt als Briefing in der Antwort mit dem Link
 `[Folge-Intent erstellen](yoloforge://direct/follow-up)`. Desktop und Android

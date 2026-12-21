@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.Context.MODE_PRIVATE
 import android.os.SystemClock
 import android.util.Log
+import android.view.View
 import androidx.core.content.edit
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.Api.HttpFailure
@@ -24,6 +25,7 @@ import org.json.JSONObject
 internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
     if (!compatibleIntentSnapshot(false) || deliveryInFlight) return
     deliveryInFlight = true
+    liveConversation?.handoffLink?.visibility = View.GONE
     nextDeliveryAttempt = SystemClock.elapsedRealtime() + 15000
     if (reason != null) loading(reason)
     val started = generation
