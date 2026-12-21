@@ -10,6 +10,8 @@ pub(super) fn confirmed_checkout_base(db: &Connection, project: ProjectId) -> Re
 }
 use factory_protocol::project_sync as wire;
 use std::{collections::BTreeMap, fs, path::PathBuf, process::Command};
+#[path = "sync_download_cache.rs"]
+mod sync_download_cache;
 
 pub(crate) fn state(db: &Connection, id: ProjectId) -> Result<Option<wire::State>> {
     Ok(super::project_sync_storage::query(db,"WHERE p.project_id=$1",[id.to_string()])?.remove(&id))
@@ -858,7 +860,12 @@ pub(super) fn keep(repo: &Path, oid: &str) -> Result<()> {
     Ok(())
 }
 
-fn download_bundle(repo: &Path, oid: &str, from: Option<&str>) -> Result<(tempfile::TempDir, fs::File, u64)> {
+fn download_bundle(repo: &Path, oid: &str, from: Option<&str>) -> Result<(std::sync::Arc<tempfile::TempDir>, fs::File, u64)> {
+    let from=from.filter(|from|*from!=oid && valid_git_oid(from) && from.len()==oid.len());
+    sync_download_cache::get(repo,oid,from,||build_download_bundle(repo,oid,from))
+}
+
+fn build_download_bundle(repo: &Path, oid: &str, from: Option<&str>) -> Result<(tempfile::TempDir, fs::File, u64)> {
     // The caller has already authorized this exact OID. Rebuild its retention
     // ref from the commit object: missing/stale refs must not turn a valid
     // candidate download into HTTP 400 or silently export a different commit.
@@ -866,10 +873,20 @@ fn download_bundle(repo: &Path, oid: &str, from: Option<&str>) -> Result<(tempfi
     let dir = tempfile::tempdir().map_err(|_| StoreError::Internal)?;
     let bundle = dir.path().join("base.bundle");
     let reference = format!("refs/factory/commits/{oid}");
-    let mut args = vec!["bundle", "create", bundle.to_str().ok_or(StoreError::Internal)?, &reference];
+    let mut args = vec!["-c","pack.threads=1","-c","pack.windowMemory=32m",
+        "bundle", "create", bundle.to_str().ok_or(StoreError::Internal)?, &reference];
     let exclude;
     if let Some(from) = from.filter(|from| *from != oid && valid_git_oid(from)) {
-        if ancestor(repo, from, oid)? {
+        // The receiver owns `from`; Git can exclude that reachable set even
+        // after branches diverged. A separate ancestry walk duplicates the
+        // expensive traversal and missing receiver-only commits are normal.
+        let available=git_output(repo,&["rev-parse","--verify","--quiet",&format!("{from}^{{commit}}")],&[])?;
+        let available=match available.status.code() {
+            Some(0)=>true,
+            Some(1) if available.stderr.is_empty()=>false,
+            _=>return Err(StoreError::Invalid("Git-Basiscommit konnte nicht geprüft werden")),
+        };
+        if available {
             exclude = format!("^{from}");
             args.push(&exclude);
         }
@@ -1328,7 +1345,7 @@ impl Store {
         Ok(s)
     }
 
-    pub(crate) fn sync_download(&self, id: ProjectId, oid: &str, from: Option<&str>) -> Result<(tempfile::TempDir, fs::File, u64)> {
+    pub(crate) fn sync_download(&self, id: ProjectId, oid: &str, from: Option<&str>) -> Result<(std::sync::Arc<tempfile::TempDir>, fs::File, u64)> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         project(&db, id)?;
         let s = state(&db, id)?.ok_or(StoreError::NotFound)?;
@@ -1339,8 +1356,8 @@ impl Store {
                 params![id.to_string(),oid], |r| r.get::<_, bool>(0))? {
             return Err(StoreError::WorkConflict);
         }
-        let repo = self.sync_repo(id, oid)?;
         drop(db);
+        let repo = self.sync_repo(id, oid)?;
         download_bundle(&repo, oid, from)
     }
 

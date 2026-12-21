@@ -17,7 +17,7 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum StoreError {
     Invalid(&'static str),
     ValueInput(String),
