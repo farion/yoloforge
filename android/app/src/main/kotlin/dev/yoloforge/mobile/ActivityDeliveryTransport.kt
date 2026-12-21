@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.Context.MODE_PRIVATE
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.content.edit
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.Api.HttpFailure
 import dev.yoloforge.mobile.IntentDraftState.Companion.key
@@ -243,7 +244,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
             if ("/v1/tasks/submit" == path || "/v1/tasks/submit-with-model" == path || converting) {
                 val directAction = DirectAction.confirmedFollowUp(pending)
                 if (directAction.isNotEmpty())
-                    getPreferences(MODE_PRIVATE).edit().putBoolean(directAction, true).apply()
+                    getPreferences(MODE_PRIVATE).edit { putBoolean(directAction, true) }
                 val submitted = pending.getJSONObject("body")
                 val submission =
                     if (submitted.has("submission")) submitted.getJSONObject("submission") else submitted
