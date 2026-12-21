@@ -231,6 +231,8 @@ fn personal_copy_status(app: &App, copy: &crate::persistence::LocalCopy) -> (cra
     match report.phase {
         wire::TargetPhase::Unavailable=>(SyncBar::Failed,crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen.")),
         wire::TargetPhase::Syncing=>(SyncBar::Syncing,crate::tr!("Sync läuft")),
+        wire::TargetPhase::LocalChanges if report.auto_submit_at_ms.is_some() =>
+            (SyncBar::Technical,crate::tr!("Lokale Änderungen – warte auf automatische Übernahme")),
         wire::TargetPhase::LocalChanges=>(SyncBar::Action,crate::tr!("Lokale Änderungen einreichen")),
         wire::TargetPhase::Current if report.commit.is_some()
             && report.commit.as_ref()==state.and_then(|state|state.head.as_ref())=>(SyncBar::Current,crate::tr!("Synchron")),
@@ -319,7 +321,7 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
     if let (Some(copy),Some(desktop))=(&own,app.backend.desktop_id) {
         let report=app.local_copy_status.get(&project).filter(|report| report.path == copy.path);
         targets.retain(|t|t.desktop!=desktop);
-        targets.insert(0,wire::LocalTarget {desktop,name:report.map_or_else(|| crate::tr!("Dieses Gerät").into(), |r| r.name.clone()),
+        targets.insert(0,wire::LocalTarget {auto_submit_at_ms:report.and_then(|r|r.auto_submit_at_ms),desktop,name:report.map_or_else(|| crate::tr!("Dieses Gerät").into(), |r| r.name.clone()),
             path:copy.path.clone(),commit:report.and_then(|r|r.commit.clone()),
             phase:report.map_or(wire::TargetPhase::Waiting,|r|r.phase),seen_ms:crate::overview::now_ms(),
             operating_system:Some(factory_protocol::client_operating_system().into())});
@@ -348,12 +350,19 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             let response = design::sync_status_tile(ui, design::SyncTile {
                 title: &title, subtitle: Some(&target.path), status: target_label(target.phase, current, connected),
                 icon: if !connected {Status::Offline.icon()}
+                    else if target.auto_submit_at_ms.is_some() {egui_phosphor::regular::CLOCK}
                     else if target.phase == wire::TargetPhase::LocalChanges {Status::LocalChanges.icon()}
                     else {design::status_icon(color)}, color, working,
                 clickable: true, commit: target.commit.as_deref(), distance: Some(&distance),
             }, |ui| {
+            if connected && target.phase == wire::TargetPhase::LocalChanges {
+                if let Some(due) = target.auto_submit_at_ms {
+                    ui.colored_label(AMBER, local_countdown(due, crate::overview::now_ms()));
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
+                }
+            }
             if app.backend.desktop_id==Some(target.desktop) {
-                if let Some(copy)=own.as_ref().filter(|_| !current || target.phase != wire::TargetPhase::Current) {
+                if own.as_ref().filter(|_| !current || target.phase != wire::TargetPhase::Current).is_some() {
                     if target.phase==wire::TargetPhase::Unavailable {
                         ui.label(RichText::new(crate::tr!("Pfad, Dateirechte und laufende Git-Vorgänge prüfen; der Abgleich wird automatisch erneut versucht.")).size(design::LIST_CARD_DETAIL_SIZE));
                         if design::action_link(ui, crate::tr!("Lokale Kopie"), None).is_some_and(|link| link.clicked()) {
@@ -364,15 +373,14 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
                         .or((target.phase==wire::TargetPhase::Syncing).then_some(crate::tr!("Die lokale Kopie wird gerade synchronisiert.")))
                         .or((state.head.is_none() || !state.conflict.is_empty()).then_some(crate::tr!("Zuerst den Factory-Stand in Synchronisation klären.")))
                         .or((current && target.phase==wire::TargetPhase::Current).then_some(crate::tr!("Keine lokalen Änderungen vorhanden.")));
-                    let submit=design::action_link(ui,crate::tr!("Lokale Änderungen einreichen"),blocker);
+                    let label = if target.auto_submit_at_ms.is_some() { crate::tr!("Jetzt direkt übernehmen") }
+                        else { crate::tr!("Lokale Änderungen einreichen") };
+                    let submit=design::action_link(ui,label,blocker);
                     #[cfg(test)]
                     ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-submit-local-copy"),
                         submit.as_ref().map_or((egui::Rect::NOTHING,false), |link| (link.rect,link.enabled()))));
                     if submit.is_some_and(|link| link.clicked()) {
-                        if let Some(head)=&state.head {
-                            app.sync_details.writing=true;
-                            app.backend.submit_personal(project,copy.path.clone(),head.clone());
-                        }
+                        app.backend.take_over_local(project);
                     }
                 }
             } else if target.phase==wire::TargetPhase::LocalChanges {
@@ -412,6 +420,12 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             }
         }
     });
+}
+
+fn local_countdown(due: u64, now: u64) -> String {
+    let seconds = due.saturating_sub(now).div_ceil(1000);
+    crate::tr!("Lokale Änderungen – automatische Übernahme in {}, sofern keine weiteren Änderungen erfolgen.",
+        format!("{}:{:02}", seconds / 60, seconds % 60))
 }
 
 pub(crate) fn local_target_removal(method: &str, path: &str) -> Option<(ProjectId, RequestId)> {
@@ -958,7 +972,7 @@ mod tests {
             project: Some(project), generation: app.backend.generation, boot: Some(snapshot.boot_id),
             request: 1, loading: true, targets_loading: true, head: Some("a".repeat(40)),
             page: Some(serde_json::from_value(serde_json::json!({"entries": [], "next_before": 42})).unwrap()),
-            targets: Some(wire::TargetPage { entries: vec![wire::LocalTarget {
+            targets: Some(wire::TargetPage { entries: vec![wire::LocalTarget {auto_submit_at_ms:None,
                 desktop: RequestId::new(), name: "My PC".into(), path: r"C:\work\repo".into(),
                 commit: None, phase: wire::TargetPhase::Waiting, seen_ms: 0, operating_system: Some("Windows".into()),
             }], next: None, comparison: None }),
@@ -1058,9 +1072,9 @@ mod tests {
                 app.sync_details=Details {project:Some(project),generation:app.backend.generation,
                     boot:Some(app.snapshot.as_ref().unwrap().boot_id),
                     targets:Some(wire::TargetPage {entries:vec![
-                        wire::LocalTarget {desktop:old,name:"Old desktop".into(),path:"/old/checkout".into(),
+                        wire::LocalTarget {auto_submit_at_ms:None,desktop:old,name:"Old desktop".into(),path:"/old/checkout".into(),
                             commit:Some("b".repeat(40)),phase:wire::TargetPhase::Current,seen_ms:0,operating_system:None},
-                        wire::LocalTarget {desktop:current,name:"Current desktop".into(),path:"/current/checkout".into(),
+                        wire::LocalTarget {auto_submit_at_ms:None,desktop:current,name:"Current desktop".into(),path:"/current/checkout".into(),
                             commit:Some("a".repeat(40)),phase:wire::TargetPhase::Current,seen_ms:0,operating_system:Some("Linux".into())},
                     ],next:None,comparison:None}),..Default::default()};
                 for _ in 0..3 {frame(&mut app,size,vec![]);}
@@ -1139,14 +1153,14 @@ mod tests {
         let desktop = RequestId::new();
         app.backend.desktop_id = Some(desktop);
         app.settings.local_copies.push(crate::persistence::LocalCopy { import_existing: false, server: app.server.clone(), project, path: "/my/checkout".into() });
-        app.local_copy_status.insert(project, wire::TargetReport {
+        app.local_copy_status.insert(project, wire::TargetReport {auto_submit_at_ms:None,
             name: "Laptop".into(), path: "/my/checkout".into(), commit: Some("b".repeat(40)), phase: wire::TargetPhase::Syncing,
         });
         app.sync_details = Details {
             project: Some(project), generation: app.backend.generation,
             boot: Some(app.snapshot.as_ref().unwrap().boot_id),
             targets: Some(wire::TargetPage {
-                entries: vec![wire::LocalTarget {
+                entries: vec![wire::LocalTarget {auto_submit_at_ms:None,
                     desktop: RequestId::new(), name: "Other PC".into(), path: "/other/checkout".into(),
                     commit: None, phase: wire::TargetPhase::Waiting, seen_ms: 0, operating_system: Some("Linux".into()),
                 }], next: None, comparison: None,
@@ -1372,7 +1386,7 @@ mod tests {
                 import_existing: false,
                 server:app.server.clone(),project,path:"/local/project".into(),
             });
-            app.local_copy_status.insert(project,wire::TargetReport {
+            app.local_copy_status.insert(project,wire::TargetReport {auto_submit_at_ms:None,
                 name:"Desktop".into(),path:"/local/project".into(),commit:Some("b".repeat(40)),phase:wire::TargetPhase::LocalChanges,
             });
             app.sync_details=Details {project:Some(project),generation:app.backend.generation,
@@ -1387,6 +1401,12 @@ mod tests {
                 egui::Id::new("test-submit-local-copy"))).unwrap();
             assert!(enabled);
             assert!(egui::Rect::from_min_size(egui::Pos2::ZERO,size).contains_rect(button));
+            let due = crate::overview::now_ms() + 272_000;
+            app.local_copy_status.get_mut(&project).unwrap().auto_submit_at_ms = Some(due);
+            let output=frame(&mut app,size,vec![]);
+            assert!(shows(&output,crate::tr!("Jetzt direkt übernehmen")));
+            assert!(shows(&output,&local_countdown(due, due - 272_000)));
+            assert_eq!(personal_status(&app,project).0,crate::connection_info::SyncBar::Technical);
             app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Syncing;
             let output=frame(&mut app,size,vec![]);
             assert!(!shows(&output,crate::tr!("Lokale Änderungen einreichen")),
@@ -1463,7 +1483,7 @@ mod tests {
     fn pending_local_checkout_keeps_navigation_status_without_the_top_warning() {
         let mut app=fixture();
         let project=app.settings.project.unwrap();
-        app.local_copy_status.insert(project,wire::TargetReport {
+        app.local_copy_status.insert(project,wire::TargetReport {auto_submit_at_ms:None,
             name:"Desktop".into(),path:"/checkout".into(),commit:Some("b".repeat(40)),
             phase:wire::TargetPhase::LocalChanges,
         });
@@ -1532,7 +1552,7 @@ mod tests {
             runners: vec![],
             projects: Some([(project, wire::HeaderProject { head: head.clone(), ..Default::default() })].into()),
         });
-        let report=wire::TargetReport {
+        let report=wire::TargetReport {auto_submit_at_ms:None,
             name:"Local".into(),path:"/checkout".into(),commit:head,phase:wire::TargetPhase::Current,
         };
         app.local_copy_status.insert(project,report.clone());
@@ -1817,7 +1837,7 @@ mod tests {
             matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == icon && t.fallback_color == color));
         assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CHECK_CIRCLE, GREEN));
         let warning = egui_phosphor::regular::WARNING_CIRCLE;
-        app.local_copy_status.insert(project, wire::TargetReport {
+        app.local_copy_status.insert(project, wire::TargetReport {auto_submit_at_ms:None,
             name: "Desktop".into(), path: "/checkout".into(), commit: Some("b".repeat(40)),
             phase: wire::TargetPhase::LocalChanges,
         });
@@ -1899,7 +1919,7 @@ mod tests {
     fn user_blockers_take_priority_but_automatic_retries_do_not_hide_sync() {
         let mut app = fixture();
         let project = app.settings.project.unwrap();
-        app.local_copy_status.insert(project, wire::TargetReport {
+        app.local_copy_status.insert(project, wire::TargetReport {auto_submit_at_ms:None,
             name: "Desktop".into(), path: "/checkout".into(), commit: Some("b".repeat(40)),
             phase: wire::TargetPhase::LocalChanges,
         });

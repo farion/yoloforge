@@ -45638,6 +45638,17 @@
       "protocol.project_sync.LocalTarget": {
         "type": "object",
         "properties": {
+          "auto_submit_at_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "desktop": {
             "$ref": "#/components/schemas/core.RequestId"
           },
@@ -46865,6 +46876,17 @@
       "protocol.project_sync.TargetReport": {
         "type": "object",
         "properties": {
+          "auto_submit_at_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string"
           },

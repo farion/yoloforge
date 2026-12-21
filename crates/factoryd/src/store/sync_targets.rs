@@ -39,7 +39,9 @@ impl Store {
     pub(crate) fn report_local_target(&self, project: ProjectId, desktop: RequestId, input: wire::TargetReport) -> Result<()> {
         if input.name.len()>240 || input.name.trim().is_empty() || input.path.len()>4096
             || input.path.is_empty() || input.name.chars().chain(input.path.chars()).any(char::is_control)
-            || input.commit.as_deref().is_some_and(|oid| !valid_git_oid(oid)) {
+            || input.commit.as_deref().is_some_and(|oid| !valid_git_oid(oid))
+            || input.auto_submit_at_ms.is_some_and(|due|
+                due > i64::MAX as u64 || input.phase != wire::TargetPhase::LocalChanges) {
             return Err(StoreError::Invalid("Ungültige lokale Kopie"));
         }
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
@@ -53,14 +55,15 @@ impl Store {
         let now=super::super::unix_ms();
         // An identical report still changes the project summary after the desktop was offline.
         let changed:bool=db.query_row("SELECT NOT EXISTS(SELECT 1 FROM project_local_targets
-            WHERE project_id=$1 AND desktop_id=$2 AND name=$3 AND path=$4 AND commit_oid IS NOT DISTINCT FROM $5 AND phase=$6 AND seen_ms >= $7)",
+            WHERE project_id=$1 AND desktop_id=$2 AND name=$3 AND path=$4 AND commit_oid IS NOT DISTINCT FROM $5 AND phase=$6 AND seen_ms >= $7
+            AND auto_submit_at_ms IS NOT DISTINCT FROM $8)",
             params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,
-                now.saturating_sub(wire::LOCAL_TARGET_FRESHNESS_MS)],|r|r.get(0))?;
-        db.execute("INSERT INTO project_local_targets(project_id,desktop_id,name,path,commit_oid,phase,seen_ms)
-            VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(project_id,desktop_id) DO UPDATE SET
+                now.saturating_sub(wire::LOCAL_TARGET_FRESHNESS_MS),input.auto_submit_at_ms],|r|r.get(0))?;
+        db.execute("INSERT INTO project_local_targets(project_id,desktop_id,name,path,commit_oid,phase,seen_ms,auto_submit_at_ms)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(project_id,desktop_id) DO UPDATE SET
             name=excluded.name,path=excluded.path,commit_oid=excluded.commit_oid,
-            phase=excluded.phase,seen_ms=excluded.seen_ms",
-            params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,now])?;
+            phase=excluded.phase,seen_ms=excluded.seen_ms,auto_submit_at_ms=excluded.auto_submit_at_ms",
+            params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,now,input.auto_submit_at_ms])?;
         if changed {super::sync_targets::changed(&db,project)?;}
         db.commit()?;
         Ok(())
@@ -81,10 +84,11 @@ impl Store {
     pub(crate) fn local_targets(&self, project: ProjectId, query: wire::TargetQuery) -> Result<wire::TargetPage> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         let mut entries=db.prepare("SELECT desktop_id,name,path,commit_oid,phase,
-            CASE WHEN desktop_id=ANY($3::text[]) THEN $4 ELSE seen_ms END
+            CASE WHEN desktop_id=ANY($3::text[]) THEN $4 ELSE seen_ms END,auto_submit_at_ms
             FROM project_local_targets WHERE project_id=$1 AND desktop_id>$2 ORDER BY desktop_id LIMIT 17")?
             .query_map(params![project.to_string(),query.after.unwrap_or_default(),
                 db.connected_sync_desktops(),crate::unix_ms()],|row|Ok(wire::LocalTarget {
+                auto_submit_at_ms:row.get(6)?,
                 desktop: row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 name:row.get(1)?,path:row.get(2)?,commit:row.get(3)?,
                 phase:match row.get::<_,String>(4)?.as_str() {

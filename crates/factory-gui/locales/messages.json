@@ -1,4 +1,7 @@
 {
+  "Jetzt direkt übernehmen": ["Jetzt direkt übernehmen", "Take over now"],
+  "Lokale Änderungen – warte auf automatische Übernahme": ["Lokale Änderungen – warte auf automatische Übernahme", "Local changes – waiting for automatic takeover"],
+  "Lokale Änderungen – automatische Übernahme in {}, sofern keine weiteren Änderungen erfolgen.": ["Lokale Änderungen – automatische Übernahme in {}, sofern keine weiteren Änderungen erfolgen.", "Local changes – automatic takeover in {}, provided no further changes occur."],
   "Dauer: {}": ["Dauer: {}", "Duration: {}"],
   "Kein Runner online.": ["Kein Runner online.", "No Runner online."],
   "Shell": ["Shell", "Shell"],

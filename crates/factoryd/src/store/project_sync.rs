@@ -129,7 +129,7 @@ mod tests {
             repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,
         }).unwrap().id;
         save_fixture(&store, project, &wire::State { head: Some("a".repeat(40)), ..Default::default() });
-        let report = |phase, commit| wire::TargetReport {
+        let report = |phase, commit| wire::TargetReport {auto_submit_at_ms:None,
             name: "Desktop".into(), path: "/checkout".into(), commit, phase,
         };
         let summary = || state(&store.0.read().unwrap(), project).unwrap().unwrap().local_targets;
