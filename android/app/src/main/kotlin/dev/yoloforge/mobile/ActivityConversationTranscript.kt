@@ -318,6 +318,7 @@ internal fun ActivityConversation.renderMessages() {
             renderedEmpty = showEmpty
             renderedAutomation = automationKey
             renderedPrompts = displayedPrompts
+            val readingAnchor = if (!scroll.following()) transcriptAnchor() else null
             messages.removeAllViews()
             if (integrator) {
                 val view = integration?.optJSONObject("timeline")
@@ -331,6 +332,7 @@ internal fun ActivityConversation.renderMessages() {
                         if (integration == null || integration.length() == 0) "Noch keine Integrator-Schritte vorhanden."
                         else "Factory aktualisieren, um Integrationsschritte im Verlauf zu sehen.", FactoryStyle.MUTED)
                 }
+                restoreTranscriptAnchor(readingAnchor)
                 return
             }
             val engineer = direct != null && direct!!.optBoolean("release_agent")
@@ -452,6 +454,7 @@ internal fun ActivityConversation.renderMessages() {
                 )
             }
             viewport.showPromptHint(messages.isEmpty() && showEmpty)
+            restoreTranscriptAnchor(readingAnchor)
 
         }
     }

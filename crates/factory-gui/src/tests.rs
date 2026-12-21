@@ -14282,7 +14282,7 @@ fn opening_opencode_activity_reveals_its_end_without_jumping_to_the_latest_messa
     snapshot.commands[0].state = CommandState::Succeeded;
     app.open_session(app.settings.project.unwrap(), root);
     app.tabs[0].archives.insert(root, [
-        json!({"id":"tool","type":"assistant","content":(1..=3).map(|i| json!({
+        json!({"id":"tool","type":"assistant","content":(1..=30).map(|i| json!({
             "type":"tool","name":"bash","state":{"status":"completed","input":{"command":format!("check-{i}")},
             "output":format!("{}End of tool output {i}", "Tool output line\n".repeat(15))},
         })).collect::<Vec<_>>()}),
@@ -14306,7 +14306,7 @@ fn opening_opencode_activity_reveals_its_end_without_jumping_to_the_latest_messa
     });
     render(&mut app, vec![]);
     let collapsed = render(&mut app, vec![]);
-    let click = text_rect(&collapsed, "+ 3 Befehle").expect("collapsed activity group").center();
+    let click = text_rect(&collapsed, "+ 30 Befehle").expect("collapsed activity group").center();
     let press = |pos, pressed| egui::Event::PointerButton {
         pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
     };
@@ -14316,7 +14316,7 @@ fn opening_opencode_activity_reveals_its_end_without_jumping_to_the_latest_messa
     render(&mut app, vec![]);
     let expanded = render(&mut app, vec![]);
     let (_, pane) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
-    let end = text_rect(&expanded, "End of tool output 3").expect("expanded tool output").bottom();
+    let end = text_rect(&expanded, "bash check-30").expect("last compact call").bottom();
     assert!(end <= pane.bottom() && end >= pane.bottom() - 40.0, "tool end at {end}, viewport {pane:?}");
     assert!(text_rect(&expanded, "Newest message").is_none_or(|rect| rect.top() >= pane.bottom()));
     assert!(!app.tabs[0].follow);
@@ -14391,6 +14391,46 @@ fn opencode_long_factory_prompt_keeps_manual_scroll_position() {
 }
 
 #[test]
+fn opencode_live_growth_above_the_reader_preserves_the_visible_message() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let root = snapshot.commands[0].id;
+    snapshot.commands[0].state = CommandState::Succeeded;
+    snapshot.tickets[0].execution_command = Some(root);
+    let ticket = snapshot.tickets[0].id;
+    app.view_intent_run(ticket, Some(root));
+    app.tabs[0].archives.insert(root, (1..=35).map(|sequence| Arc::new(ArchivedMessage {
+        sequence, sample_revision: 1, captured_unix_ms: sequence,
+        message: json!({"id":format!("m{sequence}"),"type":"assistant",
+            "text":format!("message {sequence}\n{}", "body\n".repeat(4))}),
+    })).collect());
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    for _ in 0..6 { draw(&mut app, vec![]); }
+    let (_, viewport) = ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+    draw(&mut app, vec![
+        egui::Event::PointerMoved(viewport.center()),
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 650.0), modifiers: egui::Modifiers::NONE },
+    ]);
+    for _ in 0..40 { draw(&mut app, vec![]); }
+    assert!(!app.tabs[0].follow);
+    let positions = || ctx.data(|data| data.get_temp::<Vec<(String, f32)>>(egui::Id::new("test-opencode-row-positions"))).unwrap();
+    let (text, y) = positions().into_iter().next().expect("visible message");
+    let entries = app.tabs[0].archives.get_mut(&root).unwrap();
+    let first = Arc::make_mut(&mut entries[0]);
+    first.sample_revision += 1;
+    first.message["text"] = json!(format!("message 1\n{}", "new text above the reader\n".repeat(30)));
+    for _ in 0..4 { draw(&mut app, vec![]); }
+    let after = positions().into_iter().find(|(candidate, _)| candidate == &text).expect("same message remains visible").1;
+    assert!((after - y).abs() <= 1.0, "Live content above moved the visible message: {y} -> {after}");
+}
+
+#[test]
 fn opencode_transcript_wraps_long_lines_inside_the_intent_tab() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -14450,7 +14490,9 @@ fn opencode_transcript_wraps_long_lines_inside_the_intent_tab() {
         }).expect("Black transcript background");
         assert!(background.expand(1.0).contains_rect(submit),
             "Transcript and prompt actions should share a surface: {background:?}, {submit:?}");
-        for expected in [&prose, &code, &token, &tool] {
+        assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Text(text) if text.galley.job.text == tool)));
+        for expected in [&prose, &code, &token] {
             let (text, clip) = output.shapes.iter().find_map(|shape| match &shape.shape {
                 egui::Shape::Text(text) if &text.galley.job.text == expected => Some((text, shape.clip_rect)),
                 _ => None,

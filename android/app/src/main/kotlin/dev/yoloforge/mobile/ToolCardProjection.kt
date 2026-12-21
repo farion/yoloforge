@@ -11,6 +11,7 @@ internal data class ToolCardLine(
     val active: Boolean = false,
     val code: List<TranscriptCodeLine>? = null,
     val fileRead: Boolean = false,
+    val key: String = "",
 )
 
 internal data class ToolCardState(val lines: List<ToolCardLine>, val cut: Boolean)
@@ -26,10 +27,10 @@ internal object ToolCardProjection {
             val visible = budget.take(text)
             if (visible.isNotEmpty()) lines.add(ToolCardLine(visible, color))
         }
-        fun code(text: String, language: String = "", highlight: Boolean = false, fileRead: Boolean = false) {
+        fun code(text: String, language: String = "", highlight: Boolean = false, fileRead: Boolean = false, key: String = "") {
             val visible = budget.take(text)
             if (visible.isNotEmpty()) lines.add(ToolCardLine(
-                visible, code = TranscriptCode.project(visible, language, highlight), fileRead = fileRead,
+                visible, code = TranscriptCode.project(visible, language, highlight), fileRead = fileRead, key = key,
             ))
         }
         val capturedOutput = activity.output()
@@ -78,9 +79,9 @@ internal object ToolCardProjection {
             val rendered = output(output)
             if (fileRead(heading.name(), rendered)) {
                 lines.add(ToolCardLine(label(R.string.open_code_file_read), FactoryStyle.BLUE))
-                code(rendered, fileRead = true)
-            } else code(rendered)
-            if (error.isNotEmpty()) add(error, FactoryStyle.RED)
+                code(rendered, fileRead = true, key = "output")
+            } else code(rendered, key = "output")
+            if (error.isNotEmpty()) lines.add(ToolCardLine(budget.take(error), FactoryStyle.RED, key = "error"))
             if (absent(inputValue) && absent(output) && error.isEmpty()) add(value(part))
         }
         return ToolCardState(lines.toList(), budget.cut)

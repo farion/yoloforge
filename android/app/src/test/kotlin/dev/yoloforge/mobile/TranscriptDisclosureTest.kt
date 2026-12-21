@@ -5,6 +5,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TranscriptDisclosureTest {
+    @Test fun newGroupsAreClosedAndGrowthRetainsTheReadersChoice() {
+        val saved = mutableSetOf<String>()
+        val first = TranscriptDisclosureExpansion(saved, listOf("a"))
+        assertFalse(first.open)
+        first.toggle()
+        val grown = TranscriptDisclosureExpansion(saved, listOf("older", "a", "new"))
+        assertTrue(grown.open)
+        assertEquals(setOf("older", "a", "new"), saved)
+        assertTrue(TranscriptDisclosureExpansion(saved, listOf("new")).open)
+        grown.toggle()
+        assertFalse(TranscriptDisclosureExpansion(saved, listOf("older", "a", "new", "next")).open)
+    }
+
+    @Test fun toolGroupHeaderNeverUsesAResultIcon() {
+        val state = TranscriptDisclosureState(AnnotatedString("1 Tool"), false, false, false, null, "", activityGroup = true)
+        assertEquals(R.drawable.ic_plus, state.icon)
+        assertEquals(state.icon, state.copy(active = true).icon)
+        assertEquals(R.drawable.ic_minus, state.copy(open = true).icon)
+        for (result in listOf(-1, 1, 2)) {
+            assertEquals(state.icon, state.copy(result = result).icon)
+            assertEquals(FactoryStyle.MUTED, state.copy(result = result).iconColor)
+        }
+    }
+
     @Test
     fun anySavedActivityRestoresTheWholeGroupAndToggleUpdatesOnlyItsStableKeys() {
         val saved = mutableSetOf("activity/second", "unrelated")

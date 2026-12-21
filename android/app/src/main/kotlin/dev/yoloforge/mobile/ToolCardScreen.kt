@@ -5,15 +5,19 @@ import android.graphics.Typeface
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.StyleSpan
+import android.widget.LinearLayout
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -23,6 +27,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
@@ -39,6 +46,8 @@ internal class ToolCardView(context: Context) : AbstractComposeView(context) {
     private var state = ToolCardState(emptyList(), false)
     private var open: (() -> Unit)? = null
     private var background = FactoryStyle.CELL
+    private var compact: CompactToolCall? = null
+    private var section = false
 
     init {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
@@ -46,7 +55,11 @@ internal class ToolCardView(context: Context) : AbstractComposeView(context) {
 
     @Composable
     override fun Content() {
-        YoloTheme { ToolCardScreen(state, activity?.running() == true, background, open) }
+        YoloTheme {
+            val call = compact
+            if (call != null) CompactToolCallScreen(call, activity?.running() == true, open)
+            else ToolCardScreen(state, activity?.running() == true, background, open, section)
+        }
     }
 
     private val preview by lazy(LazyThreadSafetyMode.NONE) {
@@ -74,13 +87,32 @@ internal class ToolCardView(context: Context) : AbstractComposeView(context) {
         result.toList()
     }
 
-    fun previewLines(): List<OpenCodeTranscript.PreviewLine> = preview.map {
+    fun previewLines(): List<OpenCodeTranscript.PreviewLine> = compact?.let {
+        listOf(OpenCodeTranscript.PreviewLine(it.text, FactoryStyle.MUTED, activity?.running() == true))
+    } ?: preview.map {
         OpenCodeTranscript.PreviewLine(it.text(), it.color(), it.active() && activity?.running() == true)
     }
 
-    fun textBlocks(): List<String> = state.lines.flatMap { line -> line.code?.map { it.text } ?: listOf(line.text) }
+    fun textBlocks(): List<String> = compact?.let { listOf(it.text) }
+        ?: state.lines.flatMap { line -> line.code?.map { it.text } ?: listOf(line.text) }
 
     companion object {
+        fun detail(context: Context, activity: OpenCodeTranscript.Activity): LinearLayout {
+            val full = ToolCardProjection.from(activity, false) { context.getString(it) }
+            return LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                full.lines.forEachIndexed { index, line ->
+                    addView(ToolCardView(context).apply {
+                        this.activity = activity
+                        state = ToolCardState(listOf(line), false)
+                        background = android.graphics.Color.TRANSPARENT
+                        section = true
+                        tag = line.key.ifEmpty { "input/$index" }
+                    }, LinearLayout.LayoutParams(-1, -2))
+                }
+            }
+        }
+
         @JvmStatic
         fun create(
             context: Context,
@@ -90,19 +122,49 @@ internal class ToolCardView(context: Context) : AbstractComposeView(context) {
         ): ToolCardView = ToolCardView(context).apply {
             this.activity = activity
             this.background = background
+            tag = "call/${activity.key()}"
             val key = activity.toolKey()
-            state = ToolCardProjection.from(activity, dialog != null && key != null) { context.getString(it) }
-            if (state.cut && dialog != null && key != null) open = { dialog.accept(key, activity) }
+            if (dialog != null && key != null && TranscriptToolHeading.name(activity.value()) !in listOf("question", "form", "permission")) {
+                compact = if (activity.output() != null) CompactToolCall("shell",
+                    activity.command().split(Regex("\\s+")).joinToString(" "), ProjectAutomation.toolStatus(activity.value()))
+                else CompactToolCall.from(activity.value(), context.getString(R.string.open_code_tool_unnamed))
+                open = { dialog.accept(key, activity) }
+            } else {
+                state = ToolCardProjection.from(activity, dialog != null && key != null) { context.getString(it) }
+                if (state.cut && dialog != null && key != null) open = { dialog.accept(key, activity) }
+            }
         }
     }
 }
 
 @Composable
-internal fun ToolCardScreen(state: ToolCardState, active: Boolean, background: Int, open: (() -> Unit)?) {
+internal fun CompactToolCallScreen(call: CompactToolCall, active: Boolean, open: (() -> Unit)?) {
+    Row(Modifier.fillMaxWidth().background(Color(FactoryStyle.CELL)).clickable(enabled = open != null) { open?.invoke() }
+        .padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(16.dp, 17.dp)) {
+            if (active) TranscriptDisclosureActivity() else {
+                val (icon, color) = when (call.status) {
+                    "error", "failed" -> R.drawable.ic_x to FactoryStyle.RED
+                    "completed", "success" -> R.drawable.ic_check_circle to FactoryStyle.GREEN
+                    else -> R.drawable.ic_clock to FactoryStyle.AMBER
+                }
+                Icon(painterResource(icon), call.status, Modifier.size(16.dp), tint = Color(color))
+            }
+        }
+        Text(call.name, Modifier.padding(start = 8.dp), color = Color(FactoryStyle.MUTED),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+        Text(call.input, Modifier.weight(1f).padding(start = 8.dp), color = Color(FactoryStyle.MUTED),
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+            fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+    }
+}
+
+@Composable
+internal fun ToolCardScreen(state: ToolCardState, active: Boolean, background: Int, open: (() -> Unit)?, section: Boolean = false) {
     Column(Modifier.fillMaxWidth()) {
         SelectionContainer {
             Column(Modifier.fillMaxWidth().background(Color(background)).padding(horizontal = 14.dp)) {
-                ToolText(ToolCardLine(" "))
+                if (!section) ToolText(ToolCardLine(" "))
                 for (line in state.lines) {
                     if (line.code != null) {
                         val modifier = Modifier.fillMaxWidth().let {
@@ -119,7 +181,7 @@ internal fun ToolCardScreen(state: ToolCardState, active: Boolean, background: I
                         }
                     }
                 }
-                ToolText(ToolCardLine(" "))
+                if (!section) ToolText(ToolCardLine(" "))
             }
         }
         if (state.cut && open != null) {

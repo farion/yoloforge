@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
@@ -116,11 +117,15 @@ internal fun TranscriptDisclosureScreen(state: TranscriptDisclosureState, toggle
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (state.working) TranscriptDisclosureActivity()
+            if (state.activityGroup) {
+                Box(Modifier.size(12.dp, 17.dp)) {
+                    if (state.working) TranscriptDisclosureActivity()
+                }
+            } else if (state.working) TranscriptDisclosureActivity()
             Icon(painterResource(state.icon), null, Modifier.size(16.dp), tint = Color(state.iconColor))
             Text(
                 state.caption, color = Color(if (pressed || focused || hovered) FactoryStyle.TEXT else state.color),
-                maxLines = if (state.factory) 1 else Int.MAX_VALUE,
+                maxLines = if (state.factory || state.activityGroup) 1 else Int.MAX_VALUE,
                 overflow = if (state.middleEllipsis) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
                 style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
                     platformStyle = PlatformTextStyle(includeFontPadding = false)),

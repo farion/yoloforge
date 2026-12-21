@@ -29,16 +29,14 @@ class ToolCardComposeTest {
     }
 
     @Test
-    fun fullOutputActionIsExplicitAndCarriesTheOriginalSelectionAndActivity() {
+    fun callRowOpensEveryCallAndCarriesTheOriginalSelectionAndActivity() {
         val key = OpenCodeTranscript.ToolKey("message", 0, "call")
         val part = JSONObject().put("type", "tool").put("name", "custom")
             .put("state", JSONObject().put("status", "completed").put("output", "line\n".repeat(40) + "tail"))
         val activity = OpenCodeTranscript.Activity("tool", part, "", null, "message/0", key)
         val calls = mutableListOf<String>()
-        lateinit var caption: String
         compose.setContent {
             AndroidView(factory = { context ->
-                caption = context.getString(R.string.open_code_full_tool)
                 ToolCardView.create(context, activity, FactoryStyle.CELL) { selected, captured ->
                     assertSame(key, selected)
                     assertSame(activity, captured)
@@ -48,7 +46,7 @@ class ToolCardComposeTest {
         }
         compose.runOnIdle { assertTrue(calls.isEmpty()) }
         compose.onNodeWithText("tail", substring = true).assertDoesNotExist()
-        compose.onNodeWithText(caption).performClick()
+        compose.onNodeWithText("custom").performClick()
         compose.runOnIdle { assertEquals(listOf("opened"), calls) }
     }
 }
