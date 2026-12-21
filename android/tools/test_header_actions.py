@@ -8,7 +8,7 @@ SOURCES = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yolofor
 
 class HeaderActionsTest(unittest.TestCase):
     def test_navigation_icons_use_the_same_placement_as_icon_buttons(self):
-        source = (SOURCES / "ActivityWidgets.kt").read_text()
+        source = (SOURCES / "ActivityWidgets.kt").read_text(encoding="utf-8")
         helper = source.split("internal fun MainActivity.navigationIcon(", 1)[1].split(
             "internal fun MainActivity.text(", 1
         )[0]
@@ -18,17 +18,17 @@ class HeaderActionsTest(unittest.TestCase):
         self.assertIn("it.action = action", helper)
 
     def test_shared_icon_button_marks_overflow_for_order_independent_placement(self):
-        source = (SOURCES / "ActivityScreens.kt").read_text()
+        source = (SOURCES / "ActivityScreens.kt").read_text(encoding="utf-8")
         self.assertIn("addAction(target, button, resource == R.drawable.ic_dots_three)", source)
 
     def test_overview_integrator_uses_the_shared_integrator_icon(self):
-        source = (SOURCES / "ActivityOverview.kt").read_text()
+        source = (SOURCES / "ActivityOverview.kt").read_text(encoding="utf-8")
         self.assertRegex(source, re.compile(
             r'navigationIcon\(header,\s*R\.drawable\.ic_plugs_connected,\s*"Integrator öffnen"'
         ))
 
     def test_log_actions_are_in_header_overflow_not_above_the_console(self):
-        source = (SOURCES / "ActivityInfrastructure.kt").read_text()
+        source = (SOURCES / "ActivityInfrastructure.kt").read_text(encoding="utf-8")
         show = source.split("internal fun MainActivity.showLog()", 1)[1].split(
             "internal fun MainActivity.chooseLogExport()", 1
         )[0]
@@ -39,7 +39,7 @@ class HeaderActionsTest(unittest.TestCase):
         self.assertIn('menu.action(getString(R.string.component_log_export)', menu)
         self.assertIn("logLoading", menu)
         self.assertIn("!online", menu)
-        console = (SOURCES / "ComponentLogView.kt").read_text()
+        console = (SOURCES / "ComponentLogView.kt").read_text(encoding="utf-8")
         self.assertNotIn('Text("Ältere Einträge laden")', console)
         self.assertNotIn("Text(stringResource(R.string.component_log_export))", console)
 

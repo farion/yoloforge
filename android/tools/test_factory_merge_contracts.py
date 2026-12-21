@@ -6,7 +6,7 @@ PACKAGE = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yolofor
 
 
 def source(name):
-    return (PACKAGE / f"{name}.kt").read_text()
+    return (PACKAGE / f"{name}.kt").read_text(encoding="utf-8")
 
 
 class FactoryMergeContracts(unittest.TestCase):

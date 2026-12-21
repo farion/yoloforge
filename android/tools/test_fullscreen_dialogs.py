@@ -6,12 +6,12 @@ SOURCES = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yolofor
 
 
 def source(name):
-    return (SOURCES / (name + ".kt")).read_text()
+    return (SOURCES / (name + ".kt")).read_text(encoding="utf-8")
 
 
 class FullscreenDialogsTest(unittest.TestCase):
     def test_ui_tests_pin_espresso_with_public_input_manager_access(self):
-        gradle = (Path(__file__).resolve().parents[1] / "app/build.gradle").read_text()
+        gradle = (Path(__file__).resolve().parents[1] / "app/build.gradle").read_text(encoding="utf-8")
         self.assertIn("androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'", gradle)
 
     def test_dialog_routes_share_header_and_system_back_callback(self):

@@ -7,7 +7,7 @@ SOURCES = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yolofor
 
 class ConnectionDetailsThemeTest(unittest.TestCase):
     def test_connection_screen_provides_surface_before_rendering_content(self):
-        source = (SOURCES / "ConnectionDetailsScreen.kt").read_text()
+        source = (SOURCES / "ConnectionDetailsScreen.kt").read_text(encoding="utf-8")
         self.assertIn("import androidx.compose.material3.Surface", source)
         self.assertRegex(
             source,
@@ -16,7 +16,7 @@ class ConnectionDetailsThemeTest(unittest.TestCase):
         )
 
     def test_dark_surface_and_foreground_are_paired_in_the_theme(self):
-        theme = (SOURCES / "YoloTheme.kt").read_text()
+        theme = (SOURCES / "YoloTheme.kt").read_text(encoding="utf-8")
         self.assertIn("surface = Color(FactoryStyle.PANEL)", theme)
         self.assertIn("onSurface = Color(FactoryStyle.TEXT)", theme)
 

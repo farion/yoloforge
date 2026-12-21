@@ -11,7 +11,7 @@ class OptionalMcpBoundaries(unittest.TestCase):
         declarations = []
         pattern = rf"(?:internal )?fun MainActivity\.{method}\("
         for path in (ROOT / "app/src/main/kotlin/dev/yoloforge/mobile").glob("Activity*.kt"):
-            source = path.read_text()
+            source = path.read_text(encoding="utf-8")
             match = re.search(pattern, source)
             if match:
                 body = re.split(r"\n(?:internal )?fun MainActivity\.", source[match.end():], maxsplit=1)[0]

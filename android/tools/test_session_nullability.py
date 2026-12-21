@@ -7,7 +7,7 @@ SOURCES = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yolofor
 
 class SessionNullabilityTest(unittest.TestCase):
     def test_intent_without_run_passes_optional_path_to_editor(self):
-        source = (SOURCES / "ActivityConversationProjection.kt").read_text()
+        source = (SOURCES / "ActivityConversationProjection.kt").read_text(encoding="utf-8")
         waiting = source.split("if (run == null) {", 1)[1].split(
             'openRun = run!!.optString("id")', 1
         )[0]
@@ -16,7 +16,7 @@ class SessionNullabilityTest(unittest.TestCase):
         self.assertNotIn("path!!", waiting)
 
     def test_session_blockers_are_not_forced_non_null(self):
-        source = (SOURCES / "ActivitySessions.kt").read_text()
+        source = (SOURCES / "ActivitySessions.kt").read_text(encoding="utf-8")
         self.assertNotRegex(source, r"blocked\s*!!")
         self.assertNotRegex(source, r"(?:discussion|completed)PromptBlocker\([^;{}]*?\)\s*!!")
 
