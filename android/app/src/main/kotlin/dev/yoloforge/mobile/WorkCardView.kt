@@ -12,7 +12,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
@@ -142,14 +144,17 @@ internal fun WorkCardScreen(
                 }
             }
         }
-        if (card.canAccept) ActionHelp(IntentAction.Accept.label, card.acceptBlocked,
-            Modifier.padding(start = 8.dp).fillMaxHeight()) {
-            IconButton(onClick = accept, enabled = card.acceptBlocked == null,
-                modifier = Modifier.width(48.dp).fillMaxHeight()
-                    .background(Color(FactoryStyle.PURPLE), RoundedCornerShape(10.dp))
-                    .alpha(if (card.acceptBlocked == null) 1f else .5f)) {
-                Icon(painterResource(R.drawable.ic_check_circle), IntentAction.Accept.label,
-                    tint = Color.White)
+        // Reserve the action's width at the Row boundary, before measuring the weighted card.
+        // TooltipBox must not consume the available width on behalf of its content.
+        if (card.canAccept) Box(Modifier.padding(start = 8.dp).width(48.dp).fillMaxHeight()) {
+            ActionHelp(IntentAction.Accept.label, card.acceptBlocked, Modifier.fillMaxSize()) {
+                IconButton(onClick = accept, enabled = card.acceptBlocked == null,
+                    modifier = Modifier.fillMaxSize()
+                        .background(Color(FactoryStyle.PURPLE), RoundedCornerShape(10.dp))
+                        .alpha(if (card.acceptBlocked == null) 1f else .5f)) {
+                    Icon(painterResource(R.drawable.ic_check_circle), IntentAction.Accept.label,
+                        tint = Color.White)
+                }
             }
         }
     }
