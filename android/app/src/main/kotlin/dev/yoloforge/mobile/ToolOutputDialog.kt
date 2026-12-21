@@ -12,6 +12,7 @@ internal class ToolOutputDialog(
 ) : OutputDialogWindow(context, context.getString(R.string.open_code_tool_title),
     context.getString(R.string.open_code_close_tool), null) {
     private var rendered: OpenCodeTranscript.Activity? = null
+    private var content: LinearLayout? = null
 
     init { update(activity) }
 
@@ -28,9 +29,13 @@ internal class ToolOutputDialog(
         if (rendered?.value() === activity.value()) return
         val initial = rendered == null
         val follow = !initial && atEnd()
+        val anchor = if (!initial && !follow) content?.let { TranscriptAnchors.capture(it, scroll) } else null
         rendered = activity
-        replaceContent(ToolCardView.create(context, activity, android.graphics.Color.TRANSPARENT, null),
-            follow, !initial && scroll.isAttachedToWindow)
+        val next = ToolCardView.detail(context, activity)
+        content = next
+        replaceContent(next, follow, !initial && anchor == null && scroll.isAttachedToWindow)
+        if (anchor != null) TranscriptAnchors.restore(next, scroll, anchor,
+            { content === next }, {})
     }
 }
 

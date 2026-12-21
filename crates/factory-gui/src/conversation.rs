@@ -256,6 +256,11 @@ fn message_identity(entry: &ArchivedMessage) -> (Option<&str>,u64) {
 }
 
 impl DisplayRow<'_> {
+    fn contains_anchor(&self, key: egui::Id, versions: bool) -> bool {
+        self.anchor_key(versions) == key || matches!(self, Self::Activity(items) if items.iter().any(|item|
+            item.expansion_key() == key || egui::Id::new(("activity", message_identity(item.entry), item.part)) == key))
+    }
+
     pub fn anchor_key(&self, versions: bool) -> egui::Id {
         match self {
             Self::Original(TranscriptRow::Message(_, entry)) if versions => egui::Id::new(("revision", entry.sequence)),
@@ -671,7 +676,7 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
     let active = items.iter().any(Activity::running);
     let font = FontId::monospace(CLI_FONT_SIZE);
     let glyph_width = activity_glyph_width(ui, &font);
-    let prefix = if active { 2.0 * glyph_width } else { 0.0 };
+    let prefix = 2.0 * glyph_width;
     let galley = ui.painter().layout(
         format!("{marker} {summary}"),
         font,
@@ -718,11 +723,15 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
         ui.ctx().request_repaint();
     }
     if open {
-        let height = line_height(ui);
+        // Carry the chosen state onto appended/prepended calls, independently of status.
+        if !response.clicked() {
+            ui.data_mut(|data| {
+                for item in items { data.insert_temp(item.expansion_key(), true); }
+            });
+        }
         ui.push_id(id, |ui| {
             for (index, item) in items.iter().enumerate() {
-                ui.add_space(height);
-                ui.push_id((item.entry.message["id"].as_str(), item.part, index), |ui| {
+                let rect = ui.push_id((item.entry.message["id"].as_str(), item.part, index), |ui| {
                     if item.part.is_some() {
                         render_tool_row_active(ui, item.value,
                             Some(ToolSelection::new(item.command, item.entry, item.part, item.value, false)),
@@ -732,7 +741,8 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
                             .then(|| ToolSelection::new(item.command, item.entry, None, item.value, false));
                         native_activity_with_execution(ui, item.value, source, TOOL_BACKGROUND, item.running());
                     }
-                });
+                }).response.rect;
+                ui.data_mut(|data| data.insert_temp(item.expansion_key().with("rect"), rect));
             }
         });
         // Wait for the expanded layout; invisible history measurements must not consume the jump.
@@ -749,7 +759,7 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
 impl TranscriptRow {
     pub fn key(&self) -> String {
         match self {
-            Self::Message(_, entry) => format!("message/{:?}/{}", message_identity(entry), entry.sequence),
+            Self::Message(_, entry) => format!("message/{:?}/{}/{}", message_identity(entry), entry.sequence, entry.sample_revision),
             Self::Question(q) => format!("question/{}/{}", q.id, q.update_seq.0),
             Self::Factory(step) => format!("factory/{:?}", step.key()),
         }
@@ -2189,7 +2199,7 @@ pub(crate) fn older_history_control(ui: &mut egui::Ui, loading: bool, blocked: O
 pub(crate) fn restore_history_anchor(ui: &mut egui::Ui, app: &mut App, rows: &[DisplayRow<'_>],
     show_versions: bool, visible_top: f32, (key, y): (egui::Id, f32),
 ) {
-    let Some(index) = rows.iter().position(|row| row.anchor_key(show_versions) == key) else { return; };
+    let Some(index) = rows.iter().position(|row| row.contains_anchor(key, show_versions)) else { return; };
     // Measure to the same row at the current width, including any wrapped or
     // expanded content and the disappearing final link.
     let rows_top = ui.next_widget_position().y;
@@ -2201,12 +2211,34 @@ pub(crate) fn restore_history_anchor(ui: &mut egui::Ui, app: &mut App, rows: &[D
         let height = line_height(&mut measure);
         measure.add_space(height);
     }
-    let target = rows_top + measure.next_widget_position().y - start;
+    let mut target = rows_top + measure.next_widget_position().y - start;
+    if matches!(&rows[index], DisplayRow::Activity(items) if items.iter().any(|item| item.expansion_key() == key)) {
+        show_display_row(&mut measure, app, &rows[index], show_versions, false);
+        if let Some(rect) = measure.data(|data| data.get_temp::<egui::Rect>(key.with("rect"))) {
+            target = rows_top + rect.top() - start;
+        }
+    }
     let delta = target - (visible_top + y);
     if delta.abs() > 0.5 {
-        ui.scroll_with_delta(egui::vec2(0.0, -delta));
+        ui.scroll_with_delta_animation(egui::vec2(0.0, -delta), egui::style::ScrollAnimation::none());
         ui.ctx().request_discard("keep the OpenCode history anchor visible");
     }
+}
+
+pub(crate) fn history_row_anchor(ui: &egui::Ui, row: &DisplayRow<'_>, versions: bool, top: f32, visible: egui::Rect) -> (egui::Id, f32) {
+    if let DisplayRow::Activity(items) = row {
+        if !ui.data(|data| items.iter().any(|item| data.get_temp::<bool>(item.expansion_key()).unwrap_or_default())) {
+            return (row.anchor_key(versions), top - visible.top());
+        }
+        for item in items {
+            if let Some(rect) = ui.data(|data| data.get_temp::<egui::Rect>(item.expansion_key().with("rect"))) {
+                if rect.top() <= visible.top() && rect.bottom() > visible.top() {
+                    return (item.expansion_key(), rect.top() - visible.top());
+                }
+            }
+        }
+    }
+    (row.anchor_key(versions), top - visible.top())
 }
 
 /// Draw the same transcript row in the session and in the passive text preview.
@@ -2824,6 +2856,11 @@ fn native_activity_with_execution(ui: &mut egui::Ui, value: &Value, source: Opti
             .unwrap_or(crate::tr!("Anweisung"));
         (title.to_owned(), value["text"].as_str())
     };
+    if let Some(source) = source {
+        compact_activity_row(ui, "shell", title.strip_prefix("$ ").unwrap_or(&title),
+            tool_status(value), source, active);
+        return;
+    }
     let mut budget = ToolPreview::new(source.is_some());
     let visible_title = budget.take(&title).unwrap_or("");
     let block = activity_block(ui, visible_title, role == Some("shell") && active, fill, |ui| {
@@ -3000,6 +3037,12 @@ fn render_tool_row(ui: &mut egui::Ui, part: &Value, source: Option<ToolSelection
 
 fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Option<ToolSelection>, fill: Color32, active: bool) {
     if native_blocks::question(ui,part) {return;}
+    if !matches!(tool_name(part), "question" | "form" | "permission") {
+        if let Some(source) = source {
+            compact_tool_row(ui, part, source, active);
+            return;
+        }
+    }
     let input = tool_input(part);
     let patches = patch_view::patches(part);
     let name = tool_name(part);
@@ -3030,6 +3073,7 @@ fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Option<ToolSe
     let mut budget = ToolPreview::new(source.is_some());
     let heading = tool_heading(name, tool_status(part), summary);
     let block = activity_block(ui, budget.take(&heading).unwrap_or(""), active, fill, |ui| {
+        tool_detail_section(ui, "input", |ui| {
         if input.is_null() && output.is_empty() && error.is_none() {
             budget.text(ui, &pretty_tool_value(part));
         }
@@ -3053,7 +3097,9 @@ fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Option<ToolSe
         if let Some(warning) = truncated {
             ui.colored_label(AMBER, warning);
         }
+        });
         if let Some(visible) = budget.take(&output) {
+            tool_detail_section(ui, "output", |ui| {
             let height = line_height(ui);
             ui.add_space(height);
             let source=matches!(name,"read"|"read_file").then(||input["filePath"].as_str()
@@ -3068,10 +3114,13 @@ fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Option<ToolSe
             } else {
                 show_output(ui);
             }
+            });
         }
         if let Some(error) = error {
+            tool_detail_section(ui, "error", |ui| {
             if let Some(label) = budget.take(crate::tr!("Toolfehler")) { ui.colored_label(RED, label); }
             budget.text(ui, &pretty_tool_value(error));
+            });
         }
     });
     tool_details_link(ui, budget.cut, source);
@@ -3112,6 +3161,47 @@ fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Option<ToolSe
         }
         text
     });
+}
+
+fn compact_tool_row(ui: &mut egui::Ui, part: &Value, source: ToolSelection, active: bool) {
+    let input = tool_input(part);
+    let name = tool_name(part);
+    let keys: &[&str] = if matches!(name, "shell" | "bash") { &["command"] }
+        else { &["command", "filePath", "file_path", "path", "pattern", "query", "description"] };
+    let argument = keys.iter().find_map(|key| nonblank_string(&input[*key]))
+        .or_else(|| (!matches!(name, "shell" | "bash")).then(|| nonblank_string(input)).flatten())
+        .unwrap_or("");
+    compact_activity_row(ui, name, argument, tool_status(part), source, active);
+}
+
+fn compact_activity_row(ui: &mut egui::Ui, name: &str, argument: &str, status: &str, source: ToolSelection, active: bool) {
+    let title = format!("{} {}", if name.is_empty() { crate::tr!("Tool-Aufruf ohne Namen") } else { name },
+        argument.split_whitespace().collect::<Vec<_>>().join(" "));
+    let height = line_height(ui) + 8.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
+    ui.painter().rect_filled(rect, 0.0, TOOL_BACKGROUND);
+    if response.hovered() { ui.painter().rect_filled(rect, 0.0, design::HOVER_FILL); }
+    let start = rect.left_top() + egui::vec2(f32::from(LOG_INSET), 4.0);
+    let (icon, color) = match status {
+        "error" | "failed" => (egui_phosphor::regular::X, RED),
+        "completed" | "success" => (egui_phosphor::regular::CHECK, GREEN),
+        _ => (egui_phosphor::regular::CLOCK, AMBER),
+    };
+    if active {
+        paint_activity_spinner(ui, ui.painter(), start, 16.0, height - 8.0);
+    } else {
+        ui.painter().text(start, egui::Align2::LEFT_TOP, icon, FontId::proportional(CLI_FONT_SIZE), color);
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(title.clone(), FontId::monospace(CLI_FONT_SIZE), TOOL_CALL);
+    job.wrap.max_width = (rect.width() - 2.0 * f32::from(LOG_INSET) - 24.0).max(1.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    ui.painter().galley(start + egui::vec2(24.0, 0.0), galley, TOOL_CALL);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &title));
+    if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        ui.data_mut(|data| data.insert_temp(tool_dialog_id(), source));
+    }
 }
 
 fn pretty_tool_value(value: &Value) -> String {
@@ -3192,6 +3282,35 @@ impl ToolSelection {
 
 fn tool_dialog_id() -> egui::Id { egui::Id::new("opencode-tool-dialog") }
 
+#[derive(Clone, Default)]
+struct ToolDetailAnchor {
+    section: String,
+    y: f32,
+}
+
+#[derive(Clone, Default)]
+struct ToolDetailLayout {
+    prior: Option<ToolDetailAnchor>,
+    next: Option<ToolDetailAnchor>,
+    delta: f32,
+}
+
+fn tool_detail_section(ui: &mut egui::Ui, section: &str, body: impl FnOnce(&mut egui::Ui)) {
+    let rect = ui.scope(body).response.rect;
+    let top = ui.clip_rect().top();
+    ui.data_mut(|data| {
+        if let Some(mut layout) = data.get_temp::<ToolDetailLayout>(tool_dialog_id().with("layout")) {
+            if layout.prior.as_ref().is_some_and(|anchor| anchor.section == section) {
+                layout.delta = rect.top() - top - layout.prior.as_ref().unwrap().y;
+            }
+            if layout.next.is_none() && rect.bottom() > top {
+                layout.next = Some(ToolDetailAnchor { section: section.into(), y: rect.top() - top });
+            }
+            data.insert_temp(tool_dialog_id().with("layout"), layout);
+        }
+    });
+}
+
 fn tool_details_link(ui: &mut egui::Ui, cut: bool, source: Option<ToolSelection>) {
     if let Some(source) = source.filter(|_| cut) {
         log_line(ui, LOG_INSET, |ui| {
@@ -3220,6 +3339,7 @@ pub(crate) fn show_tool_dialog(ctx: &egui::Context, rows: &[TranscriptRow], onli
             let scroll_id = ui.make_persistent_id("tool-content");
             let scroll = egui::ScrollArea::vertical().id_salt("tool-content")
                 .max_height(ui.available_height()).auto_shrink([false, false])
+                .animated(false)
                 .stick_to_bottom(true);
             // Start at the call's input; stick to the bottom only once the reader gets there.
             let first = ui.data_mut(|data| {
@@ -3228,6 +3348,13 @@ pub(crate) fn show_tool_dialog(ctx: &egui::Context, rows: &[TranscriptRow], onli
                 first
             });
             let scroll = if first { scroll.vertical_scroll_offset(0.0).stick_to_bottom(false) } else { scroll };
+            let anchor_id = scroll_id.with("anchor");
+            let prior = ui.data(|data| data.get_temp::<ToolDetailAnchor>(anchor_id));
+            let interacting = ui.input(|input| input.raw_scroll_delta != egui::Vec2::ZERO
+                || input.smooth_scroll_delta != egui::Vec2::ZERO || input.pointer.any_down());
+            ui.data_mut(|data| data.insert_temp(id.with("layout"), ToolDetailLayout {
+                prior: (!first && !interacting).then_some(prior).flatten(), ..Default::default()
+            }));
             let scroll = egui::Frame::new().fill(Color32::BLACK).show(ui, |ui| {
                 scroll.show_viewport(ui, |ui, viewport| {
                     transcript_style(ui);
@@ -3236,9 +3363,28 @@ pub(crate) fn show_tool_dialog(ctx: &egui::Context, rows: &[TranscriptRow], onli
                     } else {
                         native_activity(ui, tool, None, Color32::TRANSPARENT);
                     }
+                    let delta = ui.data(|data| data.get_temp::<ToolDetailLayout>(id.with("layout")))
+                        .map_or(0.0, |layout| layout.delta);
+                    if delta.abs() > 0.5 {
+                        ui.scroll_with_delta_animation(egui::vec2(0.0, -delta), egui::style::ScrollAnimation::none());
+                        ctx.request_discard("retain the tool detail section");
+                    }
                     viewport.top()
                 })
             }).inner;
+            #[cfg(test)]
+            ui.data_mut(|data| data.insert_temp(id.with("test-scroll"), (scroll.id, scroll.inner_rect, anchor_id)));
+            ui.data_mut(|data| {
+                let layout = data.remove_temp::<ToolDetailLayout>(id.with("layout")).unwrap_or_default();
+                let at_end = scroll.state.offset.y >= (scroll.content_size.y - scroll.inner_rect.height()).max(0.0) - 0.5;
+                if at_end { data.remove::<ToolDetailAnchor>(anchor_id); }
+                else if layout.delta.abs() <= 0.5 || interacting {
+                    if let Some(mut anchor) = layout.next {
+                        anchor.y -= scroll.state.offset.y - scroll.inner;
+                        data.insert_temp(anchor_id, anchor);
+                    }
+                }
+            });
             if (scroll.state.offset.y - scroll.inner).abs() > 0.5 { ctx.request_repaint(); }
             (close, scroll_id)
         });
@@ -3575,7 +3721,7 @@ mod tests {
     }
 
     #[test]
-    fn long_tool_renders_a_bounded_preview_and_opens_live_output_in_the_tool_dialog() {
+    fn compact_tool_row_opens_running_call_and_dialog_tracks_live_output() {
         let ctx = egui::Context::default();
         let command = CommandId::new();
         let row = |sequence, status, tail| TranscriptRow::Message(command, Arc::new(ArchivedMessage {
@@ -3603,14 +3749,15 @@ mod tests {
         };
         let initial = row(1, "running", "old tail");
         let frame = draw(&initial, vec![], true);
-        assert!(painted(&frame).contains("line 18"));
+        assert!(painted(&frame).contains("example file"));
+        assert!(!painted(&frame).contains("line 18"));
         assert!(!painted(&frame).contains("line 19"));
         assert!(!painted(&frame).contains("old tail"));
         let link = frame.shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == crate::tr!("… Vollständigen Toolcall anzeigen") =>
+            egui::Shape::Text(t) if t.galley.text() == "example file" =>
                 Some(t.pos + t.galley.size() * 0.5),
             _ => None,
-        }).expect("link below the tool preview");
+        }).expect("clickable call row");
         let click = |pressed| egui::Event::PointerButton {
             pos: link, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
         };
@@ -3621,6 +3768,117 @@ mod tests {
         let text = painted(&draw(&updated, vec![], false));
         assert!(text.contains("final tail"));
         assert!(!text.contains("old tail"));
+    }
+
+    #[test]
+    fn compact_call_resizes_to_one_ellipsized_line_without_laying_out_output_or_errors() {
+        let ctx = egui::Context::default();
+        let command = CommandId::new();
+        let entry = ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+            message: json!({"id":"m","type":"assistant","content":[{"type":"tool","name":"shell",
+                "state":{"status":"error","input":{"command":"long command ".repeat(40)},
+                    "output":"never show output","error":"never show error"}}]}) };
+        let part = archived_tool(&entry, 0).unwrap();
+        for width in [260.0, 900.0, 350.0] {
+            let frame = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 300.0))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    transcript_style(ui);
+                    archived_tool_row(ui, part, command, &entry, Some(0), false);
+                });
+            });
+            let text = frame.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with("shell long") => Some(text),
+                _ => None,
+            }).unwrap();
+            assert_eq!(text.galley.rows.len(), 1);
+            assert_eq!(text.galley.rows[0].glyphs.last().unwrap().chr, '…');
+            assert!(text.pos.x + text.galley.size().x <= width);
+            assert!(!frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.text().contains("never show"))));
+        }
+    }
+
+    #[test]
+    fn tool_header_reserves_the_same_spinner_slot_for_all_statuses() {
+        let ctx = egui::Context::default();
+        let command = CommandId::new();
+        let mut positions = Vec::new();
+        for status in ["running", "completed", "error", "streaming", "pending"] {
+            let rows = [TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+                sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                message: json!({"id":"m","type":"assistant","content":[{"type":"tool","name":"shell","state":{"status":status}}]})
+            }))];
+            let display = display_rows(&rows, false);
+            let DisplayRow::Activity(items) = &display[0] else { panic!("tool group"); };
+            let frame = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| { transcript_style(ui); activity_group(ui, items); });
+            });
+            let text = frame.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with("+ ") => Some(text),
+                _ => None,
+            }).unwrap();
+            positions.push(text.pos);
+            assert_eq!(frame.shapes.iter().filter(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(rect) if design::WORK_INDICATOR_COLORS.contains(&rect.fill))).count(),
+                if matches!(status, "running" | "streaming") { 6 } else { 0 });
+        }
+        assert!(positions.windows(2).all(|pair| pair[0] == pair[1]));
+    }
+
+    #[test]
+    fn live_tool_dialog_anchors_output_when_input_above_grows_and_follows_only_at_end() {
+        let ctx = egui::Context::default();
+        ctx.style_mut(|style| style.animation_time = 0.0);
+        let command = CommandId::new();
+        let row = |sequence, input_lines, tail: &str| TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+            sequence, sample_revision: sequence, captured_unix_ms: sequence,
+            message: json!({"id":"m","type":"assistant","content":[{"type":"tool","callId":"c","name":"shell",
+                "state":{"status":"running","input":{"command":"echo hi","extra":"input\n".repeat(input_lines)},
+                    "output":format!("{}\n{tail}", "output\n".repeat(150))}}]})
+        }));
+        let initial = row(1, 2, "first");
+        let TranscriptRow::Message(_, entry) = &initial else { unreachable!() };
+        ctx.data_mut(|data| data.insert_temp(tool_dialog_id(),
+            ToolSelection::new(command, entry, Some(0), archived_tool(entry, 0).unwrap(), false)));
+        let events = std::cell::RefCell::new(Vec::new());
+        let draw = |row: &TranscriptRow| ctx.run(egui::RawInput {
+            events: events.borrow_mut().drain(..).collect(),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 600.0))),
+            ..Default::default()
+        }, |ctx| show_tool_dialog(ctx, std::slice::from_ref(row), true));
+        draw(&initial);
+        draw(&initial);
+        let (scroll_id, rect, _) = ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect, egui::Id)>(tool_dialog_id().with("test-scroll"))).unwrap();
+        events.borrow_mut().extend([
+            egui::Event::PointerMoved(rect.center()),
+            egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -420.0), modifiers: egui::Modifiers::NONE },
+        ]);
+        draw(&initial);
+        for _ in 0..40 { draw(&initial); }
+        let before = egui::scroll_area::State::load(&ctx, scroll_id).unwrap().offset.y;
+        let updated = row(2, 12, "second");
+        draw(&updated);
+        draw(&updated);
+        let after = egui::scroll_area::State::load(&ctx, scroll_id).unwrap().offset.y;
+        assert!(after > before + 100.0, "Output anchor compensates growing input: {before} -> {after}");
+        let appended = row(3, 12, &"new tail\n".repeat(60));
+        draw(&appended);
+        let retained = egui::scroll_area::State::load(&ctx, scroll_id).unwrap().offset.y;
+        assert!((retained - after).abs() <= 1.0, "Appending output must not move a reader away from the end: {after} -> {retained}");
+        events.borrow_mut().extend([
+            egui::Event::PointerMoved(rect.center()),
+            egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -100_000.0), modifiers: egui::Modifiers::NONE },
+        ]);
+        draw(&appended);
+        for _ in 0..40 { draw(&appended); }
+        let end = egui::scroll_area::State::load(&ctx, scroll_id).unwrap().offset.y;
+        let grown = row(4, 12, &"new tail\n".repeat(100));
+        draw(&grown);
+        draw(&grown);
+        assert!(egui::scroll_area::State::load(&ctx, scroll_id).unwrap().offset.y > end + 100.0);
     }
 
     #[test]
@@ -3739,7 +3997,8 @@ mod tests {
         });
         let marker = x(&|text| text.starts_with("+ ")).expect("Expected grouped tools");
         assert_eq!(x(&|text| text == crate::tr!("Überlege …")), None);
-        assert_eq!(x(&|text| text == "Antwort im Verlauf"), Some(marker));
+        let slot = ctx.fonts_mut(|f| f.glyph_width(&FontId::monospace(CLI_FONT_SIZE), ' ')) * 2.0;
+        assert_eq!(x(&|text| text == "Antwort im Verlauf"), Some(marker - slot));
     }
 
     #[test]
@@ -4202,8 +4461,9 @@ mod tests {
             }).unwrap();
             let thumbnail = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-image-surface", &key)))).unwrap();
             let marker_x = text_x("+ ");
-            assert_eq!(thumbnail.left(), marker_x, "{role} image");
-            assert_eq!(text_x("example.png"), marker_x, "{role} save link");
+            let slot = ctx.fonts_mut(|f| f.glyph_width(&FontId::monospace(CLI_FONT_SIZE), ' ')) * 2.0;
+            assert!((thumbnail.left() + slot - marker_x).abs() < 0.1, "{role} image");
+            assert_eq!(text_x("example.png"), thumbnail.left(), "{role} save link");
         }
     }
 
@@ -4268,7 +4528,7 @@ mod tests {
         }); });
     }
     #[test]
-    fn shell_call_has_a_gray_surface_and_gray_output_without_inspector_actions() {
+    fn shell_call_has_one_gray_call_line_and_no_output_preview() {
         let mut app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
         ctx.style_mut(|style| style.animation_time = 0.0);
@@ -4316,7 +4576,7 @@ mod tests {
         assert!(
             texts
                 .iter()
-                .any(|(t, c)| t.contains("$ Shell · cargo build") && *c == TOOL_CALL),
+                .any(|(t, c)| t.contains("shell cargo build") && *c == TOOL_CALL),
             "{texts:?}"
         );
         fn background(shape: &egui::epaint::Shape) -> Option<egui::Rect> {
@@ -4333,13 +4593,13 @@ mod tests {
             .unwrap();
         let height = ctx.fonts_mut(|f| f.row_height(&FontId::monospace(CLI_FONT_SIZE)));
         assert!(
-            (rect.height() - 5.0 * height).abs() <= 1.0,
-            "Call, blank, output and two outer blank rows: {rect:?}, line {height}"
+            (rect.height() - height - 8.0).abs() <= 1.0,
+            "One call row: {rect:?}, line {height}"
         );
         assert!(
             texts
                 .iter()
-                .any(|(t, c)| t.contains("Finished successfully") && *c == TOOL_OUTPUT),
+                .all(|(t, _)| !t.contains("Finished successfully")),
             "{texts:?}"
         );
         assert!(
@@ -5367,11 +5627,11 @@ mod tests {
         render(&rows, vec![click(false)]);
         let (_, texts, blocks, _) = render(&rows, vec![]);
         assert!(texts.iter().any(|text| text == "- 3 Befehle, 1 Anweisung"));
-        assert!(texts.iter().any(|text| text == "$ Shell · check-first"));
-        assert!(texts.iter().any(|text| text == "$ Shell · check-second"));
+        assert!(texts.iter().any(|text| text == "bash check-first"));
+        assert!(texts.iter().any(|text| text == "bash check-second"));
         assert!(texts.iter().any(|text| text.contains("Repository rules")));
-        assert!(texts.iter().any(|text| text == "$ check > report\ncd \"$PWD\""));
-        assert!(texts.iter().any(|text| text == "  Compiling example"));
+        assert!(texts.iter().any(|text| text == "shell check > report cd \"$PWD\""));
+        assert!(!texts.iter().any(|text| text == "  Compiling example"));
         assert!(!texts.iter().any(|text| text.contains("<background-result")));
         assert_eq!(blocks, 4);
         let mut updated = rows.to_vec();
@@ -5380,8 +5640,8 @@ mod tests {
         ]})));
         let (_, texts, blocks, _) = render(&updated, vec![]);
         assert!(texts.iter().any(|text| text == "- 4 Befehle, 1 Anweisung"));
-        assert!(texts.iter().position(|text| text == "$ Shell · check-first").unwrap()
-            < texts.iter().position(|text| text == "$ Shell · live-update").unwrap());
+        assert!(texts.iter().position(|text| text == "bash check-first").unwrap()
+            < texts.iter().position(|text| text == "bash live-update").unwrap());
         assert_eq!(blocks, 5);
 
         updated.insert(0, row(0, json!({"id":"older","type":"shell","command":"older-tool"})));

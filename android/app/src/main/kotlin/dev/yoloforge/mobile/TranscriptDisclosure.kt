@@ -23,10 +23,12 @@ internal data class TranscriptDisclosureState(
     val result: Int?,
     val tooltip: String,
     val middleEllipsis: Boolean = false,
+    val activityGroup: Boolean = false,
 ) {
     val color: Int get() = if (caption.text == "Factory Prompt") FactoryStyle.PETROL else FactoryStyle.MUTED
-    val working: Boolean get() = result?.let { it == 0 } ?: active
+    val working: Boolean get() = if (activityGroup) active else result?.let { it == 0 } ?: active
     val icon: Int get() = when {
+        activityGroup -> if (open) R.drawable.ic_minus else R.drawable.ic_plus
         result == 2 -> R.drawable.ic_clock
         result != null && result > 0 -> R.drawable.ic_check_circle
         result != null && result < 0 -> R.drawable.ic_x
@@ -34,6 +36,7 @@ internal data class TranscriptDisclosureState(
         else -> R.drawable.ic_plus
     }
     val iconColor: Int get() = when {
+        activityGroup -> color
         result == 2 -> FactoryStyle.AMBER
         result != null && result > 0 -> FactoryStyle.GREEN
         result != null && result < 0 -> FactoryStyle.RED
@@ -41,6 +44,7 @@ internal data class TranscriptDisclosureState(
     }
     val statusDescription: String get() = when {
         working -> "arbeitet"
+        activityGroup -> if (open) "ausgeklappt" else "eingeklappt"
         result == 2 -> "wartet"
         result != null && result > 0 -> "abgeschlossen"
         result != null && result < 0 -> "fehlgeschlagen"
@@ -57,6 +61,8 @@ internal class TranscriptDisclosureExpansion(
 ) {
     var open: Boolean = keys.any { it in saved }
         private set
+
+    init { if (open) saved.addAll(keys) }
 
     fun toggle(): Boolean {
         open = !open
@@ -102,6 +108,7 @@ internal class TranscriptDisclosure(
         }
         header = TranscriptDisclosureView(context, TranscriptDisclosureState(
             styled, expansion.open, factory, activities?.any { it.running() } == true, result, tooltip, middleEllipsis,
+            activityGroup = activities != null,
         ), ::toggle)
         if (activities != null) OpenCodeTranscript.insetLog(header)
         addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -115,6 +122,7 @@ internal class TranscriptDisclosure(
     }
 
     fun state(): TranscriptDisclosureState = header.state()
+    fun containsAnchor(key: Any): Boolean = activities?.any { "activity/${it.key()}" == key } == true
 
     fun toggle() {
         val open = !expansion.open

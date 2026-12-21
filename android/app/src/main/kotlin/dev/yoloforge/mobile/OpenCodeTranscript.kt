@@ -477,7 +477,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         if (commands > 0) counts.add(activityCount(R.plurals.open_code_commands, commands))
         if (tools > 0) counts.add(activityCount(R.plurals.open_code_tools, tools))
         if (instructions > 0) counts.add(activityCount(R.plurals.open_code_instructions, instructions))
-        val key = "activity/" + group.last().key()
+        val key = "activity/" + group.first().key()
         val block = TranscriptDisclosure(context, counts.joinToString(", "), false, key, group, expanded, null, false) { details ->
             for (activity in group) renderActivity(details, activity, CELL)
         }
