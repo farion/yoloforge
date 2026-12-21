@@ -1222,6 +1222,7 @@ impl Store {
             project_sync,
             release_failures,
             intent_routing_commands,
+            intent_integration_activity: Default::default(),
             manual_sessions,
             prompt_deliveries,
             deferred_manual_turns,
