@@ -26,7 +26,7 @@ internal fun MainActivity.refresh() {
 }
 
 internal fun MainActivity.refresh(verified: JSONObject?, fromEvent: Boolean = false) {
-    if (frame == null) screen("Verbinden")
+    if (!hasScreen) screen("Verbinden")
     if (verified == null) beginConnectionAttempt()
     if (fromEvent) eventUpdates.started()
     else contentLoading("Der Factory-Stand wird gerade geladen.")

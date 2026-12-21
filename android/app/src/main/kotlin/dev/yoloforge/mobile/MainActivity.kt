@@ -152,6 +152,9 @@ class MainActivity : ComponentActivity() {
 
     internal lateinit var frame: FrameLayout
 
+    internal val hasScreen: Boolean
+        get() = ::frame.isInitialized
+
     internal lateinit var surface: LinearLayout
 
     internal lateinit var pageBody: View
@@ -386,7 +389,7 @@ class MainActivity : ComponentActivity() {
     internal val touchNavigation = ActivityTouchNavigation(
         this,
         Supplier { frame },
-        BooleanSupplier { frame != null && loading == null && flyout == null && ("Anmeldung" != screenTitle) && (snapshot != null || "Verbinden" == screenTitle) },
+        BooleanSupplier { hasScreen && loading == null && flyout == null && ("Anmeldung" != screenTitle) && (snapshot != null || "Verbinden" == screenTitle) },
         Runnable { this.openFlyout() },
         Predicate { event -> this.dispatchPlatformTouch(event) })
 

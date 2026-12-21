@@ -35,6 +35,15 @@ class MainActivityMigration(unittest.TestCase):
             self.assertRegex(source, signature)
             self.assertNotIn("LegacyMainActivity", source)
 
+    def test_cold_start_checks_initialization_before_reading_the_lateinit_frame(self):
+        activity = (SOURCES / "MainActivity.kt").read_text()
+        loading = (SOURCES / "ActivitySnapshotLoading.kt").read_text()
+        self.assertRegex(activity, r"val hasScreen: Boolean\s+get\(\) = ::frame\.isInitialized")
+        self.assertIn('if (!hasScreen) screen("Verbinden")', loading)
+        self.assertIn("BooleanSupplier { hasScreen &&", activity)
+        for source in (activity, loading):
+            self.assertNotRegex(source, r"\bframe\s*[!=]=\s*null")
+
 
 if __name__ == "__main__":
     unittest.main()
