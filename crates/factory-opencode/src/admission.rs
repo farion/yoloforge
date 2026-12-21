@@ -61,7 +61,7 @@ impl OpenCodeClient {
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await
             .map_err(|_| ObservationReadFailed("OpenCode session log read failed".into()))? {
-            // An empty log is one small sync frame. Never download an entire transcript.
+            // Bound the creation/sync frames; never download an entire transcript.
             if bytes.len() + chunk.len() > 16_384 { return Ok(false); }
             bytes.extend_from_slice(&chunk);
         }
