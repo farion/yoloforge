@@ -442,6 +442,14 @@ fn update_contract(tx: &Transaction<'_>, classify_legacy: bool) -> Result<()> {
         command_id text PRIMARY KEY REFERENCES commands(id) ON DELETE CASCADE,
         action text NOT NULL CHECK(action IN ('reconnect_open_code','restore_session','deliver_prompt',
             'deliver_followup','model_missing','model_mismatch','wait_for_session','wait_for_prompt_receipt','wait_for_runtime')))")?;
+    tx.execute_batch(&lifecycle_sql())?;
+    tx.execute_batch(&contract_sql(classify_legacy)).map_err(|error| {
+        eprintln!("Canonical state contract: {error:?}"); StoreError::Internal
+    })?;
+    Ok(())
+}
+
+fn contract_sql(classify_legacy: bool) -> String {
     let codes=TicketState::ALL.iter().map(|state|format!("'{}'",state.code()))
         .collect::<Vec<_>>().join(",");
     // Schema 86 must classify the original statuses before retiring the legacy code.
@@ -451,8 +459,7 @@ fn update_contract(tx: &Transaction<'_>, classify_legacy: bool) -> Result<()> {
              revision=revision+1
              WHERE status='blocked';")
     };
-    tx.execute_batch(&lifecycle_sql())?;
-    tx.execute_batch(&format!("
+    format!("
         SET CONSTRAINTS ALL IMMEDIATE;
         DROP INDEX IF EXISTS tickets_project_lifecycle;
         DROP INDEX IF EXISTS tickets_execution_lifecycle;
@@ -464,10 +471,7 @@ fn update_contract(tx: &Transaction<'_>, classify_legacy: bool) -> Result<()> {
             (project_id,factory_intent_lifecycle(status),created_ms,id);
         CREATE INDEX tickets_execution_lifecycle ON tickets
             (execution_command,factory_intent_lifecycle(status));
-        SET CONSTRAINTS ALL DEFERRED;",contract_signature())).map_err(|error| {
-                eprintln!("Canonical state contract: {error:?}"); StoreError::Internal
-            })?;
-    Ok(())
+        SET CONSTRAINTS ALL DEFERRED;",contract_signature())
 }
 
 pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
@@ -487,6 +491,14 @@ mod tests {
         assert!(contract_needs_refresh(Some("old-contract")));
         assert!(!contract_needs_refresh(Some(&contract_signature())));
         let lifecycle=lifecycle_sql();
+        let constraint=contract_sql(false);
+        let allowed=constraint.split_once("CHECK(status IN (").unwrap().1
+            .split_once("));").unwrap().0.split(',')
+            .map(|code|code.trim_matches('\'')).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(allowed,TicketState::ALL.iter().map(|state|state.code()).collect());
+        assert!(allowed.contains("integration_agent_merge"));
+        assert!(!allowed.contains("blocked"));
+        assert!(constraint.contains(&format!("COMMENT ON CONSTRAINT tickets_status_check ON tickets IS '{}'",contract_signature())));
         for state in TicketState::ALL {
             assert!(lifecycle.contains(&format!("WHEN '{}' THEN '{}'",
                 state.code(),state.lifecycle().code())));
