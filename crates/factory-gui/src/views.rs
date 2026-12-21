@@ -3003,7 +3003,7 @@ impl App {
         // The Intent owns the current workflow state. A separately polled
         // integration receipt must not keep an accepted/queued Intent running.
         use factory_core::TicketState::*;
-        if matches!(ticket.status, IntegrationQueued | IntegrationRetry | IntegrationCheckoutBlocked
+        if matches!(ticket.status, IntegrationQueued | IntegrationRetry | IntegrationAgentMerge | IntegrationCheckoutBlocked
             | IntegrationCheckoutResume | TargetMainPending | TargetMainConfirmed | WaitingAcceptance
             | Accepted | Done | MergerExhausted | LegacyFactoryConfirmed | Cancelled) {
             let color = intent_pill_color(ticket.status);

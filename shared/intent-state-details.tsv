@@ -39,6 +39,7 @@ SnapshotRetry	Verlauf und Arbeitsstand werden für die weitere Verarbeitung gesp
 ValidationExhausted	Nach drei Nacharbeiten meldet der Reviewer weiterhin einen konkreten Defekt und benötigt deine Entscheidung.	After three rework attempts the Reviewer still reports a specific defect and needs your decision.
 IntegrationQueued	Das geprüfte Ergebnis wartet auf seine Übernahme in den Factory-Stand.	The reviewed result is waiting for integration into the Factory state.
 IntegrationRetry,IntegrationCheckoutResume,TargetMainPending	Das geprüfte Ergebnis wird in den Factory-Stand integriert.	The reviewed result is being integrated into the Factory state.
+IntegrationAgentMerge	Der Agent löst Merge-Konflikte für die Integration in den Factory-Stand.	The agent is resolving merge conflicts for integration into the Factory state.
 TargetMainConfirmed,WaitingAcceptance	Die technische Verarbeitung ist abgeschlossen und der Intent wartet auf deine Abnahme.	Technical processing is complete and the Intent is waiting for your acceptance.
 MergerExhausted	Die Integration ist wiederholt fehlgeschlagen und benötigt deine Entscheidung zum weiteren Vorgehen.	Integration has failed repeatedly and needs your decision on how to proceed.
 TokenLimit,ValidationTokenLimit	Das konfigurierte Tokenlimit verhindert den Start dieses Verarbeitungsschritts.	The configured token limit prevents this processing step from starting.

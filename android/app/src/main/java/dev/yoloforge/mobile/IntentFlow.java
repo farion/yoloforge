@@ -516,7 +516,7 @@ final class IntentFlow {
                 case TargetMainConfirmed,WaitingAcceptance -> PhaseStatus.ACCEPTANCE;
                 case Accepted,Done -> PhaseStatus.FINISHED;
                 case IntegrationQueued -> PhaseStatus.WAITING_INTEGRATION;
-                case IntegrationRetry,IntegrationCheckoutBlocked,IntegrationCheckoutResume,TargetMainPending ->
+                case IntegrationRetry,IntegrationAgentMerge,IntegrationCheckoutBlocked,IntegrationCheckoutResume,TargetMainPending ->
                     online?PhaseStatus.WORKING:PhaseStatus.IDLE;
                 case MergerExhausted,LegacyFactoryConfirmed -> PhaseStatus.QUESTION;
                 case Cancelled -> PhaseStatus.IDLE;
