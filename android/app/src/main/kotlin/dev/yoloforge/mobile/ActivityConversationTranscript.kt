@@ -300,7 +300,7 @@ internal fun ActivityConversation.renderMessages() {
             )
             val integration = if (integrator) intentIntegrationData(ticket) else null
             if (integrator) {
-                automation = emptyList()
+                automation = mutableListOf()
                 automationKey = (automation.stream()
                     .map<String> { entry -> entry!!.kind + ":" + entry.value }
                     .collect(Collectors.joining("\n"))
