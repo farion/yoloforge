@@ -41,9 +41,9 @@ export const wrapSession = native => {
       const measurement = { root: session.location.directory, capture: undefined };
       const result = yield* Effect.exit(restore(operation.pipe(Effect.provideService(RestoreMeasurement, measurement))));
       if (measurement.capture && !measurement.published && statisticsBus) {
-        yield* initializeStatistics;
-        yield* statisticsBus.publish(Fact,{sessionID:id,kind:"session.revert.failed",...measurement.capture})
-          .pipe(Effect.catchCause(() => Effect.void));
+        yield* initializeStatistics.pipe(
+          Effect.flatMap(() => statisticsBus.publish(Fact,{sessionID:id,kind:"session.revert.failed",...measurement.capture})),
+          Effect.catchCause(() => Effect.void));
       }
       return yield* result;
     }));
@@ -159,7 +159,7 @@ export const wrapBus = native => {
       Effect.promise(()=>registration ??= Promise.resolve().then(()=>Effect.runPromise(native.project(Fact, () => Effect.void))))
         .pipe(Effect.tap(() => Effect.sync(() => {registered = true;}))));
     initializeStatistics = initialize;
-    const prepare = (definition, data, options) => Effect.gen(function* () {
+    const prepare = (definition, data) => Effect.gen(function* () {
       let files;
       let fact;
       let restore;
@@ -177,34 +177,36 @@ export const wrapBus = native => {
         const current = yield* Effect.serviceOption(RestoreMeasurement);
         if (Option.isSome(current)) {restore=current.value;files = restore.capture;}
       }
-      return { event:[definition,data,options], files, fact, restore };
+      return { files, fact, restore };
     });
     const acknowledge = prepared => {
       if (prepared.restore) prepared.restore.published=true;
     };
+    const record = (definition,data) => Effect.gen(function* () {
+      const prepared = yield* prepare(definition,data);
+      if (!prepared.files && !prepared.fact) return;
+      // The native revert has already committed. A failed statistics write
+      // must not turn it into a synthetic session.revert.failed fact.
+      acknowledge(prepared);
+      yield* initialize;
+      yield* native.publish(Fact,prepared.fact ?? {
+        sessionID:data.sessionID,kind:definition.type,...data.id ? {id:data.id} : {},...prepared.files,
+      });
+    }).pipe(Effect.catchCause(() => Effect.void));
     return { ...native,
       publish: (definition, data, options) => Effect.gen(function* () {
-        yield* initialize;
-        const prepared = yield* prepare(definition,data,options);
-        if (!prepared.files && !prepared.fact) return yield* native.publish(...prepared.event);
-        const result = yield* native.publishAll([prepared.event,
-          [Fact,prepared.fact ?? {sessionID:data.sessionID,kind:definition.type,...data.id ? {id:data.id} : {},...prepared.files}]]);
-        acknowledge(prepared);
-        return result[0];
+        // publish accepts ephemeral AND durable definitions; publishAll only
+        // accepts durable definitions from one aggregate. Never batch native
+        // interactions with statistics or let a statistics failure roll them back.
+        const result = yield* native.publish(definition,data,options);
+        yield* record(definition,data,options);
+        return result;
       }),
       publishAll: events => Effect.gen(function* () {
-        yield* initialize;
-        const prepared = yield* Effect.all(events.map(args => prepare(...args)));
-        const entries=[], positions=[];
-        for (const {event,files,fact} of prepared) {
-          positions.push(entries.length);
-          entries.push(event);
-          if (files || fact) entries.push([Fact,fact ?? {sessionID:event[1].sessionID,kind:event[0].type,
-            ...event[1].id ? {id:event[1].id} : {},...files}]);
-        }
-        const result = yield* native.publishAll(entries);
-        prepared.forEach(acknowledge);
-        return positions.map(position => result[position]);
+        // Preserve the native batch's validation, transaction, options and results.
+        const result = yield* native.publishAll(events);
+        for (const args of events) yield* record(...args);
+        return result;
       }),
     };
   };

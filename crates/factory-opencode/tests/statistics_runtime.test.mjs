@@ -10,6 +10,97 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 const modules = process.env.FACTORY_TEST_OPENCODE_MODULES;
+test("interaction statistics respect ephemeral publish and the durable-only batch contract", {skip:!modules}, async()=>{
+  const directory=await mkdtemp(path.join(os.tmpdir(),"factory-statistics-bus-"));
+  try {
+    await writeFile(path.join(directory,"package.json"),'{"type":"module"}');
+    await symlink(modules,path.join(directory,"node_modules"));
+    for (const file of ["statistics-runtime.js","statistics-capture.js"])
+      await writeFile(path.join(directory,file),await readFile(new URL(`../runtime/${file}`,import.meta.url)));
+    const {Effect,Schema}=await import(pathToFileURL(path.join(modules,"effect/dist/index.js")));
+    const {Bus}=await import(pathToFileURL(path.join(modules,"@opencode/core/dist/bus.js")));
+    const {wrapBus,wrapSession,wrapSnapshot}=await import(pathToFileURL(path.join(directory,"statistics-runtime.js")));
+    const interactions=[
+      ["form.created",{form:{sessionID:"ses_test",id:"form_answer"}}],
+      ["form.replied",{sessionID:"ses_test",id:"form_answer",answers:[["yes"]]}],
+      ["form.created",{form:{sessionID:"ses_test",id:"form_cancel"}}],
+      ["form.cancelled",{sessionID:"ses_test",id:"form_cancel"}],
+      ["permission.asked",{sessionID:"ses_test",id:"permission",permission:"shell",patterns:["*"]}],
+      ["permission.replied",{sessionID:"ses_test",requestID:"permission",reply:"reject"}],
+    ].map(([type,data])=>[Bus.ephemeral({type,schema:{}}),data,
+      {id:`native:${type}`,metadata:{native:true},global:true}]);
+    const durable=Bus.durable({type:"session.revert.staged",
+      durable:{aggregate:"sessionID",version:1},schema:{sessionID:Schema.String}});
+    const batch=[[durable,{sessionID:"ses_test"},{id:"batch:1"}],
+      [durable,{sessionID:"ses_test"},{id:"batch:2"}]];
+    for (const fault of [undefined,"registration","statistics","defect"]) {
+      const calls=[],facts=[],batches=[];
+      const nativeFailure={reason:"native permission failure"};
+      let rejectNative=false;
+      const native={
+        project:()=>fault==="registration" ? Effect.fail(new Error("statistics registration failed")) : Effect.void,
+        publish:(...args)=>Effect.suspend(()=>{
+          if (args[0].type==="rpc.yoloforge.statistics") {
+            assert.ok(args[0].durable);
+            if (fault==="statistics") return Effect.fail(new Error("statistics storage failed"));
+            if (fault==="defect") return Effect.die(new Error("statistics defect"));
+            facts.push(args[1]);
+            return Effect.succeed({statistics:true});
+          }
+          calls.push(args);
+          return rejectNative ? Effect.fail(nativeFailure) : Effect.succeed(args);
+        }),
+        publishAll:entries=>Effect.sync(()=>{
+          // Like OpenCode 2.4.1: dereference durable.aggregate, and require
+          // every entry to belong to the same aggregate before publishing.
+          const aggregates=entries.map(([definition,data])=>data[definition.durable.aggregate]);
+          assert.ok(aggregates.every(id=>typeof id==="string" && id===aggregates[0]));
+          batches.push(entries);
+          return entries;
+        }),
+      };
+      const bus=wrapBus(native);
+      for (const args of interactions) {
+        assert.equal(args[0].durable,undefined);
+        const result=await Effect.runPromise(bus.publish(...args));
+        assert.strictEqual(result,calls.at(-1));
+        args.forEach((value,index)=>assert.strictEqual(calls.at(-1)[index],value));
+      }
+      assert.equal(batches.length,0);
+      if (!fault) {
+        assert.deepEqual(facts.map(f=>[f.kind,f.id]),[
+          ["session.wait.started","form:form_answer"],["session.wait.ended","form:form_answer"],
+          ["session.wait.started","form:form_cancel"],["session.wait.ended","form:form_cancel"],
+          ["session.wait.started","permission:permission"],["session.wait.ended","permission:permission"],
+        ]);
+        assert.ok(facts.every(f=>f.sessionID==="ses_test" && !f.missing && f.files.length===0));
+      } else assert.equal(facts.length,0);
+      const snapshot=wrapSnapshot({restore:()=>Effect.void});
+      const session=wrapSession({
+        get:()=>Effect.succeed({location:{directory}}),
+        revert:{
+          stage:()=>snapshot.restore({files:new Map()}).pipe(Effect.flatMap(()=>bus.publishAll(batch))),
+          clear:()=>Effect.void,commit:()=>Effect.void,
+        },
+      });
+      assert.strictEqual(await Effect.runPromise(session.revert.stage({sessionID:"ses_test"})),batch);
+      assert.strictEqual(batches[0],batch);
+      if (!fault) {
+        assert.deepEqual(facts.slice(-2).map(f=>f.kind),["session.revert.staged","session.revert.staged"]);
+        assert.ok(facts.slice(-2).every(f=>f.sessionID==="ses_test" && !f.missing));
+      }
+      // The decorator must not "fix" invalid callers by making volatile events
+      // durable or by splitting a native transaction into individual publishes.
+      await assert.rejects(Effect.runPromise(bus.publishAll([interactions[0]])));
+      const otherAggregate=[[durable,{sessionID:"ses_other"}],batch[0]];
+      await assert.rejects(Effect.runPromise(bus.publishAll(otherAggregate)));
+      rejectNative=true;
+      const count=facts.length;
+      assert.strictEqual(await Effect.runPromise(Effect.flip(bus.publish(...interactions[4]))),nativeFailure);
+      assert.equal(facts.length,count);
+    }
+  } finally {await rm(directory,{recursive:true,force:true});}
+});
 test("statistics host overrides load the pinned server graph without starting services", {skip:!modules}, async()=>{
   const directory=await mkdtemp(path.join(os.tmpdir(),"factory-statistics-host-"));
   try {
@@ -51,16 +142,19 @@ test("native wrappers preserve tool results/errors and record shell and revert f
       // Exactly as the pinned bus: persist definition.data, not metadata.
       const persisted=definition.data ? Schema.decodeUnknownSync(definition.data)(
         JSON.parse(JSON.stringify(Schema.encodeUnknownSync(definition.data)(data)))) : data;
-      const event={type:definition.type,data:persisted,created:published.length+1,durable:{seq:published.length+1}};
+      const event={type:definition.type,data:persisted,created:published.length+1,
+        ...definition.durable ? {durable:{seq:published.length+1}} : {}};
       published.push(event);
       return event;
     });
     const bus=wrapBus({publish,project:()=>Effect.void,
       publishAll:entries=>Effect.suspend(()=>{
+        const aggregates=entries.map(([definition,data])=>data[definition.durable.aggregate]);
+        assert.ok(aggregates.every(id=>typeof id==="string" && id===aggregates[0]));
         if (rejectNext) {rejectNext=false;return Effect.fail(new Error("simulated commit failure"));}
         return Effect.all(entries.map(args=>publish(...args)));
       }),
-      log:({after})=>Stream.fromIterable(published.filter(e=>e.durable.seq>after)),
+      log:({after})=>Stream.fromIterable(published.filter(e=>e.durable?.seq>after)),
     });
     const snapshot=wrapSnapshot({restore:() => Effect.promise(() => writeFile(path.join(checkout,"a.rs"),"user\n"))});
     const session=wrapSession({
@@ -68,7 +162,8 @@ test("native wrappers preserve tool results/errors and record shell and revert f
       active:Effect.succeed(new Set(["ses_child"])),
       revert:{
         stage:() => snapshot.restore({files:new Map([["a.rs","existing-native-tree"]])}).pipe(
-          Effect.flatMap(() => bus.publish({type:"session.revert.staged"},{sessionID:"ses_child"}))),
+          Effect.flatMap(() => bus.publish({type:"session.revert.staged",durable:{aggregate:"sessionID",version:1}},
+            {sessionID:"ses_child"}))),
         clear:()=>Effect.void,commit:()=>Effect.void,
       },
     });
@@ -104,7 +199,7 @@ test("native wrappers preserve tool results/errors and record shell and revert f
     const replay=await statisticsLog("ses_child",0);
     assert.equal(replay.events.length,3);
     assert.equal(replay.events[0].metadata.factory_statistics.files[0].before,shell.files[0].before);
-    assert.equal(replay.after,published.length);
+    assert.equal(replay.after,published.filter(e=>e.durable).at(-1).durable.seq);
     assert.equal(replay.active,true);
     assert.ok(replay.sampled_at>0);
     await Effect.runPromise(bus.publish({type:"permission.asked"},{sessionID:"ses_child",id:"p"}));
