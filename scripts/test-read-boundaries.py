@@ -243,6 +243,7 @@ class ReadBoundaries(unittest.TestCase):
             (151, 152, "automatic_integration_recovery"),
             (152, 153, "statistics"),
             (153, 154, "token_projection_work"),
+            (154, 155, "integration_preview_index"),
         ):
             self.assertIn(
                 f'if version == {previous} {{\n'
@@ -254,6 +255,16 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn(f"pub const SCHEMA_VERSION: u32 = {current};", store)
         for module in ("usage_totals", "statistics", "statistics_native"):
             self.assertIn(f"mod {module};", store)
+
+    def test_integration_preview_index_matches_job_scoped_query(self):
+        migration = source("crates/factoryd/postgres/155_integration_preview_index.sql")
+        self.assertIn("ON project_merger_git_operations(project_id,integration_sequence,sequence DESC)",
+                      migration)
+        self.assertIn("WHERE integration_step IS NULL", migration)
+        reads = source("crates/factoryd/src/store/desktop_reads.rs")
+        self.assertIn(
+            "WHERE project_id=i.project_id AND integration_sequence=i.sequence AND integration_step IS NULL",
+            reads)
 
     def test_release_history_is_bounded_and_does_not_transfer_logs(self):
         body = function("crates/factoryd/src/store/releases.rs", "release_overview_page")
