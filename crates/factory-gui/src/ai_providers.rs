@@ -217,6 +217,26 @@ pub(crate) fn menu(ui: &mut egui::Ui, app: &App) {
 mod tests {
     use super::*;
     #[test]
+    fn refreshing_an_empty_catalog_does_not_alternate_loading_and_empty_labels() {
+        let mut app=crate::tests::fixture();
+        app.models=Default::default();
+        app.ai_providers.polled=Some(Instant::now());
+        let ctx=egui::Context::default();
+        let mut labels=Vec::new();
+        for loading in [false,true,false,true] {
+            app.ai_providers.loading=loading;
+            let output=ctx.run(egui::RawInput::default(),|ctx| {
+                egui::CentralPanel::default().show(ctx,|ui|menu(ui,&app));
+            });
+            let text=output.shapes.iter().filter_map(|shape|match &shape.shape {
+                egui::Shape::Text(text)=>Some(text.galley.text().to_owned()),_=>None,
+            }).collect::<Vec<_>>();
+            if labels.is_empty() {labels=text;} else {assert_eq!(text,labels);}
+        }
+        assert!(labels.iter().any(|label|label==crate::tr!("Keine aktiven Provider")));
+    }
+
+    #[test]
     fn quota_color_compares_remaining_time_using_percentage_points() {
         for (remaining,time,color) in [
             (50.01,0.5,GREEN),(50.0,0.5,GREEN),(49.99,0.5,ORANGE),
