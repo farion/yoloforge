@@ -452,14 +452,21 @@ impl App {
                 .frame(
                     egui::Frame::new()
                         .fill(egui::Color32::from_rgb(19, 22, 28))
-                        .inner_margin(18),
+                        .inner_margin(0),
                 )
                 .show(ctx, |ui| {
-                    let viewport_height = ui.available_height();
+                    // Keep the content inset, but let scrolling and the scrollbar
+                    // cover the entire panel. Moving the bar's outer gap inward
+                    // preserves the width reserved for it and thus the menu layout.
+                    let scroll = &mut ui.spacing_mut().scroll;
+                    scroll.bar_inner_margin += scroll.bar_outer_margin;
+                    scroll.bar_outer_margin = 0.0;
+                    let viewport_height = ui.available_height() - 36.0;
                     let _menu = egui::ScrollArea::vertical()
                         .id_salt("sidebar-scroll")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
+                            egui::Frame::new().inner_margin(18).show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = design::MAIN_MENU_ITEM_GAP;
                             ui.colored_label(MUTED, crate::tr!("PROJEKT"));
                             let mut selected_project = self.settings.project;
@@ -686,10 +693,11 @@ impl App {
                                   ui.ctx().data_mut(|d| d.insert_temp(
                                       egui::Id::new("test-sidebar-version"), version.rect,
                                   ));
-                                  if version.clicked() {
-                                      self.dialog = Some(Dialog::About);
-                                  }
-                              });
+                                   if version.clicked() {
+                                       self.dialog = Some(Dialog::About);
+                                   }
+                               });
+                            });
                         });
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| {
