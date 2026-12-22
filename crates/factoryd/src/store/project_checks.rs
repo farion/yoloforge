@@ -581,6 +581,7 @@ impl Store {
     pub(crate) fn claim_project_check(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<wire::Job>> {
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
+        if !super::runner_identities::accepts_intents(&db,runner)? { return Ok(None); }
         // Restart/disconnect retries get a new run identity. A delayed result
         // from the old attempt can never authorize the new attempt.
         let expired=db.prepare("UPDATE project_validation_runs SET state='interrupted',finished_ms=$1

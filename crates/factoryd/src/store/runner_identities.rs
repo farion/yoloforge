@@ -46,7 +46,66 @@ pub(super) fn is_removed(db: &Connection, id: RunnerId) -> Result<bool> {
         [id.to_string()], |r| r.get(0))?)
 }
 
+pub(super) fn accepts_intents(db: &Connection, id: RunnerId) -> Result<bool> {
+    Ok(!db.query_row("SELECT EXISTS(SELECT 1 FROM runner_identities WHERE id=$1 AND no_intents)",
+        [id.to_string()], |r| r.get::<_,bool>(0))?)
+}
+
+pub(super) fn require_intents(db: &Connection, id: RunnerId) -> Result<()> {
+    if accepts_intents(db,id)? { Ok(()) } else {
+        Err(StoreError::Invalid("Dieser Runner nimmt keine neuen Intent-, Review-, Integrations- oder Release-Aufträge an."))
+    }
+}
+
+fn command_admitted(accepts_intents: bool, chat: bool, diagnostic: bool, draining: bool) -> bool {
+    accepts_intents || chat || diagnostic || draining
+}
+
+/// This is the final write-side fence, shared by every command creation path.
+/// Already queued commands are deliberately not withdrawn or stopped.
+pub(super) fn require_command(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
+    let accepts = accepts_intents(tx,command.runner_id)?;
+    let chat = factory_protocol::directs::is_chat(command);
+    let diagnostic = command.kind == CommandKind::CheckOpenCode;
+    let draining = !accepts && tx.query_row("SELECT EXISTS(
+        SELECT 1 FROM runner_intent_drains d JOIN streams s ON s.id=d.stream_id
+        WHERE d.stream_id=$1 AND s.runner_id=$2
+          AND EXISTS(SELECT 1 FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
+                WHERE st.stream_id=s.id AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled')))",
+        params![command.stream_id.to_string(),command.runner_id.to_string()],|r|r.get::<_,bool>(0))?;
+    if command_admitted(accepts,chat,diagnostic,draining) { Ok(()) } else {
+        require_intents(tx,command.runner_id)
+    }
+}
+
 impl Store {
+    pub(crate) fn set_runner_intent_policy(&self, id: RunnerId, no_intents: bool) -> Result<()> {
+        let mut db=self.0.get().map_err(|_|StoreError::Internal)?;
+        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let previous:bool=tx.query_row("SELECT no_intents FROM runner_identities WHERE id=$1",
+            [id.to_string()],|r|r.get(0))?;
+        if previous != no_intents {
+            tx.execute("DELETE FROM runner_intent_drains WHERE stream_id IN
+                (SELECT id FROM streams WHERE runner_id=$1)",[id.to_string()])?;
+            if no_intents {
+                tx.execute("INSERT INTO runner_intent_drains(stream_id)
+                    SELECT s.id FROM streams s WHERE s.runner_id=$1
+                      AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=s.id)
+                      AND EXISTS(SELECT 1 FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
+                            WHERE st.stream_id=s.id
+                              AND (t.execution_command IS NOT NULL OR EXISTS(
+                                  SELECT 1 FROM commands c WHERE c.stream_id=s.id AND c.state IN ('pending','accepted')))
+                              AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled'))
+                    ON CONFLICT DO NOTHING",[id.to_string()])?;
+            }
+            tx.execute("UPDATE runner_identities SET no_intents=$2 WHERE id=$1",
+                params![id.to_string(),no_intents])?;
+        }
+        tx.commit()?;
+        if previous != no_intents { self.wake_scheduler(); }
+        Ok(())
+    }
+
     pub(crate) fn enroll_runner(&self, id: RunnerId, preferred: &str) -> Result<DeviceCredential> {
         let preferred = preferred.trim();
         line(preferred, 80)?;
@@ -123,6 +182,37 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_no_intents_admission_preserves_chats_diagnostics_and_existing_assignments() {
+        for (accepts,chat,diagnostic,draining,expected) in [
+            (true,false,false,false,true),
+            (false,true,false,false,true),
+            (false,false,true,false,true),
+            (false,false,false,true,true),
+            (false,false,false,false,false),
+        ] {
+            assert_eq!(command_admitted(accepts,chat,diagnostic,draining),expected);
+        }
+    }
+
+    #[test]
+    fn stateless_no_intents_fences_every_work_admission_without_disabling_presence_or_sync() {
+        let insertion=include_str!("command_storage.rs").split("pub(super) fn insert(").nth(1).unwrap();
+        assert!(insertion.find("require_command(tx,value)").unwrap()
+            < insertion.find("INSERT INTO commands").unwrap());
+        assert!(include_str!("work.rs").contains("require_intents(tx,body.runner_id)"));
+        assert!(include_str!("tasks.rs").contains("require_intents(tx,runner)"));
+        assert!(include_str!("checkpoints.rs").contains("require_intents(tx,body.target_runner)"));
+        assert!(include_str!("project_checks.rs").contains("accepts_intents(&db,runner)? { return Ok(None); }"));
+        assert!(include_str!("releases.rs").contains("accepts_intents(tx,candidate.1.id)?"));
+        let scheduling=include_str!("scheduler.rs");
+        assert!(scheduling.contains("i.id=l.runner_id AND i.no_intents"));
+        assert!(scheduling.contains("accepts_intents(&tx,runner)?"));
+        assert!(scheduling.contains("observe_runner_hardware"));
+        // Sync continues to use all live runners, not only execution runners.
+        assert!(!include_str!("project_sync.rs").contains("no_intents"));
+    }
 
     #[test]
     fn runner_alternate_names_are_numbered_and_unicode_safe() {

@@ -70,7 +70,7 @@ def main():
         if args.kind == "server":
             shutil.copy2(ROOT / "scripts/install-rtk.py", package / "install-rtk.py")
             shutil.copy2(ROOT / "crates/factory-opencode/rtk-distribution.json", package / "rtk-distribution.json")
-            for source in ("deploy/package/Dockerfile", "deploy/package/compose.yaml", "scripts/factory-backup.py", "scripts/migrate-factory-store.py", "deploy/install-opencode.sh"):
+            for source in ("deploy/package/Dockerfile", "deploy/package/compose.yaml", "scripts/factory-backup.py", "scripts/migrate-factory-store.py", "scripts/cleanup-deployment-cache.py", "deploy/install-opencode.sh"):
                 shutil.copy2(ROOT / source, package / Path(source).name)
             executables.update(package / name for name in ("factory-backup.py", "migrate-factory-store.py", "install-opencode.sh"))
             shutil.copytree(ROOT / "docs", package / "docs")

@@ -234,6 +234,7 @@ pub(super) fn save_result(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<
 }
 
 pub(super) fn insert(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
+    super::runner_identities::require_command(tx,value)?;
     tx.execute("INSERT INTO commands(id,stream_id,runner_id,ownership_epoch,kind,state,intent_key,created_ms)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8)",values(value))?;
     children(tx,value)?;
