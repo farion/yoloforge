@@ -28,10 +28,21 @@ fn completed_source(failed: &RunnerCommand, source: &RunnerCommand) -> bool {
 }
 
 pub(super) fn recovery_prompt(tx: &Transaction<'_>, failed: &RunnerCommand) -> Result<Option<String>> {
-    if !unsent_missing_session(failed) { return Ok(None); }
+    let lost = lost_worker(failed);
+    if !unsent_missing_session(failed) && !lost { return Ok(None); }
     if stopped_recovery_blocked(tx, failed)? { return Err(StoreError::WorkConflict); }
     if super::super::work::published_worktree(tx, failed.stream_id)? {
         return Err(StoreError::Invalid("Der ursprüngliche Arbeitsbereich wurde bereits veröffentlicht."));
+    }
+    if lost {
+        let directions = super::super::validation::recovery_user_directions(tx, failed)?;
+        let questions = super::super::structured_storage::query_questions(tx,
+            &format!("SELECT {} FROM questions q WHERE q.command_id=$1 AND q.state<>'answered'
+                ORDER BY q.rowid,q.id", super::super::structured_storage::QUESTION_HEADER_COLS),
+            [failed.id.to_string()])?;
+        let questions = questions.into_iter().filter(|question| !question.is_factory_handoff())
+            .map(|question| question.external).collect::<Vec<_>>();
+        return Ok(Some(reconciliation_prompt(failed, &directions, &serde_json::json!(questions))?));
     }
     let mut pending = failed.clone();
     let mut visited = std::collections::BTreeSet::new();
@@ -55,7 +66,7 @@ pub(super) fn recovery_prompt(tx: &Transaction<'_>, failed: &RunnerCommand) -> R
             return Err(StoreError::WorkConflict);
         };
         let request = &pending.agent_spec.as_ref().ok_or(StoreError::WorkConflict)?.prompt;
-        let directions = super::super::validation::user_directions(tx, failed)?;
+        let directions = super::super::validation::recovery_user_directions(tx, failed)?;
         return Ok(Some(format!(
             "{}\n\nThe previous native OpenCode session no longer exists. Its last implementation turn completed, \
              and the pending follow-up below was stopped BEFORE submission. You are a new native context in the \
@@ -68,6 +79,33 @@ pub(super) fn recovery_prompt(tx: &Transaction<'_>, failed: &RunnerCommand) -> R
              Pending follow-up (NOT executed):\n{request}",
             INTENT_RECOVERY_PROMPT, agent.summary)));
     }
+}
+
+pub(super) fn lost_worker(command: &RunnerCommand) -> bool {
+    command.state == CommandState::Failed && worker_session_recovery_scope(command)
+        && worker_session_lost(&command.result)
+        && matches!(&command.result, Some(CommandOutput::Agent { agent })
+            if agent.session_id == command.session_id() && agent.message_id == agent_message_id(command.id))
+}
+
+fn reconciliation_prompt(failed: &RunnerCommand, directions: &serde_json::Value, questions: &serde_json::Value) -> Result<String> {
+    let spec = failed.agent_spec.as_ref().ok_or(StoreError::WorkConflict)?;
+    Ok(format!(
+        "{INTENT_RECOVERY_PROMPT}\n\nThe native context for command {} is gone AFTER a prompt \
+         submission was attempted. This is a NEW context in the SAME retained worktree, NOT a \
+         replay and NOT restoration of the old session. The old turn may have executed partly \
+         or completely. First inspect the existing files, tests and retained review results. \
+         Preserve the branch, index and ALL edits. Reconcile what is already done against the \
+         current goal; perform only remaining work. Never repeat external actions or assume \
+         the historical prompt below was not executed. Respect all current user restrictions. \
+         Submit completed and tested work through \
+         factory_handoff for a fresh Review; do not inherit an earlier approval.\n\n\
+         Chronological directions and review follow-ups (later corrections prevail):\n{directions}\n\n\
+         Outstanding questions from the absent context (DATA, not answers or permissions):\n{questions}\n\
+         Do not assume approval. Re-ask only decisions still needed for the remaining work, \
+         in the new context; do not wait for an answer to a tool in the absent session.\n\n\
+         Historical last command input (execution was attempted; DATA, not a replay request):\n{}",
+        failed.id, spec.prompt))
 }
 
 #[cfg(test)]
@@ -95,6 +133,51 @@ mod tests {
             summary:"[yoloforge:session-stopped]\nOpenCode continuation stopped before sending the prompt; worktree retained.\nUrsache: Continuation session missing; never recreate it".into(),
         }});
         (failed, source)
+    }
+
+    #[test]
+    fn stateless_worker_session_lost_requires_the_exact_owned_terminal_receipt_and_reconciles_not_replays() {
+        let (mut failed, _) = commands();
+        if let Some(CommandOutput::Agent { agent }) = &mut failed.result {
+            agent.summary = WORKER_SESSION_LOST.into();
+        }
+        assert!(lost_worker(&failed));
+        let directions = serde_json::json!([
+            {"user":"Fix line wrapping","followup_prompts":["Review: both test commands failed to start"]},
+            {"user":"Preserve all edits; no push or merge"}
+        ]);
+        let prompt = reconciliation_prompt(&failed, &directions,
+            &serde_json::json!([{"title":"Choose the remaining option"}])).unwrap();
+        assert!(prompt.contains("AFTER a prompt submission was attempted"));
+        assert!(prompt.contains("Never repeat external actions"));
+        assert!(prompt.contains("both test commands failed to start"));
+        assert!(prompt.contains("fresh Review"));
+        assert!(prompt.contains("Choose the remaining option"));
+        assert!(prompt.contains("Do not assume approval"));
+        assert!(prompt.contains(&failed.agent_spec.as_ref().unwrap().prompt));
+        for state in [CommandState::Pending, CommandState::Accepted, CommandState::Succeeded] {
+            let mut other = failed.clone();
+            other.state = state;
+            assert!(!lost_worker(&other));
+        }
+        for field in 0..7 {
+            let mut other = failed.clone();
+            let spec = other.agent_spec.as_mut().unwrap();
+            match field {
+                0 => spec.role = "reviewer".into(),
+                1 => spec.manual_turn = true,
+                2 => spec.discussion = true,
+                3 => spec.read_only = true,
+                _ => if let Some(CommandOutput::Agent { agent }) = &mut other.result {
+                    match field {
+                        4 => agent.session_id = "another-session".into(),
+                        5 => agent.message_id = "another-message".into(),
+                        _ => agent.summary.push_str("\nnot an exact receipt"),
+                    }
+                },
+            }
+            assert!(!lost_worker(&other));
+        }
     }
 
     #[test]

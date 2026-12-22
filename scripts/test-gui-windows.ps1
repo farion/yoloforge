@@ -1,5 +1,7 @@
 # Run focused native tests without MSVC's long-path failures.
 # Drive aliases point at existing directories and are removed after the run.
+# Invoke with powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+# scripts/test-gui-windows.ps1 -TestFilter <filter> (policy applies only to that process).
 param(
     [Parameter(Mandatory = $true)]
     [string]$TestFilter,
@@ -12,6 +14,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $location = Get-Location
 $mounts = @{}
 $savedEnv = @{}
+$fixtureTemp = $null
 $exitCode = 1
 
 function Native-Path([string]$path) {
@@ -39,9 +42,20 @@ function Mount-BuildPath([string]$path) {
 
 try {
     # VS discovery also needs ProgramData in an isolated runner environment.
+    $savedEnv['SystemDrive'] = $env:SystemDrive
+    if (!$env:SystemDrive) { $env:SystemDrive = [IO.Path]::GetPathRoot($PSHOME).TrimEnd('\') }
     $savedEnv['ProgramData'] = $env:ProgramData
     if (!$env:ProgramData) {
-        $env:ProgramData = [Environment]::GetFolderPath('CommonApplicationData')
+        # Isolated Runner profiles may omit the variable which .NET itself
+        # uses to resolve this known folder. Read Windows' configured path.
+        $env:ProgramData = [Microsoft.Win32.Registry]::GetValue(
+            'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList',
+            'ProgramData', $null)
+        if ($env:ProgramData) {
+            $env:ProgramData = $env:ProgramData.Replace('%SystemDrive%', $env:SystemDrive)
+        }
+        if (!$env:ProgramData) { throw 'Windows ProgramData directory cannot be resolved.' }
+        if (![IO.Path]::IsPathRooted($env:ProgramData)) { throw 'Windows ProgramData path is not absolute.' }
     }
     # Windows PowerShell's .NET Framework compiler rejects extended TEMP paths.
     foreach ($name in @('TEMP', 'TMP')) {
@@ -59,6 +73,10 @@ public static class GuiBuildDrives {
     public static extern uint GetLogicalDrives();
 }
 '@
+    # Batch files reject an extended-length cwd as a UNC directory before
+    # VsDevCmd even runs. Establish the workspace alias before toolchain setup.
+    $workspaceDrive = Mount-BuildPath $root
+    Set-Location $workspaceDrive
     # Import the installed x64 C/C++ toolchain, not just link.exe on PATH:
     # native dependencies also need cl.exe, rc.exe and Windows SDK libraries.
     $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -104,10 +122,16 @@ public static class GuiBuildDrives {
     }
     if (![IO.Path]::IsPathRooted($target)) { $target = Join-Path $root $target }
 
-    $workspaceDrive = Mount-BuildPath $root
     $env:CARGO_TARGET_DIR = Mount-BuildPath $target
     $env:CARGO_HOME = Mount-BuildPath $cargoHome
     $rustDrive = Mount-BuildPath $sysroot.Trim()
+    # Git canonicalizes worktree paths, so drive aliases cannot shorten its
+    # inherited GIT_DIR. Its helpers reject >MAX_PATH even with core.longpaths.
+    # Use a private, physically short temp root for these native fixtures only.
+    $fixtureTemp = Join-Path $env:ProgramData ("yf-test-" + [Guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($fixtureTemp) | Out-Null
+    $env:TEMP = $fixtureTemp
+    $env:TMP = $fixtureTemp
     $linker = Join-Path $rustDrive 'lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
     if (!(Test-Path $linker)) { throw "Rust's bundled x64 MSVC linker is missing: $linker" }
 
@@ -126,6 +150,10 @@ public static class GuiBuildDrives {
     & cargo @testArgs
     $exitCode = $LASTEXITCODE
 }
+catch {
+    [Console]::Error.WriteLine($_.ScriptStackTrace)
+    throw
+}
 finally {
     Set-Location $location
     foreach ($drive in $mounts.Keys) {
@@ -137,6 +165,11 @@ finally {
     }
     foreach ($name in $savedEnv.Keys) {
         [Environment]::SetEnvironmentVariable($name, $savedEnv[$name], 'Process')
+    }
+    if ($fixtureTemp -and (Test-Path -LiteralPath $fixtureTemp)) {
+        # Delete only the directory allocated by this invocation, not the
+        # Runner's shared temp directory or any pre-existing user directory.
+        Remove-Item -LiteralPath $fixtureTemp -Recurse -Force
     }
 }
 exit $exitCode

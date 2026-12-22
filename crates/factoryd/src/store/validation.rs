@@ -47,6 +47,14 @@ fn current_review(reviewer: &RunnerCommand) -> bool {
 /// Read only conversational input, not old reviewer/assistant suggestions. This
 /// survives automatic rework turns, which are not manual_session_turns.
 pub(super) fn user_directions(tx: &Connection, source: &RunnerCommand) -> Result<serde_json::Value> {
+    user_directions_inner(tx, source, false)
+}
+
+pub(super) fn recovery_user_directions(tx: &Connection, source: &RunnerCommand) -> Result<serde_json::Value> {
+    user_directions_inner(tx, source, true)
+}
+
+fn user_directions_inner(tx: &Connection, source: &RunnerCommand, recovery: bool) -> Result<serde_json::Value> {
     let commands = super::command_storage::select(tx,
         "SELECT c.id FROM commands c JOIN command_agents a ON a.command_id=c.id
          WHERE c.stream_id=$1 AND c.rowid<=(SELECT rowid FROM commands WHERE id=$2)
@@ -65,7 +73,12 @@ pub(super) fn user_directions(tx: &Connection, source: &RunnerCommand) -> Result
         let answers = questions.into_iter().filter(|q| !q.is_factory_handoff())
             .map(|q| serde_json::json!({"question": q.external.payload, "answer": q.answer})).collect::<Vec<_>>();
         let prompt = command.agent_spec.as_ref().map(|spec| spec.user_prompt.as_deref().unwrap_or(&spec.prompt));
-        directions.push(direction(prompt, super::session_prompt_queue::directions(tx, &command.id.to_string())?, answers));
+        let followups = if recovery {
+            super::session_prompt_queue::recovery_directions(tx, &command.id.to_string())?
+        } else {
+            super::session_prompt_queue::directions(tx, &command.id.to_string())?
+        };
+        directions.push(direction(prompt, followups, answers));
     }
     Ok(serde_json::Value::Array(directions))
 }

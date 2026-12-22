@@ -115,11 +115,19 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
 }
 
 pub(super) fn terminate(tx: &Transaction<'_>, id: CommandId) -> Result<()> {
+    abort(tx, id, "Runtime wurde entfernt; die laufende Compaction ist abgebrochen.")
+}
+
+pub(super) fn native_context_lost(tx: &Transaction<'_>, id: CommandId) -> Result<()> {
+    abort(tx, id, "OpenCode-Session fehlt; die Compaction dieser Session ist abgebrochen.")
+}
+
+fn abort(tx: &Transaction<'_>, id: CommandId, reason: &str) -> Result<()> {
     if let Some(mut v) = latest(tx, id)?.filter(|v| !v.state.terminal()) {
         let previous=v.revision;
         v.state = CompactionState::Aborted;
         v.revision.0=v.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
-        v.summary = "Runtime removed; native compaction outcome not established".into();
+        v.summary = reason.into();
         update(tx,&v,Some(previous))?;
         event(tx, "session.compaction", id.to_string(), &v)?;
         super::intent_state::observe(tx,id)?;

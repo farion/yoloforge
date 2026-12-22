@@ -229,6 +229,36 @@ fn statistics_v34_migration_preserves_existing_queue_and_progress() {
 }
 
 #[test]
+fn worker_session_lost_preserves_incomplete_archive_and_does_not_starve_other_backfills() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let runner = RunnerId::new();
+    let journal = Journal::open(&path, "http://test", runner).unwrap();
+    let mut lost = journal.receive(command(runner)).unwrap();
+    lost.agent = Some(execution(lost.command.stream_id));
+    lost.result = Some(CommandOutput::Agent { agent: AgentProgress {
+        session_id: lost.command.session_id(), message_id: agent_message_id(lost.command.id),
+        phase: AgentPhase::Failed, summary: WORKER_SESSION_LOST.into(),
+    }});
+    lost.reported = true;
+    journal.save(&lost).unwrap();
+    let mut repairable = journal.receive(command(runner)).unwrap();
+    repairable.agent = Some(execution(repairable.command.stream_id));
+    repairable.result = Some(OpenCodeStatus::NotConfigured.into());
+    repairable.reported = true;
+    journal.save(&repairable).unwrap();
+    drop(journal);
+    let journal = Journal::open(&path, "http://test", runner).unwrap();
+    for _ in 0..3 {
+        assert_eq!(journal.archive_backfill(u64::MAX).unwrap().unwrap().command.id, repairable.command.id);
+        let saved = journal.record(lost.command.id).unwrap().unwrap();
+        assert!(!saved.archive.finished, "Never invent a complete transcript for a lost native source");
+        assert_eq!(saved.result, lost.result);
+        assert!(saved.agent.unwrap().prompt_attempted);
+    }
+}
+
+#[test]
 fn completed_chats_with_only_a_live_prefix_are_repaired_before_history_backlogs() {
     let dir=tempfile::tempdir().unwrap();
     let runner=RunnerId::new();

@@ -1173,6 +1173,17 @@ async fn advance(
     record.agent.as_mut().unwrap().recovery=None;
     let Some(session) = session else {
         record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::WaitForSession);
+        if execution.prompt_attempted && worker_session_recovery_scope(&command) {
+            if client.active(&session_id).await?
+                || args.managed_opencode.is_some() && client.native_recovery_pending(&session_id).await? {
+                return Ok(progress(&command, AgentPhase::Finalizing,
+                    "OpenCode stellt die laufende native Ausführung wieder her; kein Ersatzkontext und kein Prompt gesendet."));
+            }
+            // A confirmed absence is terminal, not a reconnect retry. Keep both
+            // admission flags: Factory must reconcile retained work in a NEW
+            // command/context, never resubmit this command's input.
+            return Ok(progress(&command, AgentPhase::Failed, WORKER_SESSION_LOST));
+        }
         if spec.role == factory_protocol::releases::AGENT_ROLE && spec.continuation.is_some()
             && !execution.prompt_attempted {
             return Ok(progress(&command, AgentPhase::Failed, factory_protocol::releases::AGENT_SESSION_MISSING));
@@ -3797,11 +3808,33 @@ mod tests {
                 AgentPhase::Running, "The same native session is observed again automatically after recovery");
             assert_eq!(posts.load(Ordering::SeqCst), 0, "Recovery must not replay the prompt");
         }
+        if !automatic_model {
+            let mut managed = args.clone();
+            managed.managed_opencode = Some(dir.path().join("managed.json"));
+            for native_mode in [46, 47] {
+                mode.store(native_mode, Ordering::SeqCst);
+                assert_eq!(step(&journal, &mut record, &managed, None).await.unwrap().phase,
+                    AgentPhase::Finalizing, "An active native claim fences replacement even without a session projection");
+            }
+            mode.store(48, Ordering::SeqCst);
+            assert!(step(&journal, &mut record, &managed, None).await.is_err(),
+                "Unreadable recovery claims never authorize replacement");
+            assert_eq!(posts.load(Ordering::SeqCst), 0);
+        }
         mode.store(0,Ordering::SeqCst);
-        assert_eq!(
-            step(&journal, &mut record, &args, None).await.unwrap().phase,
-            AgentPhase::Unknown
-        );
+        for _ in 0..3 {
+            let missing = step(&journal, &mut record, &args, None).await.unwrap();
+            assert_eq!(missing.phase, if automatic_model { AgentPhase::Unknown } else { AgentPhase::Failed });
+            if !automatic_model {
+                assert_eq!(missing.summary, WORKER_SESSION_LOST);
+                assert!(record.agent.as_ref().unwrap().prompt_attempted);
+                assert!(record.agent.as_ref().unwrap().session_attempted);
+                journal.save(&record).unwrap();
+                record = journal.receive(record.command.clone()).unwrap();
+                assert_eq!(posts.load(Ordering::SeqCst), 0,
+                    "Repeated missing-session observations never create or resend a worker");
+            }
+        }
         mode.store(1, Ordering::SeqCst);
         assert_eq!(
             step(&journal, &mut record, &args, None).await.unwrap().phase,

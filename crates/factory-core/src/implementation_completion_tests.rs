@@ -16,6 +16,37 @@ fn implementation(phase: AgentPhase, summary: &str) -> RunnerCommand {
 }
 
 #[test]
+fn worker_session_lost_is_not_a_success_or_permission_to_replay_a_stopped_session() {
+    let mut command = implementation(AgentPhase::Failed, WORKER_SESSION_LOST);
+    command.state = CommandState::Failed;
+    command.workspace_spec = Some(WorkspaceSpec {
+        project_id: ProjectId::new(), branch: "retained".into(), base_branch: "main".into(),
+        setup: None, target_git: None, checkpoint: None,
+    });
+    assert!(worker_session_lost(&command.result));
+    assert!(worker_session_recovery_scope(&command));
+    assert!(!implementation_complete(&command));
+    assert!(!review_handoff_ready(&command));
+    assert!(!resumable_interrupted_implementation(&command), "The absent ID must not be continued");
+    for phase in [AgentPhase::Starting, AgentPhase::Running, AgentPhase::WaitingInput,
+        AgentPhase::Finalizing, AgentPhase::Unknown, AgentPhase::Succeeded, AgentPhase::Interrupted] {
+        assert!(!worker_session_lost(&implementation(phase, WORKER_SESSION_LOST).result));
+    }
+    for field in 0..5 {
+        let mut other = command.clone();
+        let spec = other.agent_spec.as_mut().unwrap();
+        match field {
+            0 => spec.role = "reviewer".into(),
+            1 => spec.read_only = true,
+            2 => spec.manual_turn = true,
+            3 => spec.discussion = true,
+            _ => other.workspace_spec = None,
+        }
+        assert!(!worker_session_recovery_scope(&other));
+    }
+}
+
+#[test]
 fn snapshot_availability_never_completes_an_interrupted_implementation() {
     for unchanged in [false, true] {
         let report = format!("{PUBLICATION_PREPARED_PREFIX}\n{}{SESSION_STOPPED_PREFIX}\nUseful partial work",

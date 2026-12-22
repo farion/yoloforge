@@ -459,6 +459,21 @@ pub fn requires_reviewed_publication(command: &RunnerCommand) -> bool {
 pub const NO_GIT_CHANGES_MARKER: &str = "[yoloforge:no-git-changes]";
 pub const SESSION_STOPPED_PREFIX: &str = "[yoloforge:session-stopped]";
 pub const PROVIDER_INTERRUPTED_SUMMARY: &str = "[yoloforge:session-stopped]\nProvider temporarily unavailable; continue the existing session and retain its worktree.";
+/// Runner receipt after a successful lookup confirmed that an admitted worker's
+/// native context is gone. This is not permission to replay its prompt.
+pub const WORKER_SESSION_LOST: &str = "[yoloforge:worker-session-lost]\nOpenCode-Session fehlt nach einem Zustellversuch; Arbeitsstand und vorhandener Verlauf bleiben erhalten. Factory übernimmt die kontrollierte Fortsetzung, ohne den Prompt erneut zuzustellen.";
+
+pub fn worker_session_lost(result: &Option<CommandOutput>) -> bool {
+    matches!(result, Some(CommandOutput::Agent { agent })
+        if agent.phase == AgentPhase::Failed && agent.summary == WORKER_SESSION_LOST)
+}
+
+pub fn worker_session_recovery_scope(command: &RunnerCommand) -> bool {
+    command.kind == CommandKind::RunAgent && is_implementer(command)
+        && !command.requires_target_git() && command.workspace_spec.is_some()
+        && command.agent_spec.as_ref().is_some_and(|spec|
+            !spec.read_only && !spec.manual_turn && !spec.discussion)
+}
 
 pub fn is_intent_recovery(command: &RunnerCommand) -> bool {
     command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some() && spec.prompt == INTENT_RECOVERY_PROMPT)

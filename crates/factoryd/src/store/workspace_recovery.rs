@@ -298,6 +298,13 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         if latest != failed.id.to_string() {
             continue;
         }
+        // A confirmed missing admitted worker has one deterministic recovery
+        // owner. Do not ask a controller to continue the absent native ID.
+        // Enqueue and execution_command replacement commit in this transaction;
+        // later scheduler ticks therefore cannot issue a second replacement.
+        if agent && super::tasks::recover_lost_worker(tx, &mut t, &failed)? {
+            continue;
+        }
         if failed.kind == CommandKind::PrepareWorkspace {
             let note = workspace_retry_note(&failed);
             if t.status != TicketState::RecoveryQueued || t.routing_note != note {
