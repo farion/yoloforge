@@ -86,6 +86,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stateless_merger_restart_updates_intent_after_clearing_blocker_before_commit() {
+        let source=include_str!("factory_merger.rs").split_once("\nimpl Store {").unwrap().1;
+        let started=source.split_once("pub fn factory_merger_started(").unwrap().1
+            .split_once("pub fn factory_merger_receipt(").unwrap().0;
+        let clear=started.find("SET workspace_path=$1,blocker=NULL").unwrap();
+        let observe=started.find("integration_observed(&db,&owner.project_id.to_string(),id)?").unwrap();
+        let commit=started.find("db.commit()?").unwrap();
+        assert!(clear<observe && observe<commit);
+        assert!(!started.contains("DELETE"));
+        assert!(!started.contains("result_oid="));
+    }
+
+    #[test]
     fn stateless_completed_integration_releases_its_old_merger_without_republication() {
         let command = "old-merger";
         for owner in [Some(command), Some("new-merger"), None] {
@@ -363,6 +376,9 @@ impl Store {
         super::work::save_stream(&db,&mut owner,StreamState::Running)?;
         db.execute("UPDATE factory_merger_executions SET workspace_path=$1,blocker=NULL WHERE command_id=$2",
             params![path,id.to_string()])?;
+        // Clearing the previous blocker starts recovery, not a successful
+        // integration. Publish that transition atomically with the new owner.
+        integration_observed(&db,&owner.project_id.to_string(),id)?;
         db.commit()?;
         Ok(())
     }

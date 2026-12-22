@@ -4,6 +4,7 @@ import argparse
 import ast
 import errno
 import json
+import ntpath
 from concurrent.futures import ThreadPoolExecutor
 import os
 import re
@@ -16,7 +17,20 @@ import tarfile
 import tempfile
 import tomllib
 
-PREFLIGHT = Path(__file__).resolve()
+def io_path(path, *, windows=os.name == "nt"):
+    """Python filesystem paths retain Win32 long-path support, including UNC."""
+    path = os.fspath(path)
+    if not windows:
+        return path
+    path = ntpath.abspath(path)
+    if path.startswith("\\\\?\\") or path.startswith("\\\\.\\"):
+        return path
+    if path.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + path[2:]
+    return "\\\\?\\" + path
+
+
+PREFLIGHT = Path(io_path(__file__)).resolve()
 ROOT = PREFLIGHT.parents[1]
 SCOPES = ("source", "native", "android")
 QUICK_TIMEOUT = 9
@@ -147,10 +161,33 @@ def command_directory(path):
     return path
 
 
+def python_tool(command):
+    return os.name == "nt" and ntpath.basename(command[0]).startswith("python")
+
+
+def source_command(command, source):
+    """Give Python explicit filesystem paths; native tools keep native argv.
+
+    Relative Python entrypoints lose the verbatim prefix when __file__ is
+    resolved. The same applies to unittest's discovery/import directory.
+    """
+    if not python_tool(command):
+        return command
+    result = list(command)
+    for index, value in enumerate(command[1:], 1):
+        if (index == 1 and value.endswith(".py")) or command[index - 1] == "-s":
+            result[index] = io_path(source / value, windows=True)
+    return result
+
+
+def source_directory(command, source):
+    return io_path(source) if python_tool(command) else command_directory(source)
+
+
 def integration_source(source, env):
     for command in source_checks():
         print(f"\nINTEGRATION VERIFY: {shlex.join(command)}", flush=True)
-        result = subprocess.run(command, cwd=source, env=env)
+        result = subprocess.run(source_command(command, source), cwd=source_directory(command, source), env=env)
         if result.returncode:
             print(f"INTEGRATION VERIFY FAILED: check exited with {result.returncode}.", flush=True)
             return 1
@@ -164,7 +201,7 @@ def integration_contracts(source, env):
     well as the full workspace build/tests. Cold compilation cannot fit the
     integration deadline or the runner's temporary-storage budget reliably.
     """
-    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=source, env=env)
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=command_directory(source), env=env)
     manifests = {}
     for name in tracked.decode().split("\0"):
         path = source / name
@@ -284,7 +321,8 @@ def run_checks(source, scopes, target, env):
             command_env = env
             if command[:len(CORE_RUST_CHECK)] == CORE_RUST_CHECK:
                 command_env = dict(env, CARGO_ENCODED_RUSTFLAGS="-Dwarnings", CARGO_INCREMENTAL="0")
-            process = subprocess.Popen(command, cwd=source / "android" if android else source,
+            directory = source / "android" if android else source
+            process = subprocess.Popen(source_command(command, directory), cwd=source_directory(command, directory),
                                        env=command_env, stdout=subprocess.PIPE,
                                        stderr=subprocess.STDOUT, text=True,
                                        encoding="utf-8", errors="replace")
@@ -352,7 +390,8 @@ def run_quick(source, env):
         for command in commands:
             print("QUICK CHECK:", shlex.join(command[:8]), flush=True)
             pending.append((command, pool.submit(
-                subprocess.run, command, cwd=cwd, env=env,
+                subprocess.run, source_command(command, source),
+                cwd=io_path(source) if python_tool(command) else cwd, env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL if command[0] in ("cargo", "rustfmt") else subprocess.PIPE,
                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")))
@@ -393,7 +432,7 @@ def bounded_quick(arguments):
 
 
 def git(*args):
-    return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True).strip()
+    return subprocess.check_output(["git", "-C", command_directory(ROOT), *args], text=True).strip()
 
 
 def push_commits(lines):
@@ -421,15 +460,15 @@ def check_commit(commit, scopes, target, env, *, release_build=False, release_ac
         import json
         metadata = json.loads(subprocess.check_output(
             ["cargo", "metadata", "--no-deps", "--format-version", "1"],
-            cwd=ROOT, env=env, text=True))
+            cwd=command_directory(ROOT), env=env, text=True))
         env["CARGO_TARGET_DIR"] = metadata["target_directory"]
     scratch = Path("/tmp/opencode") if Path("/tmp/opencode").is_dir() else None
     with tempfile.TemporaryDirectory(prefix="yoloforge-preflight-", dir=scratch) as raw:
-        directory = Path(raw)
+        directory = Path(io_path(raw))
         archive = directory / "source.tar"
         # Python can open extended-length Windows paths that Git's --output rejects.
         with archive.open("wb") as output:
-            subprocess.run(["git", "-C", str(ROOT), "archive", "--format=tar", commit],
+            subprocess.run(["git", "-C", command_directory(ROOT), "archive", "--format=tar", commit],
                            stdout=output, check=True)
         source = directory / "source"
         source.mkdir()

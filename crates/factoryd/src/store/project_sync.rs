@@ -36,9 +36,10 @@ mod tests {
             assert!(len > 0);
             assert_eq!(checked(repo, &["rev-parse", &reference]).unwrap(), oid);
             let bundle = bundle_dir.path().join("base.bundle");
-            let heads = checked(repo, &["bundle", "list-heads", bundle.to_str().unwrap()]).unwrap();
+            let bundle = factory_platform::git_path(&bundle).unwrap();
+            let heads = checked(repo, &["bundle", "list-heads", bundle.as_ref()]).unwrap();
             assert_eq!(heads, format!("{oid} {reference}"));
-            checked(repo, &["bundle", "verify", bundle.to_str().unwrap()]).unwrap();
+            checked(repo, &["bundle", "verify", bundle.as_ref()]).unwrap();
             // A stale pin must not silently export a different candidate either.
             checked(repo, &["update-ref", &reference, &base]).unwrap();
         }
@@ -64,19 +65,39 @@ mod tests {
             checked(receiver.path(),&["init","--bare"]).unwrap();
             if from!=&missing {
                 let seed=source.path().join(format!("{from}.bundle"));
+                let seed=factory_platform::git_path(&seed).unwrap();
                 checked(repo,&["update-ref","refs/heads/seed",from]).unwrap();
-                checked(repo,&["bundle","create",seed.to_str().unwrap(),"refs/heads/seed"]).unwrap();
-                checked(receiver.path(),&["bundle","unbundle",seed.to_str().unwrap()]).unwrap();
+                checked(repo,&["bundle","create",seed.as_ref(),"refs/heads/seed"]).unwrap();
+                checked(receiver.path(),&["bundle","unbundle",seed.as_ref()]).unwrap();
             }
             let (directory,_,bytes)=download_bundle(repo,&head,Some(from)).unwrap();
             assert!(bytes>0);
             let path=directory.path().join("base.bundle");
-            checked(receiver.path(),&["bundle","verify",path.to_str().unwrap()]).unwrap();
-            checked(receiver.path(),&["bundle","unbundle",path.to_str().unwrap()]).unwrap();
+            let path=factory_platform::git_path(&path).unwrap();
+            checked(receiver.path(),&["bundle","verify",path.as_ref()]).unwrap();
+            checked(receiver.path(),&["bundle","unbundle",path.as_ref()]).unwrap();
             assert_eq!(checked(receiver.path(),&["cat-file","-t",&head]).unwrap(),"commit");
-            assert_eq!(checked(repo,&["bundle","list-heads",path.to_str().unwrap()]).unwrap(),
+            assert_eq!(checked(repo,&["bundle","list-heads",path.as_ref()]).unwrap(),
                 format!("{head} refs/factory/commits/{head}"));
         }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn stateless_git_bundle_handles_verbatim_workspace_paths() {
+        let root=tempfile::tempdir().unwrap();
+        let repo=root.path().canonicalize().unwrap();
+        assert!(repo.to_str().unwrap().starts_with(r"\\?\"));
+        checked(&repo,&["init","--bare","--object-format=sha1"]).unwrap();
+        let tree=checked(&repo,&["mktree"]).unwrap();
+        let oid=checked(&repo,&["commit-tree",&tree,"-m","long path candidate"]).unwrap();
+        let (directory,_,bytes)=download_bundle(&repo,&oid,None).unwrap();
+        assert!(bytes>0);
+        let bundle=directory.path().join("base.bundle");
+        let bundle=factory_platform::git_path(&bundle).unwrap();
+        checked(&repo,&["bundle","verify",bundle.as_ref()]).unwrap();
+        assert_eq!(checked(&repo,&["bundle","list-heads",bundle.as_ref()]).unwrap(),
+            format!("{oid} refs/factory/commits/{oid}"));
     }
 
     #[test]
@@ -844,8 +865,14 @@ pub(super) fn git_command(repo: &Path) -> Command {
     for (key, _) in std::env::vars_os().filter(|(k,_)| k.to_string_lossy().starts_with("GIT_")) {
         command.env_remove(key);
     }
-    command.current_dir(repo)
-        .env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" });
+    // Rust filesystem paths can be verbatim Win32 paths; Git's MSYS parser
+    // needs ordinary drive/UNC syntax, also for the working directory.
+    let directory=factory_platform::git_path(repo)
+        .map(|path|PathBuf::from(path.as_ref())).unwrap_or_else(|_|repo.to_path_buf());
+    command.current_dir(directory);
+    #[cfg(windows)]
+    command.args(["-c","core.longpaths=true"]);
+    command.env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" });
     command
 }
 
@@ -903,9 +930,10 @@ fn build_download_bundle(repo: &Path, oid: &str, from: Option<&str>) -> Result<(
     keep(repo, oid)?;
     let dir = tempfile::tempdir().map_err(|_| StoreError::Internal)?;
     let bundle = dir.path().join("base.bundle");
+    let git_bundle=factory_platform::git_path(&bundle).map_err(|_|StoreError::Internal)?;
     let reference = format!("refs/factory/commits/{oid}");
     let mut args = vec!["-c","pack.threads=1","-c","pack.windowMemory=32m",
-        "bundle", "create", bundle.to_str().ok_or(StoreError::Internal)?, &reference];
+        "bundle", "create", git_bundle.as_ref(), &reference];
     let exclude;
     if let Some(from) = from.filter(|from| *from != oid && valid_git_oid(from)) {
         // Receiver-only commits are normal. Diverged bases can still exclude
@@ -1341,12 +1369,13 @@ impl Store {
         let repo = self.sync_repo(id, &input.oid)?;
         drop(db);
         if !git(&repo, &["cat-file", "-e", &format!("{}^{{commit}}", input.oid)])?.0 {
-            let path = bundle.and_then(Path::to_str).ok_or(StoreError::Invalid("Git-Bundle fehlt"))?;
-            let advertised = checked(&repo, &["bundle", "list-heads", path])?;
+            let path = bundle.ok_or(StoreError::Invalid("Git-Bundle fehlt"))?;
+            let path = factory_platform::git_path(path).map_err(|_|StoreError::Internal)?;
+            let advertised = checked(&repo, &["bundle", "list-heads", path.as_ref()])?;
             if advertised.lines().count() != 1 || advertised.split_once(' ').map(|(oid,_)| oid) != Some(&input.oid) {
                 return Err(StoreError::Invalid("Bundle enthält nicht genau den gemeldeten Basiscommit"));
             }
-            checked(&repo, &["bundle", "unbundle", path])?;
+            checked(&repo, &["bundle", "unbundle", path.as_ref()])?;
         }
         keep(&repo, &input.oid)?;
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
