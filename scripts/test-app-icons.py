@@ -3,8 +3,11 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 
@@ -44,6 +47,29 @@ class Icons(unittest.TestCase):
             for name, digest in manifest[group].items():
                 with self.subTest(path=name):
                     self.assertEqual(hashlib.sha256((ROOT / name).read_bytes()).hexdigest(), digest)
+
+    def test_checksummed_svg_bytes_survive_windows_checkout(self):
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg"/>\n'
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith("GIT_")}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = Path(directory)
+            shutil.copyfile(ROOT / ".gitattributes", checkout / ".gitattributes")
+            icon = checkout / "deploy/yoloforge.svg"
+            icon.parent.mkdir()
+            icon.write_bytes(svg)
+
+            def git(*args):
+                subprocess.run(
+                    ["git", "-c", "core.autocrlf=true", *args],
+                    cwd=checkout, env=env, check=True, capture_output=True)
+
+            git("init")
+            git("add", ".gitattributes", "deploy/yoloforge.svg")
+            icon.unlink()
+            git("checkout-index", "--all", "--force")
+            self.assertEqual(icon.read_bytes(), svg)
 
     def test_store_icon_is_opaque_512px_png(self):
         data = (ROOT / "android/fastlane/metadata/android/de-DE/images/icon.png").read_bytes()
