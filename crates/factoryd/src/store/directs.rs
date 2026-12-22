@@ -340,21 +340,15 @@ fn insert(tx: &Transaction<'_>, project_id: ProjectId, release_agent: bool) -> R
         current_command_id: None, preparation_failed: false };
     super::workflow_storage::save_direct(tx, &direct)?;
     if !release_agent {
+        let prefix = super::numbering::reference_prefix(tx, project_id)?;
         // The unique index is authoritative. Candidate generation is bounded,
         // and the full random UUID is a collision-free fallback for this ID.
-        for candidate in std::iter::once(direct.id).chain((0..7).map(|_| CommandId::new())) {
-            let reference = format!("YOLO-{}", &candidate.to_string()[..6]);
-            if tx.execute("UPDATE directs SET reference=$2 WHERE id=$1
-                AND NOT EXISTS(SELECT 1 FROM directs WHERE reference=$2)", params![direct.id.to_string(), reference])? == 1 {
-                direct.reference = Some(reference);
-                break;
-            }
-        }
-        if direct.reference.is_none() {
-            let reference = format!("YOLO-{}", direct.id.to_string().replace('-', ""));
-            tx.execute("UPDATE directs SET reference=$2 WHERE id=$1", params![direct.id.to_string(), reference])?;
-            direct.reference = Some(reference);
-        }
+        direct.reference = Some(logic::chat_reference(&prefix, direct.id,
+            std::iter::repeat_with(CommandId::new), |reference| -> Result<bool> {
+                Ok(tx.execute("UPDATE directs SET reference=$2 WHERE id=$1
+                    AND NOT EXISTS(SELECT 1 FROM directs WHERE reference=$2)",
+                    params![direct.id.to_string(), reference])? == 1)
+            })?.ok_or(StoreError::Internal)?);
     }
     event(tx, "direct.created", direct.id.to_string(), &direct)?;
     Ok(direct)

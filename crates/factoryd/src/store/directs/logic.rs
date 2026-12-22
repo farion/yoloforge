@@ -3,6 +3,76 @@ use factory_core::{direct_recovery::{next_prompt, NextPrompt}, CommandKind, Comm
 use factory_core::{direct_recovery::terminal_stream_state, StreamState, Workstream};
 use factory_protocol::directs::DirectQueueWait;
 
+/// Reserve at most eight short candidates, then the full chat ID. Both forms
+/// use the stored project key; existing references are never regenerated.
+pub(in crate::store) fn chat_reference<E>(
+    key: &str, id: factory_core::CommandId,
+    retries: impl Iterator<Item = factory_core::CommandId>,
+    mut reserve: impl FnMut(&str) -> Result<bool, E>,
+) -> Result<Option<String>, E> {
+    let candidates = std::iter::once(id).chain(retries.take(7))
+        .map(|candidate| format!("{key}-{}", &candidate.to_string()[..6]))
+        .chain(std::iter::once(format!("{key}-{}", id.to_string().replace('-', ""))));
+    for reference in candidates {
+        if reserve(&reference)? { return Ok(Some(reference)); }
+    }
+    Ok(None)
+}
+
+#[test]
+fn stateless_chat_reference_uses_each_stored_project_key() {
+    let id = "12345678-1234-4234-8234-123456789abc".parse().unwrap();
+    for key in ["DEMO", "OTHER2"] {
+        let reference = chat_reference(key, id, std::iter::empty(), |_| Ok::<_, ()>(true)).unwrap();
+        assert_eq!(reference, Some(format!("{key}-123456")));
+    }
+}
+
+#[test]
+fn stateless_chat_reference_retries_collisions_without_replacing_existing_references() {
+    let id = "12345678-1234-4234-8234-123456789abc".parse().unwrap();
+    let retry = "abcdef12-1234-4234-8234-123456789abc".parse().unwrap();
+    let mut reserved = std::collections::BTreeSet::from(["DEMO-123456".to_owned(), "YOLO-123456".to_owned()]);
+    let reference = chat_reference("DEMO", id, std::iter::once(retry), |reference|
+        Ok::<_, ()>(reserved.insert(reference.to_owned()))).unwrap();
+    assert_eq!(reference.as_deref(), Some("DEMO-abcdef"));
+    assert_eq!(reserved.len(), 3);
+    assert!(reserved.contains("DEMO-123456"));
+    assert!(reserved.contains("YOLO-123456"));
+}
+
+#[test]
+fn stateless_chat_reference_full_id_fallback_is_bounded_project_scoped_and_unique() {
+    let first = "12345678-1234-4234-8234-123456789abc".parse().unwrap();
+    let second = "12345678-1234-4234-8234-123456789def".parse().unwrap();
+    let mut reserved = std::collections::BTreeSet::from(["DEMO-123456".to_owned(), "OTHER2-123456".to_owned()]);
+    for key in ["DEMO", "OTHER2"] {
+        for id in [first, second] {
+            let mut attempts = 0;
+            let reference = chat_reference(key, id, std::iter::repeat(id), |reference| {
+                attempts += 1;
+                Ok::<_, ()>(reserved.insert(reference.to_owned()))
+            }).unwrap().unwrap();
+            assert_eq!(attempts, 9);
+            assert_eq!(reference, format!("{key}-{}", id.to_string().replace('-', "")));
+        }
+    }
+    assert_eq!(reserved.len(), 6);
+}
+
+#[test]
+fn stateless_chat_reference_never_accepts_a_failed_reservation() {
+    let id = "12345678-1234-4234-8234-123456789abc".parse().unwrap();
+    assert_eq!(chat_reference("DEMO", id, std::iter::repeat(id),
+        |_| Ok::<_, ()>(false)), Ok(None));
+    let mut attempts = 0;
+    assert_eq!(chat_reference("DEMO", id, std::iter::repeat(id), |_| {
+        attempts += 1;
+        Err("storage error")
+    }), Err("storage error"));
+    assert_eq!(attempts, 1, "Storage errors must propagate without further writes");
+}
+
 pub(in crate::store) fn validate_follow_up(with_changes: bool) -> Result<(), &'static str> {
     if with_changes { Err("Ein Folge-Intent übernimmt nur den Auftragstext, keinen Git-Snapshot aus dem Chat.") }
     else { Ok(()) }

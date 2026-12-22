@@ -44,9 +44,13 @@ pub(super) fn reserve_key(tx:&Transaction<'_>,project:ProjectId,key:&str)->Resul
     Ok(())
 }
 
+pub(super) fn reference_prefix(tx: &Transaction<'_>, project: ProjectId) -> Result<String> {
+    Ok(tx.query_row("SELECT key FROM projects WHERE id=$1",
+        [project.to_string()],|row|row.get(0))?)
+}
+
 pub(super) fn next_reference(tx: &Transaction<'_>, project: ProjectId) -> Result<String> {
-    let prefix: String = tx.query_row("SELECT key FROM projects WHERE id=$1",
-        [project.to_string()],|row|row.get(0))?;
+    let prefix = reference_prefix(tx, project)?;
     tx.execute("INSERT INTO ticket_counters(project_id) VALUES($1) ON CONFLICT DO NOTHING",[project.to_string()])?;
     let next: i64 = tx.query_row(
         "UPDATE ticket_counters SET last_number=last_number+1 WHERE project_id=$1 AND last_number<9223372036854775807 RETURNING last_number",

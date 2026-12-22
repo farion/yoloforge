@@ -344,6 +344,26 @@ class PreflightTests(unittest.TestCase):
         with patch.object(preflight.os, "name", "posix"):
             self.assertEqual(preflight.command_directory(r"\\?\literal"), r"\\?\literal")
 
+    def test_windows_python_sources_keep_extended_paths_and_discovery_patterns(self):
+        python = preflight.sys.executable
+        root = r"C:\runner\deep worktree"
+        script = [python, "scripts/check.py", "--check"]
+        discovery = [python, "-m", "unittest", "discover", "-s", "android/tools", "-p", "test_*.py"]
+        with patch.object(preflight.os, "name", "nt"):
+            self.assertEqual(preflight.python_source_command(script, root),
+                             [python, r"\\?\C:\runner\deep worktree\scripts\check.py", "--check"])
+            self.assertEqual(preflight.python_source_command(discovery, root),
+                             [python, "-m", "unittest", "discover", "-s",
+                              r"\\?\C:\runner\deep worktree\android\tools", "-p", "test_*.py"])
+            for source in [r"\\server\share\worktree", r"\\?\UNC\server\share\worktree"]:
+                self.assertEqual(preflight.python_source_command(script, source)[1],
+                                 r"\\?\UNC\server\share\worktree\scripts\check.py")
+            self.assertEqual(preflight.python_source_command(["rustfmt", "source.rs"], root),
+                             ["rustfmt", "source.rs"])
+        with patch.object(preflight.os, "name", "posix"):
+            self.assertEqual(preflight.python_source_command(script, root), script)
+        self.assertEqual(script, [python, "scripts/check.py", "--check"])
+
     def test_quick_timeout_kills_worker_and_children(self):
         from unittest.mock import Mock
         process = Mock(pid=123)
@@ -407,7 +427,7 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(len(commands), len(preflight.source_checks()) + 2)
         self.assertEqual(sum(cmd[0] == "rustfmt" for cmd in commands), 1)
         for command in preflight.source_checks():
-            self.assertIn(command, commands)
+            self.assertIn(preflight.python_source_command(command, Path(raw)), commands)
         self.assertIn(["cargo", "metadata", "--offline", "--locked", "--no-deps",
                        "--format-version", "1"], commands)
 

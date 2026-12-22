@@ -1,0 +1,10 @@
+Y:\.build-cache\chat-reference-tests\x86_64-pc-windows-gnu\debug\build\unicase/5fdd9ff5c407ed92\out\unicase-5fdd9ff5c407ed92.d: Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\lib.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\ascii.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\unicode\mod.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\unicode\map.rs
+
+Y:\.build-cache\chat-reference-tests\x86_64-pc-windows-gnu\debug\build\unicase/5fdd9ff5c407ed92\out\libunicase-5fdd9ff5c407ed92.rlib: Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\lib.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\ascii.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\unicode\mod.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\unicode\map.rs
+
+Y:\.build-cache\chat-reference-tests\x86_64-pc-windows-gnu\debug\build\unicase/5fdd9ff5c407ed92\out\libunicase-5fdd9ff5c407ed92.rmeta: Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\lib.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\ascii.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\unicode\mod.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\unicode\map.rs
+
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\lib.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\ascii.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\unicode\mod.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicase-2.10.0\src\unicode\map.rs:

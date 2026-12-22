@@ -1,0 +1,14 @@
+Y:\.build-cache\chat-reference-tests\debug\build\serde/4aeb1e039b7e7c54\out\serde-4aeb1e039b7e7c54.d: Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs Y:\.build-cache\chat-reference-tests\debug\build\serde/1a96db1301d765a8\out/private.rs
+
+Y:\.build-cache\chat-reference-tests\debug\build\serde/4aeb1e039b7e7c54\out\libserde-4aeb1e039b7e7c54.rlib: Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs Y:\.build-cache\chat-reference-tests\debug\build\serde/1a96db1301d765a8\out/private.rs
+
+Y:\.build-cache\chat-reference-tests\debug\build\serde/4aeb1e039b7e7c54\out\libserde-4aeb1e039b7e7c54.rmeta: Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs Y:\.build-cache\chat-reference-tests\debug\build\serde/1a96db1301d765a8\out/private.rs
+
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs:
+Y:\.build-cache\chat-reference-tests\debug\build\serde/1a96db1301d765a8\out/private.rs:
+
+# env-dep:OUT_DIR=Y:\\.build-cache\\chat-reference-tests\\debug\\build\\serde/1a96db1301d765a8\\out

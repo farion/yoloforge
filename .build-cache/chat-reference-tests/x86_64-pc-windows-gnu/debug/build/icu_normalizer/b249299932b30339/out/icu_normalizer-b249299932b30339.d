@@ -1,0 +1,10 @@
+Y:\.build-cache\chat-reference-tests\x86_64-pc-windows-gnu\debug\build\icu_normalizer/b249299932b30339\out\icu_normalizer-b249299932b30339.d: Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\lib.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\properties.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\provider.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\uts46.rs
+
+Y:\.build-cache\chat-reference-tests\x86_64-pc-windows-gnu\debug\build\icu_normalizer/b249299932b30339\out\libicu_normalizer-b249299932b30339.rlib: Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\lib.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\properties.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\provider.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\uts46.rs
+
+Y:\.build-cache\chat-reference-tests\x86_64-pc-windows-gnu\debug\build\icu_normalizer/b249299932b30339\out\libicu_normalizer-b249299932b30339.rmeta: Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\lib.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\properties.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\provider.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\uts46.rs
+
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\lib.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\properties.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\provider.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\icu_normalizer-2.4.0\src\uts46.rs:

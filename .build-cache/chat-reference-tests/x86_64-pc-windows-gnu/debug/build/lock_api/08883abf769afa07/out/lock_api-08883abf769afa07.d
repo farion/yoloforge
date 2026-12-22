@@ -1,0 +1,10 @@
+Y:\.build-cache\chat-reference-tests\x86_64-pc-windows-gnu\debug\build\lock_api/08883abf769afa07\out\lock_api-08883abf769afa07.d: Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\lib.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\mutex.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\remutex.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\rwlock.rs
+
+Y:\.build-cache\chat-reference-tests\x86_64-pc-windows-gnu\debug\build\lock_api/08883abf769afa07\out\liblock_api-08883abf769afa07.rlib: Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\lib.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\mutex.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\remutex.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\rwlock.rs
+
+Y:\.build-cache\chat-reference-tests\x86_64-pc-windows-gnu\debug\build\lock_api/08883abf769afa07\out\liblock_api-08883abf769afa07.rmeta: Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\lib.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\mutex.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\remutex.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\rwlock.rs
+
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\lib.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\mutex.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\remutex.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lock_api-0.4.14\src\rwlock.rs:

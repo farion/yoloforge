@@ -4,6 +4,9 @@ pub mod database;
 pub mod orchestration;
 mod sync_work;
 mod read_diagnostics;
+#[cfg(test)]
+#[path = "../postgres/bundle_target.rs"]
+mod bundle_target_tests;
 use axum::{
     extract::{rejection::JsonRejection, Path, Query, Request, State},
     http::{HeaderMap, StatusCode},

@@ -1,0 +1,11 @@
+Y:\.build-cache\chat-reference-tests\x86_64-pc-windows-gnu\debug\build\ipnet/adb7e0a60d4bfde3\out\ipnet-adb7e0a60d4bfde3.d: Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\lib.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\ipext.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\ipnet.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\mask.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\parser.rs
+
+Y:\.build-cache\chat-reference-tests\x86_64-pc-windows-gnu\debug\build\ipnet/adb7e0a60d4bfde3\out\libipnet-adb7e0a60d4bfde3.rlib: Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\lib.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\ipext.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\ipnet.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\mask.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\parser.rs
+
+Y:\.build-cache\chat-reference-tests\x86_64-pc-windows-gnu\debug\build\ipnet/adb7e0a60d4bfde3\out\libipnet-adb7e0a60d4bfde3.rmeta: Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\lib.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\ipext.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\ipnet.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\mask.rs Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\parser.rs
+
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\lib.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\ipext.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\ipnet.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\mask.rs:
+Y:\.test-toolchain\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ipnet-2.12.3\src\parser.rs:

@@ -2,6 +2,8 @@ use sha2::{Digest, Sha256};
 use std::{env, fs, path::PathBuf, time::Duration};
 #[path = "../windows-icon.rs"]
 mod windows_icon;
+#[path = "postgres/bundle_target.rs"]
+mod bundle_target;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     windows_icon::embed();
@@ -9,6 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=postgres/bundles.sha256");
     println!("cargo:rerun-if-env-changed=FACTORY_POSTGRES_ARCHIVE");
     let target = env::var("TARGET")?;
+    let target = bundle_target::bundle_target(&target);
     let stem = format!("postgresql-{VERSION}-{target}");
     let filename = format!("{stem}.tar.gz");
     let checksum = include_str!("postgres/bundles.sha256")

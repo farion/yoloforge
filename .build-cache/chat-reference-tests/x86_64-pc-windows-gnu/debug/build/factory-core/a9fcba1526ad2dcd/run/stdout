@@ -1,0 +1,4 @@
+cargo:rerun-if-env-changed=YOLOFORGE_BUILD_SOURCE
+cargo:rerun-if-changed=build.rs
+cargo:rerun-if-changed=Y:\crates\factory-core\../../shared/intent-states.tsv
+cargo:rerun-if-changed=Y:\crates\factory-core\../../shared/intent-state-details.tsv

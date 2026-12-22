@@ -4,6 +4,7 @@ import argparse
 import ast
 import errno
 import json
+import ntpath
 from concurrent.futures import ThreadPoolExecutor
 import os
 import re
@@ -147,8 +148,30 @@ def command_directory(path):
     return path
 
 
+def python_source_command(command, source):
+    """Keep Python source paths long-path-safe without changing native-tool cwd.
+
+    With LongPathsEnabled disabled, a normal absolute __file__ makes pathlib
+    contracts fail below deep worktrees. Pass extended script/discovery paths
+    so their resolved roots retain the Windows filesystem prefix.
+    """
+    if os.name != "nt" or not command or command[0] != sys.executable:
+        return command
+    result = list(command)
+    for index in range(1, len(command)):
+        argument = command[index]
+        previous = command[index - 1]
+        if (argument.endswith(".py") and previous != "-p") or previous in ("-s", "--start-directory"):
+            path = ntpath.abspath(ntpath.join(os.fspath(source), argument))
+            if not path.startswith("\\\\?\\"):
+                path = "\\\\?\\UNC\\" + path[2:] if path.startswith("\\\\") else "\\\\?\\" + path
+            result[index] = path
+    return result
+
+
 def integration_source(source, env):
     for command in source_checks():
+        command = python_source_command(command, source)
         print(f"\nINTEGRATION VERIFY: {shlex.join(command)}", flush=True)
         result = subprocess.run(command, cwd=source, env=env)
         if result.returncode:
@@ -277,6 +300,7 @@ def run_checks(source, scopes, target, env):
     else:
         plan = checks(scopes, target, packages=packages) if packages else checks(scopes, target)
     for android, command in plan:
+        command = python_source_command(command, source / "android" if android else source)
         label = shlex.join(command)
         print(f"\nPREFLIGHT: {label}", flush=True)
         lines = []
@@ -343,6 +367,7 @@ def run_quick(source, env):
         *[["rustfmt", "--edition", "2021", "--emit", "stdout", "--config", "skip_children=true", *batch]
           for batch in rust_batches],
     ]
+    commands = [python_source_command(command, source) for command in commands]
     # These commands only read the checkout. Run every check concurrently:
     # serial API generation, contract tests and Rust parsing exceed the shared
     # nine-second watchdog on Windows even when each check succeeds.
