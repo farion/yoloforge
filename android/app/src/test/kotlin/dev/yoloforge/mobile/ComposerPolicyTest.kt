@@ -12,11 +12,29 @@ class ComposerPolicyTest {
     }
 
     @Test
-    fun shiftEnterAndUnrelatedShortcutsRemainAvailableToTheTextEditor() {
-        assertEquals(ComposerPolicy.KeyResult(false), key(shift = true))
+    fun shiftEnterInsertsExactlyOneNewlineWithoutSubmitting() {
+        assertEquals(ComposerPolicy.KeyResult(true, newline = true), key(shift = true))
+        assertEquals(ComposerPolicy.KeyResult(true), key(shift = true, down = false))
+        assertEquals(ComposerPolicy.KeyResult(true), key(shift = true, repeat = 1))
+        assertEquals(ComposerPolicy.KeyResult(true, newline = true), key(shift = true, answering = true))
+    }
+
+    @Test
+    fun unrelatedShortcutsRemainAvailableToTheTextEditor() {
+        assertEquals(ComposerPolicy.KeyResult(false), key(shift = true, ctrl = true))
+        assertEquals(ComposerPolicy.KeyResult(false), key(shift = true, alt = true))
+        assertEquals(ComposerPolicy.KeyResult(false), key(shift = true, meta = true))
         assertEquals(ComposerPolicy.KeyResult(false), key(meta = true))
         assertEquals(ComposerPolicy.KeyResult(false), key(alt = true))
         assertEquals(ComposerPolicy.KeyResult(false), ComposerPolicy.key(false, false, false, false, false, true, 0, false))
+    }
+
+    @Test
+    fun multilineFormsKeepPlainEnterWithTheEditorButStillHandleShiftEnter() {
+        assertEquals(ComposerPolicy.KeyResult(false), key(submitOnEnter = false))
+        assertEquals(ComposerPolicy.KeyResult(false), key(ctrl = true, submitOnEnter = false))
+        assertEquals(ComposerPolicy.KeyResult(true, newline = true), key(shift = true, submitOnEnter = false))
+        assertEquals(ComposerPolicy.KeyResult(true), key(shift = true, down = false, submitOnEnter = false))
     }
 
     @Test
@@ -38,6 +56,6 @@ class ComposerPolicyTest {
 
     private fun key(
         ctrl: Boolean = false, alt: Boolean = false, shift: Boolean = false, meta: Boolean = false,
-        down: Boolean = true, repeat: Int = 0, answering: Boolean = false,
-    ) = ComposerPolicy.key(true, ctrl, alt, shift, meta, down, repeat, answering)
+        down: Boolean = true, repeat: Int = 0, answering: Boolean = false, submitOnEnter: Boolean = true,
+    ) = ComposerPolicy.key(true, ctrl, alt, shift, meta, down, repeat, answering, submitOnEnter)
 }
