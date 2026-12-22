@@ -15,6 +15,15 @@ Unterbrechungszustellung bleiben unabhängig aktiv.
 
 ## Ein Eigentümer für die Wiederaufnahme
 
+Die Datenbankbeobachtung für Archivpositionen dekoriert
+`Database.configured(options.database)`, nicht `Database.node`. Letzteres ist
+der SDK-Standard `:memory:` und würde die zuvor von `createRoutes` konfigurierte
+Dateidatenbank wieder überschreiben. Beide Laufzeiten behalten deshalb
+`opencode.db` unter ihrem unveränderten privaten Datenverzeichnis; Sessions,
+Ausführungs-Claims und native Credentials überleben einen Prozesswechsel.
+Der Regressionstest prüft die tatsächliche Provider-Verdrahtung mit Fake-Services,
+ohne eine Datenbank zu starten.
+
 Der Host bindet zuerst den festen privaten Port. Nur dessen Eigentümer führt
 OpenCodes `SessionRestart.resumeSuspendedSessions` aus. Die native Abstimmung
 läuft vor der Freigabe der HTTP-Beobachtungen; die eigentlichen Turns laufen

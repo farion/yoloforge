@@ -18,6 +18,8 @@ test("managed host binds before recovery and reconciles before exposing observat
   assert.ok(bind > 0 && recovery > bind && serve > recovery);
   assert.ok(source.includes("Context.get(context, FactoryContinuity).read(session)"));
   assert.ok(source.includes("continuityOverride,"));
+  assert.ok(source.includes("conversationOrderOverride(options.database)"),
+    "native-order observation must retain the host's durable database configuration");
 });
 
 test("native recovery reattaches all roles once, preserves interactions and bounds repeated crashes",
@@ -40,7 +42,25 @@ test("native recovery reattaches all roles once, preserves interactions and boun
     await readFile(new URL("../runtime/continuity.js", import.meta.url)));
   await writeFile(path.join(directory, "conversation-order.js"),
     await readFile(new URL("../runtime/conversation-order.js", import.meta.url)));
-  const {FactoryContinuity, continuityOverride, decorateOrderDatabase} = await import(pathToFileURL(path.join(directory, "continuity.js")));
+  const {FactoryContinuity, continuityOverride, decorateOrderDatabase, conversationOrderOverride} = await import(pathToFileURL(path.join(directory, "continuity.js")));
+  const configured = {path:"opencode.db"};
+  const decorated = {}, replacement = {};
+  const calls = [];
+  assert.equal(conversationOrderOverride(configured, {
+    configured: options => {
+      calls.push(options);
+      return {mapLayer: decorate => {
+        assert.equal(decorate,decorateOrderDatabase);
+        return decorated;
+      }};
+    },
+    node: {replace: provider => {
+      assert.equal(provider,decorated);
+      return replacement;
+    }},
+  }), replacement);
+  assert.deepEqual(calls,[configured],
+    "the database observer must decorate configured persistence, never the default in-memory node");
   const database = {db:{select:() => query, all:sql => {
     assert.match(sql, /SELECT id,seq FROM session_message/);
     return Effect.succeed([{id:"msg_late",seq:47},{id:"msg_old",seq:0}]

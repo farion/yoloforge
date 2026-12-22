@@ -15,7 +15,12 @@ export const decorateOrderDatabase = native =>
     orderDb = database.db;
     return database;
   })).pipe(Layer.provide(native));
-export const conversationOrderOverride = Database.node.replace(Database.node.mapLayer(decorateOrderDatabase));
+export function conversationOrderOverride(options, database = Database) {
+  // createRoutes configures this same provider before applying overrides.
+  // Decorating Database.node would replace that configured provider with the
+  // SDK's :memory: default and lose sessions AND credentials on every restart.
+  return database.node.replace(database.configured(options).mapLayer(decorateOrderDatabase));
+}
 
 // createRoutes exposes its root services, not their private dependencies.
 // Capture the SAME store/execution instances through SessionRestart's native

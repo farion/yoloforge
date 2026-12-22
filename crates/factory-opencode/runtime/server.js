@@ -70,16 +70,16 @@ const configuration = makeLocationNode({
     Location.node, FSUtil.node, Global.node],
 });
 
+const options = serverOptions(process.env, repo);
 const overrides = [
   ...statisticsOverrides,
   continuityOverride,
-  conversationOrderOverride,
+  conversationOrderOverride(options.database),
   Config.node.replace(configuration),
   // Native instruction discovery already stops at project.directory. Its HOME
   // is our private HOME, so it cannot pick up the user's global instructions.
   InstructionDiscovery.node.replace(InstructionDiscovery.configured({ project: repo, claude: repo })),
 ];
-const options = serverOptions(process.env, repo);
 // The published server declaration's output union widens to `any`. Specify
 // the native services consumed here, retaining all declared input services.
 /** @type {Layer.Layer<
