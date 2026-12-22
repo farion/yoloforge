@@ -4031,6 +4031,12 @@ impl App {
                                         .is_ok_and(|direct| !direct.is_unused())) => {
                                 if request.server == self.server {
                                     if let Ok(direct) = serde_json::from_value::<CommandId>(value["id"].clone()) {
+                                        // Deletion also ends navigation ownership of an unused chat.
+                                        // Otherwise the next frame tries to discard the removed row again.
+                                        if self.last_chat.as_ref().is_some_and(|(server, previous, _)|
+                                            *server == request.server && previous.id == direct) {
+                                            self.last_chat = None;
+                                        }
                                         if let Some(s) = &mut self.snapshot {
                                             std::sync::Arc::make_mut(s).directs.retain(|d| d.id != direct);
                                         }

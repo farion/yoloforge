@@ -23,4 +23,12 @@ class UnusedChatTest {
             assertFalse(UnusedChat.unused(empty().put("state", state)))
         }
     }
+
+    @Test fun deletionReceiptReleasesOnlyDeletedChats() {
+        assertTrue(UnusedChat.deleted(empty(), false))
+        assertTrue(UnusedChat.deleted(empty(), true))
+        val receivedWork = empty().put("current_command_id", "work")
+        assertFalse(UnusedChat.deleted(receivedWork, true))
+        assertTrue(UnusedChat.deleted(receivedWork, false))
+    }
 }

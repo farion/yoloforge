@@ -15,6 +15,9 @@ internal object UnusedChat {
 
     fun discard(direct: JSONObject?, text: String, images: Int, files: Int): Boolean =
         unused(direct) && text.isEmpty() && images == 0 && files == 0
+
+    fun deleted(receipt: JSONObject, onlyIfEmpty: Boolean): Boolean =
+        !onlyIfEmpty || unused(receipt)
 }
 
 internal fun MainActivity.leaveUnusedChat(live: ActivityConversation) {
