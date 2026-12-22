@@ -704,14 +704,27 @@ const NODE_FILL: Color32 = Color32::from_rgb(29, 34, 43);
 const MIN_NODE_WIDTH: f32 = 200.0;
 const STANDARD_COLUMN_GAP: f32 = 40.0;
 const LOCAL_RETURN_COLUMN_GAP: f32 = 72.0;
+const RUNNER_ROLE_ROW_HEIGHT: f32 = 24.0;
+
+fn runner_role_row_height(node: &Node) -> f32 {
+    // Runner roles occupy y=123, between version and compatibility.
+    // Reserve the slot independently of the role text or connectivity state.
+    if node.id.starts_with("runner:") { RUNNER_ROLE_ROW_HEIGHT } else { 0.0 }
+}
 
 fn node_height(node: &Node) -> f32 {
-    if node.resources.is_some() { NODE_HEIGHT } else { NODE_HEIGHT - 72.0 }
+    let height = if node.resources.is_some() { NODE_HEIGHT } else { NODE_HEIGHT - 72.0 };
+    height + runner_role_row_height(node)
 }
 
 fn edge_route(a: Rect, b: Rect, server_on_left: bool, row: usize, rows: usize) -> [Pos2; 4] {
     let mut start = a.right_center();
     let mut end = b.left_center();
+    // Keep the first server/runner lane horizontal even when the runner's
+    // extra role row makes its card taller than the server card.
+    if server_on_left && row == 0 && (b.top()..=b.bottom()).contains(&start.y) {
+        end.y = start.y;
+    }
     let mut fraction = 0.5;
     if row > 0 {
         // Separate ports at the server. Put the elbow of each lower branch
@@ -851,6 +864,7 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
         crate::connection_info::internet_link_badge(ui, ui.painter(), center, id);
     }
     for (node, rect, column, ..) in placements {
+        let detail_offset = runner_role_row_height(node);
         let loading_label = loading.iter().find(|(key, _)| key == &node.id).map(|(_, label)| *label);
         let is_restarting = loading_label.is_some();
         let cloud = column == 2 || node.id == "server" && graph.internet;
@@ -954,14 +968,14 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             .as_ref()
             .map(|address| (address, 12.0, MUTED, 49.0))
             .into_iter()
-            .chain(node.service.as_ref().map(|service| (service, 12.0, MUTED, 146.0)))
-            .chain(node.sync.as_ref().map(|(sync, color)| (sync, 12.0, *color, 194.0)))
+            .chain(node.service.as_ref().map(|service| (service, 12.0, MUTED, 146.0 + detail_offset)))
+            .chain(node.sync.as_ref().map(|(sync, color)| (sync, 12.0, *color, 194.0 + detail_offset)))
             .chain(node.resources.iter().flat_map(|resources| resources.lines.iter().enumerate()
-                .map(|(index, line)| (line, 12.0, resources.color, 218.0 + index as f32 * 23.0))))
+                .map(|(index, line)| (line, 12.0, resources.color, 218.0 + detail_offset + index as f32 * 23.0))))
             .chain([
                 (&node.status, 14.0, node.color, 73.0),
                 (&node.version, 12.0, MUTED, 99.0),
-                (&node.activity, 12.0, MUTED, 171.0),
+                (&node.activity, 12.0, MUTED, 171.0 + detail_offset),
             ])
         {
             let galley = ui.painter().layout_job(crate::design::elided_text_job(
@@ -991,14 +1005,15 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             ui.painter().galley(position, galley, color);
         }
         if let Some(compatibility) = node.compatibility.as_ref().filter(|c| c.state != CompatibilityState::Unknown) {
-            let center = rect.left_top() + Vec2::new(22.0, 123.0);
+            let compatibility_y = 123.0 + detail_offset;
+            let center = rect.left_top() + Vec2::new(22.0, compatibility_y);
             ui.painter().text(center, egui::Align2::CENTER_CENTER, compatibility.icon(),
                 FontId::proportional(17.0), compatibility.color());
             let label = ui.painter().layout_job(crate::design::elided_text_job(
                 compatibility.label.into(), FontId::proportional(13.0), compatibility.color(), rect.width()-52.0, 1));
-            ui.painter().galley(rect.left_top() + Vec2::new(36.0,123.0-label.size().y*0.5),label,compatibility.color());
+            ui.painter().galley(rect.left_top() + Vec2::new(36.0,compatibility_y-label.size().y*0.5),label,compatibility.color());
             let badge = crate::design::InfoTooltip::new(compatibility.label, &compatibility.detail)
-                .show(ui.interact(Rect::from_min_size(rect.left_top()+Vec2::new(12.0,111.0),
+                .show(ui.interact(Rect::from_min_size(rect.left_top()+Vec2::new(12.0,compatibility_y-12.0),
                     Vec2::new(rect.width()-24.0,24.0)),ui.id().with(("compatibility",&node.id)),Sense::hover()));
             badge.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label,true,
                 format!("{}: {}",compatibility.label,compatibility.detail)));
@@ -1091,6 +1106,92 @@ mod tests {
     use super::*;
     use factory_protocol::{ClientPresence, OpenCodeInstance};
     use std::sync::Arc;
+
+    #[test]
+    fn runner_role_does_not_overlap_compatibility_or_other_card_rows() {
+        for scale in [1.0, 1.25, 2.0] {
+            for width in [820.0, 1360.0] {
+                for state in [CompatibilityState::Compatible, CompatibilityState::Limited,
+                    CompatibilityState::Blocked, CompatibilityState::Unknown] {
+                    let app = live_fixture();
+                    let mut topology = workers(&app, None, false, now_ms());
+                    topology.columns.truncate(1);
+                    topology.columns.push(("Server", vec![]));
+                    topology.columns.push(("Remote", vec![]));
+                    let node = &mut topology.columns[0].1[0];
+                    node.version = "v0.2.131 · OpenCode 2.4.1".into();
+                    node.compatibility = Some(Compatibility {
+                        state, label: "Server kompatibel", detail: "Server-Funktionen unterstützt".into(),
+                    });
+                    node.resources = Some(resource_display(Some(&resource_sample()), true));
+                    let rows: Vec<_> = [&node.version, &node.status, &node.activity]
+                        .into_iter().chain(node.service.iter())
+                        .chain(node.sync.iter().map(|(text, _)| text))
+                        .chain(node.resources.iter().flat_map(|resources| resources.lines.iter()))
+                        .cloned().chain(["Server kompatibel".into()]).collect();
+                    let key = node.id.clone();
+                    let ctx = app.backend.context().clone();
+                    for frame in 0..2 {
+                        let mut input = egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 600.0))),
+                            ..Default::default()
+                        };
+                        input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap()
+                            .native_pixels_per_point = Some(scale);
+                        let mut role_bounds = Vec::new();
+                        let output = ctx.run(input, |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                graph(ui, "role-layout", &topology, &[], &[]);
+                                let card: Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new((
+                                    "test-overview-node", "role-layout", &key,
+                                )))).unwrap();
+                                // The role slot is at y=123 in 12 pt. Measure both
+                                // roles/locales against the actual painted details.
+                                for role in ["Nur Chats", "Chats & Intents", "Chats only"] {
+                                    let galley = ui.painter().layout_no_wrap(
+                                        role.into(), FontId::proportional(12.0), MUTED);
+                                    let position = card.left_top() + Vec2::new(14.0, 123.0 - galley.size().y / 2.0);
+                                    role_bounds.push(galley.mesh_bounds.translate(position.to_vec2()));
+                                }
+                            });
+                        });
+                        let card: Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new((
+                            "test-overview-node", "role-layout", &key,
+                        )))).unwrap();
+                        let badge: Option<Rect> = ctx.data_mut(|d| d.get_temp(egui::Id::new((
+                            "test-infrastructure-compatibility", &key,
+                        ))));
+                        if state != CompatibilityState::Unknown {
+                            let badge = badge.expect("Compatibility retains its tooltip hit target");
+                            assert!(card.contains_rect(badge));
+                            assert!(role_bounds.iter().all(|role| !badge.intersects(*role)),
+                                "Role and compatibility tooltip must have separate hit areas");
+                        } else {
+                            assert!(badge.is_none());
+                        }
+                        let mut checked = 0;
+                        let mut row_bounds = Vec::new();
+                        for shape in &output.shapes {
+                            if let egui::Shape::Text(text) = &shape.shape {
+                                if rows.iter().any(|row| row == text.galley.text()) {
+                                    let bounds = text.galley.mesh_bounds.translate(text.pos.to_vec2());
+                                    assert!(card.contains_rect(bounds), "Card must contain {:?}", text.galley.text());
+                                    assert!(role_bounds.iter().all(|role| !bounds.intersects(*role)),
+                                        "scale {scale}, width {width}, frame {frame}, state {state:?}: {:?} overlaps runner role",
+                                        text.galley.text());
+                                    assert!(row_bounds.iter().all(|other| !bounds.intersects(*other)),
+                                        "Following rows must not overlap: {:?}", text.galley.text());
+                                    row_bounds.push(bounds);
+                                    checked += 1;
+                                }
+                            }
+                        }
+                        assert!(checked >= 7, "Check actual version, service, activity, sync and resource text");
+                    }
+                }
+            }
+        }
+    }
 
     fn resource_sample() -> factory_core::resources::ResourceUsage {
         factory_core::resources::ResourceUsage {
@@ -1554,7 +1655,10 @@ mod tests {
         let direct = route(&hosted_key);
         let remote = route(&remote_key);
         let local_route = route(&desktop_key);
+        assert!(card(&hosted_key).height() > server.height(), "Runner role has its own vertical space");
         assert!(direct.iter().all(|point| point.y == direct[0].y));
+        assert_eq!(direct[3].x, card(&hosted_key).left());
+        assert!(card(&hosted_key).contains(direct[3]));
         assert_eq!(remote[0].x, server.right());
         assert_eq!(remote[3], card(&remote_key).left_center());
         assert_eq!(local_route[0].x, server.right());
@@ -1727,6 +1831,8 @@ mod tests {
                 let status:Rect = ctx.data_mut(|d|d.get_temp(egui::Id::new(("test-infrastructure-compatibility",id)))).unwrap();
                 assert!(card.contains_rect(version) && card.contains_rect(status));
                 assert!(version.bottom()<status.top(),"Version and compatibility rows must not overlap");
+                assert_eq!(status.center().y - card.top(), if id == runner { 147.0 } else { 123.0 },
+                    "Only runner cards reserve a role row; client/server layout stays unchanged");
             }
             assert!(ctx.data_mut(|d|d.get_temp::<Rect>(egui::Id::new((
                 "test-infrastructure-compatibility-edge","server",&runner)))).is_some());
