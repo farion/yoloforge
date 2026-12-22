@@ -26,6 +26,9 @@ pub(super) fn enqueue(tx: &Transaction<'_>, stream: StreamId, body: &EnqueueComm
         return Err(StoreError::Invalid("Orchestrator accepts only model evaluations"));
     }
     let mut owner = super::work::stream(tx, stream)?;
+    if owner.revision != body.expected_revision {
+        return Err(StoreError::RevisionConflict(owner.revision));
+    }
     if owner.runner_id != super::factory_merger::actor() {
         return Err(StoreError::Invalid("Orchestrator runs exclusively on the Factory"));
     }
@@ -93,5 +96,25 @@ mod tests {
         for role in ["implementer", "reviewer", "supervisor", "memorizer", "direct", MERGER_ROLE] {
             assert!(!is_role(role));
         }
+    }
+
+    #[test]
+    fn stateless_title_metadata_cannot_block_implementation_dispatch() {
+        let scheduler=include_str!("scheduler.rs");
+        assert!(!scheduler.contains("prepare_title("));
+        let tick=scheduler.split("pub fn scheduler_tick(").nth(1).unwrap();
+        assert!(tick.find("advance_queued_titles(").unwrap()
+            < tick.find("project_sync::state(").unwrap());
+        let routing=include_str!("routing.rs");
+        let evaluation=routing.split("fn evaluate(").nth(1).unwrap().split("pub(super) fn assigned_git").next().unwrap();
+        for forbidden in ["PrepareWorkspace", "seed_stream(", "claude_model_ready(", "runtime_profile(",
+            "p.runner_ids.first()", "skills::for_ticket(", "mcp::for_ticket("] {
+            assert!(!evaluation.contains(forbidden), "{forbidden}");
+        }
+        assert!(evaluation.contains("factory_orchestrator::controller("));
+        assert!(evaluation.contains("tasks::stop_closed_command("));
+        // Historical attempts remain their own commands; only the current
+        // workflow pointer can be replaced. No input or history is purged.
+        assert!(!evaluation.contains("DELETE FROM commands"));
     }
 }

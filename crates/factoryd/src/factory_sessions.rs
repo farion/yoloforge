@@ -288,6 +288,19 @@ fn write_config_file(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+fn orchestrator_directories(directory: &Path) -> Result<(std::path::PathBuf,std::path::PathBuf)> {
+    let parent = directory.parent().context("Factory control configuration missing")?;
+    // private_dir intentionally creates only one level. Initialize the owned
+    // hierarchy in order on first deployment, not just its deepest children.
+    factory_platform::private_dir(parent)?;
+    factory_platform::private_dir(directory)?;
+    let plugin = parent.join("orchestration-tools");
+    factory_platform::private_dir(&plugin)?;
+    let grants = plugin.join("values-grants");
+    factory_platform::private_dir(&grants)?;
+    Ok((plugin,grants))
+}
+
 fn configure_orchestrator(store: &Store, execution: &Execution, api: &str,
     claude: Option<&Path>, config_directory: &Path) -> Result<()> {
     let command = &execution.command;
@@ -296,11 +309,7 @@ fn configure_orchestrator(store: &Store, execution: &Execution, api: &str,
         && agent.remote_mcps.is_empty(), "Orchestrator must not have a workspace or MCP profile");
     // This empty OpenCode location carries only runtime configuration. It is
     // outside every project repository and is shared by the same model profile.
-    factory_platform::private_dir(&execution.directory)?;
-    let parent = execution.directory.parent().context("Factory control configuration missing")?;
-    let plugin = parent.join("orchestration-tools");
-    let grants = plugin.join("values-grants");
-    factory_platform::private_dir(&grants)?;
+    let (plugin,grants) = orchestrator_directories(&execution.directory)?;
     write_config_file(&plugin.join("package.json"),
         br#"{"name":"yoloforge-orchestration-tools","type":"module","exports":"./index.js"}"#)?;
     write_config_file(&plugin.join("index.js"), b"import { Plugin } from '@opencode/plugin';\nimport { registerFactoryValues } from './project-knowledge.js';\nimport { registerOrchestratorTools } from './orchestrator.js';\nexport default Plugin.define({id:'yoloforge.orchestrator',setup:ctx=>registerOrchestratorTools(ctx,registerFactoryValues)});\n")?;
@@ -772,10 +781,20 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
             }
         })
     };
-    tokio::join!(
-        run_lane(&store,&client,&api,&stopping,claude.as_deref(),&gateway,&mcp_gateway,&config_directory,false),
-        run_lane(&store,&client,&api,&stopping,claude.as_deref(),&gateway,&mcp_gateway,&config_directory,true)
-    );
+    // A separate task, not join! within the Integrator task: block_in_place
+    // during Git preparation must not suspend the control-plane worker.
+    let orchestrator = {
+        let (store,client,api,stopping,claude,gateway,mcp_gateway,config_directory) =
+            (store.clone(),client.clone(),api.clone(),stopping.clone(),claude.clone(),
+                gateway.clone(),mcp_gateway.clone(),config_directory.clone());
+        tokio::spawn(async move {
+            run_lane(&store,&client,&api,&stopping,claude.as_deref(),&gateway,
+                &mcp_gateway,&config_directory,true).await;
+        })
+    };
+    run_lane(&store,&client,&api,&stopping,claude.as_deref(),&gateway,
+        &mcp_gateway,&config_directory,false).await;
+    let _ = orchestrator.await;
     interrupts.abort();
 }
 
@@ -871,6 +890,45 @@ async fn connect_claude_agent(client:&OpenCodeClient,directory:&str,model:&str,c
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn orchestrator_first_start_creates_its_owned_directory_hierarchy_and_preserves_it() {
+        let root=tempfile::tempdir().unwrap();
+        let directory=root.path().join("factory-control").join("model-profile");
+        let (plugin,grants)=super::orchestrator_directories(&directory).unwrap();
+        for path in [directory.parent().unwrap(),directory.as_path(),plugin.as_path(),grants.as_path()] {
+            assert!(path.is_dir());
+            factory_platform::ensure_private(path).unwrap();
+        }
+        std::fs::write(grants.join("retained.json"),"original grant").unwrap();
+        assert_eq!(super::orchestrator_directories(&directory).unwrap(),(plugin,grants.clone()));
+        assert_eq!(std::fs::read_to_string(grants.join("retained.json")).unwrap(),"original grant");
+    }
+
+    #[test]
+    fn orchestrator_retains_model_answer_or_concrete_native_error_without_git() {
+        let response=serde_json::json!([
+            {"id":"prompt","type":"user","text":"name this"},
+            {"id":"interim","type":"assistant","text":"interim"},
+            {"id":"answer","type":"assistant","content":[{"type":"text","text":"{\"intent_title\":\"Factory Orchestrator\"}"}]},
+            {"id":"idle","type":"idle","outcome":"succeeded"}
+        ]);
+        assert_eq!(super::orchestrator_result(response.as_array().unwrap(),true),
+            "{\"intent_title\":\"Factory Orchestrator\"}");
+        let error=serde_json::json!([
+            {"type":"idle","outcome":"failed","error":{"message":"Provider rejected the selected model"}}
+        ]);
+        assert_eq!(super::orchestrator_result(error.as_array().unwrap(),false),
+            "Provider rejected the selected model");
+        let source=include_str!("factory_sessions.rs");
+        let runtime=source.split("async fn run_orchestrator(").nth(1).unwrap()
+            .split("#[derive(Default)]").next().unwrap();
+        for forbidden in ["prepare(", "git(", "configure(store", "sync_questions(", "mcp_gateway"] {
+            assert!(!runtime.contains(forbidden), "{forbidden}");
+        }
+        assert!(runtime.contains("configure_orchestrator("));
+        assert!(runtime.contains("orchestrator_result(&messages,success)"));
+    }
+
     #[test]
     fn storage_and_contract_errors_are_not_reported_as_connection_loss() {
         use factory_core::CommandKind;
@@ -1001,16 +1059,16 @@ mod tests {
                             reply["time"]["completed"]=json!(2000);
                             reply["tokens"]=json!({"output":10});
                         }
-                        Json(json!({"data":[reply],"cursor":{"next":"older"}}))
+                        Json(json!({"data":[reply],"positions":{"reply":1},"cursor":{"next":"older"}}))
                     } else if call==2 {
                         assert_eq!(query.get("order").map(String::as_str),Some("asc"));
                         assert!(!query.contains_key("cursor"));
-                        Json(json!({"data":[{"id":"prompt","type":"user","text":"Hallo?"}],
+                        Json(json!({"data":[{"id":"prompt","type":"user","text":"Hallo?"}],"positions":{"prompt":0},
                             "cursor":{"next":"final-next"}}))
                     } else {
                         assert_eq!(query.get("cursor").map(String::as_str),Some("final-next"));
                         assert!(!query.contains_key("order"));
-                        Json(json!({"data":[{"id":"idle","type":"idle","outcome":"succeeded"}],
+                        Json(json!({"data":[{"id":"idle","type":"idle","outcome":"succeeded"}],"positions":{"idle":2},
                             "cursor":{"next":null}}))
                     }
                 }
@@ -1085,7 +1143,7 @@ mod tests {
     #[test]
     fn retired_engineer_has_no_workspace_preparation_or_execution_lane() {
         let queue=include_str!("store/factory_merger.rs");
-        assert!(queue.contains("AND (w.branch<>$5 OR (c.state='accepted' AND EXISTS("));
+        assert!(queue.contains("AND (w.branch IS NULL OR w.branch<>$5 OR (c.state='accepted' AND EXISTS("));
         assert!(queue.contains("agent_policy_stops stopped WHERE stopped.command_id=c.id"));
         assert!(!queue.contains("join(\"factory-engineer\")"));
         let runtime=include_str!("factory_sessions.rs").split("#[cfg(test)]\nmod tests").next().unwrap();

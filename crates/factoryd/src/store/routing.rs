@@ -419,61 +419,8 @@ fn stateless_new_intents_are_fresh_unless_explicitly_submitted_to_a_session() {
     assert!(matches!(initial_route(Some(root), true), Route::Session(actual) if actual == root));
 }
 
-/// Submitted prompts use the generated title, not the raw input preview.
-/// Explicitly named tickets (without a submitted prompt) are already named.
-pub(super) fn prepare_title(
-    tx: &Transaction<'_>, p: &SchedulerPolicy, t: &mut Ticket, seed: Option<&CheckpointImport>,
-) -> Result<bool> {
-    if t.prompt.is_none() || t.intent_title.is_some() {
-        return Ok(true);
-    }
-    // Naming is not a prerequisite for reopening existing work. In particular,
-    // a legacy Intent without a generated title must not wait on an Orchestrator
-    // before its explicitly requested Implementer run can be assigned.
-    if super::manual_sessions::pending_discussion_action(tx, t.id)?.as_deref() == Some("implementation.restart") {
-        return Ok(true);
-    }
-    evaluate(tx, p, t, seed, Vec::new(), true)?;
-    if t.intent_title.is_some() {
-        return Ok(true);
-    }
-    const WAITING_FOR_TITLE: &str = "Factory-Orchestrator erstellt den Intent-Titel";
-    if let Some(status) = title_waiting_state(t.status, !p.runner_ids.is_empty()) {
-        if t.status != status || t.routing_note != WAITING_FOR_TITLE {
-            t.status = status;
-            t.routing_note = WAITING_FOR_TITLE.into();
-            super::scheduler::save_ticket(tx, t)?;
-        }
-    }
-    Ok(false)
-}
-
-fn title_waiting_state(status: TicketState, source_ready: bool) -> Option<TicketState> {
-    match status {
-        TicketState::WaitingSource | TicketState::WaitingRunner if source_ready => Some(TicketState::Dispatching),
-        TicketState::Backlog | TicketState::Ready | TicketState::DispatchWaiting | TicketState::Dispatching => Some(status),
-        _ => None,
-    }
-}
-
-#[test]
-fn stateless_title_wait_replaces_stale_source_status_only_after_runner_selection() {
-    for status in [TicketState::WaitingSource, TicketState::WaitingRunner] {
-        assert_eq!(title_waiting_state(status, true), Some(TicketState::Dispatching));
-        assert_eq!(title_waiting_state(status, false), None);
-    }
-    for status in [TicketState::Backlog, TicketState::Ready, TicketState::DispatchWaiting, TicketState::Dispatching] {
-        assert_eq!(title_waiting_state(status, true), Some(status));
-    }
-    for status in [TicketState::Draft, TicketState::InProgress, TicketState::DispatchBlocked,
-                   TicketState::DiscussionQueued, TicketState::Done] {
-        assert_eq!(title_waiting_state(status, true), None);
-    }
-}
-
-/// Name intents the dispatch pass could not process, including newly queued
-/// ones. The project Orchestrator is independent of the Implementer's Runner
-/// selection and capacity; naming does not change the execution assignment.
+/// Naming is Factory control-plane metadata, not an implementation admission
+/// gate. Failures stay in history; no Runner or project checkout is required.
 pub(super) fn advance_queued_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     let now = super::super::unix_ms();
     let candidates=super::relational::select_tickets(tx,"SELECT t.id FROM tickets t WHERE t.project_id=$1
@@ -720,7 +667,7 @@ fn evaluate(
             }
             _ => {
                 let reason = if c.state == CommandState::Failed {
-                    "Orchestrator: Lauf fehlgeschlagen; wird erneut versucht. Details im Runner-Log."
+                    "Factory-Orchestrator: Lauf fehlgeschlagen. Details im Orchestrator-Verlauf."
                 } else {
                     "Orchestrator: Ungültige Entscheidung; wird erneut angefragt."
                 };
@@ -728,16 +675,10 @@ fn evaluate(
                 note(tx, t, reason)?;
             }
         }
-        // A failed title evaluation must not hold submitted work indefinitely.
-        // Keep a deterministic title from the original input; optional MCP
-        // inference never authorizes or gates implementation.
+        // Naming never gates implementation. Preserve the actual failed
+        // evaluation rather than claiming that a fallback title was generated.
         if e.resolved {
             if title_only {
-                if t.intent_title.is_none() {
-                    if let Some(title) = intent_title(&t.title) {
-                        save_title(tx, t, title)?;
-                    }
-                }
                 return Ok(Route::Pending);
             }
             e.decision=Some(Decision::New {reason:"Routing fehlgeschlagen; ursprünglicher Intent startet in einer neuen Session.".into()});

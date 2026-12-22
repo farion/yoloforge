@@ -56,6 +56,10 @@ pub(super) async fn agent(State(app): State<App>, Path((actor, command)): Path<(
                  "connection": entry.map(|e| e.connection()).unwrap_or(ConnectionState::Unreachable),
                  "location": entry.map(|e| &e.input.location),
                  "capabilities": entry.map(|e| &e.input.capabilities),
+                 "opencode": entry.map(|e| &e.input.opencode),
+                 "resources": entry.filter(|e| e.connection()==ConnectionState::Online)
+                     .and_then(|e|e.resources.as_ref())
+                     .filter(|usage|unix_ms().saturating_sub(usage.captured_unix_ms)<30_000),
                 "diagnostics_available": entry.is_some_and(|e| e.connection() != ConnectionState::Unreachable
                     && e.input.capabilities.iter().any(|c| c == CAPABILITY)),
             })

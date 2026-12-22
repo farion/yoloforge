@@ -1662,6 +1662,9 @@ impl Store {
             if paused {
                 continue;
             }
+            // Control-plane metadata is independent of Runner availability,
+            // synchronization, workspace preparation and implementation slots.
+            super::routing::advance_queued_titles(&tx, &p)?;
             let sync = super::project_sync::state(&tx, p.project_id)?;
             let automatic = sync.is_none();
             if let Some(sync) = &sync {
@@ -1916,7 +1919,6 @@ impl Store {
                         }
                     }
                 }
-                super::routing::advance_queued_titles(&tx, &p)?;
                 continue;
             }
             active += super::validation::dispatch(&tx, p.project_id, (p.max_parallel as usize).saturating_sub(active))?;
@@ -2081,16 +2083,11 @@ impl Store {
                         continue;
                     }
                 }
-                let mut routing_policy = p.clone();
-                routing_policy.runner_ids = vec![runner];
                 let before_routing=t.clone();
                 tx.execute_batch("SAVEPOINT routing_evaluation")?;
-                 let route = (|| {
-                      if !super::routing::prepare_title(&tx, &routing_policy, &mut t, seed.as_ref())? {
-                          return Ok(super::routing::Route::Pending);
-                      }
-                     super::routing::route(&tx, &mut t)
-                 })();
+                  let route = (|| {
+                      super::routing::route(&tx, &mut t)
+                  })();
                 let routed = match route {
                     Ok(route) => route,
                     Err(StoreError::Invalid(reason))
@@ -2235,7 +2232,6 @@ impl Store {
               }
             }
             // Same tick as dispatch, including when all Implementer slots are full.
-            super::routing::advance_queued_titles(&tx, &p)?;
             tx.execute_batch("SAVEPOINT memory_extraction")?;
             match super::memory::tick(&tx, &p, memory_inputs.get(&p.project_id)) {
                 Ok(()) => {}

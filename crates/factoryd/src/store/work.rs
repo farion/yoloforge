@@ -9,20 +9,24 @@ fn scoped_merger_prompt(prompt: &str) -> bool {
 fn requires_synced_runner_receipt(role: &str) -> bool {
     // Interactive sessions use their existing checkout rather than requiring
     // an automatic scheduling/sync receipt.
-    !factory_protocol::directs::is_manual_role(role)
+    !factory_protocol::directs::is_manual_role(role) && !super::factory_orchestrator::is_role(role)
 }
 
 fn requires_prepared_workspace(role: &str) -> bool {
     // Both interactive roles use their persistent main checkout. A historical
     // Factory worktree-preparation receipt is not a prerequisite for prompting.
-    !factory_protocol::directs::is_manual_role(role)
+    !factory_protocol::directs::is_manual_role(role) && !super::factory_orchestrator::is_role(role)
 }
 
 #[test]
 fn stateless_chat_starts_without_factory_workspace_preparation() {
     assert!(!requires_prepared_workspace(factory_protocol::directs::ROLE));
     assert!(!requires_prepared_workspace(factory_protocol::releases::AGENT_ROLE));
-    for role in ["", "implementer", "reviewer", "orchestrator", MERGER_ROLE] {
+    for role in ["orchestrator", "orchestrator-question", "orchestrator-memory"] {
+        assert!(!requires_prepared_workspace(role));
+        assert!(!requires_synced_runner_receipt(role));
+    }
+    for role in ["", "implementer", "reviewer", MERGER_ROLE] {
         assert!(requires_prepared_workspace(role), "{role}: Factory execution retains workspace preparation");
     }
     let source = include_str!("directs.rs");
@@ -73,7 +77,7 @@ fn stateless_manual_workspace_admission_does_not_depend_on_automatic_runner_sync
     for role in [factory_protocol::directs::ROLE, factory_protocol::releases::AGENT_ROLE] {
         assert!(!requires_synced_runner_receipt(role));
     }
-    for role in ["", "implementer", "orchestrator", MERGER_ROLE] {
+    for role in ["", "implementer", MERGER_ROLE] {
         assert!(requires_synced_runner_receipt(role));
     }
 }
