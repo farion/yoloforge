@@ -5,7 +5,7 @@ import dev.yoloforge.mobile.ConversationHistory.Message
 
 /** Archive JSON is translated here; excerpts never masquerade as archive revisions. */
 internal object ConversationArchiveTransport {
-    data class Window(val sequence: Long, val before: Long, val complete: Boolean, val messages: List<Message>)
+    data class Window(val sequence: Long, val before: Long, val complete: Boolean, val messages: List<Message>, val orderPending: Boolean = false)
 
     fun path(id: String): String = "/v1/commands/$id"
     fun endpoint(id: String): String = "${path(id)}/archive/window?conversation=true"
@@ -20,21 +20,24 @@ internal object ConversationArchiveTransport {
         } ?: return excerpt(client, id)
         return Window(
             page.optLong("next_after", page.optLong("latest_sequence")),
-            page.optLong("next_before"), complete(page), messages(id, page),
+            page.optLong("next_before"), complete(page), messages(id, page), page.optBoolean("order_pending"),
         )
     }
 
     fun delta(client: Api, id: String, previous: Window): Window {
         var cursor = previous.sequence
         val changes = ArrayList<Message>()
-        val loaded = previous.messages.map { it.value().optString("id") }.toSet()
         while (true) {
             checkCancelled()
             val page = client.request("GET", "${endpoint(id)}&after=$cursor", null)
-            for (row in messages(id, page)) {
-                if (row.position() >= previous.before || row.value().optString("id") in loaded) changes.add(row)
-            }
             val next = page.getLong("next_after")
+            for (row in messages(id, page)) {
+                check(row.sequence() > cursor || next > cursor &&
+                    page.optJSONObject("positions")?.has(row.sequence().toString()) == true) {
+                    "Invalid conversation position update"
+                }
+                changes.add(row)
+            }
             check(next >= cursor && (!page.optBoolean("more_newer") || next != cursor)) {
                 "Conversation cursor did not advance"
             }
@@ -42,6 +45,7 @@ internal object ConversationArchiveTransport {
                 return Window(
                     next, previous.before, complete(page) && next >= page.optLong("latest_sequence"),
                     if (changes.isEmpty()) previous.messages else ConversationHistory.orderedWindow(listOf(previous.messages, changes)),
+                    page.optBoolean("order_pending"),
                 )
             }
             cursor = next
@@ -68,7 +72,8 @@ internal object ConversationArchiveTransport {
             all.add(
                 Message(
                     id, value, sequence, positions?.optLong(sequence.toString(), sequence) ?: sequence,
-                    entry.optLong("captured_unix_ms"),
+                     entry.optLong("captured_unix_ms"),
+                     page.optLong("latest_sequence"),
                 ),
             )
         }

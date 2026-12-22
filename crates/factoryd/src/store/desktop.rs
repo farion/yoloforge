@@ -37,8 +37,7 @@ const CHILD_ARCHIVE_LATEST: &str = "SELECT COALESCE(MAX(latest.sequence),0)
         WHERE command_id=source.command_id AND child_session_id=$2
         ORDER BY sequence DESC LIMIT 1) latest";
 const ROOT_ARCHIVE_AFTER: &str = "SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,
-    (SELECT MIN(m.sequence) FROM archive_messages m
-        WHERE m.command_id=a.command_id AND m.message_id=a.message_id AND m.child_session_id IS NULL)
+    NULL::bigint
     FROM unnest($1::text[]) AS source(command_id)
     CROSS JOIN LATERAL (SELECT command_id,message_id,sequence,sample_revision,captured_unix_ms,estimated_bytes
         FROM archive_messages WHERE command_id=source.command_id AND child_session_id IS NULL AND sequence>$2
@@ -48,12 +47,6 @@ const ROOT_ARCHIVE_BEFORE: &str = "SELECT a.sequence,a.sample_revision,a.capture
     FROM unnest($1::text[]) AS source(command_id)
     CROSS JOIN LATERAL (SELECT sequence,sample_revision,captured_unix_ms,estimated_bytes
         FROM archive_messages WHERE command_id=source.command_id AND child_session_id IS NULL AND sequence<$2
-        ORDER BY sequence DESC LIMIT 33) a
-    ORDER BY a.sequence DESC LIMIT 33";
-const CHILD_ARCHIVE_BEFORE: &str = "SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,a.sequence
-    FROM unnest($1::text[]) AS source(command_id)
-    CROSS JOIN LATERAL (SELECT sequence,sample_revision,captured_unix_ms,estimated_bytes
-        FROM archive_messages WHERE command_id=source.command_id AND child_session_id=$3 AND sequence<$2
         ORDER BY sequence DESC LIMIT 33) a
     ORDER BY a.sequence DESC LIMIT 33";
 
@@ -77,7 +70,7 @@ fn stateless_archive_cursor_uses_command_scoped_index_probes_including_empty_ses
     }
     assert!(ROOT_ARCHIVE_LATEST.contains("child_session_id IS NULL"));
     assert!(CHILD_ARCHIVE_LATEST.contains("child_session_id=$2"));
-    for sql in [ROOT_ARCHIVE_AFTER,ROOT_ARCHIVE_BEFORE,CHILD_ARCHIVE_BEFORE] {
+    for sql in [ROOT_ARCHIVE_AFTER,ROOT_ARCHIVE_BEFORE] {
         assert!(sql.contains("FROM unnest($1::text[])"));
         assert!(sql.contains("WHERE command_id=source.command_id"));
         assert!(sql.contains("CROSS JOIN LATERAL"));
@@ -323,7 +316,7 @@ fn defer_binary(value: &mut serde_json::Value) {
 }
 
 impl Store {
-    /// One current version per message, ordered by first appearance. Revision
+    /// One current version per message, ordered by the native conversation key. Revision
     /// churn from a single streaming tool must not evict the conversation.
     pub fn conversation_window(
         &self,
@@ -341,10 +334,7 @@ impl Store {
 
     fn scoped_conversation_window(&self, id: CommandId, after: Option<u64>, before: Option<u64>, child: Option<&str>) -> Result<factory_protocol::subagents::SubagentWindow> {
         use factory_protocol::subagents::SubagentWindow;
-        if after.is_some() {
-            return Ok(SubagentWindow { history:self.archive_window(id, after, before)?, files:vec![] });
-        }
-        if before.is_some_and(|v| v > i64::MAX as u64) {
+        if after.is_some() && before.is_some() || after.into_iter().chain(before).any(|v| v > i64::MAX as u64) {
             return Err(StoreError::Invalid("Invalid conversation cursor"));
         }
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -364,42 +354,20 @@ impl Store {
         }
         let status = if child.is_none() { super::archive_state_storage::status(&tx, id)? } else { None };
         let sources=if child.is_none() {engineer_archive_sources(&tx,id)?} else {vec![id.to_string()]};
-        let latest_sequence = latest_archive_sequence(&tx,&sources,child)?;
-        let mut stmt = if child.is_some() {
-            tx.prepare(CHILD_ARCHIVE_BEFORE)?
-        } else {
-            tx.prepare("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,m.position FROM archive_messages a
-                JOIN (SELECT message_id,MIN(sequence) position,MAX(sequence) latest FROM archive_messages WHERE command_id=ANY($1::text[])
-                    AND child_session_id IS NULL AND $3::text IS NULL GROUP BY message_id) m ON a.sequence=m.latest
-                WHERE m.position<$2 ORDER BY m.position DESC NULLS LAST LIMIT 33")?
-        };
-        let rows = stmt.query_map(
-            params![sources, before.unwrap_or(i64::MAX as u64),child],
-            |r| {
-                Ok((
-                    r.get::<_, u64>(0)?,
-                    r.get::<_, u64>(1)?,
-                    r.get::<_, u64>(2)?,
-                    r.get::<_, i32>(3)?.max(0) as usize,
-                    r.get::<_, u64>(4)?,
-                ))
-            },
-        )?.collect::<pg::Result<Vec<_>>>()?;
-        let mut chosen = Vec::new();
-        let mut bytes = 0;
-        let mut more = false;
-        let mut oldest = None;
+        let latest_content=latest_archive_sequence(&tx,&sources,child)?;
+        let (rows,latest_sequence)=super::conversation_order::headers(&tx,&sources,child,after,before,latest_content)?;
+        let order_pending=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_order_repairs q
+            JOIN command_agents ca ON COALESCE(ca.continuation_root,ca.command_id)=q.root_id
+            WHERE ca.command_id=ANY($1::text[]) AND q.child_id=$2 AND q.last_error='')",
+            params![sources,child.unwrap_or("")],|r|r.get(0))?;
+        let plan=factory_core::conversation_order::plan_page(rows.into_iter().map(
+            |(sequence,revision,captured,bytes,position,cursor)|factory_core::conversation_order::PageRow {
+                sequence,revision,captured,bytes,position,cursor,
+            }),after,latest_sequence);
+        let chosen=plan.rows.iter().map(|row|(row.sequence,row.revision,row.captured)).collect::<Vec<_>>();
         let mut positions = std::collections::BTreeMap::new();
-        for (sequence, sample_revision, captured_unix_ms, est_len, position) in rows {
-            if chosen.len() >= 32 || (!chosen.is_empty() && bytes + est_len > 8 * 1024 * 1024)
-            {
-                more = true;
-                break;
-            }
-            bytes += est_len;
-            oldest = Some(position);
-            positions.insert(sequence, position);
-            chosen.push((sequence, sample_revision, captured_unix_ms));
+        for row in &plan.rows {
+            positions.insert(row.sequence,row.position);
         }
         let seqs: Vec<u64> = chosen.iter().map(|(s, _, _)| *s).collect();
         let mut bodies = super::structured_storage::archive_messages_by_sequences(&tx, &seqs)?;
@@ -412,7 +380,7 @@ impl Store {
                 message: bodies.remove(&sequence).ok_or(StoreError::Internal)?,
             });
         }
-        entries.reverse();
+        if after.is_none() {entries.reverse();}
         let files=if child.is_some() {
             let root:Option<String>=tx.query_row("SELECT continuation_root FROM command_agents WHERE command_id=$1",
                 [id.to_string()],|r|r.get(0)).optional()?.flatten();
@@ -420,13 +388,14 @@ impl Store {
             super::subagent_assets::page_files(&tx,root,&seqs)?
         } else { vec![] };
         Ok(SubagentWindow { files, history:ArchiveWindow {
+            order_pending,
             status,
             entries,
             positions,
-            next_after: latest_sequence,
-            next_before: if more { oldest } else { None },
+            next_after:plan.next_after,
+            next_before:plan.next_before,
             latest_sequence,
-            more_newer: child.is_some() && before.is_some_and(|cursor| cursor <= latest_sequence),
+            more_newer: after.is_some() && plan.more || child.is_some() && before.is_some(),
         }})
     }
     pub fn event_payload(&self, id: u64) -> Result<FactoryEvent> {
@@ -946,6 +915,7 @@ impl Store {
             None
         };
         Ok(ArchiveWindow {
+            order_pending:false,
             status,
             entries,
             positions,

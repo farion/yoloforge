@@ -888,6 +888,16 @@ impl FactoryClient {
         )
         .await
     }
+    pub async fn pending_archive_order(&self,runner:RunnerId,registration:RegistrationId)
+        ->Result<Option<factory_core::conversation_order::ArchiveOrderRepair>,ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/archive-order",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).send().await).await
+    }
+    pub async fn report_archive_order(&self,runner:RunnerId,registration:RegistrationId,id:CommandId,
+        body:&factory_core::conversation_order::ArchiveOrderReport)->Result<bool,ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/commands/{id}/archive-order",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).json(body).send().await).await
+    }
     pub fn base_url(&self) -> &str {
         &self.base
     }

@@ -32,6 +32,7 @@ mod draft_reset;
 mod direct_cleanup;
 mod subagent_files;
 mod statistics_source;
+mod conversation_order;
 mod archive_blobs;
 mod archive_files;
 mod attach;
@@ -1641,6 +1642,20 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
     let mut next_presence = std::time::Instant::now();
     let mut mcp_probe: Option<lifecycle::Task<()>> = None;
     let mut next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
+    let _order_repair = connected_sync::spawn(connection.clone(), {
+        let (client,args,path)=(client.clone(),args.clone(),journal.path().to_owned());
+        move || {
+            let (client,args,path)=(client.clone(),args.clone(),path.clone());
+            async move {
+                loop {
+                    if let Err(error)=conversation_order::step(&client,&path,&args,registration).await {
+                        eprintln!("Conversation order repair deferred: {error:#}");
+                    }
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+            }
+        }
+    });
     let _project_sync = connected_sync::spawn(connection, {
         let (client, args, journal) = (client.clone(), args.clone(), journal.path().to_owned());
         move || {

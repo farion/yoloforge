@@ -10,7 +10,6 @@ import android.view.View
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.ConversationHistory.currentTurnEnded
 import dev.yoloforge.mobile.ConversationHistory.currentTurnOutcome
-import dev.yoloforge.mobile.ConversationHistory.placeDirectPrompts
 import dev.yoloforge.mobile.ConversationHistory.sources
 import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.IntentFlow.DirectActivity
@@ -339,10 +338,7 @@ internal fun ActivityConversation.renderMessages() {
                 return
             }
             val engineer = direct != null && direct!!.optBoolean("release_agent")
-            val nativeRows: List<ConversationHistory.Message> = if (engineer || integrator)
-                lastMessages
-            else
-                if (direct != null) placeDirectPrompts(lastMessages) else lastMessages
+            val nativeRows = lastMessages
             val timeline = if (engineer) ProjectAutomation.withNativeScripts(
                 automation,
                 nativeRows

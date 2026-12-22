@@ -30,6 +30,72 @@ mod indexed_context_tests {
     use super::*;
 
     #[test]
+    fn native_order_pending_keeps_completed_archives_on_the_existing_catchup_lane() {
+        let mut app=crate::tests::fixture();
+        let snapshot=app.snapshot.as_ref().unwrap().clone();
+        let command=snapshot.commands[0].clone();
+        app.view_intent_run(snapshot.tickets[0].id,Some(command.id));
+        let tab=&mut app.tabs[0];
+        tab.initialized.insert(command.id);
+        tab.cursors.insert(command.id,100);
+        tab.statuses.insert(command.id,ArchiveStatus {session_id:command.session_id(),revision:1,
+            captured_unix_ms:1,final_scan_complete:true});
+        tab.archive_order_pending.insert(command.id);
+        tab.next_poll=Instant::now();
+        app.poll_tabs();
+        let (request,mode)=app.tabs[0].loading[&command.id];
+        assert_eq!(mode,ArchiveRead::Newer(100));
+        app.backend.emit_for_test(Event::Archive(command.id,request,mode,Ok(Box::new(ArchiveWindow {
+            status:Some(ArchiveStatus {session_id:command.session_id(),revision:1,
+                captured_unix_ms:1,final_scan_complete:true}),
+            entries:vec![],positions:BTreeMap::new(),next_after:200,next_before:None,latest_sequence:200,
+            more_newer:false,order_pending:false,
+        }))));
+        app.receive();
+        assert!(app.tabs[0].statuses[&command.id].final_scan_complete);
+        assert!(!app.tabs[0].archive_order_pending.contains(&command.id));
+        app.tabs[0].next_poll=Instant::now();
+        app.poll_tabs();
+        assert!(!app.tabs[0].loading.contains_key(&command.id));
+    }
+
+    #[test]
+    fn native_order_repairs_use_update_cursors_not_content_sequences_or_older_anchor_numbers() {
+        let mut app=crate::tests::fixture();
+        let snapshot=app.snapshot.as_ref().unwrap().clone();
+        let command=snapshot.commands[0].clone();
+        app.view_intent_run(snapshot.tickets[0].id,Some(command.id));
+        let row=|id:&str,sequence,kind:&str|ArchivedMessage {sequence,sample_revision:1,captured_unix_ms:1,
+            message:serde_json::json!({"id":id,"type":kind,"text":id})};
+        let receive=|app:&mut App,request,mode,entries,positions,after,before| {
+            app.tabs[0].loading.insert(command.id,(request,mode));
+            app.backend.emit_for_test(Event::Archive(command.id,request,mode,Ok(Box::new(ArchiveWindow {
+                status:None,entries,positions,next_after:after,next_before:before,latest_sequence:after,more_newer:false,order_pending:false,
+            }))));
+            app.receive();
+            assert!(!app.tabs[0].archive_errors.contains_key(&command.id));
+        };
+        receive(&mut app,1,ArchiveRead::Latest,vec![row("new",1,"user"),row("reply",2,"assistant")],
+            BTreeMap::from([(1,1),(2,2)]),100,Some(1));
+        // The metadata update references old content, so its body sequence is
+        // below the forward cursor. Positions must still be replaced.
+        receive(&mut app,2,ArchiveRead::Newer(100),
+            vec![row("old",3,"user"),row("new",1,"user"),row("reply",2,"assistant")],
+            BTreeMap::from([(3,0),(1,47),(2,49)]),200,None);
+        assert_eq!(app.tabs[0].message_positions["new"],47);
+        let ordered=crate::conversation::ordered_messages(app.tabs[0].archives[&command.id].iter()
+            .map(|entry|(command.id,entry.clone())),false,Some(&app.tabs[0].message_positions));
+        assert_eq!(ordered.iter().map(|(_,e)|e.message["id"].as_str().unwrap()).collect::<Vec<_>>(),["old","new","reply"]);
+        receive(&mut app,4,ArchiveRead::Older(Some(1)),vec![row("new",1,"user")],
+            BTreeMap::from([(1,1)]),150,Some(3));
+        assert_eq!(app.tabs[0].message_positions["new"],47,"a delayed page cannot undo a later position observation");
+        receive(&mut app,3,ArchiveRead::Older(Some(1)),vec![row("old",3,"user")],
+            BTreeMap::from([(3,0)]),300,Some(3));
+        assert_eq!(app.tabs[0].cursors[&command.id],200,"older pages must not consume forward updates");
+        assert_eq!(app.tabs[0].older_cursors[&command.id],3,"history anchors are identities, not ordered counters");
+    }
+
+    #[test]
     fn historical_implementer_keeps_receiving_the_final_native_archive() {
         let mut app = crate::tests::fixture();
         let snapshot = app.snapshot.as_ref().unwrap().clone();
@@ -62,12 +128,12 @@ mod indexed_context_tests {
                 ArchivedMessage { sequence: 3, sample_revision: 2, captured_unix_ms: 2,
                     message: serde_json::json!({"id":"native-idle","type":"idle","outcome":"succeeded"}) },
             ],
-            positions: BTreeMap::from([(2, 1), (3, 3)]),
+            positions: BTreeMap::from([(2, 1), (3, 3)]),order_pending:false,
             next_after: 3, latest_sequence: 3, next_before: None, more_newer: false,
         }))));
         app.receive();
         assert_eq!(app.tabs[0].archives[&command.id][0].message, tool("completed"));
-        assert!(crate::conversation::current_turn_ended(&app.tabs[0].archives[&command.id]));
+        assert!(crate::conversation::current_turn_ended(&app.tabs[0].archives[&command.id],Some(&app.tabs[0].message_positions)));
         assert_eq!(app.tabs[0].cursors[&command.id], 3);
         app.tabs[0].next_poll = Instant::now();
         app.poll_tabs();
@@ -375,7 +441,7 @@ mod indexed_context_tests {
             entries:vec![ArchivedMessage {sequence:40,sample_revision:1,captured_unix_ms:1,
                 message:serde_json::json!({"id":"previous-answer","type":"assistant","text":"Bisherige Diskussion"})}],
             positions:BTreeMap::from([(40,40)]),next_after:40,next_before:Some(40),
-            latest_sequence:40,more_newer:false,
+            latest_sequence:40,more_newer:false,order_pending:false,
         }))));
         app.receive();
         assert_eq!(app.tabs[0].archives[&root].len(),1);
@@ -660,6 +726,8 @@ pub struct SessionTab {
     pub selected_execution: Option<CommandId>,
     pub initialized: BTreeSet<CommandId>,
     pub message_positions: BTreeMap<String, u64>,
+    pub position_observed_at: BTreeMap<String,u64>,
+    pub archive_order_pending: BTreeSet<CommandId>,
     pub root: CommandId,
     pub project: ProjectId,
     pub title: String,
@@ -1849,6 +1917,8 @@ impl App {
             selected_execution: None,
             initialized: BTreeSet::new(),
             message_positions: BTreeMap::new(),
+            position_observed_at: BTreeMap::new(),
+            archive_order_pending: BTreeSet::new(),
             root,
             project,
             title,
@@ -3163,6 +3233,8 @@ impl App {
                             tab.question_details_failed=false;
                             tab.initialized.clear();
                             tab.message_positions.clear();
+                            tab.position_observed_at.clear();
+                            tab.archive_order_pending.clear();
                             tab.cursors.clear();
                             tab.older_cursors.clear();
                             tab.older_requested = false;
@@ -4317,11 +4389,10 @@ impl App {
                             let valid_cursor = match mode {
                                 ArchiveRead::Newer(after) => p.next_before.is_none() && p.next_after >= after
                                     && (!p.more_newer || p.next_after > after)
-                                    && p.entries.iter().all(|e| e.sequence > after),
+                                    && p.entries.iter().all(|e|e.sequence>after
+                                        || p.next_after>after && p.positions.contains_key(&e.sequence)),
                                 ArchiveRead::Older(Some(before)) => !p.more_newer
-                                    && p.next_before.is_none_or(|next| next > 0 && next < before)
-                                    && p.entries.iter().all(|e| p.positions.get(&e.sequence)
-                                        .copied().or(tab.show_versions.then_some(e.sequence)).is_none_or(|pos| pos < before)),
+                                    && p.next_before.is_none_or(|next| next > 0 && next != before),
                                 _ => !p.more_newer && p.next_before != Some(0),
                             };
                             if !valid_cursor || p.entries.iter().any(|e| e.sequence == 0 || e.sample_revision == 0)
@@ -4353,6 +4424,8 @@ impl App {
                                 // An older page can observe a newer server revision. Never advance
                                 // the forward cursor (or conclude the live scan) from that page.
                                 if !matches!(mode, ArchiveRead::Older(Some(_))) {
+                                    if p.order_pending {tab.archive_order_pending.insert(id);}
+                                    else {tab.archive_order_pending.remove(&id);}
                                     tab.cursors.insert(id, p.next_after);
                                     if p.more_newer { tab.next_poll = Instant::now(); }
                                     if let Some(status) = &p.status {
@@ -4367,15 +4440,12 @@ impl App {
                                     let message_id =
                                         entry.message["id"].as_str().unwrap_or("").to_string();
                                     let position = p.positions.get(&entry.sequence).copied().unwrap_or(entry.sequence);
-                                    if !tab.show_versions && matches!(mode, ArchiveRead::Newer(_))
-                                        && tab.older_cursors.get(&id).is_some_and(|before| position < *before)
-                                        && !values.iter().any(|old| old.message["id"] == message_id) {
-                                        continue;
+                                    // A position repair can arrive with the SAME content
+                                    // revision. It is not a new message or a minimum cursor.
+                                    if !tab.show_versions && tab.position_observed_at.get(&message_id).is_none_or(|seen|*seen<=p.latest_sequence) {
+                                        tab.message_positions.insert(message_id.clone(),position);
+                                        tab.position_observed_at.insert(message_id.clone(),p.latest_sequence);
                                     }
-                                    tab.message_positions
-                                        .entry(message_id.clone())
-                                        .and_modify(|v| *v = (*v).min(position))
-                                        .or_insert(position);
                                     if first_load {
                                         values.push(std::sync::Arc::new(entry));
                                         continue;
@@ -4899,7 +4969,8 @@ impl App {
             let integration = tab.showing_intent_integrator(Some(snapshot));
             let mut commands = tab.archive_sources(snapshot).into_iter().enumerate().filter_map(|(i, id)|
                 ((integration || i == 0 || tab.initialized.contains(&id)) && !tab.loading.contains_key(&id)
-                    && !tab.statuses.get(&id).is_some_and(|s| s.final_scan_complete)).then_some(id)
+                    && (tab.archive_order_pending.contains(&id)
+                        || !tab.statuses.get(&id).is_some_and(|s| s.final_scan_complete))).then_some(id)
             ).collect::<Vec<_>>();
             if !commands.is_empty() {
                 let count = commands.len();

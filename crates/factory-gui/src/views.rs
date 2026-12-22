@@ -3506,7 +3506,7 @@ impl App {
                 *execution == Some(command.id) && prompt.native_message_id.as_ref()
                     .is_some_and(|id| !tab.message_positions.contains_key(id))
             });
-        !queued_followup && tab.archives.get(&command.id).is_some_and(|entries| conversation::current_turn_ended(entries))
+        !queued_followup && tab.archives.get(&command.id).is_some_and(|entries| conversation::current_turn_ended(entries,Some(&tab.message_positions)))
     }
 
     fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
@@ -3763,9 +3763,6 @@ impl App {
             .flat_map(|(id, values)| values.iter().map(move |entry| (*id, entry.clone()))),
             tab.show_versions, Some(&tab.message_positions));
         if !tab.show_versions {
-            if direct.as_ref().is_some_and(|d| !d.release_agent) {
-                conversation::place_direct_prompts(&mut entries);
-            }
             conversation::fold_turn_outcomes(&mut entries);
             conversation::fold_publication_into_footer(&mut entries, self.snapshot.as_deref());
             if let Some(snapshot) = self.snapshot.as_deref().filter(|_| integrator.is_none()) {

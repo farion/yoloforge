@@ -41,6 +41,7 @@ mod continuity;
 pub use interactive::{interactive_turn, InteractiveTurn};
 mod live_output;
 mod statistics;
+mod conversation_order;
 pub use statistics::NativeStatisticsPage;
 pub use live_output::LiveOutput;
 
@@ -776,7 +777,7 @@ impl OpenCodeClient {
             bytes.extend_from_slice(&chunk);
         }
         let value: serde_json::Value = serde_json::from_slice(&bytes)?;
-        let messages = value["data"]
+        let mut messages = value["data"]
             .as_array()
             .context("Archive messages missing")?
             .clone();
@@ -793,6 +794,7 @@ impl OpenCodeClient {
             next.as_deref() != cursor || next.is_none(),
             "Archive cursor did not advance"
         );
+        self.attach_positions(session,&mut messages).await?;
         Ok((messages, next))
     }
     /// Newest page only; return oldest-to-newest for display. Never interpret a failed read as empty.

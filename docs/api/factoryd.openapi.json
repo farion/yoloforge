@@ -19536,6 +19536,233 @@
         }
       }
     },
+    "/v1/runners/{runner}/archive-order": {
+      "get": {
+        "operationId": "get_v1_runners_runner_archive_order",
+        "tags": [
+          "archive_routes"
+        ],
+        "summary": "Pending order",
+        "description": "Implemented by `archive_routes::pending_order` in `crates/factoryd/src/archive_routes.rs`.",
+        "x-rust-handler": "archive_routes::pending_order",
+        "x-rust-source": "crates/factoryd/src/archive_routes.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/core.conversation_order.ArchiveOrderRepair"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runners/{runner}/commands/{id}/archive-order": {
+      "post": {
+        "operationId": "post_v1_runners_runner_commands_id_archive_order",
+        "tags": [
+          "archive_routes"
+        ],
+        "summary": "Report order",
+        "description": "Implemented by `archive_routes::report_order` in `crates/factoryd/src/archive_routes.rs`.",
+        "x-rust-handler": "archive_routes::report_order",
+        "x-rust-source": "crates/factoryd/src/archive_routes.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/core.conversation_order.ArchiveOrderReport"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/commands/{id}/subagent-assets/{hash}/{offset}": {
       "get": {
         "operationId": "get_v1_commands_id_subagent_assets_hash_offset",
@@ -36577,6 +36804,61 @@
         ],
         "x-rust-source": "crates/factory-core/src/archive_files.rs"
       },
+      "core.conversation_order.ArchiveOrderRepair": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "$ref": "#/components/schemas/core.CommandId"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "message_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "command_id",
+          "session_id",
+          "message_ids"
+        ],
+        "x-rust-source": "crates/factory-core/src/conversation_order.rs"
+      },
+      "core.conversation_order.ArchiveOrderReport": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "positions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "captured_order": {
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "x-rust-source": "crates/factory-core/src/conversation_order.rs"
+      },
       "core.images.PromptFile": {
         "type": "object",
         "properties": {
@@ -41019,6 +41301,9 @@
       "protocol.desktop.ArchiveWindow": {
         "type": "object",
         "properties": {
+          "order_pending": {
+            "type": "boolean"
+          },
           "status": {
             "anyOf": [
               {

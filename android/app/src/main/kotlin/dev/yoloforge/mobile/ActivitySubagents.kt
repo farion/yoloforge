@@ -147,7 +147,7 @@ internal fun MainActivity.readSubagentPage(
     readSubagentData(path, Consumer { reply ->
         target.removeAllViews()
         val next = reply!!.optLong("next_before")
-        if (next > 0 && (before == 0L || next < before)) button(
+        if (next > 0 && (before == 0L || next != before)) button(
             target,
             "Ältere Einträge laden …",
             Runnable { readSubagentPage(command, child, target, next) })

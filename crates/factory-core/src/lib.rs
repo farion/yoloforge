@@ -103,6 +103,7 @@ pub struct Compaction {
 pub fn compaction_message_id(id: RequestId) -> String {
     format!("msg_factory_compact_{}", id.0.simple())
 }
+pub mod conversation_order;
 
 /// Untruncated projected OpenCode messages, optionally augmented with bounded file snapshots.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
