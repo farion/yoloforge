@@ -6,6 +6,40 @@ pub(super) fn model(db: &Connection, root: CommandId) -> Result<Option<ModelSele
         [root.to_string()], |r| Ok(ModelSelection { access_id:r.get(0)?, model_id:r.get(1)? })).optional()?)
 }
 
+fn selected_model(spec: &AgentSpec, selected: Option<ModelSelection>) -> ModelSelection {
+    selected.unwrap_or_else(|| ModelSelection {
+        access_id: spec.profile.provider_id.clone(), model_id: spec.profile.model_id.clone(),
+    })
+}
+
+/// Continuing a native session preserves its current model, not the Intent's
+/// original assignment pin. A user-selected session override takes precedence.
+pub(super) fn continuation_model(db: &Connection, command: &RunnerCommand) -> Result<ModelSelection> {
+    let spec = command.agent_spec.as_ref().ok_or(StoreError::WorkConflict)?;
+    Ok(selected_model(spec, model(db, command.session_root())?))
+}
+
+#[test]
+fn stateless_rework_preserves_yolo_702_session_model_instead_of_original_intent_pin() {
+    let mut spec: AgentSpec = serde_json::from_value(serde_json::json!({
+        "prompt":"Continue", "profile":ExecutionProfile {
+            provider_id:"factory-openai".into(), model_id:"gpt-6.1-sol".into(),
+            ..ExecutionProfile::default()
+        }
+    })).unwrap();
+    let original = ModelSelection { access_id:"factory-google".into(), model_id:"gemini-4-carbon".into() };
+    let current = ModelSelection { access_id:"factory-openai".into(), model_id:"gpt-6.1-sol".into() };
+    // The successful manual turn changed the model; a later automatic turn must
+    // use that model even when the Intent still has its original assignment.
+    assert_eq!(selected_model(&spec, None), current);
+    assert_ne!(selected_model(&spec, None), original);
+    // Settings also apply before the first turn with the new model has run.
+    spec.profile.provider_id = original.access_id.clone();
+    spec.profile.model_id = original.model_id.clone();
+    assert_eq!(selected_model(&spec, Some(current.clone())), current);
+    assert_eq!(selected_model(&spec, None), original);
+}
+
 fn optional(db: &Connection, root: CommandId) -> Result<Option<Vec<String>>> {
     if !db.query_row("SELECT EXISTS(SELECT 1 FROM session_mcp_overrides WHERE root_id=$1)",
         [root.to_string()], |r| r.get::<_, bool>(0))? { return Ok(None); }
@@ -57,9 +91,7 @@ fn options(tx: &Connection, command: &RunnerCommand, project: ProjectId) -> Resu
             spec.local_mcps.iter().any(|m| m.id == *id) || spec.remote_mcps.iter().any(|m| m.id == *id)).collect(),
     };
     Ok(SessionOptions {
-        model: model(tx,root)?.unwrap_or_else(|| ModelSelection {
-            access_id:spec.profile.provider_id.clone(), model_id:spec.profile.model_id.clone(),
-        }),
+        model: continuation_model(tx, command)?,
         optional_mcps,
         mcp_editable: !spec.read_only && !spec.discussion && spec.role != MERGER_ROLE,
     })

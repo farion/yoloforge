@@ -1,5 +1,4 @@
 use super::*;
-use factory_protocol::models::ModelSelection;
 
 fn defer_turn(previous_busy: bool, capacity_available: bool) -> bool {
     previous_busy || !capacity_available
@@ -561,10 +560,7 @@ impl Store {
             take_over(tx, &previous, &owner, &mut ticket)?;
         }
         let spec = previous.agent_spec.as_ref().ok_or(StoreError::Internal)?;
-        let model = super::session_options::model(tx, root)?.unwrap_or_else(|| ModelSelection {
-            access_id: spec.profile.provider_id.clone(),
-            model_id: spec.profile.model_id.clone(),
-        });
+        let model = super::session_options::continuation_model(tx, &previous)?;
         let skills = super::skills::selected(tx, owner.project_id)?
             .for_session_prompt(spec)
             .ok_or(StoreError::Invalid("Previous session skills are no longer available"))?;

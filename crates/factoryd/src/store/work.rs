@@ -948,8 +948,9 @@ impl Store {
                 if super::termination::load(tx, parent.id)?.is_some() {
                     return Err(StoreError::WorkConflict);
                 }
-                let settings_root = (direct || manual_turn || project_merger).then(|| parent.session_root());
-                let model_override = settings_root.map(|root|super::session_options::model(tx,root)).transpose()?.flatten();
+                // Session settings apply to automatic rework as well as manual
+                // turns; both continue the same native session.
+                let model_override = super::session_options::model(tx,parent.session_root())?;
                 if !(can_continue_after(&parent, direct || intent_recovery || project_merger)
                         || deferred && matches!(parent.state, CommandState::Pending | CommandState::Accepted))
                     || parent.runner_id != owner.runner_id
@@ -958,11 +959,10 @@ impl Store {
                         .agent_spec
                         .as_ref()
                         .is_none_or(|s| {
-                             // Optional integrations may disappear without
-                             // invalidating the native session continuation.
-                            let mut prior = s.profile.clone();
-                            if let Some(model) = &model_override {super::models::apply(&mut prior, model);}
-                             prior != project.profile || !repo_skills.can_continue(s)
+                            // Optional integrations may disappear without
+                            // invalidating the native session continuation.
+                            !continuation_profile_matches(&s.profile, &project.profile, model_override.as_ref())
+                                || !repo_skills.can_continue(s)
                         })
                 {
                     return Err(StoreError::WorkConflict);
@@ -1448,6 +1448,33 @@ impl Store {
         }
         result
     }
+}
+
+fn continuation_profile_matches(
+    previous: &ExecutionProfile, next: &ExecutionProfile,
+    selected: Option<&factory_protocol::models::ModelSelection>,
+) -> bool {
+    let mut previous = previous.clone();
+    if let Some(model) = selected { super::models::apply(&mut previous, model); }
+    previous == *next
+}
+
+#[test]
+fn stateless_rework_admits_session_model_override_without_relaxing_profile_checks() {
+    let previous = ExecutionProfile {
+        provider_id: "factory-google".into(), model_id: "gemini-4-carbon".into(),
+        ..ExecutionProfile::default()
+    };
+    let selected = factory_protocol::models::ModelSelection {
+        access_id: "factory-openai".into(), model_id: "gpt-6.1-sol".into(),
+    };
+    let mut next = previous.clone();
+    super::models::apply(&mut next, &selected);
+    assert!(continuation_profile_matches(&previous, &next, Some(&selected)));
+    assert!(!continuation_profile_matches(&previous, &next, None));
+    assert!(continuation_profile_matches(&next, &next, None));
+    next.test_command = "different toolchain configuration".into();
+    assert!(!continuation_profile_matches(&previous, &next, Some(&selected)));
 }
 
 pub(super) fn can_continue_after(parent: &RunnerCommand, recover_failed: bool) -> bool {

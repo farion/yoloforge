@@ -889,7 +889,7 @@ pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -
         }
         let goal = format!("{}\nChronologische Nutzervorgaben (spätere Korrekturen haben Vorrang):\n{}",
             embedded_prompt!("implementer/rework-current-goal.md"), user_directions(tx, &previous)?);
-        let pins = super::models::ticket(tx, ticket.id)?;
+        let model = super::session_options::continuation_model(tx, &previous)?;
         let skills = super::skills::for_ticket(tx, ticket.id, project)?;
         let mcps = super::mcp::for_ticket(tx, ticket.id, project)?;
         tx.execute_batch("SAVEPOINT priority_rework")?;
@@ -901,7 +901,7 @@ pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -
             request_id: RequestId::new(), expected_revision: owner.revision,
             kind: CommandKind::RunAgent,
             prompt: Some(embedded_prompt!("implementer/review-rework.md", goal = goal, followup = followup)),
-        }, Some(previous.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), None, false, Some(&ticket.key));
+        }, Some(previous.id), "", Some(&model), Some((&skills, &mcps)), None, false, Some(&ticket.key));
         match result {
             Ok(mut command) => {
                 command.agent_spec.as_mut().ok_or(StoreError::Internal)?.user_prompt = Some(String::new());
