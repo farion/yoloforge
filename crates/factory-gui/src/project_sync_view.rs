@@ -667,10 +667,11 @@ fn summary(app: &App) -> Status {
     if state.is_some_and(|s| !s.conflict.is_empty())
         || rows.iter().any(|r| r.status == Status::Retrying) { return Status::Retrying; }
     if rows.iter().any(|row| row.connected && row.status == Status::Queued) { return Status::Queued; }
-    if rows.iter().any(|row| row.connected && row.status == Status::Unknown) { return Status::Unknown; }
-    if local_copy_behind(app,project) {return Status::LocalBehind;}
+    // A concrete pending upload is more informative than a passive checkout wait.
     if state.is_some_and(|s| s.local_targets.local_changes)
         || local_phase == Some(wire::TargetPhase::LocalChanges) { return Status::LocalChanges; }
+    if rows.iter().any(|row| row.connected && row.status == Status::Unknown) { return Status::Unknown; }
+    if local_copy_behind(app,project) {return Status::LocalBehind;}
     if local_phase == Some(wire::TargetPhase::Current)
         && app.local_copy_status.get(&project).and_then(|copy| copy.commit.as_ref()) != state.and_then(|s| s.head.as_ref()) {
         return Status::Unknown;
@@ -1594,7 +1595,7 @@ mod tests {
             name:"Desktop".into(),path:"/checkout".into(),commit:Some("b".repeat(40)),
             phase:wire::TargetPhase::LocalChanges,
         });
-        assert_eq!(summary(&app),Status::LocalBehind);
+        assert_eq!(summary(&app),Status::LocalChanges);
         for size in [egui::vec2(820.0,720.0),egui::vec2(1440.0,1000.0)] {
             for page in [Page::Tasks,Page::Synchronization] {
                 app.set_page(page);
@@ -1607,7 +1608,7 @@ mod tests {
                     if t.galley.job.text==crate::tr!("Lokale Kopie nicht synchron") && menu.contains(t.pos))));
                 assert!(!shows(&output,crate::tr!("Lokale Kopie nicht synchron")));
                 assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)
-                    if t.galley.job.text==egui_phosphor::regular::CLOCK && menu.contains(t.pos))));
+                    if t.galley.job.text==egui_phosphor::regular::BOX_ARROW_UP && menu.contains(t.pos))));
             }
         }
         app.local_copy_status.get_mut(&project).unwrap().commit=Some("a".repeat(40));
@@ -1616,7 +1617,7 @@ mod tests {
         assert_eq!(summary(&app),Status::Current);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap()
             .local_targets=wire::LocalTargetActivity {waiting:1,local_changes:true,..Default::default()};
-        assert_eq!(summary(&app),Status::LocalBehind,"Other desktops must also report the outstanding checkout");
+        assert_eq!(summary(&app),Status::LocalChanges,"Other desktops must also report the pending upload");
     }
 
     fn frame(app: &mut App, size: egui::Vec2, events: Vec<egui::Event>) -> egui::FullOutput {
@@ -1977,7 +1978,7 @@ mod tests {
             name: "Desktop".into(), path: "/checkout".into(), commit: Some("b".repeat(40)),
             phase: wire::TargetPhase::LocalChanges,
         });
-        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, AMBER));
+        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::BOX_ARROW_UP, AMBER));
         app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Unavailable;
         assert!(contains(&draw(&app, 0.0), warning, crate::app::PURPLE));
         app.local_copy_status.remove(&project);
@@ -1990,7 +1991,7 @@ mod tests {
 
         let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets;
         *targets = wire::LocalTargetActivity {waiting: 1, local_changes: true, ..Default::default()};
-        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, AMBER));
+        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::BOX_ARROW_UP, AMBER));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets.blocked = true;
         assert!(contains(&draw(&app, 0.0), warning, crate::app::PURPLE));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets = Default::default();
@@ -2059,14 +2060,14 @@ mod tests {
             name: "Desktop".into(), path: "/checkout".into(), commit: Some("b".repeat(40)),
             phase: wire::TargetPhase::LocalChanges,
         });
-        assert_eq!(summary(&app), Status::LocalBehind);
+        assert_eq!(summary(&app), Status::LocalChanges);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.waiting = 1;
-        assert_eq!(summary(&app), Status::LocalBehind);
+        assert_eq!(summary(&app), Status::LocalChanges);
         let state = Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
         state.integration.working = true;
-        assert_eq!(summary(&app), Status::LocalBehind);
+        assert_eq!(summary(&app), Status::LocalChanges);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.blocked = true;
-        assert_eq!(summary(&app), Status::LocalBehind);
+        assert_eq!(summary(&app), Status::LocalChanges);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets.blocked = true;
         assert_eq!(summary(&app), Status::NeedsInput);
         assert_eq!(Status::NeedsInput.color(), crate::app::PURPLE);
@@ -2077,7 +2078,9 @@ mod tests {
         snapshot.project_sync.get_mut(&project).unwrap().local_targets.blocked = false;
         snapshot.project_sync.get_mut(&project).unwrap().integration = Default::default();
         snapshot.runners[0].project_sync_status.get_mut(&project).unwrap().confirmed = false;
-        assert_eq!(summary(&app), Status::Unknown, "A waiting Runner outranks a pending local upload");
+        assert_eq!(summary(&app), Status::LocalChanges, "A pending upload is more informative than a missing runner receipt");
+        app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Current;
+        assert_eq!(summary(&app), Status::Unknown);
     }
 
     #[test]

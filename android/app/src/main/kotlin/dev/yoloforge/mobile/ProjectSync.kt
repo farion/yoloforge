@@ -117,9 +117,10 @@ internal class ProjectSync private constructor(
             flag(copies, "working") || rows.any { it.status == Status.RUNNING } -> Status.RUNNING
             conflict || rows.any { it.status == Status.RETRYING } -> Status.RETRYING
             rows.any { it.connected && it.status == Status.QUEUED } -> Status.QUEUED
+            // A concrete pending upload is more informative than a passive checkout wait.
+            flag(copies, "local_changes") -> Status.LOCAL_CHANGES
             rows.any { it.connected && it.status == Status.UNKNOWN } -> Status.UNKNOWN
             (copies?.optLong("waiting") ?: 0) > 0 -> Status.LOCAL_BEHIND
-            flag(copies, "local_changes") -> Status.LOCAL_CHANGES
             head.isNotEmpty() && rows.filter { it.connected }.all { it.status == Status.CURRENT } -> Status.CURRENT
             else -> Status.UNKNOWN
         }
