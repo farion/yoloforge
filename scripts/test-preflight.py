@@ -235,6 +235,34 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(preflight.integration_step(preflight.integration_contracts, root, {}), 1)
                 run.assert_not_called()
 
+    def test_build_cache_is_ignored_without_hiding_source(self):
+        import subprocess
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as raw:
+            checkout = Path(raw)
+            env = preflight.check_environment()
+            subprocess.run(["git", "init", "--quiet"], cwd=checkout, env=env, check=True)
+            (checkout / ".gitignore").write_bytes((root / ".gitignore").read_bytes())
+            paths = [".build-cache/tools/python/python.exe",
+                     ".build-cache/chat-reference-tests/debug/build/dependency/out/lib.rlib",
+                     "crates/factoryd/src/lib.rs", "scripts/preflight.py"]
+            result = subprocess.run(
+                ["git", "-c", "core.excludesFile=", "check-ignore", "--no-index", "--stdin"],
+                input="\n".join(paths) + "\n", text=True, capture_output=True,
+                cwd=checkout, env=env, check=True)
+            self.assertEqual(result.stdout.splitlines(), paths[:2])
+
+    def test_integration_rejects_tracked_build_cache_even_when_missing_on_disk(self):
+        for name in (".build-cache", ".build-cache/tools/python/python.exe",
+                     ".build-cache/chat-reference-tests/debug/build/dependency/out/lib.rlib"):
+            with self.subTest(name=name), \
+                 patch.object(preflight.subprocess, "check_output",
+                              return_value=name.encode() + b"\0"), \
+                 patch("sys.stdout", new_callable=io.StringIO) as log:
+                self.assertEqual(
+                    preflight.integration_step(preflight.integration_contracts, Path("."), {}), 1)
+                self.assertIn("generated build cache must not be tracked", log.getvalue())
+
     def test_integration_missing_executable_is_a_tooling_error(self):
         with patch.object(preflight.subprocess, "check_output", side_effect=FileNotFoundError("git")), \
              patch("sys.stdout", new_callable=io.StringIO) as log:

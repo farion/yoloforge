@@ -190,6 +190,9 @@ def integration_contracts(source, env):
     tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=source, env=env)
     manifests = {}
     for name in tracked.decode().split("\0"):
+        if name == ".build-cache" or name.startswith(".build-cache/"):
+            raise ValueError(f"{name}: generated build cache must not be tracked; "
+                             "remove it from the Git index and keep it ignored")
         path = source / name
         if not name or not path.is_file():
             continue
