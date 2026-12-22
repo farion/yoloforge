@@ -177,6 +177,7 @@ internal object ProviderUsage {
             "cloud_api_disabled" -> text.append("\nDie Cloud Monitoring API ist für die Abfrage nicht aktiviert. Aktiviere sie im Zielprojekt und gegebenenfalls im Projekt des Service Accounts.")
             "cloud_resource_not_found" -> text.append("\nGoogle Cloud findet das angefragte Projekt oder die Metrik nicht (HTTP 404). Verwende die technische Projekt-ID, nicht den Anzeigenamen.")
             "cloud_invalid_request" -> text.append("\nGoogle Cloud hat die Monitoring-Abfrage abgelehnt (HTTP 400). Prüfe zuerst die technische Projekt-ID. Bei korrekter ID muss die Factory-Abfrage korrigiert werden.")
+            "cloud_billing_required" -> text.append("\nGoogle verlangt für das Lesen der Monitoring-Messwerte ein aktiviertes Abrechnungskonto. Das kann auch die Gemini-Nutzung dieses Projekts kostenpflichtig machen. Ohne Abrechnung die Kontingente in Google AI Studio ansehen.")
             else -> if (online && remaining(row, now, true) == null) text.append("\nKontingent wird aktualisiert.")
         }
         if (!row.isNull("checked_unix_ms")) text.append("\nAktualisiert: ").append(time(row.optLong("checked_unix_ms")))

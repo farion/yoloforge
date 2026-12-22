@@ -123,6 +123,7 @@ pub(crate) fn issue_text(issue:UsageIssue,provider:&str) -> &'static str {
         UsageIssue::CloudApiDisabled=>crate::tr!("Die Cloud Monitoring API ist für die Abfrage nicht aktiviert. Aktiviere sie im Zielprojekt und gegebenenfalls im Projekt des Service Accounts."),
         UsageIssue::CloudResourceNotFound=>crate::tr!("Google Cloud findet das angefragte Projekt oder die Metrik nicht (HTTP 404). Verwende die technische Projekt-ID, nicht den Anzeigenamen."),
         UsageIssue::CloudInvalidRequest=>crate::tr!("Google Cloud hat die Monitoring-Abfrage abgelehnt (HTTP 400). Prüfe zuerst die technische Projekt-ID. Bei korrekter ID muss die Factory-Abfrage korrigiert werden."),
+        UsageIssue::CloudBillingRequired=>crate::tr!("Google verlangt für das Lesen der Monitoring-Messwerte ein aktiviertes Abrechnungskonto. Das kann auch die Gemini-Nutzung dieses Projekts kostenpflichtig machen. Ohne Abrechnung die Kontingente in Google AI Studio ansehen."),
     }
 }
 

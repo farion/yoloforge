@@ -134,6 +134,8 @@ fn stateless_google_monitoring_preserves_actionable_error_categories_without_ups
         (StatusCode::BAD_REQUEST,Value::Null,UsageIssue::CloudInvalidRequest),
         (StatusCode::UNAUTHORIZED,Value::Null,UsageIssue::AuthenticationRequired),
         (StatusCode::TOO_MANY_REQUESTS,Value::Null,UsageIssue::RequestFailed),
+        (StatusCode::FORBIDDEN,json!({"error":{"message":"This API method requires billing to be enabled. Please enable billing on project #not-public then retry."}}),UsageIssue::CloudBillingRequired),
+        (StatusCode::FORBIDDEN,json!({"error":{"details":[{"reason":"BILLING_DISABLED"}]}}),UsageIssue::CloudBillingRequired),
     ] {
         let error=monitoring_error(status,&body);
         assert_eq!(error,expected);

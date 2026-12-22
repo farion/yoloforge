@@ -293,11 +293,18 @@ async fn load_quotas_at(client:&reqwest::Client,base:&str,project:&str,access:&s
 }
 
 fn monitoring_error(status:StatusCode,body:&Value) -> UsageIssue {
-    // Only known structured reason codes leave the adapter. Upstream messages
+    // Only known error categories leave the adapter. Upstream messages
     // may contain URLs, credentials or arbitrary user-controlled text.
     let reasons=body["error"]["details"].as_array().into_iter().flatten()
         .filter_map(|detail|detail["reason"].as_str()).collect::<Vec<_>>();
     if reasons.contains(&"SERVICE_DISABLED") {return UsageIssue::CloudApiDisabled;}
+    // timeSeries.list also returns this billing requirement without ErrorInfo.
+    // Recognize only Google's fixed prefix; never expose its arbitrary message.
+    if reasons.contains(&"BILLING_DISABLED") || reasons.contains(&"PROJECT_BILLING_DISABLED")
+        || (status==StatusCode::FORBIDDEN && body["error"]["message"].as_str()
+            .is_some_and(|m|m.starts_with("This API method requires billing to be enabled."))) {
+        return UsageIssue::CloudBillingRequired;
+    }
     match status {
         StatusCode::UNAUTHORIZED=>UsageIssue::AuthenticationRequired,
         StatusCode::FORBIDDEN=>UsageIssue::CloudPermissionDenied,

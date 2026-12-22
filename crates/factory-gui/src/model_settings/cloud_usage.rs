@@ -126,6 +126,7 @@ impl Dialog {
                                 design::action_tooltip(ui,link,None);
                             }
                             ui.label(egui::RichText::new(crate::tr!("Abfrage jede Minute im Hintergrund. Google liefert die Messwerte verzögert. Monitoring-Abfragen können nach Verbrauch des Freikontingents Kosten verursachen.")).color(MUTED));
+                            ui.label(egui::RichText::new(crate::tr!("Google kann für den Messwertzugriff ein aktiviertes Abrechnungskonto verlangen. Das kann auch die Gemini-Nutzung im Projekt kostenpflichtig machen. YoloForge aktiviert keine Abrechnung.")).color(crate::app::AMBER));
                             let link=ui.hyperlink_to(crate::tr!("Google-Cloud-Monitoring-Preise"),"https://cloud.google.com/products/observability/pricing");
                             design::action_tooltip(ui,link,None);
                         }
@@ -196,6 +197,10 @@ impl Dialog {
                     _=>RED,
                 };
                 ui.colored_label(color,crate::ai_providers::issue_text(issue,"google"));
+                if matches!(issue,UsageIssue::CloudBillingRequired|UsageIssue::CloudMetricsUnavailable) {
+                    let link=ui.hyperlink_to(crate::tr!("Kontingente in Google AI Studio ansehen"),"https://aistudio.google.com/rate-limit");
+                    design::action_tooltip(ui,link,None);
+                }
             } else if let Some(remaining)=sample.remaining_percent(now()) {
                 ui.colored_label(crate::app::GREEN,crate::tr!("Messwerte empfangen: {:.0} % im knappsten gemeldeten Kontingent.",remaining));
             } else {

@@ -34,6 +34,7 @@ pub enum UsageIssue {
     CloudApiDisabled,
     CloudResourceNotFound,
     CloudInvalidRequest,
+    CloudBillingRequired,
 }
 
 impl ProviderUsage {

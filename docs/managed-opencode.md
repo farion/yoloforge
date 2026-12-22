@@ -151,6 +151,14 @@ Die Zusatzabfragen erzeugen keine Gemini-Modellkosten. Cloud-Monitoring-Lesezugr
 können aber nach Ausschöpfen des kontoweit geteilten Freikontingents Kosten
 verursachen; die Oberfläche verlinkt die
 [aktuelle Google-Preisliste](https://cloud.google.com/products/observability/pricing).
+Google kann bereits für `timeSeries.list` ein aktiviertes Abrechnungskonto im
+Zielprojekt verlangen, auch wenn Anmeldung und Metrikdefinitionen lesbar sind.
+Das Freikontingent für Monitoring-Abfragen ersetzt diese Voraussetzung nicht.
+Abrechnung nicht allein für diese Anzeige aktivieren, ohne die Folgen für
+Gemini-Aufrufe zu prüfen: Ein verknüpftes Abrechnungskonto kann auch diese
+kostenpflichtig machen. YoloForge aktiviert keine Abrechnung und nennt diese
+Voraussetzung als eigenen Fehler. Ohne Abrechnung bleibt die
+[Kontingentansicht in AI Studio](https://aistudio.google.com/rate-limit) verfügbar.
 Ohne Zusatzkonfiguration werden keine Google-Cloud-Abfragen ausgelöst, und Gemini
 bleibt unabhängig von Monitoring-Verfügbarkeit und -Berechtigungen nutzbar.
 
