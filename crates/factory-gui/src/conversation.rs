@@ -681,7 +681,7 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
         format!("{marker} {summary}"),
         font,
         Color32::PLACEHOLDER,
-        (width - 2.0 * inset - prefix).max(1.0),
+        (width - 2.0 * inset).max(1.0),
     );
     let height = line_height(ui).max(galley.size().y) + 8.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
@@ -696,10 +696,10 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
     let start = rect.left_top() + egui::vec2(inset, (height - galley.size().y) / 2.0);
     if active {
         let line = line_height(ui);
-        paint_activity_spinner(ui, ui.painter(), start, glyph_width, line);
+        paint_activity_spinner(ui, ui.painter(), start - egui::vec2(prefix, 0.0), glyph_width, line);
     }
     ui.painter().galley(
-        start + egui::vec2(prefix, 0.0),
+        start,
         galley,
         color,
     );
@@ -3179,25 +3179,26 @@ fn compact_activity_row(ui: &mut egui::Ui, name: &str, argument: &str, status: &
         argument.split_whitespace().collect::<Vec<_>>().join(" "));
     let height = line_height(ui) + 8.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
-    ui.painter().rect_filled(rect, 0.0, TOOL_BACKGROUND);
-    if response.hovered() { ui.painter().rect_filled(rect, 0.0, design::HOVER_FILL); }
-    let start = rect.left_top() + egui::vec2(f32::from(LOG_INSET), 4.0);
+    let font = FontId::monospace(CLI_FONT_SIZE);
+    let indent = 2.0 * activity_glyph_width(ui, &font);
+    let start = rect.left_top() + egui::vec2(f32::from(LOG_INSET) + indent, 4.0);
     let (icon, color) = match status {
         "error" | "failed" => (egui_phosphor::regular::X, RED),
         "completed" | "success" => (egui_phosphor::regular::CHECK, GREEN),
         _ => (egui_phosphor::regular::CLOCK, AMBER),
     };
     if active {
-        paint_activity_spinner(ui, ui.painter(), start, 16.0, height - 8.0);
+        paint_activity_spinner(ui, ui.painter(), start - egui::vec2(24.0, 0.0), 16.0, height - 8.0);
     } else {
-        ui.painter().text(start, egui::Align2::LEFT_TOP, icon, FontId::proportional(CLI_FONT_SIZE), color);
+        ui.painter().text(start - egui::vec2(24.0, 0.0), egui::Align2::LEFT_TOP, icon, FontId::proportional(CLI_FONT_SIZE), color);
     }
-    let mut job = egui::text::LayoutJob::simple_singleline(title.clone(), FontId::monospace(CLI_FONT_SIZE), TOOL_CALL);
-    job.wrap.max_width = (rect.width() - 2.0 * f32::from(LOG_INSET) - 24.0).max(1.0);
+    let text_color = if response.hovered() || response.has_focus() { Color32::WHITE } else { MUTED };
+    let mut job = egui::text::LayoutJob::simple_singleline(title.clone(), font, text_color);
+    job.wrap.max_width = (rect.width() - 2.0 * f32::from(LOG_INSET) - indent).max(1.0);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-    ui.painter().galley(start + egui::vec2(24.0, 0.0), galley, TOOL_CALL);
+    ui.painter().galley(start, galley, text_color);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &title));
     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         ui.data_mut(|data| data.insert_temp(tool_dialog_id(), source));
@@ -3997,8 +3998,7 @@ mod tests {
         });
         let marker = x(&|text| text.starts_with("+ ")).expect("Expected grouped tools");
         assert_eq!(x(&|text| text == crate::tr!("Überlege …")), None);
-        let slot = ctx.fonts_mut(|f| f.glyph_width(&FontId::monospace(CLI_FONT_SIZE), ' ')) * 2.0;
-        assert_eq!(x(&|text| text == "Antwort im Verlauf"), Some(marker - slot));
+        assert_eq!(x(&|text| text == "Antwort im Verlauf"), Some(marker));
     }
 
     #[test]
@@ -4461,8 +4461,7 @@ mod tests {
             }).unwrap();
             let thumbnail = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-image-surface", &key)))).unwrap();
             let marker_x = text_x("+ ");
-            let slot = ctx.fonts_mut(|f| f.glyph_width(&FontId::monospace(CLI_FONT_SIZE), ' ')) * 2.0;
-            assert!((thumbnail.left() + slot - marker_x).abs() < 0.1, "{role} image");
+            assert!((thumbnail.left() - marker_x).abs() < 0.1, "{role} image");
             assert_eq!(text_x("example.png"), thumbnail.left(), "{role} save link");
         }
     }
@@ -4472,10 +4471,12 @@ mod tests {
         let mut app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
         let command = app.snapshot.as_ref().unwrap().commands[0].id;
+        let mut tool = egui::Rect::NOTHING;
         let output=ctx.run(egui::RawInput::default(),|ctx| {egui::CentralPanel::default().show(ctx,|ui| {
             transcript_style(ui);
             for (sequence,value) in [(1,json!({"id":"u","type":"user","text":"Eingabe"})),(2,json!({"id":"a","type":"assistant","content":[{"type":"tool","name":"shell","state":{"status":"completed","input":{"command":"cargo test"},"content":[{"type":"text","text":"OK"}]}}]}))] {
-                ui.push_id(sequence,|ui| {message(ui,&mut app,command,&ArchivedMessage {sequence,sample_revision:1,captured_unix_ms:1,message:value},false);});
+                let rect = ui.push_id(sequence,|ui| message(ui,&mut app,command,&ArchivedMessage {sequence,sample_revision:1,captured_unix_ms:1,message:value},false)).inner.rect;
+                if sequence == 2 { tool = rect; }
             }
             ExecutionOutcome { label: "Fehlgeschlagen", color: RED, fallback: Some("Fehlergrund".into()),
                  factory_failure: true, hide_label: false }.show(ui, &mut app);
@@ -4496,7 +4497,7 @@ mod tests {
             collect(&shape.shape, &mut rects);
         }
         let input = rects.iter().find(|(_, c)| *c == USER_BACKGROUND).unwrap().0;
-        let tool = rects.iter().find(|(_, c)| *c == TOOL_BACKGROUND).unwrap().0;
+        assert!(!rects.iter().any(|(_, color)| *color == TOOL_BACKGROUND));
         assert_eq!(input.left(), tool.left());
         assert_eq!(input.right(), tool.right());
         let failure = rects.iter().find(|(_, c)| *c == FACTORY_FAILURE_BACKGROUND).unwrap().0;
@@ -4562,9 +4563,10 @@ mod tests {
                 _ => {}
             }
         }
+        let mut rect = egui::Rect::NOTHING;
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                message(ui, &mut app, command, &entry, false);
+                rect = message(ui, &mut app, command, &entry, false).rect;
             });
         });
         let mut texts = Vec::new();
@@ -4572,25 +4574,13 @@ mod tests {
         for shape in &output.shapes {
             collect(&shape.shape, &mut texts, &mut gray);
         }
-        assert!(gray);
+        assert!(!gray);
         assert!(
             texts
                 .iter()
-                .any(|(t, c)| t.contains("shell cargo build") && *c == TOOL_CALL),
+                .any(|(t, c)| t.contains("shell cargo build") && *c == MUTED),
             "{texts:?}"
         );
-        fn background(shape: &egui::epaint::Shape) -> Option<egui::Rect> {
-            match shape {
-                egui::epaint::Shape::Rect(rect) if rect.fill == TOOL_BACKGROUND => Some(rect.rect),
-                egui::epaint::Shape::Vec(shapes) => shapes.iter().find_map(background),
-                _ => None,
-            }
-        }
-        let rect = output
-            .shapes
-            .iter()
-            .find_map(|s| background(&s.shape))
-            .unwrap();
         let height = ctx.fonts_mut(|f| f.row_height(&FontId::monospace(CLI_FONT_SIZE)));
         assert!(
             (rect.height() - height - 8.0).abs() <= 1.0,
@@ -5554,6 +5544,48 @@ mod tests {
     }
 
     #[test]
+    fn activity_call_alignment_and_hover_are_text_only() {
+        let ctx = egui::Context::default();
+        let command = CommandId::new();
+        let rows = [TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+            sequence: 1, sample_revision: 1, captured_unix_ms: 0,
+            message: json!({"id":"alignment","type":"assistant","content":[
+                {"type":"tool","name":"read","state":{"status":"completed","input":{"path":"file.rs"}}}
+            ]}),
+        }))];
+        let display = display_rows(&rows, false);
+        let DisplayRow::Activity(items) = &display[0] else { panic!("Expected tools"); };
+        ctx.data_mut(|data| data.insert_temp(items[0].expansion_key(), true));
+        let render = |events| {
+            let mut left = 0.0;
+            let mut indent = 0.0;
+            let frame = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    transcript_style(ui);
+                    left = ui.next_widget_position().x + f32::from(LOG_INSET);
+                    indent = 2.0 * activity_glyph_width(ui, &FontId::monospace(CLI_FONT_SIZE));
+                    activity_group(ui, items);
+                });
+            });
+            let texts = frame.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text),
+                _ => None,
+            }).collect::<Vec<_>>();
+            let header = texts.iter().find(|text| text.galley.job.text.starts_with("- ")).unwrap();
+            let call = texts.iter().find(|text| text.galley.job.text == "read file.rs").unwrap();
+            assert!((header.pos.x - left).abs() < 0.01);
+            assert!((call.pos.x - header.pos.x - indent).abs() < 0.01);
+            assert!(!frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(rect) if rect.fill == TOOL_BACKGROUND || rect.fill == design::HOVER_FILL)));
+            (call.pos, call.galley.job.sections[0].format.color)
+        };
+        let (pos, color) = render(vec![]);
+        assert_eq!(color, MUTED);
+        let (_, color) = render(vec![egui::Event::PointerMoved(pos + egui::vec2(4.0, 4.0))]);
+        assert_eq!(color, Color32::WHITE);
+    }
+
+    #[test]
     fn activity_group_toggles_tools_and_instructions_across_the_full_row() {
         let ctx = egui::Context::default();
         let command = CommandId::new();
@@ -5633,7 +5665,7 @@ mod tests {
         assert!(texts.iter().any(|text| text == "shell check > report cd \"$PWD\""));
         assert!(!texts.iter().any(|text| text == "  Compiling example"));
         assert!(!texts.iter().any(|text| text.contains("<background-result")));
-        assert_eq!(blocks, 4);
+        assert_eq!(blocks, 1);
         let mut updated = rows.to_vec();
         updated.push(row(4, json!({"id":"live","type":"assistant","content":[
             {"type":"tool","name":"bash","state":{"status":"completed","input":{"command":"live-update"}}}
@@ -5642,12 +5674,12 @@ mod tests {
         assert!(texts.iter().any(|text| text == "- 4 Befehle, 1 Anweisung"));
         assert!(texts.iter().position(|text| text == "bash check-first").unwrap()
             < texts.iter().position(|text| text == "bash live-update").unwrap());
-        assert_eq!(blocks, 5);
+        assert_eq!(blocks, 1);
 
         updated.insert(0, row(0, json!({"id":"older","type":"shell","command":"older-tool"})));
         let (_, texts, blocks, _) = render(&updated, vec![]);
         assert!(texts.iter().any(|text| text == "- 5 Befehle, 1 Anweisung"));
-        assert_eq!(blocks, 6);
+        assert_eq!(blocks, 1);
 
         render(&updated, vec![click(true)]);
         render(&updated, vec![click(false)]);

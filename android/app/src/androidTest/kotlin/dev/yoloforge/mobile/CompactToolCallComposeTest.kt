@@ -1,9 +1,11 @@
 package dev.yoloforge.mobile
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -30,6 +32,27 @@ class CompactToolCallComposeTest {
         assertEquals(original, compose.onNodeWithText("1 Tool").fetchSemanticsNode().boundsInRoot)
         compose.runOnIdle { state.value = state.value.copy(active = false, open = true) }
         assertEquals(original, compose.onNodeWithText("1 Tool").fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test fun markerAlignsWithTranscriptAndCallsAreIndentedByTwoCharacters() {
+        compose.setContent {
+            Box(Modifier.width(300.dp)) {
+                YoloTheme {
+                    Column {
+                        TranscriptDisclosureScreen(TranscriptDisclosureState(
+                            AnnotatedString("1 Tool"), true, false, false, null, "", activityGroup = true)) {}
+                        CompactToolCallScreen(CompactToolCall("shell", "check", "completed"), false) {}
+                    }
+                }
+            }
+        }
+        val marker = compose.onNodeWithText("- ").fetchSemanticsNode().boundsInRoot
+        val call = compose.onNodeWithText("shell").fetchSemanticsNode().boundsInRoot
+        // The marker is one monospace glyph followed by one space.
+        assertEquals(marker.left + marker.width, call.left, 1f)
+        val result = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("shell").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
+        assertEquals(FactoryStyle.MUTED, result.single().layoutInput.style.color.toArgb())
     }
 
     @Test fun runningAndFailedCallsOpenFromTheirOnlyLineAndEllipsisTracksWidth() {

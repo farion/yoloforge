@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.PlainTooltip
@@ -110,19 +113,23 @@ internal fun TranscriptDisclosureScreen(state: TranscriptDisclosureState, toggle
         state = rememberTooltipState(),
     ) {
         Row(
-            Modifier.fillMaxWidth().semantics {
+            Modifier.fillMaxWidth().padding(horizontal = if (state.activityGroup) 14.dp else 0.dp).semantics {
                 contentDescription = state.description()
                 stateDescription = state.statusDescription
             }.clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = toggle),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (state.activityGroup) 0.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (state.activityGroup) {
-                Box(Modifier.size(12.dp, 17.dp)) {
-                    if (state.working) TranscriptDisclosureActivity()
+                Box(Modifier.size(0.dp, 17.dp).wrapContentWidth(Alignment.Start, unbounded = true)) {
+                    if (state.working) Box(Modifier.offset(x = (-14).dp)) { TranscriptDisclosureActivity() }
                 }
             } else if (state.working) TranscriptDisclosureActivity()
-            Icon(painterResource(state.icon), null, Modifier.size(16.dp), tint = Color(state.iconColor))
+            if (state.activityGroup) {
+                Text(if (state.open) "- " else "+ ",
+                    color = Color(if (pressed || focused || hovered) FactoryStyle.TEXT else state.color),
+                    fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+            } else Icon(painterResource(state.icon), null, Modifier.size(16.dp), tint = Color(state.iconColor))
             Text(
                 state.caption, color = Color(if (pressed || focused || hovered) FactoryStyle.TEXT else state.color),
                 maxLines = if (state.factory || state.activityGroup) 1 else Int.MAX_VALUE,

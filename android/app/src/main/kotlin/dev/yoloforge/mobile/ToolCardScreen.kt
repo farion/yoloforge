@@ -9,23 +9,31 @@ import android.widget.LinearLayout
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.material3.Icon
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Alignment
@@ -36,6 +44,7 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.function.BiConsumer
@@ -139,21 +148,29 @@ internal class ToolCardView(context: Context) : AbstractComposeView(context) {
 
 @Composable
 internal fun CompactToolCallScreen(call: CompactToolCall, active: Boolean, open: (() -> Unit)?) {
-    Row(Modifier.fillMaxWidth().background(Color(FactoryStyle.CELL)).clickable(enabled = open != null) { open?.invoke() }
-        .padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(16.dp, 17.dp)) {
-            if (active) TranscriptDisclosureActivity() else {
-                val (icon, color) = when (call.status) {
-                    "error", "failed" -> R.drawable.ic_x to FactoryStyle.RED
-                    "completed", "success" -> R.drawable.ic_check_circle to FactoryStyle.GREEN
-                    else -> R.drawable.ic_clock to FactoryStyle.AMBER
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val focused by interaction.collectIsFocusedAsState()
+    val color = Color(if (hovered || focused) FactoryStyle.TEXT else FactoryStyle.MUTED)
+    val spaces = rememberTextMeasurer().measure("  ", TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp))
+    val indent = with(LocalDensity.current) { spaces.size.width.toDp() }
+    Row(Modifier.fillMaxWidth().clickable(enabled = open != null, interactionSource = interaction, indication = null) { open?.invoke() }
+        .padding(start = 14.dp + indent, end = 14.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(0.dp, 17.dp).wrapContentWidth(Alignment.Start, unbounded = true)) {
+            Box(Modifier.offset(x = (-24).dp).size(16.dp, 17.dp)) {
+                if (active) TranscriptDisclosureActivity() else {
+                    val (icon, color) = when (call.status) {
+                        "error", "failed" -> R.drawable.ic_x to FactoryStyle.RED
+                        "completed", "success" -> R.drawable.ic_check_circle to FactoryStyle.GREEN
+                        else -> R.drawable.ic_clock to FactoryStyle.AMBER
+                    }
+                    Icon(painterResource(icon), call.status, Modifier.size(16.dp), tint = Color(color))
                 }
-                Icon(painterResource(icon), call.status, Modifier.size(16.dp), tint = Color(color))
             }
         }
-        Text(call.name, Modifier.padding(start = 8.dp), color = Color(FactoryStyle.MUTED),
+        Text(call.name, color = color,
             maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
-        Text(call.input, Modifier.weight(1f).padding(start = 8.dp), color = Color(FactoryStyle.MUTED),
+        Text(call.input, Modifier.weight(1f).padding(start = 8.dp), color = color,
             maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
             fontFamily = FontFamily.Monospace, fontSize = 14.sp)
     }

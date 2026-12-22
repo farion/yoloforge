@@ -110,7 +110,6 @@ internal class TranscriptDisclosure(
             styled, expansion.open, factory, activities?.any { it.running() } == true, result, tooltip, middleEllipsis,
             activityGroup = activities != null,
         ), ::toggle)
-        if (activities != null) OpenCodeTranscript.insetLog(header)
         addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         if (factory) details.setPaddingRelative(FactoryStyle.dp(context, 24), 0, 0, 0)
         if (expansion.open) fill.accept(details)
