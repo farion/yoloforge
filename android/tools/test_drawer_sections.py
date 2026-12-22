@@ -8,6 +8,17 @@ SOURCES = ROOT / "android/app/src/main/kotlin/dev/yoloforge/mobile"
 
 
 class DrawerSectionsTest(unittest.TestCase):
+    def test_agent_shortcuts_and_their_status_polling_are_removed(self):
+        drawer = (SOURCES / "ActivityDrawer.kt").read_text(encoding="utf-8")
+        self.assertIn('"Agenten", selected == Section.ACTIVITY', drawer)
+        self.assertIn("Runnable { projectAgents() }", drawer)
+        self.assertNotIn("AgentNavigationView", drawer)
+        self.assertNotIn("agentsMenuActions", drawer)
+        refresh = (SOURCES / "ActivityDrawerData.kt").read_text(encoding="utf-8")
+        self.assertNotIn("/agents", refresh)
+        self.assertNotIn("renderAgentsMenu", refresh)
+        self.assertIn("renderDirectsMenu(result); renderIntentsMenu(result)", refresh)
+
     def test_drawer_separates_groups_but_not_first_project_heading(self):
         source = (SOURCES / "ActivityDrawer.kt").read_text(encoding="utf-8")
         headings = re.findall(

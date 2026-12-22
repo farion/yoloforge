@@ -58,29 +58,6 @@ internal fun MainActivity.projectAgents(force: Boolean = false) {
     if (online) renderProjectAgents(project!!, started, cards, directCard, null)
 }
 
-internal fun MainActivity.openNavigationAgent(project: String, role: ProjectAgent) {
-    closeFlyout()
-    val started = generation
-    readProjectAgents(project, started, Consumer { data ->
-        val sessions: MutableList<JSONObject> =
-            ArrayList<JSONObject>(records(data!!.optJSONArray("sessions")))
-        sessions.removeIf { s -> role.key != s!!.optString("role") }
-        if (!sessions.isEmpty()) openAgentSession(
-            project,
-            role.key,
-            role.name!!,
-            sessions.get(0)!!,
-            sessions
-        )
-        else OptionMessageDialog(
-            this,
-            requireNotNull(role.name),
-            "Noch keine Session",
-            "Schließen"
-        ).show()
-    }, Runnable { toast(getString(R.string.project_agent_load_failed)) })
-}
-
 internal fun MainActivity.renderProjectAgents(
     project: String,
     started: Int,

@@ -83,30 +83,8 @@ fn refresh(app: &mut App, ui: &egui::Ui, project: ProjectId) {
     }
 }
 
-pub(crate) const NAVIGATION_ROLES: [&str; 4] = ["merger", "orchestrator", "memorizer", "supervisor"];
-
-pub(crate) fn navigation_actions(app: &mut App, ui: &mut egui::Ui, blocked: Option<&str>) {
-    let working = navigation_working(app, ui);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        // Child actions start at the parent navigation label, not its icon.
-        ui.add_space(design::NAVIGATION_CHILD_INSET);
-        let width = (ui.available_width() - ui.spacing().item_spacing.x
-            * (NAVIGATION_ROLES.len() - 1) as f32) / NAVIGATION_ROLES.len() as f32;
-        for (index, role) in NAVIGATION_ROLES.into_iter().enumerate() {
-            let (_, name, icon, _) = ROLES.iter().find(|r| r.0 == role).unwrap();
-            if design::agent_navigation_button(ui, width, icon, name, working[index],
-                app.factory_flow.animations_enabled(), blocked).clicked() {
-                if let Some(project) = app.settings.project { open_role(app, project, role); }
-            }
-        }
-    });
-}
-
-pub(crate) fn navigation_working(app: &mut App, ui: &egui::Ui) -> [bool; 4] {
-    let Some(project) = app.settings.project else { return [false; 4]; };
+pub(crate) fn refresh_navigation_role(app: &mut App, ui: &egui::Ui, project: ProjectId) {
     refresh(app, ui, project);
-    NAVIGATION_ROLES.map(|role| navigation_role_working(app, project, role))
 }
 
 pub(crate) fn navigation_role_working(app: &App, project: ProjectId, role: &str) -> bool {

@@ -88,7 +88,8 @@ internal fun MainActivity.renderSyncIntegrator() {
     if (syncPage == null || syncPage !== page || section != Section.SYNC || syncPageProject != projectId) return
     screenHeader.findViewWithTag<AgentNavigationView>("sync-header-integrator")?.apply {
         agents = listOf(NavigationAgent("Integrator", R.drawable.ic_plugs_connected,
-            online && agentsMenuActions?.agents?.getOrNull(1)?.working == true))
+            online && IntentFlow.field(IntentFlow.child(
+                IntentFlow.child(projectSyncStatus(projectId).state, "integration"), "check"), "repair_state") == "accepted"))
         blocked = if (online) null else "Keine Verbindung zur Factory."
         open = {
             val check = IntentFlow.child(IntentFlow.child(projectSyncStatus(projectId).state, "integration"), "check")

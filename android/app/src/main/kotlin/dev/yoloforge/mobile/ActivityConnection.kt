@@ -223,11 +223,6 @@ internal fun MainActivity.renderConnectionState() {
         }
         renderReleaseMenu(data)
     }
-    if (!online && agentsMenuActions != null) renderAgentsMenu(
-        agentsMenuActions!!,
-        projectId,
-        null
-    )
     if (!online) {
         renderDirectsMenu(null)
         renderIntentsMenu(null)
