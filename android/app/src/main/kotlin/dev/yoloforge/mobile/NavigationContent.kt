@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -31,6 +32,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -47,6 +49,9 @@ internal data class NavigationItem(
     val hint: String = "", val working: Boolean = false,
     val addLabel: String? = null, val addBlocked: String? = null,
 )
+
+/** Neutral reference-pill surface from desktop design::ticket_pill, not a status fill. */
+internal const val NAVIGATION_COUNT_FILL: Int = 0xff2a2f38.toInt()
 
 internal fun NavigationItem.withReleaseActivity(running: Boolean, blocked: String?): NavigationItem =
     copy(icon = R.drawable.ic_package, indicator = if (running) R.drawable.ic_gear_six else 0,
@@ -108,10 +113,14 @@ internal fun NavigationRowScreen(item: NavigationItem, open: () -> Unit, add: ()
                         fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (item.indicator != 0) Icon(painterResource(item.indicator), item.hint,
                         Modifier.padding(start = 6.dp).size(18.dp).rotate(workRotation(item.working)), tint = Color(item.indicatorColor))
-                    if (item.count > 0) Text(item.count.toString(), Modifier.padding(start = 6.dp)
-                        .background(Color(FactoryStyle.pillFill(item.countColor)), RoundedCornerShape(11.dp))
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                        color = Color.White, fontSize = 12.sp)
+                    if (item.count > 0) Box(Modifier.padding(start = 6.dp)
+                        .height(22.dp).widthIn(min = 24.dp)
+                        .testTag("navigation-count")
+                        .background(Color(NAVIGATION_COUNT_FILL), RoundedCornerShape(11.dp))
+                        .padding(horizontal = 7.dp), contentAlignment = Alignment.Center) {
+                        Text(item.count.toString(), color = Color.White, fontSize = 14.sp, lineHeight = 16.sp,
+                            maxLines = 1)
+                    }
                 }
             }
         }

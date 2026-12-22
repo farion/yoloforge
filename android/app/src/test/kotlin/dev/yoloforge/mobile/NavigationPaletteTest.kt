@@ -6,8 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NavigationPaletteTest {
-    @Test fun neutralNavigationCountersUseTheDesktopPillBlendRatherThanTheTextColor() {
-        assertEquals(0xff5f6d7f.toInt(), FactoryStyle.pillFill(FactoryStyle.MUTED))
+    @Test fun neutralNavigationCountersUseTheDarkDesktopReferenceSurfaceNotAStatusFill() {
+        assertEquals(0xff2a2f38.toInt(), NAVIGATION_COUNT_FILL)
+        assertTrue(NAVIGATION_COUNT_FILL != FactoryStyle.pillFill(FactoryStyle.MUTED))
         assertEquals(0xff1e3045.toInt(), FactoryStyle.SELECTED)
         assertEquals(0xff2d70b4.toInt(), FactoryStyle.PRIMARY)
     }

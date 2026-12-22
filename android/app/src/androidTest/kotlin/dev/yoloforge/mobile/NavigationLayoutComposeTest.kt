@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +62,7 @@ class NavigationLayoutComposeTest {
         // Check the actual counter paint, not merely the palette helper.
         val pixels = counters[0].captureToImage().toPixelMap()
         assertTrue((0 until pixels.width).any { x -> (0 until pixels.height).any { y ->
-            pixels[x, y].toArgb() == FactoryStyle.pillFill(FactoryStyle.MUTED)
+            pixels[x, y].toArgb() == NAVIGATION_COUNT_FILL
         } })
         compose.runOnIdle { assertEquals(1, chats); assertEquals(1, intents); assertEquals(0, opened) }
     }
@@ -81,6 +82,35 @@ class NavigationLayoutComposeTest {
         compose.onNodeWithText("License GPL v3.0").assertIsDisplayed()
         compose.onNodeWithContentDescription("About schließen").performClick()
         compose.runOnIdle { assertTrue(closed); assertFalse(about) }
+    }
+
+    @Test fun countersKeepDarkDesktopSurfaceWhiteDigitsAndCompactHorizontalShape() {
+        var density = 1f
+        compose.setContent {
+            density = LocalDensity.current.density
+            YoloTheme {
+                Column(Modifier.width(288.dp)) {
+                    for ((index, count) in listOf(1, 2, 123).withIndex()) {
+                        NavigationRowScreen(NavigationItem("Count", R.drawable.ic_terminal_window,
+                            count = count, selected = index == 1), {})
+                    }
+                }
+            }
+        }
+        val counters = compose.onAllNodesWithTag("navigation-count", useUnmergedTree = true)
+        for (index in 0..2) {
+            val bounds = counters[index].fetchSemanticsNode().boundsInRoot
+            assertEquals(22 * density, bounds.height, 1f)
+            assertTrue(bounds.width >= 24 * density - 1f)
+            assertTrue(bounds.width > bounds.height)
+            val pixels = counters[index].captureToImage().toPixelMap()
+            val colors = (0 until pixels.width).flatMap { x ->
+                (0 until pixels.height).map { y -> pixels[x, y].toArgb() }
+            }
+            assertTrue(colors.contains(0xff2a2f38.toInt()))
+            assertTrue(colors.contains(android.graphics.Color.WHITE))
+            assertFalse(colors.contains(FactoryStyle.pillFill(FactoryStyle.MUTED)))
+        }
     }
 
     @Test fun selectedRowsWithoutAddActionStillInsetCountersAndStatus() {
