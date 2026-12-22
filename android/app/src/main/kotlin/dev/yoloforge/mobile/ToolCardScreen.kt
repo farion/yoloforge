@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -152,7 +153,9 @@ internal fun CompactToolCallScreen(call: CompactToolCall, active: Boolean, open:
     val hovered by interaction.collectIsHoveredAsState()
     val focused by interaction.collectIsFocusedAsState()
     val color = Color(if (hovered || focused) FactoryStyle.TEXT else FactoryStyle.MUTED)
-    val spaces = rememberTextMeasurer().measure("  ", TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp))
+    // Text inherits the theme's letter spacing; include it in the two-character indent.
+    val textStyle = LocalTextStyle.current.merge(TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp))
+    val spaces = rememberTextMeasurer().measure("  ", textStyle)
     val indent = with(LocalDensity.current) { spaces.size.width.toDp() }
     Row(Modifier.fillMaxWidth().clickable(enabled = open != null, interactionSource = interaction, indication = null) { open?.invoke() }
         .padding(start = 14.dp + indent, end = 14.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -27,11 +27,11 @@ class CompactToolCallComposeTest {
         compose.setContent {
             Box(Modifier.width(300.dp)) { YoloTheme { TranscriptDisclosureScreen(state.value) {} } }
         }
-        val original = compose.onNodeWithText("1 Tool").fetchSemanticsNode().boundsInRoot
+        val original = compose.onNodeWithText("1 Tool", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { state.value = state.value.copy(active = true) }
-        assertEquals(original, compose.onNodeWithText("1 Tool").fetchSemanticsNode().boundsInRoot)
+        assertEquals(original, compose.onNodeWithText("1 Tool", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
         compose.runOnIdle { state.value = state.value.copy(active = false, open = true) }
-        assertEquals(original, compose.onNodeWithText("1 Tool").fetchSemanticsNode().boundsInRoot)
+        assertEquals(original, compose.onNodeWithText("1 Tool", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
     }
 
     @Test fun markerAlignsWithTranscriptAndCallsAreIndentedByTwoCharacters() {
@@ -41,17 +41,20 @@ class CompactToolCallComposeTest {
                     Column {
                         TranscriptDisclosureScreen(TranscriptDisclosureState(
                             AnnotatedString("1 Tool"), true, false, false, null, "", activityGroup = true)) {}
-                        CompactToolCallScreen(CompactToolCall("shell", "check", "completed"), false) {}
+                        CompactToolCallScreen(CompactToolCall("shell", "check", "completed"), false, open = {})
                     }
                 }
             }
         }
-        val marker = compose.onNodeWithText("- ").fetchSemanticsNode().boundsInRoot
-        val call = compose.onNodeWithText("shell").fetchSemanticsNode().boundsInRoot
+        // Clickable rows merge their children's text semantics. Measure the Text nodes,
+        // not the entire row (and its combined GetTextLayoutResult action).
+        val marker = compose.onNodeWithText("- ", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val call = compose.onNodeWithText("shell", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         // The marker is one monospace glyph followed by one space.
         assertEquals(marker.left + marker.width, call.left, 1f)
         val result = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithText("shell").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
+        compose.onNodeWithText("shell", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
         assertEquals(FactoryStyle.MUTED, result.single().layoutInput.style.color.toArgb())
     }
 
@@ -61,12 +64,13 @@ class CompactToolCallComposeTest {
         var opened = 0
         compose.setContent {
             Box(Modifier.width(width.value.dp)) {
-                YoloTheme { CompactToolCallScreen(call.value, call.value.status == "running") { opened++ } }
+                YoloTheme { CompactToolCallScreen(call.value, call.value.status == "running", open = { opened++ }) }
             }
         }
         fun layout(): TextLayoutResult {
             val result = mutableListOf<TextLayoutResult>()
-            compose.onNodeWithText(call.value.input).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
+            compose.onNodeWithText(call.value.input, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
             return result.single()
         }
         val narrow = layout()

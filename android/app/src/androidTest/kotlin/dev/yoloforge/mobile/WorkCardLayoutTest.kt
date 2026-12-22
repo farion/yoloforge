@@ -22,6 +22,8 @@ class WorkCardLayoutTest {
 
     @Test fun largeTextAndBlockedAcceptanceKeepTheButtonInsideTheLane() = checkLayout(280, 1.6f, true)
 
+    @Test fun overviewWithMilestonesKeepsAcceptanceSeparateFromTheCard() = checkLayout(360, 1f, false)
+
     private fun checkLayout(width: Int, fontScale: Float, blocked: Boolean) {
         var density = 1f
         var accepts = 0
@@ -35,7 +37,10 @@ class WorkCardLayoutTest {
                 OverviewLane(context).apply {
                     cards.addView(WorkCardView(context).apply {
                         show(WorkCard("Abnahme-Kachel", "DEMO-123", "Wartet auf Abnahme",
-                            FactoryStyle.PURPLE, compact = true, canAccept = true,
+                            FactoryStyle.PURPLE, compact = true, canAccept = true, footer = "Laptop",
+                            milestones = List(5) {
+                                WorkMilestone(R.drawable.ic_check_circle, "Schritt $it", FactoryStyle.GREEN, false)
+                            },
                             acceptBlocked = if (blocked) "Keine Verbindung zur Factory." else null),
                             { opens++ }, { accepts++ })
                     }, android.widget.LinearLayout.LayoutParams(-1, -2))
@@ -47,15 +52,17 @@ class WorkCardLayoutTest {
         }
         val card = compose.onNodeWithContentDescription("Abnahme-Kachel").assertIsDisplayed()
         val action = compose.onNodeWithContentDescription(IntentAction.Accept.label).assertIsDisplayed()
-        val body = card.fetchSemanticsNode().boundsInRoot
-        val button = action.fetchSemanticsNode().boundsInRoot
-        val next = compose.onNodeWithContentDescription("Nächste Kachel").fetchSemanticsNode().boundsInRoot
+        // Each WorkCardView owns a Compose root; compare their common window coordinates.
+        val body = card.fetchSemanticsNode().boundsInWindow
+        val button = action.fetchSemanticsNode().boundsInWindow
+        val next = compose.onNodeWithContentDescription("Nächste Kachel").fetchSemanticsNode().boundsInWindow
         assertEquals(48f * density, button.width, 1f)
         assertEquals(8f * density, button.left - body.right, 1f)
         assertEquals(body.top, button.top, 1f)
         assertEquals(body.bottom, button.bottom, 1f)
         assertTrue("Action extends past the lane", button.right <= next.right + 1f)
-        assertTrue("Next card overlaps the acceptance action", next.top >= button.bottom - 1f)
+        assertTrue("Next card overlaps the acceptance action: body=$body button=$button next=$next",
+            next.top >= button.bottom - 1f)
         assertTrue("Card content has no remaining width", body.width > 100f * density)
         if (blocked) action.assertIsNotEnabled() else {
             action.performClick()
