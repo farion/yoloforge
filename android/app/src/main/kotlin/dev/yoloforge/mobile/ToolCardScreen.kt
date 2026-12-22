@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -152,7 +153,9 @@ internal fun CompactToolCallScreen(call: CompactToolCall, active: Boolean, open:
     val hovered by interaction.collectIsHoveredAsState()
     val focused by interaction.collectIsFocusedAsState()
     val color = Color(if (hovered || focused) FactoryStyle.TEXT else FactoryStyle.MUTED)
-    val spaces = rememberTextMeasurer().measure("  ", TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp))
+    // Measure with the same inherited typography as Text, including its letter spacing.
+    val textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+    val spaces = rememberTextMeasurer().measure("  ", textStyle)
     val indent = with(LocalDensity.current) { spaces.size.width.toDp() }
     Row(Modifier.fillMaxWidth().clickable(enabled = open != null, interactionSource = interaction, indication = null) { open?.invoke() }
         .padding(start = 14.dp + indent, end = 14.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -176,10 +179,10 @@ internal fun CompactToolCallScreen(call: CompactToolCall, active: Boolean, open:
             }
         }
         Text(call.name, color = color,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+            maxLines = 1, overflow = TextOverflow.Ellipsis, style = textStyle)
         Text(call.input, Modifier.weight(1f).padding(start = 8.dp), color = color,
             maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-            fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+            style = textStyle)
     }
 }
 

@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -22,7 +23,13 @@ class WorkCardLayoutTest {
 
     @Test fun largeTextAndBlockedAcceptanceKeepTheButtonInsideTheLane() = checkLayout(280, 1.6f, true)
 
-    private fun checkLayout(width: Int, fontScale: Float, blocked: Boolean) {
+    @Test fun previewAndMilestonesKeepTheEntireActionBesideTheCard() = checkLayout(240, 1f, false, true)
+
+    @Test fun cardsWithoutAcceptanceUseTheWholeLane() = checkLayout(240, 1f, false, canAccept = false)
+
+    private fun checkLayout(
+        width: Int, fontScale: Float, blocked: Boolean, preview: Boolean = false, canAccept: Boolean = true,
+    ) {
         var density = 1f
         var accepts = 0
         var opens = 0
@@ -35,9 +42,15 @@ class WorkCardLayoutTest {
                 OverviewLane(context).apply {
                     cards.addView(WorkCardView(context).apply {
                         show(WorkCard("Abnahme-Kachel", "DEMO-123", "Wartet auf Abnahme",
-                            FactoryStyle.PURPLE, compact = true, canAccept = true,
+                            FactoryStyle.PURPLE, compact = true, canAccept = canAccept,
+                            footer = "Runner · Modell",
+                            milestones = List(5) {
+                                WorkMilestone(R.drawable.ic_check_circle, "Meilenstein $it", FactoryStyle.GREEN, false)
+                            },
                             acceptBlocked = if (blocked) "Keine Verbindung zur Factory." else null),
-                            { opens++ }, { accepts++ })
+                             { opens++ }, { accepts++ })
+                        if (preview) preview(listOf(
+                            OpenCodeTranscript.PreviewLine("Aktueller Session-Text", FactoryStyle.TEXT, false)))
                     }, android.widget.LinearLayout.LayoutParams(-1, -2))
                     cards.addView(WorkCardView(context).apply {
                         show(WorkCard("Nächste Kachel", "", "Bereit", FactoryStyle.GREEN), {})
@@ -46,10 +59,21 @@ class WorkCardLayoutTest {
             })
         }
         val card = compose.onNodeWithContentDescription("Abnahme-Kachel").assertIsDisplayed()
-        val action = compose.onNodeWithContentDescription(IntentAction.Accept.label).assertIsDisplayed()
-        val body = card.fetchSemanticsNode().boundsInRoot
-        val button = action.fetchSemanticsNode().boundsInRoot
-        val next = compose.onNodeWithContentDescription("Nächste Kachel").fetchSemanticsNode().boundsInRoot
+        // Each WorkCardView owns a Compose root; compare different cards in window coordinates.
+        val body = card.fetchSemanticsNode().boundsInWindow
+        val next = compose.onNodeWithContentDescription("Nächste Kachel").fetchSemanticsNode().boundsInWindow
+        val action = compose.onNodeWithContentDescription(IntentAction.Accept.label)
+        if (!canAccept) {
+            action.assertDoesNotExist()
+            assertEquals(next.left, body.left, 1f)
+            assertEquals(next.right, body.right, 1f)
+            return
+        }
+        action.assertIsDisplayed()
+        val button = action.fetchSemanticsNode().boundsInWindow
+        val unclipped = action.getUnclippedBoundsInRoot()
+        assertEquals((unclipped.right - unclipped.left).value * density, button.width, 1f)
+        assertEquals((unclipped.bottom - unclipped.top).value * density, button.height, 1f)
         assertEquals(48f * density, button.width, 1f)
         assertEquals(8f * density, button.left - body.right, 1f)
         assertEquals(body.top, button.top, 1f)
