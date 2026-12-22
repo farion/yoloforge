@@ -134,9 +134,7 @@ internal class ToolCardView(context: Context) : AbstractComposeView(context) {
             tag = "call/${activity.key()}"
             val key = activity.toolKey()
             if (dialog != null && key != null && TranscriptToolHeading.name(activity.value()) !in listOf("question", "form", "permission")) {
-                compact = if (activity.output() != null) CompactToolCall("shell",
-                    activity.command().split(Regex("\\s+")).joinToString(" "), ProjectAutomation.toolStatus(activity.value()))
-                else CompactToolCall.from(activity.value(), context.getString(R.string.open_code_tool_unnamed))
+                compact = CompactToolCall.from(activity, context.getString(R.string.open_code_tool_unnamed))
                 open = { dialog.accept(key, activity) }
             } else {
                 state = ToolCardProjection.from(activity, dialog != null && key != null) { context.getString(it) }
