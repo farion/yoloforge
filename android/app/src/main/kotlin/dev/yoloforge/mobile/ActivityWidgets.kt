@@ -2,7 +2,9 @@ package dev.yoloforge.mobile
 
 import android.view.View
 import android.widget.LinearLayout
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.yoloforge.mobile.ModelLabels.label
@@ -40,11 +42,19 @@ internal fun MainActivity.closeFlyout() {
     surface!!.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO)
 }
 
-internal fun MainActivity.sectionLabel(rows: LinearLayout, title: String?) {
+internal fun MainActivity.sectionLabel(rows: LinearLayout, title: String?, separated: Boolean = false) {
     collectionContent(rows, listOf(title.orEmpty())) {
-        androidx.compose.material3.Text(title.orEmpty(),
-            androidx.compose.ui.Modifier.padding(top = 9.dp, bottom = 6.dp),
-            color = androidx.compose.ui.graphics.Color(FactoryStyle.MUTED), fontSize = 12.sp)
+        Column {
+            if (separated) {
+                HorizontalDivider(
+                    modifier = androidx.compose.ui.Modifier.padding(top = 16.dp, bottom = 1.dp),
+                    thickness = 1.dp,
+                    color = androidx.compose.ui.graphics.Color(FactoryStyle.LINE))
+            }
+            androidx.compose.material3.Text(title.orEmpty(),
+                androidx.compose.ui.Modifier.padding(top = 9.dp, bottom = 6.dp),
+                color = androidx.compose.ui.graphics.Color(FactoryStyle.MUTED), fontSize = 12.sp)
+        }
     }
 }
 
