@@ -26,6 +26,7 @@ impl Listener {
         runner: RunnerId,
         registration: RegistrationId,
         cache_root: &Path,
+        no_intents: bool,
     ) -> Result<()> {
         if self
             .0
@@ -39,7 +40,7 @@ impl Listener {
         let cache_root=cache_root.to_path_buf();
         self.0 = Some((
             registration,
-            crate::lifecycle::spawn(listen(client, runner, registration,cache_root)),
+            crate::lifecycle::spawn(listen(client, runner, registration,cache_root,no_intents)),
         ));
         Ok(())
     }
@@ -63,7 +64,13 @@ impl Drop for Listener {
     }
 }
 
-async fn listen(client: FactoryClient, runner: RunnerId, registration: RegistrationId,cache_root:PathBuf) {
+async fn listen(client: FactoryClient, runner: RunnerId, registration: RegistrationId,cache_root:PathBuf,no_intents:bool) {
+    if no_intents {
+        // Preserve delivery of existing release results without polling new
+        // checks, discovering release scripts or preparing release checkouts.
+        returns::maintain(&client,runner,registration,&cache_root).await;
+        return;
+    }
     // Both futures belong to the Listener's task, so reconnect/drop cancels both.
     tokio::join!(
         listen_automation(&client,runner,registration,&cache_root),

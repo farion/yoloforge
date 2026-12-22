@@ -17,6 +17,27 @@ fn synchronization_blocker(sync:&factory_protocol::project_sync::State, capacity
     (TicketState::WaitingSynchronization,
         "Die Runner synchronisieren den Projektstand; die Factory startet den Intent automatisch, sobald eine aktuelle Projektkopie bereitsteht.".into())
 }
+
+fn assignment_blocker(sync:Option<&factory_protocol::project_sync::State>, any_runner:bool,
+    capacity_full:bool)->(TicketState,String) {
+    if let Some(sync)=sync {
+        if any_runner || sync.head.is_none() || !sync.conflict.is_empty() {
+            return synchronization_blocker(sync,capacity_full);
+        }
+    }
+    (TicketState::WaitingRunner,
+        "Wartet auf einen verfügbaren Ausführungsrunner; die Factory startet den Intent automatisch.".into())
+}
+
+#[test]
+fn stateless_no_intents_waits_for_an_execution_runner_with_or_without_project_sync() {
+    assert_eq!(assignment_blocker(None,false,false).0,TicketState::WaitingRunner);
+    let sync=factory_protocol::project_sync::State {
+        head:Some("a".repeat(40)), ..Default::default()
+    };
+    assert_eq!(assignment_blocker(Some(&sync),false,false).0,TicketState::WaitingRunner);
+    assert_eq!(assignment_blocker(Some(&sync),true,false).0,TicketState::WaitingSynchronization);
+}
 use std::collections::{BTreeMap, BTreeSet};
 mod logic;
 
@@ -392,7 +413,8 @@ fn save_policy(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
 
 fn live_runner_hardware(tx: &Transaction<'_>, since: u64) -> Result<BTreeMap<RunnerId, (logic::Hardware, bool)>> {
     let mut statement = tx.prepare("SELECT l.runner_id,l.logical_cpus,l.memory_bytes,l.checkpoint
-        FROM live_automatic_runners l WHERE l.seen_ms>=$1")?;
+        FROM live_automatic_runners l WHERE l.seen_ms>=$1
+          AND NOT EXISTS(SELECT 1 FROM runner_identities i WHERE i.id=l.runner_id AND i.no_intents)")?;
     statement.query_map([since], |row| {
         Ok((row.get::<_, String>(0)?, logic::Hardware { cpus: row.get(1)?, memory: row.get(2)? }, row.get::<_, bool>(3)?))
     })?.map(|row| {
@@ -550,7 +572,9 @@ fn restart_source_runner(tx: &Transaction<'_>, project: &Project, ticket: &Ticke
     let local_only = super::models::ticket_requires_local(tx, ticket)?;
     let sync = super::project_sync::state(tx, project.id)?;
     let mut candidates = tx.prepare("SELECT runner_id FROM live_automatic_runners l
-        WHERE runner_id<>$1 AND seen_ms>=$2 ORDER BY server_runner DESC,runner_id")?;
+        WHERE runner_id<>$1 AND seen_ms>=$2
+          AND NOT EXISTS(SELECT 1 FROM runner_identities i WHERE i.id=l.runner_id AND i.no_intents)
+        ORDER BY server_runner DESC,runner_id")?;
     let rows = candidates.query_map(params![previous.to_string(),since], |r|r.get::<_,String>(0))?;
     for row in rows {
         let runner = row?.parse().map_err(|_| StoreError::Internal)?;
@@ -1674,6 +1698,11 @@ impl Store {
                 // A new project head affects only new assignments. Existing
                 // commands retain their Runner and their immutable source pin.
             }
+            let mut allowed=Vec::new();
+            for runner in &p.runner_ids {
+                if super::runner_identities::accepts_intents(&tx,*runner)? { allowed.push(*runner); }
+            }
+            p.runner_ids=allowed;
             super::validation::recover_interrupted_snapshots(&tx, p.project_id)?;
             super::tasks::recover_stopped(&tx, p.project_id)?;
             super::validation::resume_legacy_snapshots(&tx, p.project_id)?;
@@ -1896,8 +1925,11 @@ impl Store {
             }
             let (mut active,mut counts)=capacity(&tx,p.project_id,&p.runner_ids)?;
             if p.runner_ids.is_empty() {
-                if let Some(sync) = &sync {
-                    let (state,note)=synchronization_blocker(sync,active>=p.max_parallel as usize);
+                     let any_runner=tx.query_row("SELECT EXISTS(SELECT 1 FROM live_automatic_runners l
+                         WHERE l.seen_ms>=$1 AND NOT EXISTS(
+                             SELECT 1 FROM runner_identities i WHERE i.id=l.runner_id AND i.no_intents))",
+                         [since],|r|r.get::<_,bool>(0))?;
+                     let (state,note)=assignment_blocker(sync.as_ref(),any_runner,active>=p.max_parallel as usize);
                     // Report a real Git conflict, including one that appears while
                     // intents already wait. Normal synchronization needs no log line.
                     let mut cursor:Option<String>=None;
@@ -1918,7 +1950,6 @@ impl Store {
                             super::routing::note(&tx,&mut ticket,&note)?;
                         }
                     }
-                }
                 continue;
             }
             active += super::validation::dispatch(&tx, p.project_id, (p.max_parallel as usize).saturating_sub(active))?;
@@ -1957,7 +1988,13 @@ impl Store {
                  let portable = if sync.is_none() && conversion_seed.is_none() && (automatic || t.requested_runner.is_some()) {
                      portable_source(&tx, p.project_id, since)?
                  } else { None };
-                 let (runner, seed) = if let Some(runner) = t.requested_runner {
+                  let (runner, seed) = if let Some(runner) = t.requested_runner {
+                      if !super::runner_identities::accepts_intents(&tx,runner)? {
+                          t.status=TicketState::RunnerIncompatible;
+                          super::routing::note(&tx,&mut t,
+                              "Der fest zugeordnete Runner nimmt keine neuen Intents an. Einen Ausführungsrunner oder Auto Runner wählen.")?;
+                          continue;
+                      }
                       if local_only && live.contains_key(&runner) && !super::models::claude_ticket_ready(&tx, &t, runner)? {
                           t.status=TicketState::ModelProblem;
                           super::routing::note(&tx,&mut t,"Das ausgewählte Claude-Modell ist auf dem fest zugeordneten Runner nicht verfügbar.")?;
@@ -2031,7 +2068,8 @@ impl Store {
                          live.keys().copied().collect()
                      } else { p.runner_ids.clone() };
                      let mut missing_source = false;
-                     for runner in candidates {
+                      for runner in candidates {
+                          if !super::runner_identities::accepts_intents(&tx,runner)? { continue; }
                          // Old fixed policies may have no presence record yet. A
                          // known runner that went away must not win on stale data.
                          if !live.contains_key(&runner) && (sync.is_some() || automatic || tx.query_row(

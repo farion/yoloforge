@@ -190,6 +190,8 @@ pub struct RegisterRunner {
 pub const SESSION_LIFECYCLE_CAPABILITY: &str = "session-lifecycle-v1";
 pub const RUNNER_MANAGEMENT_CAPABILITY: &str = "runner-management-v1";
 pub const WORKSPACE_HEALTH_CAPABILITY: &str = "workspace-health-v1";
+/// A startup policy, not a missing tool capability. Existing work may drain.
+pub const NO_INTENTS_CAPABILITY: &str = "no-intents-v1";
 pub const RUNNER_WORKSPACE_HEADER: &str = "x-factory-runner-workspace";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -3439,6 +3439,7 @@ mod tests {
         let journal = Journal::open(&path, "http://localhost:7432", runner).unwrap();
         let mut record = journal.receive(command).unwrap();
         let args = Args {
+            no_intents: false,
             instance_id: None,
             control_file: None,
             open_session: None,

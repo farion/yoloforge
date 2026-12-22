@@ -903,7 +903,10 @@ pub(super) fn submit_in_transaction(
                 t
              }else{if b.expected_revision!=Revision(0){return Err(StoreError::RevisionConflict(Revision(0)));}Ticket{state_changed_unix_ms:now,key:super::numbering::next_reference(tx,b.project_id)?,draft:false,files:vec![],execution_command:None,requested_session:None,requested_runner:None,session_prompt_request:None,routing_note:String::new(),intent_title:None,intent_title_requested_unix_ms:None,id:TicketId::new(),project_id:b.project_id,revision:Revision(0),title:String::new(),description:String::new(),acceptance_criteria:String::new(),priority:1,status:TicketState::Backlog,created_unix_ms:now,updated_unix_ms:now,depends_on:vec![],prompt:None,images:vec![]}};
               if let Some(selection) = submission.runner_selection {
-                 if let Some(runner) = selection.runner_id {
+                  if let Some(runner) = selection.runner_id {
+                      if t.requested_runner != Some(runner) || t.execution_command.is_none() {
+                          super::runner_identities::require_intents(tx,runner)?;
+                      }
                      let registered: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_identities WHERE id=$1 AND NOT removed)",
                          [runner.to_string()], |r| r.get(0))?;
                      if !registered && t.requested_runner != Some(runner) {

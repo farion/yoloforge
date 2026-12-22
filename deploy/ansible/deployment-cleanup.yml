@@ -1,0 +1,53 @@
+---
+# Included by the rs9tm YoloForge role after a successful deployment.
+- name: Install bounded deployment-cache cleanup
+  copy:
+    src: "{{ yoloforge_release_dir }}/cleanup-deployment-cache.py"
+    dest: "{{ yoloforge_service_dir }}/cleanup-deployment-cache.py"
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install deployment-cache cleanup service
+  copy:
+    dest: /etc/systemd/system/yoloforge-deployment-cleanup.service
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=Remove expired YoloForge deployment caches, not working data
+      After=docker.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/bin/python3 {{ yoloforge_service_dir }}/cleanup-deployment-cache.py --apply
+      Nice=19
+      IOSchedulingClass=idle
+      CPUWeight=10
+      IOWeight=10
+      TimeoutStartSec=15min
+      NoNewPrivileges=true
+      PrivateTmp=true
+
+- name: Install daily deployment-cache cleanup timer
+  copy:
+    dest: /etc/systemd/system/yoloforge-deployment-cleanup.timer
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=Daily bounded YoloForge deployment-cache cleanup
+
+      [Timer]
+      OnCalendar=*-*-* 04:15:00
+      RandomizedDelaySec=30min
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+
+- name: Enable deployment-cache cleanup timer
+  systemd:
+    name: yoloforge-deployment-cleanup.timer
+    daemon_reload: true
+    enabled: true
+    state: started
