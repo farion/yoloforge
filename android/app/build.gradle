@@ -6,9 +6,12 @@ def cargoVersion = (rootProject.file('../Cargo.toml').text =~ /(?m)^version\s*=\
 def versionParts = (cargoVersion =~ /^(\d+)\.(\d+)\.(\d+)/)[0]
 def androidVersionCode = versionParts[1].toInteger() * 1000000 + versionParts[2].toInteger() * 10000 + versionParts[3].toInteger() * 100 + (cargoVersion.contains('-') ? 1 : 99)
 def signingPath = System.getenv('YOLOFORGE_ANDROID_KEYSTORE')
-// Compose 1.10 fixes reentrant first-layout scroll waiters (AwaitFirstLayoutModifier).
+// Compose 1.11 also dispatches pending layout-rect callbacks before AndroidView's
+// global-layout callbacks. 1.10 fixed the waiter list but still reentered the
+// ViewTreeObserver during first-layout scrolls ("Iteration already started").
+// FirstLayoutScrollTest covers opening the header overflow with multiple pending scrolls.
 // Keep production and instrumentation on the same aligned dependency set.
-def composeBom = '2026.01.00'
+def composeBom = '2026.04.01'
 android {
     namespace = 'dev.yoloforge.mobile'
     compileSdk = 36

@@ -1,6 +1,8 @@
 package dev.yoloforge.mobile
 
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
@@ -11,6 +13,7 @@ import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.launch
 
@@ -25,10 +28,15 @@ internal fun ActionHelp(label: String, blocked: String?, modifier: Modifier = Mo
         tooltip = { PlainTooltip { Text(blocked ?: label) } },
         state = state,
         modifier = if (blocked == null) modifier else modifier.pointerInput(blocked) {
-            detectTapGestures(
-                onTap = { scope.launch { state.show() } },
-                onLongPress = { scope.launch { state.show() } },
-            )
+            // Disabled clickable children still consume touch events in the Main pass.
+            // Observe short taps before them; TooltipBox retains long press/hover handling.
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                }
+                if (up != null) scope.launch { state.show() }
+            }
         },
         content = content,
     )
