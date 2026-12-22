@@ -7,6 +7,18 @@ SOURCES = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yolofor
 
 
 class HeaderActionsTest(unittest.TestCase):
+    def test_agent_chat_header_uses_robot_while_release_creation_keeps_plus(self):
+        source = (SOURCES / "ActivityOutput.kt").read_text(encoding="utf-8")
+        helper = source.split("internal fun MainActivity.newChatHeader(", 1)[1]
+        self.assertIn('navigationIcon(header, R.drawable.ic_robot, "Neuer Chat"', helper)
+        self.assertNotIn("R.drawable.ic_plus", helper)
+        self.assertIn("createDirect(project)", helper)
+        releases = (SOURCES / "ActivityReleases.kt").read_text(encoding="utf-8")
+        self.assertIn("newChatHeader(header)", releases)
+        self.assertIn('navigationIcon(header, R.drawable.ic_plus, "Neues Release"', releases)
+        overview = (SOURCES / "ActivityOverview.kt").read_text(encoding="utf-8")
+        self.assertIn("newChatHeader(header)", overview)
+
     def test_phase_selector_uses_compact_touch_height_and_even_content_padding(self):
         source = (SOURCES / "PhaseSelectorScreen.kt").read_text(encoding="utf-8")
         self.assertIn("contentPadding = PaddingValues(12.dp)", source)
