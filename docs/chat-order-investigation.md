@@ -50,8 +50,10 @@ must replace this first-arrival merge contract as well as fixing server paging.
 ## Implemented order contract
 
 The authenticated archive request (`factory_archive=1`) returns original messages
-and their existing native `session_message.seq` keys together. It decodes through
-the native store and bounds each page to 16 messages plus one pagination lookahead.
+and their existing native `session_message.seq` keys together. It projects through
+the native session facade and serializes with the native public message schema.
+Domain timestamps therefore remain epoch numbers on the wire, not ISO strings.
+Each page is bounded to 16 messages plus one pagination lookahead.
 It preserves the pinned native cursor encoding, so durable cursors survive updates.
 Missing sessions return 404; a missing cursor source or incomplete position map
 fails the page rather than silently ending the archive or scheduling repairs.
