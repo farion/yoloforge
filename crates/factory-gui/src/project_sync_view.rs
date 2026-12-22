@@ -363,7 +363,7 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             let current=target.commit.is_some() && target.commit==state.head;
             let connected=app.online && crate::overview::now_ms().saturating_sub(target.seen_ms)<=wire::LOCAL_TARGET_FRESHNESS_MS;
             let color=if !connected {MUTED} else {match target.phase {
-                wire::TargetPhase::Syncing=>BLUE,wire::TargetPhase::LocalChanges=>AMBER,
+                wire::TargetPhase::Syncing | wire::TargetPhase::Waiting=>BLUE,wire::TargetPhase::LocalChanges=>AMBER,
                 wire::TargetPhase::Unavailable=>AMBER,_ if current=>GREEN,_=>AMBER,
             }};
             let working = connected && target.phase == wire::TargetPhase::Syncing;
@@ -373,7 +373,7 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             let response = design::sync_status_tile(ui, design::SyncTile {
                 title: &title, subtitle: Some(&target.path), status: target_label(target.phase, current, connected, target.commit.is_some()),
                 icon: if !connected {Status::Offline.icon()}
-                    else if target.auto_submit_at_ms.is_some() {egui_phosphor::regular::CLOCK}
+                    else if target.auto_submit_at_ms.is_some() || target.phase==wire::TargetPhase::Waiting {egui_phosphor::regular::CLOCK}
                     else if target.phase == wire::TargetPhase::LocalChanges {Status::LocalChanges.icon()}
                     else {design::status_icon(color)}, color, working,
                 clickable: true, commit: target.commit.as_deref(), distance: Some(&distance),
@@ -384,7 +384,13 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
                     ui.ctx().request_repaint_after(Duration::from_secs(1));
                 }
             }
+            if matches!(target.phase,wire::TargetPhase::Syncing | wire::TargetPhase::Waiting) {
+                ui.label(RichText::new(target_label(target.phase,current,connected,target.commit.is_some()))
+                    .size(design::LIST_CARD_DETAIL_SIZE).color(color));
+            }
             if app.backend.desktop_id==Some(target.desktop) {
+                #[cfg(test)]
+                ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-submit-local-copy"),(egui::Rect::NOTHING,false)));
                 if own.as_ref().filter(|_| !current || target.phase != wire::TargetPhase::Current).is_some() {
                     if target.phase==wire::TargetPhase::Unavailable {
                         ui.label(RichText::new(crate::tr!("Pfad, Dateirechte und laufende Git-Vorgänge prüfen; der Abgleich wird automatisch erneut versucht.")).size(design::LIST_CARD_DETAIL_SIZE));
@@ -392,18 +398,18 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
                             app.dialog = Some(crate::dialogs::Dialog::local_copy(project));
                         }
                     }
-                    let blocker=design::offline(app.online).or(design::pending(app.sync_details.writing))
-                        .or((target.phase==wire::TargetPhase::Syncing).then_some(crate::tr!("Die lokale Kopie wird gerade synchronisiert.")))
-                        .or((state.head.is_none() || !state.conflict.is_empty()).then_some(crate::tr!("Zuerst den Factory-Stand in Synchronisation klären.")))
-                        .or((current && target.phase==wire::TargetPhase::Current).then_some(crate::tr!("Keine lokalen Änderungen vorhanden.")));
-                    let label = if target.auto_submit_at_ms.is_some() { crate::tr!("Jetzt direkt übernehmen") }
-                        else { crate::tr!("Lokale Änderungen einreichen") };
-                    let submit=design::action_link(ui,label,blocker);
-                    #[cfg(test)]
-                    ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-submit-local-copy"),
-                        submit.as_ref().map_or((egui::Rect::NOTHING,false), |link| (link.rect,link.enabled()))));
-                    if submit.is_some_and(|link| link.clicked()) {
-                        app.backend.take_over_local(project);
+                    if target.phase==wire::TargetPhase::LocalChanges {
+                        let blocker=design::offline(app.online).or(design::pending(app.sync_details.writing))
+                            .or((state.head.is_none() || !state.conflict.is_empty()).then_some(crate::tr!("Zuerst den Factory-Stand in Synchronisation klären.")));
+                        let label = if target.auto_submit_at_ms.is_some() { crate::tr!("Jetzt direkt übernehmen") }
+                            else { crate::tr!("Lokale Änderungen einreichen") };
+                        let submit=design::action_link(ui,label,blocker);
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-submit-local-copy"),
+                            submit.as_ref().map_or((egui::Rect::NOTHING,false), |link| (link.rect,link.enabled()))));
+                        if submit.is_some_and(|link| link.clicked()) {
+                            app.backend.take_over_local(project);
+                        }
                     }
                 }
             } else if target.phase==wire::TargetPhase::LocalChanges {
@@ -1473,6 +1479,36 @@ mod tests {
                 egui::Id::new("test-submit-local-copy"))).unwrap();
             assert!(!enabled);
             assert_eq!(rect,egui::Rect::NOTHING);
+            // Upload completion is not a new local edit. Repeated Factory
+            // observations must keep the integration wait instead of offering
+            // another submission, including between subsequent transfers.
+            app.local_copy_status.get_mut(&project).unwrap().auto_submit_at_ms=None;
+            for phase in [wire::TargetPhase::Waiting,wire::TargetPhase::Waiting,
+                wire::TargetPhase::Syncing,wire::TargetPhase::Waiting] {
+                app.local_copy_status.get_mut(&project).unwrap().phase=phase;
+                let output=frame(&mut app,size,vec![]);
+                assert!(shows(&output,if phase==wire::TargetPhase::Waiting {
+                    crate::tr!("Warte auf Integration")
+                } else {crate::tr!("Synchronisieren")}));
+                assert!(!shows(&output,crate::tr!("Lokale Änderungen einreichen")));
+                assert!(!shows(&output,crate::tr!("Jetzt direkt übernehmen")));
+                let (rect,enabled)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,bool)>(
+                    egui::Id::new("test-submit-local-copy"))).unwrap();
+                assert_eq!((rect,enabled),(egui::Rect::NOTHING,false));
+                let title=format!("Desktop ({})",factory_protocol::client_operating_system());
+                let (_,color)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,Color32)>(
+                    egui::Id::new(("test-sync-tile",title.as_str())))).unwrap();
+                assert_eq!(color,BLUE);
+            }
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().head=Some("b".repeat(40));
+            app.local_copy_status.get_mut(&project).unwrap().phase=wire::TargetPhase::Current;
+            let output=frame(&mut app,size,vec![]);
+            assert!(!shows(&output,crate::tr!("Warte auf Integration")));
+            assert!(!shows(&output,crate::tr!("Lokale Änderungen einreichen")));
+            // Only a genuinely new edit makes the submission action available.
+            app.local_copy_status.get_mut(&project).unwrap().phase=wire::TargetPhase::LocalChanges;
+            let output=frame(&mut app,size,vec![]);
+            assert!(shows(&output,crate::tr!("Lokale Änderungen einreichen")));
         }
     }
 
