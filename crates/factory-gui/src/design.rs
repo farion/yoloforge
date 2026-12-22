@@ -1597,9 +1597,10 @@ fn attachment_tile_mode(
     );
     overlay.spacing_mut().button_padding = egui::vec2(2.0, 2.0);
     overlay.spacing_mut().interact_size = egui::vec2(24.0, 24.0);
-    let close = overlay.add_sized(
-        close_rect.size(),
+    let close = overlay.add_enabled(
+        blocked.is_none(),
         egui::Button::new(RichText::new(egui_phosphor::regular::X).size(16.0))
+            .min_size(close_rect.size())
             .fill(Color32::from_black_alpha(190))
             .corner_radius(4),
     );
