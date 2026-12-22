@@ -111,12 +111,17 @@ async fn cancellation_case(mode: &'static str) {
     let dir = tempfile::tempdir().unwrap();
     // Persist the same canonical identity that execution_workspace returns.
     // Temporary paths can be aliases on macOS and Windows.
-    let workspace = crate::workspace::git_path(&dir.path().canonicalize().unwrap()).unwrap().into_owned();
+    let root = dir.path().canonicalize().unwrap();
+    let project = ProjectId::new();
+    let main = root.join(".project-main").join(project.to_string());
+    std::fs::create_dir_all(&main).unwrap();
+    crate::workspace::git(&main, &["init", "-b", "main"]).unwrap();
+    let workspace = crate::workspace::git_path(&main).unwrap().into_owned();
     let runner = RunnerId::new();
     let command: RunnerCommand = serde_json::from_value(json!({
         "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
         "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,
-        "workspace_spec":{"project_id":ProjectId::new(),"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
+        "workspace_spec":{"project_id":project,"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
             "base_branch":"main","setup":{"runner_id":runner,"repository_source":"",
                 "repository_path":workspace,"service_registration":""}},
         "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"current",
@@ -156,12 +161,13 @@ async fn cancellation_case(mode: &'static str) {
         })).unwrap());
         journal.save(&record).unwrap();
     }
-    let args = if mode == "missing-registration" {
+    let mut args = if mode == "missing-registration" {
         Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test"]).unwrap()
     } else {
         Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test",
             "--opencode-registration",registration.to_str().unwrap()]).unwrap()
     };
+    args.workspace_root = Some(root);
     let factory = FactoryClient::new(&endpoint,&"t".repeat(32)).unwrap();
     let registration_id = RegistrationId::new();
     if mode=="priority-lane" {
@@ -183,7 +189,8 @@ async fn cancellation_case(mode: &'static str) {
             let entered = state.lock().unwrap().info_entered.clone();
             let lane = journal.maintenance_lane().unwrap();
             let priority = async {
-                entered.notified().await;
+                tokio::time::timeout(std::time::Duration::from_secs(2), entered.notified())
+                    .await.expect("The command must reach OpenCode readiness before cancellation");
                 let _ = tokio::time::timeout(std::time::Duration::from_millis(400),
                     interrupts(&factory,&lane,&args,registration_id)).await;
             };
