@@ -596,6 +596,7 @@ async fn container_reports_require_the_registered_freezer_capability() {
         let response = request(&client, &server, reqwest::Method::POST, &path)
             .header(RUNNER_HEADER, registration.registration_id.to_string())
             .json(&ReportControl {
+                native_session_present: None,
                 proof: Some(ContainmentProof {
                     container_id: "a".repeat(64),
                     started_at: "2026-11-21T10:00:00Z".into(),

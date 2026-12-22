@@ -419,15 +419,18 @@ impl Store {
         // only its own error, never an unrelated model/workspace failure.
         let control_error_cleared=body.state!=PauseState::InterruptUnverified && tx.execute("DELETE FROM command_recovery_actions
             WHERE command_id=$1 AND action='control_failure'",[id.to_string()])?>0;
-        if body.state == PauseState::HeldBeforeExecution
-            && super::tasks::deletion_stop_requested(&tx, id)?
+        if cancelled_native_stop_complete(body.state, body.native_session_present,
+            super::tasks::deletion_stop_requested(&tx, id)?)
         {
-            // The owning runner confirmed it never submitted the prompt. Do
-            // not leave a cancelled accepted command reserving this stream.
+            // A closed owner's unsent prompt or confirmed absent native
+            // session cannot keep reserving execution capacity. A normal pause,
+            // read error, existing session or contained runtime cannot use this.
             let mut command = command;
             let progress = AgentProgress {
                 session_id: command.session_id(), message_id: agent_message_id(id),
-                phase: AgentPhase::Failed, summary: "Intent deleted before prompt submission".into(),
+                phase: if body.state == PauseState::HeldBeforeExecution {AgentPhase::Failed} else {AgentPhase::Interrupted},
+                summary: if body.state == PauseState::HeldBeforeExecution {"Intent closed before prompt submission"}
+                    else {"Intent closed; native session is absent and inactive"}.into(),
             };
             command.state = CommandState::Failed;
             command.agent_progress = Some(progress.clone());
@@ -468,9 +471,33 @@ impl Store {
     }
 }
 
+fn cancelled_native_stop_complete(state: PauseState, native_session_present: Option<bool>, owner_closed: bool) -> bool {
+    owner_closed && (state == PauseState::HeldBeforeExecution
+        || state == PauseState::SessionInterrupted && native_session_present == Some(false))
+}
+
 #[cfg(test)]
 mod relational_tests {
     use super::*;
+
+    #[test]
+    fn stateless_closed_owner_releases_a_confirmed_missing_native_session_not_a_normal_pause() {
+        for owner_closed in [false,true] {
+            for presence in [None,Some(false),Some(true)] {
+                assert_eq!(cancelled_native_stop_complete(PauseState::HeldBeforeExecution,presence,owner_closed),owner_closed);
+                assert_eq!(cancelled_native_stop_complete(PauseState::SessionInterrupted,presence,owner_closed),
+                    owner_closed && presence==Some(false));
+                for state in [PauseState::Requested,PauseState::InterruptUnverified,PauseState::Frozen,PauseState::Released] {
+                    assert!(!cancelled_native_stop_complete(state,presence,owner_closed));
+                }
+            }
+        }
+        let legacy:ReportControl=serde_json::from_value(serde_json::json!({
+            "control_request":RequestId::new(),"ownership_epoch":1,
+            "state":"session_interrupted","summary":"Paused"
+        })).unwrap();
+        assert!(legacy.native_session_present.is_none());
+    }
 
     fn example() -> StreamControl {
         StreamControl {

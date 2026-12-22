@@ -60,6 +60,18 @@ externer Systeme: Ein Prozessverlust zwischen externer Wirkung und gespeichertem
 Resultat kann nicht nachträglich ungeschehen gemacht werden. Die Integration
 sendet deshalb keine ursprünglichen Aktionen oder Prompts blind erneut.
 
+## Abbruch bei fehlender nativer Session
+
+Eine normale Pause hält ihre Ausführungs- und Arbeitsbereichsreservierung.
+Bei einem ausdrücklich geschlossenen Intent darf eine bestätigte fehlende und
+inaktive native Session dagegen keinen Ausführungsplatz dauerhaft belegen.
+Der Runner übermittelt dafür `native_session_present: false` im
+`SessionInterrupted`-Steuerbericht. Die Factory beendet nur diesen bereits zum
+Stopp angeforderten Auftrag als unterbrochen und gibt dessen Steuerung frei.
+Alte Berichte ohne dieses Feld, Lesefehler, vorhandene Sessions und
+Container-Steuerungen lösen diesen Abschluss nicht aus. Vorhandene Archive und
+Arbeitsstände bleiben erhalten; ein vollständiger Archivscan wird nicht erfunden.
+
 ## Diagnose und Oberflächen
 
 Das Passwort bleibt für denselben privaten Endpunkt erhalten, damit bestehende
