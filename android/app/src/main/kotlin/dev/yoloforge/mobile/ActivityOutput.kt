@@ -183,6 +183,6 @@ internal fun MainActivity.showAutomationLog(title: String, details: String) {
 
 internal fun MainActivity.newChatHeader(header: LinearLayout) {
     val project = projectId
-    navigationIcon(header, R.drawable.ic_plus, "Neuer Chat",
+    navigationIcon(header, R.drawable.ic_robot, "Neuer Chat",
         if (online) null else "Keine Verbindung zur Factory.") { createDirect(project) }
 }
