@@ -54,14 +54,27 @@ class ActivityLayoutPolicyTest {
     }
 
     @Test fun listPlaceholdersRetainTheirOwnCardAndHistoryGeometry() {
-        val history = SkeletonGeometry.layout(ContentSkeleton.Kind.HISTORY, 360f, 150f)
-        assertEquals(5, history.size)
-        assertTrue(history.all { it.height == 10f && !it.panel })
         val intents = SkeletonGeometry.layout(ContentSkeleton.Kind.INTENTS, 360f, 600f)
         assertEquals(5, intents.count { it.panel })
         assertEquals(25, intents.count { it.width == it.height && it.radius == it.width / 2 })
         val chats = SkeletonGeometry.layout(ContentSkeleton.Kind.CHATS, 360f, 600f)
         assertEquals(10, chats.count { it.radius == 9f })
+    }
+
+    @Test fun historyMimicsPromptsToolsAndProseAcrossTheViewport() {
+        for (width in listOf(96f, 360f, 1000f)) {
+            val shapes = SkeletonGeometry.layout(ContentSkeleton.Kind.HISTORY, width, 900f)
+            val panels = shapes.filter { it.panel }
+            assertEquals(listOf(20f, 220f, 508f, 656f, 856f), panels.map { it.y })
+            assertTrue(panels.all { it.x == 16f && it.width == width - 32 })
+            assertTrue(shapes.count { !it.panel && it.height == 10f } > 20)
+            assertTrue(shapes.any { !it.panel && it.width == 6f && it.height == 100f })
+            assertTrue(shapes.all { it.x >= 0 && it.x + it.width <= width && it.y + it.height <= 900 })
+            val prose = shapes.filter { !it.panel && it.y in 376f..456f }
+            assertEquals(5, prose.size)
+            assertTrue(prose.map { it.width }.distinct().size > 3)
+        }
+        assertTrue(SkeletonGeometry.layout(ContentSkeleton.Kind.HISTORY, 360f, 20f).isEmpty())
     }
 
     @Test fun overviewAndInfrastructureStackOnPhonesAndKeepLanesOnWideScreens() {

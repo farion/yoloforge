@@ -51,7 +51,7 @@ pub(crate) fn show(ui: &mut Ui, kind: Kind) {
     }
     let height: f32 = match kind {
         Kind::Agents => ui.available_height().max(0.0),
-        Kind::History => 112.0,
+        Kind::History => ui.available_height().clamp(0.0, 720.0),
         Kind::Rows => 240.0,
         Kind::Form => 288.0,
         _ => 330.0,
@@ -84,6 +84,10 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, kind: Kind) {
         paint_structure(&painter, rect, kind, color);
         return;
     }
+    if kind == Kind::History {
+        paint_history(&painter, rect, color);
+        return;
+    }
     if kind == Kind::Agents {
         let columns = crate::project_agents::columns(rect.width());
         let gap = crate::design::FLOW_COLUMN_GAP;
@@ -109,7 +113,7 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, kind: Kind) {
     let columns = 1;
     let gap = 16.0;
     let width = ((rect.width() - gap * (columns - 1) as f32) / columns as f32).max(0.0);
-    let step = match kind { Kind::History => 24.0, Kind::Rows => 64.0, Kind::Form => 84.0, _ => 112.0 };
+    let step = match kind { Kind::Rows => 64.0, Kind::Form => 84.0, _ => 112.0 };
     for column in 0..columns {
         let x = rect.left() + column as f32 * (width + gap);
         for row in 0..4 {
@@ -128,11 +132,43 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, kind: Kind) {
                 line(x + 16.0, y + 62.0, (width - 32.0).clamp(0.0, 90.0), 16.0);
             } else {
                 line(x, y + 4.0, width * if row % 2 == 0 { 0.68 } else { 0.46 }, 10.0);
-                if !matches!(kind, Kind::History) {
-                    line(x, y + 26.0, width * 0.3, if matches!(kind, Kind::Form) { 32.0 } else { 10.0 });
-                }
+                line(x, y + 26.0, width * 0.3, if matches!(kind, Kind::Form) { 32.0 } else { 10.0 });
             }
         }
+    }
+}
+
+fn paint_history(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let inset = 22.0_f32.min(rect.width() * 0.25);
+    let inner = (rect.width() - 2.0 * inset).max(0.0);
+    let bar = |x, y, width, height: f32, fill| {
+        if y < rect.height() && width > 0.0 {
+            painter.rect_filled(Rect::from_min_size(
+                rect.min + egui::vec2(x, y),
+                Vec2::new(width, height.min(rect.height() - y))), 3, fill);
+        }
+    };
+    // Prompt, prose, tool output, prose and a compact tool group. Only neutral
+    // geometry: never imply a real message, action, role or execution status.
+    let mut top = 0.0;
+    while top < rect.height() {
+        for (offset, height) in [(0.0, 100.0), (200.0, 132.0), (488.0, 56.0)] {
+            bar(0.0, top + offset, rect.width(), height, Color32::from_rgb(27, 31, 39));
+        }
+        bar(0.0, top, rect.width().min(6.0), 100.0, color);
+        for (offset, fractions) in [
+            (22.0, &[0.78, 0.92, 0.56][..]),
+            (124.0, &[0.90, 0.73, 0.46][..]),
+            (222.0, &[0.32, 0.83, 0.65, 0.48][..]),
+            (356.0, &[0.86, 0.96, 0.63, 0.78, 0.42][..]),
+            (510.0, &[0.38][..]),
+            (568.0, &[0.88, 0.59][..]),
+        ] {
+            for (line, fraction) in fractions.iter().enumerate() {
+                bar(inset, top + offset + line as f32 * 20.0, inner * fraction, 10.0, color);
+            }
+        }
+        top += 636.0;
     }
 }
 
@@ -232,6 +268,47 @@ pub(crate) mod tests {
         ] {
             assert_eq!(for_page(page), kind);
         }
+    }
+
+    #[test]
+    fn history_has_full_width_prompt_tool_and_prose_blocks() {
+        for width in [24.0, 96.0, 360.0, 1200.0] {
+            let ctx = egui::Context::default();
+            let bounds = Rect::from_min_size(egui::pos2(16.0, 20.0), Vec2::new(width, 900.0));
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1400.0, 1000.0))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| paint(ui, bounds, Kind::History));
+            });
+            let shapes: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.left() >= bounds.left() => Some(r),
+                _ => None,
+            }).collect();
+            let panels: Vec<_> = shapes.iter().filter(|r| r.fill == Color32::from_rgb(27, 31, 39)).collect();
+            assert_eq!(panels.iter().map(|r| r.rect.top()).collect::<Vec<_>>(),
+                vec![20.0, 220.0, 508.0, 656.0, 856.0]);
+            assert!(panels.iter().all(|r| r.rect.left() == bounds.left() && r.rect.width() == width));
+            assert!(shapes.iter().filter(|r| r.rect.height() == 10.0).count() > 20);
+            assert!(shapes.iter().any(|r| r.rect.width() == 6.0 && r.rect.height() == 100.0));
+            assert!(shapes.iter().all(|r| bounds.contains_rect(r.rect)));
+            assert!(!output.shapes.iter().any(|s| matches!(s.shape, egui::Shape::Text(_))));
+        }
+    }
+
+    #[test]
+    fn history_show_uses_available_height_instead_of_four_lines() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 600.0))),
+            ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let top = ui.cursor().top();
+                show(ui, Kind::History);
+                assert!(ui.cursor().top() - top > 500.0);
+            });
+        });
     }
 
     #[test]
