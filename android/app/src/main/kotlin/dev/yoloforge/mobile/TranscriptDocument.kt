@@ -7,7 +7,10 @@ internal data class TranscriptDocument(val blocks: List<Block>) {
     data class Code(val text: String, val language: String) : Block
     data class TableRow(val cells: List<Pair<List<Inline>, List<Inline>>>) : Block
 
-    data class Inline(val text: String, val style: Style = Style.PLAIN, val target: String? = null, val strong: Boolean = false)
+    data class Inline(
+        val text: String, val style: Style = Style.PLAIN, val target: String? = null,
+        val strong: Boolean = false, val headingLevel: Int = 0,
+    )
     enum class Style { PLAIN, BOLD, ITALIC, CODE }
 }
 
@@ -86,7 +89,8 @@ internal object TranscriptMarkdown {
             if (index > 0) add(TranscriptDocument.Inline("\n"))
             val title = heading.matchEntire(line)
             if (title != null) {
-                addAll(inline(title.groupValues[1]).map { it.copy(strong = true) })
+                val level = line.trimStart().takeWhile { it == '#' }.length
+                addAll(inline(title.groupValues[1]).map { it.copy(strong = it.strong || level <= 4, headingLevel = level) })
             } else {
                 val marker = bullet.find(line)
                 if (marker != null) {
@@ -112,7 +116,10 @@ internal object TranscriptMarkdown {
                     } else add(TranscriptDocument.Inline(match.value))
                 }
                 groups[7] != null || groups[8] != null ->
-                    add(TranscriptDocument.Inline((groups[7] ?: groups[8])!!.value, TranscriptDocument.Style.BOLD))
+                    addAll(inline((groups[7] ?: groups[8])!!.value).map {
+                        if (it.style == TranscriptDocument.Style.PLAIN) it.copy(style = TranscriptDocument.Style.BOLD)
+                        else it.copy(strong = true)
+                    })
                 else -> add(TranscriptDocument.Inline((groups[9] ?: groups[10])!!.value, TranscriptDocument.Style.ITALIC))
             }
             start = match.range.last + 1
@@ -162,7 +169,8 @@ internal object TranscriptMarkdown {
             TranscriptDocument.Style.ITALIC -> "<i>${escape(run.text)}</i>"
             TranscriptDocument.Style.CODE -> "<tt>${escape(run.text)}</tt>"
         }
-        if (run.target == null) value else "<a href=\"${escape(run.target)}\">$value</a>"
+        val emphasized = if (run.strong) "<b>$value</b>" else value
+        if (run.target == null) emphasized else "<a href=\"${escape(run.target)}\">$emphasized</a>"
     }
 
     private fun escape(text: String): String = text.replace("&", "&amp;").replace("<", "&lt;")

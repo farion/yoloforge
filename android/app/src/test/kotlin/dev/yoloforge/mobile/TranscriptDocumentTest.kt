@@ -33,6 +33,31 @@ class TranscriptDocumentTest {
     }
 
     @Test
+    fun headingLevelsRetainDesktopStrongRulesAndExplicitBoldInSmallHeadings() {
+        for (level in 1..6) {
+            val runs = TranscriptMarkdown.styled("#".repeat(level) + " Heading `code` **bold**")
+            assertTrue(runs.all { it.headingLevel == level })
+            assertEquals(level <= 4, runs.single { it.text == "Heading " }.strong)
+            assertEquals(level <= 4, runs.single { it.text == "code" }.strong)
+            assertEquals(TranscriptDocument.Style.BOLD, runs.single { it.text == "bold" }.style)
+        }
+    }
+
+    @Test
+    fun boldKeepsNestedCodeLinksAndCompatibilityHtml() {
+        val source = "**Text `code` [file](src/main.kt)**"
+        val runs = TranscriptMarkdown.styled(source)
+        assertEquals("Text code file", plain(runs))
+        val code = runs.single { it.text == "code" }
+        assertEquals(TranscriptDocument.Style.CODE, code.style)
+        assertTrue(code.strong)
+        val link = runs.single { it.text == "file" }
+        assertEquals("src/main.kt", link.target)
+        assertEquals(TranscriptDocument.Style.BOLD, link.style)
+        assertTrue(TranscriptMarkdown.html(source).contains("<b><tt>code</tt></b>"))
+    }
+
+    @Test
     fun unclosedStreamingFenceAndMixedNewlinesPreserveEveryCodeLine() {
         val document = TranscriptMarkdown.parse("Antwort\r\n~~~kotlin\rval x = 1\r\n\n~~~\n```json\n{\"partial\":")
         val code = document.blocks.filterIsInstance<TranscriptDocument.Code>()

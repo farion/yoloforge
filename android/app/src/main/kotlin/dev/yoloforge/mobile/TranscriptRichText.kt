@@ -119,42 +119,50 @@ internal fun TranscriptRichText(blocks: List<RichTranscriptBlock>, fileDialog: (
 @Composable
 private fun TranscriptProse(runs: List<TranscriptDocument.Inline>, fileDialog: ((String) -> Unit)?) {
     val uriHandler = LocalUriHandler.current
+    TranscriptText(transcriptAnnotatedText(runs, fileDialog != null) { target ->
+        if (TranscriptMarkdown.webTarget(target)) {
+            try {
+                uriHandler.openUri(target)
+            } catch (_: IllegalArgumentException) {
+                // Unsupported external intent: content remains visible and selectable.
+            } catch (_: android.content.ActivityNotFoundException) {
+                // No installed URL handler, never fall back to executing another scheme.
+            }
+        } else fileDialog?.invoke(target)
+    }, FactoryStyle.TEXT)
+}
+
+internal fun transcriptAnnotatedText(
+    runs: List<TranscriptDocument.Inline>, localLinks: Boolean, onLink: (String) -> Unit,
+): AnnotatedString {
     val text = AnnotatedString.Builder()
     for (run in runs) {
         val start = text.length
         text.append(run.text)
-        val style = when (run.style) {
-            TranscriptDocument.Style.BOLD -> SpanStyle(fontWeight = FontWeight.Bold)
-            TranscriptDocument.Style.ITALIC -> SpanStyle(fontStyle = FontStyle.Italic)
-            TranscriptDocument.Style.CODE -> SpanStyle(fontFamily = FontFamily.Monospace)
-            else -> SpanStyle()
-        }
+        val style = SpanStyle(
+            color = Color(TranscriptTypography.color(run)),
+            fontSize = TranscriptTypography.size(run).sp,
+            fontWeight = if (TranscriptTypography.strong(run)) FontWeight.Bold else FontWeight.Normal,
+            fontStyle = if (run.style == TranscriptDocument.Style.ITALIC) FontStyle.Italic else FontStyle.Normal,
+            background = if (run.style == TranscriptDocument.Style.CODE) Color(TranscriptTypography.CODE_BACKGROUND) else Color.Unspecified,
+        )
         if (text.length > start) {
             text.addStyle(style, start, text.length)
-            if (run.strong) text.addStyle(SpanStyle(fontWeight = FontWeight.Bold), start, text.length)
         }
         val target = run.target
-        if (target != null && text.length > start && (TranscriptMarkdown.webTarget(target) || fileDialog != null)) {
+        if (target != null && text.length > start && (TranscriptMarkdown.webTarget(target) || localLinks)) {
             text.addLink(
                 LinkAnnotation.Clickable(
                     target,
                     TextLinkStyles(style = SpanStyle(color = Color(FactoryStyle.BLUE), textDecoration = TextDecoration.Underline)),
                 ) {
-                    if (TranscriptMarkdown.webTarget(target)) {
-                        try {
-                            uriHandler.openUri(target)
-                        } catch (_: IllegalArgumentException) {
-                            // Unsupported external intent: content remains visible and selectable.
-                        } catch (_: android.content.ActivityNotFoundException) {
-                            // No installed URL handler, never fall back to executing another scheme.
-                        }
-                    } else fileDialog?.invoke(target)
+                    onLink(target)
                 },
                 start, text.length,
             )
         }
     }
-    TranscriptText(text.toAnnotatedString(), FactoryStyle.TEXT)
+    return text.toAnnotatedString()
 }
 
 @Composable

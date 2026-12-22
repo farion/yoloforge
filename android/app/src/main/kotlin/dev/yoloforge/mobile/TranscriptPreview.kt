@@ -7,6 +7,8 @@ import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
+import android.text.style.BackgroundColorSpan
+import android.text.style.AbsoluteSizeSpan
 
 /** Bridges the same rich-text projection into the still native overview, without losing spans. */
 internal object TranscriptPreview {
@@ -40,7 +42,12 @@ internal object TranscriptPreview {
         for (run in runs) {
             val start = result.length
             result.append(run.text)
-            if (run.style == TranscriptDocument.Style.BOLD || run.strong) result.setSpan(
+            if (result.length == start) continue
+            result.setSpan(ForegroundColorSpan(TranscriptTypography.color(run)), start, result.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (run.headingLevel > 0) result.setSpan(
+                AbsoluteSizeSpan(TranscriptTypography.size(run).toInt(), true), start, result.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            if (TranscriptTypography.strong(run)) result.setSpan(
                 StyleSpan(Typeface.BOLD), start, result.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
             )
             if (run.style == TranscriptDocument.Style.ITALIC) result.setSpan(
@@ -48,6 +55,9 @@ internal object TranscriptPreview {
             )
             if (run.style == TranscriptDocument.Style.CODE) result.setSpan(
                 TypefaceSpan("monospace"), start, result.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            if (run.style == TranscriptDocument.Style.CODE) result.setSpan(
+                BackgroundColorSpan(TranscriptTypography.CODE_BACKGROUND), start, result.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
             )
         }
         return result
