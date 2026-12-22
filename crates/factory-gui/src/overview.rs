@@ -577,7 +577,7 @@ impl Lane<'_> {
 
 const HEADER_HEIGHT: f32 = 54.0;
 const CANVAS_TOP: f32 = 12.0;
-const CANVAS_SIDE_INSET: f32 = 32.0;
+const CANVAS_SIDE_INSET: f32 = 12.0;
 
 fn header_fill(active: bool, animate: bool, clock: u64) -> Color32 {
     if !active {
@@ -735,9 +735,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         return;
     }
     let show_activity = !app.settings.hide_overview_session_activity;
-    if missing_validation(app, project) && validation_notice(ui) {
-        crate::directs::create(app, project);
-    }
+    let needs_validation = missing_validation(app, project);
     let implementation_capacity = s.project_capacity.get(&project);
     let implementation_limit = s.projects.iter().find(|p| p.id == project && !p.deleted).map(|p|p.max_sessions);
     let project = Some(project);
@@ -779,13 +777,15 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let orchestrating = orchestration_active(&s, project);
     let gaps = (lanes.len() - 1) as f32;
     let columns = lanes.len() as f32;
-    ui.add_space(12.0);
     let mut task = None;
     let mut sync_project = None;
     let _scroll = egui::ScrollArea::both()
         .id_salt(("factory-flow", project))
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            if needs_validation && validation_notice(ui) {
+                crate::directs::create(app, project.unwrap());
+            }
             let inline_activity = |state: &FlowState, run: &RunnerCommand| {
                 show_activity && state.activity_lines(Some(run.id)).is_some()
             };
@@ -1081,6 +1081,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     #[cfg(test)]
     ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-flow-scroll-size"),
         (_scroll.content_size, _scroll.inner_rect.size())));
+    #[cfg(test)]
+    ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-flow-scroll-rect"), _scroll.inner_rect));
     poll_activity(ui, app, &s, activity_runs);
     if !app.factory_flow.returning.is_empty() { ui.ctx().request_repaint(); }
     if app.factory_flow.positions.values().any(|motion| motion.realtime
@@ -3599,6 +3601,81 @@ mod tests {
                 ],
             );
         }
+    }
+
+    #[test]
+    fn overview_scrolls_at_the_edges_with_compact_canvas_insets() {
+        for size in [egui::vec2(800.0, 600.0), egui::vec2(1680.0, 900.0)] {
+            for right_edge in [false, true] {
+                let mut app = crate::tests::fixture();
+                app.settings.page = Page::Overview;
+                app.factory_flow.motion = false;
+                let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+                let mut ticket = snapshot.tickets[0].clone();
+                ticket.status = TicketState::WaitingAcceptance;
+                snapshot.tickets = (0..8).map(|_| {
+                    let mut ticket = ticket.clone();
+                    ticket.id = TicketId::new();
+                    ticket
+                }).collect();
+                let ctx = app.backend.context().clone();
+                frame(&mut app, size, vec![]);
+                let rect = |key| ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(key))).unwrap();
+                let content = rect("test-page-content");
+                let viewport = rect("test-flow-scroll-rect");
+                assert_eq!(content.right(), size.x);
+                assert_eq!(content.bottom(), size.y);
+                assert_eq!(viewport.min, content.min);
+                assert!((viewport.right() - content.right()).abs() <= 16.0);
+                assert!((viewport.bottom() - content.bottom()).abs() <= 16.0);
+                let header = || ctx.data(|d| d.get_temp::<Rect>(
+                    egui::Id::new(("test-flow-lane", "routing")))).unwrap();
+                let before = header();
+                assert_eq!(before.left() - viewport.left(), 12.0);
+                assert_eq!(before.top() - viewport.top(), 12.0);
+                let pos = egui::pos2(
+                    if right_edge { content.right() - 2.0 } else { content.left() + 2.0 },
+                    content.center().y,
+                );
+                frame(&mut app, size, vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, -300.0),
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]);
+                frame(&mut app, size, vec![]);
+                assert!(header().top() < before.top(), "scrolling must work at either page edge");
+            }
+        }
+    }
+
+    #[test]
+    fn overview_validation_notice_scrolls_with_the_canvas() {
+        let mut app = crate::tests::fixture();
+        app.settings.page = Page::Overview;
+        app.factory_flow.motion = false;
+        let project = app.settings.project.unwrap();
+        app.project_picker.entry(project).or_default().validation_script = Some(false);
+        let size = egui::vec2(800.0, 400.0);
+        let ctx = app.backend.context().clone();
+        frame(&mut app, size, vec![]);
+        let link = || ctx.data(|d| d.get_temp::<Rect>(
+            egui::Id::new("test-validation-chat-link"))).unwrap();
+        let before = link();
+        let viewport = ctx.data(|d| d.get_temp::<Rect>(
+            egui::Id::new("test-flow-scroll-rect"))).unwrap();
+        frame(&mut app, size, vec![
+            egui::Event::PointerMoved(viewport.center()),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -100.0),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        frame(&mut app, size, vec![]);
+        assert!(link().top() < before.top(), "the notice must not sit outside the scroll area");
     }
 
     #[test]
