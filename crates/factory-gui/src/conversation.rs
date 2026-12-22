@@ -3170,9 +3170,10 @@ fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Option<ToolSe
 fn compact_tool_row(ui: &mut egui::Ui, part: &Value, source: ToolSelection, active: bool) {
     let input = tool_input(part);
     let name = tool_name(part);
+    let patch_paths = matches!(name, "patch" | "apply_patch").then(|| patch_view::path_summary(part)).flatten();
     let keys: &[&str] = if matches!(name, "shell" | "bash") { &["command"] }
         else { &["command", "filePath", "file_path", "path", "pattern", "query", "description"] };
-    let argument = keys.iter().find_map(|key| nonblank_string(&input[*key]))
+    let argument = patch_paths.as_deref().or_else(|| keys.iter().find_map(|key| nonblank_string(&input[*key])))
         .or_else(|| (!matches!(name, "shell" | "bash")).then(|| nonblank_string(input)).flatten())
         .unwrap_or("");
     compact_activity_row(ui, name, argument, tool_status(part), source, active);
@@ -3774,6 +3775,38 @@ mod tests {
             assert!(text.join("\n").contains("last rule"));
             let selection = ctx.data(|data| data.get_temp::<ToolSelection>(tool_dialog_id())).unwrap();
             assert_eq!(selection.resolve(&rows).unwrap()["text"], original);
+        }
+    }
+
+    #[test]
+    fn compact_patch_tool_rows_show_file_paths_without_patch_bodies() {
+        let ctx = egui::Context::default();
+        let patch = "*** Begin Patch\r\n*** Update File: src/Grüße.rs\r\n@@\r\n-old\r\n+secret body\r\n*** Move to: src/neu.rs\r\n*** Add File: notes.txt\r\n+secret body\r\n*** Delete File: obsolete.txt\r\n*** End Patch";
+        for name in ["patch", "apply_patch"] {
+            for status in ["pending", "streaming", "running", "completed", "error"] {
+                for input in [json!({"patchText":patch, "description":"not the file"}), json!(patch)] {
+                    let part = json!({"name":name,"state":{"status":status,"input":input}});
+                    let entry = ArchivedMessage {
+                        sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                        message: json!({"id":"m","type":"assistant","content":[part.clone()]}),
+                    };
+                    let frame = ctx.run(egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0,300.0))),
+                        ..Default::default()
+                    }, |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            transcript_style(ui);
+                            archived_tool_row(ui, &part, CommandId::new(), &entry, Some(0), false);
+                        });
+                    });
+                    let mut text = Vec::new();
+                    for shape in &frame.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+                    let text = text.join("\n");
+                    assert!(text.contains(&format!("{name} src/Grüße.rs, src/neu.rs, notes.txt, obsolete.txt")), "{text}");
+                    assert!(!text.contains("secret body"));
+                    assert!(!text.contains("not the file"));
+                }
+            }
         }
     }
 

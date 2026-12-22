@@ -17,6 +17,33 @@ pub struct Patch<'a> {
     pub text: &'a str,
 }
 
+/// File labels only; compact call rows must not project the patch body.
+pub fn path_summary(part: &Value) -> Option<String> {
+    let mut paths = Vec::new();
+    let mut add = |path: &str| {
+        if !path.trim().is_empty() && !paths.iter().any(|existing| existing == path) {
+            paths.push(path.to_owned());
+        }
+    };
+    if let Some(files) = part["state"]["metadata"]["files"].as_array() {
+        for file in files {
+            if let Some(path) = file["file"].as_str().or(file["path"].as_str()).or(file["filePath"].as_str()) {
+                add(path);
+            }
+        }
+    }
+    let input = crate::conversation::tool_input(part);
+    if let Some(text) = input["patchText"].as_str().or(input.as_str()) {
+        for line in text.lines() {
+            if let Some(path) = ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: "]
+                .iter().find_map(|prefix| line.strip_prefix(prefix)) {
+                add(path);
+            }
+        }
+    }
+    (!paths.is_empty()).then(|| paths.join(", "))
+}
+
 pub fn patches(part: &Value) -> Vec<Patch<'_>> {
     let mut patches = Vec::new();
     if let Some(files) = part["state"]["metadata"]["files"].as_array() {
@@ -337,6 +364,16 @@ mod tests {
         assert_eq!(parsed[4].kind, Kind::Add);
         assert_eq!(parsed[4].text, "++ value;");
     }
+    #[test]
+    fn patch_path_summary_reads_metadata_and_headers_without_requiring_diff_bodies() {
+        let part = json!({"state":{"metadata":{"files":[
+            {"file":"src/main.rs"}, {"path":"notes.txt"}, {"filePath":"other.rs"}, {"file":"src/main.rs"}
+        ]},"input":{"patchText":"*** Update File: src/main.rs\n*** Add File: new.txt\n"}}});
+        assert_eq!(path_summary(&part).as_deref(), Some("src/main.rs, notes.txt, other.rs, new.txt"));
+        assert_eq!(path_summary(&json!({"state":{"input":{"patchText":"*** Begin Patch\n"}}})), None);
+        assert_eq!(path_summary(&json!({"state":{"metadata":{"files":[{"file":"  "}]},"input":null}})), None);
+    }
+
     #[test]
     fn opencode_file_metadata_is_used_and_custom_patch_fallback_keeps_each_file() {
         let part = json!({"name":"patch","state":{"metadata":{"files":[{"file":"main.rs","patch":"@@ -1 +1 @@\n-old\n+new"}]},"input":{"patchText":"other input"}}});

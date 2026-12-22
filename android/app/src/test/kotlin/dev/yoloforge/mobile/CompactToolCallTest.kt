@@ -5,6 +5,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CompactToolCallTest {
+    @Test fun patchRowsShowEveryFileForStructuredAndRawInputWithoutPatchBodies() {
+        val patch = "*** Begin Patch\r\n*** Update File: src/Grüße.rs\r\n@@\r\n-old\r\n+secret body\r\n" +
+            "*** Move to: src/neu.rs\r\n*** Add File: notes.txt\r\n+secret body\r\n*** Delete File: obsolete.txt\r\n*** End Patch"
+        for (name in listOf("patch", "apply_patch")) {
+            for (status in listOf("pending", "streaming", "running", "completed", "error")) {
+                for (input in listOf(patch, JSONObject().put("patchText", patch).put("description", "not the file"))) {
+                    val part = JSONObject().put("name", name).put("state", JSONObject().put("status", status).put("input", input))
+                    val before = part.toString()
+                    val call = CompactToolCall.from(part, "unnamed")
+                    assertEquals("$name src/Grüße.rs, src/neu.rs, notes.txt, obsolete.txt", call.text)
+                    assertEquals(status, call.status)
+                    assertEquals(before, part.toString())
+                }
+            }
+        }
+    }
+
+    @Test fun patchMetadataListsFilesEvenWithoutDiffBodiesAndDeduplicatesHeaders() {
+        val part = JSONObject("""{"name":"patch","state":{"metadata":{"files":[
+            {"file":"src/main.rs"},{"path":"notes.txt"},{"filePath":"other.rs"},{"file":"src/main.rs"}
+        ]},"input":{"patchText":"*** Update File: src/main.rs\n*** Add File: new.txt\n"}}}""")
+        assertEquals("patch src/main.rs, notes.txt, other.rs, new.txt", CompactToolCall.from(part, "unnamed").text)
+        assertNull(PatchToolPaths.summary(JSONObject(), "*** Begin Patch\n"))
+        assertEquals("patch", CompactToolCall.from(JSONObject("""{"name":"patch","state":{"input":{}}}"""), "unnamed").text)
+    }
+
     @Test fun instructionsUseOneLineAndResolveFullOriginalContent() {
         for ((role, title) in listOf(
             "system" to "Instructions updated: core/mcp-guidance",
