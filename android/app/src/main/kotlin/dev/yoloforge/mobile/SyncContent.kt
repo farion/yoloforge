@@ -42,7 +42,9 @@ internal data class SyncTile(
     val open: (() -> Unit)? = null, val action: SyncAction? = null,
     val messageColor: Int = FactoryStyle.MUTED,
     val autoSubmitAtMs: Long? = null,
-)
+) {
+    fun icon() = status.icon()
+}
 
 @Composable
 internal fun SyncHeading(title: String) {
@@ -58,9 +60,7 @@ internal fun SyncTileScreen(tile: SyncTile) {
         .then(if (tile.open == null) Modifier else Modifier.clickable(onClick = tile.open))
         .padding(horizontal = 12.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.Top) {
-            val icon = if (tile.status == ProjectSync.Status.LOCAL_CHANGES && tile.autoSubmitAtMs != null)
-                R.drawable.ic_clock else tile.status.icon()
-            Icon(painterResource(icon), tile.runnerStatus ?: tile.status.label,
+            Icon(painterResource(tile.icon()), tile.runnerStatus ?: tile.status.label,
                 Modifier.padding(end = 6.dp).size(18.dp).rotate(workRotation(tile.status == ProjectSync.Status.RUNNING)),
                 tint = Color(color))
             Column(Modifier.weight(1f)) {

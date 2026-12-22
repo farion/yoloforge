@@ -373,7 +373,7 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
             let response = design::sync_status_tile(ui, design::SyncTile {
                 title: &title, subtitle: Some(&target.path), status: target_label(target.phase, current, connected, target.commit.is_some()),
                 icon: if !connected {Status::Offline.icon()}
-                    else if target.auto_submit_at_ms.is_some() || target.phase==wire::TargetPhase::Waiting {egui_phosphor::regular::CLOCK}
+                    else if target.phase==wire::TargetPhase::Waiting {egui_phosphor::regular::CLOCK}
                     else if target.phase == wire::TargetPhase::LocalChanges {Status::LocalChanges.icon()}
                     else {design::status_icon(color)}, color, working,
                 clickable: true, commit: target.commit.as_deref(), distance: Some(&distance),
@@ -1459,6 +1459,7 @@ mod tests {
             let mut output=frame(&mut app,size,vec![]);
             for _ in 0..2 {output=frame(&mut app,size,vec![]);}
             assert_eq!(occurrences(&output,crate::tr!("Lokale Änderungen einreichen")),1);
+            assert!(shows(&output,egui_phosphor::regular::BOX_ARROW_UP));
             assert_eq!(occurrences(&output,crate::tr!("Commit einreichen")),0);
             assert!(!shows(&output,crate::tr!("Abnahme bezieht sich auf den Factory-Stand, nicht auf die lokale Kopie.")));
             let (button,enabled)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,bool)>(
@@ -1469,6 +1470,8 @@ mod tests {
             app.local_copy_status.get_mut(&project).unwrap().auto_submit_at_ms = Some(due);
             let output=frame(&mut app,size,vec![]);
             assert!(shows(&output,crate::tr!("Jetzt direkt übernehmen")));
+            assert!(shows(&output,egui_phosphor::regular::BOX_ARROW_UP),
+                "Automatic takeover countdown must not hide uploadable local changes");
             assert!(shows(&output,&local_countdown(due, due - 272_000)));
             assert_eq!(personal_status(&app,project).0,crate::connection_info::SyncBar::Technical);
             app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Syncing;
@@ -1487,6 +1490,10 @@ mod tests {
                 wire::TargetPhase::Syncing,wire::TargetPhase::Waiting] {
                 app.local_copy_status.get_mut(&project).unwrap().phase=phase;
                 let output=frame(&mut app,size,vec![]);
+                if phase==wire::TargetPhase::Waiting {
+                    assert!(shows(&output,egui_phosphor::regular::CLOCK));
+                    assert!(!shows(&output,egui_phosphor::regular::BOX_ARROW_UP));
+                }
                 assert!(shows(&output,if phase==wire::TargetPhase::Waiting {
                     crate::tr!("Warte auf Integration")
                 } else {crate::tr!("Synchronisieren")}));
