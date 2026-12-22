@@ -836,9 +836,12 @@ impl App {
             .frame(
                 egui::Frame::new()
                     .fill(egui::Color32::from_rgb(22, 25, 31))
-                    .inner_margin(if session_visible && self.online { 0 } else { 24 }),
+                    .inner_margin(if (session_visible && self.online)
+                        || (!session_visible && self.page() == Page::Overview) { 0 } else { 24 }),
             )
             .show(ctx, |ui| {
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-page-content"), ui.max_rect()));
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-view-loading"), false));
                 if self.active_tab != 0 || !self.online || self.page() != Page::Overview || self.snapshot.is_none() {
