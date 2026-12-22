@@ -170,51 +170,70 @@ pub(super) fn retry_info(value: &Value) -> Option<(u64, &str)> {
 
 pub(super) fn retry(ui: &mut egui::Ui, value: &Value, attempt: u64, detail: &str) {
     let heading = crate::tr!("Modellanfrage: Wiederholung geplant (Versuch {})", attempt);
-    let retry = &value["retry"];
-    transcript_block(ui, TOOL_BACKGROUND, |ui| {
-        ui.label(RichText::new(&heading).monospace().color(AMBER));
-        read_text(ui, detail, true);
-        diagnostics(ui, "native-retry-details", &heading, &retry["error"], retry["at"].as_u64(), value);
-    });
+    notice(ui, &heading, detail, AMBER, value);
 }
 
-pub(super) fn failure(ui: &mut egui::Ui, error: &Value, id: &str, heading: &str) {
+pub(super) fn failure(ui: &mut egui::Ui, error: &Value, _id: &str, heading: &str) {
     // OpenCode records an intentional step interruption in `error` too.
     // Match its native UI contract exactly; transport/provider failures remain errors.
     let interrupted = error["message"].as_str() == Some("Step interrupted");
-    let (heading, color, background) = if interrupted {
-        (crate::tr!("Turn unterbrochen"), MUTED, TOOL_BACKGROUND)
+    let (heading, color) = if interrupted {
+        (crate::tr!("Turn unterbrochen"), MUTED)
     } else {
-        (heading, RED, FACTORY_FAILURE_BACKGROUND)
+        (heading, RED)
     };
-    transcript_block(ui, background, |ui| {
-        ui.label(RichText::new(heading).monospace().color(color));
-        read_text(ui, &design_error_line(error), true);
-        diagnostics(ui, id, heading, error, None, error);
+    notice(ui, heading, &design_error_line(error), color, error);
+}
+
+fn notice(ui: &mut egui::Ui, heading: &str, detail: &str, color: Color32, payload: &Value) {
+    let text = format!("{heading} · {}", detail.split_whitespace().collect::<Vec<_>>().join(" "));
+    log_line(ui, LOG_INSET, |ui| {
+        if ui.add(egui::Label::new(RichText::new(&text).monospace().color(color))
+            .truncate().sense(egui::Sense::click()))
+            .on_hover_text(format!("{text}\n{}", crate::tr!("Technische Details öffnen")))
+            .on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            let mut text = String::new();
+            payload_fields(&mut text, "OpenCode", payload, 0, true);
+            open_transcript_dialog(ui.ctx(), crate::tr!("Technische Details"), heading.to_owned(), text);
+        }
     });
 }
 
-fn diagnostics(ui: &mut egui::Ui, id: &str, heading: &str, error: &Value, retry_at: Option<u64>, payload: &Value) {
-    egui::CollapsingHeader::new(RichText::new(crate::tr!("OpenCode-Details")).monospace().color(MUTED))
-        .id_salt(id)
-        .default_open(false)
-        .show(ui, |ui| {
-            ui.visuals_mut().override_text_color = Some(MUTED);
-            if let Some(at) = retry_at {
-                read_text(ui, &crate::tr!("Geplant für: {}", timestamp(at)), true);
+/// Successful native output, not merely a new prompt or a status timestamp.
+pub(super) fn recovered(value: &Value) -> bool {
+    value["type"].as_str().or(value["role"].as_str()) == Some("assistant")
+        && value["error"].is_null() && value["retry"].is_null()
+        && parts(value).iter().any(|part| matches!(part,
+            Part::Text(text) if !text.trim().is_empty())
+            || matches!(part, Part::Tool(tool) if matches!(tool_status(tool), "completed" | "running")))
+}
+
+pub(super) fn fold_recovered_notices(entries: &mut Vec<(CommandId, Arc<ArchivedMessage>)>) {
+    let mut recovered = BTreeSet::new();
+    let mut remove = BTreeSet::new();
+    for index in (0..entries.len()).rev() {
+        let (command, entry) = &mut entries[index];
+        if recovered.contains(command) {
+            let value = &entry.message;
+            let retry = retry_info(value).is_some();
+            let error = matches!(value["type"].as_str(), Some("assistant" | "idle")) && !value["error"].is_null()
+                && value["error"]["message"].as_str() != Some("Step interrupted");
+            if retry || error {
+                let value = &mut Arc::make_mut(entry).message;
+                if retry { value.as_object_mut().unwrap().remove("retry"); }
+                if error { value.as_object_mut().unwrap().remove("error"); }
+                if parts(value).iter().all(|part| matches!(part, Part::Text(text) if text.trim().is_empty()))
+                    && archive_inline_files(value).is_empty()
+                    && value[ARCHIVE_FILES_KEY].as_array().is_none_or(Vec::is_empty)
+                    && matches!(value["type"].as_str(), Some("assistant" | "idle")) {
+                    remove.insert(index);
+                }
             }
-            if let Some(kind) = error["type"].as_str().or_else(|| error["name"].as_str()) {
-                read_text(ui, &crate::tr!("Fehlertyp: {}", kind), true);
-            }
-            if let Some(status) = error["status"].as_u64().or_else(|| error["data"]["statusCode"].as_u64()) {
-                read_text(ui, &crate::tr!("HTTP-Status: {}", status), true);
-            }
-            if ui.link(RichText::new(crate::tr!("Technische Details öffnen")).monospace()).clicked() {
-                let mut text = String::new();
-                payload_fields(&mut text, "OpenCode", payload, 0, true);
-                open_transcript_dialog(ui.ctx(), crate::tr!("Technische Details"), heading.to_owned(), text);
-            }
-        });
+        }
+        if self::recovered(&entry.message) { recovered.insert(*command); }
+    }
+    let mut index = 0;
+    entries.retain(|_| { let keep = !remove.contains(&index); index += 1; keep });
 }
 
 fn questions(part: &Value) -> Option<&[Value]> {
@@ -395,11 +414,11 @@ mod tests {
             let entry = ArchivedMessage { sequence:1, sample_revision:1, captured_unix_ms:1, message:value };
             let command = CommandId::new();
             let text = painted(|ui| { message(ui, &mut app, command, &entry, false); }, egui::vec2(820.0,560.0));
-            assert_eq!(text.iter().any(|t| t.galley.text() == heading.as_str()
+            assert_eq!(text.iter().any(|t| t.galley.text().starts_with(heading.as_str())
                 && t.galley.job.sections.iter().all(|section| section.format.color == AMBER)), styled);
-            assert_eq!(text.iter().any(|t| t.galley.text() == detail), styled);
+            assert!(text.iter().any(|t| t.galley.text().contains(detail)));
             assert_eq!(text.iter().any(|t| t.galley.text().contains("msg_retry")), !styled);
-            assert_eq!(text.iter().any(|t| t.galley.text() == crate::tr!("OpenCode-Details")), styled);
+            assert!(!text.iter().any(|t| t.galley.text() == crate::tr!("OpenCode-Details")));
         }
     }
 
@@ -420,19 +439,19 @@ mod tests {
             ] {
                 let entry = ArchivedMessage {sequence:1,sample_revision:1,captured_unix_ms:1,message:value};
                 let text = painted(|ui| {message(ui,&mut app,command,&entry,false);},egui::vec2(820.0,720.0));
-                let has = |label: &str, color| text.iter().any(|t| t.galley.text() == label
+                let has = |label: &str, color| text.iter().any(|t| t.galley.text().starts_with(label)
                     && t.galley.job.sections.iter().all(|section|section.format.color == color));
                 assert_eq!(has(crate::tr!("Turn unterbrochen"),MUTED),interrupted);
                 assert_eq!(has(crate::tr!("Modellanfrage fehlgeschlagen"),RED)
                     || has(crate::tr!("Turn fehlgeschlagen"),RED),!interrupted);
                 assert!(text.iter().any(|t|t.galley.text().contains(detail)));
-                assert!(text.iter().any(|t|t.galley.text() == crate::tr!("OpenCode-Details")));
+                assert!(!text.iter().any(|t|t.galley.text() == crate::tr!("OpenCode-Details")));
             }
         }
     }
 
     #[test]
-    fn model_diagnostics_expand_as_fields_and_open_the_full_payload_in_a_dialog() {
+    fn model_notices_are_single_lines_opening_the_full_payload_directly() {
         let error = json!({"message":"Provider unavailable", "type":"provider.internal", "status":200,
             "response":{"body":"{\"error\":{\"code\":\"server_error\",\"param\":null}}"},
             "extra":["provider extension"]});
@@ -464,7 +483,7 @@ mod tests {
                 lines.join("\n")
             };
             let position = |output: &egui::FullOutput, label: &str| output.shapes.iter().find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos + t.galley.size() * 0.5),
+                egui::Shape::Text(t) if t.galley.text().starts_with(label) => Some(t.pos + t.galley.size() * 0.5),
                 _ => None,
             }).unwrap_or_else(|| panic!("missing {label}"));
             let click = |pos, pressed| egui::Event::PointerButton {
@@ -472,17 +491,14 @@ mod tests {
             };
             let closed = draw(vec![]);
             assert!(closed.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
-                if t.galley.text() == heading && t.galley.job.sections.iter().all(|s| s.format.color == color))));
+                if t.galley.text().starts_with(&heading) && t.galley.rows.len() == 1
+                    && t.galley.job.sections.iter().all(|s| s.format.color == color))));
+            assert!(!closed.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                if r.fill == TOOL_BACKGROUND || r.fill == FACTORY_FAILURE_BACKGROUND)));
             assert!(text(&closed).contains("Provider unavailable"));
             assert!(!text(&closed).contains("provider.internal"));
-            let toggle = position(&closed, crate::tr!("OpenCode-Details"));
-            draw(vec![egui::Event::PointerMoved(toggle), click(toggle, true)]);
-            draw(vec![click(toggle, false)]);
-            let expanded = draw(vec![]);
-            assert!(text(&expanded).contains(&crate::tr!("Fehlertyp: {}", "provider.internal")));
-            assert!(text(&expanded).contains(&crate::tr!("HTTP-Status: {}", 200)));
-            assert!(!text(&expanded).contains("server_error"));
-            let open = position(&expanded, crate::tr!("Technische Details öffnen"));
+            assert!(!text(&closed).contains(crate::tr!("OpenCode-Details")));
+            let open = position(&closed, &heading);
             let hovered = draw(vec![egui::Event::PointerMoved(open)]);
             assert_eq!(hovered.platform_output.cursor_icon, egui::CursorIcon::PointingHand);
             draw(vec![click(open, true)]);
@@ -500,6 +516,44 @@ mod tests {
             assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
                 if r.fill == Color32::BLACK && r.rect.contains(payload_pos))));
         }
+    }
+
+    #[test]
+    fn recovered_notices_disappear_without_mutating_archives_or_other_sessions() {
+        let command = CommandId::new();
+        let other = CommandId::new();
+        let entry = |sequence, message| Arc::new(ArchivedMessage {
+            sequence, sample_revision:1, captured_unix_ms:sequence, message,
+        });
+        let retry = json!({"type":"assistant","content":[{"type":"text","text":""}],
+            "retry":{"attempt":2,"at":1,"error":{"message":"Transport lost"}}});
+        let failure = json!({"type":"assistant","content":[],"error":{"message":"Transport lost"}});
+        let original = vec![
+            (command, entry(1, retry.clone())),
+            (command, entry(2, failure.clone())),
+            (other, entry(3, failure.clone())),
+            (command, entry(4, json!({"type":"user","text":"Continue"}))),
+            (command, entry(5, json!({"type":"assistant","content":[]}))),
+        ];
+        let mut display = original.clone();
+        fold_recovered_notices(&mut display);
+        assert_eq!(display.len(), 5, "A new prompt or empty step is not recovery");
+        display.push((command, entry(6, json!({"type":"assistant","text":"Working again"}))));
+        fold_recovered_notices(&mut display);
+        assert_eq!(display.len(), 4);
+        assert_eq!(display[0].0, other);
+        assert_eq!(display[0].1.message, failure);
+        assert_eq!(original[0].1.message, retry);
+        assert_eq!(original[1].1.message, failure);
+        let mut retained = vec![
+            (command, entry(1, json!({"type":"assistant","text":"Partial answer","error":{"message":"Lost"}}))),
+            (command, entry(2, json!({"type":"assistant","content":[
+                {"type":"tool","state":{"status":"completed"}}]}))),
+        ];
+        fold_recovered_notices(&mut retained);
+        assert_eq!(retained.len(), 2);
+        assert_eq!(retained[0].1.message["text"], "Partial answer");
+        assert!(retained[0].1.message["error"].is_null());
     }
 
     #[test]

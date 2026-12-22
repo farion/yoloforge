@@ -35,6 +35,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
     private var blockOrdinal = 0
     private var answerFooter: TranscriptFooterView? = null
     private var turnFooter: TranscriptFooterView? = null
+    private val transientNotices = ArrayList<TranscriptNoticeView>()
     private var thinking = false
     private var executionEnded = false
     private var activityTurn = ActivityTurn()
@@ -127,6 +128,10 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         openAction: Runnable? = null,
     ) {
         val role = message.optString("type", message.optString("role"))
+        if (TranscriptNoticeProjection.recovered(message)) {
+            transientNotices.forEach(rows::removeView)
+            transientNotices.clear()
+        }
         if (role == "user") {
             flushTools()
             turnFooter = null
@@ -351,13 +356,20 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
     private fun showRetry(message: JSONObject): Boolean {
         val notice = TranscriptNoticeProjection.retry(message) ?: return false
         flushTools()
-        addBlock(TranscriptNoticeView.create(context, notice, expanded, blockKey() + "/retry"))
+        addNotice(TranscriptNoticeView.create(context, notice))
         return true
     }
 
     private fun failure(error: Any, title: Int) {
         flushTools()
-        addBlock(TranscriptNoticeView.create(context, TranscriptNoticeProjection.failure(error, title), expanded, blockKey() + "/error"))
+        addNotice(TranscriptNoticeView.create(context, TranscriptNoticeProjection.failure(error, title)))
+    }
+
+    private fun addNotice(view: TranscriptNoticeView) {
+        insetLog(view)
+        view.tag = blockKey()
+        rows.addView(view, LinearLayout.LayoutParams(-1, -2))
+        if (view.resolvedByModelOutput()) transientNotices.add(view)
     }
 
     @JvmOverloads

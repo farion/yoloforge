@@ -1667,6 +1667,7 @@ fn response_footer(message: &Value, content: &[Part<'_>]) -> Option<String> {
 }
 
 pub(crate) fn fold_turn_outcomes(entries: &mut Vec<(CommandId,Arc<ArchivedMessage>)>) {
+    native_blocks::fold_recovered_notices(entries);
     let mut footer=None;
     let mut folded=BTreeSet::new();
     for index in 0..entries.len() {

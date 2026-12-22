@@ -26,6 +26,37 @@ class TranscriptNoticeComposeTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
+    fun retryAndFailureDisappearOnRecoveryButOtherSessionsAndArchivesRemain() {
+        lateinit var rows: LinearLayout
+        lateinit var transcript: OpenCodeTranscript
+        val error = JSONObject("""{"message":"WebSocket closed with code 1000"}""")
+        val retry = JSONObject().put("type", "assistant").put("retry",
+            JSONObject().put("attempt", 2).put("at", 1).put("error", error))
+        val failure = JSONObject().put("type", "assistant").put("error", error)
+        val original = retry.toString()
+        compose.setContent {
+            AndroidView(factory = { host ->
+                LinearLayout(host).apply {
+                    orientation = LinearLayout.VERTICAL
+                    rows = this
+                    OpenCodeTranscript(this).append(failure)
+                    transcript = OpenCodeTranscript(this)
+                    transcript.append(retry)
+                    transcript.append(failure)
+                }
+            })
+        }
+        compose.runOnIdle {
+            assertEquals(3, rows.childCount)
+            transcript.append(JSONObject("""{"type":"assistant","content":[]}"""))
+            assertEquals(3, (0 until rows.childCount).count { rows.getChildAt(it) is TranscriptNoticeView })
+            transcript.append(JSONObject("""{"type":"assistant","text":"Working again"}"""))
+            assertEquals(1, (0 until rows.childCount).count { rows.getChildAt(it) is TranscriptNoticeView })
+            assertEquals(original, retry.toString())
+        }
+    }
+
+    @Test
     fun retryDetailsAndTechnicalDialogExposeAllCapturedFieldsOnlyAfterExplicitActions() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val detail = "Connection lost while reading the response: ECONNRESET"
@@ -33,22 +64,19 @@ class TranscriptNoticeComposeTest {
             .put("response", JSONObject().put("body", """{"error":{"code":"server_error","param":null}}"""))
         val message = JSONObject().put("type", "assistant").put("id", "msg_retry").put("agent", "build")
             .put("retry", JSONObject().put("attempt", 2).put("at", 1796677127832L).put("error", error))
-        val expanded = HashSet<String>()
         compose.setContent {
             AndroidView(factory = { hostContext ->
-                TranscriptNoticeView.create(hostContext, requireNotNull(TranscriptNoticeProjection.retry(message)), expanded, "retry")
+                TranscriptNoticeView.create(hostContext, requireNotNull(TranscriptNoticeProjection.retry(message)))
             })
         }
         val heading = context.getString(R.string.open_code_retry_scheduled, 2L)
-        assertEquals(Color(FactoryStyle.AMBER), layout(heading).layoutInput.style.color)
-        compose.onNodeWithText(detail).assertExists()
+        val line = noticeLine(heading, detail)
+        assertEquals(Color(FactoryStyle.AMBER), layout(line).layoutInput.style.color)
+        assertEquals(1, layout(line).lineCount)
         compose.onNodeWithText("provider.transport", substring = true).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.open_code_details)).performClick()
-        compose.onNodeWithText(context.getString(R.string.open_code_error_type, "provider.transport")).assertExists()
-        compose.onNodeWithText(context.getString(R.string.open_code_http_status, "200")).assertExists()
+        compose.onNodeWithText(context.getString(R.string.open_code_details)).assertDoesNotExist()
         compose.onNodeWithText("server_error", substring = true).assertDoesNotExist()
-        compose.runOnIdle { assertTrue("retry" in expanded) }
-        compose.onNodeWithText(context.getString(R.string.open_code_open_technical_details)).performClick()
+        compose.onNodeWithText(line).performClick()
         compose.onNodeWithText("id: msg_retry", substring = true).assertExists()
         compose.onNodeWithText("at: 1796677127832", substring = true).assertExists()
         compose.onNodeWithText("code: server_error", substring = true).assertExists()
@@ -93,10 +121,10 @@ class TranscriptNoticeComposeTest {
                     if (interrupted) R.string.open_code_turn_interrupted
                     else if (index == 0) R.string.open_code_model_request_failed else R.string.open_code_turn_failed,
                 )
-                assertEquals(Color(if (interrupted) FactoryStyle.MUTED else FactoryStyle.RED), layout(heading).layoutInput.style.color)
-                compose.onNodeWithText(detail).assertExists()
-                compose.onNodeWithText(context.getString(R.string.open_code_details)).performClick()
-                compose.onNodeWithText(context.getString(R.string.open_code_open_technical_details)).assertExists()
+                val line = noticeLine(heading, detail)
+                assertEquals(Color(if (interrupted) FactoryStyle.MUTED else FactoryStyle.RED), layout(line).layoutInput.style.color)
+                assertEquals(1, layout(line).lineCount)
+                compose.onNodeWithText(context.getString(R.string.open_code_details)).assertDoesNotExist()
                 compose.runOnIdle { assertEquals(++expectedMounts, mountedMessages) }
             }
         }

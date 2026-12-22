@@ -14007,8 +14007,8 @@ fn opencode_points_stay_visible_after_work_and_archived_errors_are_readable() {
         for event in click_events(pos) { frame(app, vec![event]); }
         frame(app, vec![])
     };
-    let expanded = click_label(&mut app, &output, crate::tr!("OpenCode-Details"));
-    let details = click_label(&mut app, &expanded, crate::tr!("Technische Details öffnen"));
+    let notice = text.iter().find(|s| s.contains("ChatGPT hat keinen Model-Stream geliefert")).unwrap().clone();
+    let details = click_label(&mut app, &output, &notice);
     let mut text = vec![];
     for shape in details.shapes { shape_text(&shape.shape, &mut text); }
     let header = text.iter().position(|s| s == crate::tr!("Technische Details"))

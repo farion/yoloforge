@@ -5,6 +5,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TranscriptNoticeProjectionTest {
+    @Test
+    fun onlySuccessfulAssistantOutputResolvesTransientNotices() {
+        for (raw in listOf(
+            """{"type":"user","text":"Continue"}""",
+            """{"type":"assistant","content":[]}""",
+            """{"type":"idle","outcome":"failed"}""",
+            """{"type":"assistant","text":"Partial","error":{"message":"Lost"}}""",
+            """{"type":"assistant","text":"Partial","retry":{"attempt":2}}""",
+        )) assertFalse(raw, TranscriptNoticeProjection.recovered(JSONObject(raw)))
+        for (raw in listOf(
+            """{"type":"assistant","text":"Working again"}""",
+            """{"type":"assistant","content":"Working again"}""",
+            """{"type":"assistant","content":[{"type":"text","text":"Working again"}]}""",
+            """{"type":"assistant","content":[{"type":"tool","state":{"status":"completed"}}]}""",
+            """{"type":"assistant","parts":[{"type":"tool-call","status":"running"}]}""",
+        )) assertTrue(raw, TranscriptNoticeProjection.recovered(JSONObject(raw)))
+    }
+
     private fun retry(attempt: Any = 2, at: Any = 1796677127832L, detail: String = "native message") =
         JSONObject().put("retry", JSONObject().put("attempt", attempt).put("at", at)
             .put("error", JSONObject().put("message", detail).put("type", "provider.transport").put("status", 200)))
