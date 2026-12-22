@@ -122,6 +122,7 @@
     <string name="git_output_truncated">Git-Ausgabe gekürzt (maximal 64 KiB pro Ausgabestrom).</string>
     <string name="validation_log_offline">Keine Verbindung zur Factory.</string>
     <string name="open_code_tool_title">Toolcall</string>
+    <string name="open_code_background_task">Background-Task</string>
     <string name="open_code_tool_unnamed">Tool-Aufruf ohne Namen</string>
     <string name="open_code_tool_writing_command">Befehl wird geschrieben …</string>
     <string name="open_code_tool_writing_input">Eingabe wird geschrieben …</string>
