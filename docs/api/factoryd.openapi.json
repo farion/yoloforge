@@ -42610,6 +42610,17 @@
           "overview_waiting_acceptance": {
             "type": "boolean"
           },
+          "overview_wait_yellow_at_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "project_id": {
             "$ref": "#/components/schemas/core.ProjectId"
           },
@@ -42774,6 +42785,17 @@
           },
           "overview_waiting_acceptance": {
             "type": "boolean"
+          },
+          "overview_wait_yellow_at_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

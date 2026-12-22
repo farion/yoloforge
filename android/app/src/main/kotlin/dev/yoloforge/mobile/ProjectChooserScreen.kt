@@ -110,7 +110,7 @@ private fun ProjectChoiceLabel(choice: ProjectChoice?, modifier: Modifier) {
 @OptIn(ExperimentalMaterial3Api::class)
 private fun ProjectAttention(attention: OverviewAttention) {
     val animate = remember { ValueAnimator.areAnimatorsEnabled() } &&
-        (attention == OverviewAttention.WORKING || attention == OverviewAttention.WAITING)
+        (attention == OverviewAttention.WORKING || attention == OverviewAttention.WAITING || attention == OverviewAttention.WAITING_NORMAL)
     val rotation = if (animate) {
         val angle by rememberInfiniteTransition(label = "Project activity").animateFloat(0f, 360f,
             infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "Project activity rotation")

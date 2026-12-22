@@ -344,6 +344,7 @@ internal class IntentFlow(snapshot: JSONObject?) {
             FactoryStyle.PURPLE,
             IntentState.WaitingAcceptance.de
         ),
+        WAITING_NORMAL(FactoryStyle.BLUE, "Intents warten auf Technik"),
         WAITING(FactoryStyle.AMBER, "Intents warten auf Technik"), WORKING(
             FactoryStyle.BLUE,
             "Factory arbeitet"
@@ -352,7 +353,7 @@ internal class IntentFlow(snapshot: JSONObject?) {
         BLOCKED(FactoryStyle.RED, "Fehler beheben");
 
         fun icon(): Int {
-            return if (this == WAITING) R.drawable.ic_gear_six else if (this == WAITING_ACCEPTANCE) R.drawable.ic_check_circle else FactoryStyle.statusIcon(
+            return if (this == WAITING || this == WAITING_NORMAL) R.drawable.ic_gear_six else if (this == WAITING_ACCEPTANCE) R.drawable.ic_check_circle else FactoryStyle.statusIcon(
                 color
             )
         }
@@ -848,10 +849,11 @@ internal class IntentFlow(snapshot: JSONObject?) {
             }
         }
 
-        internal fun indexedOverviewAttention(entry: JSONObject): OverviewAttention? {
+        internal fun indexedOverviewAttention(entry: JSONObject, now: Long = System.currentTimeMillis()): OverviewAttention? {
             return when (field(entry, "overview_attention")) {
                 "completed" -> OverviewAttention.COMPLETED
-                "waiting" -> OverviewAttention.WAITING
+                "waiting" -> if (!entry.isNull("overview_wait_yellow_at_ms") &&
+                    now >= entry.optLong("overview_wait_yellow_at_ms")) OverviewAttention.WAITING else OverviewAttention.WAITING_NORMAL
                 "working" -> OverviewAttention.WORKING
                 "questions" -> if (entry.optBoolean("overview_waiting_acceptance")) OverviewAttention.WAITING_ACCEPTANCE else OverviewAttention.QUESTIONS
                 "blocked" -> OverviewAttention.BLOCKED

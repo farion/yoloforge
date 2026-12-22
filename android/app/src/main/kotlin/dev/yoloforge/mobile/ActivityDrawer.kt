@@ -103,10 +103,21 @@ internal fun MainActivity.openFlyout() {
     renderIntentsMenu(snapshot!!.optJSONObject("_navigation"))
     navigationRow(rows, R.drawable.ic_squares_four, "Overview", selected == Section.OVERVIEW,
         0, FactoryStyle.AMBER, Runnable { overview() }).apply {
-        val attention = if (online) flow.overviewAttention(projectId) else null
-        item = item.copy(blocked = projectBlocker, indicator = attention?.icon() ?: 0,
-            indicatorColor = attention?.color ?: FactoryStyle.MUTED, hint = attention?.hint.orEmpty(),
-            working = attention == IntentFlow.OverviewAttention.WORKING || attention == IntentFlow.OverviewAttention.WAITING)
+        fun updateWaitColor() {
+            val attention = if (online) IntentFlow(snapshot).overviewAttention(projectId) else null
+            item = item.copy(blocked = projectBlocker, indicator = attention?.icon() ?: 0,
+                indicatorColor = attention?.color ?: FactoryStyle.MUTED, hint = attention?.hint.orEmpty(),
+                working = attention == IntentFlow.OverviewAttention.WORKING || attention == IntentFlow.OverviewAttention.WAITING ||
+                    attention == IntentFlow.OverviewAttention.WAITING_NORMAL)
+        }
+        updateWaitColor()
+        post(object : Runnable {
+            override fun run() {
+                if (!isAttachedToWindow) return
+                updateWaitColor()
+                postDelayed(this, 1000)
+            }
+        })
     }
     if (flow.supports("project-releases-v1")) {
         releasesMenuRow = navigationRow(rows, R.drawable.ic_package, "Releases", selected == Section.RELEASES,

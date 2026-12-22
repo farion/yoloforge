@@ -394,6 +394,9 @@ pub struct NavigationCounts {
     /// The legacy `questions` indicator is for acceptance rather than a question.
     #[serde(default)]
     pub overview_waiting_acceptance: bool,
+    /// Earliest visible Intent wait timeout; clients update color without a request.
+    #[serde(default)]
+    pub overview_wait_yellow_at_ms: Option<u64>,
     pub project_id: ProjectId,
     pub intents: usize,
     pub drafts: usize,
@@ -466,6 +469,8 @@ pub struct ProjectPickerEntry {
     pub has_logo: bool,
     pub overview_attention: Option<OverviewAttention>,
     pub overview_waiting_acceptance: bool,
+    #[serde(default)]
+    pub overview_wait_yellow_at_ms: Option<u64>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuestionCounts {
@@ -694,6 +699,7 @@ mod tests {
             navigation: Some(NavigationCounts {
                 overview_attention: Some(OverviewAttention::Blocked),
                 overview_waiting_acceptance: false,
+                overview_wait_yellow_at_ms: None,
                 project_id:ProjectId::new(),intents:1_000_000,drafts:100_000,
                 working_sessions:10_000,activity_working:10_000,activity_open:10_000,
                 working_agents:Some(10_000),directs_attention:Some(DirectsAttention::NeedsInput),

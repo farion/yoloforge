@@ -4786,6 +4786,9 @@ fn overview_navigation_gear_rotates_blue_during_work_and_yellow_while_waiting() 
     app.online = true;
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Pending;
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ImplementationQueued;
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].state_changed_unix_ms = crate::overview::now_ms();
+    assert_eq!(draw(&mut app, 0.9).1.unwrap().1, crate::app::BLUE);
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].state_changed_unix_ms = 1;
     let (waiting_row, waiting) = draw(&mut app, 1.0);
     let (_, waiting_later) = draw(&mut app, 1.1);
     assert_eq!(waiting_row, idle_row);
@@ -4914,6 +4917,7 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
         app.navigation_counts=Some(factory_protocol::desktop_reads::NavigationCounts {
             overview_attention: Some(factory_protocol::desktop_reads::OverviewAttention::Blocked),
             overview_waiting_acceptance: false,
+            overview_wait_yellow_at_ms: None,
             project_id:project,intents:123,drafts:4,
             sync_attention:true,working_sessions:9,activity_working:2,activity_open:1,working_agents:Some(5),
             directs_attention:Some(DirectsAttention::NeedsInput),directs_open:Some(42),

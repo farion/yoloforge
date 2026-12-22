@@ -211,7 +211,8 @@ internal fun IntentFlow.projectOverviewAttention(project: String?): OverviewAtte
 
             "working" -> OverviewAttention.WORKING
             "ready" -> OverviewAttention.COMPLETED
-            else -> OverviewAttention.WAITING
+            else -> if (IntentFlow.intentColor(ticket) == FactoryStyle.BLUE)
+                OverviewAttention.WAITING_NORMAL else OverviewAttention.WAITING
         }
         if (attention == null || candidate.compareTo(attention) > 0) attention = candidate
     }

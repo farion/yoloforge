@@ -1403,6 +1403,8 @@ public final class IntentFlowTest {
         assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
         navigation.put("overview_attention","waiting");
         assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
+        assertEquals(BLUE,flow.overviewAttention("demo").color);
+        navigation.put("overview_wait_yellow_at_ms",1);
         assertEquals(AMBER,flow.overviewAttention("demo").color);
 
         snapshot.put("tickets",new JSONArray());

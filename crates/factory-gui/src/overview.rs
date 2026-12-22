@@ -31,6 +31,7 @@ pub(crate) fn now_ms() -> u64 {
 pub(crate) enum FactoryAttention {
     Completed,
     WaitingAcceptance,
+    WaitingNormal,
     Waiting,
     Working,
     Questions,
@@ -38,11 +39,12 @@ pub(crate) enum FactoryAttention {
 }
 
 impl FactoryAttention {
-    pub(crate) fn from_indexed(attention: factory_protocol::desktop_reads::OverviewAttention, acceptance: bool) -> Self {
+    pub(crate) fn from_indexed(attention: factory_protocol::desktop_reads::OverviewAttention, acceptance: bool, yellow_at: Option<u64>, now: u64) -> Self {
         use factory_protocol::desktop_reads::OverviewAttention as A;
         match attention {
             A::Completed => Self::Completed,
-            A::Waiting => Self::Waiting,
+            A::Waiting if yellow_at.is_some_and(|at| now >= at) => Self::Waiting,
+            A::Waiting => Self::WaitingNormal,
             A::Working => Self::Working,
             A::Questions if acceptance => Self::WaitingAcceptance,
             A::Questions => Self::Questions,
@@ -54,6 +56,7 @@ impl FactoryAttention {
         let (icon, color, hint) = match self {
             Self::Working => return design::RowIndicator::Activity(BLUE, crate::tr!("Factory arbeitet")),
             Self::Waiting => return design::RowIndicator::Activity(AMBER, crate::tr!("Wartende Intents")),
+            Self::WaitingNormal => return design::RowIndicator::Activity(BLUE, crate::tr!("Wartende Intents")),
             Self::Blocked => (icons::WARNING_CIRCLE, RED, crate::tr!("Blockierte oder fehlgeschlagene Intents")),
             Self::Questions => (icons::QUESTION, PURPLE, crate::tr!("Antwort oder Entscheidung erforderlich")),
             Self::WaitingAcceptance => (design::ACCEPTANCE_ICON, PURPLE, crate::tr!("Warten auf Abnahme")),
@@ -92,12 +95,12 @@ impl App {
         let snapshot = snapshot?;
         if let Some(entry) = self.project_picker.get(&project) {
             return entry.overview_attention.map(|state|
-                FactoryAttention::from_indexed(state, entry.overview_waiting_acceptance));
+                FactoryAttention::from_indexed(state, entry.overview_waiting_acceptance, entry.overview_wait_yellow_at_ms, now_ms()));
         }
         if crate::model::server_supports(snapshot, factory_protocol::desktop_reads::CAPABILITY) {
             let counts = self.navigation_counts.as_ref().filter(|counts| counts.project_id == project)?;
             return counts.overview_attention.map(|state|
-                FactoryAttention::from_indexed(state, counts.overview_waiting_acceptance));
+                FactoryAttention::from_indexed(state, counts.overview_waiting_acceptance, counts.overview_wait_yellow_at_ms, now_ms()));
         }
         factory_attention(snapshot, &self.factory_flow, Some(project))
     }
@@ -475,12 +478,18 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
 
 impl Card<'_> {
     fn attention(&self) -> FactoryAttention {
+        self.attention_at(now_ms())
+    }
+
+    fn attention_at(&self, now: u64) -> FactoryAttention {
         match self.ticket.status.pill_status() {
             "error" => FactoryAttention::Blocked,
             "user" if self.ticket.status.permits("accept") => FactoryAttention::WaitingAcceptance,
             "user" => FactoryAttention::Questions,
             "working" => FactoryAttention::Working,
             "ready" => FactoryAttention::Completed,
+            _ if self.ticket.status.presentation_status(self.ticket.state_changed_unix_ms, now) == "waiting" =>
+                FactoryAttention::WaitingNormal,
             _ => FactoryAttention::Waiting,
         }
     }
@@ -3471,6 +3480,33 @@ mod tests {
         assert_eq!(lanes.iter().find(|lane|lane.stage==Stage::Execution).unwrap().cards.len(),4);
         assert_eq!(TicketState::ExecutionWaitingCapacity.pill_status(),"technical");
         assert!(!TicketState::ExecutionWaitingCapacity.requires_attention());
+    }
+
+    #[test]
+    fn overview_menu_wait_colors_follow_every_intent_timeout() {
+        use factory_protocol::desktop_reads::OverviewAttention;
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        let since = 1_000_000;
+        for &status in TicketState::ALL.iter().filter(|state|
+            state.visible_overview_column().is_some() && state.pill_status() == "technical")
+        {
+            s.tickets[0].status = status;
+            s.tickets[0].state_changed_unix_ms = since;
+            let deadline = status.wait_yellow_after_ms().map(|limit| since + limit);
+            let tile = card(&s, &s.tickets[0]);
+            for now in [since - 1, since, deadline.unwrap_or(since + 900_000) - 1,
+                deadline.unwrap_or(since + 900_000), u64::MAX]
+            {
+                let expected = if status.presentation_status(since, now) == "technical" {
+                    FactoryAttention::Waiting
+                } else { FactoryAttention::WaitingNormal };
+                assert_eq!(tile.attention_at(now), expected, "{status:?}/{now}");
+                assert_eq!(FactoryAttention::from_indexed(OverviewAttention::Waiting, false, deadline, now),
+                    expected, "{status:?}/{now}");
+                assert!(matches!(expected.indicator(), design::RowIndicator::Activity(color, _)
+                    if color == if expected == FactoryAttention::Waiting { AMBER } else { BLUE }));
+            }
+        }
     }
 
     #[test]

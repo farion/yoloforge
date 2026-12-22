@@ -249,9 +249,12 @@ impl Store {
             // Project selection metadata. Original project settings are fetched
             // only for the selected project, not for every project in the list.
             let ranks = overview_pill_rank_sql();
+            let deadlines = overview_wait_deadline_sql();
             let mut statement=db.prepare(&format!("SELECT id,revision,name,key,created_ms,paused,max_sessions,
                 logo_digest IS NOT NULL, (SELECT max(CASE t.status {ranks} END)
                     FROM tickets t WHERE t.project_id=p.id
+                    AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)),
+                (SELECT min(CASE t.status {deadlines} END) FROM tickets t WHERE t.project_id=p.id
                     AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id))
                 FROM projects p WHERE NOT deleted AND (id=$1 OR id=$2 OR id IN
                     (SELECT id FROM projects WHERE NOT deleted ORDER BY rowid,id LIMIT 49))
@@ -266,11 +269,11 @@ impl Store {
                 repository:String::new(),base_branch:String::new(),profile:Default::default(),
                 deleted:false,logo:None,runner_mapping:None,setup:None,
                 runner_bindings:Default::default(),mirrors:Default::default(),
-             }, r.get::<_, bool>(7)?, r.get::<_, Option<i32>>(8)?)))?
+             }, r.get::<_, bool>(7)?, r.get::<_, Option<i32>>(8)?, r.get::<_, Option<u64>>(9)?)))?
                 .map(|row| {
-                    let (project, has_logo, rank) = row?;
+                    let (project, has_logo, rank, overview_wait_yellow_at_ms) = row?;
                     let (overview_attention, overview_waiting_acceptance) = overview_attention_from_rank(rank);
-                    project_picker.insert(project.id, ProjectPickerEntry { has_logo, overview_attention, overview_waiting_acceptance, ..Default::default() });
+                    project_picker.insert(project.id, ProjectPickerEntry { has_logo, overview_attention, overview_waiting_acceptance, overview_wait_yellow_at_ms, ..Default::default() });
                     Ok(project)
                 }).collect::<pg::Result<Vec<_>>>()?;
             navigation=query.navigation_project.or(query.project)
@@ -756,16 +759,19 @@ fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Opti
     if let Some(entry) = picker_entry {
         result.overview_attention = entry.overview_attention;
         result.overview_waiting_acceptance = entry.overview_waiting_acceptance;
+        result.overview_wait_yellow_at_ms = entry.overview_wait_yellow_at_ms;
         return Ok(result);
     }
     let ranks=overview_pill_rank_sql();
-    let rank: Option<i32> = db.query_row(
-        &format!("SELECT max(CASE t.status {ranks} END)
+    let deadlines=overview_wait_deadline_sql();
+    let (rank, deadline): (Option<i32>, Option<u64>) = db.query_row(
+        &format!("SELECT max(CASE t.status {ranks} END), min(CASE t.status {deadlines} END)
           FROM tickets t JOIN active_projects p ON p.id=t.project_id
           WHERE ($1::text IS NULL OR t.project_id=$1)
              AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)"),
-        [overview_project.map(|id| id.to_string())], |r| r.get(0))?;
+        [overview_project.map(|id| id.to_string())], |r| Ok((r.get(0)?, r.get(1)?)))?;
     (result.overview_attention, result.overview_waiting_acceptance) = overview_attention_from_rank(rank);
+    result.overview_wait_yellow_at_ms = deadline;
     Ok(result)
 }
 
@@ -947,6 +953,27 @@ fn overview_pill_rank_sql() -> String {
             };
             format!("WHEN '{}' THEN {rank}",state.code())
         }).collect::<Vec<_>>().join(" ")
+}
+
+fn overview_wait_deadline_sql() -> String {
+    TicketState::ALL.iter().filter(|state| state.visible_overview_column().is_some())
+        .filter_map(|state| state.wait_yellow_after_ms().map(|limit|
+            format!("WHEN '{}' THEN t.state_changed_ms + {limit}", state.code())))
+        .collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn stateless_overview_menu_deadlines_follow_the_shared_contract() {
+    let sql = overview_wait_deadline_sql();
+    for state in TicketState::ALL {
+        let included = state.visible_overview_column().is_some() && state.wait_yellow_after_ms().is_some();
+        assert_eq!(sql.contains(&format!("WHEN '{}' THEN", state.code())), included, "{state:?}");
+        if included {
+            assert!(sql.contains(&format!("WHEN '{}' THEN t.state_changed_ms + {}",
+                state.code(), state.wait_yellow_after_ms().unwrap())));
+        }
+    }
+    assert!(!sql.contains("updated_ms"));
 }
 
 fn intent_page(mut rows: Vec<IntentRow>,limit: usize,reverse: bool) -> IntentPage {
