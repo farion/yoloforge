@@ -626,6 +626,7 @@ struct FactoryPane {
     claude_consent: crate::claude_consent::Selection,
     claude_save: Option<ClaudeSave>,
     editing_claude: bool,
+    editing_access: Option<String>,
     key_request: Option<u64>,
     remove_access: Option<(String, String)>,
     remove_request: Option<(String, u64)>,
@@ -727,6 +728,7 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
         pane.key_request = None;
         match result {
             Ok(value) if value["connected"] == true => {
+                let edited = pane.editing_access.take().is_some() || pane.editing_claude;
                 pane.api_key.clear();
                 pane.claude_refresh = None;
                 pane.claude_runner = None;
@@ -746,7 +748,8 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
                 } else {
                     app.notice_success(if pane.provider == Provider::ClaudeAgent {
                         crate::tr!("Claude-Agent-Zugang gespeichert.")
-                    } else { crate::tr!("Modellzugang verbunden.") });
+                    } else if edited { crate::tr!("Modellzugang gespeichert.") }
+                    else { crate::tr!("Modellzugang verbunden.") });
                 }
             }
             Ok(_) => app.notice_error(crate::tr!("Der Modellzugang wurde nicht bestätigt.")),
@@ -755,7 +758,7 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
     }
     if pane.remove_access.is_some() {
         pane.show_remove_dialog(ctx, app);
-    } else if pane.naming && matches!(pane.provider, Provider::Key(_) | Provider::OpenCodeFree | Provider::ClaudeAgent) {
+    } else if pane.naming && (pane.editing_access.is_some() || matches!(pane.provider, Provider::Key(_) | Provider::OpenCodeFree | Provider::ClaudeAgent)) {
         pane.show_key_dialog(ctx, app);
     } else if pane.naming {
         let mut close = false;
@@ -973,6 +976,7 @@ impl FactoryPane {
         let provider = match self.provider {
             Provider::Key(provider) => Some(provider),
             Provider::OpenCodeFree | Provider::ClaudeAgent => None,
+            _ if self.editing_access.is_some() => None,
             _ => return,
         };
         let mut close = false;
@@ -983,6 +987,7 @@ impl FactoryPane {
                 ui.set_width(size.x.min(440.0));
                 let max_bottom = ui.cursor().top() + size.y;
                 let title = if self.editing_claude { crate::tr!("Claude-Agent-Zugang bearbeiten").to_owned() }
+                    else if self.editing_access.is_some() { crate::tr!("{} bearbeiten", self.provider.label()) }
                     else { crate::tr!("{} hinzufügen", self.provider.label()) };
                 close = design::dialog_header(ui, &title).clicked();
                 ui.separator();
@@ -1009,7 +1014,9 @@ impl FactoryPane {
                         };
                         design::settings_field(ui, crate::tr!("Server-URL"), |ui| {
                             ui.add(design::singleline(&mut self.endpoint)
-                                .hint_text(design::input_hint(example))
+                                .hint_text(design::input_hint(if self.editing_access.is_some() {
+                                    crate::tr!("Leer lassen, um die gespeicherte Server-URL zu behalten")
+                                } else { example }))
                                 .desired_width(f32::INFINITY));
                             ui.label(egui::RichText::new(crate::tr!("Die URL muss vom Factory-Server erreichbar sein.")).color(MUTED));
                         });
@@ -1023,7 +1030,9 @@ impl FactoryPane {
                          design::settings_field(ui, key_label, |ui| {
                              ui.add(design::singleline(&mut self.api_key)
                                  .password(true)
-                                 .hint_text(design::input_hint(crate::tr!("API-Schlüssel einfügen")))
+                                  .hint_text(design::input_hint(if self.editing_access.is_some() {
+                                      crate::tr!("Leer lassen, um den gespeicherten Schlüssel zu behalten")
+                                  } else { crate::tr!("API-Schlüssel einfügen") }))
                                  .desired_width(f32::INFINITY));
                              if provider == KeyModelProvider::Gemini {
                                  let link = ui.hyperlink_to(crate::tr!("Schlüssel in Google AI Studio erstellen"), "https://aistudio.google.com/apikey");
@@ -1060,13 +1069,14 @@ impl FactoryPane {
                           }
                           let link = ui.hyperlink_to(crate::tr!("Anleitung: Claude Agent einrichten"), CLAUDE_AGENT_GUIDE);
                           design::action_tooltip(ui, link, None);
-                     } else {
-                         ui.colored_label(MUTED, crate::tr!("Keine Anmeldung und kein API-Schlüssel nötig. Manche Modelle speichern Eingaben zur Modellverbesserung."));
+                      } else if self.editing_access.is_none() {
+                          ui.colored_label(MUTED, crate::tr!("Keine Anmeldung und kein API-Schlüssel nötig. Manche Modelle speichern Eingaben zur Modellverbesserung."));
                      }
                     });
                     let name = self.name.trim();
                     let duplicate = app.models.factory.value.as_ref().is_some_and(|settings| {
-                        settings.accesses.iter().any(|a| !(claude && a.id == CLAUDE_AGENT_ACCESS)
+                        settings.accesses.iter().any(|a| self.editing_access.as_deref() != Some(a.id.as_str())
+                            && !(claude && a.id == CLAUDE_AGENT_ACCESS)
                             && a.name.trim().to_lowercase() == name.to_lowercase())
                     });
                     if duplicate {
@@ -1088,11 +1098,11 @@ impl FactoryPane {
                 let claude_can_save = self.claude_source().is_some() || rows.iter().any(|row| row.granted)
                     || !self.claude_consent.selected(&rows).is_empty();
                 let blocked = design::offline(app.online).or(design::saving(pending)).or(name_blocked(name, body.inner))
-                    .or((claude && !app.access.as_ref().is_some_and(|access| access.role == DeviceRole::Admin))
+                    .or((!app.access.as_ref().is_some_and(|access| access.role == DeviceRole::Admin))
                         .then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
                     .or((claude && app.local_runners_busy).then_some(crate::tr!("Lokale Runner werden bereits verwaltet.")))
                     .or((claude && !claude_can_save).then_some(crate::tr!("Wähle eine mögliche lokale Freigabe oder richte Claude auf einem Runner ein.")))
-                    .or((provider.is_some_and(|p| !p.key_optional()) && key.is_empty()).then_some(crate::tr!("Gib den API-Schlüssel ein.")))
+                    .or((self.editing_access.is_none() && provider.is_some_and(|p| !p.key_optional()) && key.is_empty()).then_some(crate::tr!("Gib den API-Schlüssel ein.")))
                     .or((!endpoint.is_empty() && !endpoint.starts_with("https://") && !endpoint.starts_with("http://"))
                         .then_some(crate::tr!("Der Endpunkt muss mit http:// oder https:// beginnen.")))
                     .or((key.len() > 4096 || !key.bytes().all(|b| b.is_ascii_graphic())).then_some(crate::tr!("Prüfe das Format des API-Schlüssels.")));
@@ -1124,6 +1134,10 @@ impl FactoryPane {
                         }
                         return;
                     }
+                    if let Some((path, payload)) = self.edit_request() {
+                        self.key_request = Some(ephemeral(app, "PUT", path, payload));
+                        return;
+                    }
                     let (_, path) = self.provider.new_access();
                     let payload = if let Some(provider) = provider {
                         let url = (provider.endpoint_env().is_some() && !endpoint.is_empty()).then_some(endpoint);
@@ -1136,6 +1150,14 @@ impl FactoryPane {
             });
         // Closing the window never cancels a consent operation already being applied.
         if close || response.should_close() { self.naming = false; }
+    }
+
+    fn edit_request(&self) -> Option<(String, Value)> {
+        let id = self.editing_access.as_ref()?;
+        let mut payload = json!({"name":self.name.trim()});
+        if !self.api_key.trim().is_empty() { payload["key"] = json!(self.api_key.trim()); }
+        if !self.endpoint.trim().is_empty() { payload["url"] = json!(self.endpoint.trim()); }
+        Some((format!("/v1/model-settings/accesses/{id}"), payload))
     }
 
     fn show(&mut self, ui: &mut egui::Ui, app: &mut App, defaults_bottom: Option<f32>) {
@@ -1245,6 +1267,10 @@ impl FactoryPane {
                     self.naming = true;
                     self.focus_name = true;
                     self.editing_claude = false;
+                    self.editing_access = None;
+                    self.name.clear();
+                    self.api_key.clear();
+                    self.endpoint.clear();
                     self.claude_runner = None;
                     self.claude_consent = Default::default();
                     self.claude_refresh = None;
@@ -1267,11 +1293,28 @@ impl FactoryPane {
                     egui::vec2(ui.available_width(), design::LIST_ROW_HEIGHT),
                     egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let blocked = blocked.or(oauth_pending(app, Some(&access.id)))
-                        .or(design::pending(self.login.is_some() || self.remove_request.is_some()));
+                        .or(design::pending(self.login.is_some() || self.remove_request.is_some()
+                            || self.key_request.is_some() || self.claude_save.is_some()));
                     let remove = design::icon_button(ui, egui_phosphor::regular::TRASH,
                         crate::tr!("Modellzugang löschen"), blocked.or(design::pending(self.key_request.is_some())));
                     if remove.clicked() {
                         self.remove_access = Some((access.id.clone(), access.name.clone()));
+                    }
+                    if access.id != CLAUDE_AGENT_ACCESS && admin {
+                        let edit = design::icon_button(ui, egui_phosphor::regular::PENCIL_SIMPLE,
+                            crate::tr!("Modellzugang bearbeiten"), blocked);
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-provider-edit", &access.id)), edit.rect));
+                        if edit.clicked() {
+                            self.provider = Provider::of(&access.id, "").unwrap_or(Provider::ChatGpt);
+                            self.editing_access = Some(access.id.clone());
+                            self.editing_claude = false;
+                            self.name = access.name.clone();
+                            self.endpoint.clear();
+                            self.api_key.clear();
+                            self.focus_name = true;
+                            self.naming = true;
+                        }
                     }
                     if KeyModelProvider::from_access_id(&access.id)==Some(KeyModelProvider::Gemini) && admin {
                         if design::icon_button(ui,egui_phosphor::regular::GAUGE,
@@ -1290,6 +1333,7 @@ impl FactoryPane {
                             self.claude_consent = Default::default();
                             self.claude_refresh = None;
                             self.editing_claude = true;
+                            self.editing_access = None;
                             self.naming = true;
                         }
                         let label = match self.claude_options.value.as_ref() {
@@ -1788,6 +1832,118 @@ pub(crate) fn confirm_project_save(app: &mut App, project: ProjectId, value: Val
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn provider_edit_dialog_updates_existing_access_without_requiring_secrets_or_login() {
+        for provider in Provider::available().filter(|p| *p != Provider::ClaudeAgent) {
+            let mut app = crate::tests::fixture();
+            seed(&mut app, true);
+            app.access = Some(factory_protocol::AccessView { role: DeviceRole::Admin, device_id: None, runner_id: None });
+            let (id, _) = provider.new_access();
+            let settings = app.models.factory.value.as_mut().unwrap();
+            settings.accesses[0].id = id.clone();
+            settings.accesses[0].name = "Arbeit".into();
+            app.models.pane.status.entry(id.clone()).or_default().value = Some(Status { state: "ready".into() });
+            let ctx = app.backend.context().clone();
+            let frame = |app: &mut App, events| ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))),
+                events, ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show_factory(ui, app, None));
+                show_add_dialog(ctx, app);
+            });
+            let click = |pos| vec![egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton { pos, pressed: true, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE },
+                egui::Event::PointerButton { pos, pressed: false, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE }];
+            let _ = frame(&mut app, vec![]);
+            let edit = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-provider-edit", &id)))).unwrap();
+            let _ = frame(&mut app, click(edit.center()));
+            let _ = frame(&mut app, vec![]);
+            assert_eq!(app.models.pane.editing_access.as_deref(), Some(id.as_str()));
+            assert_eq!(app.models.pane.name, "Arbeit");
+            assert!(app.models.pane.api_key.is_empty());
+            assert!(app.models.pane.endpoint.is_empty());
+            let (save, enabled) = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-provider-form-save"))).unwrap();
+            assert!(enabled, "{} must allow keeping the stored credentials", provider.label());
+            assert!(save.bottom() <= 700.0);
+            assert_eq!(app.models.pane.edit_request(), Some((format!("/v1/model-settings/accesses/{id}"), json!({"name":"Arbeit"}))));
+            app.models.pane.name = "Neu".into();
+            let _ = frame(&mut app, click(save.center()));
+            let request = app.models.pane.key_request.expect("Save must submit the edit");
+            assert!(app.models.pane.login.is_none(), "Editing must not start OAuth");
+            app.responses.insert(request, Ok(json!({"connected":true})));
+            let _ = frame(&mut app, vec![]);
+            assert!(!app.models.pane.naming);
+            assert!(app.models.pane.editing_access.is_none());
+            assert!(app.models.pane.api_key.is_empty());
+        }
+    }
+
+    #[test]
+    fn provider_edit_payload_only_replaces_explicitly_entered_credentials() {
+        let mut pane = FactoryPane { editing_access: Some("stable-id".into()),
+            name: " Arbeit ".into(), ..Default::default() };
+        assert_eq!(pane.edit_request().unwrap().1, json!({"name":"Arbeit"}));
+        pane.api_key = " new-key ".into();
+        pane.endpoint = " http://localhost:4000 ".into();
+        let (path, body) = pane.edit_request().unwrap();
+        assert_eq!(path, "/v1/model-settings/accesses/stable-id");
+        assert_eq!(body, json!({"name":"Arbeit","key":"new-key","url":"http://localhost:4000"}));
+    }
+
+    #[test]
+    fn provider_edit_keeps_failed_draft_and_actions_visible_and_validates_names() {
+        for size in [egui::vec2(640.0, 480.0), egui::vec2(1280.0, 1000.0)] {
+            let mut app = crate::tests::fixture();
+            seed(&mut app, true);
+            app.access = Some(factory_protocol::AccessView { role: DeviceRole::Admin, device_id: None, runner_id: None });
+            let id = KeyModelProvider::LiteLlm.new_access_id();
+            let access = &mut app.models.factory.value.as_mut().unwrap().accesses[0];
+            access.id = id.clone();
+            access.name = "Belegt".into();
+            app.models.pane = FactoryPane {
+                provider: Provider::Key(KeyModelProvider::LiteLlm), editing_access: Some(id.clone()),
+                name: "Neue Arbeit".into(), api_key: "replacement-key".into(),
+                endpoint: "http://localhost:4000".into(), naming: true, key_request: Some(777),
+                ..Default::default()
+            };
+            app.responses.insert(777, Err(crate::backend::Failure {
+                message: "Factory HTTP 503".into(), uncertain: false,
+            }));
+            let ctx = app.backend.context().clone();
+            let frame = |app: &mut App| ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            }, |ctx| show_add_dialog(ctx, app));
+            for _ in 0..3 {
+                let _ = frame(&mut app);
+                let (save, _) = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-provider-form-save"))).unwrap();
+                let body = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-provider-form-body"))).unwrap();
+                assert!(body.bottom() <= save.top());
+                assert!(save.bottom() <= size.y && save.right() <= size.x);
+            }
+            assert!(ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-provider-form-save"))).unwrap().1);
+            assert!(app.models.pane.naming);
+            assert!(app.models.pane.key_request.is_none());
+            assert_eq!(app.models.pane.name, "Neue Arbeit");
+            assert_eq!(app.models.pane.api_key, "replacement-key");
+            assert_eq!(app.models.pane.endpoint, "http://localhost:4000");
+            app.models.factory.value.as_mut().unwrap().accesses.push(ModelAccess {
+                id: "another".into(), name: "Privat".into(), models: vec![], transports: Default::default(),
+            });
+            app.models.pane.name = "pRiVaT".into();
+            let _ = frame(&mut app);
+            let enabled = || ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-provider-form-save"))).unwrap().1;
+            assert!(!enabled(), "Another access's name must not be reused");
+            app.models.pane.name = "Belegt".into();
+            let _ = frame(&mut app);
+            assert!(enabled(), "The edited access's own name is valid");
+            app.access = None;
+            let _ = frame(&mut app);
+            assert!(!enabled(), "Only admins can save provider edits");
+            assert_eq!(app.models.pane.editing_access.as_deref(), Some(id.as_str()));
+        }
+    }
+
     #[test]
     fn claude_saved_consent_without_catalog_can_be_saved_again() {
         let mut app = crate::tests::fixture();

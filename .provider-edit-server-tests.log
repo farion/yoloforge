@@ -1,0 +1,391 @@
+   Compiling factoryd v0.2.132 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/4de0971a230f49eda63237f995789332/crates/factoryd)
+warning: function `engineer_publication_needed` is never used
+  --> crates/factoryd/src/store/project_checks.rs:22:15
+   |
+22 | pub(super) fn engineer_publication_needed(command: &str, current: Option<&str>, migration_origin: bool, published: bool) -> bool {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `pending_engineer_publications` is never used
+  --> crates/factoryd/src/store/project_checks.rs:26:15
+   |
+26 | pub(super) fn pending_engineer_publications(db: &Connection, project: ProjectId, runner: Option<RunnerId>) -> Result<Vec<CommandId>> {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `engineer_release_request`, `engineer_publication`, `engineer_publication_at_source`, `engineer_publication_error`, `publish_engineer`, and `record_engineer_publication` are never used
+   --> crates/factoryd/src/store/project_checks.rs:409:19
+    |
+398 | impl Store {
+    | ---------- methods in this implementation
+...
+409 |     pub(crate) fn engineer_release_request(&self,project: ProjectId,definition: &releases::Definition,
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^
+...
+445 |     pub(crate) fn engineer_publication(&self, runner: RunnerId, project: ProjectId) -> Result<Option<CommandId>> {
+    |                   ^^^^^^^^^^^^^^^^^^^^
+...
+450 |     pub(crate) fn engineer_publication_at_source(&self, runner: RunnerId, project: ProjectId,
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+459 |     pub(crate) fn engineer_publication_error(&self, runner: RunnerId, project: ProjectId,
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+481 |     pub(crate) fn publish_engineer(&self, runner: RunnerId, project: ProjectId, input: wire::Publish,
+    |                   ^^^^^^^^^^^^^^^^
+...
+498 |     fn record_engineer_publication(&self, runner: RunnerId, project: ProjectId, input: wire::Publish,
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `engineer_deletion` is never used
+  --> crates/factoryd/src/store/project_agents.rs:98:15
+   |
+98 | pub(super) fn engineer_deletion(tx: &Connection, project: ProjectId) -> Result<Option<CommandId>> {
+   |               ^^^^^^^^^^^^^^^^^
+
+warning: `factoryd` (lib test) generated 4 warnings
+    Finished `test` profile [unoptimized] target(s) in 22.46s
+     Running unittests src/lib.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/8280713808931ea53dfe5359c61554bbf54c46fb5d2d9ba7fcd4375a8e743c2f/debug/deps/factoryd-1a3bc52f48321092)
+
+running 338 tests
+test access::scoped_read_tests::stateless_local_copy_removal_is_operator_management_not_runner_access ... ok
+test access::scoped_read_tests::stateless_release_result_access_is_scoped_to_the_original_runner ... ok
+test chat_tools::tests::stateless_server_logs_only_accept_bounded_log_query_fields ... ok
+test access::scoped_read_tests::stateless_provider_usage_is_a_client_read_not_a_runner_or_credential_export ... ok
+test database::array_parameter_tests::stateless_bytea_array_parameters_use_native_binary_encoding ... ok
+test access::scoped_read_tests::stateless_runner_work_status_keeps_desktop_and_runner_permissions_separate ... ok
+test database::row_stream_tests::stateless_row_stream_requires_the_workers_final_commit_result ... ok
+test database::embedded::tests::stateless_log_diagnostics_are_bounded_and_survive_deleted_tempdirs ... ok
+test checkpoint_routes::tests::stateless_bundle_budget_rejects_before_reading_and_releases_after_drop ... ok
+test database::row_stream_tests::stateless_row_stream_bounds_raw_results_and_propagates_completion_errors ... ok
+test database::array_parameter_tests::stateless_text_arrays_preserve_literal_null_quotes_backslashes_and_delimiters ... ok
+test model_gateway::claude_agent::stateless_claude_access_accepts_pending_or_runner_backed_provider_but_not_manual_models ... ok
+test checkpoint_routes::tests::stateless_cancelled_bundle_client_cannot_admit_another_running_database_upload ... ok
+test checkpoint_routes::tests::stateless_bundle_collection_releases_oversized_http_frame_owners_per_chunk ... ok
+test file_preview::stateless_file_preview_only_accepts_the_dispatched_runner_registration ... ok
+test model_gateway::google_usage::tests::stateless_google_daily_usage_sums_provider_deltas_since_pacific_midnight ... ok
+test model_gateway::key_provider::stateless_provider_edit_preserves_omitted_credentials_and_validates_replacements ... ok
+test database::statement_cache::tests::stateless_statement_cache_reuses_handles_and_isolates_connections ... ok
+test model_gateway::usage::tests::stateless_provider_usage_accepts_the_same_legacy_openai_bindings_as_access_status ... ok
+test model_gateway::usage::tests::stateless_provider_usage_retries_startup_failures_without_caching_them_for_thirty_seconds ... ok
+test model_gateway::google_usage::tests::stateless_google_pairs_only_identical_model_limit_and_location_and_preserves_zero ... ok
+test model_gateway::usage::tests::stateless_provider_usage_keeps_zero_remaining_and_ignores_invalid_or_absent_values ... ok
+test model_gateway::usage::tests::stateless_quota_inventory_is_single_flight_and_reconnect_fences_old_results ... ok
+test model_gateway::google_usage::tests::stateless_google_cache_is_optional_and_exports_neither_tokens_nor_keys ... ok
+test knowledge_routes::tests::stateless_usage_http_preserves_evaluation_cause ... ok
+test model_routes::stateless_claude_quota_drops_old_or_invalid_runner_samples ... ok
+test orchestration::tests::stateless_failed_integration_does_not_starve_handoffs_reviews_or_dispatch ... ok
+test model_gateway::usage::tests::stateless_quota_read_uses_completed_sample_without_waiting_for_inventory_refresh ... ok
+test releases::stateless_release_dispatch_bridges_closed_poll_exactly_once ... ok
+test releases::stateless_release_observation_survives_listener_turnover_and_expires ... ok
+test releases::stateless_release_picker_uses_only_online_presence ... ok
+test runner_diagnostics::stateless_diagnostics_pin_registration_and_clean_cancelled_requests ... ok
+test stateless_departed_runner_is_offline_even_with_a_fresh_heartbeat ... ok
+test process_logging::tests::stateless_server_console_messages_reach_the_shared_process_buffer ... ok
+test stateless_runtime_routes_use_endpoint_authentication_not_device_credentials ... ok
+test stateless_runner_registration_accepts_full_feature_set_without_downgrade ... ok
+test releases::tests::stateless_release_tag_receipt_accepts_empty_body_for_changed_commit_without_reuploading_objects ... ok
+test store::agent_handoff::stateless_recovered_snapshot_resumes_only_the_acknowledged_review_handoff ... ok
+test store::agent_policy::stateless_postprocessing_never_treats_auxiliary_agents_as_new_work ... ok
+test snapshot_work::tests::stateless_retired_snapshots_never_acquire_database_or_worker_capacity ... ok
+test store::agent_policy::stateless_repair_budget_survives_reload_and_requires_a_new_user_authorization ... ok
+test store::agent_policy::stateless_agent_policy_events_have_closed_replay_contracts ... ok
+test store::agent_policy::stateless_unresolved_integrations_are_not_limited_to_one_agent_turn ... ok
+test store::chat_tools::stateless_chat_analysis_cannot_cross_project_boundaries_or_mutate ... ok
+test checkpoint_routes::tests::stateless_bundle_chunks_preserve_bytes_and_stalled_uploads_release_admission ... ok
+test store::chat_tools::stateless_chat_analysis_pagination_keeps_the_last_returned_cursor ... ok
+test store::chat_tools::stateless_chat_analysis_rejects_other_roles_and_retired_contexts ... ok
+test store::archive_state_storage::tests::stateless_archive_state_decoders_reject_unknown_fields_and_avoid_json_columns ... ok
+test store::checkpoints::receipt_tests::stateless_snapshot_receipt_replays_only_the_immutable_snapshot_identity ... ok
+test store::checkpoints::restart_logic_tests::stateless_only_a_new_boot_on_the_same_machine_fences_the_original_execution ... ok
+test store::agent_handoff::stateless_snapshot_timeout_keeps_completed_implementation_out_of_orchestration ... ok
+test store::checkpoints::restart_logic_tests::stateless_snapshot_bundles_reference_the_shared_command_owner ... ok
+test store::command_storage::agents::tests::stateless_command_profiles_and_skill_selection_have_explicit_scalar_storage ... ok
+test store::checkpoints::stateless_resume_does_not_inject_legacy_checkpoint_notes ... ok
+test store::agent_handoff::stateless_handoff_resumes_the_same_saved_turn_without_replaying_work ... ok
+test store::command_storage::list::tests::stateless_command_list_previews_preserve_unicode_boundaries_nuls_and_publication_markers ... ok
+test database::array_parameter_tests::stateless_bytea_parameters_are_binary_lossless_and_share_cloned_buffers ... ok
+test store::command_storage::list::tests::stateless_command_list_reads_metadata_not_execution_inputs ... ok
+test store::command_storage::outputs::tests::stateless_command_outputs_have_exact_arity_and_keep_native_nul_as_original_text_bytes ... ok
+test store::command_storage::outputs::tests::stateless_command_publication_flags_match_native_and_legacy_evidence_without_read_time_parsing ... ok
+test store::agent_policy::stateless_repair_identity_is_bound_to_the_source_not_the_agent ... ok
+test store::command_storage::outputs::tests::stateless_interrupted_snapshot_retains_snapshot_evidence_but_enters_recovery_not_review ... ok
+test store::command_storage::workspaces::tests::stateless_command_setup_distinguishes_native_config_and_empty_harness_without_hidden_json ... ok
+test store::command_storage::tests::stateless_command_enums_have_total_explicit_scalar_mappings ... ok
+test store::controller_lifecycle::tests::stateless_offline_failover_only_retires_automatic_read_only_evaluations ... ok
+test store::controller_lifecycle::tests::stateless_retirement_is_limited_to_replaced_unadmitted_automatic_orchestrators ... ok
+test store::controls::relational_tests::stateless_closed_owner_releases_a_confirmed_missing_native_session_not_a_normal_pause ... ok
+test store::compaction::relational_tests::stateless_compaction_states_and_legacy_data_round_trip_without_json_runtime_reads ... ok
+test store::compaction::relational_tests::stateless_selected_compactions_use_only_one_indexed_latest_record_per_command ... ok
+test store::controls::relational_tests::stateless_former_manual_pauses_release_without_replacing_the_execution ... ok
+test store::controls::relational_tests::stateless_native_resume_preserves_the_original_accepted_command_reservation ... ok
+test store::conversation_order::stateless_order_query_separates_identity_update_cursor_and_native_position ... ok
+test model_gateway::native_binding_tests::stateless_native_binding_preserves_permanent_and_loading_rpc_errors ... ok
+test model_gateway::usage::tests::stateless_provider_usage_uses_bound_account_and_never_exports_auth_or_error_bodies ... ok
+test store::controls::relational_tests::stateless_controls_preserve_pause_states_and_legacy_defaults ... ok
+test store::desktop::event_history_tests::stateless_request_latency_history_is_one_metadata_query_without_payload_hydration ... ok
+test store::desktop::event_history_tests::stateless_runner_work_includes_commands_without_intent_metadata ... ok
+test store::controls::relational_tests::stateless_controls_reject_unmodeled_primary_proof_and_retry_attributes ... ok
+test store::desktop::stateless_archive_cursor_uses_command_scoped_index_probes_including_empty_sessions ... ok
+test model_gateway::google_usage::tests::stateless_google_monitoring_queries_one_metric_and_paginates_without_exporting_secrets ... ok
+test store::desktop::event_history_tests::stateless_runner_activity_distinguishes_work_waiting_and_queue ... ok
+test store::desktop::stateless_engineer_history_is_project_scoped_without_copying_or_discarding_legacy_messages ... ok
+test store::desktop_reads::stateless_chat_attention_transitions_and_open_approvals ... ok
+test store::desktop::event_history_tests::stateless_tab_activity_resolves_logical_owners_without_live_or_archive_reads ... ok
+test store::desktop_reads::stateless_chat_count_includes_executor_finalization_until_the_command_settles ... ok
+test store::desktop_reads::stateless_release_does_not_override_intent_status ... ok
+test store::checkpoint_storage::tests::stateless_checkpoint_context_has_a_complete_typed_model_without_hidden_json_storage ... ok
+test store::desktop_reads::stateless_directs_navigation_attention ... ok
+test model_gateway::google_usage::tests::stateless_google_import_and_jwt_use_fixed_audience_and_read_only_scope ... ok
+test store::desktop_reads::tests::stateless_validation_log_preview_does_not_split_unicode ... ok
+test store::desktop_reads::stateless_overview_continuation_keeps_head_membership_without_recounting ... ok
+test store::desktop_reads::stateless_working_directs_are_selected_individually_even_when_others_need_input ... ok
+test remote_mcp::tests::stateless_factory_mcp_tokens_survive_restart_but_remain_command_scoped ... ok
+test store::desktop_reads::stateless_intent_context_restores_implementer_from_delivery_ancestry ... ok
+test store::directs::logic::stateless_chat_continues_only_in_the_current_project_checkout ... ok
+test store::directs::logic::stateless_direct_queue_only_admits_after_the_current_turn ... ok
+test store::directs::logic::stateless_chat_retries_after_directory_failure_without_continuing_a_missing_session ... ok
+test store::directs::logic::stateless_direct_queue_wait_reports_the_actual_gate_not_idle ... ok
+test store::directs::logic::stateless_chat_uses_existing_checkout_without_git_artifacts_or_harness_writes ... ok
+test store::directs::logic::stateless_chat_resolves_existing_project_paths_on_the_selected_runner_only ... ok
+test store::directs::logic::stateless_engineer_fifo_retries_capture_without_replaying_prompts ... ok
+test store::directs::logic::stateless_engineer_pending_first_prompt_recovers_from_retired_workspace_preparation ... ok
+test store::desktop_reads::stateless_overview_menu_deadlines_follow_the_shared_contract ... ok
+test store::desktop_reads::tests::stateless_overview_pill_ranks_put_work_and_waiting_before_acceptance_but_after_questions ... ok
+test store::directs::logic::stateless_engineer_publication_uses_the_completed_commands_pinned_checkout ... ok
+test store::directs::logic::stateless_direct_terminal_stream_reconciliation_preserves_active_turns_and_ownership ... ok
+test store::directs::stateless_direct_archiving_closes_manual_sessions_and_is_idempotent ... ok
+test store::directs::stateless_engineer_cleanup_resets_session_without_replacing_the_direct ... ok
+test store::directs::logic::stateless_queued_chat_prompts_skip_only_cancelled_predecessors_without_a_session ... ok
+test store::directs::stateless_chat_runner_selection_uses_project_directory_without_changing_configuration ... ok
+test store::directs::stateless_engineer_cleanup_retires_all_old_pointers_and_refuses_deleted_context_recovery ... ok
+test store::directs::logic::stateless_engineer_turn_prompt_has_no_factory_wrapper ... ok
+test store::factory_merger::stateless_native_result_grace_is_durable_and_automatic ... ok
+test store::directs::stateless_navigation_decisions_do_not_reconstruct_or_query_each_chat ... ok
+test store::factory_merger::tests::stateless_completed_integration_releases_its_old_merger_without_republication ... ok
+test store::directs::stateless_historical_engineer_receipts_release_project_busy_and_cleanup_fences ... ok
+test store::factory_orchestrator::tests::stateless_orchestrator_has_no_runner_workspace_or_mcp_dependencies ... ok
+test store::git_journal::tests::stateless_capture_identity_is_a_project_scoped_foreign_key_not_a_copied_status ... ok
+test store::git_journal::tests::stateless_batched_merges_keep_each_intents_git_owner_and_restore_scope ... ok
+test store::factory_merger::tests::stateless_every_explained_blocker_fits_the_database_rule ... ok
+test store::git_journal::tests::stateless_git_output_is_bounded_with_a_short_preview ... ok
+test store::input_purges::tests::stateless_purge_scope_selects_only_typed_relationships_in_the_selected_scope ... ok
+test store::input_purges::tests::stateless_request_latency_cleanup_budgets_yield_without_stranding_a_large_record ... ok
+test store::input_purges::tests::stateless_request_latency_purge_queries_start_with_scope_and_preserve_historical_owners ... ok
+test store::intent_state::tests::stateless_assigned_continuation_is_implementation_not_runner_queue ... ok
+test store::intent_state::tests::stateless_integration_distinguishes_git_from_agent_and_returns_to_git ... ok
+test store::intent_state::tests::stateless_execution_recovery_reports_the_operation_not_diagnostic_prose ... ok
+test store::intent_knowledge::tests::stateless_knowledge_default_only_applies_to_new_submissions ... ok
+test store::intent_state::tests::stateless_integration_failure_is_red_and_clears_after_factory_integration ... ok
+test store::intent_state::tests::stateless_internal_pause_and_compaction_operations_never_offer_manual_resume ... ok
+test store::intent_knowledge::tests::stateless_knowledge_scope_rejects_disabled_foreign_and_shared_intents ... ok
+test store::intent_state::tests::stateless_manual_ownership_does_not_make_agent_work_user_attention ... ok
+test store::intent_state::tests::stateless_notes_are_never_state_inputs ... ok
+test store::factory_orchestrator::tests::stateless_title_metadata_cannot_block_implementation_dispatch ... ok
+test database::statement_cache::tests::stateless_statement_cache_bounds_sql_memory_and_evicts_least_recently_used ... ok
+test store::desktop::event_history_tests::stateless_request_latency_history_size_and_cursor_keep_complete_pages_without_gaps ... ok
+test store::intent_state::tests::stateless_permission_requests_are_distinct_from_user_questions ... ok
+test store::intent_state::tests::stateless_resumed_work_and_questions_drop_the_previous_wait_or_error_cause ... ok
+test store::intent_state::tests::stateless_review_status_requires_a_running_reviewer_not_just_a_validation_request ... ok
+test store::legacy_completion::tests::stateless_legacy_proof_rejects_bad_oids_and_ambiguous_replacements ... ok
+test store::main_delivery::tests::stateless_main_completion_requires_durable_destination_identity_not_cache_readiness ... ok
+test store::main_delivery::tests::stateless_missing_target_and_delivery_failures_always_explain_a_recovery_action ... ok
+test store::legacy_completion::tests::stateless_legacy_adoption_never_fabricates_completion_or_runner_receipts ... ok
+test store::manual_sessions::admission_tests::stateless_manual_messages_wait_for_both_the_predecessor_and_capacity ... ok
+test store::main_delivery::tests::stateless_personal_copies_never_create_runner_completion_work_or_implicit_submissions ... ok
+test store::mcp::stateless_mcp_selection::duplicate_selections_do_not_block_execution ... ok
+test store::manual_sessions::admission_tests::stateless_deferred_dispatch_keeps_assignment_and_consumes_only_after_queueing ... ok
+test store::main_delivery::tests::stateless_typed_waits_remain_pending_and_real_errors_remain_blocked ... ok
+test store::mcp::stateless_mcp_selection::historical_required_mcp_can_be_omitted_for_automatic_recovery ... ok
+test store::mcp::stateless_mcp_selection::new_intent_keeps_all_optional_defaults ... ok
+test store::mcp::stateless_mcp_selection::promoted_optional_is_required_exactly_once ... ok
+test store::mcp::stateless_mcp_selection::revoked_persisted_selection_does_not_block_saving ... ok
+test store::mcp::stateless_mcp_selection::revoked_selection_is_not_replaced_by_new_optional_defaults ... ok
+test store::mcp::stateless_mcp_selection::unauthorized_mcp_is_skipped_without_blocking_the_request ... ok
+test store::mcp::stateless_mcp_selection::unavailable_required_and_optional_tools_are_skipped_individually ... ok
+test store::models::stateless_claude_all_configured_runners_can_execute_not_only_the_catalogue_source ... ok
+test store::models::stateless_claude_pending_provider_binds_only_its_first_eligible_catalog ... ok
+test store::models::stateless_provider_rename_preserves_models_and_defaults_and_rejects_duplicate_names ... ok
+test store::project_agents::stateless_agent_session_queries_project_unsigned_command_values_as_text ... ok
+test store::project_agents::stateless_engineer_cleanup_does_not_depend_on_the_current_stream_or_hide_pending_jobs ... ok
+test store::project_agents::stateless_engineer_cleanup_uses_original_checkout_receipt_for_existing_jobs ... ok
+test store::project_agents::stateless_engineer_session_reset_preserves_history_and_has_no_publication_gate ... ok
+test store::project_agents::stateless_integrator_cleanup_retires_idle_current_sessions_and_protects_work ... ok
+test store::project_checks::stateless_chat_validation_history_is_bound_to_the_active_owned_command ... ok
+test store::project_checks::stateless_project_validation_is_independent_of_checkout_placement_and_intent_capacity ... ok
+test store::project_checks::stateless_engineer_cleanup_and_worker_share_canonical_publication_sources ... ok
+test store::project_checks::stateless_shared_candidate_validation_has_one_run_and_only_interruptions_are_repeated ... ok
+test store::project_checks::tests::stateless_candidate_validation_reuse_requires_exact_commit_same_project_and_latest_result ... ok
+test store::project_checks::tests::stateless_engineer_migration_preserves_existing_sessions_and_uses_typed_relations ... ok
+test store::project_checks::tests::stateless_legacy_transport_errors_are_retried_without_relabeling_real_script_failures ... ok
+test store::project_checks::tests::stateless_proposal_without_a_validation_is_schedulable_but_active_and_failed_runs_are_not_repeated ... ok
+test store::project_checks::tests::stateless_validation_log_retries_are_idempotent_and_cannot_rewrite_output ... ok
+test store::project_integrations::stateless_terminal_merger_turns_resume_only_without_input_or_technical_blockers ... ok
+test store::project_integrations::tests::stateless_bounded_batch_explores_all_clean_conflict_and_error_combinations ... ok
+test store::project_integrations::tests::stateless_integration_admission_has_no_role_runner_or_queue_head_dependency ... ok
+test store::project_integrations::tests::stateless_failed_candidate_keeps_submission_identity_even_if_already_submitted ... ok
+test store::project_integrations::tests::stateless_later_git_failure_cannot_poison_a_valid_batch_owner ... ok
+test store::project_integrations::tests::stateless_proposal_decisions_never_advance_a_stale_or_unvalidated_candidate ... ok
+test store::project_integrations::tests::stateless_queue_skips_later_conflicts_but_never_omits_its_owner ... ok
+test store::project_integrations::tests::stateless_queue_validates_only_the_combined_candidate ... ok
+test store::project_checks::tests::stateless_runner_observations_do_not_schedule_proactive_maintenance ... ok
+test store::project_merger::stateless_integrator_cleanup_clears_projection_without_changing_intent_logs ... ok
+test store::project_merger::stateless_merger_serializes_only_its_shared_worktree ... ok
+test store::project_integrations::tests::stateless_validation_failures_schedule_pinned_repairs_without_becoming_git_conflicts ... ok
+test store::project_sync::sync_download_cache::tests::stateless_failed_sync_export_retries_and_keys_keep_revisions_and_repositories_separate ... ok
+test store::command_storage::tests::stateless_command_decoder_preserves_all_result_variants_and_rejects_silently_ignored_fields ... ok
+test store::desktop::event_history_tests::stateless_request_latency_history_rejects_oversize_metadata_without_altering_it ... ok
+test store::intent_state::tests::stateless_open_refreshes_stale_intent_contracts_without_rebuilding_current_ones ... ok
+test store::git_journal::tests::stateless_captures_only_actual_git_processes_inside_the_scope ... ok
+test store::project_sync::sync_download_cache::tests::stateless_sync_export_cache_is_bounded_and_eviction_keeps_existing_stream_alive ... ok
+test store::project_sync::sync_download_cache::tests::stateless_concurrent_sync_downloads_share_one_export_and_independent_streams ... ok
+test database::embedded::tests::stateless_configured_errors_never_initialize_a_local_cluster ... ok
+test store::project_sync::tests::stateless_sync_readiness_selects_only_receipts_conflicts_and_runner_blockers ... ok
+test store::project_sync_storage::tests::stateless_general_integrator_jobs_and_prompts_do_not_change_git_sync ... ok
+test store::project_sync_storage::tests::stateless_project_sync_decoder_retains_order_independent_memberships_and_exact_counters ... ok
+test store::project_sync_storage::tests::stateless_project_sync_primary_schema_has_only_domain_specific_columns ... ok
+test store::question_orchestrator::stateless_question_tick_skips_finished_history_but_settles_pending_evaluations ... ok
+test store::read_observations::stateless_git_distance_errors_name_the_blocker ... ok
+test checkpoint_routes::tests::stateless_bundle_trickling_and_aborted_uploads_automatically_readmit_retry ... ok
+test store::read_observations::stateless_late_observation_cannot_cross_project_head_or_target_identity ... ok
+test store::read_observations::stateless_read_observations_retry_on_events_but_reuse_immutable_results ... ok
+test store::release_returns::stateless_release_return_recovers_completed_history_without_replaying_deployment ... ok
+test store::releases::stateless_engineer_cleanup_trims_only_old_factory_timeline_rows ... ok
+test store::releases::stateless_release_admission_distinguishes_sync_script_and_manifest ... ok
+test store::releases::stateless_release_pins_only_verified_objects ... ok
+test store::releases::stateless_release_tag_is_read_only_from_an_explicit_matching_announcement ... ok
+test store::releases::tests::stateless_release_lease_covers_progress_reporting_retries ... ok
+test store::releases::stateless_release_source_ignores_retired_repository_modes_and_personal_paths ... ok
+test store::releases::tests::stateless_release_report_receipts_only_match_the_same_update ... ok
+test store::releases::tests::stateless_version_139_reconciles_both_version_138_variants ... ok
+test store::project_sync::tests::stateless_bootstrap_uses_source_events_without_waiting_for_time ... ok
+test store::review_storage::tests::stateless_review_primary_reads_select_only_typed_columns_and_constrained_variants ... ok
+test store::routing::stateless_new_intents_are_fresh_unless_explicitly_submitted_to_a_session ... ok
+test store::routing::stateless_title_inference_accepts_only_offered_ids ... ok
+test store::runner_identities::tests::stateless_no_intents_admission_preserves_chats_diagnostics_and_existing_assignments ... ok
+test store::retired_engineer::stateless_engineer_retirement_revokes_grants_and_queues_without_deleting_history ... ok
+test store::review_storage::tests::stateless_review_decoders_preserve_variants_and_reject_unmodeled_nested_data ... ok
+test store::runner_work::tests::stateless_runner_work_status_selects_only_scoped_existence_checks ... ok
+test store::scheduler::logic::tests::stateless_full_implementer_capacity_replaces_previous_transient_waits ... ok
+test store::scheduler::logic::tests::stateless_offline_restart_requires_assigned_active_work_not_drafts_or_finished_work ... ok
+test store::scheduler::logic::tests::stateless_remote_runners_cannot_inherit_another_hosts_checkout ... ok
+test store::scheduler::logic::tests::stateless_restart_fences_every_command_state_and_runtime_combination ... ok
+test store::scheduler::logic::tests::stateless_runner_cpu_changes_proportional_selection_not_just_ties ... ok
+test store::scheduler::logic::tests::stateless_runner_load_share_precedes_power_and_breaks_ties_stably ... ok
+test store::scheduler::logic::tests::stateless_runner_cpu_sample_freshness_and_invalid_values_are_neutral ... ok
+test store::scheduler::logic::tests::stateless_verified_baselines_and_stopped_commands_need_no_pending_fence ... ok
+test store::scheduler::logic::tests::stateless_runner_shared_projects_preserve_eight_to_one_distribution_without_cpu ... ok
+test store::scheduler::relational_scheduler_query_tests::stateless_busy_implementers_take_precedence_over_pending_synchronization ... ok
+test store::runner_identities::tests::stateless_no_intents_fences_every_work_admission_without_disabling_presence_or_sync ... ok
+test store::scheduler::relational_scheduler_query_tests::stateless_capacity_admission_reuses_stream_reservations_without_clamping ... ok
+test store::scheduler::relational_scheduler_query_tests::stateless_deleted_intent_streams_are_excluded_before_counting_commands ... ok
+test store::scheduler::relational_scheduler_query_tests::stateless_automatic_and_manual_admission_share_the_serialized_writer_boundary ... ok
+test store::scheduler::relational_scheduler_query_tests::stateless_scheduler_candidate_query_is_bounded_and_metadata_only ... ok
+test store::scheduler::relational_scheduler_query_tests::stateless_synchronization_waits_never_hide_concrete_checkout_or_git_errors ... ok
+test store::scheduler::stateless_no_intents_waits_for_an_execution_runner_with_or_without_project_sync ... ok
+test store::session_prompt_queue::logic::stateless_native_prompt_admission_respects_the_turn_boundary ... ok
+test store::session_prompt_queue::logic::stateless_direct_prompt_recovers_across_seal_completion_and_stale_client_snapshots ... ok
+test store::scheduler_policy::tests::stateless_scheduler_policy_decoder_preserves_runner_order_and_empty_automatic_mapping ... ok
+test store::session_prompt_queue::stateless_prompt_delivery_actions_and_observations_preserve_custody ... ok
+test store::session_prompt_queue::stateless_waiting_turn_releases_only_an_accepted_continuation ... ok
+test store::project_sync::tests::stateless_bootstrap_conflicts_require_a_choice_even_for_cleanly_mergeable_tips ... ok
+test store::settings_values::stateless_values_reject_retired_engineer_grants_but_accept_explicit_chat_grants ... ok
+test store::settings_values::tests::stateless_google_monitoring_private_keys_are_encrypted_and_bound_to_the_access ... ok
+test store::settings_values::tests::stateless_values_factory_requires_project_and_consumer ... ok
+test store::settings_values::tests::stateless_values_project_only_has_independent_agent_and_workflow_grants ... ok
+test store::settings_values::tests::stateless_values_shadow_wins_even_when_denied_or_wrong_type ... ok
+test store::statistics::tests::stateless_statistics_binary_column_is_quoted_for_postgres ... ok
+test store::session_prompt_queue::stateless_interrupt_fences_pending_prompts_and_accepts_all_preparation_phases ... ok
+test store::statistics::tests::stateless_statistics_outbox_generations_do_not_reuse_deleted_work_identifiers ... ok
+test store::settings_values::tests::stateless_values_secret_is_scoped_to_authorized_release_and_never_in_public_metadata ... ok
+test store::statistics::tests::stateless_statistics_reads_never_touch_sources_or_git ... ok
+test store::statistics_native::tests::stateless_statistics_native_sources_have_relational_ownership_and_bounded_archive_invalidation ... ok
+test store::statistics::tests::stateless_statistics_source_processing_does_not_hold_the_foreground_writer ... ok
+test store::structured_storage::event_replay::tests::stateless_direct_queue_wait_history_migration_matches_typed_cells ... ok
+test store::structured_storage::event_replay::tests::stateless_direct_follow_up_receipt_replays_exactly ... ok
+test store::structured_storage::event_replay::tests::stateless_history_attachment_relations_share_exact_bytes_and_collect_after_purge ... ok
+test store::structured_storage::event_replay::tests::stateless_queued_prompt_receipt_continuation_cells_match_migration ... ok
+test store::structured_storage::event_replay::tests::stateless_release_duration_history_cells_match_migration_and_round_trip ... ok
+test store::structured_storage::native_archive_reads::tests::stateless_usage_headers_read_all_native_number_slots_without_rounding ... ok
+test store::structured_storage::native_archive_storage::tests::stateless_usage_headers_cover_the_numeric_slots_written_for_native_floats ... ok
+test store::structured_storage::stateless_question_metadata_bounds_unicode_without_changing_originals ... ok
+test store::project_sync::sync_download_cache::tests::stateless_unrelated_exports_cannot_multiply_pack_memory_and_io ... ok
+test store::structured_storage::event_replay::tests::stateless_direct_creation_and_attention_replay_exactly ... ok
+test store::structured_storage::tests::stateless_structured_tree_round_trips_scalars_nuls_exact_u64_and_nested_collections ... ok
+test store::supervisor::stateless_supervisor_postprocessing_cannot_spawn_or_control_other_jobs ... ok
+test store::supervisor_policy::tests::stateless_supervisor_tick_keeps_pending_work_even_when_policy_is_disabled_or_not_due ... ok
+test store::supervisor_policy::tests::stateless_supervisor_policy_keeps_exact_limits_and_rejects_unmodeled_fields ... ok
+test store::sync_targets::tests::stateless_sync_schema_keeps_targets_queues_and_claims_relational ... ok
+test store::task_history::tests::stateless_factory_order_marks_only_dispatch_and_distinguishes_manual_prompts ... ok
+test store::task_history::tests::stateless_git_merge_history_distinguishes_git_and_agent ... ok
+test store::task_history::tests::stateless_integrator_command_keeps_failure_detail_and_output_out_of_the_heading ... ok
+test store::task_history::tests::stateless_orchestrator_history_omits_runner_acceptance_but_keeps_concrete_outcomes ... ok
+test store::task_history::tests::stateless_orchestrator_history_reports_each_enqueue_once ... ok
+test store::task_history::tests::stateless_role_log_summarizes_title_handoff_and_errors ... ok
+test store::task_history::tests::stateless_routing_history_omits_boilerplate_but_preserves_concrete_blockers ... ok
+test store::task_history::tests::stateless_runner_assignment_history_shows_name_when_available ... ok
+test store::task_history::tests::stateless_title_history_details_show_the_runner_and_only_a_recorded_reason ... ok
+test store::task_history::tests::stateless_workspace_failure_history_keeps_the_storage_cause ... ok
+test store::tasks::stateless_closed_chat_cancels_pending_work_and_stops_waiting_or_running_agents ... ok
+test store::tasks::stopped_recovery_tests::stateless_stopped_manual_implementer_recovers_without_archive_or_provider_error ... ok
+test store::tasks::stopped_recovery_tests::stateless_stopped_recovery_does_not_repeat_completed_or_permanent_failures ... ok
+test store::tasks::title_input_tests::stateless_new_intent_submission_starts_in_draft_or_backlog ... ok
+test store::tasks::stopped_recovery_tests::stateless_stopped_recovery_selection_is_archive_independent_and_fences_before_limit ... ok
+test store::token_budgets::tests::stateless_token_budget_decoder_preserves_unsigned_limits_and_rejects_unmodeled_fields ... ok
+test store::token_budgets::tests::stateless_token_budget_migration_accepts_the_actual_legacy_schema_without_a_json_check ... ok
+test store::usage::archive_total_tests::stateless_usage_accumulates_archived_values_and_distinguishes_absent_tokens ... ok
+test store::usage::archive_total_tests::stateless_usage_token_decoding_never_turns_evaluation_errors_into_zero ... ok
+test store::usage_totals::tests::stateless_runner_presence_query_selects_latest_per_session_without_quadratic_rescans ... ok
+test store::usage_totals::tests::stateless_totals_assignment_sources_include_history_and_all_factory_phases ... ok
+test store::usage_totals::tests::stateless_totals_continuations_inherit_the_previous_assignment_not_a_reused_root ... ok
+test store::termination_storage::tests::stateless_termination_codec_preserves_original_evidence_and_rejects_unknown_nested_fields ... ok
+test store::usage_totals::tests::stateless_totals_deduplicate_overlapping_roots_replays_and_missing_native_ids ... ok
+test store::usage_totals::tests::stateless_totals_incremental_replacement_handles_corrections_deletion_and_replay ... ok
+test store::usage_totals::tests::stateless_totals_identical_message_ids_in_distinct_native_sessions_are_not_merged ... ok
+test store::usage_totals::tests::stateless_totals_keep_absent_measurements_distinct_from_zero_and_saturate ... ok
+test store::usage_totals::tests::stateless_totals_late_backfill_cannot_replace_newer_command_measurements ... ok
+test store::usage_totals::tests::stateless_totals_partial_sync_does_not_erase_archived_measurements ... ok
+test store::usage_totals::tests::stateless_totals_refresh_uses_dirty_commands_and_reserved_background_capacity ... ok
+test store::validation::stateless_non_model_enqueue_errors_are_never_reported_as_model_problems ... ok
+test store::usage_totals::tests::stateless_totals_sum_all_phases_retries_and_chat_turns_without_cross_intent_leakage ... ok
+test store::validation::stateless_review_recovery_retires_only_old_reviews_and_keeps_source_and_approval_gates ... ok
+test store::validation::stateless_review_keeps_latest_yolo_648_direction_and_does_not_inherit_approval ... ok
+test store::structured_storage::event_replay::tests::stateless_engineer_open_receipt_and_events_replay_exactly ... ok
+test store::validation::stateless_reviewer_prompt_preserves_evidence_separately_from_instructions ... ok
+test store::validation::stateless_review_requires_completion_not_a_saved_snapshot_or_positive_interim_report ... ok
+test store::validation::stateless_reviewer_instructions_stay_within_300_words_and_keep_the_decision_contract ... ok
+test store::validation::stateless_reviews_never_reserve_the_orchestrator_stream ... ok
+test store::work::stateless_automatic_maintenance_starts_a_fresh_native_turn_context ... ok
+test store::validation::stateless_reviews_use_fresh_sessions_after_approval_or_failed_continuation ... ok
+test store::work::stateless_chat_starts_without_factory_workspace_preparation ... ok
+test store::project_integrations::tests::stateless_validation_repair_preserves_pinned_history_and_cannot_bypass_revalidation ... ok
+test store::work::stateless_directs_do_not_need_a_factory_session_slot ... ok
+test store::work::stateless_chat_workspace_receipt_has_no_head_or_automatic_sync_dependency ... ok
+test store::work::stateless_manual_workspace_admission_does_not_depend_on_automatic_runner_sync ... ok
+test store::workflow_storage::stateless_engineer_retirement_archives_all_historical_pointers_not_only_the_visible_owner ... ok
+test store::work::stateless_failed_implementer_continuation_does_not_wait_for_archive_delivery ... ok
+test store::workspace_recovery::tests::stateless_time_alone_does_not_authorize_another_model_diagnosis ... ok
+test store::workspace_recovery::tests::stateless_workspace_retry_waits_for_runner_health_and_backoff ... ok
+test sync_work::stateless_only_project_input_events_trigger_sync ... ok
+test store::workflow_storage::stateless_result_delivery_does_not_reenter_deleted_chat_lifecycle ... ok
+test store::workspace_recovery::stateless_failed_implementation_recovery_never_waits_for_archive_delivery ... ok
+test sync_work::stateless_restart_scan_runs_once_then_waits_for_an_event ... ok
+test sync_work::stateless_client_events_survive_running_work_and_presence_is_not_sync_work ... ok
+test sync_work::stateless_sync_events_coalesce_and_survive_running_work ... ok
+test work_wakeup::stateless_long_poll_future_is_send_with_borrowed_request_data ... ok
+test work_wakeup::stateless_committed_work_wakes_only_its_runner_without_a_poll_tick ... ok
+test store::project_sync::tests::stateless_git_invocation_errors_are_not_content_conflicts ... ok
+test store::intent_knowledge::tests::stateless_knowledge_budget_counts_escaped_and_multibyte_json ... ok
+test store::structured_storage::event_replay::tests::stateless_history_large_attachments_live_in_one_record_and_round_trip_exactly ... ok
+test store::structured_storage::tests::stateless_node_batches_bound_bytes_and_preserve_oversized_scalars ... ok
+test store::project_sync::tests::stateless_commit_distance_counts_the_two_sides_of_real_git_history ... ok
+test store::project_sync::tests::stateless_download_restores_the_exact_candidate_pin_and_preserves_failures ... ok
+test store::project_integrations::tests::stateless_queue_combines_real_git_branches_without_advancing_main ... ok
+test store::project_sync::tests::stateless_git_never_forces_a_winner_for_real_content_conflicts ... ok
+test store::project_checks::stateless_validate_script_presence_comes_from_the_requested_commit_not_working_files ... ok
+test store::project_sync::tests::stateless_git_retries_normalization_before_requesting_a_merger_agent ... ok
+test store::project_integrations::tests::stateless_content_conflict_does_not_stop_an_independent_git_submission ... ok
+test store::project_sync::tests::stateless_sync_bundle_supports_receiver_only_and_diverged_delta_bases ... ok
+
+test result: ok. 338 passed; 0 failed; 0 ignored; 0 measured; 193 filtered out; finished in 0.17s
+

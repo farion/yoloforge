@@ -1,4 +1,8 @@
 {
+  "Modellzugang bearbeiten": ["Modellzugang bearbeiten", "Edit model access"],
+  "Modellzugang gespeichert.": ["Modellzugang gespeichert.", "Model access saved."],
+  "{} bearbeiten": ["{} bearbeiten", "Edit {}"],
+  "Leer lassen, um die gespeicherte Server-URL zu behalten": ["Leer lassen, um die gespeicherte Server-URL zu behalten", "Leave empty to keep the stored server URL"],
   "Minuten": ["Minuten", "minutes"],
   "Gemini-Kontingentanzeige": ["Gemini-Kontingentanzeige", "Gemini quota display"],
   "Gemini-Kontingentanzeige einrichten": ["Gemini-Kontingentanzeige einrichten", "Configure Gemini quota display"],

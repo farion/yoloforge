@@ -1,0 +1,91 @@
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-preflight.py
+.......................................
+----------------------------------------------------------------------
+Ran 39 tests in 0.193s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-cleanup-deployment-cache.py
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.003s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-play-release.py
+.................
+----------------------------------------------------------------------
+Ran 17 tests in 2.286s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-push-github-release.py
+GitHub-Push: Release v1.2.3 → farion/yoloforge (main und Tag)
+....GitHub-Push: Release v1.2.3 → farion/yoloforge (main und Tag)
+.
+----------------------------------------------------------------------
+Ran 5 tests in 0.021s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-release-runner-local.py
+..............
+----------------------------------------------------------------------
+Ran 14 tests in 0.036s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-release-native.py
+................
+----------------------------------------------------------------------
+Ran 16 tests in 0.020s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-android-signing.py
+..........
+----------------------------------------------------------------------
+Ran 10 tests in 0.924s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-app-icons.py
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.006s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 android/tools/check_kotlin_size.py
+Kotlin size check passed (maximum 800 code lines per file, including tests).
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 -m unittest discover -s android/tools -p 'test_*.py'
+...........................................................
+----------------------------------------------------------------------
+Ran 59 tests in 0.187s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-read-boundaries.py
+...............................
+----------------------------------------------------------------------
+Ran 31 tests in 0.244s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 docs/api/generate.py --check
+factoryd: 265 paths, 325 operations, 413 schemas
+model-gateway: 6 paths, 6 operations, 2 schemas
+factory-gui: 1 paths, 1 operations, 0 schemas
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 -m unittest discover -s docs/api -p 'test_*.py'
+.............
+----------------------------------------------------------------------
+Ran 13 tests in 0.563s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/generate-intent-states.py --check
+
+PREFLIGHT PASSED (shared database-free checks; release packaging is separate).
