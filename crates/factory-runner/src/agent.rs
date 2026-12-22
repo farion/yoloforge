@@ -650,11 +650,17 @@ async fn advance_with_startup(journal: &Journal, record: &mut Record, args: &Arg
     }
     // Historical MCP retry deadlines never hold a saved user message.
     if let Some(execution) = record.agent.as_mut() { execution.mcp_retry_after_ms = 0; }
-    // A missing local directory is a concrete start failure, not a transient
-    // observation error. Report it before OpenCode startup, without creating
-    // another checkout or endlessly replaying the accepted command.
+    // Provision Runner main before OpenCode startup. A concrete repository
+    // failure is reported once, never a request for a personal checkout path.
     if record.agent.is_none() && factory_protocol::directs::is_chat(&command) {
-        if let Err(error) = crate::workspace::chat_workspace(&command) {
+        let prepared = async {
+            let root = args.workspace_root.as_deref().context("Workspace root missing")?;
+            if let Some((client, registration)) = factory {
+                crate::project_sync::ensure_chat_repository(client, registration, journal, &command, root).await?;
+            }
+            tokio::task::block_in_place(|| crate::workspace::chat_workspace(journal, &command, root))
+        }.await;
+        if let Err(error) = prepared {
             return Ok(progress(&command, AgentPhase::Failed,
                 format!("{}{error:#}", factory_protocol::directs::DIRECTORY_START_FAILED)));
         }
@@ -2799,10 +2805,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let runner = RunnerId::new();
         let missing = dir.path().join("missing-project");
+        let root = dir.path().join("runner root");
         let journal = Journal::open(&dir.path().join("journal"), "http://127.0.0.1:1", runner).unwrap();
         // No service registration: the directory failure must not be hidden
         // behind OpenCode readiness, Factory preparation or a retry loop.
-        let args = Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test"]).unwrap();
+        let args = Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test",
+            "--workspace-root",root.to_str().unwrap()]).unwrap();
         for state in ["pending", "accepted"] {
             let command: RunnerCommand = serde_json::from_value(json!({
                 "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
@@ -2815,7 +2823,7 @@ mod tests {
             let mut record = journal.receive(command).unwrap();
             let failed = step(&journal, &mut record, &args, None).await.unwrap();
             assert_eq!(failed.phase, AgentPhase::Failed);
-            assert!(failed.summary.contains("missing-project"), "Report the actual inaccessible directory");
+            assert!(failed.summary.contains("Runner-Projektrepository fehlt"), "Report the missing Runner repository, not a personal path prerequisite");
             assert!(record.agent.is_none(), "No session or prompt may have been attempted");
             assert!(!missing.exists(), "Never create a replacement checkout");
             assert!(!crate::workspace::has_plan(&journal, &record.command).unwrap());
@@ -2823,21 +2831,26 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn new_chat_creates_its_own_session_and_delivers_without_preparation_or_factory_metadata() {
+    async fn new_chat_resolves_runner_main_and_delivers_without_intent_preparation_or_factory_metadata() {
         use clap::Parser;
         use std::sync::Mutex;
         let dir = tempfile::tempdir().unwrap();
-        let checkout = dir.path().join("checkout");
-        std::fs::create_dir(&checkout).unwrap();
-        std::fs::write(checkout.join(".git"), "No Git access allowed").unwrap();
-        std::fs::write(checkout.join("dirty.txt"), "existing changes").unwrap();
+        let root = dir.path().canonicalize().unwrap().join("runner root");
         let runner = RunnerId::new();
+        let project = ProjectId::new();
+        let cache = crate::project_sync::repo(&root, project);
+        crate::project_sync::init(&cache, "").unwrap();
+        let tree = crate::workspace::git(&cache, &["mktree"]).unwrap();
+        let commit = crate::workspace::git_env(&cache, &["commit-tree", &tree, "-m", "fixture"], &[
+            ("GIT_AUTHOR_NAME", "Test"), ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
+            ("GIT_COMMITTER_NAME", "Test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
+        ]).unwrap();
+        crate::workspace::git(&cache, &["update-ref", "refs/heads/main", &commit]).unwrap();
         let command: RunnerCommand = serde_json::from_value(json!({
             "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
             "ownership_epoch":1,"kind":"run_agent","state":"pending","created_unix_ms":1,
-            "workspace_spec":{"project_id":ProjectId::new(),"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
-                "base_branch":"not-the-current-branch","setup":{"runner_id":runner,"repository_source":"",
-                    "repository_path":checkout,"service_registration":""}},
+            "workspace_spec":{"project_id":project,"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
+                "base_branch":"main"},
             "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"hello",
                 "profile":{"provider_id":"openai","model_id":"test","toolchain":"","start_command":"","test_command":""},
                 "local_mcps":[{"id":"not-allowed","name":"Optional","command":["missing"],"all_runners":false,"runners":[]}],
@@ -2908,7 +2921,11 @@ mod tests {
         std::fs::write(&registration, serde_json::to_vec(&json!({"url":endpoint,"password":"test"})).unwrap()).unwrap();
         let journal = Journal::open(&dir.path().join("journal"), "http://127.0.0.1:1", runner).unwrap();
         let mut record = journal.receive(command).unwrap();
+        let main = crate::workspace::chat_workspace(&journal, &record.command, &root).unwrap();
+        let checkout = std::path::Path::new(&main.path);
+        std::fs::write(checkout.join("dirty.txt"), "existing changes").unwrap();
         let args = Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test",
+            "--workspace-root",root.to_str().unwrap(),
             "--opencode-registration",registration.to_str().unwrap()]).unwrap();
         let mut checked = None;
         let startup = crate::startup::Updates::default();
@@ -2926,7 +2943,8 @@ mod tests {
         assert!(unexpected.lock().unwrap().is_empty(), "Only this session's native endpoints may be requested");
         assert!(!crate::workspace::has_plan(&journal, &record.command).unwrap());
         assert!(record.checkpoint.is_none());
-        assert_eq!(std::fs::read_to_string(checkout.join(".git")).unwrap(), "No Git access allowed");
+        assert_eq!(record.agent.as_ref().unwrap().workspace, main);
+        assert_eq!(crate::workspace::git(checkout, &["rev-parse", "HEAD"]).unwrap(), commit);
         assert_eq!(std::fs::read_to_string(checkout.join("dirty.txt")).unwrap(), "existing changes");
         server.abort();
     }

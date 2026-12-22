@@ -4,7 +4,7 @@ use factory_core::*;
 use serde::{Deserialize, Serialize};
 
 pub const ROLE: &str = "direct";
-/// A Chat opens an existing directory, never a prepared Git worktree.
+/// A Chat uses the Runner's durable project main, never an Intent worktree.
 pub const CHECKOUT_WORKSPACE: &str = "chat-existing-checkout";
 
 pub fn is_chat(command: &RunnerCommand) -> bool {

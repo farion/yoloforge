@@ -131,7 +131,7 @@ impl Store {
             }
             let mut pinned_mcps = None;
             if let Some(selection) = &body.selection {
-                validate_chat_runner(&project, selection.runner_id, runner_supports_directs)?;
+                validate_chat_runner(runner_supports_directs)?;
                 let model = match &selection.model {
                     Some(model) => Some(model.clone()),
                     None => super::models::role_selection(tx, project.id, "implementer")?,
@@ -572,16 +572,14 @@ fn busy(tx: &Transaction<'_>, direct: &Direct) -> Result<bool> {
     Ok(false)
 }
 
-pub(super) fn chat_workspace(project: &Project, runner: RunnerId) -> Result<WorkspaceSpec> {
-    logic::chat_workspace(project, runner)
-        .ok_or(StoreError::Invalid("Für diesen Runner fehlt der vorhandene Projektordner. In den Projekteinstellungen einen absoluten lokalen Projektpfad zuordnen."))
+pub(super) fn chat_workspace(project: &Project) -> WorkspaceSpec {
+    logic::chat_workspace(project)
 }
 
-fn validate_chat_runner(project: &Project, runner: RunnerId, supports_chats: bool) -> Result<()> {
+fn validate_chat_runner(supports_chats: bool) -> Result<()> {
     if !supports_chats {
         return Err(StoreError::Invalid("Runner does not support chats"));
     }
-    chat_workspace(project, runner)?;
     Ok(())
 }
 
@@ -626,8 +624,9 @@ pub(super) fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn
     if !direct.release_agent {
         if let Some(id) = previous {
             let project = super::relational::load_project(tx, direct.project_id)?;
-            let current = chat_workspace(&project, owner.runner_id)?;
-            if !logic::chat_can_continue(&super::command_storage::load(tx, id)?, &current) {
+            let current = chat_workspace(&project);
+            let prior = super::command_storage::load(tx, id)?;
+            if prior.runner_id != owner.runner_id || !logic::chat_can_continue(&prior, &current) {
                 previous = None;
             }
         }
@@ -1042,15 +1041,17 @@ fn stateless_chat_runner_selection_uses_project_directory_without_changing_confi
         "runner_bindings":{source.to_string():{"repository_path":checkout,"service_registration":""}}
     })).unwrap();
     let before = serde_json::to_value(&project).unwrap();
-    let local = logic::chat_workspace(&project, source).unwrap();
-    assert_eq!(Path::new(&local.setup.unwrap().repository_path), checkout);
-    assert!(logic::chat_workspace(&project, server).is_none(), "No implicit copy on another Runner");
+    let local = logic::chat_workspace(&project);
+    assert!(local.setup.is_none());
+    assert_eq!(logic::chat_workspace(&project), local);
     assert_eq!(serde_json::to_value(&project).unwrap(), before, "selection must not rewrite the source anchor");
     project.runner_bindings.clear();
-    assert!(logic::chat_workspace(&project, source).is_none());
+    assert_eq!(logic::chat_workspace(&project), local);
     project.mirrors.insert(server, ProjectMirror { path: "/server/personal-project".into() });
-    assert_eq!(logic::chat_workspace(&project, server).unwrap().setup.unwrap().repository_path, "/server/personal-project",
-        "The configured existing project directory is the Chat's execution directory");
+    assert_eq!(logic::chat_workspace(&project), local,
+        "Personal checkout mappings never affect Chat admission or execution");
+    assert!(validate_chat_runner(true).is_ok());
+    assert!(validate_chat_runner(false).is_err());
     assert!(super::releases::checkout(&project, server).is_none(), "Chat paths must not change Release admission");
 }
 

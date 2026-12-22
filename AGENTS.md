@@ -12,9 +12,9 @@
 
 ## Chats und Intents
 
-- Chats sind direkte Unterhaltungen mit dem Agenten, keine Factory-Umsetzungsaufträge. Sie arbeiten im vorhandenen Projekt-Checkout mit dessen aktuellem Branch und vorhandenen Änderungen. Direkte Dateiänderungen bleiben dort; sie lösen keinen automatischen Factory-Workflow aus.
+- Chats sind direkte Unterhaltungen mit dem Agenten, keine Factory-Umsetzungsaufträge. Der Runner löst anhand seines Stammverzeichnisses und der Projekt-ID sein eigenes Repository und das dauerhafte Main-Arbeitsverzeichnis auf und stellt es bei Bedarf bereit. Persönliche Projektkopien und serverseitige absolute Pfadzuordnungen sind dafür weder Quelle noch Voraussetzung. Vorhandener Branch, Index und Änderungen bleiben erhalten. Direkte Dateiänderungen bleiben dort; sie lösen keinen automatischen Factory-Workflow aus.
 
-- Kein automatischer Git-Aufruf, Fetch, Branchwechsel, Worktree, Snapshot, Commit, Checkpoint, Review oder Ergebnis-Publish im Chat-Lebenszyklus. Git im Chat nur auf ausdrücklichen Nutzerauftrag. Der Chatabschluss und die Anzeige der Antwort samt Aktionslinks dürfen weder von Git noch von einem vollständigen Historienexport abhängen.
+- Automatische Git-Verarbeitung für Chats dient ausschließlich der runnerseitigen Bereitstellung eines fehlenden Projekt-Repositories/Main-Arbeitsverzeichnisses. Bestehende Arbeitsverzeichnisse werden nicht aktualisiert, zurückgesetzt oder bereinigt; keine Worktrees je Chat oder Prompt, Branchwechsel, Snapshots, Commits, Checkpoints, Reviews oder Ergebnis-Publishes. Git durch den Chat-Agenten nur auf ausdrücklichen Nutzerauftrag. Der Chatabschluss und die Anzeige der Antwort samt Aktionslinks dürfen weder von Git noch von einem vollständigen Historienexport abhängen.
 
 - Intents sind explizite Umsetzungsaufträge im Factory-Workflow. Arbeitsbereichsvorbereitung, Git-Verarbeitung, Review und Integration gehören ausschließlich in die dafür vorgesehenen Intent-/Factory-Abläufe, soweit der jeweilige Auftrag diese erfordert. Diese Abläufe dürfen nicht auf Chats übertragen werden.
 

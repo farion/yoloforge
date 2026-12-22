@@ -455,18 +455,26 @@ bleiben in den jeweiligen Details zugänglich.
 offenen Chats des ausgewählten Projekts. Das blaue `+` neben **Chats** legt
 einen Chat an und öffnet seinen Tab. Bis zum
 ersten Prompt sind Runner, Modell und MCPs wählbar. Der Runner braucht eine
-aktualisierte, verwaltete OpenCode-Installation und einen zugeordneten vorhandenen Projektordner.
+aktualisierte, verwaltete OpenCode-Installation.
 
-Ein Chat arbeitet direkt im vorhandenen Projektordner des gewählten Runners
-und erzeugt für seine Prompts keine Intents und keine Worktrees. Die Factory
-führt dafür keine Git-Befehle aus: kein Fetch, Branchwechsel, Snapshot, Commit,
-Checkpoint, Review oder Ergebnis-Publish. Der Agent darf Git nur auf ausdrücklichen
-Nutzerauftrag verwenden. Berechtigungen werden direkt im Tab entschieden.
-Verwendet wird der lokale Projektpfad aus der Runner-Zuordnung, der zugeordneten
-Projektkopie oder dem Projekt-Setup dieses Runners. Es entsteht keine zusätzliche
-Chat-Arbeitskopie. Der aktuelle Branch und vorhandene Änderungen bleiben erhalten;
-der Chat wartet nicht auf die Projektsynchronisierung. Fehlt der Ordner, nennt
-der Startfehler den betroffenen Pfad, statt denselben Auftrag endlos zu wiederholen.
+Ein Chat arbeitet im dauerhaften Main-Arbeitsverzeichnis des runner-eigenen
+Projekts. Der Runner bestimmt es aus seinem Workspace-Stammverzeichnis und der
+Projekt-ID; Server und Clients übergeben keine gerätespezifischen Checkout-Pfade.
+Persönliche Projektkopien und veraltete Pfadzuordnungen beeinflussen die Auswahl
+nicht. Das gilt auf Windows und Linux für Start und Fortsetzung gleichermaßen.
+Der Runner verwendet sein Repository unter `.project-sync/<Projekt-ID>` oder
+ein vorhandenes journalisiertes verwaltetes Repository. Ein fehlender Projektstand
+wird über den bestehenden Objekttransfer bereitgestellt. Das Main-Arbeitsverzeichnis
+unter `.project-main/<Projekt-ID>` wird nur bei Bedarf angelegt, initial detached
+am Basisbranch, damit Hintergrund-Sync seinen Index nicht verändert. Bestehende
+Arbeitsverzeichnisse einschließlich Branch, Index und Änderungen bleiben unverändert.
+Es gibt keine Worktrees je Chat/Prompt und keine automatischen Intents, Snapshots,
+Commits, Checkpoints, Reviews oder Ergebnis-Publishes. Historische persönliche
+Sessions bleiben samt Dateien und Verlauf erhalten; der nächste Prompt startet
+eine neue native Session im Runner-Main statt die persönliche Session umzuziehen.
+Der Agent darf Git nur auf ausdrücklichen Nutzerauftrag verwenden.
+Berechtigungen werden direkt im Tab entschieden. Konkrete Bereitstellungsfehler
+werden als Startfehler gemeldet, nicht als Aufforderung zur persönlichen Pfadzuordnung.
 Bei größerem Umsetzungsbedarf bietet der Agent **Folge-Intent erstellen …** unter
 seiner Antwort an. Der Link öffnet das normale Intent-Formular mit dem Briefing
 aus dieser Antwort. Aktionslinks stehen nur unter der letzten abgeschlossenen

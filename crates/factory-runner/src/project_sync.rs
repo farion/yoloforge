@@ -16,6 +16,46 @@ pub(crate) fn repo(root: &Path, id: ProjectId) -> PathBuf {
     root.join(".project-sync").join(id.to_string())
 }
 
+/// Fetch only a missing Runner base. Personal checkouts and project publication
+/// are not part of Chat provisioning. Existing main work never gets refreshed.
+pub(crate) async fn ensure_chat_repository(client: &FactoryClient, reg: RegistrationId,
+    journal: &crate::journal::Journal, command: &RunnerCommand, root: &Path,
+) -> Result<()> {
+    let spec = command.workspace_spec.as_ref().context("Chat project identity missing")?;
+    let reference = format!("refs/heads/{}", spec.base_branch);
+    let available = tokio::task::block_in_place(|| -> Result<bool> {
+        fs::create_dir_all(root)?;
+        let root = root.canonicalize()?;
+        if root.join(".project-main").join(spec.project_id.to_string()).try_exists()? {
+            crate::workspace::chat_workspace(journal, command, &root)?;
+            return Ok(true);
+        }
+        if tip(&repo(&root, spec.project_id), &reference).is_some() { return Ok(true); }
+        let legacy = crate::journal::Journal::repository_binding(&journal.db,
+            &root.join(".repositories").join(spec.project_id.to_string()))?;
+        Ok(legacy.is_some_and(|plan| plan.ready))
+    })?;
+    if available { return Ok(()); }
+    let head = client.sync_projects(command.runner_id, reg).await?.into_iter()
+        .find(|project| project.id == spec.project_id).and_then(|project| project.state.head)
+        .context("Runner-Projektrepository fehlt und Factory-Projektstand ist noch nicht verfügbar; Projektsynchronisierung prüfen")?;
+    let cache = tokio::task::block_in_place(|| -> Result<PathBuf> {
+        let cache = repo(&root.canonicalize()?, spec.project_id);
+        init(&cache, &head)?;
+        git(&cache, &["check-ref-format", &reference])?;
+        Ok(cache)
+    })?;
+    fetch_integration_commit(client, command.runner_id, reg, command, &cache, &head, None).await?;
+    tokio::task::block_in_place(|| -> Result<()> {
+        // A concurrent background sync may already have populated main.
+        if tip(&cache, &reference).is_none() {
+            let created = git(&cache, &["update-ref", &reference, &head, &"0".repeat(head.len())]);
+            if created.is_err() && tip(&cache, &reference).is_none() { created?; }
+        }
+        Ok(())
+    })
+}
+
 const APPLIED: &str = "refs/factory/synced-base";
 
 pub(crate) fn init(path: &Path, oid: &str) -> Result<()> {
@@ -740,7 +780,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn manual_workspace_downloads_pinned_base_without_background_sync_and_retries_network_errors() {
+    async fn manual_and_chat_workspaces_download_missing_base_without_background_sync() {
         use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
         use axum::{routing::get, Router, response::IntoResponse};
         let dir = tempfile::tempdir().unwrap();
@@ -761,7 +801,16 @@ mod tests {
         let requests = Arc::new(AtomicUsize::new(0));
         let count = requests.clone();
         let requested_oid = oid.clone();
+        let project_spec = wire::Project {
+            id: project, branch: "main".into(), local: vec![], legacy: None, external: None,
+            initialize: false, authoritative: true,
+            personal: vec!["C:/nonexistent/personal".into(), "/nonexistent/personal".into()],
+            state: wire::State { head: Some(oid.clone()), ..Default::default() },
+        };
         let app = Router::new().route(
+            &format!("/v1/runners/{}/project-sync", command.runner_id),
+            get(move || { let spec = project_spec.clone(); async move { axum::Json(vec![spec]) } }),
+        ).route(
             &format!("/v1/runners/{}/project-sync/{project}", command.runner_id),
             get(move |axum::extract::Query(query): axum::extract::Query<wire::Download>| {
                 let count = count.clone();
@@ -796,11 +845,28 @@ mod tests {
         let output = crate::workspace::prepare(&journal, &command, None, &root);
         let CommandOutput::Workspace { workspace } = output else {panic!("Preparation failed: {output:?}")};
         assert_eq!(workspace.base_commit, oid);
-        assert_eq!(tip(Path::new(&workspace.path), "HEAD"), Some(oid));
+        assert_eq!(tip(Path::new(&workspace.path), "HEAD"), Some(oid.clone()));
         assert_eq!(tip(&source, "HEAD"), personal_head);
         assert_eq!(fs::read(source.join("base")).unwrap(), b"personal changes\n");
         assert_eq!(fs::read(source.join("untracked")).unwrap(), b"keep me\n");
+        let chat_root = root.join("chat runner root");
+        let mut chat = command.clone();
+        chat.id = CommandId::new();
+        chat.kind = CommandKind::RunAgent;
+        chat.workspace_spec.as_mut().unwrap().branch = factory_protocol::directs::CHECKOUT_WORKSPACE.into();
+        chat.workspace_spec.as_mut().unwrap().setup = None;
+        ensure_chat_repository(&client, registration, &journal, &chat, &chat_root).await.unwrap();
+        let chat_workspace = crate::workspace::chat_workspace(&journal, &chat, &chat_root).unwrap();
+        assert!(Path::new(&chat_workspace.path).canonicalize().unwrap().starts_with(&chat_root));
+        assert_eq!(tip(Path::new(&chat_workspace.path), "HEAD"), Some(oid));
+        assert_eq!(requests.load(Ordering::SeqCst), 3);
         server.abort();
+        // An existing Runner main needs no server, personal paths or readiness receipt.
+        fs::write(Path::new(&chat_workspace.path).join("untracked"), "chat changes").unwrap();
+        git(&repo(&chat_root, project), &["update-ref", "-d", "refs/heads/main"]).unwrap();
+        ensure_chat_repository(&client, registration, &journal, &chat, &chat_root).await.unwrap();
+        assert_eq!(crate::workspace::chat_workspace(&journal, &chat, &chat_root).unwrap(), chat_workspace);
+        assert_eq!(fs::read(Path::new(&chat_workspace.path).join("untracked")).unwrap(), b"chat changes");
     }
 
     fn checkout(path: &Path) -> String {
