@@ -867,9 +867,30 @@ pub(crate) fn chat_workspace(journal: &Journal, command: &RunnerCommand, root: &
     let cache = crate::project_sync::repo(&root, spec.project_id);
     let parent = root.join(".project-main");
     let path = parent.join(spec.project_id.to_string());
+    if fs::symlink_metadata(&path).is_ok() {
+        ensure!(parent.canonicalize()? == parent, "Runner main directory replaced");
+        ensure!(path.canonicalize()? == path && path.is_dir(), "Runner main path replaced");
+        ensure!(fs::symlink_metadata(path.join(".git")).is_ok_and(|meta|
+            meta.file_type().is_file() || meta.is_dir()), "Runner main is not a checkout");
+        ensure!(fs::canonicalize(git_checkout_root(&path)?)? == path,
+            "Runner main is not a checkout root");
+        // The project-scoped on-disk layout is authoritative for existing main
+        // work. A cache or journal binding may have been replaced since creation;
+        // neither is a prerequisite for reopening this unchanged checkout.
+        let common = common_dir(&path)?;
+        let legacy = root.join(".repositories").join(spec.project_id.to_string());
+        ensure!(common == path.join(".git") || common == cache
+            || (common.parent() == Some(legacy.as_path())
+                && legacy.canonicalize()? == legacy),
+            "Runner main belongs to another repository");
+        return Ok(Workspace {
+            path: git_path(&path)?.into_owned(),
+            branch: spec.branch.clone(),
+            base_commit: String::new(),
+        });
+    }
     let reference = format!("refs/heads/{}", spec.base_branch);
-    let repository = if cache.try_exists()? && (path.try_exists()?
-        || crate::project_sync::tip(&cache, &reference).is_some()) {
+    let repository = if cache.try_exists()? && crate::project_sync::tip(&cache, &reference).is_some() {
         ensure!(cache.canonicalize()? == cache, "Runner repository path replaced");
         cache
     } else {
@@ -886,27 +907,12 @@ pub(crate) fn chat_workspace(journal: &Journal, command: &RunnerCommand, root: &
         "Runner project repository is not bare");
     fs::create_dir_all(&parent)?;
     ensure!(parent.canonicalize()? == parent, "Runner main directory replaced");
-    if fs::symlink_metadata(&path).is_ok() {
-        ensure!(path.canonicalize()? == path && path.is_dir(), "Runner main path replaced");
-        // Accept an existing main from the legacy managed repository even when
-        // background sync has since created the newer cache.
-        let common = common_dir(&path)?;
-        let legacy = Journal::repository_binding(&journal.db,
-            &root.join(".repositories").join(spec.project_id.to_string()))?;
-        ensure!(common == repository || legacy.as_ref().is_some_and(|plan|
-            plan.ready && plan.path == common
-                && common.starts_with(root.join(".repositories").join(spec.project_id.to_string()))),
-            "Runner main belongs to another repository");
-        ensure!(fs::canonicalize(git_checkout_root(&path)?)? == path,
-            "Runner main is not a checkout root");
-    } else {
-        git(&repository, &["check-ref-format", &reference])?;
-        // Detached at main on initial creation: background sync may advance the
-        // bare main ref without silently invalidating this directory's index.
-        // Later Chat starts never switch a branch or refresh this working tree.
-        git_bulk(&repository, &["worktree", "add", "--detach", "--", &git_path(&path)?, &reference])
-            .context("Runner-Main-Arbeitsverzeichnis konnte nicht bereitgestellt werden")?;
-    }
+    git(&repository, &["check-ref-format", &reference])?;
+    // Detached at main on initial creation: background sync may advance the
+    // bare main ref without silently invalidating this directory's index.
+    // Later Chat starts never switch a branch or refresh this working tree.
+    git_bulk(&repository, &["worktree", "add", "--detach", "--", &git_path(&path)?, &reference])
+        .context("Runner-Main-Arbeitsverzeichnis konnte nicht bereitgestellt werden")?;
     Ok(Workspace {
         path: git_path(&path)?.into_owned(),
         branch: spec.branch.clone(),
@@ -1066,6 +1072,77 @@ mod tests {
         assert_eq!(fs::read_to_string(f.repository.join("personal")).unwrap(), "personal work");
         assert!(git(&repository, &["tag", "--list"]).unwrap().is_empty());
         assert!(git(&cache, &["tag", "--list"]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn chat_reopens_existing_project_main_without_cache_or_repository_binding() {
+        for linked in [false, true] {
+            let f = Fixture::new();
+            fs::create_dir_all(&f.root).unwrap();
+            let root = f.root.canonicalize().unwrap();
+            let path = root.join(".project-main").join(f.project.to_string());
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let repository = if linked {
+                let repository = root.join(".repositories").join(f.project.to_string())
+                    .join(CommandId::new().to_string());
+                fs::create_dir_all(repository.parent().unwrap()).unwrap();
+                git(&root, &["clone", "--bare", &git_path(&f.repository).unwrap(),
+                    &git_path(&repository).unwrap()]).unwrap();
+                git(&repository, &["worktree", "add", "--detach", "--",
+                    &git_path(&path).unwrap(), "main"]).unwrap();
+                repository
+            } else {
+                git(&root, &["clone", &git_path(&f.repository).unwrap(),
+                    &git_path(&path).unwrap()]).unwrap();
+                path.join(".git")
+            };
+            git(&path, &["switch", "-c", "user-work"]).unwrap();
+            fs::write(path.join("file.txt"), "staged").unwrap();
+            git(&path, &["add", "file.txt"]).unwrap();
+            fs::write(path.join("file.txt"), "unstaged").unwrap();
+            fs::write(path.join("untracked"), "keep").unwrap();
+            let head = git(&path, &["rev-parse", "HEAD"]).unwrap();
+            let git_dir = PathBuf::from(git(&path, &["rev-parse", "--absolute-git-dir"]).unwrap());
+            let index = fs::read(git_dir.join("index")).unwrap();
+            let mut command = f.command();
+            command.workspace_spec.as_mut().unwrap().branch =
+                factory_protocol::directs::CHECKOUT_WORKSPACE.into();
+            // Both a missing cache and a new, empty cache are independent of
+            // existing main. A fresh journal has no legacy repository binding.
+            for cache_exists in [false, true] {
+                if cache_exists {
+                    crate::project_sync::init(&crate::project_sync::repo(&root, f.project), "").unwrap();
+                }
+                let main = chat_workspace(&f.journal, &command, &root).unwrap();
+                assert_eq!(Path::new(&main.path).canonicalize().unwrap(), path);
+                assert_eq!(common_dir(&path).unwrap(), repository);
+                assert_eq!(git(&path, &["symbolic-ref", "--short", "HEAD"]).unwrap(), "user-work");
+                assert_eq!(git(&path, &["rev-parse", "HEAD"]).unwrap(), head);
+                assert_eq!(fs::read(git_dir.join("index")).unwrap(), index);
+                assert_eq!(fs::read_to_string(path.join("file.txt")).unwrap(), "unstaged");
+                assert_eq!(fs::read_to_string(path.join("untracked")).unwrap(), "keep");
+            }
+        }
+    }
+
+    #[test]
+    fn chat_rejects_main_linked_to_another_projects_repository() {
+        let f = Fixture::new();
+        fs::create_dir_all(&f.root).unwrap();
+        let root = f.root.canonicalize().unwrap();
+        let foreign = crate::project_sync::repo(&root, ProjectId::new());
+        crate::project_sync::init(&foreign, "").unwrap();
+        crate::project_sync::fetch(&foreign, &f.repository, "refs/heads/main:refs/heads/main").unwrap();
+        let path = root.join(".project-main").join(f.project.to_string());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        git(&foreign, &["worktree", "add", "--detach", "--",
+            &git_path(&path).unwrap(), "main"]).unwrap();
+        fs::write(path.join("keep"), "foreign work").unwrap();
+        let mut command = f.command();
+        command.workspace_spec.as_mut().unwrap().branch = factory_protocol::directs::CHECKOUT_WORKSPACE.into();
+        assert!(chat_workspace(&f.journal, &command, &root).unwrap_err().to_string()
+            .contains("Runner main belongs to another repository"));
+        assert_eq!(fs::read_to_string(path.join("keep")).unwrap(), "foreign work");
     }
 
     #[test]
