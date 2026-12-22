@@ -108,7 +108,7 @@ internal fun WorkCardScreen(
     card: WorkCard, lines: List<PreviewLine> = emptyList(), open: () -> Unit, accept: () -> Unit = {},
 ) {
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-        // Row parent data belongs on its direct child, not inside TooltipBox.
+        // Keep Row parent data on a direct layout child, not TooltipBox's internal anchor.
         Box(Modifier.weight(1f)) {
             ActionHelp(card.description, null) {
                 Column(Modifier.fillMaxWidth()

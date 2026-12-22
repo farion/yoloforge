@@ -55,6 +55,8 @@ class CompactToolCallComposeTest {
                 }
             }
         }
+        // Clickable rows merge their children's text semantics. Measure the Text nodes,
+        // not the entire row (and its combined GetTextLayoutResult action).
         val marker = compose.onNodeWithText("- ", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val call = compose.onNodeWithText("shell", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         // The marker is one monospace glyph followed by one space.

@@ -23,6 +23,8 @@ class WorkCardLayoutTest {
 
     @Test fun largeTextAndBlockedAcceptanceKeepTheButtonInsideTheLane() = checkLayout(280, 1.6f, true)
 
+    @Test fun overviewWithMilestonesKeepsAcceptanceSeparateFromTheCard() = checkLayout(360, 1f, false)
+
     @Test fun previewAndMilestonesKeepTheEntireActionBesideTheCard() = checkLayout(240, 1f, false, true)
 
     @Test fun cardsWithoutAcceptanceUseTheWholeLane() = checkLayout(240, 1f, false, canAccept = false)
@@ -79,7 +81,8 @@ class WorkCardLayoutTest {
         assertEquals(body.top, button.top, 1f)
         assertEquals(body.bottom, button.bottom, 1f)
         assertTrue("Action extends past the lane", button.right <= next.right + 1f)
-        assertTrue("Next card overlaps the acceptance action", next.top >= button.bottom - 1f)
+        assertTrue("Next card overlaps the acceptance action: body=$body button=$button next=$next",
+            next.top >= button.bottom - 1f)
         assertTrue("Card content has no remaining width", body.width > 100f * density)
         if (blocked) action.assertIsNotEnabled() else {
             action.performClick()
