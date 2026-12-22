@@ -76,7 +76,7 @@ def checks(scopes, target=None, *, packages=None, release=False):
              *[arg for name in POSTGRES_RUNNER_TESTS for arg in ("--skip", name)]],
             [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--lib", "stateless_"],
              [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--bin", "factoryd", "factory_sessions::tests"],
-            [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--bin", "factoryd", "managed_opencode::tests"],
+             [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--bin", "factoryd", "managed_opencode::tests"],
             ["node", "--test", "crates/factory-runner/tests/factory_handoff_tool.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/project_knowledge_tool.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/token_saving.test.mjs"],

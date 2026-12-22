@@ -461,6 +461,40 @@ impl FactoryClient {
         Ok(project_sync::TagSync::Complete)
     }
 
+    /// One-way release-result transport. A retained release checkout must never
+    /// import newer project tags or return unrelated inherited/partial tags.
+    pub async fn return_git_tags(&self,project:ProjectId,runner:RunnerId,registration:RegistrationId,
+        repo:&std::path::Path,selected:factory_platform::git_tags::Tags,
+        git:factory_platform::git_tags::Git)->Result<project_sync::TagSync> {
+        use factory_platform::git_tags as tags;
+        if selected.is_empty() {return Ok(project_sync::TagSync::Complete);}
+        let endpoint=format!("{}/v1/runners/{runner}/sync/{project}/git-tags",self.base);
+        let request=|method|self.bundles.request(method,&endpoint).header(RUNNER_HEADER,registration.to_string());
+        let remote:project_sync::TagState=match Self::decode(request(reqwest::Method::GET).send().await).await {
+            Ok(state)=>state,
+            Err(ClientError::Http {status:StatusCode::NOT_FOUND,code:None|Some(ErrorCode::NotFound),..})=>
+                return Ok(project_sync::TagSync::Unsupported),
+            Err(error)=>return Err(error.into()),
+        };
+        let outgoing=tags::additions(&selected,&remote.tags)?;
+        if !outgoing.is_empty() {
+            let missing:tags::Tags=Self::decode(request(reqwest::Method::PATCH).json(&outgoing).send().await).await?;
+            ensure!(missing.iter().all(|(name,oid)|outgoing.get(name)==Some(oid)),
+                "Factory requested tags outside the release result");
+            if !missing.is_empty() {
+                let path=repo.to_path_buf();
+                let (_directory,bundle)=tokio::task::spawn_blocking(move ||
+                    tags::bundle(&path,&missing,Some(&remote.head),git)).await??;
+                let file=tokio::fs::File::open(&bundle).await?;
+                let receipt:project_sync::TagState=Self::decode(request(reqwest::Method::PUT)
+                    .header(header::CONTENT_LENGTH,file.metadata().await?.len()).body(file).send().await).await?;
+                ensure!(selected.iter().all(|(name,oid)|receipt.tags.get(name)==Some(oid)),
+                    "Factory release tag receipt missing");
+            }
+        }
+        Ok(project_sync::TagSync::Complete)
+    }
+
     pub async fn pending_release_returns(&self, runner: RunnerId, registration: RegistrationId)
         -> Result<Vec<releases::ReturnJob>, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/releases/returns",self.base))

@@ -666,7 +666,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                     containment::control(client, journal, &mut record, args, registration).await?;
                     return Ok(true);
                 }
-                let (state, summary) = match agent::pause(journal, &mut record, args).await {
+                let (state, summary, native_session) = match agent::pause(journal, &mut record, args).await {
                     Ok(result)=>result,
                     Err(error)=>{
                         client.observe_agent_report(args.id,registration,record.command.id,&ObserveAgentReport {
@@ -681,6 +681,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 // Native SessionInterrupted is not a freezer/process-tree
                 // guarantee. Keep this accepted command and its workspace
                 // reservation; only an explicit resume may release the hold.
+                if native_session {
                 compaction::process(client, journal, &mut record, args, registration, false)
                     .await?;
                 if agent::capture(&mut record, args).await.is_ok() {
@@ -689,6 +690,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 sync_excerpt(client, registration, &record).await?;
                 let live = live_output.get(&record.command.id);
                 archive::step_with_live_output(client, journal, &mut record, args, registration, live).await?;
+                }
                 client
                     .report_control(
                         args.id,
@@ -1643,12 +1645,18 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
     let mut mcp_probe: Option<lifecycle::Task<()>> = None;
     let mut next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
     let _order_repair = connected_sync::spawn(connection.clone(), {
-        let (client,args,path)=(client.clone(),args.clone(),journal.path().to_owned());
+        let reader=std::sync::Arc::new(std::sync::Mutex::new(journal.maintenance_lane()?));
+        let (client,args)=(client.clone(),args.clone());
         move || {
-            let (client,args,path)=(client.clone(),args.clone(),path.clone());
+            let (client,args,reader)=(client.clone(),args.clone(),reader.clone());
             async move {
                 loop {
-                    if let Err(error)=conversation_order::step(&client,&path,&args,registration).await {
+                    let lane=reader.lock().unwrap().maintenance_lane();
+                    let result=match lane {
+                        Ok(lane)=>conversation_order::step(&client,lane,&args,registration).await,
+                        Err(error)=>Err(error),
+                    };
+                    if let Err(error)=result {
                         eprintln!("Conversation order repair deferred: {error:#}");
                     }
                     tokio::time::sleep(Duration::from_secs(2)).await;

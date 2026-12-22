@@ -91,7 +91,18 @@ async fn return_one(client: &FactoryClient, runner: RunnerId, registration: Regi
         None=>ensure!(input.oid==job.base,"Factory hat die Integration des geänderten Release-Ergebnisses nicht angenommen"),
     }
     if path.exists() {
-        ensure!(client.sync_git_tags(job.project,Some((runner,registration)),&path,git_bulk).await?
+        let work=job.clone();
+        let directory=path.clone();
+        let result=input.oid.clone();
+        let selected=crate::lifecycle::spawn_blocking(move || {
+            // Failed scripts may have created partial version tags. Only a
+            // separately pinned completed result authorizes their return.
+            if work.status==Status::Failed && recorded_result(&directory,&work)?.is_none() {
+                return Ok(factory_platform::git_tags::Tags::new());
+            }
+            factory_platform::git_tags::release_tags(&directory,&work.base,&result,git_bulk)
+        }).await??;
+        ensure!(client.return_git_tags(job.project,runner,registration,&path,selected,git_bulk).await?
             ==factory_protocol::project_sync::TagSync::Complete,
             "Factory-Server unterstützt die Tag-Rückführung noch nicht; Main-Ergebnis bleibt bereits eingereicht");
     }
@@ -242,6 +253,7 @@ mod tests {
         use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
         let (_directory,root,job)=fixture();
         let path=root.join(".project-releases").join(job.project.to_string()).join(job.release.to_string());
+        git(&path,&["tag","inherited"]).unwrap();
         std::fs::write(path.join("Cargo.toml"),"version = \"0.2.111\"\n").unwrap();
         let released=commit(&path,"Release v0.2.111");
         let attempts=Arc::new(AtomicUsize::new(0));
@@ -270,7 +282,10 @@ mod tests {
             }
         })).route(&tag_route,get(move || {
             let head=tag_head.clone();
-            async move {Json(serde_json::json!({"head":head,"tags":{}}))}
+            async move {Json(serde_json::json!({"head":head,"tags":{
+                "refs/tags/inherited":"f".repeat(40),
+                "refs/tags/partial":"e".repeat(40),
+            }}))}
         }));
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client=FactoryClient::new(&format!("http://{}",listener.local_addr().unwrap()),"release-return-test-token-at-least-32").unwrap();
@@ -278,9 +293,13 @@ mod tests {
         assert!(return_one(&client,runner,registration,&root,&job).await.is_err());
         std::fs::write(path.join("Cargo.toml"),"version = \"0.2.112\"\n").unwrap();
         let later=commit(&path,"Later work");
+        git(&path,&["tag","partial"]).unwrap();
+        let tags_before=factory_platform::git_tags::list(&path,git).unwrap();
         return_one(&client,runner,registration,&root,&job).await.unwrap();
         assert_eq!(attempts.load(Ordering::SeqCst),3,"One lost response, one replay, one separate tag receipt");
         assert_eq!(git(&path,&["rev-parse","HEAD"]).unwrap(),later);
+        assert_eq!(factory_platform::git_tags::list(&path,git).unwrap(),tags_before,
+            "A release receipt must neither import conflicting project tags nor return unfinished tags");
         server.abort();
     }
 

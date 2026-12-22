@@ -25,7 +25,7 @@ fn captured_positions(messages:&[serde_json::Value])->Result<(BTreeMap<String,u6
     Ok((positions,captured))
 }
 
-async fn observe(path:&std::path::Path,args:&Args,job:&Repair)->Result<Report> {
+async fn observe(journal:Journal,args:&Args,job:&Repair)->Result<Report> {
     let mut positions=BTreeMap::new();
     if !job.message_ids.is_empty() {
         let client=OpenCodeClient::from_registration(args.opencode_registration.as_ref().context("Native order registration missing")?)?;
@@ -33,7 +33,6 @@ async fn observe(path:&std::path::Path,args:&Args,job:&Repair)->Result<Report> {
         if positions.len()!=job.message_ids.len() {
             anyhow::ensure!(positions.is_empty(),"Native order source no longer contains every requested message");
             let captured=tokio::task::block_in_place(||->Result<_> {
-                let journal=Journal::open(path,&args.server,args.id)?;
                 let mut command=Some(job.command_id);
                 let mut visited=std::collections::BTreeSet::new();
                 while let Some(id)=command {
@@ -60,9 +59,9 @@ async fn observe(path:&std::path::Path,args:&Args,job:&Repair)->Result<Report> {
     Ok(Report {session_id:job.session_id.clone(),positions,captured_order:false,error:None})
 }
 
-pub(crate) async fn step(factory:&FactoryClient,path:&std::path::Path,args:&Args,registration:RegistrationId)->Result<()> {
+pub(crate) async fn step(factory:&FactoryClient,journal:Journal,args:&Args,registration:RegistrationId)->Result<()> {
     let Some(job)=factory.pending_archive_order(args.id,registration).await? else {return Ok(());};
-    let report=match observe(path,args,&job).await {
+    let report=match observe(journal,args,&job).await {
         Ok(report)=>report,
         Err(error)=>{
             eprintln!("Conversation order source unavailable for {}: {error:#}",job.session_id);
@@ -91,4 +90,43 @@ fn legacy_complete_capture_restores_order_without_consulting_clocks_or_revision_
     let (positions,captured)=captured_positions(&native).unwrap();
     assert!(!captured);
     assert_eq!(positions["new"],24);
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn repair_reads_retained_capture_while_the_runner_owns_its_journal_lock() {
+    use factory_core::*;
+    use clap::Parser;
+    use serde_json::json;
+    let directory=tempfile::tempdir().unwrap();
+    let runner=RunnerId::new();
+    let journal=Journal::open(&directory.path().join("runner.sqlite3"),"http://localhost:7432",runner).unwrap();
+    let command:RunnerCommand=serde_json::from_value(json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+        "ownership_epoch":1,"kind":"run_agent","state":"succeeded","created_unix_ms":1
+    })).unwrap();
+    let record=journal.receive(command.clone()).unwrap();
+    let job=Repair {command_id:command.id,session_id:command.session_id(),
+        message_ids:vec!["msg_first".into(),"msg_second".into()]};
+    let mut archive=crate::archive::Cursor::default();
+    archive.pending=Some(ArchiveBatch {session_id:job.session_id.clone(),revision:1,
+        captured_unix_ms:1,final_scan_complete:true,messages:vec![
+            json!({"id":"msg_first","type":"user","text":"first"}),
+            json!({"id":"msg_second","type":"assistant","content":[]}),
+        ]});
+    journal.save_conversation_archive(&record,&[crate::journal::conversation_archive::Session {
+        parent:None,title:"Retained".into(),archive,
+    }]).unwrap();
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let registration=directory.path().join("registration.json");
+    std::fs::write(&registration,json!({"url":format!("http://{}",listener.local_addr().unwrap()),"password":"test"}).to_string()).unwrap();
+    let server=tokio::spawn(async move {axum::serve(listener,axum::Router::new()).await.unwrap()});
+    let mut args=Args::parse_from(["runner","--id",&runner.to_string(),"--name","test","--server","http://localhost:7432"]);
+    args.opencode_registration=Some(registration);
+    assert!(Journal::open(journal.path(),&args.server,runner).is_err(),"The process lock must remain exclusive");
+    let report=observe(journal.maintenance_lane().unwrap(),&args,&job).await.unwrap();
+    assert!(report.captured_order);
+    assert_eq!(report.positions["msg_first"],0);
+    assert_eq!(report.positions["msg_second"],1);
+    assert!(Journal::open(journal.path(),&args.server,runner).is_err(),"The reader must not unlock the running journal");
+    server.abort();
 }

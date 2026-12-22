@@ -954,7 +954,7 @@ pub async fn pause(
     journal: &Journal,
     record: &mut Record,
     args: &Args,
-) -> Result<(PauseState, String)> {
+) -> Result<(PauseState, String, bool)> {
     ensure!(
         record
             .agent
@@ -966,6 +966,7 @@ pub async fn pause(
         return Ok((
             PauseState::HeldBeforeExecution,
             "Held before prompt submission; no Factory execution started".into(),
+            false,
         ));
     }
     let summary = "Der Session-Stopp wurde angefordert; der Runner liest den Session- und Inbox-Zustand erneut.";
@@ -983,6 +984,19 @@ pub async fn pause(
         "OpenCode endpoint changed"
     );
     let session = client.session(&record.command.session_id()).await?;
+    if session.is_none() {
+        let id = record.command.session_id();
+        ensure!(!client.active(&id).await?, "OpenCode-Session fehlt, aber ihre Ausführung ist noch aktiv");
+        if args.managed_opencode.is_some() {
+            ensure!(!client.native_recovery_pending(&id).await?,
+                "OpenCode stellt die fehlende Session noch wieder her");
+        }
+        // The stop condition is satisfied, not a native interrupted outcome.
+        // Like an interrupted session this retains the scheduling reservation
+        // and never claims freezer/process-tree quiescence or replays a prompt.
+        return Ok((PauseState::SessionInterrupted,
+            "Die OpenCode-Session ist nicht mehr vorhanden und nicht aktiv; der Auftrag bleibt pausiert. Es wurde kein Prompt erneut gesendet.".into(), false));
+    }
     ensure!(
         session
             .as_ref()
@@ -1034,9 +1048,10 @@ pub async fn pause(
         return Ok((
             PauseState::SessionInterrupted,
             "Die Session wurde unterbrochen; der Arbeitsbereich bleibt bis zur ausdrücklichen Fortsetzung gesperrt.".into(),
+            true,
         ));
     }
-    Ok((PauseState::InterruptUnverified, summary.into()))
+    Ok((PauseState::InterruptUnverified, summary.into(), true))
 }
 
 async fn advance(
@@ -3188,17 +3203,17 @@ mod tests {
         } else if path == "/api/model/default" {
             json!({"location":{"directory":"/prepared"},"data":{"providerID":"openai","id":if mode==0 {"test"}else{"changed-default"}}})
         } else if path == "/factory-continuity" {
-            if mode == 41 { return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response(); }
-            json!({"claimed":matches!(mode,38|39|40),"active":mode==39})
+            if matches!(mode,41|48) { return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response(); }
+            json!({"claimed":matches!(mode,38|39|40|47),"active":mode==39})
         } else if path == "/api/session/active" {
-            if matches!(mode, 6 | 15 | 17 | 24 | 34 | 39 | 42 | 44) {
+            if matches!(mode, 6 | 15 | 17 | 24 | 34 | 39 | 42 | 44 | 46) {
                 json!({"data":{id.clone():{}}})
             } else {
                 json!({"data":{}})
             }
         } else if path == format!("/api/session/{id}") {
             if mode==14 {return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();}
-            if matches!(mode, 0 | 27) {
+            if matches!(mode, 0 | 27 | 45 | 46 | 47 | 48) {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
             }
             let mut session = json!({"data":{"id":id,"title":"OpenCode: Implement archive capture","metadata":{"factory_command":fake.command.session_root()},"location":{"directory":"/prepared"},
@@ -3875,6 +3890,21 @@ mod tests {
         assert_eq!(pause(&journal,&mut record,&args).await.unwrap().0,PauseState::SessionInterrupted,
             "Pause reconciliation must compare the exact journalled handoff/file-enriched prompt");
         assert_eq!(posts.load(Ordering::SeqCst),1,"Reconciliation never sends another interrupt");
+        let mut managed=args.clone();
+        managed.managed_opencode=Some(dir.path().join("managed.json"));
+        for missing in [46,47,48] {
+            mode.store(missing,Ordering::SeqCst);
+            assert!(pause(&journal,&mut record,&managed).await.is_err(),
+                "Missing sessions must not settle a stop while execution/recovery remains active or unreadable");
+        }
+        mode.store(45,Ordering::SeqCst);
+        for _ in 0..2 {
+            let stopped=pause(&journal,&mut record,&managed).await.unwrap();
+            assert_eq!(stopped.0,PauseState::SessionInterrupted);
+            assert!(stopped.1.contains("nicht mehr vorhanden"));
+            assert!(!stopped.2,"Missing sessions must not trigger compaction or transcript reads");
+        }
+        assert_eq!(posts.load(Ordering::SeqCst),1,"An absent idle session never triggers a write or prompt replay");
         record.agent.as_mut().unwrap().prompt_attempted = false;
         assert_eq!(
             pause(&journal, &mut record, &args).await.unwrap().0,

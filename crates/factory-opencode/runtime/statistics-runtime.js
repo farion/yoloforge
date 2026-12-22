@@ -225,7 +225,9 @@ export const wrapBus = native => {
 // log, not injected into prompts, tool metadata or transcript messages.
 export async function statisticsLog(sessionID, after) {
   if (!sessions || !statisticsBus) throw new Error("Native statistics services are starting");
-  await Effect.runPromise(sessions.get(sessionID));
+  // The durable bus log is the source, not the current session projection.
+  // Historical/deleted sessions can retain events; a missing projection must
+  // not turn a valid log read into a permanent HTTP 503 retry loop.
   await Effect.runPromise(initializeStatistics);
   const raw = await Effect.runPromise(Stream.runCollect(statisticsBus.log({
     aggregateID:sessionID,after,follow:false,

@@ -28,6 +28,21 @@ pub fn list(repo: &Path, git: Git) -> Result<Tags> {
     parse(&git(repo, &["for-each-ref", "--format=%(objectname) %(refname)", "refs/tags/"])?)
 }
 
+/// A release returns only its result range, not inherited tags or unfinished
+/// later work left in its retained checkout. Preserve annotated tag objects.
+pub fn release_tags(repo:&Path,base:&str,result:&str,git:Git)->Result<Tags> {
+    ensure!(factory_core::valid_git_oid(base) && factory_core::valid_git_oid(result),
+        "Invalid release tag range");
+    let commits=git(repo,&["rev-list",result,&format!("^{base}")])?
+        .lines().map(str::to_owned).chain([result.to_owned()]).collect::<std::collections::BTreeSet<_>>();
+    let mut selected=Tags::new();
+    for (name,oid) in list(repo,git)? {
+        let Ok(commit)=git(repo,&["rev-parse","--verify",&format!("{oid}^{{commit}}")]) else {continue;};
+        if commits.contains(&commit) {selected.insert(name,oid);}
+    }
+    Ok(selected)
+}
+
 /// Return source additions, but never silently overwrite a different tag object.
 pub fn additions(source: &Tags, target: &Tags) -> Result<Tags> {
     let mut missing = Tags::new();
@@ -151,6 +166,29 @@ mod tests {
         git(source.path(), &["tag", "-f", "-a", "annotated", "-m", "changed"]).unwrap();
         assert!(additions(&list(source.path(), git).unwrap(), &tags).is_err());
         assert_eq!(list(target.path(), git).unwrap(), tags);
+    }
+
+    #[test]
+    fn release_return_excludes_inherited_and_unfinished_tags_without_changing_any_tag() {
+        let directory=tempfile::tempdir().unwrap();
+        let repo=directory.path();
+        git(repo,&["init","-b","main"]).unwrap();
+        git(repo,&["commit","--allow-empty","-m","base"]).unwrap();
+        let base=git(repo,&["rev-parse","HEAD"]).unwrap();
+        git(repo,&["tag","old-release"]).unwrap();
+        git(repo,&["commit","--allow-empty","-m","release"]).unwrap();
+        let result=git(repo,&["rev-parse","HEAD"]).unwrap();
+        git(repo,&["tag","-a","released","-m","retain annotation"]).unwrap();
+        git(repo,&["commit","--allow-empty","-m","unfinished later work"]).unwrap();
+        git(repo,&["tag","partial"]).unwrap();
+        let before=list(repo,git).unwrap();
+        let selected=release_tags(repo,&base,&result,git).unwrap();
+        assert_eq!(selected.len(),1);
+        assert_eq!(selected.get("refs/tags/released"),before.get("refs/tags/released"));
+        assert_ne!(selected["refs/tags/released"],result,"Annotated objects must not be peeled during transport");
+        assert_eq!(list(repo,git).unwrap(),before);
+        assert!(release_tags(repo,&base,&base,git).unwrap().contains_key("refs/tags/old-release"),
+            "Tag-only releases at an unchanged commit still return their tags");
     }
 
     #[test]

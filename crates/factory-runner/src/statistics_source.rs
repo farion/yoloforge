@@ -48,6 +48,14 @@ pub(crate) async fn step(factory:&FactoryClient,journal:&Journal,args:&Args,regi
             active_unix_ms:page.active_unix_ms,events:page.events,
         }).await?,"Native statistics receipt missing");
         let (children,cursor)=client.session_children(&session.id,session.children_cursor.as_deref()).await?;
+        if !more && cursor.is_none() && client.session(&session.id).await?.is_none() {
+            // A successful durable log read may outlive its native projection.
+            // Flush that last cursor before retiring the absent source. A new
+            // command for this session re-enqueues it through the journal.
+            journal.statistics_progress(&session,&record,after,now,&children,None,now)?;
+            journal.statistics_retired(&session.id)?;
+            return Ok(());
+        }
         journal.statistics_progress(&session,&record,after,now+if more {1}else {1_000},
             &children,cursor.as_deref(),if more {0}else {now})?;
         Ok::<_,anyhow::Error>(())
@@ -137,6 +145,57 @@ mod tests {
     use axum::{Router,Json,routing::{get,put},response::IntoResponse};
     use std::sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}};
     use serde_json::json;
+    #[tokio::test(flavor="multi_thread",worker_threads=2)]
+    async fn absent_native_source_is_retired_only_after_its_remaining_events_are_received() {
+        use clap::Parser;
+        let directory=tempfile::tempdir().unwrap();
+        let runner=RunnerId::new();
+        let command:RunnerCommand=serde_json::from_value(json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+            "ownership_epoch":1,"kind":"run_agent","state":"succeeded","created_unix_ms":1
+        })).unwrap();
+        let session=command.session_id();
+        let source=session.clone();
+        let receipts=Arc::new(Mutex::new(Vec::new()));
+        let received=receipts.clone();
+        let app=Router::new()
+            .route("/api/session",get(||async {Json(json!({"data":[],"cursor":{"next":null}}))}))
+            .route("/factory-statistics",get(move || {
+                let session=source.clone();
+                async move {Json(json!({"after":7,"more":false,"sampled_at":10,"events":[{
+                    "type":"session.execution.started","created":10,"durable":{"seq":7},"data":{"sessionID":session}
+                }]}))}
+            }))
+            .route("/v1/runners/{runner}/commands/{id}/statistics-source",put(move |Json(body):Json<ReportNativeStatistics>| {
+                let received=received.clone();
+                async move {received.lock().unwrap().push(body);Json(true)}
+            }));
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint=format!("http://{}",listener.local_addr().unwrap());
+        let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
+        let registration=directory.path().join("registration.json");
+        std::fs::write(&registration,json!({"url":endpoint,"password":"test"}).to_string()).unwrap();
+        let mut args=Args::parse_from(["runner","--id",&runner.to_string(),"--name","test","--server",&endpoint]);
+        args.opencode_registration=Some(registration);
+        let path=directory.path().join("journal");
+        let journal=Journal::open(&path,&endpoint,runner).unwrap();
+        let mut record=journal.receive(command.clone()).unwrap();
+        record.agent=Some(serde_json::from_value(json!({
+            "workspace":{"path":"/retained","branch":"retained","base_commit":"a".repeat(40)},
+            "endpoint":endpoint,"prompt_attempted":true,"session_attempted":true
+        })).unwrap());
+        journal.save(&record).unwrap();
+        let factory=FactoryClient::new(&endpoint,"statistics-test-token-at-least-32").unwrap();
+        step(&factory,&journal,&args,RegistrationId::new()).await.unwrap();
+        assert_eq!(journal.statistics_cursor(&session).unwrap(),7);
+        assert!(journal.statistics_session(u64::MAX-1).unwrap().is_none());
+        assert_eq!(receipts.lock().unwrap().len(),1);
+        drop(journal);
+        let journal=Journal::open(&path,&endpoint,runner).unwrap();
+        assert!(journal.statistics_session(u64::MAX-1).unwrap().is_none(),"Retirement must survive restart");
+        assert_eq!(journal.record(command.id).unwrap().unwrap().agent.unwrap().workspace.path,"/retained");
+        server.abort();
+    }
     #[test]
     fn statistics_final_tree_distinguishes_deletion_regular_binary_and_nonregular_objects() {
         let oid="a".repeat(40);

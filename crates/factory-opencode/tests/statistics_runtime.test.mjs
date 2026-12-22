@@ -10,6 +10,34 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 const modules = process.env.FACTORY_TEST_OPENCODE_MODULES;
+test("durable statistics remain readable after the native session projection is gone", {skip:!modules}, async()=>{
+  const directory=await mkdtemp(path.join(os.tmpdir(),"factory-statistics-retained-"));
+  try {
+    await writeFile(path.join(directory,"package.json"),'{"type":"module"}');
+    await symlink(modules,path.join(directory,"node_modules"));
+    for (const file of ["statistics-runtime.js","statistics-capture.js"])
+      await writeFile(path.join(directory,file),await readFile(new URL(`../runtime/${file}`,import.meta.url)));
+    const {Effect,Stream}=await import(pathToFileURL(path.join(modules,"effect/dist/index.js")));
+    const {wrapSession,wrapBus,statisticsLog}=await import(pathToFileURL(path.join(directory,"statistics-runtime.js")));
+    let projections=0;
+    wrapSession({get:()=>{projections++;return Effect.fail(new Error("Session not found"));},
+      active:Effect.succeed(new Set()),revert:{}});
+    wrapBus({project:()=>Effect.void,log:({aggregateID,after})=>{
+      assert.equal(aggregateID,"ses_deleted");
+      return Stream.fromIterable(after ? [] : [{
+        type:"session.execution.started",created:10,durable:{seq:1},data:{sessionID:aggregateID},
+      }]);
+    }});
+    const page=await statisticsLog("ses_deleted",0);
+    assert.equal(page.events.length,1);
+    assert.equal(page.after,1);
+    assert.equal(page.more,false);
+    const end=await statisticsLog("ses_deleted",1);
+    assert.deepEqual(end.events,[]);
+    assert.equal(end.after,1);
+    assert.equal(projections,0,"The durable log must not depend on session existence");
+  } finally {await rm(directory,{recursive:true,force:true});}
+});
 test("interaction statistics respect ephemeral publish and the durable-only batch contract", {skip:!modules}, async()=>{
   const directory=await mkdtemp(path.join(os.tmpdir(),"factory-statistics-bus-"));
   try {
@@ -149,7 +177,7 @@ test("statistics host overrides load the pinned server graph without starting se
   try {
     await writeFile(path.join(directory,"package.json"),'{"type":"module"}');
     await symlink(modules,path.join(directory,"node_modules"));
-    for (const file of ["server.js","continuity.js","scope.js","plugin-runtime.js","statistics-runtime.js","statistics-capture.js","event-publication.js",
+    for (const file of ["server.js","continuity.js","conversation-order.js","scope.js","plugin-runtime.js","statistics-runtime.js","statistics-capture.js","event-publication.js",
       "native-runtime.js","native-models.js","native-auth.js","native-scope.js","native-catalog.js"]) {
       await writeFile(path.join(directory,file),await readFile(new URL(`../runtime/${file}`,import.meta.url)));
     }
