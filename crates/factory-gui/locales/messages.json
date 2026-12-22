@@ -207,6 +207,7 @@
   "Mit dem Project Engineer erstellen": ["Mit dem Project Engineer erstellen", "Create one with the Project Engineer"],
   "Project Engineer": ["Project Engineer", "Project Engineer"],
   "Fragen oder Probleme?": ["Fragen oder Probleme?", "Questions or problems?"],
+  "Release-Script ändern?": ["Release-Script ändern?", "Change release script?"],
   "Bitte den Project Engineer, einen Release-Ablauf zu erstellen.": ["Bitte den Project Engineer, einen Release-Ablauf zu erstellen.", "Ask the Project Engineer to create a release workflow."],
   "Diese Factory unterstützt die Kontingentabfrage noch nicht.": ["Diese Factory unterstützt die Kontingentabfrage noch nicht.", "This Factory does not support quota queries yet."],
   "Die Factory hat ungültige Kontingentdaten geliefert.": ["Die Factory hat ungültige Kontingentdaten geliefert.", "The Factory returned invalid quota data."],

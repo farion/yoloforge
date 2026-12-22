@@ -1136,6 +1136,42 @@ mod tests {
     }
 
     #[test]
+    fn release_script_hint_is_left_of_new_chat_only_on_releases() {
+        for page in [Page::Releases, Page::Overview] {
+            let mut app = crate::tests::fixture();
+            app.settings.page = page;
+            let ctx = app.backend.context().clone();
+            let mut output = None;
+            for _ in 0..3 {
+                output = Some(ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO, egui::vec2(1360., 900.))),
+                    ..Default::default()
+                }, |ctx| app.draw_shell(ctx)));
+            }
+            let output = output.unwrap();
+            let hint = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text)
+                    if text.galley.job.text == crate::tr!("Release-Script ändern?") =>
+                        Some(text.visual_bounding_rect()),
+                _ => None,
+            });
+            if page == Page::Releases {
+                let hint = hint.expect("release script hint must be visible");
+                let button = ctx.data(|d| d.get_temp::<egui::Rect>(
+                    egui::Id::new("test-header-new-chat"))).unwrap();
+                let header = ctx.data(|d| d.get_temp::<egui::Rect>(
+                    egui::Id::new("test-page-header"))).unwrap();
+                assert!(header.contains_rect(hint));
+                assert!(hint.right() < button.left());
+                assert!((hint.center().y - button.center().y).abs() <= 2.);
+            } else {
+                assert!(hint.is_none(), "release script hint must not appear on Overview");
+            }
+        }
+    }
+
+    #[test]
     fn project_menu_has_no_agent_links_with_or_without_cached_direct() {
         use factory_protocol::directs::{Direct,DirectState};
         for page in [Page::Tasks,Page::Overview,Page::Synchronization,Page::Releases] {
