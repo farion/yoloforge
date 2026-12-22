@@ -22,6 +22,21 @@ pub const TOOLS: &[&str] = &[
     "factory_read_value",
     "factory_publish_github_release",
 ];
+/// Read-only Chat tools; never grant a broad `factory_*` mutation wildcard.
+pub const ANALYSIS_TOOLS: &[&str] = &[
+    "factory_project",
+    "factory_list_intents",
+    "factory_list_sessions",
+    "factory_read_intent",
+    "factory_intent_history",
+    "factory_read_session",
+    "factory_session_log",
+    "factory_project_log",
+    "factory_server_logs",
+    "factory_validation_runs",
+    "factory_release_detail",
+    "factory_releases",
+];
 
 pub fn valid_key(key: &str) -> bool {
     key.len() <= 64

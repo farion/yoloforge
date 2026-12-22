@@ -1052,7 +1052,8 @@ async fn advance(
         permissions = Some(factory_opencode::discussion_permissions());
     }
     let legacy_read_only = permissions.clone();
-    if args.managed_opencode.is_some() && (spec.read_only || spec.discussion) {
+    if args.managed_opencode.is_some() && (spec.read_only || spec.discussion)
+        && spec.role != factory_protocol::directs::ROLE {
         let rules = permissions.as_mut().and_then(|rules| rules.as_array_mut()).context("Missing read-only permissions")?;
         rules.push(project_knowledge_permission());
         for action in &factory_protocol::settings_values::TOOLS[..2] {
@@ -1061,6 +1062,11 @@ async fn advance(
         for action in ["factory_list_runners", "factory_runner_logs"] {
             rules.push(serde_json::json!({"action":action,"resource":"*","effect":"allow"}));
         }
+    }
+    if args.managed_opencode.is_some() && spec.role == factory_protocol::directs::ROLE {
+        let rules = permissions.get_or_insert_with(|| serde_json::json!([]));
+        rules.as_array_mut().context("Session permissions must be an array")?
+            .extend(chat_analysis_permissions());
     }
     if args.managed_opencode.is_some() && agent_can_handoff(&command) {
         let rules = permissions.get_or_insert_with(|| serde_json::json!([]));
@@ -2140,6 +2146,14 @@ fn project_knowledge_permission() -> serde_json::Value {
     serde_json::json!({"action":factory_protocol::project_knowledge::TOOL,"resource":"*","effect":"allow"})
 }
 
+fn chat_analysis_permissions() -> Vec<serde_json::Value> {
+    factory_protocol::settings_values::ANALYSIS_TOOLS.iter()
+        .copied()
+        .chain(factory_protocol::settings_values::TOOLS[..2].iter().copied())
+        .chain([factory_protocol::project_knowledge::TOOL, "factory_list_runners", "factory_runner_logs"])
+        .map(|action| serde_json::json!({"action":action,"resource":"*","effect":"allow"})).collect()
+}
+
 fn prepend_mcp_denials(permissions: &mut Option<serde_json::Value>, scope: &[serde_json::Value]) {
     let mut rules = scope.to_vec();
     if let Some(serde_json::Value::Array(existing)) = permissions.take() { rules.extend(existing); }
@@ -2166,10 +2180,24 @@ fn mcp_permission_change(old: &[String], new: &[String], observed: Option<&serde
 fn legacy_chat_permissions(spec: &AgentSpec, observed: Option<&serde_json::Value>, desired: Option<&serde_json::Value>) -> bool {
     if spec.role != factory_protocol::directs::ROLE || spec.continuation.is_none() || spec.read_only { return false; }
     let Some(mut legacy) = desired.and_then(|rules| rules.as_array()).cloned() else { return false; };
+    // Upgrade only exact generated Chat rules, preserving all other boundaries.
+    for rule in chat_analysis_permissions() {
+        if let Some(position) = legacy.iter().position(|candidate| *candidate == rule) {
+            legacy.remove(position);
+        }
+    }
+    if observed == Some(&serde_json::Value::Array(legacy.clone())) { return true; }
+    let Some(mut legacy) = desired.and_then(|rules| rules.as_array()).cloned() else { return false; };
     let Some(position) = legacy.iter().position(|rule| rule["action"] == factory_protocol::directs::INTENT_APPROVAL) else { return false; };
     // Older Chat sessions denied the native question tool. Recognize only that
     // exact generated ruleset; retain every other tool and MCP boundary.
     legacy.insert(position, serde_json::json!({"action":"question","resource":"*","effect":"deny"}));
+    if observed == Some(&serde_json::Value::Array(legacy.clone())) { return true; }
+    for rule in chat_analysis_permissions() {
+        if let Some(position) = legacy.iter().position(|candidate| *candidate == rule) {
+            legacy.remove(position);
+        }
+    }
     observed == Some(&serde_json::Value::Array(legacy))
 }
 
@@ -2844,6 +2872,34 @@ mod tests {
         assert_eq!(std::fs::read_to_string(checkout.join(".git")).unwrap(), "No Git access allowed");
         assert_eq!(std::fs::read_to_string(checkout.join("dirty.txt")).unwrap(), "existing changes");
         server.abort();
+    }
+
+    #[test]
+    fn chat_analysis_permissions_upgrade_without_granting_mutations() {
+        let spec: AgentSpec = serde_json::from_value(json!({
+            "role":factory_protocol::directs::ROLE,"prompt":"continue","profile":ExecutionProfile::default(),
+            "continuation":{"root_command_id":CommandId::new(),"previous_command_id":CommandId::new()}
+        })).unwrap();
+        let legacy = json!([
+            {"action":"skill","resource":"*","effect":"deny"},
+            {"action":factory_protocol::directs::INTENT_APPROVAL,"resource":"*","effect":"ask"},
+            {"action":factory_protocol::directs::PROPOSE_FINISH,"resource":"*","effect":"ask"}
+        ]);
+        let mut desired = legacy.clone();
+        desired.as_array_mut().unwrap().splice(1..1, chat_analysis_permissions());
+        assert!(legacy_chat_permissions(&spec, Some(&legacy), Some(&desired)));
+        let mut custom = legacy.clone();
+        custom.as_array_mut().unwrap().push(json!({"action":"factory_release_detail","resource":"*","effect":"deny"}));
+        assert!(!legacy_chat_permissions(&spec, Some(&custom), Some(&desired)));
+        let rules = chat_analysis_permissions();
+        for action in ["factory_release_detail", "factory_server_logs", "factory_runner_logs",
+            "factory_list_runners", "factory_project_knowledge", "factory_read_value"] {
+            assert!(rules.iter().any(|rule| rule["action"] == action && rule["effect"] == "allow"));
+        }
+        for action in ["factory_*", "factory_start_release", "factory_intent_action",
+            "factory_publish_github_release", "shell"] {
+            assert!(!rules.iter().any(|rule| rule["action"] == action));
+        }
     }
 
     #[test]

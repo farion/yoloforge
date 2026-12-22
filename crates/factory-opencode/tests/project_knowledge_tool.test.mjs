@@ -103,6 +103,11 @@ test("Chat analysis tools are root-only, independently granted, read-only and wh
   assert.deepEqual(await visible(root), ["unrelated"])
   enabled = true
   assert.equal((await visible(root)).length, 13)
+  const { readFile } = await import("node:fs/promises")
+  const protocol = await readFile(new URL("../../factory-protocol/src/settings_values.rs", import.meta.url), "utf8")
+  const declared = [...protocol.match(/pub const ANALYSIS_TOOLS[^=]*= &\[([\s\S]*?)\];/u)[1]
+    .matchAll(/"(factory_[^"]+)"/gu)].map(match => match[1]).sort()
+  assert.deepEqual(Object.keys(tools).sort(), declared, "Every registered analysis tool needs an explicit Chat permission")
   for (const name of ["factory_intent_action", "factory_create_intent", "factory_prompt_session",
     "factory_interrupt_session", "factory_start_release"]) assert.equal(tools[name], undefined)
   for (const sessionID of ["child", "foreign"]) {

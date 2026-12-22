@@ -5,11 +5,8 @@
     <string name="statistics_section_details">%1$s: Details</string>
     <string name="infrastructure_ram_tooltip">RAM: Summe des residenten Speichers (RSS) des Dienstprozesses inklusive Kindprozessen (z. B. OpenCode), in MiB. Gemeinsam genutzte Seiten können in der Summe mehrfach enthalten sein. Messung alle 5 Sekunden. Dies sind keine Containerlimits.</string>
     <string name="content_loading">Inhalte werden geladen …</string>
-    <string name="engineer_clear_title">Neue Engineer-Session</string>
-    <string name="engineer_clear_action">Neue Session</string>
     <string name="engineer_reset_saved">Engineer-Kontext zurückgesetzt. Workspace und bisherige Sessions bleiben erhalten.</string>
     <string name="engineer_reset_failed">Neue Engineer-Session konnte nicht angefordert werden: </string>
-    <string name="engineer_clear_confirmation">Die laufende Engineer-Arbeit wird beendet und wartende Nachrichten werden verworfen. Die neue Session nutzt denselben Workspace. Bisherige Sessions sowie Dateien, Prüf- und Release-Protokolle bleiben erhalten.</string>
     <string name="prompt_delivery_action">Zustellaktion</string>
     <string name="prompt_delivery_pending">Die Zustellaktion wird verarbeitet.</string>
     <string name="prompt_delivery_queue">Nach Abschluss senden</string>
@@ -32,8 +29,14 @@
     <string name="count_value" translatable="false">%1$d</string>
     <string name="required_field_title">%1$s *</string>
     <string name="overview_lane_count">%1$s (%2$d)</string>
-    <string name="overview_lane_count_limit">%1$s (%2$d Intents) · Limit %3$d</string>
-    <string name="overview_lane_capacity">%1$s (%2$d/%3$d) · %4$d wartend</string>
+    <plurals name="overview_lane_count_limit">
+        <item quantity="one">%1$s (%2$d Intent) · Limit %3$d</item>
+        <item quantity="other">%1$s (%2$d Intents) · Limit %3$d</item>
+    </plurals>
+    <plurals name="overview_lane_capacity">
+        <item quantity="one">%1$s (%2$d/%3$d) · %4$d Intent wartend</item>
+        <item quantity="other">%1$s (%2$d/%3$d) · %4$d Intents wartend</item>
+    </plurals>
     <string name="value_unknown">Unbekannt</string>
     <string name="values_load_failed">Werte und Secrets konnten nicht geladen werden.</string>
     <string name="secret_replace">Secret ersetzen</string>

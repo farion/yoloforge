@@ -772,8 +772,8 @@ pub(crate) async fn sync_values_grant(args: &crate::Args, factory: &factory_prot
     let command_id = command.id.to_string();
     let registration_id = registration.to_string();
     let current = fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-    if current.is_some_and(|v| v["command"] == command_id && v["registration"] == registration_id
-        && v["analysis"].is_boolean()) { return Ok(()); }
+    let analysis = command.agent_spec.as_ref().is_some_and(|spec| spec.role == factory_protocol::directs::ROLE);
+    if current.as_ref().is_some_and(|v| cached_values_grant_matches(v, &command_id, &registration_id, analysis)) { return Ok(()); }
     let grant = match factory.values_grant(command.runner_id,registration,command.id).await {
         Ok(grant) => grant,
         Err(factory_protocol::client::ClientError::Http { status, .. }) if status == reqwest::StatusCode::NOT_FOUND => None,
@@ -788,6 +788,27 @@ pub(crate) async fn sync_values_grant(args: &crate::Args, factory: &factory_prot
         value["endpoint"] = serde_json::json!(format!("{}/values-runtime/{}/{}",factory.base_url(),command.runner_id,command.id));
     }
     replace_private(&file,&serde_json::to_vec(&value)?)
+}
+
+fn cached_values_grant_matches(value: &Value, command: &str, registration: &str, analysis: bool) -> bool {
+    value["command"] == command && value["registration"] == registration
+        && value["analysis"].as_bool() == Some(analysis)
+        && (!analysis || value["token"].as_str().is_some_and(|token| !token.is_empty())
+            && value["endpoint"].as_str().is_some_and(|endpoint| !endpoint.is_empty()))
+}
+
+#[test]
+fn cached_chat_grants_refresh_missing_analysis_access() {
+    let grant = serde_json::json!({"command":"command","registration":"registration","analysis":false});
+    assert!(!cached_values_grant_matches(&grant, "command", "registration", true));
+    assert!(cached_values_grant_matches(&grant, "command", "registration", false));
+    let mut grant = grant;
+    grant["analysis"] = serde_json::json!(true);
+    assert!(!cached_values_grant_matches(&grant, "command", "registration", true));
+    grant["token"] = serde_json::json!("scoped-token");
+    grant["endpoint"] = serde_json::json!("https://factory.example/values-runtime/runner/command");
+    assert!(cached_values_grant_matches(&grant, "command", "registration", true));
+    assert!(!cached_values_grant_matches(&grant, "command", "other-registration", true));
 }
 
 async fn add_gateway_config(factory_url: &str, key_file: &Path, config: &mut Value) -> Result<()> {
