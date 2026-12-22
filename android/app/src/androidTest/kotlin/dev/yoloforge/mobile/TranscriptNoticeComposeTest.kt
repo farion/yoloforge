@@ -74,7 +74,9 @@ class TranscriptNoticeComposeTest {
         assertEquals(Color(FactoryStyle.AMBER), layout(line).layoutInput.style.color)
         assertEquals(1, layout(line).lineCount)
         compose.onNodeWithText("provider.transport", substring = true).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.open_code_details)).assertDoesNotExist()
+        for (obsoleteLabel in listOf("OpenCode-Details", "OpenCode details")) {
+            compose.onNodeWithText(obsoleteLabel).assertDoesNotExist()
+        }
         compose.onNodeWithText("server_error", substring = true).assertDoesNotExist()
         compose.onNodeWithText(line).performClick()
         compose.onNodeWithText("id: msg_retry", substring = true).assertExists()
@@ -124,7 +126,9 @@ class TranscriptNoticeComposeTest {
                 val line = if (interrupted) heading else noticeLine(heading, detail)
                 assertEquals(Color(if (interrupted) FactoryStyle.MUTED else FactoryStyle.RED), layout(line).layoutInput.style.color)
                 assertEquals(1, layout(line).lineCount)
-                compose.onNodeWithText(context.getString(R.string.open_code_details)).assertDoesNotExist()
+                for (obsoleteLabel in listOf("OpenCode-Details", "OpenCode details")) {
+                    compose.onNodeWithText(obsoleteLabel).assertDoesNotExist()
+                }
                 if (interrupted) {
                     compose.onNodeWithText(detail).assertDoesNotExist()
                     compose.onNode(hasText(heading) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))

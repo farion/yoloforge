@@ -90,7 +90,6 @@
     <string name="page_title">YoloForge · %1$s</string>
     <string name="open_code_thinking">Thinking …</string>
     <string name="open_code_retry_scheduled">Model request: retry scheduled (attempt %1$d)</string>
-    <string name="open_code_details">OpenCode details</string>
     <string name="open_code_model_request_failed">Model request failed</string>
     <string name="open_code_turn_failed">Turn failed</string>
     <string name="open_code_turn_completed">Turn completed</string>
