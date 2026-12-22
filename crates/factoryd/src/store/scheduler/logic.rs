@@ -1,7 +1,6 @@
 //! Scheduler decisions without storage, clocks or services.
 //! The Store supplies facts; this module owns the decision used in production.
 use super::*;
-use std::cmp::Reverse;
 
 /// Reevaluate transient waits before attempting runner/source selection.
 /// Concrete errors and queued modes with their own continuation context survive.
@@ -26,9 +25,28 @@ impl Hardware {
     }
 }
 
-pub(super) fn strongest(runners: impl IntoIterator<Item = (RunnerId, Hardware, usize)>) -> Option<RunnerId> {
-    runners.into_iter().min_by_key(|(id, hardware, active)| (Reverse(hardware.power()), *active, *id))
-        .map(|(id, _, _)| id)
+/// CPU is a bounded, continuous penalty, not an eligibility gate: up to +50%
+/// on proportional command occupancy at 100% host CPU. Keep full weight for
+/// 10s, then fade linearly to zero at 30s to avoid a stale-sample cliff.
+/// Missing, invalid and future samples are neutral. No running work is moved.
+/// Units are 0.001 percentage points, making the comparison integer-only.
+pub(super) fn cpu_pressure(percent: Option<f64>, captured_ms: Option<u64>, now: u64) -> u64 {
+    let Some((percent, age)) = percent.zip(captured_ms.and_then(|ms| now.checked_sub(ms))) else { return 0; };
+    if !percent.is_finite() || !(0.0..=100.0).contains(&percent) { return 0; }
+    let weight = 30_000u64.saturating_sub(age).min(20_000);
+    ((percent * 1000.0).round() as u64) * weight / 20_000
+}
+
+/// PR #17: choose the lowest projected (active + 1) / hardware slots across
+/// all projects, including overload. CPU scales that score by 1..1.5.
+/// Equal scores prefer hardware power, then command count and stable ID.
+pub(super) fn strongest(runners: impl IntoIterator<Item = (RunnerId, Hardware, usize, u64)>) -> Option<RunnerId> {
+    runners.into_iter().min_by(|(a_id, a_hardware, a_active, a_cpu), (b_id, b_hardware, b_active, b_cpu)| {
+        let (a, b) = (a_hardware.power(), b_hardware.power());
+        ((*a_active as u128 + 1) * u128::from(b.0) * u128::from(200_000 + (*a_cpu).min(100_000)))
+            .cmp(&((*b_active as u128 + 1) * u128::from(a.0) * u128::from(200_000 + (*b_cpu).min(100_000))))
+            .then(b.cmp(&a)).then(a_active.cmp(b_active)).then(a_id.cmp(b_id))
+    }).map(|(id, _, _, _)| id)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,20 +125,87 @@ mod tests {
     }
 
     #[test]
-    fn stateless_runner_power_precedes_load_and_breaks_ties_stably() {
+    fn stateless_runner_load_share_precedes_power_and_breaks_ties_stably() {
         let [first, second, weak] = [RunnerId::new(), RunnerId::new(), RunnerId::new()];
         let gib = 1024 * 1024 * 1024;
         let workstation = Hardware { cpus: 16, memory: 32 * gib };
         let remote = Hardware { cpus: 32, memory: 4 * gib };
-        assert_eq!(strongest([(weak, remote, 0), (first, workstation, 7)]), Some(first));
-        assert_eq!(strongest([(first, workstation, 3), (second, workstation, 1)]), Some(second));
-        assert_eq!(strongest([(second, workstation, 1), (first, workstation, 1)]), Some(first.min(second)));
+        assert_eq!(strongest([(weak, remote, 0, 0), (first, workstation, 7, 0)]), Some(first));
+        assert_eq!(strongest([(weak, remote, 0, 0), (first, workstation, 8, 0)]), Some(weak));
+        assert_eq!(strongest([(weak, remote, 0, 0), (first, workstation, 15, 0)]), Some(weak));
+        assert_eq!(strongest([(weak, remote, 3, 0), (first, workstation, 20, 0)]), Some(first));
+        assert_eq!(strongest([(weak, remote, 3, 0), (first, workstation, 32, 0)]), Some(weak));
+        assert_eq!(strongest([(first, workstation, 3, 0), (second, workstation, 1, 0)]), Some(second));
+        assert_eq!(strongest([(second, workstation, 1, 0), (first, workstation, 1, 0)]), Some(first.min(second)));
+        let unknown = Hardware::default();
+        assert_eq!(strongest([(weak, unknown, 0, 0), (first, workstation, 40, 0)]), Some(first));
+        assert_eq!(strongest([(first, unknown, 2, 0), (second, unknown, 1, 0)]), Some(second));
         // The MCP/source filter supplies only compatible candidates, irrespective of power.
-        assert_eq!(strongest([(weak, remote, 0)]), Some(weak));
+        assert_eq!(strongest([(weak, remote, 0, 100_000)]), Some(weak));
         assert_eq!(strongest([]), None);
     }
 
     // Independent decision tables, not copies of the implementation predicates.
+    #[test]
+    fn stateless_runner_cpu_changes_proportional_selection_not_just_ties() {
+        let [busy, idle] = [RunnerId::new(), RunnerId::new()];
+        let hardware = Hardware { cpus: 8, memory: 16 * 1024 * 1024 * 1024 };
+        let pressure = |percent| cpu_pressure(Some(percent), Some(100_000), 100_000);
+        for (high, low) in [(100.0, 0.0), (80.0, 20.0), (50.0, 49.0)] {
+            let candidates = [(busy, hardware, 3, pressure(high)), (idle, hardware, 3, pressure(low))];
+            assert_eq!(strongest(candidates), Some(idle));
+            assert_eq!(strongest(candidates.into_iter().rev()), Some(idle));
+        }
+        // Fewer commands alone would prefer busy; external CPU reverses it.
+        assert_eq!(strongest([(busy, hardware, 3, 0), (idle, hardware, 4, 0)]), Some(busy));
+        assert_eq!(strongest([(busy, hardware, 3, pressure(100.0)), (idle, hardware, 4, pressure(0.0))]), Some(idle));
+        // Hardware capacity still matters, even at full CPU.
+        let small = Hardware { cpus: 2, memory: hardware.memory };
+        assert_eq!(strongest([(busy, hardware, 0, pressure(100.0)), (idle, small, 0, 0)]), Some(busy));
+        // CPU is never a hard exclusion or a reason to block automatic work.
+        assert_eq!(strongest([(busy, hardware, 100, pressure(100.0))]), Some(busy));
+    }
+
+    #[test]
+    fn stateless_runner_cpu_sample_freshness_and_invalid_values_are_neutral() {
+        let now = 100_000;
+        for (age, expected) in [(0, 80_000), (10_000, 80_000), (20_000, 40_000),
+            (29_999, 4), (30_000, 0), (90_000, 0)] {
+            assert_eq!(cpu_pressure(Some(80.0), Some(now-age), now), expected);
+        }
+        for value in [None, Some(f64::NAN), Some(f64::INFINITY), Some(-1.0), Some(100.1)] {
+            assert_eq!(cpu_pressure(value, Some(now), now), 0);
+        }
+        assert_eq!(cpu_pressure(Some(80.0), None, now), 0);
+        assert_eq!(cpu_pressure(Some(80.0), Some(now+1), now), 0);
+        let [first, second] = [RunnerId::new(), RunnerId::new()];
+        let hardware = Hardware { cpus: 8, memory: 16 * 1024 * 1024 * 1024 };
+        assert_eq!(strongest([(first, hardware, 4, cpu_pressure(None, Some(now), now)),
+            (second, hardware, 2, cpu_pressure(Some(100.0), Some(1), now))]), Some(second));
+    }
+
+    #[test]
+    fn stateless_runner_shared_projects_preserve_eight_to_one_distribution_without_cpu() {
+        let [large, small] = [RunnerId::new(), RunnerId::new()];
+        let large_hardware = Hardware { cpus: 16, memory: 32 * 1024 * 1024 * 1024 };
+        let small_hardware = Hardware { cpus: 32, memory: 4 * 1024 * 1024 * 1024 };
+        let live = BTreeMap::from([(large, (large_hardware, true, 0)), (small, (small_hardware, true, 0))]);
+        let mut counts = BTreeMap::new();
+        // Three projects successively submit 30 commands. The production selector
+        // receives the same global occupancy, never a per-project reset.
+        for _project in 0..3 {
+            for _command in 0..30 {
+                let selected = strongest_runner(vec![large, small], &live, &counts).unwrap();
+                *counts.entry(selected).or_default() += 1;
+            }
+        }
+        assert_eq!(counts[&large], 80);
+        assert_eq!(counts[&small], 10);
+        // Existing eligibility filters remain authoritative despite CPU/capacity.
+        assert_eq!(strongest_runner(vec![small], &live, &counts), Some(small));
+        assert_eq!(strongest_runner(vec![], &live, &counts), None);
+    }
+
     #[test]
     fn stateless_restart_fences_every_command_state_and_runtime_combination() {
         for kind in [CommandKind::RunAgent, CommandKind::PrepareWorkspace, CommandKind::Checkpoint] {

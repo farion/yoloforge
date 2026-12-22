@@ -34,7 +34,32 @@ Hintergrund-Timer, niemals in einen Ansichts-Request.
 
 Die Factory prüft zuerst, welche Runner für einen neuen Implementierlauf einen nutzbaren Projektstand, die benötigte Modellunterstützung und alle erforderlichen MCPs haben. Ein kompatibler schwächerer Runner kann übernehmen, wenn kein stärkerer kompatibler Runner bereit ist. Eine feste Intent-Zuordnung bleibt fest; laufende und bestehende native Sessions werden deswegen nicht verschoben.
 
-Unter geeigneten Runnern gewinnt die höhere geschätzte Kapazität für parallele Builds: die gemeldete logische CPU-Anzahl, begrenzt auf etwa eine CPU pro 2 GiB Gesamtspeicher. Danach entscheiden Gesamtspeicher, CPU-Anzahl, weniger aktive Sessions im Projekt und schließlich die Runner-ID. Momentane CPU- oder RAM-Auslastung verändert den Hardwarewert nicht. Runner ohne Hardwaredaten kommen weiterhin infrage.
+Unter geeigneten Runnern gewinnt der kleinste projizierte Belegungsscore:
+`(aktive Commands + 1) / Hardware-Slots × (1 + 0,5 × CPU-Last)`.
+Die Hardware-Slots bleiben wie in PR #17 die gemeldete logische CPU-Anzahl,
+begrenzt auf etwa eine CPU pro 2 GiB Gesamtspeicher (mindestens ein Speicher-Slot).
+Als Belegung zählen ausstehende und angenommene Commands über **alle Projekte**;
+Orchestrator- und Merger-Commands sind ausgenommen. Damit bleibt die Verteilung
+auch bei Überbelegung proportional. Projektbezogene Parallelitätslimits gelten
+unabhängig davon unverändert.
+
+Die CPU-Last stammt ausschließlich aus `host_cpu_percent` der vorhandenen
+Heartbeat-Telemetrie; es gibt keine zusätzlichen Maschinenabfragen. Sie wird als
+Anteil von 0 bis 1 gewichtet und erhöht den Score somit um höchstens 50 Prozent.
+So kann auch externe CPU-Last die Auswahl verändern, ohne Hardwarekapazität und
+Command-Belegung zu verdrängen. Die Berechnung verwendet ganzzahlige
+0,001-Prozentpunkte. Für die ersten 10 Sekunden ab dem serverseitigen
+Messzeitpunkt gilt das volle Gewicht; danach sinkt es linear auf null bei
+30 Sekunden. Das begrenzt den Einfluss von Lastspitzen und vermeidet einen
+abrupten Ablauf aktueller Messwerte. Bereits gestartete Arbeit wird nicht
+verschoben. Fehlende, ungültige, zukünftige oder mindestens 30 Sekunden alte
+Messwerte tragen neutral bei; sie blockieren keine Zuweisung. Weitere Heartbeats
+ohne neue Messung verlängern deren Gültigkeit nicht.
+
+Bei gleichem Score entscheiden Hardware-Slots, Gesamtspeicher, CPU-Anzahl,
+weniger Commands und schließlich die Runner-ID. Runner ohne Hardwaredaten
+kommen weiterhin infrage, werden aber hinter Runnern mit bekannter Kapazität
+eingeordnet. Die aktuelle RAM-Auslastung wird nicht bewertet.
 
 Wenn ein Projekt optionale MCPs freigibt, prüft das Modell den Intent-Text im selben kurzen Aufruf, der auch den Titel erstellt. Es kann nur MCPs aus dieser Projektfreigabe auswählen; explizite Auswahlen und Pflicht-MCPs bleiben bestehen. Ist zum Beispiel Blender nur auf einem Windows-Runner aktiviert, wartet ein Intent, der Blender benötigt, bis ein passender Runner bereit ist. Eine bloße Erwähnung von Blender soll den Intent nicht an Windows binden.
 

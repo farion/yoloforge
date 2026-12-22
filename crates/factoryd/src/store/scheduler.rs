@@ -108,18 +108,26 @@ fn admit_capacity(active: usize, limit: usize, reserved: bool) -> bool {
     reserved || active < limit
 }
 
-fn capacity(tx: &Transaction<'_>, project: ProjectId, runners: &[RunnerId]) -> Result<(usize,BTreeMap<RunnerId,usize>)> {
-    let mut counts=runners.iter().map(|id|(*id,0)).collect::<BTreeMap<_,_>>();
+fn capacity(tx: &Transaction<'_>, project: ProjectId) -> Result<usize> {
     let mut active=0;
     let mut statement=tx.prepare(CAPACITY_SQL)?;
-    for row in statement.query_map(params![project.to_string(),MERGER_ROLE],|row| {
-        Ok((row.get::<_,String>("runner_id")?,row.get::<_,usize>("active")?))
-    })? {
-        let (runner,count)=row?;
-        counts.insert(runner.parse().map_err(|_|StoreError::Internal)?,count);
-        active+=count;
+    for row in statement.query_map(params![project.to_string(),MERGER_ROLE],|row|row.get::<_,usize>("active"))? {
+        active+=row?;
     }
-    Ok((active,counts))
+    Ok(active)
+}
+
+// PR #17: pending and accepted commands reserve machine capacity across every
+// project. Orchestrator/Merger commands do not consume build slots.
+const RUNNER_LOAD_SQL: &str = "SELECT c.runner_id,count(*) AS active FROM commands c
+    LEFT JOIN command_agents a ON a.command_id=c.id
+    WHERE c.state IN ('pending','accepted') AND COALESCE(a.role,'') NOT IN ($1,'orchestrator')
+    GROUP BY c.runner_id";
+
+fn runner_load(tx: &Transaction<'_>) -> Result<BTreeMap<RunnerId,usize>> {
+    let mut statement=tx.prepare(RUNNER_LOAD_SQL)?;
+    statement.query_map(params![MERGER_ROLE],|row|Ok((row.get::<_,String>("runner_id")?,row.get::<_,usize>("active")?)))?
+        .map(|row|{let (runner,active)=row?; Ok((runner.parse().map_err(|_|StoreError::Internal)?,active))}).collect()
 }
 
 const DEPENDENCIES_READY_SQL: &str = "NOT EXISTS(
@@ -256,6 +264,9 @@ mod relational_scheduler_query_tests {
         }
         assert!(CAPACITY_SQL.contains("COALESCE(a.role,'') NOT IN ($2,'orchestrator')"));
         assert!(CAPACITY_SQL.contains("a.role IN ($2,'orchestrator')"));
+        assert!(RUNNER_LOAD_SQL.contains("c.state IN ('pending','accepted')"));
+        assert!(RUNNER_LOAD_SQL.contains("COALESCE(a.role,'') NOT IN ($1,'orchestrator')"));
+        assert!(RUNNER_LOAD_SQL.contains("GROUP BY c.runner_id") && !RUNNER_LOAD_SQL.contains("project_id"));
     }
 
     #[test]
@@ -411,22 +422,25 @@ fn save_policy(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     event(tx, "scheduler.policy", p.project_id.to_string(), p)
 }
 
-fn live_runner_hardware(tx: &Transaction<'_>, since: u64) -> Result<BTreeMap<RunnerId, (logic::Hardware, bool)>> {
-    let mut statement = tx.prepare("SELECT l.runner_id,l.logical_cpus,l.memory_bytes,l.checkpoint
+fn live_runner_hardware(tx: &Transaction<'_>, since: u64) -> Result<BTreeMap<RunnerId, (logic::Hardware, bool, u64)>> {
+    let now = super::super::unix_ms();
+    let mut statement = tx.prepare("SELECT l.runner_id,l.logical_cpus,l.memory_bytes,l.checkpoint,l.host_cpu_percent,l.cpu_captured_ms
         FROM live_automatic_runners l WHERE l.seen_ms>=$1
           AND NOT EXISTS(SELECT 1 FROM runner_identities i WHERE i.id=l.runner_id AND i.no_intents)")?;
     statement.query_map([since], |row| {
-        Ok((row.get::<_, String>(0)?, logic::Hardware { cpus: row.get(1)?, memory: row.get(2)? }, row.get::<_, bool>(3)?))
+        Ok((row.get::<_, String>(0)?, logic::Hardware { cpus: row.get(1)?, memory: row.get(2)? }, row.get::<_, bool>(3)?,
+            logic::cpu_pressure(row.get(4)?, row.get(5)?, now)))
     })?.map(|row| {
-        let (id, hardware, checkpoint) = row?;
-        Ok((id.parse().map_err(|_| StoreError::Internal)?, (hardware, checkpoint)))
+        let (id, hardware, checkpoint, cpu) = row?;
+        Ok((id.parse().map_err(|_| StoreError::Internal)?, (hardware, checkpoint, cpu)))
     }).collect()
 }
 
-fn strongest_runner(eligible: Vec<RunnerId>, live: &BTreeMap<RunnerId, (logic::Hardware, bool)>,
+fn strongest_runner(eligible: Vec<RunnerId>, live: &BTreeMap<RunnerId, (logic::Hardware, bool, u64)>,
     counts: &BTreeMap<RunnerId, usize>) -> Option<RunnerId> {
     logic::strongest(eligible.into_iter().map(|id| {
-        (id, live.get(&id).map_or_else(logic::Hardware::default, |v| v.0), counts.get(&id).copied().unwrap_or(0))
+        (id, live.get(&id).map_or_else(logic::Hardware::default, |v| v.0), counts.get(&id).copied().unwrap_or(0),
+            live.get(&id).map_or(0, |v| v.2))
     }))
 }
 fn bind_project_runner(project: &mut Project, runner: RunnerId) {
@@ -473,17 +487,16 @@ fn checkpoint_runner_ready(tx: &Transaction<'_>, runner: RunnerId, since: u64) -
 
 fn failover_target(tx: &Transaction<'_>, source: RunnerId, ticket: &Ticket, since: u64) -> Result<Option<RunnerId>> {
     let live = live_runner_hardware(tx, since)?;
-    let (_, counts) = capacity(tx, ticket.project_id, &[])?;
-    automatic_target(tx, Some(source), ticket, &live, &counts)
+    automatic_target(tx, Some(source), ticket, &live, &runner_load(tx)?)
 }
 
 fn automatic_target(
     tx: &Transaction<'_>, exclude: Option<RunnerId>, ticket: &Ticket,
-    live: &BTreeMap<RunnerId, (logic::Hardware, bool)>, counts: &BTreeMap<RunnerId, usize>,
+    live: &BTreeMap<RunnerId, (logic::Hardware, bool, u64)>, counts: &BTreeMap<RunnerId, usize>,
 ) -> Result<Option<RunnerId>> {
     let local_only = super::models::ticket_requires_local(tx, ticket)?;
     let mut eligible = Vec::new();
-    for (&id, &(_, checkpoint)) in live {
+    for (&id, &(_, checkpoint, _)) in live {
         if Some(id) == exclude || !checkpoint { continue; }
         if !local_only || super::models::claude_ticket_ready(tx, ticket, id)? {
             eligible.push(id);
@@ -781,7 +794,7 @@ pub(super) fn has_runner_repository_source(
 }
 
 fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy,
-    live: &BTreeMap<RunnerId, (logic::Hardware, bool)>) -> Result<()> {
+    live: &BTreeMap<RunnerId, (logic::Hardware, bool, u64)>) -> Result<()> {
     let mut project=super::relational::load_project(tx,policy.project_id)?;
     let mut candidates = Vec::new();
     for &id in live.keys() {
@@ -1398,18 +1411,23 @@ impl Store {
             params![id.to_string(), now])?;
         let cpus = resources.and_then(|sample| sample.logical_cpus).unwrap_or(0);
         let memory = resources.map_or(0, |sample| sample.host_memory_total_bytes.min(i64::MAX as u64));
+        // The heartbeat already stamps accepted telemetry with the server clock.
+        // Preserve that timestamp even when a later heartbeat reuses its sample.
+        let host_cpu = resources.and_then(|sample| sample.host_cpu_percent).map(f64::from);
+        let cpu_captured = resources.map(|sample| sample.captured_unix_ms);
         let previously_ready: Option<(bool, bool, bool, u32, u64)> = db.query_row(
             "SELECT local_source,checkpoint,server_runner,logical_cpus,memory_bytes FROM live_automatic_runners WHERE runner_id=$1 AND seen_ms >= $2",
             params![id.to_string(), now.saturating_sub(30_000)], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         ).optional()?;
         db.execute("DELETE FROM live_automatic_runners WHERE seen_ms < $1", [now.saturating_sub(60_000)])?;
         if ready {
-            db.execute("INSERT INTO live_automatic_runners(runner_id,seen_ms,local_source,checkpoint,server_runner,logical_cpus,memory_bytes)
-                VALUES($1,$2,$3,$4,$5,$6,$7)
+            db.execute("INSERT INTO live_automatic_runners(runner_id,seen_ms,local_source,checkpoint,server_runner,logical_cpus,memory_bytes,host_cpu_percent,cpu_captured_ms)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
                 ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms,local_source=excluded.local_source,
                     checkpoint=excluded.checkpoint,server_runner=excluded.server_runner,
-                    logical_cpus=excluded.logical_cpus,memory_bytes=excluded.memory_bytes",
-                params![id.to_string(), now, local_source, checkpoint, server_runner, cpus, memory])?;
+                    logical_cpus=excluded.logical_cpus,memory_bytes=excluded.memory_bytes,
+                    host_cpu_percent=excluded.host_cpu_percent,cpu_captured_ms=excluded.cpu_captured_ms",
+                params![id.to_string(), now, local_source, checkpoint, server_runner, cpus, memory, host_cpu, cpu_captured])?;
         } else {
             db.execute("DELETE FROM live_automatic_runners WHERE runner_id=$1", [id.to_string()])?;
         }
@@ -1923,7 +1941,7 @@ impl Store {
                 tx.execute_batch("RELEASE scheduled_start")?;
             }
             }
-            let (mut active,mut counts)=capacity(&tx,p.project_id,&p.runner_ids)?;
+            let mut active=capacity(&tx,p.project_id)?;
             if p.runner_ids.is_empty() {
                      let any_runner=tx.query_row("SELECT EXISTS(SELECT 1 FROM live_automatic_runners l
                          WHERE l.seen_ms>=$1 AND NOT EXISTS(
@@ -1953,6 +1971,7 @@ impl Store {
                 continue;
             }
             active += super::validation::dispatch(&tx, p.project_id, (p.max_parallel as usize).saturating_sub(active))?;
+            let mut counts=runner_load(&tx)?;
             let mut cursor=None;
             loop {
               // Keep queued Intents' capacity status current even while every
@@ -2293,7 +2312,7 @@ impl Store {
             .collect::<pg::Result<Vec<_>>>()?;
         for (project,limit,waiting) in projects {
             let project=project.parse().map_err(|_|StoreError::Internal)?;
-            let (occupied,_)=capacity(&tx,project,&[])?;
+            let occupied=capacity(&tx,project)?;
             projection.insert(project,factory_protocol::ProjectCapacity {occupied,waiting,limit});
         }
         tx.commit()?;
