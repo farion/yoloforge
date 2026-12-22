@@ -486,7 +486,10 @@ impl NativeInput {
                 };
                 self.raw.events.push(egui::Event::MouseWheel {
                     unit: egui::MouseWheelUnit::Line,
-                    delta: egui::vec2(x * sign, y * sign),
+                    // SDL x is positive when scrolling right; egui deltas describe
+                    // content motion, so scrolling right must move content left.
+                    // The vertical conventions already agree.
+                    delta: egui::vec2(-x * sign, y * sign),
                     modifiers: self.raw.modifiers,
                 });
             }
@@ -655,6 +658,86 @@ fn system_cursor(icon: egui::CursorIcon) -> SystemCursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wheel(x: f32, y: f32, direction: sdl3::mouse::MouseWheelDirection) -> Event {
+        Event::MouseWheel {
+            timestamp: 0, window_id: 1, which: 0, x, y, direction,
+            mouse_x: 0.0, mouse_y: 0.0, integer_x: 0, integer_y: 0,
+        }
+    }
+
+    #[test]
+    fn native_wheel_translates_both_axes_and_preserves_fractional_motion() {
+        use sdl3::mouse::MouseWheelDirection::{Flipped, Normal};
+        for (x, y) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0),
+            (0.25, -0.5), (-0.25, 0.5), (0.0, 0.0)]
+        {
+            for (direction, sign) in [(Normal, 1.0), (Flipped, -1.0)] {
+                let mut input = NativeInput::default();
+                input.raw.modifiers = egui::Modifiers::SHIFT;
+                input.event(&wheel(x, y, direction), 1, 2.0);
+                assert_eq!(input.raw.events, [egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(-x * sign, y * sign),
+                    modifiers: egui::Modifiers::SHIFT,
+                }], "SDL {direction:?}, ({x}, {y})");
+            }
+        }
+        let mut input = NativeInput::default();
+        input.event(&wheel(1.0, -1.0, Normal), 2, 1.0);
+        assert!(input.raw.events.is_empty(), "ignore events for other windows");
+    }
+
+    #[test]
+    fn native_wheel_scrolls_overview_consistently_on_both_axes() {
+        use sdl3::mouse::MouseWheelDirection::{Flipped, Normal};
+        for (direction, sign) in [(Normal, 1.0), (Flipped, -1.0)] {
+            let mut app = crate::tests::fixture();
+            app.settings.page = crate::model::Page::Overview;
+            app.factory_flow.motion = false;
+            let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+            let mut ticket = snapshot.tickets[0].clone();
+            ticket.status = factory_core::TicketState::WaitingAcceptance;
+            snapshot.tickets = (0..8).map(|_| {
+                let mut ticket = ticket.clone();
+                ticket.id = factory_core::TicketId::new();
+                ticket
+            }).collect();
+            let ctx = app.backend.context().clone();
+            let draw = |app: &mut App, events| {
+                let _ = ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO, egui::vec2(800.0, 400.0))),
+                    events,
+                    ..Default::default()
+                }, |ctx| app.draw_shell(ctx));
+            };
+            draw(&mut app, vec![]);
+            let header = || ctx.data(|d| d.get_temp::<egui::Rect>(
+                egui::Id::new(("test-flow-lane", "routing")))).unwrap();
+            let viewport = ctx.data(|d| d.get_temp::<egui::Rect>(
+                egui::Id::new("test-flow-scroll-rect"))).unwrap();
+            let origin = header();
+            for forward in [true, false] {
+                let before = header();
+                let amount = if forward { 2.0 } else { -2.0 };
+                let mut input = NativeInput::default();
+                input.raw.events.push(egui::Event::PointerMoved(viewport.center()));
+                input.event(&wheel(amount * sign, -amount * sign, direction), 1, 1.0);
+                draw(&mut app, input.raw.events);
+                for _ in 0..30 { draw(&mut app, vec![]); }
+                let after = header();
+                if forward {
+                    assert!(after.left() < before.left(), "SDL right must scroll right ({direction:?})");
+                    assert!(after.top() < before.top(), "SDL down must scroll down ({direction:?})");
+                } else {
+                    assert!(after.left() > before.left(), "SDL left must scroll left ({direction:?})");
+                    assert!(after.top() > before.top(), "SDL up must scroll up ({direction:?})");
+                    assert!((after.min - origin.min).length() < 1.0);
+                }
+            }
+        }
+    }
 
     #[test]
     fn application_icon_has_native_rgba_pixels_and_transparency() {
