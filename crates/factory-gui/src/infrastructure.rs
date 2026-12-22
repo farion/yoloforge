@@ -471,7 +471,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         } else if healthy {
             ("Online", GREEN)
         } else if r.connection == ConnectionState::Unreachable || age >= 60_000 {
-            (crate::tr!("Nicht erreichbar"), RED)
+            (crate::tr!("Nicht erreichbar"), MUTED)
         } else {
             (crate::tr!("unbekannt"), AMBER)
         };
@@ -2133,7 +2133,7 @@ mod tests {
         assert_eq!(graph.columns[0].1[0].color, GREEN);
         assert_eq!(graph.columns[1].1[0].color, MUTED);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Unreachable;
-        assert_eq!(workers(&app, None, false, later).columns[0].1[0].color, RED);
+        assert_eq!(workers(&app, None, false, later).columns[0].1[0].color, MUTED);
         let infra = infrastructure(&app, later);
         assert_eq!(infra.columns[0].1[0].status, crate::tr!("Kontakt veraltet"));
         assert_eq!(infra.columns[0].1[0].color, MUTED);
@@ -2148,7 +2148,7 @@ mod tests {
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Unreachable;
         let graph = workers(&app, None, false, observed);
         assert_eq!(graph.columns[0].1[0].status, crate::tr!("Nicht erreichbar"));
-        assert_eq!(graph.columns[0].1[0].color, RED);
+        assert_eq!(graph.columns[0].1[0].color, MUTED);
         assert_eq!(graph.columns[1].1[0].color, MUTED);
 
         app.instances.clear();

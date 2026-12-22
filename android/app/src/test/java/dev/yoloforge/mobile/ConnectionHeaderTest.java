@@ -6,6 +6,30 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ConnectionHeaderTest {
+    @Test public void unreachableRunnerIsGrayInInfrastructureAndHeaderDespiteCachedWorkAndErrors() throws Exception {
+        JSONObject runner=new JSONObject().put("id","r").put("name","Runner")
+            .put("connection","unreachable").put("last_seen_unix_ms",1000).put("release_running",true)
+            .put("opencode",new JSONObject().put("status","unsupported"))
+            .put("resources",new JSONObject().put("workspace_error","Workspace storage full"))
+            .put("issues",new JSONArray().put(new JSONObject().put("operation","Command 123")
+                .put("message","Workspace storage full").put("retrying",false)));
+        JSONObject presence=new JSONObject().put("runners",new JSONArray().put(runner))
+            .put("runner_activity",new JSONObject().put("r",new JSONObject().put("running",1)));
+        var sync=new ProjectSync(null,null,false);
+        for(long now:new long[]{1000,62000}) {
+            var nodes=Infrastructure.nodes(presence,java.util.List.of(),"","Online",FactoryStyle.GREEN,true,false,now);
+            var node=nodes.stream().filter(n->n.kind()==Infrastructure.Kind.RUNNER).findFirst().orElseThrow();
+            assertEquals("Nicht erreichbar",node.status());
+            assertEquals(FactoryStyle.MUTED,node.color());
+            assertEquals(FactoryStyle.MUTED,node.linkColor());
+            assertFalse(node.working());
+            var item=ConnectionHeader.items(presence,presence,sync,null,true,"Online",FactoryStyle.GREEN,now).get(1);
+            assertEquals(FactoryStyle.MUTED,item.color());
+            assertEquals(FactoryStyle.MUTED,item.info().component().color());
+            assertEquals("Offline",item.info().component().status());
+        }
+    }
+
     @Test public void componentTooltipsSeparateStatusVersionSyncResourcesAndOnlyRealActivity() throws Exception {
         JSONObject usage=new JSONObject().put("process_memory_bytes",358L*1024*1024)
             .put("own_process_memory_bytes",98L*1024*1024).put("process_cpu_percent",12).put("host_cpu_percent",30)
