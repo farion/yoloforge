@@ -135,6 +135,59 @@ class NavigationLoadingRegressionTest {
         }
     }
 
+    @Test fun intentTabsSearchAndPaginationKeepTheSamePageWhileOnlyRowsReload() {
+        withActivity { activity ->
+            activity.snapshot = JSONObject()
+                .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
+                .put("projects", JSONArray().put(JSONObject().put("id", "project").put("name", "Project")))
+            activity.projectId = "project"
+            activity.project()
+            activity.cancelNavigationLoad()
+            val header = activity.screenHeader
+            val page = activity.page
+            val shell = requireNotNull(activity.intentListShell)
+            val filters = shell.filters
+            val generation = activity.generation
+            for ((bucket, query) in listOf(1 to "", 2 to "", 0 to "Suchtext")) {
+                activity.intentBucket = bucket
+                activity.intentQuery = query
+                activity.project()
+                activity.cancelNavigationLoad()
+                assertSame(header, activity.screenHeader)
+                assertSame(page, activity.page)
+                assertSame(shell, activity.intentListShell)
+                assertSame(filters, shell.filters)
+                assertEquals(generation, activity.generation)
+                assertNull(activity.loading)
+                assertTrue(shell.rows.getChildAt(0) is ContentSkeleton)
+                assertEquals(query, activity.viewQuery.getString("q"))
+                assertEquals(listOf("active", "draft", "archive")[bucket], activity.viewQuery.getString("bucket"))
+                activity.snapshot!!.put("_query", JSONObject(activity.viewQuery.toString()))
+                    .put("_page", JSONObject().put("sort_key", 42).put("id", "next"))
+                repeat(2) { activity.project() }
+                assertSame(shell, activity.intentListShell)
+                assertSame(filters, shell.filters)
+                assertFalse(shell.rows.getChildAt(0) is ContentSkeleton)
+                assertEquals(1, page.childCount)
+                assertEquals(2, shell.rows.childCount) // Empty message and pagination, never accumulated.
+            }
+            activity.viewQuery.put("before_id", "next").put("before_key", 42)
+            activity.project()
+            activity.cancelNavigationLoad()
+            assertSame(shell, activity.intentListShell)
+            assertSame(header, activity.screenHeader)
+            assertEquals("next", activity.viewQuery.getString("before_id"))
+            assertTrue(shell.rows.getChildAt(0) is ContentSkeleton)
+            activity.selectProject("another-project")
+            assertNull(activity.intentListShell)
+            activity.project()
+            activity.cancelNavigationLoad()
+            assertNotSame(shell, activity.intentListShell)
+            activity.screen("Log")
+            assertNull(activity.intentListShell)
+        }
+    }
+
     private fun withActivity(test: (MainActivity) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val vault = Vault(context)

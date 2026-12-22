@@ -322,7 +322,7 @@ internal fun MainActivity.scopedView(
     closed: Boolean,
     bucket: String?,
     render: Runnable,
-    preserveScreen: Boolean = false
+    retainedRows: android.widget.LinearLayout? = null
 ): Boolean {
     try {
         val wanted = JSONObject().put("view", view).put("q", query).put("role", role)
@@ -347,7 +347,7 @@ internal fun MainActivity.scopedView(
             "infrastructure" -> "Infrastructure"
             else -> "Overview"
         }
-        if (!preserveScreen) {
+        if (retainedRows == null) {
             sectionScreen(title, !overview, find("projects", projectId))
             contentLoading("Die Ansicht wird gerade geladen.")
         }
@@ -368,7 +368,7 @@ internal fun MainActivity.scopedView(
                 ui(Runnable ui@{
                     if (generation != started || request.toString() != viewQuery.toString()) return@ui
                     loading(false)
-                    if (preserveScreen) chatListShell?.rows?.removeAllViews()
+                    retainedRows?.removeAllViews()
                     val fallback =
                         "Ansicht konnte nicht geladen werden. Server und App müssen aktuell sein."
                     if (overview) {
@@ -376,7 +376,7 @@ internal fun MainActivity.scopedView(
                         text(if (failure is IncompatibleServer) failure.message else "Overview konnte nicht geladen werden.")
                     }
                     reportReadFailure(failure, if (overview) "" else fallback)
-                    if (preserveScreen) collectionAction(requireNotNull(chatListShell).rows, "Erneut versuchen", render)
+                    if (retainedRows != null) collectionAction(retainedRows, "Erneut versuchen", render)
                     else button("Erneut versuchen", render)
                 })
             }
