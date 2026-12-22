@@ -42,9 +42,9 @@ impl Dialog {
             match result {
                 Ok(value) if value["saved"]==true => {
                     self.account_json.clear();
-                    self.open=false;
                     self.initialized=false;
                     self.settings=Load::default();
+                    crate::ai_providers::invalidate(app,&self.alias);
                     app.notice_success(crate::tr!("Gemini-Kontingentanzeige gespeichert."));
                 }
                 Ok(_)=>app.notice_error(crate::tr!("Cloud-Einstellungen konnten nicht gespeichert werden.")),
@@ -81,6 +81,9 @@ impl Dialog {
                             self.settings.fetch(app,&self.path());
                         }
                     }
+                    if self.initialized && self.enabled {
+                        self.show_status(ui,app);
+                    }
                     design::action_scope(ui,design::saving(pending)
                         .or((!self.initialized).then_some(crate::tr!("Cloud-Einstellungen werden geladen …"))),|ui| {
                         ui.checkbox(&mut self.enabled,crate::tr!("Cloud-Kontingentanzeige aktivieren"));
@@ -92,6 +95,16 @@ impl Dialog {
                                 let _=field;
                                 #[cfg(test)]
                                 ctx.data_mut(|d|d.insert_temp(egui::Id::new("test-cloud-project"),field.rect));
+                                ui.label(egui::RichText::new(crate::tr!("Die technische Projekt-ID verwenden, nicht den frei wählbaren Projektnamen. AI-Studio-IDs sehen oft wie „gen-lang-client-1234567890“ aus.")).color(MUTED));
+                                let link=ui.hyperlink_to(crate::tr!("Projekt-ID des Gemini-API-Schlüssels in AI Studio nachsehen"),"https://aistudio.google.com/apikey");
+                                design::action_tooltip(ui,link,None);
+                                if let Some(project)=self.settings.value.as_ref()
+                                    .and_then(|s|account_project(&s.client_email)).map(str::to_owned) {
+                                    if project!=self.project.trim() {
+                                        ui.label(crate::tr!("Service-Account-Projekt: {}. Ein anderes Zielprojekt ist möglich, benötigt aber eine eigene Lesefreigabe.",&project));
+                                        if ui.button(crate::tr!("Diese Projekt-ID übernehmen")).clicked() {self.project=project;}
+                                    }
+                                }
                             });
                             design::settings_field(ui,crate::tr!("Service-Account-Schlüssel (JSON)"),|ui| {
                                 let hint=if self.settings.value.as_ref().is_some_and(|s|!s.client_email.is_empty()) {
@@ -163,6 +176,46 @@ impl Dialog {
     fn api_url(&self) -> String {
         project_url("https://console.cloud.google.com/apis/library/monitoring.googleapis.com",self.project.trim())
     }
+
+    fn show_status(&self,ui:&mut egui::Ui,app:&App) {
+        use factory_protocol::provider_usage::UsageIssue;
+        ui.add_space(8.0);
+        ui.strong(crate::tr!("Google-Cloud-Abfrage"));
+        let saved=self.settings.value.as_ref().is_some_and(|s|s.project_id==self.project.trim() && !s.project_id.is_empty());
+        if !self.account_json.trim().is_empty() || !saved {
+            ui.colored_label(crate::app::BLUE,crate::tr!("Änderungen noch nicht gespeichert. Speichern startet die Hintergrundabfrage."));
+        } else if !app.online {
+            ui.colored_label(RED,crate::tr!("Keine Verbindung zur Factory."));
+        } else if let Some(error)=crate::ai_providers::query_error(app) {
+            ui.colored_label(RED,error);
+        } else if let Some(sample)=crate::ai_providers::sample(app,&self.alias) {
+            if let Some(issue)=sample.issue {
+                let color=match issue {
+                    UsageIssue::CloudMetricsUnavailable|UsageIssue::NotReported=>crate::app::AMBER,
+                    UsageIssue::CloudConfigurationRequired=>crate::app::BLUE,
+                    _=>RED,
+                };
+                ui.colored_label(color,crate::ai_providers::issue_text(issue,"google"));
+            } else if let Some(remaining)=sample.remaining_percent(now()) {
+                ui.colored_label(crate::app::GREEN,crate::tr!("Messwerte empfangen: {:.0} % im knappsten gemeldeten Kontingent.",remaining));
+            } else {
+                ui.colored_label(crate::app::BLUE,crate::tr!("Wartet auf das Ergebnis der Google-Cloud-Hintergrundabfrage."));
+            }
+            if let Some(checked)=sample.checked_unix_ms {
+                ui.label(egui::RichText::new(crate::tr!("Aktualisiert: {}",crate::ai_providers::timestamp(checked))).color(MUTED));
+            }
+        } else {
+            ui.colored_label(crate::app::BLUE,crate::tr!("Wartet auf das Ergebnis der Google-Cloud-Hintergrundabfrage."));
+        }
+    }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+
+fn account_project(email:&str) -> Option<&str> {
+    email.rsplit_once('@')?.1.strip_suffix(".iam.gserviceaccount.com").filter(|p|valid_project(p))
 }
 
 fn valid_project(project:&str) -> bool {
@@ -178,6 +231,60 @@ fn project_url(base:&str,project:&str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_dialog_names_the_technical_project_not_the_account_display_name() {
+        assert_eq!(account_project("yoloforge-kontingent@gen-lang-client-0686541407.iam.gserviceaccount.com"),
+            Some("gen-lang-client-0686541407"));
+        assert_eq!(account_project("user@example.org"),None);
+    }
+
+    #[test]
+    fn cloud_dialog_displays_cached_background_errors_without_an_extra_status_request() {
+        use factory_protocol::provider_usage::{ProviderUsage,UsageIssue};
+        crate::i18n::set_language(crate::i18n::Language::German);
+        let mut app=crate::tests::fixture();
+        let ctx=app.backend.context().clone();
+        crate::ai_providers::poll(&mut app,&ctx);
+        crate::ai_providers::receive(&mut app,0,Ok(vec![ProviderUsage {access_id:"alias".into(),
+            provider_id:"google".into(),issue:Some(UsageIssue::CloudPermissionDenied),checked_unix_ms:Some(now()),
+            ..Default::default()}]));
+        let mut dialog=None;
+        Dialog::open(&mut dialog,"alias","Gemini",&app.server);
+        let d=dialog.as_mut().unwrap();
+        d.initialized=true;
+        d.enabled=true;
+        d.project="gen-lang-client-0686541407".into();
+        d.settings.value=Some(CloudSettings {project_id:d.project.clone(),client_email:"reader".into()});
+        let before=app.next_request;
+        let mut text=String::new();
+        for _ in 0..3 {
+            let output=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1440.0,1100.0))),
+                ..Default::default()},|ctx|d.show(ctx,&mut app));
+            for shape in output.shapes {
+                if let egui::Shape::Text(t)=shape.shape {text.push_str(t.galley.text());}
+            }
+        }
+        assert!(text.contains("HTTP 403"),"{text}");
+        assert_eq!(app.next_request,before,"The dialog reuses the already running provider-usage poller");
+    }
+
+    #[test]
+    fn cloud_save_keeps_the_dialog_open_for_the_query_result_and_drops_old_project_quota() {
+        let mut app=crate::tests::fixture();
+        let ctx=app.backend.context().clone();
+        let mut dialog=None;
+        Dialog::open(&mut dialog,"alias","Gemini",&app.server);
+        let d=dialog.as_mut().unwrap();
+        d.account_json="private draft".into();
+        d.save=Some(900);
+        app.responses.insert(900,Ok(json!({"saved":true})));
+        let _=ctx.run(egui::RawInput::default(),|ctx|d.show(ctx,&mut app));
+        assert!(d.open);
+        assert!(d.account_json.is_empty());
+        assert!(d.save.is_none());
+        assert!(crate::ai_providers::sample(&app,"alias").is_none());
+    }
 
     #[test]
     fn cloud_key_link_targets_the_selected_project_without_url_injection() {

@@ -141,7 +141,12 @@ pub(crate) async fn save(
     }).await.unwrap_or_else(|_|error(StatusCode::SERVICE_UNAVAILABLE,"Cloud-Einstellungen konnten nicht gespeichert werden."))
 }
 
-struct Token {generation:String, access:String, expires:u64}
+struct Token {
+    generation:String, access:String, expires:u64,
+    // Discover the metrics this project actually exposes, rather than requiring
+    // every historic/free/paid-tier metric to exist.
+    quotas:Option<(std::time::Instant,Vec<String>)>,
+}
 
 impl Gateway {
     pub(super) fn start_google_usage(&self, store:Store, stopping:Arc<std::sync::atomic::AtomicBool>) {
@@ -236,7 +241,7 @@ async fn json_response(response:Result<reqwest::Response,reqwest::Error>) -> Res
 
 async fn sample(client:&reqwest::Client, source:&CloudSource, old:Option<Token>) -> (ProviderUsage,Option<Token>) {
     let now=crate::unix_ms()/1000;
-    let token=if let Some(token)=old.filter(|t|t.generation==source.generation && t.expires>now+60) {token}
+    let mut token=if let Some(token)=old.filter(|t|t.generation==source.generation && t.expires>now+60) {token}
     else {
         let Some(jwt)=assertion(&source.account,now) else {return (failed(UsageIssue::AuthenticationRequired),None);};
         let response=client.post(TOKEN_URL).timeout(Duration::from_secs(8))
@@ -251,40 +256,90 @@ async fn sample(client:&reqwest::Client, source:&CloudSource, old:Option<Token>)
             return (failed(UsageIssue::AuthenticationRequired),None);
         };
         Token {generation:source.generation.clone(),access:access.into(),
-            expires:now+value["expires_in"].as_u64().unwrap_or(0).min(3600)}
+            expires:now+value["expires_in"].as_u64().unwrap_or(0).min(3600),quotas:None}
     };
-    let start=day_start(now).unwrap_or(now).min(now.saturating_sub(600));
-    let access=token.access.as_str();
-    let results=futures_util::future::join_all(QUOTAS.iter().map(|quota|async move {
-        let limits=series(client,&source.project,access,&format!("{PREFIX}{quota}/limit"),now.saturating_sub(600),now).await?;
-        if limits.is_empty() {return Ok((limits,Vec::new()));}
-        let usage=series(client,&source.project,access,&format!("{PREFIX}{quota}/usage"),start,now).await?;
-        Ok::<_,UsageIssue>((limits,usage))
-    })).await;
-    let mut limits=Vec::new();
-    let mut used=Vec::new();
-    let mut issue=None;
-    for result in results {
-        match result {
-            Ok((l,u))=>{limits.extend(l);used.extend(u);}
-            Err(error)=>{issue=Some(error);}
+    if token.quotas.as_ref().is_none_or(|(checked,_)|checked.elapsed()>=Duration::from_secs(900)) {
+        match discover_quotas_at(client,MONITORING,&source.project,&token.access).await {
+            Ok(quotas)=>token.quotas=Some((std::time::Instant::now(),quotas)),
+            Err(issue)=>{
+                let keep=(!matches!(issue,UsageIssue::AuthenticationRequired)).then_some(token);
+                return (failed(issue),keep);
+            }
         }
     }
-    let mut usage=parse_series(&limits,&used,now*1000);
-    if let Some(error)=issue {
-        // Never turn partial retrieval into an apparently complete healthy quota.
-        usage=failed(error);
-    }
+    let usage=load_quotas_at(client,MONITORING,&source.project,&token.access,
+        &token.quotas.as_ref().expect("quota discovery completed").1,now).await
+        .unwrap_or_else(failed);
     let token=(!matches!(usage.issue,Some(UsageIssue::AuthenticationRequired))).then_some(token);
     (usage,token)
 }
 
-fn timestamp(seconds:u64) -> Option<String> {
-    chrono::DateTime::from_timestamp(i64::try_from(seconds).ok()?,0).map(|d|d.to_rfc3339())
+async fn load_quotas_at(client:&reqwest::Client,base:&str,project:&str,access:&str,quotas:&[String],now:u64)
+    -> Result<ProviderUsage,UsageIssue> {
+    let start=day_start(now).unwrap_or(now).min(now.saturating_sub(600));
+    let results=futures_util::future::try_join_all(quotas.iter().map(|quota|async move {
+        let limits=series_at(client,base,project,access,&format!("{PREFIX}{quota}/limit"),now.saturating_sub(600),now).await?;
+        if limits.is_empty() {return Ok((limits,Vec::new()));}
+        let usage=series_at(client,base,project,access,&format!("{PREFIX}{quota}/usage"),start,now).await?;
+        Ok::<_,UsageIssue>((limits,usage))
+    })).await?;
+    let mut limits=Vec::new();
+    let mut used=Vec::new();
+    for (l,u) in results {
+        limits.extend(l);
+        used.extend(u);
+    }
+    Ok(parse_series(&limits,&used,now*1000))
 }
 
-async fn series(client:&reqwest::Client,project:&str,token:&str,metric:&str,start:u64,end:u64) -> Result<Vec<Value>,UsageIssue> {
-    series_at(client,MONITORING,project,token,metric,start,end).await
+fn monitoring_error(status:StatusCode,body:&Value) -> UsageIssue {
+    // Only known structured reason codes leave the adapter. Upstream messages
+    // may contain URLs, credentials or arbitrary user-controlled text.
+    let reasons=body["error"]["details"].as_array().into_iter().flatten()
+        .filter_map(|detail|detail["reason"].as_str()).collect::<Vec<_>>();
+    if reasons.contains(&"SERVICE_DISABLED") {return UsageIssue::CloudApiDisabled;}
+    match status {
+        StatusCode::UNAUTHORIZED=>UsageIssue::AuthenticationRequired,
+        StatusCode::FORBIDDEN=>UsageIssue::CloudPermissionDenied,
+        StatusCode::NOT_FOUND=>UsageIssue::CloudResourceNotFound,
+        StatusCode::BAD_REQUEST=>UsageIssue::CloudInvalidRequest,
+        _=>UsageIssue::RequestFailed,
+    }
+}
+
+async fn monitoring_response(response:Result<reqwest::Response,reqwest::Error>) -> Result<Value,UsageIssue> {
+    let response=response.map_err(|_|UsageIssue::RequestFailed)?;
+    let status=response.status();
+    let body=key_provider::read_json(response).await;
+    if status.is_success() {body.ok_or(UsageIssue::RequestFailed)}
+    else {Err(monitoring_error(status,&body.unwrap_or(Value::Null)))}
+}
+
+async fn discover_quotas_at(client:&reqwest::Client,base:&str,project:&str,token:&str) -> Result<Vec<String>,UsageIssue> {
+    let mut types=std::collections::BTreeSet::new();
+    let mut page=String::new();
+    for _ in 0..8 {
+        let value=monitoring_response(client.get(format!("{base}/v3/projects/{project}/metricDescriptors"))
+            .bearer_auth(token).timeout(Duration::from_secs(8)).query(&[
+                ("filter",format!("metric.type = starts_with(\"{PREFIX}generate\")")),
+                ("fields","metricDescriptors(type),nextPageToken".into()),("pageSize","1000".into()),("pageToken",page),
+            ]).send().await).await?;
+        for descriptor in value["metricDescriptors"].as_array().into_iter().flatten() {
+            if let Some(kind)=descriptor["type"].as_str().filter(|s|s.starts_with(PREFIX)) {
+                types.insert(kind.to_owned());
+            }
+        }
+        page=value["nextPageToken"].as_str().unwrap_or_default().into();
+        if page.is_empty() {
+            return Ok(QUOTAS.iter().filter(|quota|types.contains(&format!("{PREFIX}{quota}/limit"))
+                && types.contains(&format!("{PREFIX}{quota}/usage"))).map(|quota|(*quota).to_owned()).collect());
+        }
+    }
+    Err(UsageIssue::RequestFailed)
+}
+
+fn timestamp(seconds:u64) -> Option<String> {
+    chrono::DateTime::from_timestamp(i64::try_from(seconds).ok()?,0).map(|d|d.to_rfc3339())
 }
 
 async fn series_at(client:&reqwest::Client,base:&str,project:&str,token:&str,metric:&str,start:u64,end:u64) -> Result<Vec<Value>,UsageIssue> {
@@ -293,7 +348,7 @@ async fn series_at(client:&reqwest::Client,base:&str,project:&str,token:&str,met
     let mut page=String::new();
     let mut rows=Vec::new();
     for _ in 0..16 {
-        let value=json_response(client.get(format!("{base}/v3/projects/{project}/timeSeries"))
+        let value=monitoring_response(client.get(format!("{base}/v3/projects/{project}/timeSeries"))
             .bearer_auth(token).timeout(Duration::from_secs(8)).query(&[
                 ("filter",filter.clone()),("interval.startTime",timestamp(start).ok_or(UsageIssue::RequestFailed)?),
                 ("interval.endTime",timestamp(end).ok_or(UsageIssue::RequestFailed)?),
@@ -367,7 +422,7 @@ fn parse_series(limits:&[Value], usage:&[Value], now:u64) -> ProviderUsage {
         for used in usage {
             if used["metric"]["type"]!=format!("{PREFIX}{metric}/usage")
                 || used["metricKind"]!="DELTA" || dimensions(used).as_ref()!=Some(&key) {continue;}
-            let Some((p,t))=latest(used).filter(|(_,t)|*t<=now && now-*t<=360_000) else {continue;};
+            let Some((p,t))=latest(used).filter(|(_,t)|*t<=now && (seconds==86400 || now-*t<=360_000)) else {continue;};
             let value=if seconds==60 {
                 if millis(&p["interval"]["startTime"]).is_none_or(|start|t.saturating_sub(start)!=60_000) {continue;}
                 number(&p["value"])

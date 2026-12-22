@@ -83,6 +83,23 @@ test("handoff is visible only in an explicitly pinned top-level implementation",
   }
 })
 
+test("GitHub build repair guidance applies to Chats on both execution and no-intents Runners", async () => {
+  for (const noIntents of [false, true]) {
+    const f = await fixture({ metadata: { factory_direct: true } }, async () => {}, source, noIntents)
+    const event = { sessionID, system: [], tools: { bash: {}, patch: {} } }
+    await f.hook(event)
+    const instructions = event.system.map(block => block.text).join("\n\n")
+    assert.match(instructions, /repair failed GitHub Actions \/ CI builds/u)
+    assert.match(instructions, /application-code changes/u)
+    assert.match(instructions, /every Runner, including normal Intent-capable Runners/u)
+    assert.match(instructions, /do not propose an Intent merely because a GitHub build needs repair/u)
+    assert.match(instructions, /run the relevant local build\/tests as needed/u)
+    assert.match(instructions, /does not by itself authorize Git commits, pushes, releases or deployment/u)
+    assert.match(instructions, /Do not rerun workflows that publish or deploy without explicit user authorization/u)
+    assert.equal(event.system.some(block => block.text === buildGuidance), noIntents)
+  }
+})
+
 test("the tool sends only its own call identity, without credentials or arbitrary targets", async () => {
   let request
   const f = await fixture(implementation, async input => { request = input })

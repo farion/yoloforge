@@ -46962,7 +46962,11 @@
           "authentication_required",
           "request_failed",
           "cloud_configuration_required",
-          "cloud_metrics_unavailable"
+          "cloud_metrics_unavailable",
+          "cloud_permission_denied",
+          "cloud_api_disabled",
+          "cloud_resource_not_found",
+          "cloud_invalid_request"
         ],
         "x-rust-source": "crates/factory-protocol/src/provider_usage.rs"
       },

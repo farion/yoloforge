@@ -83,10 +83,47 @@ fn menu_rows(app: &App) -> Vec<ProviderUsage> {
     rows
 }
 
-fn timestamp(ms: u64) -> String {
+pub(crate) fn timestamp(ms: u64) -> String {
     i64::try_from(ms).ok().and_then(chrono::DateTime::from_timestamp_millis)
         .map(|date|date.with_timezone(&chrono::Local).format("%d.%m. %H:%M").to_string())
         .unwrap_or_else(||"—".into())
+}
+
+pub(crate) fn sample<'a>(app:&'a App,alias:&str) -> Option<&'a ProviderUsage> {
+    let scope=app.snapshot.as_ref().map(|snapshot|(app.backend.generation,snapshot.boot_id));
+    (scope.is_some() && app.ai_providers.scope==scope).then(||
+        app.ai_providers.rows.iter().find(|row|row.access_id==alias)).flatten()
+}
+
+pub(crate) fn query_error(app:&App) -> Option<&str> {
+    let scope=app.snapshot.as_ref().map(|snapshot|(app.backend.generation,snapshot.boot_id));
+    (scope.is_some() && app.ai_providers.scope==scope).then(||
+        app.ai_providers.error.as_deref()).flatten()
+}
+
+/// An explicit configuration change invalidates only its old display data.
+/// The existing shared poller supplies the next result, not a dialog-specific query.
+pub(crate) fn invalidate(app:&mut App,alias:&str) {
+    let state=&mut app.ai_providers;
+    state.rows.retain(|row|row.access_id!=alias);
+    state.polled=None;
+    state.request=state.request.wrapping_add(1);
+    state.loading=false;
+}
+
+pub(crate) fn issue_text(issue:UsageIssue,provider:&str) -> &'static str {
+    match issue {
+        UsageIssue::NotReported=>crate::tr!("Dieser Provider meldet kein Restkontingent."),
+        UsageIssue::AuthenticationRequired if provider=="google"=>crate::tr!("Google-Cloud-Zugriff abgelehnt. Prüfe den Service-Account-Schlüssel, die Rolle „Monitoring Viewer“ und die aktivierte Cloud Monitoring API."),
+        UsageIssue::AuthenticationRequired=>crate::tr!("Kontingentabfrage erfordert eine gültige Anmeldung."),
+        UsageIssue::RequestFailed=>crate::tr!("Kontingentabfrage fehlgeschlagen. Wird automatisch erneut versucht."),
+        UsageIssue::CloudConfigurationRequired=>crate::tr!("Optional: In den Factory-Settings am Gemini-Zugang die Google-Cloud-Kontingentanzeige einrichten."),
+        UsageIssue::CloudMetricsUnavailable=>crate::tr!("Google Cloud liefert für dieses Projekt derzeit keine passenden Gemini-Kontingentmesswerte. Verbrauch und Limits sind in Google AI Studio verfügbar."),
+        UsageIssue::CloudPermissionDenied=>crate::tr!("Google Cloud verweigert den Lesezugriff (HTTP 403). Prüfe die technische Projekt-ID und die Rolle „Monitoring Viewer“ des Service Accounts im Zielprojekt."),
+        UsageIssue::CloudApiDisabled=>crate::tr!("Die Cloud Monitoring API ist für die Abfrage nicht aktiviert. Aktiviere sie im Zielprojekt und gegebenenfalls im Projekt des Service Accounts."),
+        UsageIssue::CloudResourceNotFound=>crate::tr!("Google Cloud findet das angefragte Projekt oder die Metrik nicht (HTTP 404). Verwende die technische Projekt-ID, nicht den Anzeigenamen."),
+        UsageIssue::CloudInvalidRequest=>crate::tr!("Google Cloud hat die Monitoring-Abfrage abgelehnt (HTTP 400). Prüfe zuerst die technische Projekt-ID. Bei korrekter ID muss die Factory-Abfrage korrigiert werden."),
+    }
 }
 
 fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> design::InfoTooltip {
@@ -113,14 +150,7 @@ fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> design::InfoTooltip {
     }
     let mut status = Vec::new();
     if let Some(issue)=row.issue {
-        status.push(match issue {
-            UsageIssue::NotReported=>crate::tr!("Dieser Provider meldet kein Restkontingent."),
-            UsageIssue::AuthenticationRequired if row.provider_id=="google"=>crate::tr!("Google-Cloud-Zugriff abgelehnt. Prüfe den Service-Account-Schlüssel, die Rolle „Monitoring Viewer“ und die aktivierte Cloud Monitoring API."),
-            UsageIssue::AuthenticationRequired=>crate::tr!("Kontingentabfrage erfordert eine gültige Anmeldung."),
-            UsageIssue::RequestFailed=>crate::tr!("Kontingentabfrage fehlgeschlagen. Wird automatisch erneut versucht."),
-            UsageIssue::CloudConfigurationRequired=>crate::tr!("Optional: In den Factory-Settings am Gemini-Zugang die Google-Cloud-Kontingentanzeige einrichten."),
-            UsageIssue::CloudMetricsUnavailable=>crate::tr!("Google Cloud liefert für dieses Projekt derzeit keine passenden Gemini-Kontingentmesswerte. Verbrauch und Limits sind in Google AI Studio verfügbar."),
-        }.into());
+        status.push(issue_text(issue,&row.provider_id).into());
     } else if online && row.remaining_percent(now).is_none() {
         status.push(crate::tr!("Kontingent wird aktualisiert.").into());
     }

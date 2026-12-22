@@ -133,6 +133,13 @@ public class ProviderUsageTest {
         assertTrue(ProviderUsage.details(row,true,100).contains("keine passenden"));
         row.put("issue","authentication_required");
         assertTrue(ProviderUsage.details(row,true,100).contains("Monitoring Viewer"));
+        for(String[] issue:new String[][]{
+            {"cloud_permission_denied","HTTP 403"},{"cloud_resource_not_found","HTTP 404"},
+            {"cloud_invalid_request","HTTP 400"},{"cloud_api_disabled","nicht aktiviert"}}){
+            row.put("issue",issue[0]);
+            assertNull(ProviderUsage.remaining(row,100,true));
+            assertTrue(ProviderUsage.details(row,true,100).contains(issue[1]));
+        }
         row.put("issue",JSONObject.NULL).put("provider_id","openai");
         assertNull(ProviderUsage.remaining(row,100,true));
     }

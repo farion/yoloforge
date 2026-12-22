@@ -173,6 +173,10 @@ internal object ProviderUsage {
             "request_failed" -> text.append("\nKontingentabfrage fehlgeschlagen. Wird automatisch erneut versucht.")
             "cloud_configuration_required" -> text.append("\nOptional: In den Factory-Settings am Gemini-Zugang die Google-Cloud-Kontingentanzeige einrichten.")
             "cloud_metrics_unavailable" -> text.append("\nGoogle Cloud liefert für dieses Projekt derzeit keine passenden Gemini-Kontingentmesswerte. Verbrauch und Limits sind in Google AI Studio verfügbar.")
+            "cloud_permission_denied" -> text.append("\nGoogle Cloud verweigert den Lesezugriff (HTTP 403). Prüfe die technische Projekt-ID und die Rolle „Monitoring Viewer“ des Service Accounts im Zielprojekt.")
+            "cloud_api_disabled" -> text.append("\nDie Cloud Monitoring API ist für die Abfrage nicht aktiviert. Aktiviere sie im Zielprojekt und gegebenenfalls im Projekt des Service Accounts.")
+            "cloud_resource_not_found" -> text.append("\nGoogle Cloud findet das angefragte Projekt oder die Metrik nicht (HTTP 404). Verwende die technische Projekt-ID, nicht den Anzeigenamen.")
+            "cloud_invalid_request" -> text.append("\nGoogle Cloud hat die Monitoring-Abfrage abgelehnt (HTTP 400). Prüfe zuerst die technische Projekt-ID. Bei korrekter ID muss die Factory-Abfrage korrigiert werden.")
             else -> if (online && remaining(row, now, true) == null) text.append("\nKontingent wird aktualisiert.")
         }
         if (!row.isNull("checked_unix_ms")) text.append("\nAktualisiert: ").append(time(row.optLong("checked_unix_ms")))

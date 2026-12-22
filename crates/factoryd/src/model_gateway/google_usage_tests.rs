@@ -112,6 +112,78 @@ fn stateless_google_daily_usage_sums_provider_deltas_since_pacific_midnight() {
     }
 }
 
+#[test]
+fn stateless_google_quiet_daily_usage_does_not_disappear_after_six_minutes() {
+    let now=1_800_036_000;
+    let name="GenerateContentRequestsPerDayPerProjectPerModel-FreeTier";
+    let l=metric(QUOTAS[0],"limit","gemini-flash",name,vec![point(now-120,100,0)]);
+    let used=metric(QUOTAS[0],"usage","gemini-flash",name,vec![point(now-3600,35,60)]);
+    let sample=parse_series(&[l.clone()],&[used],now*1000);
+    assert_eq!(sample.remaining_percent(now*1000),Some(65.0));
+    let previous_day=metric(QUOTAS[0],"usage","gemini-flash",name,
+        vec![point(day_start(now).unwrap()-60,35,60)]);
+    assert!(parse_series(&[l],&[previous_day],now*1000).windows.is_empty());
+}
+
+#[test]
+fn stateless_google_monitoring_preserves_actionable_error_categories_without_upstream_messages() {
+    for (status,body,expected) in [
+        (StatusCode::FORBIDDEN,json!({"error":{"details":[{"reason":"SERVICE_DISABLED","metadata":{"secret":"not public"}}]}}),UsageIssue::CloudApiDisabled),
+        (StatusCode::FORBIDDEN,Value::Null,UsageIssue::CloudPermissionDenied),
+        (StatusCode::NOT_FOUND,json!({"error":{"message":"secret not public"}}),UsageIssue::CloudResourceNotFound),
+        (StatusCode::BAD_REQUEST,Value::Null,UsageIssue::CloudInvalidRequest),
+        (StatusCode::UNAUTHORIZED,Value::Null,UsageIssue::AuthenticationRequired),
+        (StatusCode::TOO_MANY_REQUESTS,Value::Null,UsageIssue::RequestFailed),
+    ] {
+        let error=monitoring_error(status,&body);
+        assert_eq!(error,expected);
+        assert!(!serde_json::to_string(&error).unwrap().contains("secret"));
+    }
+}
+
+#[tokio::test]
+async fn stateless_google_only_queries_discovered_metric_pairs_not_absent_tiers() {
+    use axum::extract::Query;
+    let now=1_800_036_000;
+    let name="GenerateContentRequestsPerMinutePerProjectPerModel-FreeTier";
+    let limit=metric(QUOTAS[0],"limit","gemini-flash",name,vec![point(now-120,10,0)]);
+    let usage=metric(QUOTAS[0],"usage","gemini-flash",name,vec![point(now-120,8,60)]);
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base=format!("http://{}",listener.local_addr().unwrap());
+    let router=Router::new()
+        .route("/v3/projects/test-project/metricDescriptors",
+            get(|headers:HeaderMap,Query(query):Query<BTreeMap<String,String>>|async move {
+                assert_eq!(headers[header::AUTHORIZATION],"Bearer test-token");
+                assert_eq!(query["filter"],format!("metric.type = starts_with(\"{PREFIX}generate\")"));
+                if query["pageToken"].is_empty() {
+                    Json(json!({"metricDescriptors":[{"type":format!("{PREFIX}{}/limit",QUOTAS[0])}],
+                        "nextPageToken":"next"}))
+                } else {
+                    Json(json!({"metricDescriptors":[
+                        {"type":format!("{PREFIX}{}/usage",QUOTAS[0])},
+                        // A metric without its matching usage series is not queried.
+                        {"type":format!("{PREFIX}{}/limit",QUOTAS[1])}]}))
+                }
+            }))
+        .route("/v3/projects/test-project/timeSeries",
+            get(move |Query(query):Query<BTreeMap<String,String>>| {
+                let (limit,usage)=(limit.clone(),usage.clone());
+                async move {
+                    let filter=&query["filter"];
+                    assert!(filter.contains(&format!("{PREFIX}{}/",QUOTAS[0])),
+                        "Unsupported tier queries must never block the available free-tier quota");
+                    Json(json!({"timeSeries":[if filter.contains("/limit\"") {limit} else {usage}]}))
+                }
+            }));
+    let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
+    let client=reqwest::Client::builder().no_proxy().build().unwrap();
+    let quotas=discover_quotas_at(&client,&base,"test-project","test-token").await.unwrap();
+    assert_eq!(quotas,vec![QUOTAS[0].to_owned()]);
+    let sample=load_quotas_at(&client,&base,"test-project","test-token",&quotas,now).await.unwrap();
+    assert_eq!(sample.remaining_percent(now*1000),Some(20.0));
+    server.abort();
+}
+
 #[tokio::test]
 async fn stateless_google_cache_is_optional_and_exports_neither_tokens_nor_keys() {
     let gateway=Gateway::managed("http://127.0.0.1:1".into(),"p".repeat(32),"k".repeat(32)).unwrap();

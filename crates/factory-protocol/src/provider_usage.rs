@@ -30,6 +30,10 @@ pub enum UsageIssue {
     RequestFailed,
     CloudConfigurationRequired,
     CloudMetricsUnavailable,
+    CloudPermissionDenied,
+    CloudApiDisabled,
+    CloudResourceNotFound,
+    CloudInvalidRequest,
 }
 
 impl ProviderUsage {
