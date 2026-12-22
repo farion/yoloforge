@@ -79,7 +79,8 @@ pub(crate) fn leave_unused_chat(app: &mut App) {
 }
 
 pub(crate) fn discard_unused_chat(app: &mut App, direct: &Direct) {
-    if direct.is_unused() && !has_chat_input(app, &app.server, direct.id)
+    if direct.is_unused() && !lifecycle_pending(app, direct)
+        && !has_chat_input(app, &app.server, direct.id)
         && app.snapshot.as_ref().is_some_and(|s| server_supports(s, EMPTY_DELETE_CAPABILITY)) {
         app.write(crate::tr!("Leeren Chat löschen"), "DELETE", format!("/v1/directs/{}", direct.id),
             json!(DeleteDirect { request_id: RequestId::new(), only_if_empty: true }));
@@ -814,6 +815,35 @@ mod tests {
         assert!(app.snapshot.as_ref().unwrap().directs.iter().any(|d| d.id == direct.id));
         assert!(app.tabs.iter().any(|t| t.direct_id == Some(direct.id)));
         assert!(app.settings.pending.is_empty());
+    }
+
+    #[test]
+    fn deleting_active_unused_chat_does_not_schedule_another_delete() {
+        for guarded in [false, true] {
+            let mut app = crate::tests::fixture();
+            let direct = unused_chat(&mut app);
+            leave_unused_chat(&mut app);
+            let request = app.write("delete", "DELETE", format!("/v1/directs/{}", direct.id),
+                json!(DeleteDirect { request_id: RequestId::new(), only_if_empty: guarded }));
+            app.backend.emit_for_test(crate::backend::Event::Request(request, Ok(json!(direct))));
+            app.receive();
+            leave_unused_chat(&mut app);
+            leave_current_chat(&mut app);
+            assert!(app.settings.pending.is_empty(), "deleted chat must not be deleted again");
+            assert!(!app.tabs.iter().any(|tab| tab.direct_id == Some(direct.id)));
+        }
+    }
+
+    #[test]
+    fn leaving_unused_chat_with_pending_delete_does_not_duplicate_request() {
+        let mut app = crate::tests::fixture();
+        let direct = unused_chat(&mut app);
+        leave_unused_chat(&mut app);
+        app.write("delete", "DELETE", format!("/v1/directs/{}", direct.id),
+            json!(DeleteDirect { request_id: RequestId::new(), only_if_empty: false }));
+        app.active_tab = 0;
+        leave_unused_chat(&mut app);
+        assert_eq!(app.settings.pending.len(), 1);
     }
 
     #[test]

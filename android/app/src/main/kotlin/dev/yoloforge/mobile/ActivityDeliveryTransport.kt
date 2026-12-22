@@ -434,15 +434,19 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                     }
                     if (generation == started && reason != null) loading(false)
                     markSnapshotDirty()
-                    if (pending.getJSONObject("body").optBoolean("only_if_empty")) {
-                        if (UnusedChat.unused(result)) {
-                            val directs = snapshot?.optJSONArray("directs")
-                            if (directs != null) for (i in directs.length() - 1 downTo 0) {
-                                if (directs.optJSONObject(i)?.optString("id") == result.optString("id")) directs.remove(i)
-                            }
+                    val onlyIfEmpty = pending.getJSONObject("body").optBoolean("only_if_empty")
+                    if (UnusedChat.deleted(result, onlyIfEmpty)) {
+                        val directs = snapshot?.optJSONArray("directs")
+                        if (directs != null) for (i in directs.length() - 1 downTo 0) {
+                            if (directs.optJSONObject(i)?.optString("id") == result.optString("id")) directs.remove(i)
                         }
-                        return@ui
+                        // Release navigation ownership before showSection can discard the old chat.
+                        if (liveConversation?.directId == result.optString("id")) {
+                            liveConversation?.close()
+                            liveConversation = null
+                        }
                     }
+                    if (onlyIfEmpty) return@ui
                     if (generation == started && openDirect == result.optString("id")) {
                         openDirect = null
                         showSection()
