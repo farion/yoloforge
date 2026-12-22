@@ -677,9 +677,10 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                         return Err(error);
                     }
                 };
-                // Native SessionInterrupted is not a freezer/process-tree
-                // guarantee. Keep this accepted command and its workspace
-                // reservation; only an explicit resume may release the hold.
+                // A normal native pause retains its workspace reservation.
+                // For an explicitly closed owner, the server can finish a
+                // confirmed absent session using the typed observation below;
+                // neither a read failure nor an existing session permits that.
                 if native_session {
                 compaction::process(client, journal, &mut record, args, registration, false)
                     .await?;
@@ -696,6 +697,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                         registration,
                         record.command.id,
                         &factory_protocol::ReportControl {
+                            native_session_present: (state == PauseState::SessionInterrupted).then_some(native_session),
                             proof: None,
                             control_request: control.request_id,
                             ownership_epoch: record.command.ownership_epoch,

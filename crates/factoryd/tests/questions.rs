@@ -228,6 +228,7 @@ fn durable_pause_blocks_answers_and_requires_pre_execution_hold_for_resume() {
             runner,
             cmd.id,
             ReportControl {
+                native_session_present: None,
                 proof: None,
                 control_request: control.request_id,
                 ownership_epoch: 1,
@@ -265,6 +266,7 @@ fn durable_pause_blocks_answers_and_requires_pre_execution_hold_for_resume() {
             runner,
             cmd.id,
             ReportControl {
+                native_session_present: None,
                 proof: None,
                 control_request: control.request_id,
                 ownership_epoch: 1,
@@ -278,6 +280,7 @@ fn durable_pause_blocks_answers_and_requires_pre_execution_hold_for_resume() {
             runner,
             cmd.id,
             ReportControl {
+                native_session_present: None,
                 proof: None,
                 control_request: next.request_id,
                 ownership_epoch: 1,
@@ -324,6 +327,7 @@ fn freezer_control_requires_same_incarnation_and_confirmed_thaw_after_restart() 
         observed_unix_ms: 1000,
     };
     let report = ReportControl {
+        native_session_present: None,
         proof: Some(proof.clone()),
         control_request: pause.request_id,
         ownership_epoch: 1,
@@ -392,6 +396,7 @@ fn freezer_control_requires_same_incarnation_and_confirmed_thaw_after_restart() 
         Err(StoreError::WorkConflict)
     ));
     let thaw = ReportControl {
+        native_session_present: None,
         proof: Some(ContainmentProof {
             frozen: false,
             observed_unix_ms: 1001,
@@ -453,6 +458,7 @@ fn uncertain_thaw_preserves_identity_and_cannot_be_reclassified_as_pre_execution
             runner,
             cmd.id,
             ReportControl {
+                native_session_present: None,
                 proof: Some(proof.clone()),
                 control_request: pause.request_id,
                 ownership_epoch: 1,
@@ -472,6 +478,7 @@ fn uncertain_thaw_preserves_identity_and_cannot_be_reclassified_as_pre_execution
         )
         .unwrap();
     let uncertain = ReportControl {
+        native_session_present: None,
         proof: None,
         control_request: resume.request_id,
         ownership_epoch: 1,
@@ -505,6 +512,7 @@ fn uncertain_thaw_preserves_identity_and_cannot_be_reclassified_as_pre_execution
             runner,
             cmd.id,
             ReportControl {
+                native_session_present: None,
                 proof: Some(ContainmentProof {
                     frozen: false,
                     observed_unix_ms: 1002,
@@ -536,6 +544,7 @@ fn fresh_freezer_observations_do_not_invalidate_a_pending_operator_resume() {
         )
         .unwrap();
     let mut body = ReportControl {
+        native_session_present: None,
         proof: Some(ContainmentProof {
             container_id: "a".repeat(64),
             started_at: "2026-11-21T10:00:00Z".into(),
@@ -596,6 +605,7 @@ fn uncertain_thaw(store: &Store) -> (RunnerId, RunnerCommand, StreamControl) {
             runner,
             cmd.id,
             ReportControl {
+                native_session_present: None,
                 control_request: pause.request_id,
                 ownership_epoch: 1,
                 state: PauseState::Frozen,
@@ -624,6 +634,7 @@ fn uncertain_thaw(store: &Store) -> (RunnerId, RunnerCommand, StreamControl) {
             runner,
             cmd.id,
             ReportControl {
+                native_session_present: None,
                 control_request: resume.request_id,
                 ownership_epoch: 1,
                 state: PauseState::InterruptUnverified,
@@ -703,6 +714,7 @@ fn concurrent_control_recovery_has_one_winner_and_replays_after_restart() {
             runner,
             cmd.id,
             ReportControl {
+                native_session_present: None,
                 control_request: unknown.request_id,
                 ownership_epoch: 1,
                 state: PauseState::Released,
@@ -726,6 +738,7 @@ fn concurrent_control_recovery_has_one_winner_and_replays_after_restart() {
             runner,
             cmd.id,
             ReportControl {
+                native_session_present: None,
                 control_request: requested.request_id,
                 ownership_epoch: 1,
                 state: PauseState::Released,
@@ -808,6 +821,7 @@ fn native_interrupt_without_container_evidence_cannot_be_retried() {
             runner,
             cmd.id,
             ReportControl {
+                native_session_present: None,
                 control_request: pause.request_id,
                 ownership_epoch: 1,
                 state: PauseState::InterruptUnverified,

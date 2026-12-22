@@ -1127,6 +1127,11 @@ pub struct ReportTermination {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReportControl {
+    /// Runner observation after a successful session read and activity check.
+    /// Only a closed owner's confirmed missing session can release a native stop;
+    /// absence of this field never authorizes releasing a normal pause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_session_present: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof: Option<ContainmentProof>,
     pub control_request: RequestId,

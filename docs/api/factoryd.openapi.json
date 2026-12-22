@@ -39649,6 +39649,16 @@
       "protocol.ReportControl": {
         "type": "object",
         "properties": {
+          "native_session_present": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "proof": {
             "anyOf": [
               {

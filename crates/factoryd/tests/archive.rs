@@ -2076,6 +2076,7 @@ fn interrupted_native_session_requires_confirmation_archive_and_explicit_release
             first.runner_id,
             first.id,
             ReportControl {
+                native_session_present: None,
                 ownership_epoch: 1,
                 control_request: control.request_id,
                 proof: None,
