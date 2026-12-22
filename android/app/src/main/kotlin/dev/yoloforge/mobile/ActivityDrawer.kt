@@ -146,11 +146,11 @@ internal fun MainActivity.openFlyout() {
         renderAgentsMenu(agentsMenuActions!!, projectId, null)
         refreshProjectMenu(agentsMenuActions!!, projectId)
     }
-    sectionLabel(rows, "FACTORY")
+    sectionLabel(rows, "FACTORY", separated = true)
     navigationRow(rows, R.drawable.ic_hard_drives, "Infrastructure", selected == Section.INFRASTRUCTURE,
         0, Runnable { infrastructure() })
     navigationRow(rows, R.drawable.ic_chart_line, "Log", selected == Section.LOG, 0, Runnable { showLog() })
-    sectionLabel(rows, "AI PROVIDER")
+    sectionLabel(rows, "AI PROVIDER", separated = true)
     providerUsageMenuRows = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPaddingRelative(dp(13), 0, dp(10), 0)
@@ -158,7 +158,7 @@ internal fun MainActivity.openFlyout() {
     rows.addView(providerUsageMenuRows, LinearLayout.LayoutParams(-1, -2))
     renderProviderUsage()
     refreshProviderUsage()
-    sectionLabel(rows, "APP")
+    sectionLabel(rows, "APP", separated = true)
     navigationRow(rows, R.drawable.ic_gear, "App-Einstellungen", false, 0, Runnable { appSettings() })
     drawerFooter(rows)
 }
