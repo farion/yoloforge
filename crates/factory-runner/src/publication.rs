@@ -155,7 +155,8 @@ pub(crate) fn reviewed_repository(j: &Journal, record: &Record) -> Result<PathBu
 
 pub(crate) fn execution_workspace(j: &Journal, r: &Record, args: &Args, prepare: bool) -> Result<Workspace> {
     if factory_protocol::directs::is_chat(&r.command) {
-        return workspace::chat_workspace(&r.command);
+        return workspace::chat_workspace(j, &r.command,
+            args.workspace_root.as_deref().context("Workspace root missing")?);
     }
     if let Some(spec) = r.command.workspace_spec.as_ref().filter(|s| s.branch == factory_protocol::releases::AGENT_WORKSPACE) {
         return crate::releases::agent_workspace(spec);

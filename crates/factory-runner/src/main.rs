@@ -1003,8 +1003,8 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
             }
             if record.command.kind == CommandKind::PrepareWorkspace
                 && !factory_protocol::directs::uses_checkout(&record.command) {
-                // Automatic workspaces need their Git source. Chats bind the
-                // existing checkout instead and never enter this path.
+                // Intent workspaces need their pinned Git source. Chats resolve
+                // Runner main independently during agent startup.
                 project_sync::fetch_workspace_base(
                     client, args.id, registration, &record.command,
                     args.workspace_root.as_deref().expect("workspace root initialized"),
@@ -1054,7 +1054,18 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 CommandKind::CheckOpenCode => {
                     opencode_status(&args.opencode_registration).await.into()
                 }
-                CommandKind::PrepareWorkspace => setup::prepare(journal, &mut record, args, &startup).await,
+                CommandKind::PrepareWorkspace => {
+                    let provisioned = if factory_protocol::directs::uses_checkout(&record.command) {
+                        project_sync::ensure_chat_repository(client, registration, journal, &record.command,
+                            args.workspace_root.as_deref().expect("workspace root initialized")).await
+                    } else { Ok(()) };
+                    match provisioned {
+                        Ok(()) => setup::prepare(journal, &mut record, args, &startup).await,
+                        Err(error) => CommandOutput::WorkspaceError {
+                            workspace_error: format!("{error:#}").chars().take(240).collect(),
+                        },
+                    }
+                }
                 CommandKind::TargetGit => {
                     let (git_succeeded, git_summary) = tokio::task::block_in_place(|| target_git::execute(journal, &mut record, None));
                     CommandOutput::TargetGit { git_succeeded, git_summary }

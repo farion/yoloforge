@@ -56,7 +56,8 @@ pub async fn prepare(
 ) -> CommandOutput {
     if factory_protocol::directs::uses_checkout(&record.command) {
         let existing = (|| {
-            let workspace = workspace::chat_workspace(&record.command)?;
+            let workspace = workspace::chat_workspace(j, &record.command,
+                args.workspace_root.as_deref().context("Workspace root missing")?)?;
             if args.managed_opencode.is_some() {
                 crate::managed_opencode::validate_workspace(Path::new(&workspace.path))?;
             }
@@ -174,34 +175,50 @@ pub async fn prepare(
 mod tests {
     use super::*;
     #[tokio::test(flavor = "multi_thread")]
-    async fn chat_opens_existing_dirty_directory_without_git_preparation_or_artifacts() {
+    async fn chat_resolves_runner_main_and_preserves_changes_across_turns_and_restart() {
         use clap::Parser;
         use serde_json::json;
         let dir = tempfile::tempdir().unwrap();
-        let checkout = dir.path().join("checkout");
-        fs::create_dir(&checkout).unwrap();
-        // An intentionally unreadable Git repository would fail any implicit
-        // Git probe. Chat binding only needs the existing directory.
-        fs::write(checkout.join(".git"), "do not inspect or rewrite this Git state").unwrap();
-        fs::write(checkout.join("dirty.txt"), "uncommitted work").unwrap();
-        fs::write(checkout.join("opencode.json"), "{}").unwrap();
+        let root = dir.path().canonicalize().unwrap().join("runner root with spaces");
+        let project = ProjectId::new();
+        let cache = crate::project_sync::repo(&root, project);
+        crate::project_sync::init(&cache, "").unwrap();
+        let tree = workspace::git(&cache, &["mktree"]).unwrap();
+        let commit = workspace::git_env(&cache, &["commit-tree", &tree, "-m", "fixture"], &[
+            ("GIT_AUTHOR_NAME", "Test"), ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
+            ("GIT_COMMITTER_NAME", "Test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
+        ]).unwrap();
+        workspace::git(&cache, &["update-ref", "refs/heads/main", &commit]).unwrap();
         let runner = RunnerId::new();
         let journal = Journal::open(&dir.path().join("journal"), "http://127.0.0.1:1", runner).unwrap();
         let mut record = journal.receive(serde_json::from_value(json!({
             "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,
             "kind":"prepare_workspace","state":"accepted","created_unix_ms":1,
-            "workspace_spec":{"project_id":ProjectId::new(),"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
-                "base_branch":"not-the-current-branch","setup":{"runner_id":runner,
-                    "repository_source":"","repository_path":checkout,"service_registration":""}}
+            "workspace_spec":{"project_id":project,"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
+                "base_branch":"main"}
         })).unwrap()).unwrap();
-        let root = dir.path().join("must-not-be-created");
         let args = Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test",
             "--workspace-root",root.to_str().unwrap()]).unwrap();
         let output = prepare(&journal, &mut record, &args, &crate::startup::Updates::default()).await;
         let CommandOutput::Workspace { workspace } = output else { panic!("{output:?}"); };
-        assert_eq!(Path::new(&workspace.path).canonicalize().unwrap(), checkout.canonicalize().unwrap());
+        let checkout = root.join(".project-main").join(project.to_string());
+        assert_eq!(Path::new(&workspace.path).canonicalize().unwrap(), checkout);
+        assert_eq!(workspace::common_dir(&checkout).unwrap(), cache);
+        assert_eq!(workspace::git(&checkout, &["rev-parse", "HEAD"]).unwrap(), commit);
+        fs::write(checkout.join("staged.txt"), "staged work").unwrap();
+        workspace::git(&checkout, &["add", "staged.txt"]).unwrap();
+        fs::write(checkout.join("staged.txt"), "unstaged work").unwrap();
+        fs::write(checkout.join("dirty.txt"), "untracked work").unwrap();
+        fs::write(checkout.join("opencode.json"), "{}").unwrap();
+        workspace::git(&checkout, &["switch", "-c", "user-branch"]).unwrap();
+        let status = workspace::git(&checkout, &["status", "--porcelain"]).unwrap();
+        let index = fs::read(PathBuf::from(workspace::git(&checkout, &["rev-parse", "--absolute-git-dir"]).unwrap()).join("index")).unwrap();
+        let newer = workspace::git_env(&cache, &["commit-tree", &tree, "-p", &commit, "-m", "new shared base"], &[
+            ("GIT_AUTHOR_NAME", "Test"), ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
+            ("GIT_COMMITTER_NAME", "Test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
+        ]).unwrap();
+        workspace::git(&cache, &["update-ref", "refs/heads/main", &newer, &commit]).unwrap();
         assert!(workspace.base_commit.is_empty(), "Chat does not inspect or pin HEAD");
-        assert!(!root.exists());
         assert!(!workspace::has_plan(&journal, &record.command).unwrap(), "Chat creates no worktree plan");
         let mut command = record.command.clone();
         command.id = CommandId::new();
@@ -213,20 +230,10 @@ mod tests {
         assert_eq!(crate::publication::execution_workspace(&journal, &record, &args, true).unwrap(), workspace);
         assert!(record.checkpoint.is_none());
         assert!(record.publication_notice.is_none());
-        assert_eq!(fs::read_to_string(checkout.join(".git")).unwrap(), "do not inspect or rewrite this Git state");
-        assert_eq!(fs::read_to_string(checkout.join("dirty.txt")).unwrap(), "uncommitted work");
+        assert_eq!(fs::read_to_string(checkout.join("dirty.txt")).unwrap(), "untracked work");
         assert_eq!(fs::read_to_string(checkout.join("opencode.json")).unwrap(), "{}");
-        // Even a historical Runner-managed folder must no longer impose main
-        // branch admission. It is just an existing directory, never Git work.
-        let old_main = dir.path().join(".project-main").join("project");
-        fs::create_dir_all(&old_main).unwrap();
-        fs::write(old_main.join(".git"), "not a readable Git repository").unwrap();
-        let mut historical = record.command.clone();
-        historical.workspace_spec.as_mut().unwrap().setup.as_mut().unwrap().repository_path =
-            old_main.to_str().unwrap().into();
-        assert!(workspace::chat_workspace(&historical).is_ok(), "The current branch is not a Chat prerequisite");
         record.agent = Some(serde_json::from_value(json!({
-            "workspace":{"path":dir.path().join("factory-old-chat"),"branch":"factory/old-chat","base_commit":"old"},
+            "workspace":workspace,
             "endpoint":"http://127.0.0.1:1",
             "session_attempted":true,"prompt_attempted":true
         })).unwrap());
@@ -237,25 +244,32 @@ mod tests {
         next.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
             root_command_id:record.command.id, previous_command_id:record.command.id,
         });
-        assert_eq!(workspace::chat_workspace(&next).unwrap(), workspace,
-            "A historical Factory execution must not override the project checkout");
-        let current_checkout = dir.path().join("current-checkout");
-        fs::create_dir(&current_checkout).unwrap();
-        next.workspace_spec.as_mut().unwrap().setup.as_mut().unwrap().repository_path = current_checkout.to_str().unwrap().into();
-        // Continuations use current project configuration, never a predecessor's
-        // directory, Git branch or workspace plan.
-        fs::write(checkout.join(".git"), "user explicitly changed the branch").unwrap();
-        let current = workspace::chat_workspace(&next).unwrap();
-        assert_eq!(Path::new(&current.path).canonicalize().unwrap(), current_checkout.canonicalize().unwrap());
-        assert_eq!(current.branch, factory_protocol::directs::CHECKOUT_WORKSPACE);
-        assert!(current.base_commit.is_empty());
+        for personal in ["/personal/project", "C:/Users/project", r"\\?\C:\Users\project",
+            r"\\server\share\project", "relative/project"] {
+            next.workspace_spec.as_mut().unwrap().setup = Some(ProjectSetup {
+                runner_id: runner, repository_source: personal.into(), repository_path: personal.into(),
+                service_registration: String::new(), harness: None,
+            });
+            assert_eq!(workspace::chat_workspace(&journal, &next, &root).unwrap(), workspace);
+        }
+        drop(journal);
+        let journal = Journal::open(&dir.path().join("journal"), "http://127.0.0.1:1", runner).unwrap();
+        assert_eq!(workspace::chat_workspace(&journal, &next, &root).unwrap(), workspace);
+        assert_eq!(workspace::git(&checkout, &["symbolic-ref", "--short", "HEAD"]).unwrap(), "user-branch");
+        assert_eq!(workspace::git(&checkout, &["rev-parse", "HEAD"]).unwrap(), commit,
+            "Advancing the background cache must not advance the Chat's HEAD");
+        assert_eq!(workspace::git(&checkout, &["status", "--porcelain"]).unwrap(), status);
+        assert_eq!(fs::read(PathBuf::from(workspace::git(&checkout, &["rev-parse", "--absolute-git-dir"]).unwrap()).join("index")).unwrap(), index);
+        assert_eq!(fs::read_to_string(checkout.join("staged.txt")).unwrap(), "unstaged work");
         next.workspace_spec.as_mut().unwrap().branch = "factory/old-chat".into();
-        assert!(workspace::chat_workspace(&next).is_err(), "Chat cannot fall back to a Factory workspace");
+        assert!(workspace::chat_workspace(&journal, &next, &root).is_err(), "Chat cannot fall back to a Factory workspace");
         assert!(!record.archive.finished);
         assert!(!journal.has_conversation_archive(record.command.id));
-        fs::remove_dir_all(&checkout).unwrap();
-        assert!(workspace::chat_workspace(&record.command).is_err(), "Missing directory is not recreated");
-        assert!(!root.exists());
+        let other = ProjectId::new();
+        next.workspace_spec.as_mut().unwrap().branch = factory_protocol::directs::CHECKOUT_WORKSPACE.into();
+        next.workspace_spec.as_mut().unwrap().project_id = other;
+        assert!(workspace::chat_workspace(&journal, &next, &root).is_err(), "Never fall back to a personal checkout");
+        assert!(!root.join(".project-main").join(other.to_string()).exists());
     }
 
     #[test]

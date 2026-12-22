@@ -857,21 +857,61 @@ pub(crate) fn repository(
     .context("Mapped repository does not exist")
 }
 
-/// Bind only the existing directory. No Git probing, branch checks, fetch,
-/// worktree creation, index manipulation or cleanup belongs to a Chat.
-pub(crate) fn chat_workspace(command: &RunnerCommand) -> Result<Workspace> {
-    let spec = command.workspace_spec.as_ref().context("Chat checkout configuration missing")?;
-    ensure!(factory_protocol::directs::uses_checkout(command), "Chat requires the configured project checkout");
-    let mut workspace = Workspace {
-        path: spec.setup.as_ref().context("Chat checkout missing")?.repository_path.clone(),
+/// One durable main working directory per Runner project, not per Chat/turn.
+/// Existing files, index and HEAD are never updated by Chat startup.
+pub(crate) fn chat_workspace(journal: &Journal, command: &RunnerCommand, root: &Path) -> Result<Workspace> {
+    let spec = command.workspace_spec.as_ref().context("Chat project identity missing")?;
+    ensure!(factory_protocol::directs::uses_checkout(command), "Chat requires Runner main");
+    fs::create_dir_all(root)?;
+    let root = root.canonicalize()?;
+    let cache = crate::project_sync::repo(&root, spec.project_id);
+    let parent = root.join(".project-main");
+    let path = parent.join(spec.project_id.to_string());
+    let reference = format!("refs/heads/{}", spec.base_branch);
+    let repository = if cache.try_exists()? && (path.try_exists()?
+        || crate::project_sync::tip(&cache, &reference).is_some()) {
+        ensure!(cache.canonicalize()? == cache, "Runner repository path replaced");
+        cache
+    } else {
+        // Reuse journaled pre-sync repositories, never the personal setup or
+        // --repositories mapping. Migration must not discard their worktrees.
+        let directory = root.join(".repositories").join(spec.project_id.to_string());
+        let plan = Journal::repository_binding(&journal.db, &directory)?
+            .context("Runner-Projektrepository fehlt; Projektsynchronisierung prüfen")?;
+        ensure!(plan.ready && plan.path.starts_with(&directory)
+            && plan.path.canonicalize()? == plan.path, "Runner repository binding changed");
+        plan.path
+    };
+    ensure!(git(&repository, &["rev-parse", "--is-bare-repository"])? == "true",
+        "Runner project repository is not bare");
+    fs::create_dir_all(&parent)?;
+    ensure!(parent.canonicalize()? == parent, "Runner main directory replaced");
+    if fs::symlink_metadata(&path).is_ok() {
+        ensure!(path.canonicalize()? == path && path.is_dir(), "Runner main path replaced");
+        // Accept an existing main from the legacy managed repository even when
+        // background sync has since created the newer cache.
+        let common = common_dir(&path)?;
+        let legacy = Journal::repository_binding(&journal.db,
+            &root.join(".repositories").join(spec.project_id.to_string()))?;
+        ensure!(common == repository || legacy.as_ref().is_some_and(|plan|
+            plan.ready && plan.path == common
+                && common.starts_with(root.join(".repositories").join(spec.project_id.to_string()))),
+            "Runner main belongs to another repository");
+        ensure!(fs::canonicalize(git_checkout_root(&path)?)? == path,
+            "Runner main is not a checkout root");
+    } else {
+        git(&repository, &["check-ref-format", &reference])?;
+        // Detached at main on initial creation: background sync may advance the
+        // bare main ref without silently invalidating this directory's index.
+        // Later Chat starts never switch a branch or refresh this working tree.
+        git_bulk(&repository, &["worktree", "add", "--detach", "--", &git_path(&path)?, &reference])
+            .context("Runner-Main-Arbeitsverzeichnis konnte nicht bereitgestellt werden")?;
+    }
+    Ok(Workspace {
+        path: git_path(&path)?.into_owned(),
         branch: spec.branch.clone(),
         base_commit: String::new(),
-    };
-    let path = Path::new(&workspace.path);
-    ensure!(path.is_absolute(), "Chat-Projektpfad ist nicht absolut: {}", path.display());
-    ensure!(path.is_dir(), "Chat-Projektordner ist auf diesem Runner nicht erreichbar: {}", path.display());
-    workspace.path = git_path(&path.canonicalize()?)?.into_owned();
-    Ok(workspace)
+    })
 }
 
 pub fn existing(
@@ -988,6 +1028,64 @@ mod tests {
             self.journal.workspace_plan(&command.stream_id.to_string()).unwrap().unwrap()
         }
     }
+    #[test]
+    fn chat_reuses_journaled_main_after_sync_cache_appears_and_preserves_other_workspaces() {
+        let f = Fixture::new();
+        let intent = f.command();
+        let intent_workspace = f.prepare(&intent).unwrap();
+        fs::write(Path::new(&intent_workspace.path).join("keep"), "intent work").unwrap();
+        fs::write(f.repository.join("personal"), "personal work").unwrap();
+        let root = f.root.canonicalize().unwrap();
+        let mut command = f.command();
+        let repository = root.join(".repositories").join(f.project.to_string()).join(command.id.to_string());
+        fs::create_dir_all(repository.parent().unwrap()).unwrap();
+        git(&root, &["clone", "--bare", "--no-hardlinks", "--no-tags",
+            &git_path(&f.repository).unwrap(), &git_path(&repository).unwrap()]).unwrap();
+        command.workspace_spec.as_mut().unwrap().setup = Some(ProjectSetup {
+            runner_id: f.runner, repository_source: "factory:managed".into(), repository_path: String::new(),
+            service_registration: String::new(), harness: None,
+        });
+        let mut record = f.journal.receive(command.clone()).unwrap();
+        record.repository = Some(crate::managed::Plan {
+            source: "factory:managed".into(), branch: "main".into(), path: repository.clone(),
+            attempted: true, ready: true, create_local: false,
+        });
+        f.journal.bind_repository(&record).unwrap();
+        command.workspace_spec.as_mut().unwrap().branch = factory_protocol::directs::CHECKOUT_WORKSPACE.into();
+        command.workspace_spec.as_mut().unwrap().setup = None;
+        // Even a partially downloaded sync cache must not hide a ready legacy repository.
+        let cache = crate::project_sync::repo(&root, f.project);
+        crate::project_sync::init(&cache, "").unwrap();
+        let main = chat_workspace(&f.journal, &command, &root).unwrap();
+        assert_eq!(common_dir(Path::new(&main.path)).unwrap(), repository);
+        fs::write(Path::new(&main.path).join("file.txt"), "chat work").unwrap();
+        crate::project_sync::fetch(&cache, &repository, "refs/heads/main:refs/heads/main").unwrap();
+        assert_eq!(chat_workspace(&f.journal, &command, &root).unwrap(), main);
+        assert_eq!(fs::read_to_string(Path::new(&main.path).join("file.txt")).unwrap(), "chat work");
+        assert_eq!(fs::read_to_string(Path::new(&intent_workspace.path).join("keep")).unwrap(), "intent work");
+        assert_eq!(fs::read_to_string(f.repository.join("personal")).unwrap(), "personal work");
+        assert!(git(&repository, &["tag", "--list"]).unwrap().is_empty());
+        assert!(git(&cache, &["tag", "--list"]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn chat_never_adopts_or_overwrites_an_occupied_main_directory() {
+        let f = Fixture::new();
+        fs::create_dir_all(&f.root).unwrap();
+        let root = f.root.canonicalize().unwrap();
+        let cache = crate::project_sync::repo(&root, f.project);
+        crate::project_sync::init(&cache, "").unwrap();
+        crate::project_sync::fetch(&cache, &f.repository, "refs/heads/main:refs/heads/main").unwrap();
+        let path = root.join(".project-main").join(f.project.to_string());
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("keep"), "existing changes").unwrap();
+        let mut command = f.command();
+        command.workspace_spec.as_mut().unwrap().branch = factory_protocol::directs::CHECKOUT_WORKSPACE.into();
+        assert!(chat_workspace(&f.journal, &command, &root).is_err());
+        assert_eq!(fs::read_to_string(path.join("keep")).unwrap(), "existing changes");
+        assert!(!path.join(".git").exists());
+    }
+
     #[test]
     fn draft_discard_removes_only_the_verified_linked_worktree_and_is_replayable() {
         let f = Fixture::new();
