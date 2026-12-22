@@ -27,6 +27,6 @@ private val yoloColors = darkColorScheme(
 @Composable
 internal fun YoloTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = yoloColors) {
-        CompositionLocalProvider(LocalContentColor provides Color(FactoryStyle.TEXT), content = content)
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content = content)
     }
 }
