@@ -182,8 +182,10 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         if (role == "idle") {
             flushTools()
             if (turnOutcome(message) != null) {
-                val target = turnFooter ?: TranscriptFooterView(context, "").also { addLogBlock(it) }
-                target.markOutcome(turnOutcome(message))
+                if (!TranscriptNoticeProjection.isInterruption(message.opt("error"))) {
+                    val target = turnFooter ?: TranscriptFooterView(context, "").also { addLogBlock(it) }
+                    target.markOutcome(turnOutcome(message))
+                }
                 if (!message.isNull("error")) failure(message.opt("error"), R.string.open_code_turn_failed)
             } else addLogBlock(mono(message.toString(), MUTED))
             turnFooter = null
@@ -323,7 +325,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
                 view.tag = blockKey()
                 turnFooter = view
                 if (turnOutcome(marker) != null) {
-                    view.markOutcome(turnOutcome(marker))
+                    if (!TranscriptNoticeProjection.isInterruption(marker?.opt("error"))) view.markOutcome(turnOutcome(marker))
                     turnFooter = null
                 }
             }

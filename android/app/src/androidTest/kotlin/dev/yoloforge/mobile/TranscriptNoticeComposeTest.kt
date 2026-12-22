@@ -121,10 +121,19 @@ class TranscriptNoticeComposeTest {
                     if (interrupted) R.string.open_code_turn_interrupted
                     else if (index == 0) R.string.open_code_model_request_failed else R.string.open_code_turn_failed,
                 )
-                val line = noticeLine(heading, detail)
+                val line = if (interrupted) heading else noticeLine(heading, detail)
                 assertEquals(Color(if (interrupted) FactoryStyle.MUTED else FactoryStyle.RED), layout(line).layoutInput.style.color)
                 assertEquals(1, layout(line).lineCount)
                 compose.onNodeWithText(context.getString(R.string.open_code_details)).assertDoesNotExist()
+                if (interrupted) {
+                    compose.onNodeWithText(detail).assertDoesNotExist()
+                    compose.onNode(hasText(heading) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+                        .assertDoesNotExist()
+                } else {
+                    compose.onNodeWithText(line).performClick()
+                    compose.onNodeWithText("type: provider.transport", substring = true).assertExists()
+                    compose.onNodeWithText(context.getString(R.string.open_code_close_technical_details)).performClick()
+                }
                 compose.runOnIdle { assertEquals(++expectedMounts, mountedMessages) }
             }
         }

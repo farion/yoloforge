@@ -142,6 +142,10 @@ pub(super) fn turn_outcome(value: &Value) -> Option<&str> {
 }
 
 pub(super) fn turn_icon(ui: &mut egui::Ui,value: &Value) -> bool {
+    // The interruption notice already supplies the complete one-line status.
+    if turn_outcome(value) == Some("interrupted") && value["error"]["message"] == "Step interrupted" {
+        return true;
+    }
     let (icon,label,color)=match turn_outcome(value) {
         Some("succeeded")=>(egui_phosphor::regular::CHECK_CIRCLE,crate::tr!("Turn beendet"),MUTED),
         Some("failed")=>(egui_phosphor::regular::WARNING_CIRCLE,crate::tr!("Turn fehlgeschlagen"),RED),
@@ -176,13 +180,11 @@ pub(super) fn retry(ui: &mut egui::Ui, value: &Value, attempt: u64, detail: &str
 pub(super) fn failure(ui: &mut egui::Ui, error: &Value, _id: &str, heading: &str) {
     // OpenCode records an intentional step interruption in `error` too.
     // Match its native UI contract exactly; transport/provider failures remain errors.
-    let interrupted = error["message"].as_str() == Some("Step interrupted");
-    let (heading, color) = if interrupted {
-        (crate::tr!("Turn unterbrochen"), MUTED)
-    } else {
-        (heading, RED)
-    };
-    notice(ui, heading, &design_error_line(error), color, error);
+    if error["message"].as_str() == Some("Step interrupted") {
+        ui.label(RichText::new(crate::tr!("Unterbrochen")).monospace().color(MUTED));
+        return;
+    }
+    notice(ui, heading, &design_error_line(error), RED, error);
 }
 
 fn notice(ui: &mut egui::Ui, heading: &str, detail: &str, color: Color32, payload: &Value) {
@@ -441,11 +443,19 @@ mod tests {
                 let text = painted(|ui| {message(ui,&mut app,command,&entry,false);},egui::vec2(820.0,720.0));
                 let has = |label: &str, color| text.iter().any(|t| t.galley.text().starts_with(label)
                     && t.galley.job.sections.iter().all(|section|section.format.color == color));
-                assert_eq!(has(crate::tr!("Turn unterbrochen"),MUTED),interrupted);
+                assert_eq!(has(crate::tr!("Unterbrochen"),MUTED),interrupted);
                 assert_eq!(has(crate::tr!("Modellanfrage fehlgeschlagen"),RED)
                     || has(crate::tr!("Turn fehlgeschlagen"),RED),!interrupted);
-                assert!(text.iter().any(|t|t.galley.text().contains(detail)));
+                assert_eq!(text.iter().any(|t|t.galley.text().contains(detail)),!interrupted);
                 assert!(!text.iter().any(|t|t.galley.text() == crate::tr!("OpenCode-Details")));
+                if interrupted {
+                    let lines: Vec<_> = text.iter().map(|t|t.galley.text()).collect();
+                    assert_eq!(lines, if entry.message["content"].as_array().is_some_and(|v| !v.is_empty()) {
+                        vec!["Reply", crate::tr!("Unterbrochen")]
+                    } else {
+                        vec![crate::tr!("Unterbrochen")]
+                    });
+                }
             }
         }
     }

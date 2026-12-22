@@ -46,7 +46,9 @@ internal class TranscriptNoticeView(context: Context) : AbstractComposeView(cont
 
     fun textBlocks(): List<String> {
         val state = notice ?: return emptyList()
-        return listOf(noticeLine(context.getString(state.title, *state.titleArguments.toTypedArray()),
+        val heading = context.getString(state.title, *state.titleArguments.toTypedArray())
+        if (state.interrupted) return listOf(heading)
+        return listOf(noticeLine(heading,
             state.detail ?: context.getString(R.string.open_code_execution_failed)))
     }
 
@@ -89,6 +91,10 @@ internal class TranscriptNoticeView(context: Context) : AbstractComposeView(cont
 @Composable
 internal fun TranscriptNoticeScreen(state: TranscriptNotice) {
     val heading = stringResource(state.title, *state.titleArguments.toTypedArray())
+    if (state.interrupted) {
+        SelectionContainer { NoticeText(heading, state.color) }
+        return
+    }
     var technical by remember(state) { mutableStateOf<String?>(null) }
     Text(
         noticeLine(heading, state.detail ?: stringResource(R.string.open_code_execution_failed)),

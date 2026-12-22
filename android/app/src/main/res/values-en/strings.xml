@@ -95,7 +95,7 @@
     <string name="open_code_model_request_failed">Model request failed</string>
     <string name="open_code_turn_failed">Turn failed</string>
     <string name="open_code_turn_completed">Turn completed</string>
-    <string name="open_code_turn_interrupted">Turn interrupted</string>
+    <string name="open_code_turn_interrupted">Interrupted</string>
     <plurals name="open_code_commands">
         <item quantity="one">%d command</item>
         <item quantity="other">%d commands</item>
