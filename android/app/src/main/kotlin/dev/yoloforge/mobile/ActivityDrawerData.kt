@@ -65,7 +65,7 @@ internal fun MainActivity.renderIntentsMenu(navigation: JSONObject?) {
 }
 
 internal fun MainActivity.renderAgentsMenu(buttons: AgentNavigationView, project: String?, agents: JSONObject?) {
-    val roles = listOf("engineer", "merger", "orchestrator", "memorizer", "supervisor")
+    val roles = listOf("merger", "orchestrator", "memorizer", "supervisor")
     val sessions = records(agents?.optJSONArray("sessions"))
     buttons.agents = buttons.agents.mapIndexed { index, agent ->
         agent.copy(working = navigationAgentWorking(online, project == projectId, roles[index], sessions))

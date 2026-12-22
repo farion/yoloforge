@@ -1744,13 +1744,6 @@ impl App {
     }
 
     fn open_session_view(&mut self, project: ProjectId, root: CommandId, execution: Option<CommandId>) {
-        if self.snapshot.as_ref().is_some_and(|s| !s.session_closures.iter().any(|closed| closed.root_command_id==root)
-            && (s.directs.iter().any(|d| d.project_id==project && d.release_agent && d.root_command_id==Some(root))
-                || s.commands.iter().any(|c|c.session_root()==root && command_project(s,c)==Some(project)
-                    && c.agent_spec.as_ref().is_some_and(|a|a.role==factory_protocol::releases::AGENT_ROLE)))) {
-            crate::releases::open_engineer(self,project);
-            return;
-        }
         if self.snapshot.as_ref().is_some_and(|s|s.server_capabilities.iter()
             .any(|c|c==factory_protocol::desktop_reads::CAPABILITY)) && self.session_context_loading.insert(root) {
             self.backend.session_context(root,None);

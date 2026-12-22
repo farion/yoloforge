@@ -32,7 +32,7 @@ const TURNS: &str = "SELECT {role} AS role,
     WHERE s.project_id=$1 AND c.kind='run_agent' AND (
         a.role IN ('orchestrator','orchestrator-question','memorizer','orchestrator-memory','supervisor')
         OR (a.role='merger' AND c.runner_id=$2 AND NOT a.direct_merge_prompt)
-        OR a.role='release-agent')";
+         )";
 
 const SESSION_HEADS: &str = "SELECT * FROM ({turns}) turns
     WHERE turn=1 AND NOT EXISTS(SELECT 1 FROM project_agent_session_deletions d WHERE d.root_id=turns.root AND d.complete)";
@@ -160,12 +160,9 @@ impl Store {
     }
 
     pub fn delete_project_agent_sessions(&self, project: ProjectId, role: &str, body: DeleteSessions) -> Result<()> {
-        if !matches!(role, "orchestrator" | "merger" | "memorizer" | "supervisor" | "engineer") { return Err(StoreError::NotFound); }
+        if !matches!(role, "orchestrator" | "merger" | "memorizer" | "supervisor") { return Err(StoreError::NotFound); }
         self.mutate(body.request_id, &format!("project.agent.cleanup/{project}/{role}"), &body, |tx| {
             super::relational::load_project(tx, project)?;
-            if role == "engineer" {
-                return super::factory_engineer::reset(tx,project,body.request_id);
-            }
             if role == "merger" {
                 super::project_merger::require_idle_cleanup(tx, project)?;
             }
@@ -237,13 +234,9 @@ impl Store {
 
 #[test]
 fn stateless_engineer_session_reset_preserves_history_and_has_no_publication_gate() {
-    let source=include_str!("factory_engineer.rs");
-    let reset=source.split("pub(super) fn reset(").nth(1).unwrap().split("impl Store").next().unwrap();
-    assert!(reset.contains("agent_policy::stop_with_reason"));
-    assert!(reset.contains("sessions::write_closure"));
-    assert!(reset.contains("ClosureConflict::Keep"));
-    assert!(reset.contains("remove_direct_prompts"));
-    assert!(reset.contains("directs::reset_engineer_session"));
+    let reset=include_str!("retired_engineer.rs").split("#[test]").next().unwrap();
+    assert!(reset.contains("phase: AgentPhase::Interrupted"));
+    assert!(reset.contains("work::save_command"));
     for forbidden in ["archive_messages","project_releases","project_integrations","fs::remove","project_agent_session_deletions"] {
         assert!(!reset.contains(forbidden),"{forbidden}");
     }
@@ -280,7 +273,7 @@ fn stateless_engineer_cleanup_uses_original_checkout_receipt_for_existing_jobs()
 
 #[test]
 fn stateless_engineer_cleanup_does_not_depend_on_the_current_stream_or_hide_pending_jobs() {
-    assert!(TURNS.contains("OR a.role='release-agent'"));
+    assert!(!TURNS.contains("OR a.role='release-agent'"), "The retired Engineer is not an agent entry");
     assert!(!TURNS.contains("d.stream_id=s.id"));
     assert!(DELETE_SCOPE.contains("d.state='open'"));
     assert!(DELETE_SCOPE.contains("direct_pending_turns p WHERE p.direct_id=d.id"));

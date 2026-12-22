@@ -125,10 +125,9 @@ internal fun MainActivity.openFlyout() {
         val agentProject = projectId!!
         val roles = listOf("orchestrator", "memorizer", "supervisor").mapNotNull { key -> PROJECT_AGENTS.firstOrNull { it?.key == key } }
         agentsMenuActions = AgentNavigationView(this).apply {
-            agents = listOf(NavigationAgent("Engineer", R.drawable.ic_hard_hat),
-                NavigationAgent("Integrator", R.drawable.ic_plugs_connected)) +
+            agents = listOf(NavigationAgent("Integrator", R.drawable.ic_plugs_connected)) +
                 roles.map { NavigationAgent(requireNotNull(it.name), it.icon) }
-            val actions = listOf<() -> Unit>({ openProjectEngineer(agentProject) }, { projectMerger(agentProject) }) +
+            val actions = listOf<() -> Unit>({ projectMerger(agentProject) }) +
                 roles.map { role -> { openNavigationAgent(agentProject, role) } }
             open = { index -> actions[index]() }
         }

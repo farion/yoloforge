@@ -61,7 +61,7 @@ private fun MainActivity.renderOverview(
             Runnable { overview(reopenMenu) })
     ) return
     val header = sectionScreen("Overview", false, find("projects", projectId))
-    projectEngineerHeader(header)
+    newChatHeader(header)
     if (reopenMenu) frame!!.post(Runnable { if ("Overview" == screenTitle) openFlyout() })
     val projectMetadata =
         IntentFlow.child(IntentFlow.child(snapshot, "_project_picker"), projectId)
@@ -73,7 +73,7 @@ private fun MainActivity.renderOverview(
         val message = getString(R.string.overview_missing_validation)
         val action = getString(R.string.overview_create_validation)
         collectionContent(labels = listOf(message, action)) {
-            OverviewValidationNotice(message, action) { openProjectEngineer(projectId) }
+            OverviewValidationNotice(message, action) { createDirect() }
         }
     }
     val count: Int = OVERVIEW_STAGES.size

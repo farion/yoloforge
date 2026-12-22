@@ -3376,7 +3376,7 @@ fn engineer_history_tab_reuses_the_direct_composer_while_busy() {
         root_command_id: Some(root), current_command_id: Some(command.id), preparation_failed: false,
     };
     app.open_session(project, root);
-    assert!(app.tabs.is_empty(),"A missing Direct must resolve through the Engineer endpoint, not a read-only session tab");
+    assert_eq!(app.tabs.len(), 1, "Historical Engineer sessions remain readable without opening a new Engineer");
     Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.push(direct.clone());
     app.open_direct(&direct);
     assert_eq!(app.tabs.len(), 1);
@@ -5186,7 +5186,7 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
     let card = |role: &'static str| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-card", role)))).unwrap();
     for (role, icon) in [("Orchestrator", icons::FUNNEL_SIMPLE), ("Implementer", icons::PENCIL_SIMPLE),
         ("Reviewer", icons::SHIELD_CHECK), ("Integrator", icons::PLUGS_CONNECTED), ("Memorizer", icons::TRAY),
-        ("Supervisor", icons::PULSE), ("Engineer", icons::HARD_HAT), ("Chats", icons::TERMINAL_WINDOW)] {
+        ("Supervisor", icons::PULSE), ("Chats", icons::TERMINAL_WINDOW)] {
         assert!(text.iter().any(|label| label == role), "missing tile: {role}");
         assert!(text.iter().any(|label| label == icon), "missing icon: {role}");
     }
@@ -5238,13 +5238,13 @@ fn agent_navigation_activity_tracks_each_role_and_ignores_waiting_sessions() {
     app.online = false;
     let _ = ctx.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            assert_eq!(crate::project_agents::navigation_working(&mut app, ui), [false; 5]);
+            assert_eq!(crate::project_agents::navigation_working(&mut app, ui), [false; 4]);
         });
     });
 }
 
 #[test]
-fn agent_navigation_opens_engineer_and_integrator_without_switching_the_page() {
+fn agent_navigation_excludes_engineer_and_opens_integrator_without_switching_the_page() {
     use factory_protocol::directs::{Direct, DirectState};
     use factory_protocol::project_agents::{AgentSession, ProjectAgents};
     let mut app = fixture();
@@ -5270,7 +5270,7 @@ fn agent_navigation_opens_engineer_and_integrator_without_switching_the_page() {
     let sync: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-project-navigation", Page::Synchronization)))).unwrap();
     assert!(agents.top() > sync.bottom());
     let sidebar: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-sidebar-panel"))).unwrap();
-    let buttons = ["Engineer", "Integrator", "Orchestrator", "Memorizer", "Supervisor"].map(|name|
+    let buttons = ["Integrator", "Orchestrator", "Memorizer", "Supervisor"].map(|name|
         ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-navigation", name)))).unwrap());
     assert!(buttons.iter().all(|rect| rect.top() > agents.bottom()
         && rect.top() == buttons[0].top() && rect.size() == buttons[0].size()
@@ -5281,26 +5281,19 @@ fn agent_navigation_opens_engineer_and_integrator_without_switching_the_page() {
         _ => None,
     }).expect("Agent navigation label is painted");
     assert!((buttons[0].left() - label_left).abs() < 1.0);
-    assert!((buttons[4].right() - agents.right()).abs() < 1.0);
-    assert!(buttons[0].width() < agents.width() / 5.0);
+    assert!((buttons[3].right() - agents.right()).abs() < 1.0);
+    assert!(buttons[0].width() < agents.width() / 4.0);
     assert_eq!(buttons[0].height(), 32.0);
-    let engineer: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-agent-navigation", "Engineer")))).unwrap();
+    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-navigation", "Engineer")))).is_none());
     let integrator: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-agent-navigation", "Integrator")))).unwrap();
-    assert_eq!(engineer.size(), integrator.size());
-    assert!(engineer.right() < integrator.left());
-    let _ = draw(&mut app, click_events(engineer.center()));
+    let _ = draw(&mut app, click_events(integrator.center()));
     assert_eq!(app.tabs.len(), 1);
-    assert_eq!(app.tabs[0].direct_id, Some(direct.id));
+    assert!(app.tabs[0].merger);
+    assert_eq!(app.active_tab, 1);
     assert_eq!(app.page(), Page::Overview);
     let _ = draw(&mut app, vec![]);
     let _ = draw(&mut app, click_events(integrator.center()));
-    assert_eq!(app.tabs.len(), 2);
-    assert!(app.tabs[1].merger);
-    assert_eq!(app.active_tab, 2);
-    assert_eq!(app.page(), Page::Overview);
-    let _ = draw(&mut app, vec![]);
-    let _ = draw(&mut app, click_events(integrator.center()));
-    assert_eq!(app.tabs.len(), 2);
+    assert_eq!(app.tabs.len(), 1);
     for (role, name) in [("orchestrator", "Orchestrator"), ("memorizer", "Memorizer"), ("supervisor", "Supervisor")] {
         let root = CommandId::new();
         crate::project_agents::set_test_data(&mut app, ProjectAgents {
@@ -5316,7 +5309,7 @@ fn agent_navigation_opens_engineer_and_integrator_without_switching_the_page() {
 }
 
 #[test]
-fn engineer_entrypoints_reuse_the_direct_not_the_agents_cached_session() {
+fn retired_engineer_is_absent_from_agent_cards_even_with_cached_sessions() {
     use factory_protocol::directs::{Direct, DirectState};
     use factory_protocol::project_agents::{AgentSession, ProjectAgents};
     let mut app=fixture();
@@ -5330,8 +5323,6 @@ fn engineer_entrypoints_reuse_the_direct_not_the_agents_cached_session() {
     crate::project_agents::set_test_data(&mut app,ProjectAgents {sessions:vec![AgentSession {
         role:"engineer".into(),root:stale,latest:stale,state:"succeeded".into(),created_unix_ms:0,
     }],..Default::default()});
-    crate::releases::open_engineer(&mut app,project);
-    app.tabs[0].follow=false;
     app.set_page(Page::ProjectActivity);
     app.active_tab=0;
     let ctx=app.backend.context().clone();
@@ -5340,34 +5331,12 @@ fn engineer_entrypoints_reuse_the_direct_not_the_agents_cached_session() {
         events,..Default::default()
     },|ctx|app.draw_shell(ctx));
     let _=draw(&mut app,vec![]);
-    let card=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-card","engineer")))).unwrap();
-    let _=draw(&mut app,click_events(card.center()));
-    assert_eq!(app.tabs.len(),1);
-    assert_eq!(app.tabs[0].root,root);
-    assert_eq!(app.tabs[0].direct_id,Some(direct.id));
-    assert!(!app.tabs[0].follow);
+    assert!(ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-card","engineer")))).is_none());
+    assert!(app.tabs.is_empty());
     let mut text=vec![];
     for shape in draw(&mut app,vec![]).shapes {shape_text(&shape.shape,&mut text);}
-    assert!(ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-agent-session-choose"))).is_some());
-    assert!(ctx.data(|d|d.get_temp::<(egui::Rect,bool)>(egui::Id::new("test-agent-session-delete"))).is_some());
-    let delete=ctx.data(|d|d.get_temp::<(egui::Rect,bool)>(egui::Id::new("test-agent-session-delete"))).unwrap().0;
-    let path=format!("/v1/projects/{project}/agents/engineer/reset");
-    let _=draw(&mut app,click_events(delete.center()));
-    let _=draw(&mut app,vec![]);
-    let _=draw(&mut app,vec![egui::Event::Key {key:egui::Key::Escape,physical_key:None,
-        pressed:true,repeat:false,modifiers:egui::Modifiers::NONE}]);
-    assert!(!app.settings.pending.iter().any(|r|r.path==path));
-    assert_eq!(app.tabs[0].root,root);
-    let _=draw(&mut app,vec![egui::Event::Key {key:egui::Key::Escape,physical_key:None,
-        pressed:false,repeat:false,modifiers:egui::Modifiers::NONE}]);
-    let _=draw(&mut app,vec![]);
-    let delete=ctx.data(|d|d.get_temp::<(egui::Rect,bool)>(egui::Id::new("test-agent-session-delete"))).unwrap().0;
-    let _=draw(&mut app,click_events(delete.center()));
-    let _=draw(&mut app,vec![]);
-    let _=draw(&mut app,vec![]);
-    let confirm=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-agent-session-confirm-cleanup"))).unwrap();
-    let _=draw(&mut app,click_events(confirm.center()));
-    assert!(app.settings.pending.iter().any(|r|r.path==path && r.method=="POST"));
+    assert!(!text.iter().any(|text| text == "Engineer"));
+    assert!(!app.settings.pending.iter().any(|r|r.path.contains("/agents/engineer/")));
 }
 
 #[test]
@@ -5397,7 +5366,6 @@ fn engineer_survives_partial_snapshots_and_ignores_delayed_pre_clear_roots() {
     partial.directs=vec![stale];
     app.backend.emit_for_test(Event::Snapshot(Ok(partial)));
     app.receive();
-    crate::releases::open_engineer(&mut app,project);
     assert_eq!(app.tabs.len(),1);
     assert_eq!(app.tabs[0].root,direct.id);
     assert_eq!(app.snapshot.as_ref().unwrap().directs[0].root_command_id,None);
@@ -5408,15 +5376,14 @@ fn agent_cleanup_rejections_are_visible_and_preserve_the_conversation() {
     use crate::app::ToastKind;
     use crate::backend::{Event, Failure};
     use factory_protocol::project_agents::DeleteSessions;
-    for role in ["engineer", "merger", "orchestrator", "memorizer", "supervisor"] {
+    for role in ["merger", "orchestrator", "memorizer", "supervisor"] {
         let mut app = fixture();
         let project = app.settings.project.unwrap();
         let root = CommandId::new();
         app.push_session_tab(project, root, role.into(), None);
         let error = "Factory HTTP 403: Projektzugriff verweigert.";
-        let action=if role=="engineer" {"reset"} else {"cleanup"};
         let request = app.write("Cleanup", "POST",
-            format!("/v1/projects/{project}/agents/{role}/{action}"),
+            format!("/v1/projects/{project}/agents/{role}/cleanup"),
             serde_json::json!(DeleteSessions { request_id: RequestId::new() }));
         app.backend.emit_for_test(Event::Request(request,
             Err(Failure { message: error.into(), uncertain: false })));
@@ -5436,8 +5403,8 @@ fn agent_cleanup_transport_failure_keeps_the_saved_request_for_automatic_retry()
     use factory_protocol::project_agents::DeleteSessions;
     let mut app = fixture();
     let project = app.settings.project.unwrap();
-    let request = app.write("Neue Engineer-Session", "POST",
-        format!("/v1/projects/{project}/agents/engineer/reset"),
+    let request = app.write("Integrator-Verlauf leeren", "POST",
+        format!("/v1/projects/{project}/agents/merger/cleanup"),
         serde_json::json!(DeleteSessions { request_id: RequestId::new() }));
     let notices = app.notices.len();
     app.backend.emit_for_test(Event::Request(request,
@@ -5568,7 +5535,7 @@ fn agents_dashboard_wraps_into_fewer_columns_at_narrow_widths() {
         })
     };
     let card = |role: &'static str| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-card", role)))).unwrap();
-    let roles = ["orchestrator", "implementer", "reviewer", "merger", "memorizer", "supervisor", "engineer", "direct"];
+    let roles = ["orchestrator", "implementer", "reviewer", "merger", "memorizer", "supervisor", "direct"];
     for (width, columns) in [(360.0, 1), (500.0, 2), (760.0, 3)] {
         let output = draw(&mut app, width, vec![]);
         let rects = roles.map(card);
@@ -5582,9 +5549,9 @@ fn agents_dashboard_wraps_into_fewer_columns_at_narrow_widths() {
                 Some(text.pos + text.galley.mesh_bounds.center().to_vec2()),
             _ => None,
         }).collect();
-        assert_eq!(keyboards.len(), 3);
+        assert_eq!(keyboards.len(), 2);
         let inset = f32::from(design::FLOW_CARD_INSET);
-        for role in ["implementer", "engineer", "direct"] {
+        for role in ["implementer", "direct"] {
             let rect = card(role);
             let marker = keyboards.iter().find(|&&point| rect.contains(point)).expect(role);
             assert!((rect.right() - marker.x - inset - 9.0).abs() < 1.0);

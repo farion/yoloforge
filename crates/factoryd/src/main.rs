@@ -137,9 +137,7 @@ async fn main() -> Result<()> {
     );
     let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut merger = tokio::spawn(factory_sessions::run(store.clone(),opencode.execution_client()?,
-        format!("http://127.0.0.1:{}",listener.local_addr()?.port()),stopping.clone(),args.claude_agent_config_dir.clone(),gateway.clone(),mcp_gateway.clone(),false,opencode.configuration_directory()));
-    let mut engineer = tokio::spawn(factory_sessions::run(store.clone(),opencode.execution_client()?,
-        format!("http://127.0.0.1:{}",listener.local_addr()?.port()),stopping.clone(),args.claude_agent_config_dir.clone(),gateway.clone(),mcp_gateway.clone(),true,opencode.configuration_directory()));
+        format!("http://127.0.0.1:{}",listener.local_addr()?.port()),stopping.clone(),args.claude_agent_config_dir.clone(),gateway.clone(),mcp_gateway.clone(),opencode.configuration_directory()));
     let push = push_config
         .map(|config| tokio::spawn(factoryd::push::run(store.clone(), config, stopping.clone())));
     let supervisor_store = store.clone();
@@ -305,10 +303,6 @@ async fn main() -> Result<()> {
             eprintln!("Factory Merger execution stopped: {result:?}");
             Err(std::io::Error::other("Factory Merger execution stopped"))
         },
-        result = &mut engineer => {
-            eprintln!("Factory Engineer execution stopped: {result:?}");
-            Err(std::io::Error::other("Factory Engineer execution stopped"))
-        },
     };
     stopping.store(true, std::sync::atomic::Ordering::Relaxed);
     opencode.shutdown().await;
@@ -316,7 +310,6 @@ async fn main() -> Result<()> {
     // Aborting only the async wrapper would leave a database-owning worker alive.
     let _ = supervisor.await;
     if !merger.is_finished() {let _ = merger.await;}
-    if !engineer.is_finished() {let _ = engineer.await;}
     let _ = purge_worker.await;
     let _ = token_worker.await;
     let _ = observation_worker.await;

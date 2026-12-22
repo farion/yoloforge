@@ -48,7 +48,7 @@ fn stateless_engineer_cleanup_and_worker_share_canonical_publication_sources() {
     assert!(ENGINEER_PUBLICATION_FACTS.ends_with("ORDER BY c.rowid"));
     let source=include_str!("project_agents.rs").split("pub fn delete_project_agent_sessions").nth(1).unwrap()
         .split("pub fn next_project_agent_session_deletion").next().unwrap();
-    assert!(source.contains("factory_engineer::reset(tx,project,body.request_id)"));
+    assert!(!source.contains("factory_engineer::reset(tx,project,body.request_id)"));
     assert!(ENGINEER_PUBLICATION_FACTS.contains("c.runner_id<>$3"),
         "A native Factory conversation never waits for legacy Runner publication");
 }
@@ -121,15 +121,15 @@ fn stateless_validate_script_presence_comes_from_the_requested_commit_not_workin
     assert_eq!(validation_script(repository.path(), "invalid"), None);
 }
 
-fn engineer_validation_reader(runner:RunnerId,command:&RunnerCommand,owner:&Workstream) -> bool {
+fn chat_validation_reader(runner:RunnerId,command:&RunnerCommand,owner:&Workstream) -> bool {
     command.runner_id==runner && owner.runner_id==runner && command.stream_id==owner.id
         && command.ownership_epoch==owner.ownership_epoch && command.state==CommandState::Accepted
         && command.kind==CommandKind::RunAgent
-        && command.agent_spec.as_ref().is_some_and(|spec|spec.role==factory_protocol::releases::AGENT_ROLE)
+        && command.agent_spec.as_ref().is_some_and(|spec|spec.role==factory_protocol::directs::ROLE)
 }
 
 #[test]
-fn stateless_engineer_validation_history_is_bound_to_the_active_owned_command() {
+fn stateless_chat_validation_history_is_bound_to_the_active_owned_command() {
     let runner=RunnerId::new();
     let owner=Workstream {id:StreamId::new(),project_id:ProjectId::new(),runner_id:runner,
         ownership_epoch:3,revision:Revision(1),checkpoint:None,goal:String::new(),branch:String::new(),
@@ -138,18 +138,20 @@ fn stateless_engineer_validation_history_is_bound_to_the_active_owned_command() 
         ownership_epoch:3,kind:CommandKind::RunAgent,state:CommandState::Accepted,intent_key:None,
         result:None,workspace_spec:None,agent_progress:None,created_unix_ms:1,
         agent_spec:Some(serde_json::from_value(serde_json::json!({
-            "role":factory_protocol::releases::AGENT_ROLE,"prompt":"","profile":ExecutionProfile::default()
+            "role":factory_protocol::directs::ROLE,"prompt":"","profile":ExecutionProfile::default()
         })).unwrap())};
-    assert!(engineer_validation_reader(runner,&command,&owner));
-    assert!(!engineer_validation_reader(RunnerId::new(),&command,&owner));
+    assert!(chat_validation_reader(runner,&command,&owner));
+    assert!(!chat_validation_reader(RunnerId::new(),&command,&owner));
     let mut transferred=owner.clone();transferred.runner_id=RunnerId::new();
-    assert!(!engineer_validation_reader(runner,&command,&transferred));
+    assert!(!chat_validation_reader(runner,&command,&transferred));
     transferred=owner.clone();transferred.ownership_epoch+=1;
-    assert!(!engineer_validation_reader(runner,&command,&transferred));
+    assert!(!chat_validation_reader(runner,&command,&transferred));
     let mut finished=command.clone();finished.state=CommandState::Succeeded;
-    assert!(!engineer_validation_reader(runner,&finished,&owner));
+    assert!(!chat_validation_reader(runner,&finished,&owner));
     let mut worker=command.clone();worker.agent_spec.as_mut().unwrap().role.clear();
-    assert!(!engineer_validation_reader(runner,&worker,&owner));
+    assert!(!chat_validation_reader(runner,&worker,&owner));
+    worker.agent_spec.as_mut().unwrap().role = factory_protocol::releases::AGENT_ROLE.into();
+    assert!(!chat_validation_reader(runner,&worker,&owner));
 }
 
 fn append_output(log:&mut Vec<u8>,input:&wire::Update) -> Result<bool> {
@@ -572,7 +574,7 @@ impl Store {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         let command=super::command_storage::load(&db,id)?;
         let owner=super::relational::load_stream(&db,command.stream_id)?;
-        if !engineer_validation_reader(runner,&command,&owner) { return Err(StoreError::WorkConflict); }
+        if !chat_validation_reader(runner,&command,&owner) { return Err(StoreError::WorkConflict); }
         runs(&db,owner.project_id)
     }
 

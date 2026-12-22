@@ -122,16 +122,18 @@ class ApiTests(unittest.TestCase):
         self.assertIn({"type": "boolean"}, submit["properties"]["grill_me"]["anyOf"])
         self.assertEqual(edit["properties"]["grill_me"], {"type": "boolean"})
 
-    def test_project_engineer_protocol_and_local_wire_aliases(self):
+    def test_chat_analysis_replaces_engineer_and_local_wire_aliases(self):
         source=gen.ROOT / "crates/factoryd/src/store/project_checks.rs"
         self.assertEqual(gen.resolve("wire::Run",source),"protocol.project_checks.Run")
         source=gen.ROOT / "crates/factoryd/src/store/project_integrations.rs"
         self.assertEqual(gen.resolve("wire::Integration",source),"protocol.project_sync.Integration")
         paths=self.docs["factoryd"]["paths"]
-        self.assertIn("post",paths["/v1/projects/{id}/project-engineer"])
+        self.assertNotIn("/v1/projects/{id}/project-engineer",paths)
+        self.assertNotIn("/v1/projects/{id}/release-agent",paths)
+        self.assertNotIn("/engineer-runtime/{runner}/{command}",paths)
+        self.assertIn("post",paths["/chat-runtime/{runner}/{command}"])
         self.assertIn("post",paths["/v1/runners/{id}/validations/next"])
-        request=paths["/v1/runners/{id}/project-engineer/{project}"]["put"]["requestBody"]
-        self.assertIn("application/octet-stream",request["content"])
+        self.assertNotIn("/v1/runners/{id}/project-engineer/{project}",paths)
 
     def test_parser_nesting_serde_and_raw_strings(self):
         self.assertEqual(gen.split("Option<Vec<String>>, u64"), ["Option<Vec<String>>", "u64"])
