@@ -11548,6 +11548,58 @@ fn overview_menu_shows_activity_only_for_the_selected_project() {
 }
 
 #[test]
+fn sidebar_scrollbar_fills_panel_edges_without_moving_menu_content() {
+    for scale in [1.0, 1.25, 1.5, 1.75] {
+        let mut app = fixture();
+        let ctx = app.backend.context().clone();
+        ctx.set_pixels_per_point(scale);
+        for height in [360.0, 900.0] {
+            let draw = |app: &mut App, time| ctx.run(egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO, egui::vec2(1360.0, height),
+                )),
+                ..Default::default()
+            }, |ctx| app.draw_shell(ctx));
+            // Settle zoom, scrollbar animation, and cached widget sizes.
+            let _ = draw(&mut app, 0.0);
+            let _ = draw(&mut app, 1.0);
+            let output = draw(&mut app, 2.0);
+            let rect = |key| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(key))).unwrap();
+            let panel = rect("test-sidebar-panel");
+            let viewport = rect("test-sidebar-viewport");
+            assert!((panel.width() - 300.0).abs() < 1.0);
+            assert!((viewport.left() - panel.left()).abs() < 1.0);
+            assert!((viewport.top() - panel.top()).abs() < 1.0);
+            assert!((viewport.bottom() - panel.bottom()).abs() < 1.0);
+            let (selector, menu) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(
+                egui::Id::new("test-project-controls"))).unwrap();
+            assert!((selector.left() - panel.left() - 18.0).abs() < 1.0);
+            assert!((selector.height() - 36.0).abs() < 1.0);
+            let scroll = ctx.style().spacing.scroll;
+            let reserved = if height < 900.0 {
+                scroll.bar_width + scroll.bar_inner_margin + scroll.bar_outer_margin
+            } else { 0.0 };
+            let selector_width = panel.width() - 36.0 - reserved
+                - 36.0 - ctx.style().spacing.item_spacing.x;
+            assert!((selector.width() - selector_width).abs() < 1.0,
+                "Project selector width changed at {scale}×: {selector:?}");
+            assert!((menu.width() - 32.0).abs() < 1.0);
+            if height < 900.0 {
+                assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Rect(bar)
+                    if (bar.rect.right() - panel.right()).abs() < 1.0
+                        && (bar.rect.top() - panel.top()).abs() < 1.0
+                        && (bar.rect.bottom() - panel.bottom()).abs() < 1.0
+                        && (bar.rect.width() - scroll.bar_width).abs() < 1.0
+                        && shape.clip_rect.contains_rect(bar.rect)
+                )), "Scrollbar must touch the top, right and bottom edges at {scale}×");
+            }
+        }
+    }
+}
+
+#[test]
 fn sidebar_settings_and_version_stay_bottom_left_or_scroll_after_the_menu() {
     let mut app = fixture();
     let ctx = app.backend.context().clone();
@@ -11582,7 +11634,7 @@ fn sidebar_settings_and_version_stay_bottom_left_or_scroll_after_the_menu() {
     assert_eq!(settings().left(), last().left());
     assert!(settings().right() < version().left());
     assert!((settings().center().y - version().center().y).abs() < 1.0);
-    assert!((viewport().bottom() - settings().bottom()).abs() < 1.0, "{:?} {:?}", viewport(), settings());
+    assert!((viewport().bottom() - settings().bottom() - 18.0).abs() < 1.0, "{:?} {:?}", viewport(), settings());
     assert!(ctx.data(|d| d.get_temp::<egui::Rect>(
         egui::Id::new(("test-factory-navigation", Page::Settings)))).is_none());
     let mut text = Vec::new();
@@ -11591,7 +11643,7 @@ fn sidebar_settings_and_version_stay_bottom_left_or_scroll_after_the_menu() {
     }
     assert!(!text.iter().any(|value| value == Page::Settings.title()));
     assert!(text.iter().any(|value| value == Page::Settings.icon()));
-    assert!((900.0 - viewport().bottom() - 18.0).abs() < 1.0);
+    assert!((900.0 - viewport().bottom()).abs() < 1.0);
     assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
         if version().contains(t.pos) && t.galley.job.text == concat!("YoloForge GUI ", env!("CARGO_PKG_VERSION")))));
 
