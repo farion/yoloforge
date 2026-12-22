@@ -14,7 +14,8 @@ pub struct ProviderUsage {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UsageWindow {
-    /// None denotes an account-wide window; model-specific limits are tooltip-only.
+    /// None denotes an account-wide window. Google project/model scopes also
+    /// drive its quota bar; other providers' model-specific windows are details only.
     pub scope: Option<String>,
     pub duration_seconds: u64,
     pub remaining_percent: f64,
@@ -27,6 +28,8 @@ pub enum UsageIssue {
     NotReported,
     AuthenticationRequired,
     RequestFailed,
+    CloudConfigurationRequired,
+    CloudMetricsUnavailable,
 }
 
 impl ProviderUsage {
@@ -47,7 +50,7 @@ impl ProviderUsage {
 
     pub fn remaining_percent(&self, now: u64) -> Option<f64> {
         if self.issue.is_some() { return None; }
-        let windows = self.windows.iter().filter(|window| window.scope.is_none()).collect::<Vec<_>>();
+        let windows = self.windows.iter().filter(|window| self.display_window(window)).collect::<Vec<_>>();
         if windows.iter().any(|window| window.resets_unix_ms.is_some_and(|reset| reset <= now)) {
             return None;
         }
@@ -72,15 +75,32 @@ impl ProviderUsage {
 
     fn binding_window(&self, now: u64) -> Option<&UsageWindow> {
         let remaining = self.remaining_percent(now)?;
-        self.windows.iter().find(|window| window.scope.is_none()
+        self.windows.iter().find(|window| self.display_window(window)
             && window.remaining_percent.is_finite()
             && window.remaining_percent.clamp(0.0,100.0) == remaining)
+    }
+
+    // Google Cloud quotas are per project/model, never an account-wide pool.
+    // The bar shows the tightest reported scope; details retain its identity.
+    fn display_window(&self, window: &UsageWindow) -> bool {
+        window.scope.is_none() || self.provider_id == "google"
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn google_project_model_scopes_drive_the_bar_without_changing_other_providers() {
+        let mut sample=ProviderUsage {provider_id:"google".into(),windows:vec![
+            UsageWindow {scope:Some("flash requests".into()),duration_seconds:60,remaining_percent:70.0,resets_unix_ms:None},
+            UsageWindow {scope:Some("pro tokens".into()),duration_seconds:60,remaining_percent:0.0,resets_unix_ms:None},
+        ],..Default::default()};
+        assert_eq!(sample.remaining_percent(100),Some(0.0));
+        assert_eq!(sample.remaining_time_fraction(100),None);
+        sample.provider_id="openai".into();
+        assert_eq!(sample.remaining_percent(100),None);
+    }
     #[test]
     fn remaining_time_tracks_binding_window_and_requires_a_valid_reset() {
         let duration=604_800;

@@ -92,6 +92,7 @@ fn parse(value: &Value, now: u64) -> ProviderUsage {
 impl Gateway {
     pub(crate) fn start_usage_refresh(&self, store: Store, stopping: Arc<std::sync::atomic::AtomicBool>) {
         let Ok(runtime)=tokio::runtime::Handle::try_current() else {return;};
+        self.start_google_usage(store.clone(),stopping.clone());
         let gateway=self.clone();
         runtime.spawn(async move {
             let mut timer=tokio::time::interval(Duration::from_secs(1));
@@ -162,7 +163,11 @@ impl Gateway {
             .await?.map_err(|error|anyhow::anyhow!("Model catalog: {error:?}"))?;
         let view=self.0.usage_view.lock().await;
         let cache=self.0.usage_cache.lock().await;
-        Ok(usage_rows(catalog,bindings,&view,&cache,claude))
+        let mut rows=usage_rows(catalog,bindings,&view,&cache,claude);
+        drop(cache);
+        drop(view);
+        self.overlay_google_usage(&mut rows).await;
+        Ok(rows)
     }
 
     async fn load_provider_usage(&self, catalog: factory_protocol::models::FactoryModelSettings,

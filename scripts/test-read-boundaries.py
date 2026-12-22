@@ -335,7 +335,7 @@ class ReadBoundaries(unittest.TestCase):
                 f'            version={current};\n'
                 '        }', store)
             self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
-        self.assertIn("pub const SCHEMA_VERSION: u32 = 164;", store)
+        self.assertIn("pub const SCHEMA_VERSION: u32 = 165;", store)
         self.assertIn('if version == 161 {\n'
                       '            tx.execute_batch(include_str!("../postgres/162_conversation_order.sql"))?;', store)
         self.assertIn("if version == 158 {\n"
@@ -343,6 +343,28 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn('include_str!("../postgres/160_archive_root_sequence.sql")', store)
         for module in ("usage_totals", "statistics", "statistics_native"):
             self.assertIn(f"mod {module};", store)
+
+    def test_google_quota_configuration_is_optional_relational_and_reads_no_secrets(self):
+        migration = source("crates/factoryd/postgres/165_google_usage.sql")
+        self.assertIn("PRIMARY KEY REFERENCES model_access_bindings(access_id) ON DELETE CASCADE", migration)
+        self.assertIn("ciphertext BYTEA NOT NULL", migration)
+        self.assertNotIn(" JSON", migration)
+        store = "crates/factoryd/src/store/google_usage.rs"
+        read = function(store, "google_usage_settings")
+        self.assertIn("SELECT project_id,client_email", read)
+        self.assertNotIn("decrypt(", read)
+        save = function("crates/factoryd/src/model_gateway/google_usage.rs", "save")
+        self.assertIn("login_context(", save)
+        self.assertNotIn(".send()", save)
+        read = function("crates/factoryd/src/model_gateway/usage.rs", "provider_usage")
+        self.assertIn("overlay_google_usage", read)
+        self.assertNotIn("sample(", read)
+        overlay = function("crates/factoryd/src/model_gateway/google_usage.rs", "overlay_google_usage")
+        for forbidden in (".send()", "series(", "decrypt(", "google_usage_sources("):
+            self.assertNotIn(forbidden, overlay)
+        self.assertIn('if version == 164 {\n'
+                      '            tx.execute_batch(include_str!("../postgres/165_google_usage.sql"))?;',
+                      source("crates/factoryd/src/store.rs"))
 
     def test_native_conversation_order_is_captured_without_repair_work(self):
         order = source("crates/factoryd/src/store/conversation_order.rs")

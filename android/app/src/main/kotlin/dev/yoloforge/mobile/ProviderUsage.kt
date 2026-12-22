@@ -69,7 +69,7 @@ internal object ProviderUsage {
         val windows = row.optJSONArray("windows") ?: return null
         for (i in 0 until windows.length()) {
             val window = windows.optJSONObject(i) ?: continue
-            if (!window.isNull("scope")) continue
+            if (!window.isNull("scope") && row.optString("provider_id") != "google") continue
             if (!window.isNull("resets_unix_ms") && window.optLong("resets_unix_ms") <= now) return null
             val reported = window.optDouble("remaining_percent", Double.NaN)
             if (!reported.isFinite()) continue
@@ -84,7 +84,7 @@ internal object ProviderUsage {
         val windows = row.optJSONArray("windows") ?: return null
         for (i in 0 until windows.length()) {
             val window = windows.optJSONObject(i) ?: continue
-            if (!window.isNull("scope")) continue
+            if (!window.isNull("scope") && row.optString("provider_id") != "google") continue
             val value = window.optDouble("remaining_percent", Double.NaN)
             if (!value.isFinite() || value.coerceIn(0.0, 100.0) != remaining) continue
             return window
@@ -146,6 +146,8 @@ internal object ProviderUsage {
     @JvmStatic fun tooltip(row: JSONObject, online: Boolean, now: Long): InfoTooltip {
         val text = StringBuilder(providerLabel(row) ?: row.optString("provider_id"))
         if (!row.isNull("plan")) text.append("\nAbo: ").append(row.optString("plan"))
+        if (row.optString("provider_id") == "google")
+            text.append("\nGoogle-Cloud-Messstand, verzögert. Der Balken zeigt das knappste gemeldete Modellkontingent, kein gemeinsames Guthaben.")
         if (!online) text.append("\nKeine Verbindung zur Factory.")
         var info = InfoTooltip(row.optString("name"), text.toString())
         text.setLength(0)
@@ -156,8 +158,8 @@ internal object ProviderUsage {
             if (text.isNotEmpty()) text.append('\n')
             if (!window.isNull("scope")) text.append(window.optString("scope")).append(": ")
             text.append(String.format(Locale.getDefault(), "%.1f %s: %.0f %% verbleibend",
-                seconds / (if (seconds >= 86400) 86400 else 3600),
-                if (seconds >= 86400) "Tage" else "Stunden", window.optDouble("remaining_percent")))
+                seconds / (if (seconds >= 86400) 86400 else if (seconds < 3600) 60 else 3600),
+                if (seconds >= 86400) "Tage" else if (seconds < 3600) "Minuten" else "Stunden", window.optDouble("remaining_percent")))
             if (!window.isNull("resets_unix_ms"))
                 text.append("\nZurücksetzung: ").append(time(window.optLong("resets_unix_ms")))
         }
@@ -165,8 +167,12 @@ internal object ProviderUsage {
         text.setLength(0)
         when (row.optString("issue", "")) {
             "not_reported" -> text.append("\nDieser Provider meldet kein Restkontingent.")
-            "authentication_required" -> text.append("\nKontingentabfrage erfordert eine gültige Anmeldung.")
+            "authentication_required" -> text.append(if (row.optString("provider_id") == "google")
+                "\nGoogle-Cloud-Zugriff abgelehnt. Prüfe den Service-Account-Schlüssel, die Rolle „Monitoring Viewer“ und die aktivierte Cloud Monitoring API."
+                else "\nKontingentabfrage erfordert eine gültige Anmeldung.")
             "request_failed" -> text.append("\nKontingentabfrage fehlgeschlagen. Wird automatisch erneut versucht.")
+            "cloud_configuration_required" -> text.append("\nOptional: In den Factory-Settings am Gemini-Zugang die Google-Cloud-Kontingentanzeige einrichten.")
+            "cloud_metrics_unavailable" -> text.append("\nGoogle Cloud liefert für dieses Projekt derzeit keine passenden Gemini-Kontingentmesswerte. Verbrauch und Limits sind in Google AI Studio verfügbar.")
             else -> if (online && remaining(row, now, true) == null) text.append("\nKontingent wird aktualisiert.")
         }
         if (!row.isNull("checked_unix_ms")) text.append("\nAktualisiert: ").append(time(row.optLong("checked_unix_ms")))

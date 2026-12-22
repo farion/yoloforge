@@ -103,7 +103,56 @@ Credentials. Die Factory fragt OpenAIs `/backend-api/wham/usage` lesend mit dem
 gebundenen Login ab und hält das Ergebnis maximal 30 Sekunden bis zum nächsten
 Refresh im Arbeitsspeicher. Gleichzeitige Clients teilen sich diese Abfragen;
 langsame Anbieter werden im Hintergrund aktualisiert. Es entstehen keine
-Modellaufrufe und keine zusätzlichen Datenbanktabellen.
+Modellaufrufe; die Messwerte werden nicht dauerhaft gespeichert.
+
+### Gemini: optionale Google-Cloud-Anbindung
+
+Unter **Factory-Settings → Modell-Anbieter → Vorhandene Zugänge** am
+Gemini-Zugang auf das Kontingent-Symbol klicken und **Cloud-Kontingentanzeige
+aktivieren** auswählen. Das ist auch für bereits verbundene Gemini-Zugänge
+möglich; der vorhandene API-Schlüssel bleibt unverändert.
+
+1. Die **Google-Cloud-Projekt-ID** eintragen, zu der der Gemini-API-Schlüssel gehört.
+2. Über **Cloud Monitoring API aktivieren** die Monitoring API für dieses Projekt
+   einschalten.
+3. Über **Service Account und JSON-Schlüssel erstellen** die
+   [Service-Account-Verwaltung](https://console.cloud.google.com/iam-admin/serviceaccounts)
+   öffnen, einen eigenen Service Account anlegen und ihm im Zielprojekt
+   ausschließlich die Rolle **Monitoring Viewer** (`roles/monitoring.viewer`) geben.
+4. Am Service Account unter **Schlüssel → Schlüssel hinzufügen → Neuen Schlüssel
+   erstellen → JSON** einen Schlüssel erzeugen. Die JSON-Datei vollständig in
+   **Service-Account-Schlüssel (JSON)** einfügen und speichern.
+   Die Oberfläche verlinkt außerdem
+   [Googles Schlüssel-Anleitung](https://cloud.google.com/iam/docs/creating-managing-service-account-keys).
+   Falls eine Organisationsrichtlinie Schlüssel verhindert, muss deren Administrator
+   eine passende Freigabe erteilen; YoloForge umgeht diese Richtlinie nicht.
+
+Die Factory speichert den privaten Schlüssel verschlüsselt im bestehenden
+Secret-Vault. Er erscheint weder in Leseantworten noch in Desktop-Einstellungen
+oder auf Runnern. Beim erneuten Speichern behält ein leeres Schlüsselfeld den
+gespeicherten Schlüssel; ein neues JSON ersetzt ihn. Deaktivieren oder Löschen
+des Gemini-Zugangs entfernt diese Zusatzkonfiguration. Ein bei Google erstellter
+Schlüssel muss bei Bedarf zusätzlich dort widerrufen werden.
+
+Die Factory liest die veröffentlichten Gemini-Quota-Metriken aus Cloud Monitoring
+einmal pro Minute im Hintergrund; Desktop und Android verwenden denselben Cache.
+Anfragen und Eingabetokens werden pro gemeldetem Modell/Limit getrennt. Der Balken
+zeigt den kleinsten Restprozentsatz der verfügbaren Messwerte, kein gemeinsames
+Guthaben. Tagesverbräuche summieren Googles gemeldete Deltas seit Mitternacht
+`America/Los_Angeles`, Minutenlimits verwenden den jüngsten vollständigen
+Minuten-Messwert. **Die Daten sind verzögert, keine Live-Freigabe für weitere
+Anfragen.** Fehlen passende Messwerte, wird kein Verbrauch von null angenommen.
+Die Details nennen fehlende Einrichtung, fehlenden Zugriff oder ausbleibende
+Messwerte. Nicht veröffentlichte Limits lassen sich nicht anzeigen; die
+[AI-Studio-Kontingentansicht](https://aistudio.google.com/rate-limit) bleibt dafür
+maßgeblich.
+
+Die Zusatzabfragen erzeugen keine Gemini-Modellkosten. Cloud-Monitoring-Lesezugriffe
+können aber nach Ausschöpfen des kontoweit geteilten Freikontingents Kosten
+verursachen; die Oberfläche verlinkt die
+[aktuelle Google-Preisliste](https://cloud.google.com/products/observability/pricing).
+Ohne Zusatzkonfiguration werden keine Google-Cloud-Abfragen ausgelöst, und Gemini
+bleibt unabhängig von Monitoring-Verfügbarkeit und -Berechtigungen nutzbar.
 
 ## Betrieb
 
