@@ -2734,15 +2734,26 @@ impl QuestionAnswer {
     }
 
     fn show_images(&mut self, ui: &mut egui::Ui, app: &mut App, blocked: Option<&str>) {
+        if self.images.is_empty() { return; }
         let mut remove = None;
-        for (index, image) in self.images.iter().enumerate() {
-            ui.horizontal(|ui| {
-                ui.label(&image.name);
-                if design::icon_button(ui, egui_phosphor::regular::X, crate::tr!("Entfernen"), blocked).clicked() {
+        ui.horizontal_wrapped(|ui| {
+            for (index, image) in self.images.iter().enumerate() {
+                if design::attachment_tile(
+                    ui,
+                    &image.name,
+                    &design::attachment_details(&image.mime, &image.data),
+                    blocked,
+                    |ui| app.image_thumbnail(
+                        ui,
+                        format!("draft/{}", image_digest(std::slice::from_ref(image))),
+                        image,
+                        design::ATTACHMENT_SIZE - egui::vec2(8.0, 8.0),
+                    ),
+                ) {
                     remove = Some(index);
                 }
-            });
-        }
+            }
+        });
         if let Some(index) = remove {
             self.images.remove(index);
             self.save_draft(app);
@@ -5327,6 +5338,70 @@ fn current_revision(app: &App, path: &str, body: &Value) -> Option<(u64, Value)>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn question_images_use_wrapping_preview_tiles_and_preserve_the_draft() {
+        for width in [260.0, 900.0] {
+            let mut app = crate::tests::fixture();
+            let question = app.snapshot.as_ref().unwrap().questions[0].clone();
+            let mut entry = QuestionAnswer::new(question);
+            entry.values.insert("color".into(), json!("blue"));
+            entry.images = (0..3).map(|i| PromptImage {
+                name: format!("answer-{i}.png"), mime: "image/png".into(), data: format!("{i}A=="),
+            }).collect();
+            entry.save_draft(&mut app);
+            let ctx = app.backend.context().clone();
+            let texture = ctx.load_texture("question-image",
+                egui::ColorImage::filled([640, 480], egui::Color32::BLUE), Default::default());
+            let keys: Vec<_> = entry.images.iter().map(|image|
+                format!("draft/{}", image_digest(std::slice::from_ref(image)))).collect();
+            for key in &keys {
+                app.previews.insert(key.clone(), Some(Ok(texture.clone())));
+            }
+            let frame = |entry: &mut QuestionAnswer, app: &mut App, events, blocked| {
+                ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 500.0))),
+                    events, ..Default::default()
+                }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| entry.show_images(ui, app, blocked));
+                })
+            };
+            let rect = |kind, name: &str| ctx.data(|d|
+                d.get_temp::<egui::Rect>(egui::Id::new((kind, name)))).unwrap();
+            for _ in 0..3 { let _ = frame(&mut entry, &mut app, vec![], None); }
+            let tiles: Vec<_> = entry.images.iter().map(|image|
+                rect("test-attachment-tile", &image.name)).collect();
+            assert!(tiles.iter().all(|tile| tile.size() == design::ATTACHMENT_SIZE));
+            assert_eq!(tiles[0].top(), tiles[1].top());
+            if width < 400.0 { assert!(tiles[2].top() > tiles[0].bottom()); }
+            else { assert_eq!(tiles[0].top(), tiles[2].top()); }
+
+            let output = frame(&mut entry, &mut app, vec![], None);
+            let mut text = vec![];
+            for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+            assert!(!text.iter().any(|line| line.contains("answer-")),
+                "Attachment names belong in the tooltip, not beside the preview");
+            let thumb = rect("test-image-surface", &keys[0]);
+            let _ = frame(&mut entry, &mut app, crate::tests::click_events(thumb.center()), None);
+            assert!(app.image_preview.is_some(), "The thumbnail opens the shared image preview");
+            assert_eq!(entry.images.len(), 3);
+            app.image_preview = None;
+
+            let remove = rect("test-attachment-remove", &entry.images[0].name);
+            let _ = frame(&mut entry, &mut app, crate::tests::click_events(remove.center()),
+                Some("pending"));
+            assert_eq!(entry.images.len(), 3, "Pending answers cannot lose attachments");
+            let _ = frame(&mut entry, &mut app, vec![], None);
+            let _ = frame(&mut entry, &mut app, crate::tests::click_events(remove.center()), None);
+            assert_eq!(entry.images.len(), 2);
+            assert_eq!(entry.images[0].name, "answer-1.png");
+            assert!(app.image_preview.is_none(), "Removing must not open the image preview");
+            let draft = &app.settings.question_drafts[0];
+            assert_eq!(draft.images, entry.images);
+            assert_eq!(draft.values["color"], "blue");
+            assert!(app.settings.pending.is_empty(), "Previewing/removing must not submit an answer");
+        }
+    }
+
     #[test]
     fn session_footer_separates_attachments_from_the_joined_send_button() {
         for width in [360.0, 900.0] {
