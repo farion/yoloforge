@@ -41,13 +41,13 @@ internal class OverviewLane(
     }
 
     fun setCount(count: Int, limit: Int) {
-        caption = if (limit > 0) context.getString(R.string.overview_lane_count_limit, title, count, limit)
+        caption = if (limit > 0) resources.getQuantityString(R.plurals.overview_lane_count_limit, count, title, count, limit)
             else context.getString(R.string.overview_lane_count, title, count)
         heading.labels(listOf(caption))
     }
 
     fun setCapacity(occupied: Int, limit: Int, waiting: Int) {
-        caption = context.getString(R.string.overview_lane_capacity, title, occupied, limit, waiting)
+        caption = resources.getQuantityString(R.plurals.overview_lane_capacity, waiting, title, occupied, limit, waiting)
         heading.labels(listOf(caption))
     }
 
