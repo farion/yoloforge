@@ -57,4 +57,18 @@ class ConversationActionsComposeTest {
         compose.onNodeWithText(content.preview).assertDoesNotExist()
         compose.runOnIdle { assertTrue(expanded.isEmpty()) }
     }
+
+    @Test fun integratorValidationIsACompactTimelineRowThatOpensOutputOnlyOnClick() {
+        var loads = 0
+        val title = "Integrationsvalidierung #42 · Erfolgreich"
+        compose.setContent { YoloTheme {
+            FactoryTimelineActionScreen(title, false, true, FactoryStyle.GREEN) { loads++ }
+        } }
+        compose.onNodeWithText("Integrationsvalidierung #42", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Erfolgreich", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Deterministischer Schritt", useUnmergedTree = true).assertExists()
+        compose.runOnIdle { assertEquals(0, loads) }
+        compose.onNodeWithContentDescription(title).performClick()
+        compose.runOnIdle { assertEquals(1, loads) }
+    }
 }

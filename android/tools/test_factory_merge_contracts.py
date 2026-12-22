@@ -108,6 +108,20 @@ class FactoryMergeContracts(unittest.TestCase):
         self.assertIn('"Sessions auswählen"', agents)
         self.assertNotIn("matchingRunners", source("ProjectRelease") + source("ActivityReleases") + source("ActivitySubagents"))
 
+    def test_scoped_validation_uses_a_timeline_row_instead_of_a_filled_button(self):
+        rows = source("ActivityAutomationRows")
+        validation = rows.split('"validations" -> {', 1)[1].split('"history" -> {', 1)[0]
+        self.assertIn('ProjectAutomation.color(row.optString("state"))', validation)
+        self.assertIn("{ openValidation(row) }", validation)
+        content = source("AutomationContent").split("internal fun FactoryTimelineActionScreen", 1)[1]
+        deterministic = content.split("if (deterministic) {", 1)[1].split("return", 1)[0]
+        self.assertIn("FactoryStyle.PANEL", deterministic)
+        self.assertIn(".clickable(onClick = action)", deterministic)
+        self.assertIn("R.drawable.ic_factory", deterministic)
+        self.assertIn("FontFamily.Monospace", deterministic)
+        self.assertIn("ComposeStatusPill(it, statusColor)", deterministic)
+        self.assertNotIn("ConversationActionScreen", deterministic)
+
 
 if __name__ == "__main__":
     unittest.main()

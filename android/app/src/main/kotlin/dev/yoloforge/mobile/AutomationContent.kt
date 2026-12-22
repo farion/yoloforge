@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -16,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -89,12 +91,20 @@ internal fun FactoryTimelineScreen(text: String, handoff: Boolean, actionLabel: 
 }
 
 @Composable
-internal fun FactoryTimelineActionScreen(title: String, running: Boolean, deterministic: Boolean = false, action: () -> Unit) {
+internal fun FactoryTimelineActionScreen(title: String, running: Boolean, deterministic: Boolean = false,
+    statusColor: Int = FactoryStyle.BLUE, action: () -> Unit) {
     if (deterministic) {
-        Row(Modifier.fillMaxWidth()) {
+        val content = AutomationPreview.from(title, "", true)
+        Row(Modifier.fillMaxWidth().background(Color(FactoryStyle.PANEL))
+            .clickable(onClick = action).heightIn(min = 48.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .semantics { contentDescription = title },
+            verticalAlignment = Alignment.CenterVertically) {
             Icon(painterResource(R.drawable.ic_factory), "Deterministischer Schritt",
                 Modifier.size(18.dp), tint = Color(FactoryStyle.PETROL))
-            ConversationActionScreen(title, null, false, running, action)
+            Text(content.heading, Modifier.weight(1f).padding(horizontal = 6.dp),
+                color = Color(FactoryStyle.PETROL), fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+            content.status?.let { ComposeStatusPill(it, statusColor) }
         }
         return
     }
