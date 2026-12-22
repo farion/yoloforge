@@ -4,12 +4,19 @@ import android.net.Uri
 import android.widget.LinearLayout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -25,6 +32,35 @@ import org.junit.Test
 @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 class IntentComposerComposeTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun viewHostedActionsInheritReadableForegroundAndKeepVerticalSpacing() {
+        var foreground = Color.Unspecified
+        var expected = Color.Unspecified
+        compose.setContent {
+            YoloTheme {
+                val color = LocalContentColor.current
+                val onSurface = MaterialTheme.colorScheme.onSurface
+                SideEffect { foreground = color; expected = onSurface }
+                Box(Modifier.width(360.dp).testTag("actions")) {
+                    IntentComposerActions(
+                        IntentComposerOptions(false, true, false, "Auto Runner"),
+                        IntentSubmitMode.QUEUE, false, false, null, Events(), {},
+                    )
+                }
+            }
+        }
+        compose.runOnIdle {
+            assertEquals(Color(FactoryStyle.TEXT), expected)
+            assertEquals(expected, foreground)
+        }
+        val row = compose.onNodeWithTag("actions").getUnclippedBoundsInRoot()
+        for (description in listOf("Erweiterte Optionen", "Bilder und Dateien hinzufügen")) {
+            val button = compose.onNodeWithContentDescription(description).getUnclippedBoundsInRoot()
+            assertTrue("Space above $description", button.top - row.top >= 8.dp)
+            assertTrue("Space below $description", row.bottom - button.bottom >= 8.dp)
+        }
+    }
 
     private class Events : IntentComposerEvents {
         val calls = mutableListOf<String>()

@@ -1,8 +1,10 @@
 package dev.yoloforge.mobile
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 
 private val yoloColors = darkColorScheme(
@@ -19,5 +21,7 @@ private val yoloColors = darkColorScheme(
 
 @Composable
 internal fun YoloTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = yoloColors, content = content)
+    MaterialTheme(colorScheme = yoloColors) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content = content)
+    }
 }

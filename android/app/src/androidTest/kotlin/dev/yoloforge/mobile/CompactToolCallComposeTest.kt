@@ -41,7 +41,7 @@ class CompactToolCallComposeTest {
                     Column {
                         TranscriptDisclosureScreen(TranscriptDisclosureState(
                             AnnotatedString("1 Tool"), true, false, false, null, "", activityGroup = true)) {}
-                        CompactToolCallScreen(CompactToolCall("shell", "check", "completed"), false) {}
+                        CompactToolCallScreen(CompactToolCall("shell", "check", "completed"), false, open = {})
                     }
                 }
             }
@@ -61,7 +61,7 @@ class CompactToolCallComposeTest {
         var opened = 0
         compose.setContent {
             Box(Modifier.width(width.value.dp)) {
-                YoloTheme { CompactToolCallScreen(call.value, call.value.status == "running") { opened++ } }
+                YoloTheme { CompactToolCallScreen(call.value, call.value.status == "running", open = { opened++ }) }
             }
         }
         fun layout(): TextLayoutResult {

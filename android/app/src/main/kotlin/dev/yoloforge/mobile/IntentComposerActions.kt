@@ -39,7 +39,7 @@ internal fun IntentComposerActions(
 ) {
     var advanced by remember { mutableStateOf(false) }
     var modes by remember { mutableStateOf(false) }
-    Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
             IconButton(onClick = { advanced = true }) {
                 Icon(painterResource(R.drawable.ic_sliders_horizontal), "Erweiterte Optionen")
