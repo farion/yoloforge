@@ -212,12 +212,6 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
             addActivity(command)
             return
         }
-        val metadata = message.optJSONObject("metadata")
-        if (role == "system" || role == "skill" || role == "synthetic" &&
-            (text.startsWith("Instructions from: ") || metadata?.optJSONObject("instruction") != null)) {
-            addActivity(Activity("instruction", message, "", text, key, null))
-            return
-        }
         if (role == "user") {
             appendUser(message, text, parts, prompt)
             return
@@ -567,7 +561,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
                 if (match.matches()) return Activity("command", message, requireNotNull(match.group(3)),
                     match.group(4), key, selection)
             }
-            return null
+            return CompactToolCall.instructionActivity(message, key)
         }
 
         private fun isTool(part: JSONObject?): Boolean =

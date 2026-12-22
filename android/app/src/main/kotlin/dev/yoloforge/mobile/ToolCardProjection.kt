@@ -36,7 +36,7 @@ internal object ToolCardProjection {
         val capturedOutput = activity.output()
         if (capturedOutput != null) {
             val title = if (activity.kind() == "command") "$ " + activity.command()
-            else part.optString("name", part.optString("description", "Anweisung"))
+            else CompactToolCall.instructionTitle(part)
             lines.add(ToolCardLine(budget.take(title), active = true))
             if (part.optJSONObject("output")?.optBoolean("truncated") == true)
                 lines.add(ToolCardLine("Die erfasste Toolausgabe ist gekürzt.", FactoryStyle.AMBER))

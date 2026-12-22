@@ -7,6 +7,25 @@ internal data class CompactToolCall(val name: String, val input: String, val sta
     val text: String get() = "$name $input".trimEnd()
 
     companion object {
+        fun instructionActivity(message: JSONObject, key: String): OpenCodeTranscript.Activity? {
+            val role = message.optString("type", message.optString("role"))
+            val text = message.optString("text")
+            if (role != "system" && role != "skill" && !(role == "synthetic" &&
+                (text.startsWith("Instructions from: ") || message.optJSONObject("metadata")?.optJSONObject("instruction") != null))) return null
+            return OpenCodeTranscript.Activity("instruction", message, "", text, key, OpenCodeTranscript.ToolKey(key, -1, ""))
+        }
+
+        fun instructionTitle(part: JSONObject): String =
+            (part.opt("name") as? String) ?: (part.opt("description") as? String)
+            ?: part.optString("text").lineSequence().firstOrNull { it.isNotBlank() } ?: "Anweisung"
+
+        fun from(activity: OpenCodeTranscript.Activity, unnamed: String): CompactToolCall =
+            if (activity.kind() == "instruction") CompactToolCall(
+                instructionTitle(activity.value()).split(Regex("\\s+")).joinToString(" ").trim(), "", "completed")
+            else if (activity.output() != null) CompactToolCall("shell",
+                activity.command().split(Regex("\\s+")).joinToString(" ").trim(), ProjectAutomation.toolStatus(activity.value()))
+            else from(activity.value(), unnamed)
+
         fun from(part: JSONObject, unnamed: String): CompactToolCall {
             val name = TranscriptToolHeading.name(part)
             val state = part.optJSONObject("state")

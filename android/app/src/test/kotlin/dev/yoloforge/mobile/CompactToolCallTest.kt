@@ -5,6 +5,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CompactToolCallTest {
+    @Test fun instructionsUseOneLineAndResolveFullOriginalContent() {
+        for ((role, title) in listOf(
+            "system" to "Instructions updated: core/mcp-guidance",
+            "skill" to "Loaded crates/factory-gui/AGENTS.md",
+            "synthetic" to "Instructions from: /repo/AGENTS.md",
+        )) {
+            val text = "$title\n\n" + "Original rules\n".repeat(90) + "last rule"
+            val message = JSONObject().put("type", role).put("text", text)
+            if (role != "synthetic") message.put("name", title)
+            val activity = requireNotNull(OpenCodeTranscript.ToolKey("message", -1, "").resolve(message))
+            val call = CompactToolCall.from(activity, "unnamed")
+            assertEquals(title, call.text)
+            assertEquals("completed", call.status)
+            assertFalse(call.text.contains('\n'))
+            assertSame(message, activity.value())
+            val full = ToolCardProjection.from(activity, false) { "label:$it" }
+            assertFalse(full.cut)
+            assertEquals(text, full.lines.last().text)
+        }
+        assertNull(CompactToolCall.instructionActivity(
+            JSONObject().put("type", "user").put("text", "Instructions from: my message"), "user"))
+    }
+
     @Test fun listUsesOnlyNameAndPrimaryInputForEveryStatus() {
         for (status in listOf("pending", "streaming", "running", "completed", "error")) {
             val part = JSONObject("""{"name":"shell","state":{"input":{"command":"echo  first\n  second","description":"not primary"},"output":"secret output","error":"secret error"}}""")

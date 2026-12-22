@@ -737,8 +737,7 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
                             Some(ToolSelection::new(item.command, item.entry, item.part, item.value, false)),
                             TOOL_BACKGROUND, item.running());
                     } else {
-                        let source = (!matches!(item.kind, ActivityKind::Instruction))
-                            .then(|| ToolSelection::new(item.command, item.entry, None, item.value, false));
+                        let source = Some(ToolSelection::new(item.command, item.entry, None, item.value, false));
                         native_activity_with_execution(ui, item.value, source, TOOL_BACKGROUND, item.running());
                     }
                 }).response.rect;
@@ -2853,12 +2852,17 @@ fn native_activity_with_execution(ui: &mut egui::Ui, value: &Value, source: Opti
         (format!("$ {command}"), value["output"]["output"].as_str())
     } else {
         let title = value["name"].as_str().or(value["description"].as_str())
+            .or_else(|| value["text"].as_str()?.lines().find(|line| !line.trim().is_empty()))
             .unwrap_or(crate::tr!("Anweisung"));
         (title.to_owned(), value["text"].as_str())
     };
     if let Some(source) = source {
-        compact_activity_row(ui, "shell", title.strip_prefix("$ ").unwrap_or(&title),
-            tool_status(value), source, active);
+        if role == Some("shell") || result.is_some() {
+            compact_activity_row(ui, "shell", title.strip_prefix("$ ").unwrap_or(&title),
+                tool_status(value), source, active);
+        } else {
+            compact_activity_row(ui, &title, "", "completed", source, active);
+        }
         return;
     }
     let mut budget = ToolPreview::new(source.is_some());
@@ -3175,8 +3179,8 @@ fn compact_tool_row(ui: &mut egui::Ui, part: &Value, source: ToolSelection, acti
 }
 
 fn compact_activity_row(ui: &mut egui::Ui, name: &str, argument: &str, status: &str, source: ToolSelection, active: bool) {
-    let title = format!("{} {}", if name.is_empty() { crate::tr!("Tool-Aufruf ohne Namen") } else { name },
-        argument.split_whitespace().collect::<Vec<_>>().join(" "));
+    let title = format!("{} {}", if name.is_empty() { crate::tr!("Tool-Aufruf ohne Namen") } else { name }, argument)
+        .split_whitespace().collect::<Vec<_>>().join(" ");
     let height = line_height(ui) + 8.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
     let font = FontId::monospace(CLI_FONT_SIZE);
@@ -3718,6 +3722,58 @@ mod tests {
             assert!(dialog.contains_rect(viewport), "{dialog:?}: {viewport:?}");
             assert!(viewport.height() > design::wide_dialog_content_size(size).y - 60.0,
                 "{screen:?}: {viewport:?}");
+        }
+    }
+
+    #[test]
+    fn compact_instructions_open_complete_original_content() {
+        for (role, title) in [
+            ("system", "Instructions updated: core/mcp-guidance"),
+            ("skill", "Loaded crates/factory-gui/AGENTS.md"),
+            ("synthetic", "Instructions from: /repo/AGENTS.md"),
+        ] {
+            let ctx = egui::Context::default();
+            let command = CommandId::new();
+            let original = format!("{title}\n\nOriginal rules\nlast rule");
+            let mut message = json!({"id":"instruction","type":role,"text":original});
+            if role != "synthetic" { message["name"] = json!(title); }
+            let entry = Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1, message });
+            let rows = [TranscriptRow::Message(command, entry.clone())];
+            let draw = |events, preview| ctx.run(egui::RawInput {
+                events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0,720.0))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    transcript_style(ui);
+                    if preview {
+                        let before = ui.next_widget_position().y;
+                        native_activity(ui, &entry.message,
+                            Some(ToolSelection::new(command, &entry, None, &entry.message, false)), TOOL_BACKGROUND);
+                        assert!(ui.next_widget_position().y - before <= line_height(ui) + 9.0);
+                    }
+                });
+                show_tool_dialog(ctx, &rows, true);
+            });
+            let frame = draw(vec![], true);
+            let call = frame.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == title => Some(text),
+                _ => None,
+            }).expect("one instruction row");
+            assert_eq!(call.galley.rows.len(), 1);
+            assert!(!frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.text().contains("last rule"))));
+            let pos = call.pos + call.galley.size() * 0.5;
+            let click = |pressed| egui::Event::PointerButton {
+                pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
+            };
+            draw(vec![egui::Event::PointerMoved(pos), click(true)], true);
+            draw(vec![click(false)], true);
+            let frame = draw(vec![], false);
+            let mut text = Vec::new();
+            for shape in &frame.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+            assert!(text.join("\n").contains("last rule"));
+            let selection = ctx.data(|data| data.get_temp::<ToolSelection>(tool_dialog_id())).unwrap();
+            assert_eq!(selection.resolve(&rows).unwrap()["text"], original);
         }
     }
 
@@ -5661,11 +5717,12 @@ mod tests {
         assert!(texts.iter().any(|text| text == "- 3 Befehle, 1 Anweisung"));
         assert!(texts.iter().any(|text| text == "bash check-first"));
         assert!(texts.iter().any(|text| text == "bash check-second"));
-        assert!(texts.iter().any(|text| text.contains("Repository rules")));
+        assert!(texts.iter().any(|text| text == "Instructions from: /repo/AGENTS.md"));
+        assert!(!texts.iter().any(|text| text.contains("Repository rules")));
         assert!(texts.iter().any(|text| text == "shell check > report cd \"$PWD\""));
         assert!(!texts.iter().any(|text| text == "  Compiling example"));
         assert!(!texts.iter().any(|text| text.contains("<background-result")));
-        assert_eq!(blocks, 1);
+        assert_eq!(blocks, 0);
         let mut updated = rows.to_vec();
         updated.push(row(4, json!({"id":"live","type":"assistant","content":[
             {"type":"tool","name":"bash","state":{"status":"completed","input":{"command":"live-update"}}}
@@ -5674,12 +5731,12 @@ mod tests {
         assert!(texts.iter().any(|text| text == "- 4 Befehle, 1 Anweisung"));
         assert!(texts.iter().position(|text| text == "bash check-first").unwrap()
             < texts.iter().position(|text| text == "bash live-update").unwrap());
-        assert_eq!(blocks, 1);
+        assert_eq!(blocks, 0);
 
         updated.insert(0, row(0, json!({"id":"older","type":"shell","command":"older-tool"})));
         let (_, texts, blocks, _) = render(&updated, vec![]);
         assert!(texts.iter().any(|text| text == "- 5 Befehle, 1 Anweisung"));
-        assert_eq!(blocks, 1);
+        assert_eq!(blocks, 0);
 
         render(&updated, vec![click(true)]);
         render(&updated, vec![click(false)]);
