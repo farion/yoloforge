@@ -455,6 +455,7 @@ pub(crate) async fn start(
             // incremental state independently for every job.
             .envs(cargo_build_env(std::env::var_os("CARGO_TARGET_DIR")))
             .envs(build_budget_env(|key| std::env::var_os(key)))
+            .envs(rustup_env(|key| std::env::var_os(key)))
             .env("OPENCODE_PASSWORD", &password)
             .current_dir(&base)
             .stdin(Stdio::null())
@@ -1145,6 +1146,26 @@ fn build_budget_env(mut get: impl FnMut(&str) -> Option<std::ffi::OsString>)
         .filter_map(|key|get(key).map(|value|(key.into(),value))).collect()
 }
 
+fn rustup_env(mut get: impl FnMut(&str) -> Option<std::ffi::OsString>)
+    -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    // PATH still points at the runner's rustup proxies. Resolve their toolchain
+    // home before replacing HOME/USERPROFILE with OpenCode's private home.
+    // Cargo's home stays private: it can contain registry credentials.
+    let home = get("RUSTUP_HOME").filter(|value| !value.is_empty()).or_else(|| {
+        get(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .filter(|value| !value.is_empty())
+            .map(|home| PathBuf::from(home).join(".rustup").into_os_string())
+    });
+    let mut env = Vec::new();
+    if let Some(home) = home {
+        env.push(("RUSTUP_HOME".into(), home));
+    }
+    if let Some(toolchain) = get("RUSTUP_TOOLCHAIN").filter(|value| !value.is_empty()) {
+        env.push(("RUSTUP_TOOLCHAIN".into(), toolchain));
+    }
+    env
+}
+
 fn cargo_build_env(target: Option<std::ffi::OsString>) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     let mut env: Vec<_> = CARGO_BUILD_ENV
         .iter()
@@ -1231,6 +1252,40 @@ mod tests {
             assert_eq!(link_claude_agent(client, "/work".into(), Duration::from_millis(1)).await, linked);
             assert_eq!(connects.load(Ordering::SeqCst), calls, "already={already} status={status:?} answer={answer}");
         }
+    }
+
+    #[test]
+    fn rustup_uses_runner_toolchains_without_changing_the_private_home() {
+        let parent_home = PathBuf::from("runner home");
+        let inherited = rustup_env(|key| match key {
+            "HOME" | "USERPROFILE" => Some(parent_home.clone().into_os_string()),
+            "RUSTUP_HOME" | "RUSTUP_TOOLCHAIN" => None,
+            _ => panic!("Unexpected ambient environment lookup: {key}"),
+        });
+        let mut command = std::process::Command::new("unused");
+        command.env_clear().env("HOME", "private home").env("USERPROFILE", "private home")
+            .envs(inherited);
+        let env: std::collections::BTreeMap<_, _> = command.get_envs()
+            .map(|(key, value)| (key.to_os_string(), value.unwrap().to_os_string())).collect();
+        assert_eq!(env[std::ffi::OsStr::new("RUSTUP_HOME")], parent_home.join(".rustup").into_os_string());
+        assert_eq!(env[std::ffi::OsStr::new("HOME")], "private home");
+        assert_eq!(env[std::ffi::OsStr::new("USERPROFILE")], "private home");
+        assert_eq!(env.len(), 3, "Do not forward Cargo credentials or other runner settings");
+    }
+
+    #[test]
+    fn rustup_preserves_explicit_operator_configuration_and_handles_missing_homes() {
+        let env = rustup_env(|key| match key {
+            "RUSTUP_HOME" => Some("custom toolchains".into()),
+            "RUSTUP_TOOLCHAIN" => Some("1.98.0".into()),
+            _ => panic!("Explicit RUSTUP_HOME must not consult the user's home: {key}"),
+        });
+        assert_eq!(env, vec![
+            ("RUSTUP_HOME".into(), "custom toolchains".into()),
+            ("RUSTUP_TOOLCHAIN".into(), "1.98.0".into()),
+        ]);
+        assert!(rustup_env(|_| None).is_empty());
+        assert!(rustup_env(|_| Some("".into())).is_empty());
     }
 
     #[test]
