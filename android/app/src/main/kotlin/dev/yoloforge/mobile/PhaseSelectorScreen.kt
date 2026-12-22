@@ -1,8 +1,8 @@
 package dev.yoloforge.mobile
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +24,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,17 +56,23 @@ internal fun PhaseSelectorScreen(entries: List<PhaseSelectorView.Entry>, pill: P
     Row(Modifier.fillMaxWidth().testTag("phase-strip").background(Color(FactoryStyle.SHELL)).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (selected != null) TextButton(onClick = open,
-                contentPadding = PaddingValues(12.dp),
+            // Keep the touch target generous without stretching the visible surface.
+            if (selected != null) Box(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("phase-selector")
+                    .clickable(role = Role.Button, onClick = open)
+                    .semantics { contentDescription = "Ansicht auswählen: ${selected.title}" },
+                contentAlignment = Alignment.CenterStart) {
+                Row(Modifier.fillMaxWidth().testTag("phase-selector-surface")
                     .onGloballyPositioned { positioned(it.boundsInRoot()) }
                     .background(Color(FactoryStyle.CELL), RoundedCornerShape(4.dp))
-                    .semantics { contentDescription = "Ansicht auswählen: ${selected.title}" }) {
-                if (selected.icon != 0) Icon(painterResource(selected.icon), null,
-                    Modifier.padding(end = 6.dp).size(18.dp).testTag("phase-icon"), tint = Color(selected.color))
-                Text(selected.title, Modifier.weight(1f), color = Color(FactoryStyle.TEXT), fontSize = 14.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Icon(painterResource(R.drawable.ic_caret_down), null, Modifier.size(18.dp).testTag("phase-caret"), tint = Color(FactoryStyle.MUTED))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (selected.icon != 0) Icon(painterResource(selected.icon), null,
+                        Modifier.padding(end = 6.dp).size(18.dp).testTag("phase-icon"), tint = Color(selected.color))
+                    Text(selected.title, Modifier.weight(1f), color = Color(FactoryStyle.TEXT), fontSize = 14.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(painterResource(R.drawable.ic_caret_down), null, Modifier.size(18.dp).testTag("phase-caret"), tint = Color(FactoryStyle.MUTED))
+                }
             }
         }
         Box(Modifier.weight(1f).padding(start = 8.dp).testTag("phase-status-slot"), contentAlignment = Alignment.CenterEnd) {

@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
@@ -108,13 +109,14 @@ class PhaseSelectorComposeTest {
             assertTrue(root.bottom - selection.bottom >= 4f)
             compose.onNodeWithTag("phase-icon", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithTag("phase-caret", useUnmergedTree = true).assertIsDisplayed()
-            val image = compose.onNodeWithTag("phase-selector").captureToImage().toPixelMap()
+            val image = compose.onNodeWithTag("phase-selector-surface", useUnmergedTree = true)
+                .captureToImage().toPixelMap()
             assertEquals(FactoryStyle.CELL, image[1, image.height / 2].toArgb())
         }
         assertTrue(android.graphics.Color.luminance(FactoryStyle.CELL) > android.graphics.Color.luminance(FactoryStyle.SHELL))
     }
 
-    @Test fun selectorStaysCompactWithEvenPaddingAndRemainsClickable() {
+    @Test fun selectorHasSmallVerticalPaddingAndKeepsTheFullTouchTargetClickable() {
         var opens = 0
         val entry = PhaseSelectorView.Entry("Orchestrator", R.drawable.ic_clock,
             FactoryStyle.BLUE, true, Runnable {}, emptyList())
@@ -128,6 +130,10 @@ class PhaseSelectorComposeTest {
         val selector = compose.onNodeWithTag("phase-selector")
         selector.assertHeightIsEqualTo(48.dp)
         val bounds = selector.fetchSemanticsNode().boundsInRoot
+        val surface = compose.onNodeWithTag("phase-selector-surface", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val label = compose.onNodeWithText("Orchestrator", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
         val icon = compose.onNodeWithTag("phase-icon", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         val caret = compose.onNodeWithTag("phase-caret", useUnmergedTree = true)
@@ -136,8 +142,14 @@ class PhaseSelectorComposeTest {
         assertEquals(padding, icon.left - bounds.left, 1f)
         assertEquals(padding, bounds.right - caret.right, 1f)
         assertEquals(bounds.center.y, icon.center.y, 1f)
-        selector.performClick()
-        compose.runOnIdle { assertEquals(1, opens) }
+        val verticalPadding = with(compose.density) { 4.dp.toPx() }
+        assertEquals(verticalPadding, label.top - surface.top, 1f)
+        assertEquals(verticalPadding, surface.bottom - label.bottom, 1f)
+        assertTrue(surface.height < bounds.height)
+        assertEquals(bounds.center.y, surface.center.y, 1f)
+        selector.performTouchInput { click(Offset(center.x, 1f)) }
+        selector.performTouchInput { click(Offset(center.x, height - 1f)) }
+        compose.runOnIdle { assertEquals(2, opens) }
     }
 
     @Test fun selectionAndAttemptsAreExplicitAndAnEmptySelectionDoesNotHideTheStatus() {

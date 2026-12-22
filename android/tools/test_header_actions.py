@@ -18,12 +18,16 @@ class HeaderActionsTest(unittest.TestCase):
         releases = (SOURCES / "ActivityReleases.kt").read_text(encoding="utf-8")
         self.assertIn('navigationIcon(header, R.drawable.ic_plus, "Neues Release"', releases)
 
-    def test_phase_selector_uses_compact_touch_height_and_even_content_padding(self):
+    def test_phase_selector_separates_compact_surface_from_touch_target(self):
         source = (SOURCES / "PhaseSelectorScreen.kt").read_text(encoding="utf-8")
-        self.assertIn("contentPadding = PaddingValues(12.dp)", source)
+        self.assertIn(".padding(horizontal = 12.dp, vertical = 4.dp)", source)
         self.assertIn("heightIn(min = 48.dp)", source)
-        self.assertNotIn("64.dp", source)
-        self.assertIn("TextButton(onClick = open", source)
+        target, surface = source.split('Row(Modifier.fillMaxWidth().testTag("phase-selector-surface")')
+        self.assertIn(".clickable(role = Role.Button, onClick = open)", target)
+        self.assertNotIn("background(Color(FactoryStyle.CELL)", target)
+        self.assertIn(".background(Color(FactoryStyle.CELL)", surface)
+        self.assertNotIn("heightIn", surface)
+        self.assertNotIn("TextButton", source)
 
     def test_navigation_icons_use_the_same_placement_as_icon_buttons(self):
         source = (SOURCES / "ActivityWidgets.kt").read_text(encoding="utf-8")
