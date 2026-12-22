@@ -52,6 +52,7 @@ internal class SessionEditor(
     @JvmField val footer = LinearLayout(context).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
     private val textState = ComposerTextState(initialText)
     private val focus = FocusRequester()
+    private var focused = false
     private var focusRequests by mutableIntStateOf(0)
     private var ui by mutableStateOf(ComposerUiState())
     private var attach: Runnable = Runnable { attachAction.accept(this) }
@@ -72,6 +73,7 @@ internal class SessionEditor(
             ComposerBody(
                 textState.field, ui, focus, focusRequests, ::publishEdit, ::send, ::paste,
                 ::openImage, ::removeFile,
+                focusChanged = { focused = it },
             )
         }, LinearLayout.LayoutParams(-1, -2))
         footer.addView(compose(context) {
@@ -88,6 +90,7 @@ internal class SessionEditor(
         }
 
     fun isShown(): Boolean = container.isShown
+    fun isFocused(): Boolean = focused && container.hasWindowFocus()
     fun requestFocus() { focusRequests++ }
     fun canAttach(): Boolean = path != null && answerAction == null && ui.editable && container.isVisible
     fun text(): String = textState.text()

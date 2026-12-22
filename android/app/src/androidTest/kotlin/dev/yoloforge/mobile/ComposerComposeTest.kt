@@ -23,6 +23,31 @@ class ComposerComposeTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
+    fun composerFocusOwnershipFollowsTheFocusedField() {
+        var focused = false
+        val first = ComposerTextState("chat")
+        val other = ComposerTextState("other")
+        compose.setContent {
+            YoloTheme {
+                Column {
+                    ComposerBody(
+                        first.field, ComposerUiState(), remember { FocusRequester() }, 0,
+                        {}, {}, {}, {}, {}, focusChanged = { focused = it },
+                    )
+                    ComposerBody(
+                        other.field, ComposerUiState(), remember { FocusRequester() }, 0,
+                        {}, {}, {}, {}, {}, description = "Other field",
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("OpenCode-Prompt").performClick()
+        compose.runOnIdle { assertTrue(focused) }
+        compose.onNodeWithContentDescription("Other field").performClick()
+        compose.runOnIdle { assertFalse(focused); assertEquals("chat", first.text()) }
+    }
+
+    @Test
     fun editingAndRecompositionNeverSubmitAndHardwareEnterSendsOnce() {
         val text = ComposerTextState("draft")
         val state = mutableStateOf(ComposerUiState())

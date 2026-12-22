@@ -80,7 +80,9 @@ async fn api(State(state): State<Arc<Mutex<Native>>>, request: Request) -> axum:
         let native = state.lock().unwrap();
         return Json(json!({"data":{"id":session,"metadata":{"factory_command":native.command.session_root().to_string()},
             "location":{"directory":native.directory},"model":{"providerID":"openai","id":"test"},
-            "outcome":"interrupted"}})).into_response(); // Deliberately no time.busy.
+            "outcome":"interrupted",
+            "time":if native.mode=="running-turn" {json!({"busy":100.0})} else {Value::Null}
+        }})).into_response(); // Other cases deliberately have no time.busy.
     }
     if path == format!("/api/session/{session}/interrupt") {
         assert_eq!(query.as_deref(),Some("resume=false"));
@@ -236,6 +238,9 @@ async fn cancellation_case(mode: &'static str) {
             assert!(native.inbox.is_empty(),"Late admission must be removed before queue processing");
         } else {
             assert!(native.posts.is_empty());
+            if mode=="running-turn" {
+                assert_eq!(native.interrupts,1,"A separate activity snapshot cannot suppress the native stop");
+            }
         }
     }
     server.abort();
@@ -267,3 +272,6 @@ async fn priority_lane_receipt_cannot_hide_cancellation_from_a_hung_startup_turn
 
 #[tokio::test(flavor="multi_thread")]
 async fn interrupt_stops_the_owned_native_turn_even_when_its_execution_journal_is_missing() { cancellation_case("lost-journal").await; }
+
+#[tokio::test(flavor="multi_thread")]
+async fn interrupt_dispatches_for_a_pinned_turn_without_gating_on_activity_telemetry() { cancellation_case("running-turn").await; }

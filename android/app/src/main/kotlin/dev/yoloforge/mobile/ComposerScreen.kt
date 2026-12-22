@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -75,6 +76,7 @@ internal fun ComposerBody(
     maxLines: Int = 5,
     submitOnEnter: Boolean = true,
     error: String? = null,
+    focusChanged: (Boolean) -> Unit = {},
 ) {
     val editNow by rememberUpdatedState(edit)
     val pasteNow by rememberUpdatedState(paste)
@@ -123,7 +125,7 @@ internal fun ComposerBody(
                 ),
                 cursorBrush = SolidColor(Color(FactoryStyle.BLUE)),
                 modifier = Modifier.weight(1f).heightIn(min = 46.dp).padding(start = 18.dp, end = 12.dp, top = 11.dp, bottom = 11.dp)
-                    .focusRequester(focus).contentReceiver(receiver)
+                    .focusRequester(focus).onFocusChanged { focusChanged(it.isFocused) }.contentReceiver(receiver)
                     .semantics {
                         contentDescription = description
                         stateDescription = state.blocked.orEmpty()

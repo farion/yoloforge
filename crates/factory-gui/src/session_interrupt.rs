@@ -5,6 +5,12 @@ use factory_core::{CommandId, RequestId};
 
 fn key() -> egui::Id { egui::Id::new("opencode-double-escape") }
 
+fn editor_key(root: CommandId) -> egui::Id { egui::Id::new(("session-interrupt-editor", root)) }
+
+pub(crate) fn register_editor(ctx: &egui::Context, root: CommandId, id: egui::Id, layer: egui::LayerId, rect: egui::Rect) {
+    ctx.data_mut(|d| d.insert_temp(editor_key(root), (id, layer, rect)));
+}
+
 #[derive(Clone, Debug)]
 enum Target {
     Command { root: CommandId, command: CommandId },
@@ -73,14 +79,30 @@ fn withdraw_local_submission(app: &mut App, command: CommandId) {
     }
 }
 
-/// Run once at the application input boundary, before any widget or modal can
-/// consume Escape. Eligibility never depends on focus, connectivity or telemetry.
+/// Handle the focused chat composer before TextEdit consumes Escape. Dialogs,
+/// previews and menus own their keyboard input instead of the underlying chat.
 pub(crate) fn input(ctx: &egui::Context, app: &mut App) {
     let Some(scope) = app.active_tab.checked_sub(1).and_then(|i| app.tabs.get(i))
         .map(|tab| tab.direct_id.unwrap_or(tab.root)) else {
         ctx.data_mut(|d| d.remove::<(CommandId, f64)>(key()));
         return;
     };
+    let editor = ctx.data(|d| d.get_temp::<(egui::Id, egui::LayerId, egui::Rect)>(editor_key(scope)));
+    if let Some((id, _, rect)) = editor {
+        if ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p))) {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+            ctx.data_mut(|d| d.remove::<(CommandId, f64)>(key()));
+            return;
+        }
+    }
+    if app.dialog.is_some() || app.image_preview.is_some() || egui::Popup::is_any_open(ctx)
+        || !editor.is_some_and(|(id, layer, _)| ctx.memory(|m|
+            (m.has_focus(id) || m.focused().is_none() && m.had_focus_last_frame(id))
+                && m.allows_interaction(layer)))
+    {
+        ctx.data_mut(|d| d.remove::<(CommandId, f64)>(key()));
+        return;
+    }
     let (escapes, now) = ctx.input(|i| (
         i.events.iter().filter(|e| matches!(e, egui::Event::Key {
             key: egui::Key::Escape, pressed: true, repeat: false, modifiers, ..
@@ -101,6 +123,9 @@ pub(crate) fn input(ctx: &egui::Context, app: &mut App) {
     }
     if target(app).is_none() { return; }
     ctx.input_mut(|i| { i.consume_key(egui::Modifiers::NONE, egui::Key::Escape); });
+    // egui releases focus for Escape at begin_pass, before application input.
+    // A handled composer gesture must retain focus for the second physical press.
+    if let Some((id, _, _)) = editor { ctx.memory_mut(|m| m.request_focus(id)); }
     let previous = ctx.data_mut(|d| {
         let previous = d.get_temp::<(CommandId, f64)>(key());
         d.remove::<(CommandId, f64)>(key());
@@ -149,6 +174,8 @@ mod tests {
         s.questions.clear();
         s.runners[0].capabilities.push(SESSION_INTERRUPT_CAPABILITY.into());
         s.server_capabilities.push(factory_protocol::SESSION_CHAT_CAPABILITY.into());
+        s.server_capabilities.push(factory_protocol::directs::CAPABILITY.into());
+        s.server_capabilities.push(factory_protocol::directs::PROMPT_QUEUE_CAPABILITY.into());
         let root = s.commands[0].id;
         s.manual_sessions.push(root);
         s.commands[0].state = CommandState::Accepted;
@@ -182,6 +209,7 @@ mod tests {
         app.session_prompts.get_mut(&draft_root).expect("visible composer").draft.prompt = "Keep my draft".into();
         let editor = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
         ctx.memory_mut(|m| m.request_focus(editor));
+        assert!(ctx.data(|d| d.get_temp::<(egui::Id, egui::LayerId, egui::Rect)>(editor_key(draft_root))).is_some(), "composer registration {direct}");
         if batched {
             draw(&mut app, 0.1, [escape(false), escape(false)].concat());
         } else {
@@ -211,6 +239,43 @@ mod tests {
         )
     }
 
+    fn focus_editor(ctx: &egui::Context, app: &App) {
+        let tab = &app.tabs[app.active_tab - 1];
+        let id = egui::Id::new("test-interrupt-editor");
+        register_editor(ctx, tab.direct_id.unwrap_or(tab.root), id, egui::LayerId::background(), ctx.content_rect());
+        ctx.memory_mut(|m| m.request_focus(id));
+    }
+
+    #[test]
+    fn escape_outside_composer_or_in_a_popup_is_not_consumed_and_clears_the_gesture() {
+        for popup in [false, true] {
+            let mut app = crate::tests::fixture();
+            let mut command = app.snapshot.as_ref().unwrap().commands[0].clone();
+            command.state = CommandState::Accepted;
+            select_command(&mut app, &command);
+            let ctx = egui::Context::default();
+            let _ = ctx.run(egui::RawInput { time: Some(0.0), events: escape(false),
+                ..Default::default() }, |ctx| {
+                focus_editor(ctx, &app);
+                input(ctx, &mut app);
+                assert!(hint(ctx));
+            });
+            let _ = ctx.run(egui::RawInput { time: Some(0.5), events: escape(false),
+                ..Default::default() }, |ctx| {
+                if popup {
+                    focus_editor(ctx, &app);
+                    egui::Popup::open_id(ctx, egui::Id::new("test-menu"));
+                } else {
+                    ctx.memory_mut(|m| m.request_focus(egui::Id::new("other-field")));
+                }
+                input(ctx, &mut app);
+                assert!(ctx.input(|i| i.key_pressed(egui::Key::Escape)));
+                assert!(!hint(ctx));
+            });
+            assert!(app.settings.pending.is_empty());
+        }
+    }
+
     #[test]
     fn hint_expires_without_input_and_next_execution_can_be_interrupted() {
         let mut app = crate::tests::fixture();
@@ -223,6 +288,7 @@ mod tests {
         let draw = |app: &mut App, command: &RunnerCommand, time, events| {
             select_command(app, command);
             let _ = ctx.run(egui::RawInput { time: Some(time), events, ..Default::default() }, |ctx| {
+                focus_editor(ctx, app);
                 input(ctx, app);
             });
             hint(&ctx)
@@ -265,6 +331,7 @@ mod tests {
             let draw = |app: &mut App, command: &RunnerCommand, time, events| {
                 select_command(app, command);
                 let _ = ctx.run(egui::RawInput { time: Some(time), events, ..Default::default() }, |ctx| {
+                    focus_editor(ctx, app);
                     input(ctx, app);
                 });
             };
@@ -281,7 +348,7 @@ mod tests {
             if scenario == "idle" { command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded; }
             if scenario == "factory" { command.agent_spec.as_mut().unwrap().role = "reviewer".into(); }
             draw(&mut app, &command, if scenario == "timeout" { 2.0 } else { 0.2 }, escape(scenario == "repeat"));
-            if matches!(scenario, "double" | "factory-hosted" | "typing" | "offline" | "modal" | "idle") {
+            if matches!(scenario, "double" | "factory-hosted" | "typing" | "offline" | "idle") {
                 assert_eq!(app.settings.pending.len(), 1);
                 assert_eq!(app.settings.pending[0].path, format!("/v1/commands/{}/interrupt", command.session_root()));
                 assert_eq!(app.settings.pending[0].body["command_id"], serde_json::json!(command.id));
@@ -295,7 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn application_escape_preempts_dialog_focus_and_every_delivery_phase_without_capabilities() {
+    fn focused_composer_interrupts_every_delivery_phase_without_capabilities() {
         for state in [CommandState::Pending, CommandState::Accepted] {
             for phase in [None, Some(AgentPhase::Starting), Some(AgentPhase::Running), Some(AgentPhase::Unknown)] {
                 let mut app = crate::tests::fixture();
@@ -310,14 +377,14 @@ mod tests {
                     summary: String::new(),
                 });
                 select_command(&mut app, &command);
-                app.dialog = Some(crate::dialogs::Dialog::Read {
-                    title: "Focus must not block cancellation".into(), request: 999, path: "/test".into(),
-                });
                 let ctx = app.backend.context().clone();
-                for time in [0.1, 1.9] {
-                    let _ = ctx.run(egui::RawInput { time: Some(time), events: escape(false),
+                for (time, events) in [(0.1, escape(false)), (1.9, escape(false))] {
+                    let _ = ctx.run(egui::RawInput { time: Some(time), events,
                         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0,900.0))),
-                        ..Default::default() }, |ctx| app.update(ctx));
+                        ..Default::default() }, |ctx| {
+                            focus_editor(ctx, &app);
+                            input(ctx, &mut app);
+                        });
                 }
                 assert_eq!(app.settings.pending.len(), 1, "{state:?} {phase:?}");
                 assert_eq!(app.settings.pending[0].body["command_id"], serde_json::json!(command.id));
@@ -344,7 +411,10 @@ mod tests {
         let queued_write = app.settings.pending.iter().find(|p|p.id==queued).unwrap().clone();
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput { time:Some(1.0), events:[escape(false),escape(false)].concat(),
-            ..Default::default() }, |ctx|input(ctx,&mut app));
+            ..Default::default() }, |ctx| {
+                focus_editor(ctx, &app);
+                input(ctx,&mut app);
+            });
         assert!(!app.settings.pending.iter().any(|p|p.id==current));
         assert_eq!(serde_json::to_value(app.settings.pending.iter().find(|p|p.id==queued).unwrap()).unwrap(),
             serde_json::to_value(queued_write).unwrap());
