@@ -222,7 +222,7 @@ pub(super) fn claude_ticket_ready(db: &Connection, task: &Ticket, runner: Runner
     if !claude_runner_ready(db, runner)? { return Ok(false); }
     let available = claude_models(db, runner)?;
     if let Some(models) = ticket(db, task.id)? {
-        return Ok([models.orchestrator, models.implementer, models.reviewer, models.supervisor, models.memorizer]
+        return Ok([models.implementer, models.reviewer, models.supervisor, models.memorizer]
             .into_iter().flatten().filter(|m| m.access_id == CLAUDE_AGENT_ACCESS)
             .all(|m| available.contains(&m.model_id)));
     }
@@ -231,7 +231,7 @@ pub(super) fn claude_ticket_ready(db: &Connection, task: &Ticket, runner: Runner
 
 pub(super) fn ticket_requires_local(db: &Connection, task: &Ticket) -> Result<bool> {
     if let Some(models) = ticket(db, task.id)? {
-        return Ok([models.orchestrator, models.implementer, models.reviewer, models.supervisor, models.memorizer]
+        return Ok([models.implementer, models.reviewer, models.supervisor, models.memorizer]
             .into_iter().flatten().any(|m| m.access_id == CLAUDE_AGENT_ACCESS));
     }
     Ok(super::relational::load_project(db, task.project_id)?.profile.provider_id == CLAUDE_AGENT_ACCESS)

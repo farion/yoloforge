@@ -667,6 +667,12 @@ impl Store {
         intent_recovery: bool, manual_turn: bool, reviewed_workspace: Option<&WorkspaceSpec>, deferred: bool,
         intent_key: Option<&str>,
     ) -> Result<RunnerCommand> {
+        if super::factory_orchestrator::is_role(role) {
+            if previous.is_some() {
+                return Err(StoreError::Invalid("Orchestrator evaluations use fresh Factory sessions"));
+            }
+            return super::factory_orchestrator::enqueue(tx, id, body, role, pinned);
+        }
         if role == factory_protocol::releases::AGENT_ROLE {
             return Err(StoreError::Invalid("Der Projekt-Engineer wurde entfernt. Bitte einen neuen Chat öffnen."));
         }

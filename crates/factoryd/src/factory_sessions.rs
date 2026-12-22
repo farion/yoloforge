@@ -128,7 +128,6 @@ fn validate_input(value: &serde_json::Value, prompt: &str, images: &[PromptImage
     factory_opencode::validate_prompt_input(value,prompt,images,files)
 }
 
-#[cfg(test)]
 fn assistant_text(message: &serde_json::Value) -> Option<String> {
     if message["type"]!="assistant" {return None;}
     if let Some(text)=message["text"].as_str().filter(|text|!text.is_empty()) {
@@ -289,6 +288,129 @@ fn write_config_file(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+fn configure_orchestrator(store: &Store, execution: &Execution, api: &str,
+    claude: Option<&Path>, config_directory: &Path) -> Result<()> {
+    let command = &execution.command;
+    let agent = command.agent_spec.as_ref().context("Orchestrator agent missing")?;
+    ensure!(command.workspace_spec.is_none() && agent.local_mcps.is_empty()
+        && agent.remote_mcps.is_empty(), "Orchestrator must not have a workspace or MCP profile");
+    // This empty OpenCode location carries only runtime configuration. It is
+    // outside every project repository and is shared by the same model profile.
+    factory_platform::private_dir(&execution.directory)?;
+    let parent = execution.directory.parent().context("Factory control configuration missing")?;
+    let plugin = parent.join("orchestration-tools");
+    let grants = plugin.join("values-grants");
+    factory_platform::private_dir(&grants)?;
+    write_config_file(&plugin.join("package.json"),
+        br#"{"name":"yoloforge-orchestration-tools","type":"module","exports":"./index.js"}"#)?;
+    write_config_file(&plugin.join("index.js"), b"import { Plugin } from '@opencode/plugin';\nimport { registerFactoryValues } from './project-knowledge.js';\nimport { registerOrchestratorTools } from './orchestrator.js';\nexport default Plugin.define({id:'yoloforge.orchestrator',setup:ctx=>registerOrchestratorTools(ctx,registerFactoryValues)});\n")?;
+    write_config_file(&plugin.join("project-knowledge.js"), factory_opencode::PROJECT_KNOWLEDGE_PLUGIN)?;
+    write_config_file(&plugin.join("orchestrator.js"), include_bytes!("factory_orchestrator_tools.js"))?;
+    let file = grants.join(format!("{}.json",command.session_id()));
+    let key = command.id.to_string();
+    let current = std::fs::read(&file).ok()
+        .and_then(|bytes|serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    if !current.is_some_and(|value|value["command"]==key) {
+        let grant = store.factory_merger_value_grant(command.id).map_err(store_error)?
+            .context("Orchestrator Factory tool grant missing")?;
+        ensure!(grant.session_root==command.id,"Orchestrator tool scope differs");
+        write_config_file(&file,&serde_json::to_vec(&serde_json::json!({
+            "command":key,"token":grant.token,"publish":false,"analysis":false,
+            "endpoint":format!("{api}/values-runtime/{}/{}",command.runner_id,command.id)
+        }))?)?;
+    }
+    let mut config = model_configuration(&agent.profile,api,claude)?;
+    config["plugins"] = serde_json::json!([plugin]);
+    write_location_config(config_directory,&execution.directory,&config)
+}
+
+fn orchestrator_result(messages: &[serde_json::Value], success: bool) -> String {
+    if success {
+        messages.iter().rev().find_map(assistant_text)
+            .unwrap_or_else(||"Orchestrator returned no answer".into())
+    } else {
+        messages.iter().rev().find_map(|message|message.pointer("/error/message")
+            .and_then(serde_json::Value::as_str).map(str::to_owned))
+            .unwrap_or_else(||"Factory-Orchestrator: OpenCode-Ausführung fehlgeschlagen.".into())
+    }
+}
+
+async fn run_orchestrator(store: &Store, client: &OpenCodeClient, execution: &Execution,
+    api: &str, claude: Option<&Path>, gateway: &factoryd::model_gateway::Gateway,
+    config_directory: &Path) -> Result<()> {
+    let command = &execution.command;
+    if matches!(command.state,CommandState::Succeeded|CommandState::Failed) {
+        return archive_execution(store,client,execution,true,None).await;
+    }
+    if !store.factory_agent_start_permitted(command.id).map_err(store_error)? { return Ok(()); }
+    let path = execution.directory.to_str().context("Factory control path encoding")?;
+    if command.state==CommandState::Pending {
+        store.factory_merger_started(command.id,path).map_err(store_error)?;
+    }
+    configure_orchestrator(store,execution,api,claude,config_directory)?;
+    let agent = command.agent_spec.as_ref().context("Orchestrator agent missing")?;
+    if factory_opencode::native_access::integration(&agent.profile.provider_id).is_some() {
+        gateway.prepare_native_merger(store.clone(),&agent.profile.provider_id,path).await?;
+    }
+    if agent.profile.provider_id==factory_protocol::models::CLAUDE_AGENT_ACCESS {
+        connect_claude_agent(client,path,&agent.profile.model_id,command.id).await?;
+    }
+    let session = command.session_id();
+    let message = agent_message_id(command.id);
+    if let Some(native) = client.session(&session).await? {
+        ensure!(native["metadata"]["factory_command"]==command.id.to_string(),
+            "Orchestrator native session identity differs");
+    } else {
+        ensure!(!execution.prompt_admitted && !execution.prompt_attempted,
+            "Factory-Orchestrator: bestehende OpenCode-Session nicht erreichbar");
+        client.create_session(&session,path,&command.id.to_string(),&agent.profile.provider_id,
+            &agent.profile.model_id,Some(serde_json::json!([
+                {"action":"*","resource":"*","effect":"deny"},
+                {"action":"factory_list_runners","resource":"*","effect":"allow"}
+            ])),false).await?;
+    }
+    let projected = client.message(&session,&message).await?;
+    let inbox = client.session_items(&session,"inbox").await?;
+    let queued = inbox.as_array().context("Invalid Orchestrator inbox")?
+        .iter().find(|item|item["id"]==message);
+    if let Some(value) = projected.as_ref().or_else(||queued.map(|item|&item["payload"])) {
+        validate_input(value,&agent.prompt,&[],&[])?;
+        if !execution.prompt_admitted {
+            store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),None)
+                .map_err(store_error)?;
+        }
+    } else {
+        ensure!(!execution.prompt_admitted,"Factory-Orchestrator: bestätigte Nachricht fehlt in OpenCode");
+        store.factory_merger_prompt_attempt(command.id).map_err(store_error)?;
+        let admitted = deliver_missing_input(client,&session,&message,&agent.prompt,false,&[],&[]).await?;
+        store.factory_merger_receipt(command.id,admitted,execution.archive_cursor.as_deref(),
+            (!admitted).then_some("prompt_unconfirmed")).map_err(store_error)?;
+        return Ok(());
+    }
+    use factory_opencode::InteractiveTurn;
+    let turn = client.observe_interactive_turn(&session,&message).await?;
+    if turn==InteractiveTurn::Stopped && !execution.settlement_ready {
+        archive_execution(store,client,execution,false,Some("execution_idle")).await?;
+        store.factory_merger_progress(command.id,AgentPhase::Finalizing,
+            "Factory-Orchestrator gleicht das OpenCode-Ergebnis ab.").map_err(store_error)?;
+        return Ok(());
+    }
+    if !turn.terminal(execution.settlement_ready) {
+        archive_execution(store,client,execution,false,None).await?;
+        store.factory_merger_progress(command.id,AgentPhase::Running,
+            "Factory-Orchestrator wertet den Auftrag aus.").map_err(store_error)?;
+        return Ok(());
+    }
+    let success = turn==InteractiveTurn::Succeeded;
+    let messages = client.live_archive_page(&session).await?;
+    store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
+        session_id:session,message_id:message,
+        phase:if success {AgentPhase::Succeeded} else {AgentPhase::Failed},
+        summary:orchestrator_result(&messages,success),
+    }},None).map_err(store_error)?;
+    Ok(())
+}
+
 #[derive(Default)]
 struct PromptAdmission {
     staging: std::sync::atomic::AtomicBool,
@@ -298,6 +420,9 @@ struct PromptAdmission {
 async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Execution, api: &str, claude: Option<&Path>,
     gateway: &factoryd::model_gateway::Gateway, mcp_gateway: &factoryd::remote_mcp::Gateway, config_directory: &Path) -> Result<()> {
     let command = &execution.command;
+    if factoryd::store::factory_orchestrator::is_command(command) {
+        return run_orchestrator(store,client,execution,api,claude,gateway,config_directory).await;
+    }
     if command.state == CommandState::Accepted && factory_protocol::session_interruptible(command) {
         let poll = factory_protocol::SessionInterruptPoll { ownership_epoch: command.ownership_epoch, settled: None,native_session_present:None };
         let pending = tokio::task::block_in_place(|| store.poll_session_interrupt(command.runner_id, command.id, poll.clone()))
@@ -647,12 +772,23 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
             }
         })
     };
+    tokio::join!(
+        run_lane(&store,&client,&api,&stopping,claude.as_deref(),&gateway,&mcp_gateway,&config_directory,false),
+        run_lane(&store,&client,&api,&stopping,claude.as_deref(),&gateway,&mcp_gateway,&config_directory,true)
+    );
+    interrupts.abort();
+}
+
+async fn run_lane(store: &Store, client: &OpenCodeClient, api: &str, stopping: &AtomicBool,
+    claude: Option<&Path>, gateway: &factoryd::model_gateway::Gateway,
+    mcp_gateway: &factoryd::remote_mcp::Gateway, config_directory: &Path, orchestrator: bool) {
     let mut interval=tokio::time::interval(Duration::from_secs(2));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut after=None;
     while !stopping.load(Ordering::Relaxed) {
         interval.tick().await;
         let runner = factoryd::store::factory_merger::actor();
+        if !orchestrator {
         if let Ok(Some(job)) = tokio::task::block_in_place(|| store.next_project_agent_session_deletion(runner)) {
             let result = async {
                 if job.may_have_native_session {
@@ -672,12 +808,13 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
                 eprintln!("Integrator session deletion deferred: {error:?}");
             }
         }
-        let jobs=tokio::task::block_in_place(||store.factory_session_executions(after.clone()));
+        }
+        let jobs=tokio::task::block_in_place(||store.factory_session_executions(after.clone(),orchestrator));
         let Ok(jobs)=jobs else {eprintln!("Factory Merger queue unavailable");continue;};
         after=jobs.last().map(|e|(e.rowid,e.command.id.to_string()));
         for execution in jobs {
             if stopping.load(Ordering::Relaxed) {break;}
-            if let Err(error)=run_command(&store,&client,&execution,&api,claude.as_deref(),&gateway,&mcp_gateway,&config_directory).await {
+            if let Err(error)=run_command(store,client,&execution,api,claude,gateway,mcp_gateway,config_directory).await {
                 eprintln!("Factory Merger {}: {error:#}",execution.command.id);
                 if matches!(execution.command.state,CommandState::Succeeded|CommandState::Failed) {
                     // Retry archival without relabeling or reopening a completed
@@ -690,12 +827,12 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
                 let blocker=execution_failure_blocker(&error,execution.command.kind,claude_unconfigured);
                 let _=store.factory_merger_receipt(execution.command.id,execution.prompt_admitted,
                     execution.archive_cursor.as_deref(),Some(blocker));
-                let summary=format!("Factory-Merger: {error:#}. Dieselbe Ausführung wird automatisch erneut versucht; Session und Arbeitsstand bleiben erhalten.");
+                let agent=if orchestrator {"Factory-Orchestrator"} else {"Factory-Merger"};
+                let summary=format!("{agent}: {error:#}. Die Factory versucht den Zugriff auf dieselbe Ausführung automatisch erneut.");
                 let _=store.factory_merger_progress(execution.command.id,AgentPhase::Unknown,&summary);
             }
         }
     }
-    interrupts.abort();
 }
 
 #[derive(Debug)]

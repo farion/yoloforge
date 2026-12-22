@@ -79,6 +79,7 @@ def checks(scopes, target=None, *, packages=None, release=False):
              [*cargo, "test", "--locked", *target_args, "-p", "factoryd", "--bin", "factoryd", "managed_opencode::tests"],
             ["node", "--test", "crates/factory-runner/tests/factory_handoff_tool.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/project_knowledge_tool.test.mjs"],
+            ["node", "--test", "crates/factoryd/tests/factory_orchestrator_tools.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/token_saving.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/turn_signal.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/native_access.test.mjs"],

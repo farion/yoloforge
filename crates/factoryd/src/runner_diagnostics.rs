@@ -53,7 +53,9 @@ pub(super) async fn agent(State(app): State<App>, Path((actor, command)): Path<(
             serde_json::json!({
                 "id": id,
                 "name": entry.map(|e| e.input.name.as_str()),
-                "connection": entry.map(|e| e.connection()).unwrap_or(ConnectionState::Unreachable),
+                 "connection": entry.map(|e| e.connection()).unwrap_or(ConnectionState::Unreachable),
+                 "location": entry.map(|e| &e.input.location),
+                 "capabilities": entry.map(|e| &e.input.capabilities),
                 "diagnostics_available": entry.is_some_and(|e| e.connection() != ConnectionState::Unreachable
                     && e.input.capabilities.iter().any(|c| c == CAPABILITY)),
             })

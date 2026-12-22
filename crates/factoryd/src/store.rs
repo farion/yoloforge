@@ -1405,6 +1405,7 @@ mod git_tags;
 mod project_integrations;
 mod release_returns;
 pub mod factory_merger;
+pub mod factory_orchestrator;
 mod factory_engineer;
 mod git_journal;
 mod project_merger;

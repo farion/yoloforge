@@ -232,7 +232,16 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         }
     }
     for q in questions {
-        let previous = evals.remove(&q.id.to_string());
+        let mut previous = evals.remove(&q.id.to_string());
+        if let Some(evaluation) = previous.as_ref().filter(|e|e.outcome=="pending") {
+            let old = command(tx,evaluation.command_id)?;
+            if !super::factory_orchestrator::is_command(&old) {
+                if matches!(old.state,CommandState::Pending|CommandState::Accepted) {
+                    super::tasks::stop_closed_command(tx,old)?;
+                }
+                previous = None;
+            }
+        }
         if !needs_tick(q.state,previous.as_ref().map(|evaluation|evaluation.outcome.as_str())) {
             continue;
         }
@@ -333,9 +342,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             Some(model) => Some(model.clone()),
             None => super::models::role_selection(tx, p.project_id, "orchestrator")?,
         };
-        let Some(controller) = controller_for_model(tx, p, selected.as_ref(), Some(owner.runner_id))? else {
-            return Ok(());
-        };
+        let controller = super::factory_orchestrator::controller(tx, p.project_id)?;
         let evidence = serde_json::json!({"goal":owner.goal,"task":target.agent_spec.as_ref().map(|a|clip(a.user_prompt.as_deref().unwrap_or(&a.prompt),3000)),"question":q.external});
         let evidence = serde_json::to_string(&evidence)?;
         if evidence.len() > 12000 {
@@ -358,7 +365,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             },
             None,
             "orchestrator-question",
-            pinned,
+            selected.as_ref(),
         )?;
         c.agent_spec.as_mut().ok_or(StoreError::Internal)?.role = "orchestrator-question".into();
         super::work::save_command(tx, &c, "pending")?;

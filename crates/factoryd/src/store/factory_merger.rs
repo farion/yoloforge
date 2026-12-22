@@ -274,27 +274,30 @@ impl Store {
     }
 
     /// One bounded batch. No global command history or native messages are read.
-    pub fn factory_session_executions(&self, after: Option<(u64,String)>) -> Result<Vec<Execution>> {
+    pub fn factory_session_executions(&self, after: Option<(u64,String)>, orchestrator: bool) -> Result<Vec<Execution>> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         let (after_row,after_id)=after.unwrap_or_default();
         let records=db.prepare("SELECT e.command_id,e.workspace_path,e.archive_cursor,
             COALESCE(a.revision,0)::text,e.prompt_admitted,e.project_id,c.stream_id,COALESCE(a.final_scan_complete,false),e.prompt_attempted,c.rowid,
               COALESCE(e.blocker='execution_idle',false)
             FROM factory_merger_executions e JOIN commands c ON c.id=e.command_id
-            JOIN command_workspaces w ON w.command_id=c.id
+            LEFT JOIN command_workspaces w ON w.command_id=c.id
+            LEFT JOIN command_agents agent ON agent.command_id=c.id
             LEFT JOIN archive_status a ON a.command_id=c.id
             JOIN active_projects p ON p.id=e.project_id
             WHERE c.runner_id=$4 AND (c.state IN ('pending','accepted')
                 OR (c.kind='run_agent' AND c.state IN ('succeeded','failed') AND e.prompt_admitted
                     AND NOT COALESCE(a.final_scan_complete,false)))
-                AND (w.branch<>$5 OR (c.state='accepted' AND EXISTS(
+                AND (($6 AND agent.role IN ('orchestrator','orchestrator-question','orchestrator-memory'))
+                    OR (NOT $6 AND COALESCE(agent.role,'') NOT IN ('orchestrator','orchestrator-question','orchestrator-memory')))
+                AND (w.branch IS NULL OR w.branch<>$5 OR (c.state='accepted' AND EXISTS(
                     SELECT 1 FROM agent_policy_stops stopped WHERE stopped.command_id=c.id)))
               AND (c.state='accepted' OR NOT p.paused)
               AND e.retry_after_ms<=$1
               AND NOT EXISTS(SELECT 1 FROM direct_queue_retries retry WHERE retry.command_id=c.id AND retry.retry_after_ms>$1)
               AND (c.rowid,c.id)>($2,$3)
             ORDER BY c.rowid,c.id LIMIT 4")?
-            .query_map(params![crate::unix_ms(),after_row,after_id,actor().to_string(),factory_protocol::releases::AGENT_WORKSPACE],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,
+            .query_map(params![crate::unix_ms(),after_row,after_id,actor().to_string(),factory_protocol::releases::AGENT_WORKSPACE,orchestrator],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,
                 r.get::<_,Option<String>>(2)?,r.get::<_,String>(3)?.parse::<u64>().map_err(|_|pg::Error::Conversion)?,r.get::<_,bool>(4)?,
                 r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,bool>(7)?,r.get::<_,bool>(8)?,r.get::<_,u64>(9)?,r.get::<_,bool>(10)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
@@ -304,7 +307,13 @@ impl Store {
             .map(|c|(c.id.to_string(),c)).collect::<BTreeMap<_,_>>();
         records.into_iter().map(|(id,path,cursor,revision,admitted,project,stream,complete,attempted,rowid,settlement_ready)| {
             let command=commands.get(&id).cloned().ok_or(StoreError::Internal)?;
-            let directory=if path.is_empty() {
+            let directory=if super::factory_orchestrator::is_command(&command) {
+                // OpenCode's location is a technical configuration namespace,
+                // not a project workspace. No repository is copied or prepared.
+                let profile=&command.agent_spec.as_ref().ok_or(StoreError::Internal)?.profile;
+                let key=format!("{:x}",Sha256::digest(serde_json::to_vec(profile)?));
+                self.2.join("factory-control").join(key)
+            } else if path.is_empty() {
                 self.2.join("factory-merger-workspaces").join(project.clone()).join(stream)
             } else {PathBuf::from(path)};
             Ok(Execution {command,directory,repository:self.2.join(project),

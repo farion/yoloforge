@@ -659,12 +659,19 @@ impl Store {
         command: CommandId, token: &str) -> Result<BTreeSet<RunnerId>> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        let (project, _) = authenticated_context(&tx, runner, registration, command, token)?;
+        let (project, role) = authenticated_context(&tx, runner, registration, command, token)?;
         let project = super::relational::load_project(&tx, project)?;
         let mut runners: BTreeSet<_> = project.runner_bindings.keys().chain(project.mirrors.keys()).copied().collect();
         let mut statement = tx.prepare("SELECT DISTINCT runner_id FROM streams WHERE project_id=$1")?;
         for id in statement.query_map([project.id.to_string()], |r| r.get::<_, String>(0))? {
             runners.insert(id?.parse().map_err(|_| StoreError::Internal)?);
+        }
+        if super::factory_orchestrator::is_role(&role) {
+            let mut statement = tx.prepare("SELECT runner_id FROM live_automatic_runners WHERE seen_ms>=$1")?;
+            for id in statement.query_map([crate::unix_ms().saturating_sub(30_000)],
+                |r|r.get::<_,String>(0))? {
+                runners.insert(id?.parse().map_err(|_|StoreError::Internal)?);
+            }
         }
         runners.remove(&super::factory_merger::actor());
         Ok(runners)

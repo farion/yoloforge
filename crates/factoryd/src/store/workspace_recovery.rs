@@ -461,12 +461,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             report_blocker(tx,&mut t,"Der automatische Reparaturversuch ist verbraucht. Fehler im Verlauf prüfen und eine weitere Reparatur bewusst starten.",None)?;
             continue;
         }
-        let Some(controller) = super::question_orchestrator::controller(tx, p)? else {
-            return Ok(());
-        };
-        if !p.runner_ids.contains(&controller.runner_id) {
-            continue;
-        }
+        let controller = super::factory_orchestrator::controller(tx, p.project_id)?;
         let pins = super::models::ticket(tx, t.id)?;
         let evidence = serde_json::json!({"ticket":t.key,"task":t.prompt.as_ref().map(|s| s.chars().take(4000).collect::<String>()),"failed_command":failed,
             "stream":owner,"prior_attempts":tx.query_row("SELECT COUNT(*) FROM workspace_recoveries WHERE ticket_id=$1",

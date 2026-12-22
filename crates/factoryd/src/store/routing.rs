@@ -182,15 +182,6 @@ pub(super) fn save_streamed_title(
     Ok(false)
 }
 
-fn project_path_access_denied(error: &str) -> bool {
-    // Older runners report these failures as text. Match the operation and
-    // OS code, not the localized message or the user-controlled path.
-    error.split_once("; path:").is_some_and(|(reason, _)| {
-        reason.starts_with("Cannot create project parent folder on the runner:")
-            && (reason.ends_with("(os error 13)") || reason.ends_with("(os error 5)"))
-    })
-}
-
 pub(super) const OLD_SYNC_WAIT_NOTE: &str = "Kein Runner mit bestätigtem Projektstand: Online-Runner und Git-Quelle prüfen.";
 
 // Match only former Factory-generated boilerplate, never arbitrary log text.
@@ -446,7 +437,7 @@ pub(super) fn prepare_title(
     if t.intent_title.is_some() {
         return Ok(true);
     }
-    const WAITING_FOR_TITLE: &str = "Orchestrator erstellt den Intent-Titel und prüft benötigte MCPs";
+    const WAITING_FOR_TITLE: &str = "Factory-Orchestrator erstellt den Intent-Titel";
     if let Some(status) = title_waiting_state(t.status, !p.runner_ids.is_empty()) {
         if t.status != status || t.routing_note != WAITING_FOR_TITLE {
             t.status = status;
@@ -488,11 +479,10 @@ pub(super) fn advance_queued_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -
     let candidates=super::relational::select_tickets(tx,"SELECT t.id FROM tickets t WHERE t.project_id=$1
         AND t.prompt IS NOT NULL AND t.intent_title IS NULL
         AND (t.status<>'done' OR NOT EXISTS(SELECT 1 FROM direct_result_intents d WHERE d.ticket_id=t.id))
-        AND (NOT $3 OR EXISTS(SELECT 1 FROM task_title_runs r WHERE r.ticket_id=t.id))
         AND (NOT t.draft OR t.title_input_event IS NOT NULL)
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
         AND (t.draft OR NOT EXISTS(SELECT 1 FROM task_edits e WHERE e.ticket_id=t.id AND e.expires_ms>$2))
-        ORDER BY t.rowid",params![p.project_id.to_string(),now,p.runner_ids.is_empty()])?;
+        ORDER BY t.rowid",params![p.project_id.to_string(),now])?;
     for mut ticket in candidates {
         tx.execute_batch("SAVEPOINT intent_title")?;
         match evaluate(tx, p, &mut ticket, None, Vec::new(), true) {
@@ -506,73 +496,6 @@ pub(super) fn advance_queued_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -
     Ok(())
 }
 
-/// Skip expensive title inputs only when the occupied Orchestrator is certain
-/// to be retained. Outside the policy, evaluate must check the selected model
-/// on the live runner first: even an accepted command may need recovery.
-fn title_must_wait(tx: &Transaction<'_>, p: &SchedulerPolicy, id: TicketId) -> Result<bool> {
-    let occupied: Option<(bool, bool)> = tx.query_row(
-        "SELECT s.runner_id=ANY($2::text[]),
-            EXISTS(SELECT 1 FROM task_title_runs r LEFT JOIN commands own ON own.id=r.command_id
-                WHERE r.ticket_id=$3 AND r.resolved IS NOT TRUE
-                    AND COALESCE(own.state,'') NOT IN ('pending','accepted'))
-         FROM orchestrators o JOIN streams s ON s.id=o.stream_id
-         WHERE o.project_id=$1 AND EXISTS(
-             SELECT 1 FROM commands c WHERE c.stream_id=s.id AND c.state IN ('pending','accepted'))",
-        params![p.project_id.to_string(),
-            p.runner_ids.iter().map(ToString::to_string).collect::<Vec<_>>(), id.to_string()],
-        |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-    Ok(occupied.is_some_and(|(policy_runner, own_result)|
-        waits_for_occupied_orchestrator(policy_runner, own_result)))
-}
-
-/// Shared runner-retention rule for the fast path and the full routing path.
-/// A live runner outside the policy is reusable only with a ready title model.
-fn retains_orchestrator_runner(policy_runner: bool, live_title_runner: bool) -> bool {
-    policy_runner || live_title_runner
-}
-
-fn waits_for_occupied_orchestrator(policy_runner: bool, own_result: bool) -> bool {
-    // Model readiness has not been loaded yet. Fall through to full routing for
-    // runners outside the policy rather than treating acceptance as readiness.
-    !own_result && retains_orchestrator_runner(policy_runner, false)
-}
-
-#[test]
-fn stateless_title_wait_fast_path_keeps_finished_results_processable() {
-    assert!(waits_for_occupied_orchestrator(true, false),
-        "An occupied policy runner cannot start another title");
-    for policy_runner in [false, true] {
-        assert!(!waits_for_occupied_orchestrator(policy_runner, true),
-            "A finished own title must be processed even while another command is running");
-    }
-}
-
-#[test]
-fn stateless_title_wait_fast_path_never_hides_cross_runner_failover() {
-    assert!(!waits_for_occupied_orchestrator(false, false),
-        "Neither pending nor accepted commands prove readiness on another runner");
-    assert!(!retains_orchestrator_runner(false, false),
-        "A disconnected runner or a runner without the selected Claude model is replaced");
-    assert!(retains_orchestrator_runner(false, true),
-        "Full routing can retain a live runner after checking the selected model");
-}
-
-#[test]
-fn stateless_title_wait_fast_path_only_skips_a_runner_full_routing_retains() {
-    for policy_runner in [false, true] {
-        for live_title_runner in [false, true] {
-            assert_eq!(retains_orchestrator_runner(policy_runner, live_title_runner),
-                policy_runner || live_title_runner);
-            for own_result in [false, true] {
-                if waits_for_occupied_orchestrator(policy_runner, own_result) {
-                    assert!(retains_orchestrator_runner(policy_runner, live_title_runner));
-                    assert!(!own_result);
-                }
-            }
-        }
-    }
-}
-
 pub(super) fn title_input_event(db: &Connection, id: TicketId) -> Result<Option<u64>> {
     Ok(db.query_row("SELECT title_input_event FROM tickets WHERE id=$1", [id.to_string()], |r| r.get(0))?)
 }
@@ -584,17 +507,14 @@ pub(super) fn saved_title_input(db: &Connection, sequence: u64) -> Result<Ticket
 }
 
 fn evaluate(
-    tx: &Transaction<'_>, p: &SchedulerPolicy, t: &mut Ticket, seed: Option<&CheckpointImport>,
+    tx: &Transaction<'_>, p: &SchedulerPolicy, t: &mut Ticket, _seed: Option<&CheckpointImport>,
     available: Vec<RunnerCommand>, title_only: bool,
 ) -> Result<Route> {
     let note = |tx: &Transaction<'_>, t: &mut Ticket, text: &str| {
         if title_only { Ok(()) } else { note(tx, t, text) }
     };
-    if title_only && title_must_wait(tx, p, t.id)? { return Ok(Route::Pending); }
     let project=super::relational::load_project(tx,t.project_id)?;
     let pins = super::models::ticket(tx, t.id)?;
-    let repo_skills = super::skills::for_ticket(tx, t.id, t.project_id)?;
-    let local_mcps = super::mcp::for_ticket(tx, t.id, t.project_id)?;
     let mut implementer_profile = project.profile.clone();
     if let Some(model) = pins.as_ref().and_then(|m| m.implementer.as_ref()).filter(|_| !title_only) {
         match super::models::require_available(tx, model) {
@@ -627,7 +547,7 @@ fn evaluate(
     for c in available.iter().filter(|c| !cannot_continue(c)).take(16) {
         if c.agent_spec
             .as_ref()
-            .is_none_or(|a| a.profile != implementer_profile || !repo_skills.matches(a))
+            .is_none_or(|a| a.profile != implementer_profile)
         {
             continue;
         }
@@ -663,19 +583,7 @@ fn evaluate(
         format!("title-only:saved:{sequence}")
     } else {
         let evidence = (&t.prompt, &t.description, &t.images, &t.files, &implementer_profile);
-        let serialized = match (orchestrator, repo_skills.repo.as_ref()) {
-            (Some(model), Some(skills)) => serde_json::to_vec(&(evidence, model, skills))?,
-            (None, Some(skills)) => serde_json::to_vec(&(evidence, skills))?,
-            (Some(model), None) => serde_json::to_vec(&(evidence, model))?,
-            (None, None) => serde_json::to_vec(&evidence)?,
-        };
-        let input = if local_mcps.is_empty() && repo_skills.factory.is_empty() {
-            format!("{:x}", Sha256::digest(serialized))
-        } else if repo_skills.factory.is_empty() {
-            format!("{:x}", Sha256::digest(serde_json::to_vec(&(serialized, &local_mcps))?))
-        } else {
-            format!("{:x}", Sha256::digest(serde_json::to_vec(&(serialized, &local_mcps, &repo_skills.factory))?))
-        };
+        let input = format!("{:x}", Sha256::digest(serde_json::to_vec(&(evidence, orchestrator))?));
         if title_only {
             format!("title-only:{}:{input}", t.intent_title_requested_unix_ms.unwrap_or_default())
         } else { format!("routing-v2:{input}") }
@@ -685,15 +593,24 @@ fn evaluate(
     };
     let now = super::super::unix_ms();
     let mut previous = super::workflow_storage::load_routing_evaluation(tx, t.id, title_only)?;
+    // Historical Runner evaluations cannot reserve Factory control-plane work.
+    // Their original commands and archives remain intact; a fresh Factory
+    // evaluation replaces only the workflow's current attempt.
+    if let Some(e) = &previous {
+        let command = super::command_storage::load(tx, e.command)?;
+        if !super::factory_orchestrator::is_command(&command) {
+            if matches!(command.state, CommandState::Pending | CommandState::Accepted) {
+                super::tasks::stop_closed_command(tx, command)?;
+            }
+            previous = None;
+        }
+    }
     if previous.as_ref().is_some_and(|e| e.input != input) {
         if !title_only { close_clarification(tx, t.id)?; }
         previous = None;
     }
-    let mut failed_workspace = None;
     if let Some(e) = &mut previous {
         let c=super::command_storage::load(tx,e.command)?;
-        failed_workspace = matches!(&c.result, Some(CommandOutput::Agent { agent })
-            if workspace_identity_failure(&agent.summary)).then_some(c.stream_id);
         if matches!(c.state, CommandState::Pending | CommandState::Accepted) {
             return Ok(Route::Pending);
         }
@@ -802,9 +719,7 @@ fn evaluate(
                 return Ok(Route::TargetGit { worktree_prompt: worktree_prompt.clone(), git: git.clone() });
             }
             _ => {
-                let reason = if failed_workspace.is_some() {
-                    "Orchestrator: Arbeitsbereich konnte nicht geprüft werden. Neuer Arbeitsbereich wird vorbereitet."
-                } else if c.state == CommandState::Failed {
+                let reason = if c.state == CommandState::Failed {
                     "Orchestrator: Lauf fehlgeschlagen; wird erneut versucht. Details im Runner-Log."
                 } else {
                     "Orchestrator: Ungültige Entscheidung; wird erneut angefragt."
@@ -813,11 +728,18 @@ fn evaluate(
                 note(tx, t, reason)?;
             }
         }
-        // A missing/invalid routing answer is not permission for an endless
-        // diagnostic loop. The already submitted task can use a fresh worker;
-        // title-only work keeps the user's existing title until another edit.
+        // A failed title evaluation must not hold submitted work indefinitely.
+        // Keep a deterministic title from the original input; optional MCP
+        // inference never authorizes or gates implementation.
         if e.resolved {
-            if title_only {return Ok(Route::Pending);}
+            if title_only {
+                if t.intent_title.is_none() {
+                    if let Some(title) = intent_title(&t.title) {
+                        save_title(tx, t, title)?;
+                    }
+                }
+                return Ok(Route::Pending);
+            }
             e.decision=Some(Decision::New {reason:"Routing fehlgeschlagen; ursprünglicher Intent startet in einer neuen Session.".into()});
             save(tx,t.id,e)?;
             t.status=TicketState::Ready;
@@ -828,134 +750,7 @@ fn evaluate(
             return Ok(Route::Pending);
         }
     }
-    if title_only && p.runner_ids.is_empty() { return Ok(Route::Pending); }
-    let controller: Option<String> = tx
-        .query_row(
-            "SELECT stream_id FROM orchestrators WHERE project_id=$1",
-            [t.project_id.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let controller = controller
-        .map(|id| super::work::stream(tx, id.parse().map_err(|_| StoreError::Internal)?))
-        .transpose()?;
-    if let Some(owner) = controller.as_ref().filter(|owner| Some(owner.id) == failed_workspace) {
-        let busy: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",
-            [owner.id.to_string()], |row| row.get(0),
-        )?;
-        if busy {
-            return Ok(Route::Pending);
-        }
-    }
-    // Naming is independent of Implementer placement. A dispatch pass may have
-    // prepared this controller on a live checkpoint-capable Runner while the
-    // project's original source Runner is offline. The background naming pass
-    // must not replace it with an unprepared controller on that offline source.
-    let live_title_runner = if let Some(owner) = controller.as_ref().filter(|_|title_only) {
-        let online=tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM live_automatic_runners WHERE runner_id=$1 AND seen_ms>=$2)",
-            params![owner.runner_id.to_string(),now.saturating_sub(30_000)],|r|r.get::<_,bool>(0))?;
-        online && match orchestrator.filter(|model|
-            model.access_id==factory_protocol::models::CLAUDE_AGENT_ACCESS) {
-            Some(model)=>super::models::claude_model_ready(tx,owner.runner_id,&model.model_id)?,
-            None=>true,
-        }
-    } else {false};
-    let owner = if let Some(owner) = controller.filter(|owner|
-        retains_orchestrator_runner(p.runner_ids.contains(&owner.runner_id), live_title_runner)
-        && (title_only || owner.checkpoint.as_ref() == seed)
-        && Some(owner.id) != failed_workspace
-    ) {
-        owner
-    } else {
-        let runner = *p.runner_ids.first().ok_or(StoreError::WorkConflict)?;
-        let mut owner = Store::create_stream_in(
-            tx,
-            &CreateStream {
-                request_id: RequestId::new(),
-                project_id: t.project_id,
-                runner_id: runner,
-                goal: "Orchestrator".into(),
-                ticket_ids: vec![],
-            },
-        )?;
-        super::checkpoints::seed_stream(tx, &mut owner, seed)?;
-        tx.execute(
-            "INSERT INTO orchestrators(project_id,stream_id) VALUES($1,$2)
-             ON CONFLICT(project_id) DO UPDATE SET stream_id=excluded.stream_id",
-            params![t.project_id.to_string(), owner.id.to_string()],
-        )?;
-        owner
-    };
-    let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",[owner.id.to_string()],|r|r.get(0))?;
-    if !title_only { super::supervisor::ensure_automatic(tx, t.project_id, owner.id)?; }
-    if busy {
-        if !title_only {t.status=TicketState::Dispatching;}
-        note(tx, t, "Wartet auf laufenden Orchestrator")?;
-        return Ok(Route::Pending);
-    }
-    let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND kind='prepare_workspace' AND ownership_epoch=$2)",params![owner.id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
-    if !prepared {
-        let last: Option<(String, u64, Option<String>)> = tx.query_row(
-            "SELECT c.state, COALESCE(
-                (SELECT MAX(e.created_unix_ms)::text FROM events e
-                 WHERE e.aggregate_id=c.id AND e.kind='command.updated'),
-                c.created_ms::text),
-                r.error_utf8
-             FROM commands c LEFT JOIN command_results r ON r.command_id=c.id AND r.kind='workspace_error'
-             WHERE c.stream_id=$1 AND c.kind='prepare_workspace' AND c.ownership_epoch=$2
-             ORDER BY c.rowid DESC NULLS LAST LIMIT 1",
-            params![owner.id.to_string(), owner.ownership_epoch],
-            |r| {
-                let finished = r.get::<_, String>(1)?.parse::<u64>().map_err(|_| pg::Error::Conversion)?;
-                let error = r.get::<_, Option<Vec<u8>>>(2)?
-                    .map(|bytes| String::from_utf8(bytes).map_err(|_| pg::Error::Conversion))
-                    .transpose()?;
-                Ok((r.get(0)?, finished, error))
-            },
-        ).optional()?;
-        let path_denied = last.as_ref().is_some_and(|(state, _, error)| state == "failed"
-            && error.as_deref().is_some_and(project_path_access_denied));
-        let retry = last.as_ref().is_none_or(|(state, finished, _)| {
-            let delay = 15_000;
-            state == "failed" && now >= finished.saturating_add(delay)
-        });
-        if retry {
-            Store::enqueue_in(
-                tx,
-                owner.id,
-                &EnqueueCommand {
-                    request_id: RequestId::new(),
-                    expected_revision: owner.revision,
-                    kind: CommandKind::PrepareWorkspace,
-                    prompt: None,
-                },
-                None,
-                true,
-            )?;
-        }
-        if !title_only {
-            t.status=if retry {TicketState::DispatchPreparing}
-                else if path_denied || last.as_ref().is_some_and(|(state,_,_)|state=="cancelled") {
-                    TicketState::DispatchBlocked
-                } else {TicketState::DispatchRetry};
-        }
-        note(
-            tx,
-            t,
-            if retry {
-                "Orchestrator wird vorbereitet"
-            } else if path_denied {
-                "Orchestrator blockiert: Runner hat keinen Zugriff auf den Projektpfad. Pfad und Zugriffsrechte auf dem zugeordneten Runner korrigieren; danach wird automatisch erneut geprüft."
-            } else if last.is_some_and(|(state, _, _)| state == "cancelled") {
-                "Orchestrator-Vorbereitung wurde abgebrochen. Runner und Projektzuordnung prüfen und den Intent ausdrücklich erneut einreihen."
-            } else {
-                "Orchestrator-Vorbereitung fehlgeschlagen; erneuter Versuch folgt automatisch"
-            },
-        )?;
-        return Ok(Route::Pending);
-    }
+    let owner = super::factory_orchestrator::controller(tx, t.project_id)?;
     if orchestrator.is_none() && (project.profile.provider_id.is_empty() || project.profile.model_id.is_empty()) {
         let reason = "Orchestrator benötigt ein Modell. Unter Default-Modelle das Orchestrator-Modell beziehungsweise den Zugang konfigurieren; danach wird automatisch erneut geprüft.";
         if !title_only {
@@ -996,7 +791,6 @@ fn evaluate(
     let spec = c.agent_spec.as_mut().ok_or(StoreError::Internal)?;
     spec.role = "orchestrator".into();
     if !title_only { spec.prompt.push_str(embedded_prompt!("orchestrator/routing-decision-rules.md")); }
-    spec.images = prompt_source.images.clone();
     // Routing needs attachment names, not arbitrary binary data for a read-only model.
     if !prompt_source.files.is_empty() {
         spec.prompt.push_str(&embedded_prompt!("orchestrator/attachment-names.md",
