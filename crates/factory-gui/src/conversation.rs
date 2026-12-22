@@ -326,33 +326,6 @@ pub fn ordered_messages(
     ordered.into_iter().map(|(_, entry)| entry).collect()
 }
 
-/// A live sample can archive a reply before its prompt is captured. Repair
-/// only Factory user messages with an earlier native timestamp than the
-/// adjacent reply, without moving other rows or changing the archive cursor.
-pub(crate) fn place_direct_prompts(entries: &mut [(CommandId, Arc<ArchivedMessage>)]) {
-    let created = |row: &Value| row.pointer("/time/created").and_then(Value::as_f64)
-        .filter(|time| time.is_finite() && *time > 0.0);
-    for index in 0..entries.len() {
-        let prompt = &entries[index].1.message;
-        if prompt["type"] != "user" || !prompt["id"].as_str().is_some_and(|id| id.starts_with("msg_factory_")) {
-            continue;
-        }
-        let Some(time) = created(prompt) else { continue; };
-        let mut position = index;
-        for previous in (0..index).rev() {
-            let row = &entries[previous].1.message;
-            match row["type"].as_str() {
-                Some("assistant") if created(row).is_some_and(|start| start > time) => position = previous,
-                Some("idle") if created(row).is_some_and(|start| start > time) => {},
-                _ => break,
-            }
-        }
-        if position != index {
-            entries[position..=index].rotate_right(1);
-        }
-    }
-}
-
 /// A durable manual request must not disappear when its turn settles before
 /// the archive page arrives, or when an unsent failure has an empty archive.
 /// Native message identity, not text equality, replaces these fallback rows.
@@ -1345,26 +1318,27 @@ impl WorkingIndicator {
     }
 }
 
-pub fn current_turn_ended(entries: &[std::sync::Arc<ArchivedMessage>]) -> bool {
-    current_turn_outcome(entries).is_some()
+pub fn current_turn_ended(entries: &[std::sync::Arc<ArchivedMessage>],positions:Option<&BTreeMap<String,u64>>) -> bool {
+    current_turn_outcome(entries,positions).is_some()
 }
 
-pub(crate) fn current_turn_outcome(entries: &[std::sync::Arc<ArchivedMessage>]) -> Option<&str> {
+pub(crate) fn current_turn_outcome<'a>(entries: &'a [std::sync::Arc<ArchivedMessage>],positions:Option<&BTreeMap<String,u64>>) -> Option<&'a str> {
     // An archive can include older turns from the same OpenCode session.
     // Only a terminal event after the latest user prompt ends this turn.
     entries
         .iter()
         .filter_map(|entry| {
             let message = &entry.message;
+            let position=message["id"].as_str().and_then(|id|positions.and_then(|p|p.get(id))).copied().unwrap_or(entry.sequence);
             match message["type"].as_str().or(message["role"].as_str()) {
-                Some("user") => Some((entry.sequence, None)),
+                Some("user") => Some((position, None)),
                 Some("idle")
                     if matches!(
                         message["outcome"].as_str(),
                         Some("error" | "failed" | "succeeded" | "interrupted")
                     ) =>
                 {
-                    Some((entry.sequence, message["outcome"].as_str()))
+                    Some((position, message["outcome"].as_str()))
                 }
                 _ => None,
             }
@@ -2468,9 +2442,8 @@ fn message_content(
         let tab = app.tabs.get(index)?;
         if !tab.archives.contains_key(&command) { return None; }
         if app.tab_prompt_pending(index) { return None; }
-        let mut messages = ordered_messages(tab.archives.iter().flat_map(|(id, entries)|
+        let messages = ordered_messages(tab.archives.iter().flat_map(|(id, entries)|
             entries.iter().map(move |entry| (*id, entry.clone()))), false, Some(&tab.message_positions));
-        place_direct_prompts(&mut messages);
         if latest_action_message(messages.iter().map(|(_, entry)| &entry.message))
             .is_none_or(|latest| latest["id"].as_str().filter(|id| !id.is_empty())
                 .map_or(latest != value, |id| value["id"] != id)) { return None; }
@@ -4206,7 +4179,7 @@ mod tests {
     }
 
     #[test]
-    fn direct_places_a_late_archived_prompt_before_its_reply_only() {
+    fn native_order_keeps_prompts_answers_and_tools_even_when_history_arrives_last() {
         let command = CommandId::new();
         let prompt = factory_protocol::queued_prompt_message_id(factory_core::RequestId::new());
         let messages = [
@@ -4223,14 +4196,14 @@ mod tests {
             ("assistant", "unrelated", Some(90.0)),
             ("user", "native", Some(80.0)),
         ];
-        let mut rows = ordered_messages(messages.into_iter().enumerate().map(|(index, (kind, id, time))| {
+        let positions=messages.iter().enumerate().map(|(index,(_,id,_))|(id.to_string(),index as u64)).collect();
+        let rows = ordered_messages(messages.into_iter().enumerate().rev().map(|(index, (kind, id, time))| {
             (command, Arc::new(ArchivedMessage {sequence: index as u64 + 1, sample_revision: 1,
                 captured_unix_ms: 100, message: json!({"id":id,"type":kind,"time":{"created":time}})}))
-        }), false, None);
-        place_direct_prompts(&mut rows);
+        }), false, Some(&positions));
         assert_eq!(rows.iter().map(|(_, entry)|entry.sequence).collect::<Vec<_>>(),
-            vec![1, 2, 6, 3, 4, 5, 7, 8, 9, 10, 11, 12]);
-        assert_eq!(rows[2].1.message["id"], prompt);
+            vec![1,2,3,4,5,6,7,8,9,10,11,12]);
+        assert_eq!(rows[5].1.message["id"], prompt);
     }
 
     #[test]

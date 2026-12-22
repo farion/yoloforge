@@ -348,18 +348,23 @@ pub(crate) fn receive_activity(
     let Some(preview) = app.factory_flow.activity.get_mut(&execution).filter(|p| p.request == Some(request)) else { return; };
     preview.request = None;
     let Ok(windows) = result else { return; };
-    preview.complete = windows.iter().all(|(_, window)| window.status.as_ref().is_some_and(|s| s.final_scan_complete));
+    preview.complete = windows.iter().all(|(_, window)| !window.order_pending
+        && window.status.as_ref().is_some_and(|s| s.final_scan_complete));
     let revisions: Vec<_> = windows.iter().map(|(id, window)| (*id, window.latest_sequence)).collect();
     if preview.revisions == revisions { return; }
     preview.revisions = revisions;
     let root = app.snapshot.as_ref().and_then(|s| s.commands.iter().find(|c| c.id == execution))
         .map_or(execution, RunnerCommand::session_root);
     let mut positions = BTreeMap::new();
+    let mut observed = BTreeMap::new();
     for (_, window) in &windows {
         for entry in &window.entries {
             if let Some(id) = entry.message["id"].as_str() {
                 let position = window.positions.get(&entry.sequence).copied().unwrap_or(entry.sequence);
-                positions.entry(id.to_owned()).and_modify(|prior: &mut u64| *prior = (*prior).min(position)).or_insert(position);
+                if observed.get(id).is_none_or(|seen|*seen<=window.latest_sequence) {
+                    positions.insert(id.to_owned(),position);
+                    observed.insert(id.to_owned(),window.latest_sequence);
+                }
             }
         }
     }
@@ -4154,7 +4159,7 @@ mod tests {
                     message: serde_json::json!({"id":"response", "type":"assistant",
                         "text": log_text}),
                 }],
-                latest_sequence: 1, next_after: 1, next_before: None, more_newer: false, positions: Default::default(),
+                latest_sequence: 1, next_after: 1, next_before: None, more_newer: false, positions: Default::default(),order_pending:false,
             })]));
 
             frame(&mut app, size, vec![]);
@@ -4228,7 +4233,7 @@ mod tests {
                 entries: messages.into_iter().enumerate().map(|(index, message)| ArchivedMessage {
                     sequence: index as u64 + 1, sample_revision: revision, captured_unix_ms: index as u64, message,
                 }).collect(),
-                latest_sequence: revision, next_after: revision, next_before: None, more_newer: false, positions: Default::default(),
+                latest_sequence: revision, next_after: revision, next_before: None, more_newer: false, positions: Default::default(),order_pending:false,
             })]));
         };
         let long = "Letzte Ausgabe ".repeat(30);

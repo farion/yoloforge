@@ -38,7 +38,13 @@ test("native recovery reattaches all roles once, preserves interactions and boun
   await symlink(modules, path.join(directory, "node_modules"));
   await writeFile(path.join(directory, "continuity.js"),
     await readFile(new URL("../runtime/continuity.js", import.meta.url)));
-  const {FactoryContinuity, continuityOverride} = await import(pathToFileURL(path.join(directory, "continuity.js")));
+  await writeFile(path.join(directory, "conversation-order.js"),
+    await readFile(new URL("../runtime/conversation-order.js", import.meta.url)));
+  const {FactoryContinuity, continuityOverride, decorateOrderDatabase} = await import(pathToFileURL(path.join(directory, "continuity.js")));
+  const database = {db:{select:() => query, all:sql => {
+    assert.match(sql, /SELECT id,seq FROM session_message/);
+    return Effect.succeed([{id:"msg_late",seq:47},{id:"msg_old",seq:0}]);
+  }}};
   const roles = ["chat", "implementer", "reviewer", "orchestrator", "read_only"];
   const turns = new Map([...roles, "completed", "stopped", "paused"].map(role => [role, {
     claimed:roles.includes(role), attempts:0, resumes:0,
@@ -81,6 +87,7 @@ test("native recovery reattaches all roles once, preserves interactions and boun
   })};
   const boot = () => Effect.runPromise(Effect.gen(function* () {
     const continuity = yield* FactoryContinuity;
+    assert.deepEqual(yield* continuity.order("ses_test",["msg_old","msg_late"]),{msg_late:47,msg_old:0});
     assert.deepEqual(new Set(yield* continuity.pending),
       new Set([...turns].filter(([,turn]) => turn.claimed).map(([id]) => id)));
     assert.deepEqual(yield* continuity.read("completed"), {claimed:false, active:false});
@@ -105,7 +112,7 @@ test("native recovery reattaches all roles once, preserves interactions and boun
       Job.node.replace(Layer.succeed(Job.Service, {pendingBackground:Effect.succeed([])})),
       Session.node.replace(Layer.succeed(Session.Service, {synthetic:() => Effect.die("never resend a prompt")})),
       Instance.node.replace(Layer.succeed(Instance.Service, {})),
-      Database.node.replace(Layer.succeed(Database.Service, {db:{select:() => query}})),
+      Database.node.replace(Database.node.mapLayer(() => decorateOrderDatabase(Layer.succeed(Database.Service, database)))),
       Shell.daemonNode.replace(Layer.empty),
     ]})),
     Effect.scoped,

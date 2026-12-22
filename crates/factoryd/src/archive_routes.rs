@@ -40,6 +40,17 @@ pub(super) async fn write(
     drop(guard);
     response
 }
+pub(super) async fn pending_order(State(app):State<App>,Path(runner):Path<RunnerId>,headers:HeaderMap)->Response {
+    let _guard=match work_routes::runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
+    let store=app.store.clone();
+    db_call(RequestId::new(),move||store.pending_archive_order(runner)).await
+}
+pub(super) async fn report_order(State(app):State<App>,Path((runner,id)):Path<(RunnerId,CommandId)>,
+    headers:HeaderMap,Json(body):Json<factory_core::conversation_order::ArchiveOrderReport>)->Response {
+    let _guard=match work_routes::runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
+    let store=app.store.clone();
+    db_call(RequestId::new(),move||store.report_archive_order(runner,id,body)).await
+}
 pub(super) async fn statistics_source(State(app):State<App>,Path((runner,id)):Path<(RunnerId,CommandId)>,
     headers:HeaderMap,Json(body):Json<factory_protocol::statistics::ReportNativeStatistics>)->Response {
     let guard=match work_routes::runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};

@@ -335,12 +335,28 @@ class ReadBoundaries(unittest.TestCase):
                 f'            version={current};\n'
                 '        }', store)
             self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
-        self.assertIn("pub const SCHEMA_VERSION: u32 = 161;", store)
+        self.assertIn("pub const SCHEMA_VERSION: u32 = 162;", store)
+        self.assertIn('if version == 161 {\n'
+                      '            tx.execute_batch(include_str!("../postgres/162_conversation_order.sql"))?;', store)
         self.assertIn("if version == 158 {\n"
                       "            structured_storage::ensure_metadata_payload(&tx)", store)
         self.assertIn('include_str!("../postgres/160_archive_root_sequence.sql")', store)
         for module in ("usage_totals", "statistics", "statistics_native"):
             self.assertIn(f"mod {module};", store)
+
+    def test_native_conversation_order_is_stored_and_repaired_outside_view_requests(self):
+        order = source("crates/factoryd/src/store/conversation_order.rs")
+        self.assertIn("FROM unnest($1::text[]) source(command_id)", order)
+        self.assertIn("ORDER BY changed_sequence DESC LIMIT 1", order)
+        self.assertIn("anchor.sequence=$3", order)
+        self.assertIn("(position,message_id)<", order)
+        self.assertIn("convert_to('idle','UTF8')", order)
+        headers = function("crates/factoryd/src/store/conversation_order.rs", "headers")
+        for forbidden in ("OpenCodeClient", ".await", "time_created", "captured_ms"):
+            self.assertNotIn(forbidden, headers)
+        migration = source("crates/factoryd/postgres/162_conversation_order.sql")
+        self.assertIn("PRIMARY KEY(root_id,child_id,message_id)", migration)
+        self.assertIn("archive_order_repairs", migration)
 
     def test_integration_preview_index_matches_job_scoped_query(self):
         migration = source("crates/factoryd/postgres/155_integration_preview_index.sql")

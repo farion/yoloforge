@@ -29,10 +29,12 @@ impl Store {
         if parent != child.parent_session_id { return Err(StoreError::WorkConflict); }
         if complete && body.messages.is_empty() { return Ok(true); }
         let mut seen = std::collections::HashSet::new();
-        for message in &body.messages {
+        for mut message in body.messages.clone() {
+            super::conversation_order::capture(&tx,id,&child.session_id,&mut message)?;
+            let message=&message;
             let mid = message["id"].as_str().ok_or(StoreError::Invalid("Missing subagent message ID"))?;
             line(mid,200)?;
-            if !seen.insert(mid) || message.get("sessionID").is_some_and(|v|v != &child.session_id)
+            if !seen.insert(mid.to_owned()) || message.get("sessionID").is_some_and(|v|v != &child.session_id)
                 || message["type"] == PUBLICATION_ARCHIVE_TYPE { return Err(StoreError::Invalid("Foreign subagent message")); }
             let data = serde_json::to_vec(message)?;
             let hash = format!("{:x}", Sha256::digest(&data));
@@ -47,6 +49,7 @@ impl Store {
             }
             let seq = super::structured_storage::insert_archive_message(&tx,id,mid,&hash,1,super::super::unix_ms(),message,data.len())?;
             tx.execute("UPDATE archive_messages SET child_session_id=$2 WHERE sequence=$1",params![seq,child.session_id])?;
+            super::conversation_order::track(&tx,id,&child.session_id,mid,seq)?;
         }
         if child.complete {
             tx.execute("UPDATE archive_subagents SET complete=true,title=$3 WHERE command_id=$1 AND session_id=$2",
@@ -117,7 +120,11 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         let mut seen = std::collections::HashSet::new();
-        for message in &batch.messages {
+        let mut messages=batch.messages.clone();
+        for message in &mut messages {
+            super::conversation_order::capture(&tx,id,"",message)?;
+        }
+        for message in &messages {
             let message_id = message["id"]
                 .as_str()
                 .ok_or(StoreError::Invalid("Archive message ID missing"))?;
@@ -133,7 +140,7 @@ impl Store {
             let hash = format!("{:x}", Sha256::digest(data.as_bytes()));
             let latest:Option<String>=tx.query_row("SELECT fingerprint FROM archive_messages WHERE command_id=$1 AND message_id=$2 AND child_session_id IS NULL ORDER BY sequence DESC NULLS LAST LIMIT 1",params![id.to_string(),message_id],|r|r.get(0)).optional()?;
             if latest.as_ref() != Some(&hash) {
-                super::structured_storage::insert_archive_message(
+                let sequence=super::structured_storage::insert_archive_message(
                     &tx,
                     id,
                     message_id,
@@ -143,9 +150,11 @@ impl Store {
                     message,
                     data.len(),
                 )?;
+                super::conversation_order::track(&tx,id,"",message_id,sequence)?;
             }
         }
-        let titled = super::routing::save_streamed_title(&tx, &command, &batch.messages)?;
+        super::conversation_order::publications(&tx,&command.session_root().to_string())?;
+        let titled = super::routing::save_streamed_title(&tx, &command, &messages)?;
         let status = ArchiveStatus {
             session_id: batch.session_id,
             revision: batch.revision,

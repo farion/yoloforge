@@ -38,7 +38,7 @@ internal class ConversationArchiveReader(readPrompts: Boolean) {
             try {
                 when {
                     previous == null -> if (needRecent || multiRun && additionalRuns-- > 0) remember(client, id, latest(client, id))
-                    force || !previous.complete -> remember(
+                    force || !previous.complete || previous.orderPending -> remember(
                         client, id,
                         when {
                             force && emptyArchive(previous) -> latest(client, id)
@@ -106,10 +106,11 @@ internal class ConversationArchiveReader(readPrompts: Boolean) {
             val previous = requireNotNull(cache[id])
             val reply = client.request("GET", "${endpoint(id)}&before=$before", null)
             val next = reply.optLong("next_before")
-            check(next >= 0 && next < before) { "Conversation cursor did not advance" }
+            check(next >= 0 && (next == 0L || next != before)) { "Conversation cursor did not advance" }
             cache[id] = Window(
                 previous.sequence, next, previous.complete,
                 ConversationHistory.orderedWindow(listOf(messages(id, reply), previous.messages)),
+                previous.orderPending,
             )
         }
         return page(client, false)
@@ -125,27 +126,41 @@ internal class ConversationArchiveReader(readPrompts: Boolean) {
     }
 
     private fun page(client: Api, readSucceeded: Boolean): Page {
-        val batches = sources.mapNotNull { id -> cache[id]?.let { visibleMessages(id, it) } }
+        // Excerpts have native page order but no archive order key/revision.
+        // Merge their live suffix by identity instead of sorting their local
+        // array offsets together with authoritative archive positions.
+        val batches = sources.mapNotNull { id -> cache[id]?.takeIf { id !in emptyWindowExcerpts }?.messages }
         val rows = ConversationHistory.ordered(batches)
+        for (id in sources) emptyWindowExcerpts[id]?.let { mergeSample(rows, it) }
         if (liveTail.isNotEmpty() && liveSource in sources) {
-            val ids = rows.mapIndexed { index, row -> row.value().optString("id") to index }.toMap()
-            var start = liveTail.size
-            while (start > 0 && liveTail[start - 1].value().optString("id") !in ids) start--
-            if (start > 0) {
-                val sample = liveTail[start - 1]
-                val index = requireNotNull(ids[sample.value().optString("id")])
-                val row = rows[index]
-                if (ConversationOrdering.extendsPlainAssistantText(row.value(), sample.value())) {
-                    rows[index] = Message(row.source(), sample.value(), row.sequence(), row.position(), row.capturedMs())
-                }
-            }
-            rows.addAll(liveTail.subList(start, liveTail.size))
+            mergeSample(rows, liveTail)
         }
         val hasOlder = olderTarget() != null
         return Page(
             rows, hasOlder, readSucceeded && sources.isNotEmpty() && !hasOlder && rows.isEmpty(),
             promptDetails?.read(client, sources, rows) ?: emptyMap(),
         )
+    }
+
+    private fun mergeSample(rows: MutableList<Message>, sample: List<Message>) {
+        val ids = rows.mapIndexed { index, row -> row.value().optString("id") to index }.toMap()
+        var start = sample.size
+        while (start > 0 && sample[start - 1].value().optString("id") !in ids) start--
+        if (start > 0) {
+            val newer = sample[start - 1]
+            val index = requireNotNull(ids[newer.value().optString("id")])
+            val row = rows[index]
+            if (ConversationOrdering.extendsPlainAssistantText(row.value(), newer.value())) {
+                rows[index] = Message(row.source(), newer.value(), row.sequence(), row.position(), row.capturedMs(), row.positionRevision())
+            }
+        }
+        var position = rows.lastOrNull()?.position() ?: -1
+        for (row in sample.subList(start, sample.size)) {
+            if (position < Long.MAX_VALUE) position++
+            // Provisional presentation slots follow the shared native anchor.
+            // They never enter the archive cache or serve as paging cursors.
+            rows.add(Message(row.source(), row.value(), row.sequence(), position, row.capturedMs(), row.positionRevision()))
+        }
     }
 
     private fun sameExcerpt(left: List<Message>, right: List<Message>): Boolean =

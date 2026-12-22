@@ -25,6 +25,10 @@ impl Store {
             params![key,sid],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or(StoreError::WorkConflict)?;
         if parent!=child.parent_session_id || verify_only && !verified { return Err(StoreError::WorkConflict); }
         let mut ids=Vec::new();
+        let mut messages=messages;
+        for message in &mut messages {
+            super::conversation_order::capture(&tx,id,sid,message)?;
+        }
         for message in &messages {
             let mid=message["id"].as_str().ok_or(StoreError::Invalid("Missing message identity"))?;
             line(mid,200)?;
@@ -51,6 +55,7 @@ impl Store {
                 None => super::structured_storage::insert_archive_message(&tx,id,mid,&digest,1,super::super::unix_ms(),message,raw.len())?,
             };
             tx.execute("UPDATE archive_messages SET child_session_id=$2,native_fingerprint=$3 WHERE sequence=$1",params![seq,sid,digest])?;
+            super::conversation_order::track(&tx,id,sid,mid,seq)?;
             for (uri,name,mime) in child_file_references(message)? {
                 tx.execute("INSERT INTO archive_subagent_asset_requirements(sequence,uri,name,mime) VALUES($1,$2,$3,$4)",params![seq,uri,name,mime])?;
             }

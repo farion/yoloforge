@@ -246,7 +246,7 @@ mod archive_tests {
                 sequence, sample_revision: 1, captured_unix_ms: sequence,
                 message: serde_json::json!({"id": sequence.to_string()}),
             }).collect(),
-            latest_sequence: cursor, next_after: cursor, next_before: before, positions: Default::default(),
+            latest_sequence: cursor, next_after: cursor, next_before: before, positions: Default::default(),order_pending:false,
             more_newer: false, status: None,
         }
     }

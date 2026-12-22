@@ -27,7 +27,7 @@ import { discoveryRoot, scopedDiscovery, serverOptions, locationOptions } from "
 import { nativePlugin } from "./native-runtime.js";
 import { initializePluginRuntime } from "./plugin-runtime.js";
 import { statisticsOverrides, statisticsLog } from "./statistics-runtime.js";
-import { FactoryContinuity, continuityOverride } from "./continuity.js";
+import { FactoryContinuity, continuityOverride, conversationOrderOverride } from "./continuity.js";
 
 // Do not make an agent's later `opencode` invocations behave as Bun commands.
 delete process.env.BUN_BE_BUN;
@@ -72,6 +72,7 @@ const configuration = makeLocationNode({
 const overrides = [
   ...statisticsOverrides,
   continuityOverride,
+  conversationOrderOverride,
   Config.node.replace(configuration),
   // Native instruction discovery already stops at project.directory. Its HOME
   // is our private HOME, so it cannot pick up the user's global instructions.
@@ -110,7 +111,7 @@ const program = Effect.gen(function* () {
   const app = Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = new URL(request.url, "http://127.0.0.1");
-    if (!["/factory-statistics", "/factory-continuity"].includes(url.pathname)) return yield* nativeApp;
+    if (!["/factory-statistics", "/factory-continuity", "/factory-message-order"].includes(url.pathname)) return yield* nativeApp;
     const authorization = `Basic ${Buffer.from(`opencode:${process.env.OPENCODE_PASSWORD}`).toString("base64")}`;
     if (request.method !== "GET" || request.headers.authorization !== authorization)
       return HttpServerResponse.empty({status:401});
@@ -118,6 +119,15 @@ const program = Effect.gen(function* () {
     const after = Number(url.searchParams.get("after") ?? "0");
     if (!session || session.length>200 || !/^ses_[A-Za-z0-9_-]+$/u.test(session) || !Number.isSafeInteger(after) || after < 0)
       return HttpServerResponse.empty({status:400});
+    if (url.pathname === "/factory-message-order") {
+      const ids = url.searchParams.getAll("id");
+      if (ids.length > 32 || ids.some(id => !id.length || Buffer.byteLength(id) > 200))
+        return HttpServerResponse.empty({status:400});
+      return yield* Context.get(context, FactoryContinuity).order(session, ids).pipe(
+        Effect.map(positions => HttpServerResponse.jsonUnsafe({positions})),
+        Effect.catchCause(() => Effect.succeed(HttpServerResponse.empty({status:503}))),
+      );
+    }
     if (url.pathname === "/factory-continuity") {
       // Read the native durable claim, not an idle timestamp or a Factory role.
       // Factory must not terminalize or enqueue a replacement for a claimed turn.

@@ -458,6 +458,8 @@ pub fn router_with_shutdown(
         .route("/v1/runners/{runner}/file-preview/{id}", post(file_preview::report))
         .route("/v1/commands/{id}/subagents", get(archive_routes::subagents))
         .route("/v1/commands/{id}/subagents/{child}", get(archive_routes::subagent_window))
+        .route("/v1/runners/{runner}/archive-order",get(archive_routes::pending_order))
+        .route("/v1/runners/{runner}/commands/{id}/archive-order",post(archive_routes::report_order))
         .route("/v1/commands/{id}/subagent-assets/{hash}/{offset}", get(archive_routes::subagent_asset_chunk))
         .route("/v1/runners/{runner}/commands/{id}/statistics-source", axum::routing::put(archive_routes::statistics_source)
             .get(archive_routes::statistics_paths))

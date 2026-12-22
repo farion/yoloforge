@@ -2209,7 +2209,7 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         assert_eq!(mode, ArchiveRead::Latest);
         app.backend.emit_for_test(Event::Archive(implementation_root,archive_request,mode,Ok(Box::new(ArchiveWindow {
             status:None,entries:vec![],next_after:0,next_before:None,latest_sequence:0,
-            more_newer:false,positions:Default::default(),
+            more_newer:false,positions:Default::default(),order_pending:false,
         }))));
         let text=draw(&mut app,vec![]);
         assert_eq!(displayed_root(&app),discussion_root,"An empty initial archive is not a reason to clear history");
@@ -2227,7 +2227,7 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
                 ArchivedMessage { sequence: 2, sample_revision: 1, captured_unix_ms: 10,
                     message: json!({"id":"first-reply", "type":"assistant", "text":history, "finish":"stop"}) },
             ],
-            next_after: 2, next_before: None, latest_sequence: 2, more_newer: false, positions: Default::default(),
+            next_after: 2, next_before: None, latest_sequence: 2, more_newer: false, positions: Default::default(),order_pending:false,
         }))));
         let _ = draw(&mut app, vec![]);
         let text = draw(&mut app, vec![]);
@@ -2843,7 +2843,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
         .find(|cmd| cmd.id == command).unwrap().state = CommandState::Succeeded;
     app.tabs[0].loading.insert(command, (999, ArchiveRead::Latest));
     app.backend.emit_for_test(Event::Archive(command, 999, ArchiveRead::Latest, Ok(Box::new(ArchiveWindow {
-        status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false, positions: Default::default(),
+        status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false, positions: Default::default(),order_pending:false,
         entries: vec![ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
             message: json!({"id":agent_message_id(command),"type":"user","text":prompt}),
         }],
@@ -3471,7 +3471,7 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
         [crate::app::BLUE]);
     app.tabs[0].loading.insert(command.id, (999, ArchiveRead::Latest));
     app.backend.emit_for_test(Event::Archive(command.id, 999, ArchiveRead::Latest, Ok(Box::new(ArchiveWindow {
-        status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false, positions: Default::default(),
+        status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false, positions: Default::default(),order_pending:false,
         entries: vec![ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
             message: json!({"id":agent_message_id(command.id),"type":"user","text":full_prompt}),
         }],
@@ -6829,7 +6829,7 @@ fn opencode_does_not_flash_the_initial_spinner_during_archive_retries() {
     let (request, mode) = app.tabs[0].loading[&root];
     app.backend.emit_for_test(Event::Archive(root, request, mode, Ok(Box::new(ArchiveWindow {
         status: None, latest_sequence: 0, next_after: 0, next_before: None, more_newer: false,
-        positions: Default::default(), entries: vec![],
+        positions: Default::default(), entries: vec![],order_pending:false,
     }))));
     app.receive();
     let text = draw(&mut app);
@@ -6891,7 +6891,7 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     };
     let page = |after, before, entries| Ok(Box::new(ArchiveWindow {
         status: None, latest_sequence: after, next_after: after, next_before: before, more_newer: false,
-        positions: Default::default(), entries,
+        positions: Default::default(), entries,order_pending:false,
     }));
     let message = |sequence, role, text: String| ArchivedMessage { sequence, sample_revision: 1,
         captured_unix_ms: sequence, message: json!({"id":format!("msg-{sequence}"),"type":role,"text":text}) };
@@ -14164,7 +14164,7 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
                         "text":format!("Antwort aus Ausführung {sequence}."),
                         "model":{"id":"gpt-test"}, "time":{"created":0,"completed":4200},
                         "tokens":{"output":181}}) }],
-                next_after: sequence, next_before: None, latest_sequence: sequence, more_newer: false, positions: Default::default(),
+                next_after: sequence, next_before: None, latest_sequence: sequence, more_newer: false, positions: Default::default(),order_pending:false,
             }))));
         app.receive();
     }

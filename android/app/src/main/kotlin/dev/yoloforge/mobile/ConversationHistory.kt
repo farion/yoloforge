@@ -10,12 +10,14 @@ internal object ConversationHistory {
         private val sequence: Long,
         private val position: Long,
         private val capturedMs: Long = 0,
+        private val positionRevision: Long = 0,
     ) {
         fun source(): String = source
         fun value(): JSONObject = value
         fun sequence(): Long = sequence
         fun position(): Long = position
         fun capturedMs(): Long = capturedMs
+        fun positionRevision(): Long = positionRevision
     }
 
     data class Page @JvmOverloads constructor(
@@ -54,12 +56,12 @@ internal object ConversationHistory {
         var sequence = Long.MIN_VALUE
         var outcome: String? = null
         for (message in messages) {
-            if (source != message.source() || message.sequence() < sequence) continue
+            if (source != message.source() || message.position() < sequence) continue
             val row = message.value()
             when (row.optString("type", row.optString("role"))) {
-                "user" -> { sequence = message.sequence(); outcome = null }
+                "user" -> { sequence = message.position(); outcome = null }
                 "idle" -> if (row.optString("outcome") in setOf("error", "failed", "succeeded", "interrupted")) {
-                    sequence = message.sequence()
+                    sequence = message.position()
                     outcome = row.optString("outcome")
                 }
             }
@@ -107,6 +109,4 @@ internal object ConversationHistory {
     fun orderedWindow(batches: List<List<Message>>): List<Message> =
         ordered(batches).sortedBy { it.position() }
 
-    @JvmStatic
-    fun placeDirectPrompts(messages: List<Message>): List<Message> = ConversationOrdering.placeDirectPrompts(messages)
 }

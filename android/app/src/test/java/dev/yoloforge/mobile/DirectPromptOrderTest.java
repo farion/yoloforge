@@ -8,7 +8,7 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class DirectPromptOrderTest {
-    @Test public void lateArchivedPromptMovesBeforeItsReplyWithoutChangingTheArchive()throws Exception{
+    @Test public void nativePositionsWinOverContradictoryOrMissingClocks()throws Exception{
         var fixture=new JSONArray("""
             [
                 {"id":"previous","type":"assistant","time":{"created":10}},
@@ -29,11 +29,11 @@ public final class DirectPromptOrderTest {
         for(int i=0;i<fixture.length();i++)
             rows.add(new ConversationHistory.Message("direct",fixture.getJSONObject(i),i+1,i+1));
 
-        var displayed=ConversationHistory.placeDirectPrompts(rows);
+        var displayed=ConversationHistory.orderedWindow(List.of(rows));
 
-        assertEquals(List.of(1L,2L,6L,3L,4L,5L,7L,8L,9L,10L,11L,12L),
+        assertEquals(List.of(1L,2L,3L,4L,5L,6L,7L,8L,9L,10L,11L,12L),
             displayed.stream().map(ConversationHistory.Message::sequence).toList());
-        assertSame(rows.get(5),displayed.get(2));
+        assertSame(rows.get(5),displayed.get(5));
         assertEquals("msg_factory_queue_prompt",rows.get(5).value().getString("id"));
     }
 }
