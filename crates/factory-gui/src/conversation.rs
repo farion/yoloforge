@@ -3517,7 +3517,7 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &App) {
                     ui.add_space(gap);
                     let result = dialog.result.lock().unwrap();
                     let error = match result.as_ref() {
-                        None => { ui.spinner(); return; }
+                        None => { crate::skeleton::show(ui, crate::skeleton::Kind::History); return; }
                         Some(Ok(Preview::Text { content })) if !content.is_empty() => { read_text(ui, content, true); return; }
                         Some(Ok(Preview::Text { .. })) => crate::tr!("Die Datei ist leer."),
                         Some(Ok(Preview::RunnerUnavailable)) => crate::tr!("Der Runner hat auf die Vorschau nicht geantwortet."),
@@ -3583,6 +3583,30 @@ fn transcript_thumbnail(ui: &mut egui::Ui, app: &mut App, key: String, image: &P
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn file_preview_initial_read_uses_history_skeleton_and_completion_removes_it() {
+        let app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let result = super::FilePreviewResult::default();
+        ctx.data_mut(|data| data.insert_temp(egui::Id::new("opencode-file-preview"),
+            super::FilePreviewDialog {
+                target: "src/main.rs".into(), request: factory_core::RequestId::new(),
+                generation: app.backend.generation, result: result.clone(),
+            }));
+        let draw = || ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 720.0))),
+            ..Default::default()
+        }, |ctx| super::show_file_preview(ctx, &app));
+        let bars = |output: &egui::FullOutput| output.shapes.iter().filter(|shape| matches!(
+            &shape.shape, egui::Shape::Rect(rect) if rect.rect.height() == 10.0)).count();
+        draw();
+        assert!(bars(&draw()) > 4);
+        *result.lock().unwrap() = Some(Ok(factory_protocol::file_preview::Preview::Text {
+            content: "fn main() {}".into(),
+        }));
+        assert_eq!(bars(&draw()), 0);
+    }
+
     #[test]
     fn action_lifecycle_hides_old_and_archived_links_but_keeps_answer_text() {
         use super::*;

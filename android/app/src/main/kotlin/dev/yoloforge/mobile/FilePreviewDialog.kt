@@ -1,7 +1,10 @@
 package dev.yoloforge.mobile
 
 import android.content.Context
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
@@ -83,10 +86,11 @@ internal class FilePreviewDialog(
 }
 
 private class FilePreviewBody @JvmOverloads constructor(context: Context, private val target: String = "") : AbstractComposeView(context) {
-    private var text by mutableStateOf<String?>(context.getString(R.string.open_code_file_loading))
+    private var text by mutableStateOf<String?>(null)
+    private var loading by mutableStateOf(true)
 
     init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
-    fun show(text: String?) { this.text = text }
+    fun show(text: String?) { this.text = text; loading = false }
 
     @Composable
     override fun Content() {
@@ -94,6 +98,9 @@ private class FilePreviewBody @JvmOverloads constructor(context: Context, privat
             SelectionContainer {
                 Column {
                     Text(target, color = Color(FactoryStyle.MUTED), fontSize = 14.sp)
+                    if (loading) {
+                        Box(Modifier.fillMaxWidth().height(360.dp)) { SkeletonScreen(ContentSkeleton.Kind.HISTORY) }
+                    }
                     text?.let {
                         Text(it, Modifier.padding(top = 12.dp), color = Color(FactoryStyle.TEXT),
                             style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,

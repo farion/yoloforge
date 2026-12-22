@@ -204,6 +204,41 @@ mod subagent_retry_tests {
     use super::*;
 
     #[test]
+    fn subagent_initial_read_uses_history_skeleton_and_completion_removes_it() {
+        let mut app = crate::tests::fixture();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(factory_protocol::subagents::CAPABILITY.into());
+        let command = snapshot.commands[0].id;
+        let project = snapshot.projects[0].id;
+        app.open_session(project, command);
+        app.subagents = SubagentView {
+            owner: Some((app.server.to_string(), command)),
+            list: Some(factory_protocol::subagents::SubagentPage {
+                count: 1, entries: vec![], next_after: None,
+            }),
+            selected: Some("child".into()),
+            request: Some((900, true, format!("/v1/commands/{command}/subagents/child"))),
+            ..Default::default()
+        };
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 720.0))),
+            ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                assert!(app.session_subagents(ui, 0, 600.0));
+            });
+        });
+        let bars = |output: &egui::FullOutput| output.shapes.iter().filter(|shape| matches!(
+            &shape.shape, egui::Shape::Rect(rect) if rect.rect.height() == 10.0)).count();
+        assert!(bars(&draw(&mut app)) > 4);
+        app.responses.insert(900, Ok(json!({
+            "entries": [], "next_after": 0, "latest_sequence": 0, "more_newer": false
+        })));
+        assert_eq!(bars(&draw(&mut app)), 0);
+    }
+
+    #[test]
     fn subagent_reads_retry_the_exact_page_without_toasts() {
         for child in [false, true] {
             let mut app = crate::tests::fixture();
@@ -378,7 +413,7 @@ impl App {
                             conversation::show_tool_dialog(ui.ctx(), &rows, self.online);
                             if latest { self.subagent_read(&mut view, true, format!("{path}/{child}")); }
                             else if let Some(cursor) = older { self.subagent_read(&mut view, true, format!("{path}/{child}?before={cursor}")); }
-                        } else if view.request.is_some() { ui.spinner(); }
+                        } else if view.request.is_some() { crate::skeleton::show(ui, crate::skeleton::Kind::History); }
                         else if ui.button(crate::tr!("Erneut versuchen")).clicked() {
                             self.subagent_read(&mut view, true, format!("{path}/{child}"));
                         }

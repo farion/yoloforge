@@ -111,7 +111,7 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut App) {
             let close=close_button.clicked();
             egui::ScrollArea::vertical().max_height(ui.available_height()).show(ui,|ui| {
                 match &app.statistics.result {
-                    None=>{ui.spinner();},
+                    None=>{crate::skeleton::show(ui, crate::skeleton::Kind::Rows);},
                     Some(Err(error))=>{ui.colored_label(crate::app::RED,error);},
                     Some(Ok(statistics))=>{
                         ui.label(crate::tr!("Nur gemessene Werte. Fehlende Messwerte sind keine Nullwerte."));
@@ -162,6 +162,25 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn statistics_initial_read_uses_rows_skeleton_and_failure_removes_it() {
+        let mut app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        app.statistics = State { target: Some(Target { kind: "intent", id: "scope".into() }),
+            ..Default::default() };
+        let draw = |app: &mut App| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 720.0))),
+            ..Default::default()
+        }, |ctx| show(ctx, app));
+        let bars = |output: &egui::FullOutput| output.shapes.iter().filter(|shape| matches!(
+            &shape.shape, egui::Shape::Rect(rect) if rect.rect.height() == 10.0)).count();
+        // Modal sizing has an invisible first measuring pass.
+        draw(&mut app);
+        assert!(bars(&draw(&mut app)) >= 4);
+        app.statistics.result = Some(Err("HTTP 503".into()));
+        assert_eq!(bars(&draw(&mut app)), 0);
+    }
+
     #[test]
     fn statistics_grows_after_loading_and_uses_available_window_height() {
         let mut app=crate::tests::fixture();
