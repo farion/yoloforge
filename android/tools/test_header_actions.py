@@ -13,11 +13,10 @@ class HeaderActionsTest(unittest.TestCase):
         self.assertIn('navigationIcon(header, R.drawable.ic_robot, "Neuer Chat"', helper)
         self.assertNotIn("R.drawable.ic_plus", helper)
         self.assertIn("createDirect(project)", helper)
+        for screen in ("ActivityReleases.kt", "ActivityOverview.kt"):
+            self.assertIn("newChatHeader(header)", (SOURCES / screen).read_text(encoding="utf-8"))
         releases = (SOURCES / "ActivityReleases.kt").read_text(encoding="utf-8")
-        self.assertIn("newChatHeader(header)", releases)
         self.assertIn('navigationIcon(header, R.drawable.ic_plus, "Neues Release"', releases)
-        overview = (SOURCES / "ActivityOverview.kt").read_text(encoding="utf-8")
-        self.assertIn("newChatHeader(header)", overview)
 
     def test_phase_selector_uses_compact_touch_height_and_even_content_padding(self):
         source = (SOURCES / "PhaseSelectorScreen.kt").read_text(encoding="utf-8")
