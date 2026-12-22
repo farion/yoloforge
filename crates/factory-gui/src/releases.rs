@@ -809,7 +809,7 @@ fn fields(ui: &mut egui::Ui, draft: &mut Draft, runners: &[AvailableRunner]) {
                     for runner in runners {
                         if design::navigation_row(
                             ui, &runner.name, draft.runner == Some(runner.id), None,
-                        ).on_hover_text(&runner.name).clicked() {
+                        ).clicked() {
                             draft.runner = Some(runner.id);
                             ui.close();
                         }
@@ -1452,6 +1452,7 @@ mod tests {
             let ctx = egui::Context::default();
             crate::app::configure_style(&ctx);
             ctx.set_pixels_per_point(scale);
+            ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
             let definition = Definition {
                 script: "test-script".into(), manifest_blob: None,
                 manifest: Manifest { runner_selection: true, ..Default::default() },
@@ -1506,6 +1507,24 @@ mod tests {
                     }
                     assert_eq!(visible, count, "Every runner must fit without scrolling");
                     let last = last.expect("Runner rows must be visible");
+                    // The row owns its tooltip: show the name once in the row
+                    // and exactly once more in the tooltip, never twice there.
+                    // A selected runner also appears in the closed selector.
+                    let mut hovered = draw(&mut draft, vec![egui::Event::PointerMoved(last.center())]);
+                    for _ in 0..8 {
+                        hovered = draw(&mut draft, vec![]);
+                    }
+                    fn count_text(shape: &egui::Shape, expected: &str) -> usize {
+                        match shape {
+                            egui::Shape::Text(text) => usize::from(text.galley.job.text == expected),
+                            egui::Shape::Vec(shapes) => shapes.iter().map(|s| count_text(s, expected)).sum(),
+                            _ => 0,
+                        }
+                    }
+                    let name = &runners[count - 1].name;
+                    assert_eq!(hovered.shapes.iter().map(|s| count_text(&s.shape, name)).sum::<usize>(),
+                        2 + usize::from(draft.runner == Some(runners[count - 1].id)),
+                        "Runner row must have exactly one tooltip: {name}, scale={scale}");
                     draw(&mut draft, crate::tests::click_events(last.center()));
                     assert_eq!(draft.runner, Some(runners[count - 1].id));
                     assert!(!egui::Popup::is_id_open(&ctx, id.with("popup")));
