@@ -44,7 +44,7 @@ class ConversationActionsComposeTest {
         var loads = 0
         compose.setContent { YoloTheme {
             AutomationBlockScreen("git/1", "Factory · Git · Erfolgreich", content, FactoryStyle.GREEN,
-                expanded, "Vollständiges Log") { loads++ }
+                expanded, "Vollständiges Log", full = { loads++ })
         } }
         compose.runOnIdle { assertTrue(expanded.isEmpty()); assertEquals(0, loads) }
         compose.onNodeWithText(content.preview).assertDoesNotExist()

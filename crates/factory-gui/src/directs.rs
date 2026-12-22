@@ -27,6 +27,22 @@ pub(crate) fn create(app: &mut App, project: ProjectId) {
     app.chat_creation = Some((request, app.active_tab, app.page()));
 }
 
+pub(crate) fn create_with_prompt(app: &mut App, project: ProjectId, prompt: String) {
+    app.settings.pending_chat_prompts.insert(app.next_request, prompt);
+    create(app, project);
+}
+
+pub(crate) fn seed_created_chat(app: &mut App, request: u64, server: &str, direct: &Direct) {
+    let Some(prompt) = app.settings.pending_chat_prompts.remove(&request) else { return; };
+    let Dialog::Task(mut composer) = Dialog::task(server.to_owned(), direct.project_id, None) else { unreachable!() };
+    composer.draft.requested_session = Some(direct.id);
+    composer.draft.prompt = prompt;
+    app.settings.session_prompts.push(crate::persistence::SessionPromptDraft {
+        id: composer.id, draft: composer.draft.clone(),
+    });
+    app.settings_dirty = true;
+}
+
 fn has_chat_input(app: &App, server: &str, id: CommandId) -> bool {
     let has_content = |draft: &crate::persistence::TaskDraft|
         !draft.prompt.is_empty() || !draft.images.is_empty() || !draft.files.is_empty();
@@ -826,6 +842,41 @@ mod tests {
             leave_current_chat(&mut app);
             assert_eq!(app.settings.pending.iter().any(|r| r.method == "DELETE"), !draft);
         }
+    }
+
+    #[test]
+    fn failed_seeded_chat_creation_keeps_retry_context_only_for_delivery_retries() {
+        for uncertain in [false, true] {
+            let mut app = crate::tests::fixture();
+            let project = app.settings.project.unwrap();
+            create_with_prompt(&mut app, project, "Fix\nlog".into());
+            let request = app.chat_creation.unwrap().0;
+            app.backend.emit_for_test(crate::backend::Event::Request(request,
+                Err(crate::backend::Failure { message: "connection failed".into(), uncertain })));
+            app.receive();
+            assert_eq!(app.settings.pending_chat_prompts.contains_key(&request), uncertain);
+            assert_eq!(app.settings.pending.iter().any(|r| r.id == request), uncertain);
+        }
+    }
+
+    #[test]
+    fn seeded_chat_survives_navigation_and_restores_editable_prompt_without_sending() {
+        let mut app = crate::tests::fixture();
+        let direct = unused_chat(&mut app);
+        app.tabs.clear();
+        app.active_tab = 0;
+        create_with_prompt(&mut app, direct.project_id, "Fix the cause\n\ncomplete log".into());
+        let request = app.chat_creation.unwrap().0;
+        let saved: crate::persistence::Settings =
+            serde_json::from_value(serde_json::to_value(&app.settings).unwrap()).unwrap();
+        assert_eq!(saved.pending_chat_prompts[&request], "Fix the cause\n\ncomplete log");
+        app.set_page(Page::Tasks);
+        app.backend.emit_for_test(crate::backend::Event::Request(request, Ok(json!(direct))));
+        app.receive();
+        assert!(app.settings.pending_chat_prompts.is_empty());
+        let composer = TaskDialog::session(&app, direct.project_id, direct.id);
+        assert_eq!(composer.draft.prompt, "Fix the cause\n\ncomplete log");
+        assert!(!app.settings.pending.iter().any(|r| r.method == "DELETE" || r.path.ends_with("/prompt")));
     }
 
     #[test]

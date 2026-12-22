@@ -1,0 +1,31 @@
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 android/tools/check_kotlin_size.py
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 -m unittest discover -s android/tools -p 'test_*.py'
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-read-boundaries.py
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 docs/api/generate.py --check
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 -m unittest discover -s docs/api -p 'test_*.py'
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/generate-intent-states.py --check
+QUICK CHECK: cargo metadata --offline --locked --no-deps --format-version 1
+QUICK CHECK: rustfmt --edition 2021 --emit stdout --config skip_children=true crates/factory-cli/build.rs
+QUICK CHECK: rustfmt --edition 2021 --emit stdout --config skip_children=true crates/factory-cli/src/commands.rs
+QUICK CHECK: rustfmt --edition 2021 --emit stdout --config skip_children=true crates/factory-cli/src/commands/archive_files.rs
+QUICK CHECK: rustfmt --edition 2021 --emit stdout --config skip_children=true crates/factory-cli/src/commands/repository.rs
+Kotlin size check passed (maximum 800 code lines per file, including tests).
+..........................................................
+----------------------------------------------------------------------
+Ran 58 tests in 0.268s
+
+OK
+..............................
+----------------------------------------------------------------------
+Ran 30 tests in 0.287s
+
+OK
+factoryd: 264 paths, 322 operations, 411 schemas
+model-gateway: 6 paths, 6 operations, 2 schemas
+factory-gui: 1 paths, 1 operations, 0 schemas
+.............
+----------------------------------------------------------------------
+Ran 13 tests in 0.788s
+
+OK
+QUICK CHECK PASSED (syntax/contracts; platform builds run on GitHub).

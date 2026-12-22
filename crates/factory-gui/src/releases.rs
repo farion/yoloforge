@@ -69,6 +69,7 @@ enum Operation {
     Overview(ProjectId),
     History(ProjectId, RequestId),
     Detail(ProjectId, RequestId),
+    FixChat(ProjectId, RequestId),
 }
 
 fn start_path(project: ProjectId) -> String { format!("/v1/projects/{project}/releases") }
@@ -303,6 +304,16 @@ fn detail_path(project: ProjectId, id: RequestId) -> String {
     format!("/v1/projects/{project}/releases/{id}")
 }
 
+fn fix_chat(app: &mut App, project: ProjectId, id: RequestId) {
+    request(app, Operation::FixChat(project, id), "GET", detail_path(project, id), Value::Null);
+}
+
+fn fix_prompt(detail: &Detail) -> String {
+    crate::tr!("{}\n\nRelease: {}\nRelease-ID: {}\n\nRelease-Log:\n{}",
+        crate::tr!("Behebe die Ursache dieses fehlgeschlagenen Releases und ergänze passende Regressionstests. Kein Release, Deployment, Push oder Ändern von Tags."),
+        release_title(&detail.release), detail.release.id, detail.log)
+}
+
 pub(crate) fn response(
     app: &mut App,
     id: u64,
@@ -312,6 +323,17 @@ pub(crate) fn response(
         return false;
     };
     let (project, message, received) = match op {
+        Operation::FixChat(project, release) => {
+            match decode::<Detail>(result) {
+                Some(detail) if detail.release.status == Status::Failed
+                    && detail.release.id == release && detail.release.project == project => {
+                    crate::directs::create_with_prompt(app, project, fix_prompt(&detail));
+                }
+                _ => app.project_notice(ToastKind::Error, Some(project),
+                    crate::tr!("Release-Log konnte nicht geladen werden.")),
+            }
+            return true;
+        }
         Operation::History(project,before) => {
             if app.releases.history_cursors.get(&project)!=Some(&before) {return true;}
             match result.as_ref().map_err(|error|error.message.clone())
@@ -532,6 +554,10 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         return;
     }
     let mut picked = None;
+    let mut fix = None;
+    let fix_blocked = blocked(app).or_else(|| app.snapshot.as_ref()
+        .and_then(|s| crate::directs::create_blocked(app, s)))
+        .or(design::pending(app.releases.pending.values().any(|op| matches!(op, Operation::FixChat(..)))));
     let next=o.next_before;
     let historical=app.releases.history_pages.contains_key(&project);
     egui::ScrollArea::vertical()
@@ -543,16 +569,21 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
                 let (status, color) = pill(release.status, release.cancel_requested);
                 let card = ui.push_id(release.id, |ui| {
                     design::intent_list_card(ui, color.gamma_multiply(0.8), true, |ui| {
-                        design::intent_list_header(ui, title, None, false,
+                        design::intent_list_header(ui, title, None, release.status == Status::Failed,
                             |ui, width| design::IntentCardPill::status(ui, "", status, color, None, width),
-                            |_| {});
+                            |ui| {
+                                if design::intent_card_pill_action(ui, egui_phosphor::regular::CHAT_CIRCLE,
+                                    crate::tr!("Release im Chat reparieren"), fix_blocked).clicked() {
+                                    fix = Some(release.id);
+                                }
+                            });
                         design::intent_list_metadata(ui, timestamp(release.started_unix_ms));
                         if let Some(duration) = duration_label(release) {
                             design::intent_list_metadata(ui, duration);
                         }
                     })
                 }).inner;
-                if card.clicked() {
+                if card.clicked() && fix.is_none() {
                     picked = Some(release.id);
                 }
             }
@@ -570,6 +601,9 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     if let Some(id) = picked {
         app.releases.output = Some((project, id));
         app.releases.next = None;
+    }
+    if let Some(id) = fix {
+        fix_chat(app, project, id);
     }
 }
 

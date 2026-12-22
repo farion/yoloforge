@@ -1,0 +1,79 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Task :app:checkKotlinSize
+Kotlin size check passed (maximum 800 code lines per file, including tests).
+
+> Task :app:preBuild
+> Task :app:preDebugBuild
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :app:processDebugNavigationResources
+> Task :app:javaPreCompileDebug
+> Task :app:checkDebugAarMetadata
+> Task :app:mapDebugSourceSetPaths
+> Task :app:compileDebugNavigationResources
+> Task :app:parseDebugLocalResources
+> Task :app:generateDebugRFile
+> Task :app:mergeDebugResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:processDebugManifestForPackage
+> Task :app:processDebugResources
+> Task :app:preDebugUnitTestBuild
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:preDebugAndroidTestBuild SKIPPED
+> Task :app:mergeDebugAndroidTestManifest
+> Task :app:processDebugAndroidTestManifest
+> Task :app:generateDebugAndroidTestBuildConfig
+> Task :app:generateDebugAndroidTestResources
+> Task :app:packageDebugAndroidTestResources
+> Task :app:processDebugAndroidTestNavigationResources
+> Task :app:parseDebugAndroidTestLocalResources
+> Task :app:generateDebugAndroidTestRFile
+
+> Task :app:compileDebugKotlin
+w: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityConversationHistory.kt:138:104 Only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable receiver of type 'JSONArray?'.
+w: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityConversationProjection.kt:269:24 Condition is always 'true'.
+w: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityConversationReplies.kt:263:57 Java type mismatch: inferred type is 'JSONObject?', but 'JSONObject' was expected.
+w: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityConversationReplies.kt:277:61 Type argument is not within its bounds: must be subtype of 'Comparable<in Boolean!>!'.
+w: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityConversationReplies.kt:282:59 Only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable receiver of type 'OpenCodeQuestion?'. This will become an error in language version 2.3. See https://youtrack.jetbrains.com/issue/KT-71718.
+w: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityDeliveryTransport.kt:72:40 Only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable receiver of type 'JSONObject?'.
+w: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityDeliveryTransport.kt:143:32 Only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable receiver of type 'JSONObject?'.
+w: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityDestinations.kt:52:21 Java type mismatch: inferred type is 'IntArray?', but 'IntArray' was expected.
+w: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityDestinations.kt:53:21 Java type mismatch: inferred type is 'BooleanArray?', but 'BooleanArray' was expected.
+w: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityProjectEditing.kt:60:25 Condition is always 'true'.
+w: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityReleases.kt:315:31 The corresponding parameter in the supertype 'Host' is named 'unixMs'. This may cause problems when calling this function with named arguments.
+w: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/main/kotlin/dev/yoloforge/mobile/MainActivity.kt:412:45 The corresponding parameter in the supertype 'ComponentActivity' is named 'outState'. This may cause problems when calling this function with named arguments.
+w: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/main/kotlin/dev/yoloforge/mobile/MainActivity.kt:461:34 The corresponding parameter in the supertype 'ComponentActivity' is named 'savedInstanceState'. This may cause problems when calling this function with named arguments.
+
+> Task :app:compileDebugJavaWithJavac
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:compressDebugJavaRes
+
+> Task :app:compileDebugAndroidTestKotlin FAILED
+e: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/androidTest/kotlin/dev/yoloforge/mobile/CollectionsComposeTest.kt:38:93 Unresolved reference 'center'.
+e: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/androidTest/kotlin/dev/yoloforge/mobile/ConversationActionsComposeTest.kt:47:27 No value passed for parameter 'full'.
+e: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/06f54c91a7434f97a715794cb409c589/android/app/src/androidTest/kotlin/dev/yoloforge/mobile/ConversationActionsComposeTest.kt:47:48 Argument type mismatch: actual type is 'Function0<Int>', but 'Boolean' was expected.
+
+> Task :app:compileDebugUnitTestKotlin
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugAndroidTestKotlin' (registered by plugin 'com.android.internal.application').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 34s
+34 actionable tasks: 34 executed

@@ -1,0 +1,9 @@
+---- releases::detail_tests::failed_release_fix_button_is_right_aligned_and_loads_log_without_opening_output stdout ----
+
+thread 'releases::detail_tests::failed_release_fix_button_is_right_aligned_and_loads_log_without_opening_output' (698798) panicked at crates/factory-gui/src/releases/detail_tests.rs:36:5:
+Fix action must not open the log dialog
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 951 filtered out; finished in 0.14s
+[full output: rtk recall 70278c47275076e4]

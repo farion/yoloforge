@@ -8,6 +8,27 @@ import org.junit.Test
 class OutboxRepositoryTest {
     private val endpoint = "https://factory.example"
 
+    @Test fun initialChatPromptSurvivesRetryAndBecomesAnEditableDraftNotAWireField() {
+        val store = MemoryRecords()
+        val prompt = "Fix the cause\n\nfull log"
+        val body = JSONObject().put("request_id", "fix-chat").put("project_id", "project")
+        val request = PendingDelivery(endpoint, "POST", "/v1/directs", body.toString(), initialChatPrompt = prompt)
+        Outbox(store).prepare(request)
+        assertEquals(request, PendingDelivery.fromJson(requireNotNull(store.get("pending"))))
+        var attempts = 0
+        val network = transport { _, path, sent ->
+            assertEquals("/v1/directs", path)
+            assertEquals(2, (sent as JSONObject).length())
+            if (attempts++ == 0) throw IOException("response lost")
+            JSONObject().put("id", "created-chat").put("project_id", "project")
+        }
+        assertThrows(IOException::class.java) { Outbox(store).send(network, false) }
+        assertNotNull(store.get("pending"))
+        Outbox(store).send(network, true)
+        assertNull(store.get("pending"))
+        assertEquals(prompt, store.get(sessionDraftKey(endpoint, "/v1/directs/created-chat/prompt"))!!.getString("prompt"))
+    }
+
     @Test
     fun followUpConfirmationSurvivesPersistenceWithoutConsumingTheActionOnOpen() {
         val store = MemoryRecords()

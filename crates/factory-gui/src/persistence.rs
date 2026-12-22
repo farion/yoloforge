@@ -26,6 +26,7 @@ pub struct Settings {
     pub cached_projects: Vec<CachedProjects>,
     pub offline_tasks: Vec<OfflineTask>,
     pub session_prompts: Vec<SessionPromptDraft>,
+    pub pending_chat_prompts: std::collections::BTreeMap<u64, String>,
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub archived_orchestrator_failures: std::collections::BTreeSet<CommandId>,
     pub server: String,

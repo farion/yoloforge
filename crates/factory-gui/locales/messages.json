@@ -1,4 +1,7 @@
 {
+  "{}\n\nRelease: {}\nRelease-ID: {}\n\nRelease-Log:\n{}": ["{}\n\nRelease: {}\nRelease-ID: {}\n\nRelease-Log:\n{}", "{}\n\nRelease: {}\nRelease ID: {}\n\nRelease log:\n{}"],
+  "Release im Chat reparieren": ["Release im Chat reparieren", "Fix release in chat"],
+  "Behebe die Ursache dieses fehlgeschlagenen Releases und ergänze passende Regressionstests. Kein Release, Deployment, Push oder Ändern von Tags.": ["Behebe die Ursache dieses fehlgeschlagenen Releases und ergänze passende Regressionstests. Kein Release, Deployment, Push oder Ändern von Tags.", "Fix the cause of this failed release and add appropriate regression tests. Do not release, deploy, push or change tags."],
   "Nur Chats": ["Nur Chats", "Chats only"],
   "Chats & Intents": ["Chats & Intents", "Chats & Intents"],
   "Background-Task": ["Background-Task", "Background task"],

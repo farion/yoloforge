@@ -102,13 +102,15 @@ internal fun MainActivity.sessionClosed(command: JSONObject): Boolean {
     return false
 }
 
-internal fun MainActivity.createDirect(project: String? = projectId) {
+internal fun MainActivity.createDirect(project: String? = projectId, initialPrompt: String? = null) {
     if (!online || project == null) return
     try {
         write(
+            "POST",
             "/v1/directs",
             JSONObject().put("request_id", UUID.randomUUID().toString())
-                .put("project_id", project)
+                .put("project_id", project),
+            initialChatPrompt = initialPrompt
         )
     } catch (e: Exception) {
         toast("Chat konnte nicht angelegt werden.")
