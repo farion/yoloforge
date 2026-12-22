@@ -7,6 +7,10 @@ internal data class SkeletonShape(
 /** Density-independent placeholder geometry; no synthetic messages, roles or statuses. */
 internal object SkeletonGeometry {
     fun layout(kind: ContentSkeleton.Kind, width: Float, height: Float): List<SkeletonShape> = buildList {
+        if (kind == ContentSkeleton.Kind.HISTORY) {
+            addAll(history(maxOf(0f, width - 32), maxOf(0f, height - 20)))
+            return@buildList
+        }
         fun bar(x: Float, y: Float, w: Float, h: Float, radius: Float = 4f, panel: Boolean = false) {
             add(SkeletonShape(x, y, w.coerceAtLeast(0f), h, radius, panel))
         }
@@ -60,7 +64,6 @@ internal object SkeletonGeometry {
         } else {
             val columnWidth = maxOf(0f, width - 32)
             val step = when (kind) {
-                ContentSkeleton.Kind.HISTORY -> 24
                 ContentSkeleton.Kind.ROWS -> 64
                 ContentSkeleton.Kind.FORM -> 84
                 else -> 112
@@ -86,11 +89,36 @@ internal object SkeletonGeometry {
                     }
                     else -> {
                         bar(16f, y + 4, columnWidth * if (row % 2 == 0) .68f else .46f, 10f)
-                        if (kind != ContentSkeleton.Kind.HISTORY)
-                            bar(16f, y + 26, columnWidth * .3f, if (kind == ContentSkeleton.Kind.FORM) 32f else 10f)
+                        bar(16f, y + 26, columnWidth * .3f, if (kind == ContentSkeleton.Kind.FORM) 32f else 10f)
                     }
                 }
             }
+        }
+    }
+
+    private fun history(width: Float, height: Float): List<SkeletonShape> = buildList {
+        val inset = minOf(22f, width * .25f)
+        val inner = maxOf(0f, width - 2 * inset)
+        fun bar(x: Float, y: Float, w: Float, h: Float, panel: Boolean = false) {
+            if (y < height && w > 0) add(SkeletonShape(16 + x, 20 + y, w, minOf(h, height - y), 3f, panel))
+        }
+        // Same neutral transcript rhythm as desktop; no invented messages or statuses.
+        var top = 0f
+        while (top < height) {
+            for ((offset, h) in listOf(0f to 100f, 200f to 132f, 488f to 56f))
+                bar(0f, top + offset, width, h, true)
+            bar(0f, top, minOf(width, 6f), 100f)
+            for ((offset, fractions) in listOf(
+                22f to listOf(.78f, .92f, .56f),
+                124f to listOf(.90f, .73f, .46f),
+                222f to listOf(.32f, .83f, .65f, .48f),
+                356f to listOf(.86f, .96f, .63f, .78f, .42f),
+                510f to listOf(.38f),
+                568f to listOf(.88f, .59f),
+            )) fractions.forEachIndexed { index, fraction ->
+                bar(inset, top + offset + index * 20, inner * fraction, 10f)
+            }
+            top += 636f
         }
     }
 }
