@@ -7,6 +7,9 @@ play_json=${FACTORY_INPUT_ANDROID_PLAY_PUBLISHING:-}
 android_keystore=${FACTORY_INPUT_ANDROID_KEYSTORE_BASE64:-}
 android_password=${FACTORY_INPUT_ANDROID_STORE_PASSWORD:-}
 android_alias=${FACTORY_INPUT_ANDROID_KEY_ALIAS:-}
+github_username=${FACTORY_INPUT_GITHUB_USERNAME:-}
+github_token=${FACTORY_INPUT_GITHUB_TOKEN:-}
+unset FACTORY_INPUT_GITHUB_USERNAME FACTORY_INPUT_GITHUB_TOKEN
 unset FACTORY_INPUT_SSH_RS9TM_KEY FACTORY_INPUT_ANDROID_PLAY_PUBLISHING
 unset FACTORY_INPUT_ANDROID_KEYSTORE_BASE64 FACTORY_INPUT_ANDROID_STORE_PASSWORD FACTORY_INPUT_ANDROID_KEY_ALIAS
 
@@ -34,13 +37,18 @@ deploy=scripts/deploy-local-main.sh
 rs9tm=${FACTORY_RELEASE_DEPLOY_RS9TM-false}
 local_runner=${FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL-false}
 play=${FACTORY_RELEASE_DEPLOY_PLAY_INTERNAL-false}
+push_github=${FACTORY_RELEASE_PUSH_GITHUB-false}
 skip_tests=${FACTORY_RELEASE_SKIP_TESTS-false}
 [[ $skip_tests == true || $skip_tests == false ]] || die 'skipTests muss true oder false sein.'
 export YOLOFORGE_RELEASE_SKIP_TESTS=$skip_tests
-for choice in "$rs9tm" "$local_runner" "$play"; do
+for choice in "$rs9tm" "$local_runner" "$play" "$push_github"; do
     [[ $choice == true || $choice == false ]] || die 'Release-Ziele müssen true oder false sein.'
 done
-[[ $rs9tm == true || $local_runner == true || $play == true ]] || die 'Mindestens ein Release-Ziel auswählen.'
+[[ $rs9tm == true || $local_runner == true || $play == true || $push_github == true ]] || die 'Mindestens ein Release-Ziel auswählen.'
+if [[ $push_github == true ]]; then
+    [[ -n $github_username ]] || die 'Factory-Wert GITHUB_USERNAME fehlt.'
+    [[ -n $github_token ]] || die 'Factory-Secret GITHUB_TOKEN fehlt.'
+fi
 export YOLOFORGE_RELEASE_ANDROID=$play
 export YOLOFORGE_RELEASE_SERVER=$rs9tm
 export YOLOFORGE_RELEASE_LOCAL_RUNNER=$local_runner
@@ -135,6 +143,12 @@ if [[ -n ${FACTORY_RELEASE_RESUME_TAG:-} ]]; then
 fi
 python3 scripts/release-check.py "${gate[@]}" --require --commit "$commit"
 printf 'Release %s: Bei einem Fehler nach dem Tag dasselbe Release mit RESUME_TAG=%s wiederholen.\n' "$tag" "$tag"
+
+if [[ $push_github == true ]]; then
+    FACTORY_INPUT_GITHUB_USERNAME="$github_username" FACTORY_INPUT_GITHUB_TOKEN="$github_token" \
+        python3 scripts/push-github-release.py --commit "$commit" --tag "$tag" --tag-object "$tag_object"
+fi
+unset github_username github_token
 
 # Native artifacts already belong to the exact commit verified by the gate.
 if [[ $local_runner == true ]]; then

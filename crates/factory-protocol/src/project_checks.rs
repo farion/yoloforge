@@ -181,7 +181,23 @@ mod tests {
         assert_eq!(config["agents"]["build"]["system"],"original");
         assert_eq!(config["plugins"],serde_json::json!(["existing"]));
         assert_eq!(config["agents"][crate::releases::ENGINEER_AGENT]["system"],
-            crate::releases::ENGINEER_SYSTEM_PROMPT);
+             crate::releases::ENGINEER_SYSTEM_PROMPT);
+    }
+    #[test]
+    fn engineer_chat_allows_small_edits_without_feature_work_or_expensive_execution() {
+        let instructions = crate::releases::ENGINEER_SYSTEM_PROMPT;
+        for rule in [
+            "kleine Dateiänderungen erlaubt",
+            "Specs, Dokumentation, Validate-/Release-Skripten",
+            "Implementiere keine Features",
+            "Starte lokal keine Builds, umfangreichen Tests, Benchmarks",
+            "auch nicht zur Prüfung kleiner Änderungen",
+            "ressourcenschonende Checks ohne Build",
+            "Prüfe Änderungen innerhalb dieser Chat-Grenzen",
+        ] {
+            assert!(instructions.contains(rule), "missing chat boundary: {rule}");
+        }
+        assert!(!instructions.contains("Teste Änderungen passend"));
     }
     #[test]
     fn chat_release_requests_require_an_explicit_typed_control_line() {

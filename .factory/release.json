@@ -2,6 +2,12 @@
   "runner_selection": true,
   "attributes": [
     {
+      "key": "PUSH_GITHUB",
+      "label": "Push release commit and tag to GitHub",
+      "kind": "checkbox",
+      "default": false
+    },
+    {
       "key": "DEPLOY_RS9TM",
       "label": "Deploy factory and runner on rs9tm",
       "kind": "checkbox",
@@ -32,6 +38,8 @@
     }
   ],
   "inputs": [
+    { "key": "GITHUB_USERNAME", "kind": "value" },
+    { "key": "GITHUB_TOKEN", "kind": "secret" },
     { "key": "SSH_RS9TM_HOST", "kind": "value" },
     { "key": "SSH_RS9TM_USER", "kind": "value" },
     { "key": "SSH_RS9TM_PORT", "kind": "value" },

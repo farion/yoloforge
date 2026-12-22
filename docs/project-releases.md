@@ -68,6 +68,25 @@ recreate or delete existing sessions.
 
 ## Releases
 
+YoloForge also offers **Push release commit and tag to GitHub** (`PUSH_GITHUB`,
+off by default), usable alone or alongside deployment targets. It atomically
+pushes the selected release commit to `main` and its exact `vX.Y.Z` tag to
+`https://github.com/farion/yoloforge.git`; it does not push other local tags,
+force-push, or publish a GitHub Release. `RESUME_TAG` supports retrying a failed
+push. A conflicting remote branch or tag fails rather than overwriting it.
+The push always runs `python3 scripts/preflight.py --commit <release-commit>`,
+even when **skipTests** is selected. Push happens before deployment.
+
+The manifest declares `GITHUB_USERNAME` as a value and `GITHUB_TOKEN` as a
+secret. Grant the release workflow access to both (and the project access
+for Factory-scoped entries). Factory supplies them as
+`FACTORY_INPUT_GITHUB_USERNAME` and `FACTORY_INPUT_GITHUB_TOKEN` on the selected
+runner; no local GitHub login is needed. The token needs repository Contents
+write permission, subject to GitHub branch protection. Credentials are kept
+out of Git arguments, persistent Git configuration and logs; temporary
+credential files are removed on success or failure. Missing credentials fail
+before release preparation only when the push option is selected.
+
 YoloForge's release form offers **skipTests** (off by default). Selecting it
 skips the local preflight checks and Android release lint, not compilation,
 artifact integrity checks or Android signing/certificate checks. The selection

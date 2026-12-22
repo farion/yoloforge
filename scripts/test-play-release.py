@@ -142,7 +142,8 @@ class AndroidArtifactTests(unittest.TestCase):
 
 class ReleaseSetupTests(unittest.TestCase):
     def run_fixture(self, play, failure="", resume=False, signing=None,
-                    release_identity=("fixture", "fixture"), skip_tests="false"):
+                    release_identity=("fixture", "fixture"), skip_tests="false",
+                    push="false", github=None, github_only=False, pass_gate=False):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             (root / "scripts").mkdir()
@@ -171,6 +172,9 @@ esac
             executable(tools / "python3", f"""#!{sys.executable}
 import os, pathlib, sys
 args = sys.argv[1:]
+if args[0] != "scripts/push-github-release.py":
+    assert "FACTORY_INPUT_GITHUB_TOKEN" not in os.environ
+    assert "FACTORY_INPUT_GITHUB_USERNAME" not in os.environ
 log = pathlib.Path(os.environ["CALL_LOG"])
 with log.open("a") as out:
     out.write(" ".join(args) + "\\n")
@@ -187,7 +191,15 @@ elif args[0] == "-c" and "AuthorizedSession" in args[1]:
     if os.environ["FAIL"] == "import":
         sys.exit(43)
 elif args[0] == "scripts/release-check.py":
-    sys.exit(73)
+    if os.environ["PASS_GATE"] != "true":
+        sys.exit(73)
+    if "--binaries" in args:
+        print("/fixture/runner")
+elif args[0] == "scripts/push-github-release.py":
+    assert os.environ["FACTORY_INPUT_GITHUB_USERNAME"] == "fixture-user"
+    assert os.environ["FACTORY_INPUT_GITHUB_TOKEN"] == "fixture-token"
+    if os.environ["FAIL"] == "push":
+        sys.exit(45)
 elif args == ["scripts/android-release.py", "--check-signing"]:
     if os.environ["FAIL"] == "signing":
         sys.exit(44)
@@ -205,11 +217,12 @@ else:
             executable(root / "scripts/deploy-local-main.sh",
                        '#!/bin/bash\nprintf "prepare\\n" >> "$CALL_LOG"\n')
             env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}",
-                       CALL_LOG=str(log), FAIL=failure,
+                       CALL_LOG=str(log), FAIL=failure, PASS_GATE=str(pass_gate).lower(),
                        FACTORY_RELEASE_ID=release_identity[0],
                        FACTORY_RELEASE_RUNNER_ID=release_identity[1],
                        FACTORY_RELEASE_DEPLOY_RS9TM="false",
-                       FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL="false",
+                        FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL="false",
+                        FACTORY_RELEASE_PUSH_GITHUB=push,
                         FACTORY_RELEASE_DEPLOY_PLAY_INTERNAL=str(play).lower(),
                         FACTORY_RELEASE_SKIP_TESTS=skip_tests,
                        FACTORY_INPUT_ANDROID_PLAY_PUBLISHING=
@@ -220,16 +233,67 @@ else:
                                     "FACTORY_INPUT_ANDROID_STORE")):
                     env.pop(name)
             env.update(signing or {})
+            env.pop("FACTORY_INPUT_GITHUB_USERNAME", None)
+            env.pop("FACTORY_INPUT_GITHUB_TOKEN", None)
+            env.update(github or {})
             for name in ("FACTORY_RELEASE_ID", "FACTORY_RELEASE_RUNNER_ID"):
                 if env[name] is None:
                     env.pop(name)
             # Select local instead of Play to exercise the non-Play path.
-            if not play:
+            if not play and not github_only:
                 env["FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL"] = "true"
-                executable(root / "scripts/release-runner-local.sh", "#!/bin/bash\nexit 0\n")
+                executable(root / "scripts/release-runner-local.sh",
+                           '#!/bin/bash\nprintf "local-runner %s\\n" "$1" >> "$CALL_LOG"\n')
             result = subprocess.run(["bash", str(ROOT / ".factory/release.sh")],
                                     cwd=root, env=env, capture_output=True, timeout=10)
             return result, log.read_text()
+
+    def test_optional_github_push_and_credentials_do_not_affect_other_targets(self):
+        credentials = {"FACTORY_INPUT_GITHUB_USERNAME": "fixture-user",
+                       "FACTORY_INPUT_GITHUB_TOKEN": "fixture-token"}
+        for github in (None, credentials):
+            with self.subTest(github=bool(github)):
+                result, calls = self.run_fixture(False, github=github, pass_gate=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("push-github-release.py", calls)
+                self.assertNotIn(b"fixture-token", result.stdout + result.stderr)
+
+    def test_github_push_alone_supports_new_and_resumed_releases(self):
+        for resume in (False, True):
+            with self.subTest(resume=resume):
+                result, calls = self.run_fixture(
+                    False, resume=resume, push="true", github_only=True, pass_gate=True,
+                    github={"FACTORY_INPUT_GITHUB_USERNAME": "fixture-user",
+                            "FACTORY_INPUT_GITHUB_TOKEN": "fixture-token"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("scripts/push-github-release.py --commit " + "a" * 40 +
+                              " --tag v1.2.3 --tag-object " + "a" * 40, calls)
+                self.assertEqual("prepare\n" in calls, not resume)
+                self.assertNotIn("--scope native", calls)
+                self.assertNotIn("local-runner", calls)
+
+    def test_github_credentials_are_required_only_for_enabled_option(self):
+        for github, missing in (
+                ({}, "GITHUB_USERNAME"),
+                ({"FACTORY_INPUT_GITHUB_USERNAME": "fixture-user"}, "GITHUB_TOKEN")):
+            with self.subTest(missing=missing):
+                result, calls = self.run_fixture(False, push="true", github=github)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(missing.encode(), result.stderr)
+                self.assertEqual(calls, "")
+        result, calls = self.run_fixture(False, push="invalid")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(calls, "")
+
+    def test_github_push_failure_stops_before_deployment(self):
+        result, calls = self.run_fixture(
+            False, failure="push", push="true", pass_gate=True,
+            github={"FACTORY_INPUT_GITHUB_USERNAME": "fixture-user",
+                    "FACTORY_INPUT_GITHUB_TOKEN": "fixture-token"})
+        self.assertEqual(result.returncode, 45, result.stderr)
+        self.assertIn("push-github-release.py", calls)
+        self.assertIn("local-runner --check", calls)
+        self.assertNotIn("local-runner /fixture", calls)
 
     def test_missing_release_identity_still_blocks_new_and_resumed_paths(self):
         for resume in (False, True):
