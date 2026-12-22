@@ -1325,13 +1325,11 @@ fn prompt_history_keys(ui: &egui::Ui, id: egui::Id, text: &mut dyn egui::TextBuf
         let mut recall = ui.data(|d| d.get_temp::<PromptHistoryCursor>(history_id))
             .filter(|r| r.recalled == text.as_str() && r.index < history.len());
         let mut moved = false;
-        let mut cleared = false;
         // Use the same width, font and layout as the TextEdit below, including soft wraps.
         let wrap_width = (ui.available_width() - INPUT_MARGIN.sum().x).max(24.0);
         let mut editor_has_input = false;
         let mut events = ui.input_mut(|input| std::mem::take(&mut input.events));
         events.retain(|event| {
-            if cleared && matches!(event, Event::Copy) { return false; }
             // Once egui needs to process an event, its cursor/text may differ from ours.
             if editor_has_input { return true; }
             editor_has_input = matches!(event, Event::Text(_) | Event::Paste(_) | Event::Cut
@@ -1343,13 +1341,6 @@ fn prompt_history_keys(ui: &egui::Ui, id: egui::Id, text: &mut dyn egui::TextBuf
                 let target = match key {
                     Key::A => value[..byte].rfind('\n').map_or(0, |i| i + 1),
                     Key::E => value[byte..].find('\n').map_or(value.len(), |i| byte + i),
-                    Key::C if !has_selection => {
-                        changed |= !value.is_empty();
-                        text.clear();
-                        recall = None;
-                        cleared = true;
-                        0
-                    }
                     _ => return true,
                 };
                 cursor = CCursor::new(text.as_str()[..target].chars().count());
@@ -3445,6 +3436,35 @@ mod tests {
     }
 
     #[test]
+    fn prompt_ctrl_c_copies_selection_without_clearing_an_unselected_draft() {
+        use egui::text::{CCursor, CCursorRange};
+        let ctx = egui::Context::default();
+        let original = "Keep this draft";
+        let mut text = original.to_owned();
+        let mut draw = |events| ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let (response, submit) = task_prompt_with_history(ui, &mut text, 3, &[]);
+                response.request_focus();
+                assert!(!submit);
+                assert_eq!(text, original);
+            });
+        });
+        draw(vec![]);
+        let id = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
+        let copy = || vec![egui::Event::Key { key: egui::Key::C, physical_key: None,
+            pressed: true, repeat: false, modifiers: egui::Modifiers::CTRL }, egui::Event::Copy];
+        let output = draw(copy());
+        assert!(!output.platform_output.commands.iter().any(|c| matches!(c,
+            egui::OutputCommand::CopyText(text) if !text.is_empty())));
+        let mut state = egui::TextEdit::load_state(&ctx, id).unwrap();
+        state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(4))));
+        state.store(&ctx, id);
+        let output = draw(copy());
+        assert!(output.platform_output.commands.iter().any(|c| matches!(c,
+            egui::OutputCommand::CopyText(text) if text == "Keep")));
+    }
+
+    #[test]
     fn prompt_arrows_move_between_rows_before_recalling_history_or_restoring_the_draft() {
         let ctx = egui::Context::default();
         let draft = "Entwürfe\nzweite Zeile";
@@ -3473,7 +3493,7 @@ mod tests {
         assert_eq!(draw(Some(egui::Key::ArrowUp)), "new\nprompt");
         assert_eq!(draw(Some(egui::Key::ArrowDown)), "new\nprompt");
         assert_eq!(draw(Some(egui::Key::ArrowDown)), draft);
-        assert_eq!(draw(Some(egui::Key::C)), "");
+        assert_eq!(draw(Some(egui::Key::C)), draft);
     }
 
     #[test]

@@ -2108,6 +2108,11 @@ impl TaskDialog {
             history.sort_by_key(|(time, _)| *time);
             let history: Vec<_> = history.into_iter().map(|(_, text)| text).filter(|text| !text.trim().is_empty()).collect();
             let (prompt, submit) = design::task_prompt_with_history(ui, &mut self.draft.prompt, 3, &history);
+            if self.session_prompt {
+                if let Some(root) = self.draft.requested_session {
+                    crate::session_interrupt::register_editor(ui.ctx(), root, prompt.id, ui.layer_id(), prompt.rect);
+                }
+            }
             if self.session_prompt && prompt.has_focus() && prompt.enabled()
                 && !ui.data(|d|d.get_temp::<bool>(prompt.id.with("prompt-ime-composing")).unwrap_or_default())
                 && !ui.input(|i|i.events.iter().any(|e|matches!(e,egui::Event::Ime(_)))) {
@@ -5452,7 +5457,12 @@ mod tests {
         let ctx = egui::Context::default();
         let presses = crate::native::enter_key_events(sdl3::keyboard::Keycode::Escape,sdl3::keyboard::Mod::NOMOD,false);
         let _ = ctx.run(egui::RawInput {time:Some(1.0),events:[presses.clone(),presses].concat(),
-            ..Default::default()},|ctx|crate::session_interrupt::input(ctx,&mut app));
+            ..Default::default()},|ctx| {
+                let id = egui::Id::new("preparing-chat-editor");
+                crate::session_interrupt::register_editor(ctx,root,id,egui::LayerId::background(),ctx.content_rect());
+                ctx.memory_mut(|m|m.request_focus(id));
+                crate::session_interrupt::input(ctx,&mut app);
+            });
         app.responses.insert(98766,Ok(json!({"revision":3,"required":[],"optional":[]})));
         let mut composer = app.session_prompts.remove(&root).unwrap();
         assert!(composer.poll_mcp_prompt(&mut app).is_none());

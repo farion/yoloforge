@@ -203,31 +203,25 @@ async fn session_escape_interrupt_stops_without_resuming_pending_input() {
 async fn session_escape_interrupt_retries_failed_delivery_but_never_a_later_turn() {
     use axum::{http::StatusCode, routing::{get, post}, Json, Router};
     use std::sync::{Arc, Mutex};
-    // The failed response must not consume the user's interruption. A lost
-    // successful response, an idle turn and a new turn must not cause replays.
+    // Failed delivery remains retryable. An idle retry is a native no-op;
+    // a newer turn must never receive the old interruption.
     let state = Arc::new(Mutex::new((100.0, true, 0)));
     let native = state.clone();
-    let active = state.clone();
     let calls = state.clone();
     let router = Router::new()
         .route("/api/session/ses_test", get(move || {
             let busy = native.lock().unwrap().0;
             async move { Json(serde_json::json!({"data":{"id":"ses_test","time":{"busy":busy}}})) }
         }))
-        .route("/api/session/active", get(move || {
-            let active = active.lock().unwrap().1;
-            async move { Json(serde_json::json!({"data":if active {
-                serde_json::json!({"ses_test":{}})
-            } else { serde_json::json!({}) }})) }
-        }))
         .route("/api/session/ses_test/interrupt", post(move || {
             let mut state = calls.lock().unwrap();
             state.2 += 1;
+            let interrupted = state.1;
             let status = if state.2 == 1 { StatusCode::SERVICE_UNAVAILABLE } else {
                 state.1 = false;
                 StatusCode::OK
             };
-            async move { (status, Json(serde_json::json!({"data":{"interrupted":true}}))) }
+            async move { (status, Json(serde_json::json!({"data":{"interrupted":interrupted}}))) }
         }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client = OpenCodeClient::from_credentials(format!("http://{}", listener.local_addr().unwrap()), "test".into()).unwrap();
@@ -237,11 +231,12 @@ async fn session_escape_interrupt_retries_failed_delivery_but_never_a_later_turn
     assert_eq!(state.lock().unwrap().2, 2);
     // Simulate retry after losing the delivery/settlement acknowledgement.
     client.interrupt_turn_if_current("ses_test", 100.0).await.unwrap();
-    *state.lock().unwrap() = (200.0, true, 2);
+    assert_eq!(*state.lock().unwrap(), (100.0, false, 3), "Idle retry must remain a native no-op");
+    *state.lock().unwrap() = (200.0, true, 3);
     client.interrupt_turn_if_current("ses_test", 100.0).await.unwrap();
-    assert_eq!(state.lock().unwrap().2, 2, "An old ESC may not stop a later native turn");
+    assert_eq!(*state.lock().unwrap(), (200.0, true, 3), "An old ESC may not stop a later native turn");
     client.interrupt_turn_if_current("ses_test", 200.0).await.unwrap();
-    assert_eq!(state.lock().unwrap().2, 3, "A new ESC can stop the new turn");
+    assert_eq!(*state.lock().unwrap(), (200.0, false, 4), "A new ESC can stop the new turn");
     server.abort();
 }
 
@@ -865,9 +860,10 @@ impl OpenCodeClient {
     pub async fn interrupt_turn_if_current(&self, session: &str, busy: f64) -> Result<()> {
         let current = self.session(session).await?.context("OpenCode interrupt session missing")?;
         ensure!(current["id"] == session, "OpenCode interrupt session identity differs");
-        if current.pointer("/time/busy").and_then(serde_json::Value::as_f64) == Some(busy)
-            && self.active(session).await?
-        {
+        // The native interrupt endpoint is authoritative and already no-ops at
+        // idle. An extra activity read can suppress a requested stop during a
+        // transition and let the caller settle it without ever dispatching it.
+        if current.pointer("/time/busy").and_then(serde_json::Value::as_f64) == Some(busy) {
             self.interrupt_turn(session).await?;
         }
         Ok(())

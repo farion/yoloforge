@@ -583,11 +583,15 @@ internal fun MainActivity.showSessionOptions(
 }
 
 internal fun MainActivity.handleInterruptKey(event: KeyEvent): Boolean {
-    if (liveConversation != null && liveConversation!!.editor != null && liveConversation!!.editor!!.isShown()) {
-        if (event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers()) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) liveConversation!!.interruptKey()
-            return true
-        }
+    val conversation = liveConversation ?: return false
+    val editor = conversation.editor
+    if (editor == null || !editor.isShown() || !editor.isFocused()) {
+        conversation.interruptEscape.reset()
+        return false
+    }
+    if (event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers()) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) conversation.interruptKey()
+        return true
     }
     return false
 }

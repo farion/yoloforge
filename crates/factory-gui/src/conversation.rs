@@ -5961,6 +5961,41 @@ mod tests {
     }
 
     #[test]
+    fn escape_closes_tool_dialog_without_interrupting_the_underlying_chat() {
+        let mut app = crate::tests::fixture();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        snapshot.commands[0].state = factory_core::CommandState::Accepted;
+        let command = snapshot.commands[0].id;
+        app.open_session(app.settings.project.unwrap(), command);
+        let entry = Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+            message: json!({"id":"tool","type":"assistant","content":[{
+                "type":"tool","callId":"call","name":"shell","state":{"status":"running",
+                    "input":{"command":"check"},"output":"live output"}}]}) });
+        let selection = ToolSelection::new(command, &entry, Some(0), archived_tool(&entry, 0).unwrap(), false);
+        let rows = vec![TranscriptRow::Message(command, entry)];
+        let ctx = egui::Context::default();
+        let editor = egui::Id::new("underlying-composer");
+        crate::session_interrupt::register_editor(&ctx,command,editor,egui::LayerId::background(),ctx.content_rect());
+        ctx.memory_mut(|m| m.request_focus(editor));
+        ctx.data_mut(|d| d.insert_temp(tool_dialog_id(), selection));
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput { events,
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 900.0))),
+            ..Default::default()
+        }, |ctx| {
+            crate::session_interrupt::input(ctx, app);
+            show_tool_dialog(ctx, &rows, true);
+        });
+        draw(&mut app, vec![]);
+        assert!(ctx.data(|d| d.get_temp::<ToolSelection>(tool_dialog_id())).is_some());
+        draw(&mut app, crate::native::enter_key_events(
+            sdl3::keyboard::Keycode::Escape, sdl3::keyboard::Mod::NOMOD, false));
+        assert!(ctx.data(|d| d.get_temp::<ToolSelection>(tool_dialog_id())).is_none());
+        assert!(!crate::session_interrupt::hint(&ctx));
+        assert!(app.settings.pending.is_empty());
+    }
+
+    #[test]
     fn background_shell_dialog_contains_launch_task_and_result_in_one_selection() {
         let command = CommandId::new();
         let entry = Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,

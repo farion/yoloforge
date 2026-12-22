@@ -14227,6 +14227,61 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
 }
 
 #[test]
+fn copying_transcript_text_and_escape_outside_the_composer_leave_the_running_chat_alone() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    snapshot.commands[0].state = CommandState::Accepted;
+    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    snapshot.server_capabilities.push(SESSION_CHAT_CAPABILITY.into());
+    let root = snapshot.commands[0].id;
+    snapshot.manual_sessions.push(root);
+    app.open_session(app.settings.project.unwrap(), root);
+    let response = "Copy this response";
+    app.tabs[0].archives.insert(root, vec![Arc::new(ArchivedMessage {
+        sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+        message: json!({"id":"reply","type":"assistant","text":response}),
+    })]);
+    let ctx = app.backend.context().clone();
+    let mut time = 0.0;
+    let mut draw = |app: &mut App, events| {
+        time += 0.1;
+        ctx.run(egui::RawInput { time: Some(time), events,
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+            ..Default::default()
+        }, |ctx| app.update(ctx))
+    };
+    draw(&mut app, vec![]);
+    app.session_prompts.get_mut(&root).unwrap().draft.prompt = "Retain my draft".into();
+    let output = draw(&mut app, vec![]);
+    let rect = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.text() == response =>
+            Some(text.galley.rect.translate(text.pos.to_vec2())),
+        _ => None,
+    }).expect("visible response");
+    let start = rect.left_center() + egui::vec2(1.0, 0.0);
+    let end = rect.right_center();
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+    };
+    draw(&mut app, vec![egui::Event::PointerMoved(start), press(start, true)]);
+    draw(&mut app, vec![egui::Event::PointerMoved(end)]);
+    draw(&mut app, vec![press(end, false)]);
+    let output = draw(&mut app, vec![egui::Event::Key {
+        key: egui::Key::C, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::CTRL,
+    }, egui::Event::Copy]);
+    assert!(output.platform_output.commands.iter().any(|command| matches!(command,
+        egui::OutputCommand::CopyText(text) if text.contains("this response"))));
+    for _ in 0..2 {
+        draw(&mut app, crate::native::enter_key_events(
+            sdl3::keyboard::Keycode::Escape, sdl3::keyboard::Mod::NOMOD, false));
+    }
+    assert!(app.settings.pending.is_empty());
+    assert!(!crate::session_interrupt::hint(&ctx));
+    assert_eq!(app.session_prompts[&root].draft.prompt, "Retain my draft");
+}
+
+#[test]
 fn opencode_selects_past_both_viewport_edges_without_drag_scrolling_inside() {
     let press = |pos, pressed| egui::Event::PointerButton {
         pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
