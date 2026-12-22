@@ -19,7 +19,8 @@ def parent(pid):
 
 def runner_binary(target, unlinked=False):
     # Linux annotates /proc/PID/exe after Cargo/install atomically replaces the
-    # on-disk executable. Only remove that annotation for a proven unlinked inode.
+    # on-disk executable. Only remove that annotation for a proven unlinked path;
+    # the inode may still have other hardlinks.
     if unlinked and target.name == "factory-runner (deleted)":
         target = target.with_name("factory-runner")
     if target.name != "factory-runner" or target.is_symlink():
@@ -61,7 +62,12 @@ def runner(proc_root=Path("/proc")):
             raise ValueError("Der Release-Runner ist nicht der Elternprozess des Release-Skripts.")
         proc = proc_root / str(pid)
         executable = proc.joinpath("exe")
-        binary = runner_binary(executable.readlink(), executable.stat().st_nlink == 0)
+        target = executable.readlink()
+        try:
+            unlinked = not executable.samefile(target)
+        except FileNotFoundError:
+            unlinked = True
+        binary = runner_binary(target, unlinked)
         argv = proc.joinpath("cmdline").read_bytes().rstrip(b"\0").split(b"\0")
         runner_id = os.fsencode(os.environ["FACTORY_RELEASE_RUNNER_ID"])
         if not matches_runner_id(argv, runner_id):

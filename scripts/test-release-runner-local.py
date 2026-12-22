@@ -3,6 +3,8 @@
 import importlib.util
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -125,8 +127,34 @@ class RunnerTests(unittest.TestCase):
                 release.runner(Path("/does-not-exist"))
             close.assert_called_once_with(42)
 
-    def test_proc_deleted_executable_recovers_path_only_with_zero_links(self):
-        from types import SimpleNamespace
+    @unittest.skipUnless(Path("/proc/self/exe").exists(), "Linux procfs required")
+    def test_deleted_executable_with_surviving_hardlink_recovers_installation_path(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            binary = root / "factory-runner"
+            shutil.copyfile("/bin/sleep", binary)
+            binary.chmod(0o755)
+            os.link(binary, root / "hardlink")
+            process = subprocess.Popen([str(binary), "60"])
+            try:
+                # Popen returns after exec, so unlink only the original pathname.
+                binary.unlink()
+                executable = Path("/proc") / str(process.pid) / "exe"
+                self.assertEqual(executable.stat().st_nlink, 1)
+                self.assertEqual(executable.readlink(), binary.with_name("factory-runner (deleted)"))
+                with patch.dict(os.environ, {
+                        "YOLOFORGE_RELEASE_RUNNER_PID": str(process.pid),
+                        "FACTORY_RELEASE_RUNNER_ID": "expected"}), \
+                        patch.object(release, "parent", return_value=process.pid), \
+                        patch.object(release, "matches_runner_id", return_value=True):
+                    fd, target, *_ = release.runner()
+                    os.close(fd)
+                    self.assertEqual(target, binary)
+            finally:
+                process.terminate()
+                process.wait()
+
+    def test_proc_deleted_executable_distinguishes_literal_filename(self):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             binary = root / "factory-runner"
@@ -138,20 +166,16 @@ class RunnerTests(unittest.TestCase):
             (proc / "cwd").symlink_to(root)
             (proc / "cmdline").write_bytes(b"factory-runner\0--id\0expected\0")
             (proc / "environ").write_bytes(b"FIXTURE=private\0")
-            original_stat = Path.stat
-            for links in (0, 1):
-                def stat(path, *args, **kwargs):
-                    if path == executable:
-                        return SimpleNamespace(st_nlink=links)
-                    return original_stat(path, *args, **kwargs)
-
+            for literal in (False, True):
+                annotated = binary.with_name("factory-runner (deleted)")
+                if literal:
+                    annotated.write_bytes(b"literal executable name")
                 with patch.dict(os.environ, {"YOLOFORGE_RELEASE_RUNNER_PID": "123",
                                             "FACTORY_RELEASE_RUNNER_ID": "expected"}), \
                         patch.object(release.os, "pidfd_open", return_value=42, create=True), \
                         patch.object(release, "parent", return_value=123), \
-                        patch.object(Path, "stat", stat), \
                         patch.object(release.os, "close") as close:
-                    if links == 0:
+                    if not literal:
                         self.assertEqual(release.runner(root)[1], binary)
                         close.assert_not_called()
                     else:
