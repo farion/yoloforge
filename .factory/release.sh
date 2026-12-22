@@ -145,7 +145,7 @@ python3 scripts/release-check.py "${gate[@]}" --require --commit "$commit"
 printf 'Release %s: Bei einem Fehler nach dem Tag dasselbe Release mit RESUME_TAG=%s wiederholen.\n' "$tag" "$tag"
 
 if [[ $push_github == true ]]; then
-    FACTORY_INPUT_GITHUB_USERNAME="$github_username" FACTORY_INPUT_GITHUB_TOKEN="$github_token" \
+    TMPDIR="$scratch" FACTORY_INPUT_GITHUB_USERNAME="$github_username" FACTORY_INPUT_GITHUB_TOKEN="$github_token" \
         python3 scripts/push-github-release.py --commit "$commit" --tag "$tag" --tag-object "$tag_object"
 fi
 unset github_username github_token

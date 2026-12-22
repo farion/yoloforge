@@ -295,6 +295,16 @@ else:
         self.assertIn("local-runner --check", calls)
         self.assertNotIn("local-runner /fixture", calls)
 
+    def test_failed_release_gate_prevents_github_push(self):
+        for resume in (False, True):
+            with self.subTest(resume=resume):
+                result, calls = self.run_fixture(
+                    False, resume=resume, push="true", github_only=True,
+                    github={"FACTORY_INPUT_GITHUB_USERNAME": "fixture-user",
+                            "FACTORY_INPUT_GITHUB_TOKEN": "fixture-token"})
+                self.assertEqual(result.returncode, 73, result.stderr)
+                self.assertNotIn("push-github-release.py", calls)
+
     def test_missing_release_identity_still_blocks_new_and_resumed_paths(self):
         for resume in (False, True):
             for identity in (("", ""), ("fixture", ""), ("", "fixture"),

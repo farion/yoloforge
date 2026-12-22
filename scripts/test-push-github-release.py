@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import unittest
@@ -43,29 +44,32 @@ class GitHubPushTests(unittest.TestCase):
             for key in ("GIT_TRACE", "GIT_TRACE_CURL", "GIT_CURL_VERBOSE"):
                 self.assertEqual(env[key], "0")
             if command[0] == "git":
-                credential_file = Path(env["YOLOFORGE_ASKPASS_FILE"])
+                credential_file = Path(env["YOLOFORGE_GITHUB_CREDENTIALS"])
                 temporary.append(credential_file.parent)
                 self.assertEqual(credential_file.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(credential_file.parent.stat().st_mode & 0o777, 0o700)
-                for prompt, expected in (("Username for 'https://github.com':", "fixture-user"),
-                                         ("Password for 'https://github.com':", "fixture-secret")):
-                    answer = real_run([env["GIT_ASKPASS"], prompt], env=env,
+                helper, = shlex.split(command[4].removeprefix("credential.helper=!"))
+                for operation, expected in (
+                        ("get", "username=fixture-user\npassword=fixture-secret\n"),
+                        ("store", ""), ("erase", "")):
+                    answer = real_run([helper, operation], env=env,
                                       capture_output=True, text=True, check=True)
-                    self.assertEqual(answer.stdout, expected + "\n")
-                answer = real_run([env["GIT_ASKPASS"], "unexpected"], env=env,
-                                  capture_output=True)
-                self.assertNotEqual(answer.returncode, 0)
+                    self.assertEqual(answer.stdout, expected)
+                self.assertEqual(env["GIT_ASKPASS"], "/bin/false")
+                self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
             return subprocess.CompletedProcess(command, 0)
 
         with patch.dict(os.environ, environment, clear=True), patch.object(
                 release.subprocess, "run", side_effect=run):
             release.push_release(COMMIT, "v1.2.3", TAG_OBJECT)
-        self.assertEqual(calls, [
-            [sys.executable, "scripts/preflight.py", "--commit", COMMIT],
-            ["git", "-c", "credential.helper=", "-c", "credential.username=",
-             "push", "--atomic", release.REPOSITORY,
-             f"{COMMIT}:refs/heads/main", f"{TAG_OBJECT}:refs/tags/v1.2.3"],
-        ])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], [sys.executable, "scripts/preflight.py", "--commit", COMMIT])
+        self.assertEqual(calls[1][:4], ["git", "-c", "credential.helper=", "-c"])
+        self.assertTrue(calls[1][4].startswith("credential.helper=!"))
+        self.assertEqual(calls[1][5:], [
+            "push", "--atomic", release.REPOSITORY,
+            f"{COMMIT}:refs/heads/main", f"{TAG_OBJECT}:refs/tags/v1.2.3"],
+        )
         self.assertTrue(temporary)
         self.assertTrue(all(not path.exists() for path in temporary))
 
@@ -86,7 +90,7 @@ class GitHubPushTests(unittest.TestCase):
 
             def run(command, *, env, check):
                 if command[0] == "git":
-                    temporary.append(Path(env["YOLOFORGE_ASKPASS_FILE"]).parent)
+                    temporary.append(Path(env["YOLOFORGE_GITHUB_CREDENTIALS"]).parent)
                 if failure == "preflight" or command[0] == "git":
                     raise subprocess.CalledProcessError(17, command)
 

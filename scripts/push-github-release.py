@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -39,25 +40,23 @@ def push_release(commit, tag, tag_object):
         credentials.write_text(json.dumps({"username": username, "token": token}))
         credentials.chmod(0o600)
         # Git invokes this helper, not a credential-bearing command line.
-        askpass = directory / "askpass"
-        askpass.write_text(
+        helper = directory / "credential-helper"
+        helper.write_text(
             "#!/bin/sh\n"
-            'case "$1" in\n'
-            '  *Username*) field=username ;;\n'
-            '  *Password*) field=token ;;\n'
-            '  *) exit 1 ;;\n'
-            "esac\n"
-            'exec "$YOLOFORGE_ASKPASS_PYTHON" -c '
-            "'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "
-            '"$YOLOFORGE_ASKPASS_FILE" "$field"\n'
+            '[ "$1" = get ] || exit 0\n'
+            'exec "$YOLOFORGE_GITHUB_PYTHON" -c '
+            "'import json,sys; c=json.load(open(sys.argv[1])); "
+            'print("username=" + c["username"]); print("password=" + c["token"])\' '
+            '"$YOLOFORGE_GITHUB_CREDENTIALS"\n'
         )
-        askpass.chmod(0o700)
-        env.update(GIT_ASKPASS=str(askpass), GIT_TERMINAL_PROMPT="0", LC_ALL="C",
-                   YOLOFORGE_ASKPASS_FILE=str(credentials),
-                   YOLOFORGE_ASKPASS_PYTHON=sys.executable)
+        helper.chmod(0o700)
+        env.update(GIT_ASKPASS="/bin/false", GIT_TERMINAL_PROMPT="0",
+                   YOLOFORGE_GITHUB_CREDENTIALS=str(credentials),
+                   YOLOFORGE_GITHUB_PYTHON=sys.executable)
         print(f"GitHub-Push: Release {tag} → farion/yoloforge (main und Tag)", flush=True)
         subprocess.run(
-            ["git", "-c", "credential.helper=", "-c", "credential.username=",
+            ["git", "-c", "credential.helper=", "-c",
+             "credential.helper=!" + shlex.quote(str(helper)),
              "push", "--atomic", REPOSITORY,
              f"{commit}:refs/heads/main", f"{tag_object}:refs/tags/{tag}"],
             env=env, check=True,

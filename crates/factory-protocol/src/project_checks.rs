@@ -193,6 +193,9 @@ mod tests {
             "Starte lokal keine Builds, umfangreichen Tests, Benchmarks",
             "auch nicht zur Prüfung kleiner Änderungen",
             "ressourcenschonende Checks ohne Build",
+            "Verwende nur vorhandene Werkzeuge",
+            "lade, installiere oder kompiliere keine Dependencies",
+            "Auch `cargo check` ist nicht erlaubt",
             "Prüfe Änderungen innerhalb dieser Chat-Grenzen",
         ] {
             assert!(instructions.contains(rule), "missing chat boundary: {rule}");
