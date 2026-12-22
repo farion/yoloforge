@@ -25,7 +25,7 @@ impl Vault {
         )))
     }
 
-    fn seal(&self, aad: &str, value: String) -> Result<Vec<u8>> {
+    pub(super) fn seal(&self, aad: &str, value: String) -> Result<Vec<u8>> {
         let mut nonce = [0; 12];
         SystemRandom::new()
             .fill(&mut nonce)
@@ -41,7 +41,7 @@ impl Vault {
         Ok([nonce.as_slice(), &bytes].concat())
     }
 
-    fn decrypt(&self, aad: &str, mut bytes: Vec<u8>) -> Result<String> {
+    pub(super) fn decrypt(&self, aad: &str, mut bytes: Vec<u8>) -> Result<String> {
         let nonce = bytes
             .get(..12)
             .and_then(|b| b.try_into().ok())
@@ -853,6 +853,16 @@ mod tests {
             None
         ))
         .contains("MISSING is missing. Create"));
+    }
+
+    #[test]
+    fn stateless_google_monitoring_private_keys_are_encrypted_and_bound_to_the_access() {
+        let vault=Vault::new(&[4;32]).unwrap();
+        let secret="private-key-for-offline-test";
+        let bytes=vault.seal("google-usage:v1:gemini-work",secret.into()).unwrap();
+        assert!(!bytes.windows(secret.len()).any(|part|part==secret.as_bytes()));
+        assert!(vault.decrypt("google-usage:v1:gemini-personal",bytes.clone()).is_err());
+        assert_eq!(vault.decrypt("google-usage:v1:gemini-work",bytes).unwrap(),secret);
     }
 
     #[test]

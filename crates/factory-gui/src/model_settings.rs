@@ -12,6 +12,7 @@ use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
 };
+mod cloud_usage;
 
 pub struct Load<T> {
     pub value: Option<T>,
@@ -611,6 +612,7 @@ impl Provider {
 
 #[derive(Default)]
 struct FactoryPane {
+    cloud_usage: Option<cloud_usage::Dialog>,
     draft: Option<FactoryModelSettings>,
     defaults_base: Option<FactoryModelSettings>,
     defaults_reload: Option<(u64, FactoryModelSettings, FactoryModelSettings)>,
@@ -720,6 +722,7 @@ pub(crate) fn save_factory_defaults(app: &mut App) {
 
 pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
     let mut pane = std::mem::take(&mut app.models.pane);
+    if let Some(dialog)=&mut pane.cloud_usage {dialog.show(ctx,app);}
     if let Some(result) = pane.key_request.and_then(|id| app.responses.remove(&id)) {
         pane.key_request = None;
         match result {
@@ -1269,6 +1272,12 @@ impl FactoryPane {
                         crate::tr!("Modellzugang löschen"), blocked.or(design::pending(self.key_request.is_some())));
                     if remove.clicked() {
                         self.remove_access = Some((access.id.clone(), access.name.clone()));
+                    }
+                    if KeyModelProvider::from_access_id(&access.id)==Some(KeyModelProvider::Gemini) && admin {
+                        if design::icon_button(ui,egui_phosphor::regular::GAUGE,
+                            crate::tr!("Gemini-Kontingentanzeige einrichten"),blocked).clicked() {
+                            cloud_usage::Dialog::open(&mut self.cloud_usage,&access.id,&access.name,&app.server);
+                        }
                     }
                     if access.id == CLAUDE_AGENT_ACCESS && admin {
                         if design::icon_button(ui, egui_phosphor::regular::PENCIL_SIMPLE,

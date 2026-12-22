@@ -117,6 +117,26 @@ public class ProviderUsageTest {
         assertTrue(result.rows().getJSONObject(0).isNull("issue"));
     }
 
+    @Test public void googleCloudModelQuotaAndSetupStatusMatchDesktop()throws Exception{
+        JSONObject row=new JSONObject().put("name","Gemini").put("provider_id","google")
+            .put("issue",JSONObject.NULL).put("windows",new JSONArray()
+                .put(window(70.0,null,"flash requests").put("duration_seconds",60))
+                .put(window(0.0,null,"pro requests").put("duration_seconds",86400)));
+        assertEquals(0.0,ProviderUsage.remaining(row,100,true),0.001);
+        assertNull(ProviderUsage.remainingTimeFraction(row,100,true));
+        assertTrue(ProviderUsage.details(row,true,100).contains("verzögert"));
+        assertTrue(ProviderUsage.details(row,true,100).contains("Minuten"));
+        row.put("issue","cloud_configuration_required");
+        assertNull(ProviderUsage.remaining(row,100,true));
+        assertTrue(ProviderUsage.details(row,true,100).contains("Factory-Settings"));
+        row.put("issue","cloud_metrics_unavailable");
+        assertTrue(ProviderUsage.details(row,true,100).contains("keine passenden"));
+        row.put("issue","authentication_required");
+        assertTrue(ProviderUsage.details(row,true,100).contains("Monitoring Viewer"));
+        row.put("issue",JSONObject.NULL).put("provider_id","openai");
+        assertNull(ProviderUsage.remaining(row,100,true));
+    }
+
     private JSONObject window(Double percent,Long reset,String scope)throws Exception{
         return new JSONObject().put("remaining_percent",percent==null?JSONObject.NULL:percent)
             .put("duration_seconds",18000).put("scope",scope==null?JSONObject.NULL:scope)

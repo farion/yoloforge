@@ -29,7 +29,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 164;
+pub const SCHEMA_VERSION: u32 = 165;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -708,6 +708,11 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=164")?;
             version=164;
         }
+        if version == 164 {
+            tx.execute_batch(include_str!("../postgres/165_google_usage.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=165")?;
+            version=165;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         intent_state::ensure_contract(&tx)
             .map_err(|error|anyhow::anyhow!("Current Intent state contract installation failed: {error:?}"))?;
@@ -740,7 +745,8 @@ impl Store {
         anyhow::ensure!(legacy_doc_columns == 0, "Database schema contains {legacy_doc_columns} legacy document column(s); zero JSON is permitted.");
         releases::fail_active(&tx, None)
             .map_err(|error| anyhow::anyhow!("Could not recover interrupted releases: {error:?}"))?;
-        let has_secrets = tx.query_row("SELECT EXISTS(SELECT 1 FROM settings_values WHERE ciphertext IS NOT NULL)", [], |row| row.get::<_, bool>(0))?;
+        let has_secrets = tx.query_row("SELECT EXISTS(SELECT 1 FROM settings_values WHERE ciphertext IS NOT NULL)
+            OR EXISTS(SELECT 1 FROM google_usage_settings)", [], |row| row.get::<_, bool>(0))?;
         let mut key_path = path.as_os_str().to_os_string();
         key_path.push(".values-key");
         let vault = settings_values::Vault::open(std::path::Path::new(&key_path), has_secrets)?;
@@ -1367,6 +1373,7 @@ impl Drop for DbTiming {
     }
 }
 mod models;
+mod google_usage;
 pub use models::enable_factory_claude_agent;
 mod mcp;
 mod remote_mcp;

@@ -21,6 +21,7 @@ pub(super) mod key_provider;
 mod copilot;
 mod native_tokens;
 mod usage;
+pub(crate) mod google_usage;
 pub(super) mod opencode_free;
 pub(super) mod claude_agent;
 
@@ -74,6 +75,8 @@ struct Inner {
     pending: tokio::sync::Mutex<BTreeMap<String, PendingAuth>>,
     usage_cache: tokio::sync::Mutex<BTreeMap<String, usage::Cached>>,
     usage_view: tokio::sync::Mutex<usage::UsageView>,
+    google_usage: tokio::sync::Mutex<google_usage::Cache>,
+    google_usage_wake: tokio::sync::Notify,
     status_observations: tokio::sync::Mutex<BTreeMap<(String,Option<String>), StatusObservation>>,
 }
 
@@ -131,6 +134,8 @@ impl Gateway {
             pending: Default::default(),
             usage_cache: Default::default(),
             usage_view: Default::default(),
+            google_usage: Default::default(),
+            google_usage_wake: Default::default(),
             status_observations: Default::default(),
         })))
     }
@@ -1681,6 +1686,8 @@ mod tests {
             pending: Default::default(),
             usage_cache: Default::default(),
             usage_view: Default::default(),
+            google_usage: Default::default(),
+            google_usage_wake: Default::default(),
             status_observations: Default::default(),
         }));
         let (factory, server) = serve(crate::router_with_model_gateway(

@@ -232,6 +232,10 @@ pub fn router_with_shutdown(
             post(model_gateway::key_provider::connect),
         )
         .route(
+            "/v1/model-settings/accesses/{access}/cloud-usage",
+            get(model_gateway::google_usage::settings).post(model_gateway::google_usage::save),
+        )
+        .route(
             "/v1/model-settings/opencode-free",
             post(model_gateway::opencode_free::connect),
         )

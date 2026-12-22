@@ -92,10 +92,15 @@ fn timestamp(ms: u64) -> String {
 fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> design::InfoTooltip {
     let mut lines=vec![row.name.clone(),provider(row).unwrap_or(&row.provider_id).to_owned()];
     if let Some(plan)=&row.plan {lines.push(format!("{}: {plan}",crate::tr!("Abo")));}
+    if row.provider_id=="google" {
+        lines.push(crate::tr!("Google-Cloud-Messstand, verzögert. Der Balken zeigt das knappste gemeldete Modellkontingent, kein gemeinsames Guthaben.").into());
+    }
     if !online {lines.push(crate::tr!("Keine Verbindung zur Factory.").into());}
     let mut windows = Vec::new();
     for window in &row.windows {
-        let period=if window.duration_seconds>=86400 {
+        let period=if window.duration_seconds<3600 {
+            format!("{} {}",window.duration_seconds as f64/60.0,crate::tr!("Minuten"))
+        } else if window.duration_seconds>=86400 {
             format!("{} {}",window.duration_seconds as f64/86400.0,crate::tr!("Tage"))
         } else {
             format!("{} {}",window.duration_seconds as f64/3600.0,crate::tr!("Stunden"))
@@ -110,8 +115,11 @@ fn tooltip(row: &ProviderUsage, online: bool, now: u64) -> design::InfoTooltip {
     if let Some(issue)=row.issue {
         status.push(match issue {
             UsageIssue::NotReported=>crate::tr!("Dieser Provider meldet kein Restkontingent."),
+            UsageIssue::AuthenticationRequired if row.provider_id=="google"=>crate::tr!("Google-Cloud-Zugriff abgelehnt. Prüfe den Service-Account-Schlüssel, die Rolle „Monitoring Viewer“ und die aktivierte Cloud Monitoring API."),
             UsageIssue::AuthenticationRequired=>crate::tr!("Kontingentabfrage erfordert eine gültige Anmeldung."),
             UsageIssue::RequestFailed=>crate::tr!("Kontingentabfrage fehlgeschlagen. Wird automatisch erneut versucht."),
+            UsageIssue::CloudConfigurationRequired=>crate::tr!("Optional: In den Factory-Settings am Gemini-Zugang die Google-Cloud-Kontingentanzeige einrichten."),
+            UsageIssue::CloudMetricsUnavailable=>crate::tr!("Google Cloud liefert für dieses Projekt derzeit keine passenden Gemini-Kontingentmesswerte. Verbrauch und Limits sind in Google AI Studio verfügbar."),
         }.into());
     } else if online && row.remaining_percent(now).is_none() {
         status.push(crate::tr!("Kontingent wird aktualisiert.").into());

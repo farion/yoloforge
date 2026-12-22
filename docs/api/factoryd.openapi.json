@@ -4035,6 +4035,192 @@
         }
       }
     },
+    "/v1/model-settings/accesses/{access}/cloud-usage": {
+      "get": {
+        "operationId": "get_v1_model_settings_accesses_access_cloud_usage",
+        "tags": [
+          "model_gateway::google_usage"
+        ],
+        "summary": "Settings",
+        "description": "Implemented by `model_gateway::google_usage::settings` in `crates/factoryd/src/model_gateway/google_usage.rs`.",
+        "x-rust-handler": "model_gateway::google_usage::settings",
+        "x-rust-source": "crates/factoryd/src/model_gateway/google_usage.rs",
+        "parameters": [
+          {
+            "name": "access",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_v1_model_settings_accesses_access_cloud_usage",
+        "tags": [
+          "model_gateway::google_usage"
+        ],
+        "summary": "Save",
+        "description": "Implemented by `model_gateway::google_usage::save` in `crates/factoryd/src/model_gateway/google_usage.rs`.",
+        "x-rust-handler": "model_gateway::google_usage::save",
+        "x-rust-source": "crates/factoryd/src/model_gateway/google_usage.rs",
+        "parameters": [
+          {
+            "name": "access",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/http.model_gateway.google_usage.SaveCloudSettings"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/model-settings/opencode-free": {
       "post": {
         "operationId": "post_v1_model_settings_opencode_free",
@@ -37744,6 +37930,33 @@
         "additionalProperties": false,
         "x-rust-source": "crates/factoryd/src/model_gateway/claude_agent.rs"
       },
+      "http.model_gateway.google_usage.SaveCloudSettings": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "service_account_json": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "x-rust-source": "crates/factoryd/src/model_gateway/google_usage.rs"
+      },
       "http.model_gateway.key_provider.Connect": {
         "type": "object",
         "properties": {
@@ -46617,7 +46830,9 @@
         "enum": [
           "not_reported",
           "authentication_required",
-          "request_failed"
+          "request_failed",
+          "cloud_configuration_required",
+          "cloud_metrics_unavailable"
         ],
         "x-rust-source": "crates/factory-protocol/src/provider_usage.rs"
       },
