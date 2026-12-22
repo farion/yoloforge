@@ -136,7 +136,7 @@ internal fun MainActivity.sessionList() {
             sessionArchive,
             "active",
             Runnable { this.sessionList() },
-            preserveScreen = true)
+            retainedRows = shell.rows)
     ) {
         shell.loading()
         return

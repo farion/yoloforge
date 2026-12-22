@@ -10,6 +10,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
@@ -96,6 +98,46 @@ class CollectionsComposeTest {
             .getUnclippedBoundsInRoot()
         assertTrue("Search and tab touch areas need 12 dp gap: $search / $tab",
             tab.top - search.bottom >= 11.5.dp)
+    }
+
+    @Test fun intentShellKeepsUnsubmittedSearchAcrossTabReadsAndRowReplacement() {
+        lateinit var shell: IntentListShell
+        var bucket = 0
+        var query = ""
+        val searches = ArrayList<String>()
+        compose.setContent {
+            AndroidView(factory = { context ->
+                shell = IntentListShell(context, { selected ->
+                    bucket = selected
+                    shell.filters(bucket, query, listOf(1, 2, 3))
+                    shell.loading()
+                }, { submitted ->
+                    query = submitted
+                    searches.add(submitted)
+                    shell.filters(bucket, query, listOf(1, 2, 3))
+                    shell.loading()
+                })
+                shell.filters(bucket, query, listOf(1, 2, 3))
+                shell.view
+            })
+        }
+        val input = compose.onNodeWithContentDescription("Intents durchsuchen …")
+        input.performTextReplacement("noch nicht abgeschickt")
+        compose.onNodeWithText("Entwurf (2)").performClick()
+        compose.onNodeWithText("Entwurf (2)").assertIsSelected()
+        input.assertTextContains("noch nicht abgeschickt")
+        compose.runOnIdle {
+            assertTrue(searches.isEmpty())
+            shell.rows.removeAllViews()
+            shell.rows.addView(android.widget.TextView(shell.view.context).apply { text = "Ergebnis" })
+            shell.filters(bucket, query, listOf(4, 5, 6))
+        }
+        input.assertTextContains("noch nicht abgeschickt")
+        compose.onNodeWithText("Archiv (6)").performClick()
+        input.assertTextContains("noch nicht abgeschickt")
+        input.performImeAction()
+        compose.runOnIdle { assertEquals(listOf("noch nicht abgeschickt"), searches) }
+        input.assertTextContains("noch nicht abgeschickt")
     }
 
     @Test fun nestedDrawerAddActionDoesNotNavigateAndBlockedRowsExplainTheirState() {
