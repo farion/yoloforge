@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -42,10 +43,10 @@ internal data class AutomationPreview(val heading: String, val status: String?, 
 @Composable
 internal fun AutomationBlockScreen(
     key: String, title: String, content: AutomationPreview, statusColor: Int,
-    expandedKeys: MutableSet<String>, fullLabel: String, full: (() -> Unit)?,
+    expandedKeys: MutableSet<String>, fullLabel: String, full: (() -> Unit)?, deterministic: Boolean = false,
 ) {
     var open by remember(key, expandedKeys) { mutableStateOf(key in expandedKeys) }
-    val marker = if (key.startsWith("git/")) Modifier.background(Color(FactoryStyle.PANEL))
+    val marker = if (deterministic || key.startsWith("git/")) Modifier.background(Color(FactoryStyle.PANEL))
         else Modifier.factoryOrigin()
     Column(marker.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth().clickable {
@@ -54,6 +55,8 @@ internal fun AutomationBlockScreen(
         }.semantics { contentDescription = title; stateDescription = if (open) "Ausgeklappt" else "Eingeklappt" }) {
             Icon(painterResource(if (open) R.drawable.ic_minus else R.drawable.ic_plus),
                 null, tint = Color(FactoryStyle.PETROL))
+            if (deterministic) Icon(painterResource(R.drawable.ic_factory), "Deterministischer Schritt",
+                Modifier.size(18.dp), tint = Color(FactoryStyle.PETROL))
             Text(content.heading, Modifier.weight(1f).padding(start = 6.dp),
                 color = Color(FactoryStyle.PETROL), fontFamily = FontFamily.Monospace, fontSize = 14.sp)
             content.status?.let { ComposeStatusPill(it, statusColor) }
@@ -73,15 +76,28 @@ internal fun Modifier.factoryOrigin(handoff: Boolean = false): Modifier =
     }
 
 @Composable
-internal fun FactoryTimelineScreen(text: String, handoff: Boolean, actionLabel: String? = null, action: (() -> Unit)? = null) {
+internal fun FactoryTimelineScreen(text: String, handoff: Boolean, actionLabel: String? = null, action: (() -> Unit)? = null,
+    deterministic: Boolean = false) {
     Column(Modifier.fillMaxWidth().factoryOrigin(handoff).padding(horizontal = 12.dp, vertical = 4.dp)) {
-        SelectionContainer { Text(text, color = Color(FactoryStyle.PETROL), fontSize = 14.sp, fontFamily = FontFamily.Monospace) }
+        Row {
+            if (deterministic) Icon(painterResource(R.drawable.ic_factory), "Deterministischer Schritt",
+                Modifier.size(18.dp), tint = Color(FactoryStyle.PETROL))
+            SelectionContainer { Text(text, color = Color(FactoryStyle.PETROL), fontSize = 14.sp, fontFamily = FontFamily.Monospace) }
+        }
         if (actionLabel != null && action != null) CollectionAction(actionLabel, action)
     }
 }
 
 @Composable
-internal fun FactoryTimelineActionScreen(title: String, running: Boolean, action: () -> Unit) {
+internal fun FactoryTimelineActionScreen(title: String, running: Boolean, deterministic: Boolean = false, action: () -> Unit) {
+    if (deterministic) {
+        Row(Modifier.fillMaxWidth()) {
+            Icon(painterResource(R.drawable.ic_factory), "Deterministischer Schritt",
+                Modifier.size(18.dp), tint = Color(FactoryStyle.PETROL))
+            ConversationActionScreen(title, null, false, running, action)
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth().factoryOrigin().padding(horizontal = 12.dp, vertical = 4.dp)) {
         ConversationActionScreen(title, null, false, running, action)
     }

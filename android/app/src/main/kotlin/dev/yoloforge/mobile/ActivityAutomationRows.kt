@@ -13,7 +13,8 @@ internal class ActivityAutomationRows(
     val entries: MutableList<TimelineEntry>,
     val target: LinearLayout,
     val expanded: MutableSet<String>,
-    val project: String?
+    val project: String?,
+    val compact: Boolean = false
 ) {
     var next: Int = with(owner) { with(this@ActivityAutomationRows) { 0 } }
 
@@ -64,7 +65,7 @@ internal class ActivityAutomationRows(
                 val row = entry.value
                 when (entry.kind) {
                     "git_operations" -> {
-                        val title = "Factory · Git · " + ProjectAutomation.gitStatus(row)
+                        val title = (if (compact) "" else "Factory · ") + ProjectAutomation.gitTitle(row) + " · " + ProjectAutomation.gitStatus(row)
                         automationBlock(
                             target,
                             "git/" + row.optLong("sequence"),
@@ -77,14 +78,14 @@ internal class ActivityAutomationRows(
                             ) FactoryStyle.GREEN else FactoryStyle.RED,
                             expanded,
                             true,
-                            Runnable { loadGitLog(project, row.optLong("sequence"), title) })
+                            Runnable { loadGitLog(project, row.optLong("sequence"), title) }, compact)
                     }
 
                     "validations" -> {
-                        val title = "Factory · Integrationsvalidierung #" + row.optLong("integration") + " · " +
+                        val title = (if (compact) "" else "Factory · ") + "Integrationsvalidierung #" + row.optLong("integration") + " · " +
                             ProjectAutomation.status(row.optString("state"))
                         collectionContent(target, listOf(title)) {
-                            FactoryTimelineActionScreen(title, "running" == row.optString("state")) { openValidation(row) }
+                            FactoryTimelineActionScreen(title, "running" == row.optString("state"), compact) { openValidation(row) }
                         }
                     }
 
@@ -106,9 +107,10 @@ internal class ActivityAutomationRows(
                     )
 
                     "validation_handoff" -> {
-                        val text = "#" + row.optLong("integration") + " · " + ProjectAutomation.handoff("validation_failed")
+                        val text = "#" + row.optLong("integration") + " · " +
+                            (if (compact) "Fehlgeschlagene Validierung reparieren" else ProjectAutomation.handoff("validation_failed"))
                         collectionContent(target, listOf(text)) {
-                            FactoryTimelineScreen(text, true, text) { openValidation(row) }
+                            FactoryTimelineScreen(text, true, text, { openValidation(row) }, compact)
                         }
                     }
 
@@ -135,11 +137,11 @@ internal class ActivityAutomationRows(
                             if (!value.isEmpty()) details.add(value)
                         }
                         val title = when (step) {
-                            "handoff" -> "Integrator → Factory · Merge-Kandidat zur Validierung übergeben"
-                            "conflict" -> "Factory → Integrator · Git-Konflikt auflösen"
-                            "factory_merged" -> "Factory · Geprüften Commit übernommen"
-                            "target_confirmed" -> "Factory · Im Zielbranch bestätigt"
-                            "target_blocked" -> "Factory · Übernahme in den Zielbranch blockiert"
+                            "handoff" -> if (compact) "Integrator · Merge-Kandidat zur Validierung übergeben" else "Integrator → Factory · Merge-Kandidat zur Validierung übergeben"
+                            "conflict" -> if (compact) "Integrator · Git-Konflikt auflösen" else "Factory → Integrator · Git-Konflikt auflösen"
+                            "factory_merged" -> (if (compact) "" else "Factory · ") + "Geprüften Commit übernommen"
+                            "target_confirmed" -> (if (compact) "" else "Factory · ") + "Im Zielbranch bestätigt"
+                            "target_blocked" -> (if (compact) "" else "Factory · ") + "Übernahme in den Zielbranch blockiert"
                             else -> step
                         }
                         automationBlock(
@@ -147,8 +149,8 @@ internal class ActivityAutomationRows(
                             "integration/" + row.optLong("sequence"),
                             title,
                             java.lang.String.join("\n", details),
-                            FactoryStyle.PURPLE,
-                            expanded
+                            if (ProjectAutomation.stepFailed(entry)) FactoryStyle.RED else FactoryStyle.PETROL,
+                            expanded, deterministic = compact
                         )
                     }
 

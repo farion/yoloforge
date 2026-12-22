@@ -379,6 +379,7 @@
   "Projekt-Engineer": ["Projekt-Engineer", "Project Engineer"],
   "Projekt-Engineer öffnen": ["Projekt-Engineer öffnen", "Open Project Engineer"],
   "Integrationsvalidierung": ["Integrationsvalidierung", "Integration validation"],
+  "Fehlgeschlagene Validierung reparieren": ["Fehlgeschlagene Validierung reparieren", "Repair failed validation"],
   "Noch kein Runner": ["Noch kein Runner", "No Runner assigned"],
   "Laufend oder wartend": ["Laufend oder wartend", "Running or waiting"],
   "Wird erneut ausgeführt": ["Wird erneut ausgeführt", "Will run again"],

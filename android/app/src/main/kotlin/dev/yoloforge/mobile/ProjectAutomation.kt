@@ -451,6 +451,21 @@ internal object ProjectAutomation {
     }
 
     @JvmStatic
+    fun flatSteps(tasks: List<Task>): MutableList<TimelineEntry> =
+        tasks.flatMap { it.steps.entries }.distinctBy { it.key }.map { it.value }.toMutableList().also { sort(it) }
+
+    @JvmStatic
+    fun gitTitle(operation: JSONObject): String {
+        val args = operation.optJSONArray("arguments") ?: return "Git"
+        val action = args.optString(if (args.optString(0) == "-c") 6 else 0)
+        return when (action) {
+            "" -> "Git"
+            "merge", "merge-tree", "commit-tree" -> "Git Merge"
+            else -> "Git $action"
+        }
+    }
+
+    @JvmStatic
     fun gitStatus(operation: JSONObject): String {
         if (operation.optBoolean("spawn_failed")) return "Git konnte nicht gestartet werden."
         if (operation.isNull("exit_code")) return "Durch Signal beendet"

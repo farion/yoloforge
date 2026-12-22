@@ -80,6 +80,18 @@ class FactoryMergeContracts(unittest.TestCase):
         self.assertIn("val jobs = task.agentMessages()", merger)
         self.assertIn("if (intentScoped) lastView!! else view", merger)
 
+    def test_intent_integrator_is_flat_and_uses_the_standard_native_transcript(self):
+        merger = source("ActivityMergerTimeline")
+        scoped = merger.split("private fun showIntentTimeline", 1)[1].split("private fun invalidateTaskGit", 1)[0]
+        self.assertIn("ProjectAutomation.flatSteps(all)", scoped)
+        self.assertIn("factoryRows.before(message, renderer)", scoped)
+        self.assertIn("OpenCodeTranscript(timeline", scoped)
+        self.assertNotIn("taskGroup", scoped)
+        self.assertNotIn("taskGit(integration, 0)", scoped)
+        content = source("AutomationContent")
+        self.assertIn("R.drawable.ic_factory", content)
+        self.assertIn("deterministic: Boolean = false", content)
+
     def test_follow_up_is_consumed_only_after_delivery_and_engineer_is_retired(self):
         transcript = source("ActivityConversationTranscript")
         self.assertIn("composeDirectAction = actionKey", transcript)

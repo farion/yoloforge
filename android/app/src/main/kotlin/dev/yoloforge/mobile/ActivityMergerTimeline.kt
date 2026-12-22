@@ -62,7 +62,41 @@ internal class ActivityMergerTimeline(
             IntentFlow.spec(command)?.let { specs[command.optString("id")] = it }
         }
         timeline.removeAllViews()
-        showTasks(view, ProjectAutomation.timeline(view))
+        showIntentTimeline(view)
+    }
+
+    private fun showIntentTimeline(view: JSONObject) {
+        with(owner) {
+            val all = tasks.update(view, ProjectAutomation.timeline(view), nativePage!!.messages())
+            for (task in all) {
+                val integration = task.metadata?.optLong("integration") ?: continue
+                val next = taskGitNext[integration] ?: view.optLong("git_next_before")
+                val error = taskGitErrors[integration]
+                if (error != null) collectionContent(timeline, listOf(error)) { IntentLiteralScreen(error, FactoryStyle.RED) }
+                if ((next > 0 || error != null) && integration !in taskGitLoading) {
+                    button(timeline, if (error == null) "Ältere Git-Aufrufe laden" else "Erneut versuchen",
+                        Runnable { taskGit(integration, next) })
+                }
+            }
+            val entries = ProjectAutomation.flatSteps(all)
+            val factoryRows = ActivityAutomationRows(owner, entries, timeline, expanded, project, true)
+            var renderer: OpenCodeTranscript? = null
+            var source: String? = null
+            for (message in nativePage!!.messages()) {
+                renderer = factoryRows.before(message, renderer)
+                if (source != message.source() || renderer == null) {
+                    renderer?.finish(false)
+                    source = message.source()
+                    renderer = OpenCodeTranscript(timeline, specs[source], expanded,
+                        Consumer { owner.previewArchiveImage(it!!) }, false, toolLinks(source), fileLinks(source))
+                        .execution(find("commands", source))
+                }
+                val id = message.value().optString("id", source + "/" + message.sequence())
+                renderer.append(message.value(), id, mutableListOf<OpenCodeQuestion>(), nativePage!!.prompts()[id])
+            }
+            renderer?.finish()
+            factoryRows.rest()
+        }
     }
 
     private fun invalidateTaskGit(view: JSONObject) {

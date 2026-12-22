@@ -108,13 +108,14 @@ internal fun MainActivity.automationBlock(
     statusColor: Int,
     expanded: MutableSet<String>,
     statusBadge: Boolean = true,
-    fetchFull: Runnable? = null
+    fetchFull: Runnable? = null,
+    deterministic: Boolean = false
 ): View {
     val content = AutomationPreview.from(title, details, statusBadge)
     val full: (() -> Unit)? = if (content.cut || fetchFull != null)
         { { if (fetchFull != null) fetchFull.run() else showAutomationLog(title, details) } } else null
     return collectionContent(target, listOf(title, content.preview)) {
-        AutomationBlockScreen(key, title, content, statusColor, expanded, getString(R.string.factory_full_log), full)
+        AutomationBlockScreen(key, title, content, statusColor, expanded, getString(R.string.factory_full_log), full, deterministic)
     }.apply { tag = key }
 }
 
