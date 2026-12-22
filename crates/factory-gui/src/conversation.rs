@@ -1668,7 +1668,7 @@ pub fn tool_output(part: &Value) -> Cow<'_, str> {
         .or_else(|| part.get("output"));
     match content {
         Some(Value::String(text)) => Cow::Borrowed(text),
-        Some(Value::Array(values)) => Cow::Owned(values
+        Some(Value::Array(values)) if values.iter().any(|value| value["text"].is_string()) => Cow::Owned(values
             .iter()
             .map(|v| v["text"].as_str().map(str::to_owned)
                 .unwrap_or_else(||serde_json::to_string_pretty(v).unwrap_or_default()))
@@ -3119,7 +3119,11 @@ fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Option<ToolSe
         });
         Some(format!("{key}: {text}"))
     });
-    let output = tool_output(part);
+    let captured_output = tool_output(part);
+    // Shell/file/patch output has its own presentation and must retain its source text.
+    let generic_json = !shell && patches.is_empty() && !matches!(name, "read" | "read_file");
+    let json_output = generic_json.then(|| pretty_json_text(&captured_output)).flatten();
+    let output = json_output.as_deref().unwrap_or(&captured_output);
     let error = part["state"].get("error").or_else(|| part.get("error")).filter(|value|!value.is_null());
     let truncated = (part["state"]["metadata"]["truncated"] == true)
         .then(|| crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
@@ -3128,14 +3132,18 @@ fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Option<ToolSe
     let block = activity_block(ui, budget.take(&heading).unwrap_or(""), active, fill, |ui| {
         tool_detail_section(ui, "input", |ui| {
         if input.is_null() && output.is_empty() && error.is_none() {
-            budget.text(ui, &pretty_tool_value(part));
+            budget.json(ui, &pretty_tool_value(part));
         }
-        if extra_input {
-            budget.text(ui, &pretty_tool_value(input));
-        }
-        for field in fields() {
-            budget.text(ui, &field);
-            if budget.cut { break; }
+        if generic_json && !input.is_null() {
+            budget.json(ui, &pretty_tool_json_value(input));
+        } else {
+            if extra_input {
+                budget.text(ui, &pretty_tool_value(input));
+            }
+            for field in fields() {
+                budget.text(ui, &field);
+                if budget.cut { break; }
+            }
         }
         for (index, patch) in patches.iter().enumerate() {
             let path = if patches.len() > 1 { budget.take(patch.path).unwrap_or("") } else { patch.path };
@@ -3159,7 +3167,11 @@ fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Option<ToolSe
                 .or(input["path"].as_str()).or(input["file_path"].as_str())).flatten();
             let show_output = |ui: &mut egui::Ui| {
                 if visible.len() != output.len() || !native_blocks::source(ui, visible, source) {
-                    read_activity_output(ui, visible, shell);
+                    if json_output.is_some() {
+                        read_code_with_limit(ui, visible, Some("json"), 256 * 1024);
+                    } else {
+                        read_activity_output(ui, visible, shell);
+                    }
                 }
             };
             if patches.is_empty() && native_blocks::file_read(name, visible) {
@@ -3182,11 +3194,16 @@ fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Option<ToolSe
         if input.is_null() && output.is_empty() && error.is_none() {
             text.push('\n');
             text.push_str(&pretty_tool_value(part));
+        } else if generic_json {
+            if !input.is_null() {
+                text.push('\n');
+                text.push_str(&pretty_tool_json_value(input));
+            }
         } else if extra_input {
             text.push('\n');
             text.push_str(&pretty_tool_value(input));
         }
-        for field in fields() {
+        for field in fields().filter(|_| !generic_json) {
             text.push('\n');
             text.push_str(&field);
         }
@@ -3266,7 +3283,20 @@ fn compact_activity_row(ui: &mut egui::Ui, name: &str, argument: &str, status: &
 }
 
 fn pretty_tool_value(value: &Value) -> String {
-    value.as_str().map(str::to_owned).unwrap_or_else(|| serde_json::to_string_pretty(value).unwrap_or_default())
+    value.as_str().map(str::to_owned)
+        .unwrap_or_else(|| serde_json::to_string_pretty(value).unwrap_or_default())
+}
+
+fn pretty_tool_json_value(value: &Value) -> String {
+    value.as_str().map(|text| pretty_json_text(text).unwrap_or_else(|| text.to_owned()))
+        .unwrap_or_else(|| serde_json::to_string_pretty(value).unwrap_or_default())
+}
+
+fn pretty_json_text(text: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    // Ordinary scalar output (e.g. a count or a quoted message) stays native text.
+    (value.is_object() || value.is_array())
+        .then(|| serde_json::to_string_pretty(&value).ok()).flatten()
 }
 
 struct ToolPreview {
@@ -3298,6 +3328,13 @@ impl ToolPreview {
 
     fn text(&mut self, ui: &mut egui::Ui, text: &str) {
         if let Some(text) = self.take(text) { read_text(ui, text, true); }
+    }
+
+    fn json(&mut self, ui: &mut egui::Ui, text: &str) {
+        let json = pretty_json_text(text).is_some();
+        if let Some(text) = self.take(text) {
+            read_code_with_limit(ui, text, json.then_some("json"), 256 * 1024);
+        }
     }
 }
 
@@ -3583,6 +3620,59 @@ fn transcript_thumbnail(ui: &mut egui::Ui, app: &mut App, key: String, image: &P
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn generic_tool_json_is_pretty_highlighted_and_capture_is_unchanged() {
+        use super::*;
+        let raw = r#"{"runners":[{"name":"Laptop","online":true,"count":42}]}"#;
+        let expected = pretty_json_text(raw).unwrap();
+        for output in [json!(raw), serde_json::from_str(raw).unwrap(),
+            json!([{"type":"text","text":raw}])] {
+            let part = json!({"name":"factory_list_runners","state":{"status":"completed",
+                "input":{"filter":["online"]},"output":output}});
+            let original = part.clone();
+            let ctx = egui::Context::default();
+            let frame = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    transcript_style(ui);
+                    tool_row(ui, &part);
+                });
+            });
+            let text = frame.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == expected => Some(text),
+                _ => None,
+            }).expect("pretty JSON output");
+            let colors: std::collections::BTreeSet<_> = text.galley.job.sections.iter()
+                .map(|section| section.format.color.to_array()).collect();
+            assert!(colors.len() >= 3, "JSON syntax colors: {colors:?}");
+            assert_eq!(part, original);
+            assert_eq!(serde_json::from_str::<Value>(&expected).unwrap(),
+                serde_json::from_str::<Value>(raw).unwrap());
+        }
+    }
+
+    #[test]
+    fn generic_tool_json_preserves_non_json_and_specialized_output() {
+        use super::*;
+        let array = json!([{"name":"Laptop"}, {"name":"Server"}]);
+        let part = json!({"state":{"output":array}});
+        assert_eq!(serde_json::from_str::<Value>(&tool_output(&part)).unwrap(), array);
+        for raw in ["plain output", r#"{"unfinished":"#, r#"{"ok":true} trailing"#, "42"] {
+            assert!(pretty_json_text(raw).is_none());
+        }
+        let raw = r#"{"ok":true}"#;
+        for name in ["shell", "bash", "read", "read_file"] {
+            let ctx = egui::Context::default();
+            let frame = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    tool_row(ui, &json!({"name":name,"state":{"output":raw}}));
+                });
+            });
+            let mut text = Vec::new();
+            for shape in &frame.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+            assert!(text.iter().any(|text| text == raw), "{name}: {text:?}");
+        }
+    }
+
     #[test]
     fn file_preview_initial_read_uses_history_skeleton_and_completion_removes_it() {
         let app = crate::tests::fixture();

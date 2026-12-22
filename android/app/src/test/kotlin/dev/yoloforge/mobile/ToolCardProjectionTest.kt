@@ -35,10 +35,49 @@ class ToolCardProjectionTest {
             .put("metadata", JSONObject().put("truncated", true)))
         val lines = project(part).lines
         assertTrue(lines.first().text.contains("file.kt"))
-        assertTrue(lines.any { it.text.contains("extra:") && it.text.contains("\"new\": true") })
+        assertTrue(lines.any { it.text.contains("\"extra\":") && it.text.contains("\"new\": true") })
         assertTrue(lines.any { it.text == "raw output\n42" })
         assertEquals(FactoryStyle.RED, lines.single { it.text == "native error" }.color)
         assertTrue(lines.any { it.color == FactoryStyle.AMBER })
+    }
+
+    @Test
+    fun genericJsonIsIndentedHighlightedAndDoesNotMutateCapturedData() {
+        val raw = """{"runners":[{"name":"Laptop","online":true,"count":42}]}"""
+        for (output in listOf<Any>(raw, JSONObject(raw),
+            JSONArray().put(JSONObject().put("type", "text").put("text", raw)))) {
+            val part = tool("factory_list_runners", JSONObject().put("status", "completed")
+                .put("input", JSONObject().put("filter", JSONArray().put("online")))
+                .put("output", output))
+            val original = part.toString()
+            val lines = project(part).lines
+            val rendered = lines.single { it.key == "output" }
+            assertTrue(rendered.text.contains("\n  \"runners\":"))
+            assertEquals(JSONObject(raw).toString(), JSONObject(rendered.text).toString())
+            val tokens = rendered.code!!.flatMap { it.tokens }
+            assertTrue(tokens.any { it.tone == TranscriptCodeLine.Tone.KEYWORD })
+            assertTrue(tokens.any { it.tone == TranscriptCodeLine.Tone.STRING })
+            assertTrue(tokens.any { it.tone == TranscriptCodeLine.Tone.NUMBER })
+            assertTrue(lines.any { it.text.contains("\"filter\":") && it.code != null })
+            assertEquals(original, part.toString())
+        }
+    }
+
+    @Test
+    fun fallbackPreservesPlainTextMalformedJsonAndSpecializedOutput() {
+        val array = JSONArray("""[{"name":"Laptop"},{"name":"Server"}]""")
+        val arrayOutput = project(tool("custom", JSONObject().put("output", array))).lines.single { it.key == "output" }
+        assertEquals(array.toString(), JSONArray(arrayOutput.text).toString())
+        assertTrue(arrayOutput.code!!.any { it.tokens.isNotEmpty() })
+        for (raw in listOf("plain output", """{"unfinished":""", """{"ok":true} trailing""")) {
+            val rendered = project(tool("custom", JSONObject().put("output", raw))).lines.single { it.key == "output" }
+            assertEquals(raw, rendered.text)
+            assertTrue(rendered.code!!.all { it.tokens.isEmpty() })
+        }
+        val raw = """{"ok":true}"""
+        for (name in listOf("shell", "bash", "read", "read_file")) {
+            assertEquals(raw, project(tool(name, JSONObject().put("output", raw))).lines.single { it.key == "output" }.text)
+        }
     }
 
     @Test

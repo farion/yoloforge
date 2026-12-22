@@ -49,8 +49,16 @@ internal object ToolCardProjection {
         val inputValue = field(state, part, "input")
         val input = inputValue as? JSONObject
         val heading = OpenCodeTranscript.toolHeading(part, inputValue, java.util.function.IntFunction { label(it) })
+        val metadata = state?.optJSONObject("metadata")
+        val genericJson = heading.name() !in listOf("shell", "bash", "read", "read_file") &&
+            text(input, "patchText").isEmpty() && text(metadata, "diff").isEmpty() &&
+            (metadata?.optJSONArray("files")?.length() ?: 0) == 0
         lines.add(ToolCardLine(budget.take(heading.text()), active = activity.background == null))
-        if (input != null) {
+        if (genericJson && !absent(inputValue)) {
+            val raw = value(inputValue)
+            val json = ToolJson.pretty(raw)
+            code(json ?: raw, "json", json != null)
+        } else if (input != null) {
             for (key in input.keys()) {
                 if (budget.cut) break
                 if (key == heading.argumentKey()) continue
@@ -59,7 +67,6 @@ internal object ToolCardProjection {
                 else add("$key: ${value(value)}")
             }
         } else if (heading.showRawInput() || inputValue !is String) add(value(inputValue))
-        val metadata = state?.optJSONObject("metadata")
         if (metadata != null) {
             var patchShown = input != null && text(input, "patchText").isNotEmpty()
             val files = metadata.optJSONArray("files")
@@ -77,12 +84,13 @@ internal object ToolCardProjection {
         val error = value(field(state, part, "error"))
         if (!budget.cut) {
             val rendered = output(output)
+            val json = if (genericJson) ToolJson.pretty(rendered) else null
             if (fileRead(heading.name(), rendered)) {
                 lines.add(ToolCardLine(label(R.string.open_code_file_read), FactoryStyle.BLUE))
                 code(rendered, fileRead = true, key = "output")
-            } else code(rendered, key = "output")
+            } else code(json ?: rendered, if (json != null) "json" else "", json != null, key = "output")
             if (error.isNotEmpty()) lines.add(ToolCardLine(budget.take(error), FactoryStyle.RED, key = "error"))
-            if (absent(inputValue) && absent(output) && error.isEmpty()) add(value(part))
+            if (absent(inputValue) && absent(output) && error.isEmpty()) code(value(part), "json", true)
         }
         activity.background?.let { background ->
             val status = when {
@@ -168,6 +176,8 @@ internal object ToolCardProjection {
 
     private fun output(value: Any?): String {
         if (value !is JSONArray) return value(value)
+        if ((0 until value.length()).none { (value.opt(it) as? JSONObject)?.opt("text") is String })
+            return value(value)
         return (0 until value.length()).joinToString("\n") { index ->
             val item = value.opt(index)
             (item as? JSONObject)?.opt("text") as? String ?: value(item)
