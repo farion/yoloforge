@@ -583,7 +583,7 @@ internal object Infrastructure {
         val retryPending = fresh && issues.stream()
             .anyMatch { obj -> Infrastructure.automaticallyRetried(obj) }
         val color =
-            if (!online) FactoryStyle.MUTED else if (storageBlocked || faulty) FactoryStyle.RED else if (retryPending) FactoryStyle.AMBER else if (fresh) FactoryStyle.GREEN else if (unreachable) FactoryStyle.RED else FactoryStyle.AMBER
+            if (!online) FactoryStyle.MUTED else if (storageBlocked || faulty) FactoryStyle.RED else if (retryPending) FactoryStyle.AMBER else if (fresh) FactoryStyle.GREEN else if (unreachable) FactoryStyle.MUTED else FactoryStyle.AMBER
         val status =
             if (!online) "Stand veraltet" else if (storageBlocked) "Arbeitsbereich nicht verfügbar" else if (faulty) "Fehlerhaft" else if (deliveryPending) RESULT_DELIVERY_PENDING else if (retryPending) "Automatischer Wiederholungsversuch folgt." else if (fresh) "Online" else if (unreachable) "Nicht erreichbar" else "Wartet auf Runner-Rückmeldung"
         val opencode = runner.optJSONObject("opencode")

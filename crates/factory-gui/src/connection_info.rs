@@ -828,6 +828,24 @@ mod tests {
     }
 
     #[test]
+    fn unreachable_runner_header_is_gray_even_with_cached_work_and_errors() {
+        let mut app = crate::tests::fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let runner = &mut snapshot.runners[0];
+        runner.connection = ConnectionState::Unreachable;
+        runner.release_running = true;
+        runner.opencode = OpenCodeStatus::Unsupported { version: "0.0".into() };
+        runner.issues = vec![factory_protocol::RunnerIssue {
+            retrying: Some(false), operation: "Command 123".into(), message: "Workspace storage full".into(),
+        }];
+        let details = runners(&app, app.settings.project).next().unwrap();
+        assert_eq!(details.icon_color(), MUTED);
+        assert_eq!(details.tooltip().status_color, MUTED);
+        assert_eq!(details.connection_label(), crate::tr!("Offline"));
+        assert!(!details.working());
+    }
+
+    #[test]
     fn runner_header_never_flashes_red_during_automatic_recovery() {
         let mut app = crate::tests::fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
