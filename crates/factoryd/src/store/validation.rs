@@ -782,8 +782,15 @@ fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCom
     // Reviews must have their own stream, even on the Orchestrator's runner.
     // Scheduler ticks start reviews before naming new intents; sharing that
     // stream starves naming (and therefore Implementers) while reviews arrive.
-    // Use the source runner without migrating the Implementer's native session.
-    let runner = source.runner_id.to_string();
+    // Keep the source when eligible. A chat-only source can drain its existing
+    // implementation, but new reviews belong on an execution runner.
+    let runner_id=if super::runner_identities::accepts_intents(tx,source.runner_id)? {
+        source.runner_id
+    } else {
+        let Some(runner)=policy.runner_ids.first().copied() else { return Ok(None); };
+        runner
+    };
+    let runner = runner_id.to_string();
     let id: Option<String> = tx.query_row(
         "SELECT stream_id FROM validation_controllers WHERE project_id=$1 AND runner_id=$2",
         params![policy.project_id.to_string(), runner], |r| r.get(0),
@@ -810,7 +817,7 @@ fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCom
         tx.execute("DELETE FROM validation_controllers WHERE stream_id=$1", [&id])?;
     }
     let mut owner = Store::create_stream_in(tx, &CreateStream {
-        request_id: RequestId::new(), project_id: policy.project_id, runner_id: source.runner_id,
+        request_id: RequestId::new(), project_id: policy.project_id, runner_id,
         goal: "Reviewer".into(), ticket_ids: vec![],
     })?;
     let seed = source.workspace_spec.as_ref().and_then(|spec| spec.checkpoint.as_ref());

@@ -100,7 +100,8 @@ fn stateless_release_dispatch_bridges_closed_poll_exactly_once() {
 // The picker describes online Runners, not release listener/checkout readiness.
 // Observations supply form metadata only; they never decide list membership.
 fn online_runners(registry: &Registry, runners: &Runners, project: ProjectId) -> Vec<AvailableRunner> {
-    registry.entries.iter().filter(|(_, entry)| entry.connection() == ConnectionState::Online)
+    registry.entries.iter().filter(|(_, entry)| entry.connection() == ConnectionState::Online
+        && !entry.input.capabilities.iter().any(|c|c==NO_INTENTS_CAPABILITY))
         .map(|(id, entry)| {
             let observation = runners.get(id).into_iter().flat_map(|slot| &slot.observations)
                 .find(|observation| observation.checkout.project == project);
@@ -136,6 +137,9 @@ fn stateless_release_picker_uses_only_online_presence() {
     let choices = online_runners(&registry, &listeners, project);
     assert_eq!(choices.len(), 1);
     assert_eq!(choices[0].id, runner);
+    registry.entries.get_mut(&runner).unwrap().input.capabilities.push(NO_INTENTS_CAPABILITY.into());
+    assert!(online_runners(&registry,&listeners,project).is_empty());
+    registry.entries.get_mut(&runner).unwrap().input.capabilities.clear();
     listeners.insert(runner, Listening {
         registration: RegistrationId::new(),
         observed_at: Instant::now() - Duration::from_secs(31),
@@ -166,6 +170,7 @@ fn dispatchable(registry: &Registry, runners: &Runners, project: ProjectId) -> V
             if !listening.fresh()
                 || entry.registration != listening.registration
                 || entry.connection() == ConnectionState::Unreachable
+                || entry.input.capabilities.iter().any(|c|c==NO_INTENTS_CAPABILITY)
             {
                 return None;
             }

@@ -46,6 +46,9 @@ export default Plugin.define({
       if (!event.sessionID || !await canHandoff(event.sessionID)) delete event.tools[FACTORY_HANDOFF_ACTION]
       if (event.sessionID && await isDirect(event.sessionID)) {
         event.system.push({ type: "text", text: FACTORY_DIRECT_SYSTEM })
+        if (FACTORY_CHAT_BUILD_GUIDANCE) {
+          event.system.push({ type: "text", text: FACTORY_CHAT_BUILD_GUIDANCE })
+        }
         delete event.tools.question
       }
     })

@@ -19,6 +19,7 @@ impl Supervisor {
         let registration = args.opencode_registration.clone().expect("managed registration configured");
         let (ready, receiver) = watch::channel(false);
         let (server, local, health) = (args.server.clone(), args.allows_local_models(), health.clone());
+        let no_intents=args.no_intents;
         // Explicit replacement applies only to initial adoption, never to a
         // healthy successor after a failed launch.
         let replace = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(args.replace_managed_opencode));
@@ -29,7 +30,7 @@ impl Supervisor {
                 async move {
                     use std::sync::atomic::Ordering;
                     let child = crate::managed_opencode::start(&settings, &registration, &server,
-                        local, replace.load(Ordering::Relaxed)).await?;
+                        local, replace.load(Ordering::Relaxed), no_intents).await?;
                     replace.store(false, Ordering::Relaxed);
                     Ok(child)
                 }

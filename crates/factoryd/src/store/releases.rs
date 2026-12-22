@@ -294,7 +294,11 @@ impl Store {
             let verified_head=tx.query_row("SELECT head FROM project_sync WHERE project_id=$1",
                 [id.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
             let mut reason = WAIT_RUNNER;
-            let mut candidates = candidates.into_iter().filter_map(|(reg, candidate)| {
+            let mut allowed=Vec::new();
+            for candidate in candidates {
+                if super::runner_identities::accepts_intents(tx,candidate.1.id)? { allowed.push(candidate); }
+            }
+            let mut candidates = allowed.into_iter().filter_map(|(reg, candidate)| {
                 let runner = candidate.id;
                 if body.runner.is_some_and(|r| r != runner) { return None; }
                 let bound = release_checkout(&p);

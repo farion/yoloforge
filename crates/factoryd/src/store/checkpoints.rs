@@ -536,6 +536,7 @@ impl Store {
             &body,
             |tx| {
                 line(&body.reason, 512)?;
+                super::runner_identities::require_intents(tx,body.target_runner)?;
                 let mut owner = super::work::stream(tx, id)?;
                 if owner.revision != body.expected_revision {
                     return Err(StoreError::RevisionConflict(owner.revision));

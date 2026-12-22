@@ -404,6 +404,7 @@ pub(crate) async fn start(
     factory_url: &str,
     local: bool,
     _replace_existing: bool,
+    no_intents: bool,
 ) -> Result<ManagedChild> {
     let settings = read_settings(settings)?;
     let port = settings.port;
@@ -478,7 +479,7 @@ pub(crate) async fn start(
         return Ok(child);
     }
     prepare_loopback_port(port, &root, &binary, &server).await?;
-    write_config(&settings, &config_home.join("opencode.jsonc"), factory_url, local, &rtk).await?;
+    write_config(&settings, &config_home.join("opencode.jsonc"), factory_url, local, &rtk, no_intents).await?;
     #[cfg(target_os = "macos")]
     // A broken link only disables Claude Agent, never the managed OpenCode.
     if let Err(error) = factory_platform::link_login_keychain(&home, claude_agent,
@@ -558,7 +559,7 @@ async fn login_usable(client: &factory_opencode::OpenCodeClient, directory: &str
     true
 }
 
-pub(crate) async fn refresh(settings: &Path, registration: &Path, factory_url: &str, local: bool) -> Result<()> {
+pub(crate) async fn refresh(settings: &Path, registration: &Path, factory_url: &str, local: bool, no_intents: bool) -> Result<()> {
     let mut settings = read_settings(settings)?;
     if settings.model_key_file.is_some() {
         let config = registration
@@ -567,7 +568,7 @@ pub(crate) async fn refresh(settings: &Path, registration: &Path, factory_url: &
             .join("config/opencode/opencode.jsonc");
         retain_process_consent(&mut settings, &config)?;
         let rtk = factory_opencode::rtk::binary(registration.parent().context("Missing runtime directory")?).await?;
-        write_config(&settings, &config, factory_url, local, &rtk).await?;
+        write_config(&settings, &config, factory_url, local, &rtk, no_intents).await?;
     }
     Ok(())
 }
@@ -641,7 +642,7 @@ fn claude_agent_is_native_and_requires_local_opt_in() {
     assert_eq!(config["providers"]["claude-agent"], serde_json::json!({"settings":{"configDir":directory.path()}}));
 }
 
-async fn write_config(settings: &Settings, output: &Path, factory_url: &str, local: bool, rtk: &Path) -> Result<()> {
+async fn write_config(settings: &Settings, output: &Path, factory_url: &str, local: bool, rtk: &Path, no_intents: bool) -> Result<()> {
     ensure!(
         settings
             .config
@@ -668,7 +669,7 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str, loc
     let plugin = owned_dir(&output.parent().context("Missing configuration directory")?.join("yoloforge-direct-intents"))?;
     owned_dir(&plugin.join("knowledge-grants"))?;
     owned_dir(&plugin.join("values-grants"))?;
-    let script = direct_intent_plugin();
+    let script = direct_intent_plugin(no_intents);
     for (name, bytes) in [
         ("package.json", br#"{"name":"yoloforge-direct-intents","type":"module","exports":"./index.js"}"#.as_slice()),
         ("index.js", script.as_bytes()),
@@ -723,13 +724,16 @@ pub(crate) fn register_build_cache(args: &crate::Args, project: factory_core::Pr
     Ok(())
 }
 
-fn direct_intent_plugin() -> String {
+fn direct_intent_plugin(no_intents: bool) -> String {
     // JSON string literals keep prompt edits from changing the JavaScript code.
     let handoff = serde_json::json!(factory_core::embedded_prompt!("shared/factory-handoff-tool.md"));
     let handoff_action = serde_json::json!(factory_core::FACTORY_HANDOFF_ACTION);
     let direct_system = serde_json::json!(factory_core::embedded_prompt!("shared/direct-system.md"));
+    let build_guidance = serde_json::json!(if no_intents {
+        factory_core::embedded_prompt!("shared/no-intents-chat.md")
+    } else { "" });
     let source = include_str!("direct_intent_tool.js");
-    format!("const FACTORY_HANDOFF_DESCRIPTION = {handoff}\nconst FACTORY_HANDOFF_ACTION = {handoff_action}\nconst FACTORY_DIRECT_SYSTEM = {direct_system}\n\n{source}")
+    format!("const FACTORY_HANDOFF_DESCRIPTION = {handoff}\nconst FACTORY_HANDOFF_ACTION = {handoff_action}\nconst FACTORY_DIRECT_SYSTEM = {direct_system}\nconst FACTORY_CHAT_BUILD_GUIDANCE = {build_guidance}\n\n{source}")
 }
 
 pub(crate) async fn sync_project_knowledge(
@@ -1494,7 +1498,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let mut child = start(&settings, &registration, &factory_url, true, false).await.unwrap();
+        let mut child = start(&settings, &registration, &factory_url, true, false, false).await.unwrap();
         let descriptor: Value = serde_json::from_slice(&fs::read(&registration).unwrap()).unwrap();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         for resource in ["config", "credential"] {

@@ -1004,7 +1004,12 @@ async fn register(
         .and_then(|value| serde_json::from_slice::<String>(value.as_bytes()).ok())
         .filter(|value| !value.is_empty() && value.len() <= 2048 && !value.contains('\0'));
     let (store, runner, preferred) = (app.store.clone(), body.id, body.name.clone());
-    body.name = match tokio::task::spawn_blocking(move || store.identify_runner(runner, &preferred, workspace)).await {
+    let no_intents=body.capabilities.iter().any(|c|c==NO_INTENTS_CAPABILITY);
+    body.name = match tokio::task::spawn_blocking(move || {
+        let name=store.identify_runner(runner, &preferred, workspace)?;
+        store.set_runner_intent_policy(runner,no_intents)?;
+        Ok::<_,StoreError>(name)
+    }).await {
         Ok(Ok(name)) => name,
         Ok(Err(StoreError::NotFound)) => return error(StatusCode::FORBIDDEN, ErrorCode::Unauthorized, "Runner was removed"),
         Ok(Err(err)) => return db_error(err, RequestId::new()),
@@ -1050,7 +1055,7 @@ async fn register(
             .flatten();
         if !matches!(
             tokio::task::spawn_blocking(move || {
-                if !merger_worker {store.autostart_runner_at(runner, server_runner)?;}
+                if !merger_worker && !no_intents {store.autostart_runner_at(runner, server_runner)?;}
                 store.observe_native_runner_boot(runner, native_boot)?;
                 store.observe_mcp_runner(runner, mcp_ready, remote)?;
                 store.observe_merger_worker(runner,merger_worker && ready)?;
@@ -1197,9 +1202,10 @@ async fn heartbeat(
         let checkpoint = input.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
         let server_runner = input.location == RunnerLocation::Server;
         let merger_worker=input.capabilities.iter().any(|c|c==project_sync::MERGER_WORKER_CAPABILITY);
+        let no_intents=input.capabilities.iter().any(|c|c==NO_INTENTS_CAPABILITY);
         if !matches!(
             tokio::task::spawn_blocking(move || {
-                if !merger_worker {store.autostart_runner_at(id, server_runner)?;}
+                if !merger_worker && !no_intents {store.autostart_runner_at(id, server_runner)?;}
                 store.observe_mcp_runner(id, mcp_ready, remote)?;
                 store.observe_merger_worker(id,merger_worker && ready)?;
                   store.observe_runner_hardware(id, ready && !merger_worker, local_source, checkpoint, server_runner, resources.as_ref())?;

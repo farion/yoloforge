@@ -111,6 +111,9 @@ struct Args {
     name: String,
     #[arg(long, value_enum, default_value = "local")]
     location: Location,
+    /// Keep Chats available, but decline new Factory Intent/review/integration/release assignments.
+    #[arg(long)]
+    no_intents: bool,
     /// Explicit native OpenCode service registration. Re-read on every heartbeat.
     #[arg(long)]
     opencode_registration: Option<PathBuf>,
@@ -1119,7 +1122,7 @@ fn registration_capabilities(managed: bool) -> Vec<String> {
     .collect()
 }
 
-fn runner_registration_capabilities(managed: bool, contained: bool) -> Vec<String> {
+fn runner_registration_capabilities(managed: bool, contained: bool, no_intents: bool) -> Vec<String> {
     let mut capabilities = registration_capabilities(managed);
     capabilities.extend([
         AUTOMATIC_CHECKPOINT_CAPABILITY,
@@ -1145,6 +1148,7 @@ fn runner_registration_capabilities(managed: bool, contained: bool) -> Vec<Strin
         capabilities.extend([DRAFT_RESET_CAPABILITY, MERGER_DRAFT_RESET_CAPABILITY].map(str::to_owned));
     }
     capabilities.push(factory_protocol::project_sync::CHECKOUT_VERIFICATION_CAPABILITY.into());
+    if no_intents { capabilities.push(factory_protocol::NO_INTENTS_CAPABILITY.into()); }
     capabilities
 }
 
@@ -1152,7 +1156,7 @@ fn runner_registration_capabilities(managed: bool, contained: bool) -> Vec<Strin
 fn registration_feature_sets_fit_server_limit_and_keep_publication() {
     for managed in [false, true] {
         for contained in [false, true] {
-            let capabilities = runner_registration_capabilities(managed, contained);
+            let capabilities = runner_registration_capabilities(managed, contained, true);
             assert!(capabilities.len() <= MAX_RUNNER_CAPABILITIES);
             assert_eq!(capabilities.iter().collect::<std::collections::BTreeSet<_>>().len(),
                 capabilities.len(), "Duplicate capabilities waste registration capacity");
@@ -1162,8 +1166,23 @@ fn registration_feature_sets_fit_server_limit_and_keep_publication() {
             }
         }
     }
-    assert!(runner_registration_capabilities(true, false).len() > 32,
+    assert!(runner_registration_capabilities(true, false, false).len() > 32,
         "Regression fixture must cover the old server limit");
+}
+
+#[test]
+fn no_intents_is_opt_in_and_does_not_remove_chat_tools() {
+    let base=["factory-runner","--id","00000000-0000-4000-8000-000000000001","--name","test"];
+    assert!(!Args::try_parse_from(base).unwrap().no_intents);
+    assert!(Args::try_parse_from(base.into_iter().chain(["--no-intents"])).unwrap().no_intents);
+    let normal=runner_registration_capabilities(true,false,false);
+    let restricted=runner_registration_capabilities(true,false,true);
+    assert!(!normal.iter().any(|c|c==factory_protocol::NO_INTENTS_CAPABILITY));
+    assert!(restricted.iter().any(|c|c==factory_protocol::NO_INTENTS_CAPABILITY));
+    assert!(normal.iter().all(|c|restricted.contains(c)));
+    let mut legacy=restricted;
+    legacy_registration_capabilities(&mut legacy);
+    assert!(legacy.iter().any(|c|c==factory_protocol::NO_INTENTS_CAPABILITY));
 }
 
 fn legacy_registration_capabilities(capabilities: &mut Vec<String>) {
@@ -1390,7 +1409,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
         } else {
             let opencode = opencode_status(&args.opencode_registration).await;
             let mut input = RegisterRunner {
-                    capabilities: runner_registration_capabilities(args.managed_opencode.is_some(), args.containment.is_some()),
+                    capabilities: runner_registration_capabilities(args.managed_opencode.is_some(), args.containment.is_some(), args.no_intents),
                     id: args.id,
                     instance_id,
                     name: args.name.clone(),
@@ -1495,7 +1514,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                 waiting_for_registration = false;
                 if args.containment.is_none() {
                     release_listener.start(&client, args.id, current.registration_id,
-                        args.workspace_root.as_deref().expect("resolved runner workspace")).await?;
+                        args.workspace_root.as_deref().expect("resolved runner workspace"), args.no_intents).await?;
                 }
                 let command_result = lifecycle::scope(async {
                     let (stop, cancelled) = tokio::sync::oneshot::channel::<()>();
@@ -1782,7 +1801,7 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
                         if std::time::Instant::now() >= next_model_catalog {
                             if let Some(settings) = args.managed_opencode.as_deref() {
                                 let path = args.opencode_registration.as_deref().expect("managed registration");
-                                if managed_opencode::refresh(settings, path, &args.server, args.allows_local_models()).await.is_err() {
+                                if managed_opencode::refresh(settings, path, &args.server, args.allows_local_models(), args.no_intents).await.is_err() {
                                     eprintln!("Factory-Modellkatalog nicht aktualisiert; kein lokaler Modell-Fallback");
                                 }
                             }

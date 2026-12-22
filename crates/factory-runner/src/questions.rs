@@ -559,6 +559,7 @@ mod tests {
         )
         .unwrap();
         let args = Args {
+            no_intents: false,
             instance_id: None,
             control_file: None,
             open_session: None,

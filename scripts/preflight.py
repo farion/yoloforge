@@ -51,6 +51,7 @@ def checks(scopes, target=None, *, packages=None, release=False):
     if "source" in scopes:
         result.extend((False, command) for command in [
             [python, "scripts/test-preflight.py"],
+            [python, "scripts/test-cleanup-deployment-cache.py"],
             [python, "scripts/test-play-release.py"],
              [python, "scripts/test-release-runner-local.py"],
              [python, "scripts/test-release-native.py"],

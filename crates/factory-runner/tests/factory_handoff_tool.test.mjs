@@ -6,10 +6,11 @@ import vm from "node:vm"
 const source = await readFile(new URL("../src/direct_intent_tool.js", import.meta.url), "utf8")
 const handoffDescription = await readFile(new URL("../../../prompts/shared/factory-handoff-tool.md", import.meta.url), "utf8")
 const directSystem = await readFile(new URL("../../../prompts/shared/direct-system.md", import.meta.url), "utf8")
+const buildGuidance = await readFile(new URL("../../../prompts/shared/no-intents-chat.md", import.meta.url), "utf8")
 const root = "00000000-0000-4000-8000-000000000001"
 const sessionID = `ses_factory_${root.replaceAll("-", "")}`
 
-async function fixture(session, permission = async () => {}, pluginSource = source) {
+async function fixture(session, permission = async () => {}, pluginSource = source, noIntents = false) {
   const tools = new Map()
   let hook
   const context = {
@@ -19,6 +20,7 @@ async function fixture(session, permission = async () => {}, pluginSource = sour
     registerProjectKnowledge: async () => {},
     registerFactoryValues: async () => {},
     FACTORY_DIRECT_SYSTEM: directSystem,
+    FACTORY_CHAT_BUILD_GUIDANCE: noIntents ? buildGuidance : "",
   }
   vm.runInNewContext(pluginSource.replace(/^import [^\r\n]*\r?\n/gmu, "")
     .replace("export default Plugin.define", "globalThis.plugin = Plugin.define"), context)
@@ -43,6 +45,23 @@ test("the plugin fixture supports LF and Windows CRLF checkouts", async () => {
     const f = await fixture(implementation, async () => {}, source.replace(/\r?\n/gu, newline))
     assert.match((await f.call()).content, /saved the handoff request/u)
   }
+})
+
+test("no-intents adds default build guidance only to Chats without removing execution tools", async () => {
+  for (const noIntents of [false, true]) {
+    for (const chat of [false, true]) {
+      const session = chat ? { metadata: { factory_direct: true } } : implementation
+      const f = await fixture(session, async () => {}, source, noIntents)
+      const event = { sessionID, system: [], tools: { bash: {}, patch: {}, task: {} } }
+      await f.hook(event)
+      assert.equal(event.system.some(block => block.text === buildGuidance), chat && noIntents)
+      assert.deepEqual(Object.keys(event.tools), ["bash", "patch", "task"])
+    }
+  }
+  assert.match(buildGuidance, /explicitly requests builds or tests/u)
+  assert.match(buildGuidance, /make requested changes to validation/u)
+  assert.match(buildGuidance, /do not propose an Intent for those edits/u)
+  assert.match(directSystem, /Exception:.*validation.*release/u)
 })
 
 test("handoff is visible only in an explicitly pinned top-level implementation", async () => {
