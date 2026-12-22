@@ -11,7 +11,8 @@ CREATE UNLOGGED TABLE live_mcp_runners(
 CREATE UNLOGGED TABLE live_automatic_runners(
     runner_id TEXT COLLATE "C" PRIMARY KEY, seen_ms BIGINT NOT NULL,
     local_source BIGINT NOT NULL, checkpoint BIGINT NOT NULL, server_runner BIGINT NOT NULL,
-    logical_cpus BIGINT NOT NULL DEFAULT 0, memory_bytes BIGINT NOT NULL DEFAULT 0
+    logical_cpus BIGINT NOT NULL DEFAULT 0, memory_bytes BIGINT NOT NULL DEFAULT 0,
+    host_cpu_percent DOUBLE PRECISION, cpu_captured_ms BIGINT
 );
 CREATE UNLOGGED TABLE automatic_runner_contacts(
     runner_id TEXT COLLATE "C" PRIMARY KEY, seen_ms BIGINT NOT NULL
