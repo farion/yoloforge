@@ -585,6 +585,17 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(full_check.call_args.args[1], preflight.SCOPES)
                 self.assertEqual(run.call_args.args[0], preflight.NATIVE_RELEASE_BUILD)
 
+            # skipTests bypasses test execution, not export of the exact source
+            # or the selected release build. It must not probe host Cargo either.
+            with patch.object(preflight, "ROOT", root), \
+                  patch.object(preflight, "run_checks") as full_check, \
+                  patch.object(preflight.subprocess, "run", side_effect=dispatch), \
+                  patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(preflight.check_commit(
+                    "HEAD", preflight.SCOPES, None, {},
+                    release_build=True, skip_tests=True), 0)
+                full_check.assert_not_called()
+
     @unittest.skipIf(preflight.os.name == "nt", "POSIX hook executable fixture")
     def test_git_push_hook_prevents_publication_when_checks_fail(self):
         import subprocess

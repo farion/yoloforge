@@ -208,7 +208,8 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
                     val target = turnFooter ?: TranscriptFooterView(context, "").also { addLogBlock(it) }
                     target.markOutcome(turnOutcome(message))
                 }
-                if (!message.isNull("error")) failure(message.opt("error"), R.string.open_code_turn_failed)
+                message.opt("error")?.takeUnless { it == JSONObject.NULL }
+                    ?.let { failure(it, R.string.open_code_turn_failed) }
             } else addLogBlock(mono(message.toString(), MUTED))
             turnFooter = null
             return
@@ -333,7 +334,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
             addLogBlock(mono(message.toString(), MUTED))
         } else if (!retryShown && role == "assistant" && !message.isNull("retry")) {
             flushTools()
-            addLogBlock(mono(message.opt("retry").toString(), MUTED))
+            addLogBlock(mono(message.opt("retry")?.toString() ?: "null", MUTED))
         }
         if (answered && role == "assistant" && message.isNull("error")) {
             val footer = TranscriptFooterProjection.footer(message)

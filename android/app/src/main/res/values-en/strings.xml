@@ -109,9 +109,6 @@
         <item quantity="other">%d instructions</item>
     </plurals>
     <string name="open_code_execution_failed">OpenCode ended the run with an error.</string>
-    <string name="open_code_retry_at">Scheduled for: %1$s</string>
-    <string name="open_code_error_type">Error type: %1$s</string>
-    <string name="open_code_http_status">HTTP status: %1$s</string>
     <string name="open_code_technical_details">Technical details</string>
     <string name="open_code_open_technical_details">Open technical details</string>
     <string name="open_code_close_technical_details">Close technical details</string>

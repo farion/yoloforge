@@ -39,6 +39,7 @@ fi
 if [[ ${YOLOFORGE_RELEASE_ANDROID:-true} == true ]]; then gate+=(--scope android); fi
 if [[ ${YOLOFORGE_RELEASE_SERVER:-true} == true ]]; then gate+=(--product server); fi
 if [[ ${YOLOFORGE_RELEASE_LOCAL_RUNNER:-false} == true ]]; then gate+=(--product local-runner); fi
+if [[ ${YOLOFORGE_RELEASE_SKIP_TESTS:-false} == true ]]; then gate+=(--skip-tests); fi
 
 if [[ $mode == resume || $mode == queue ]]; then
     git merge-base --is-ancestor "refs/tags/$tag" refs/heads/main ||

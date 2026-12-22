@@ -43,7 +43,7 @@ def source_checks():
     ]
 
 
-def checks(scopes, target=None, *, packages=None):
+def checks(scopes, target=None, *, packages=None, release=False):
     python = sys.executable
     cargo = ["cargo"]
     target_args = ["--target", target] if target else []
@@ -98,6 +98,19 @@ def checks(scopes, target=None, *, packages=None):
         result.append((False, [python, "scripts/check-android-signing.py"]))
         result.append((True, ["./gradlew", "--no-daemon", ":app:testDebugUnitTest",
                               ":app:assembleDebug", ":app:lintDebug"]))
+    if release:
+        # Tests already compile the selected native targets. Do not separately
+        # compile their metadata first; retain the dedicated core warning gate.
+        result = [(android, command) for android, command in result
+                  if not (command[:3] == ["cargo", "check", "--locked"]
+                          and command[:len(CORE_RUST_CHECK)] != CORE_RUST_CHECK)
+                  and not (packages and "factoryd" not in packages and "factoryd" in command)]
+        result = [(android, [arg for arg in command if arg != ":app:assembleDebug"])
+                  for android, command in result]
+        # The source partition already checks generated intent states.
+        if "source" in scopes and "android" in scopes:
+            duplicate = (False, [python, "scripts/generate-intent-states.py", "--check"])
+            result.remove(duplicate)
     return result
 
 
@@ -256,7 +269,10 @@ def run_checks(source, scopes, target, env):
     failed = []
     product_failures = []
     packages = env.get("YOLOFORGE_RELEASE_PACKAGES", "").split()
-    plan = checks(scopes, target, packages=packages) if packages else checks(scopes, target)
+    if env.get("YOLOFORGE_RELEASE_CHECKS") == "true":
+        plan = checks(scopes, target, packages=packages, release=True)
+    else:
+        plan = checks(scopes, target, packages=packages) if packages else checks(scopes, target)
     for android, command in plan:
         label = shlex.join(command)
         print(f"\nPREFLIGHT: {label}", flush=True)
@@ -394,10 +410,11 @@ def push_commits(lines):
     return commits
 
 
-def check_commit(commit, scopes, target, env, *, release_build=False, release_action=None):
+def check_commit(commit, scopes, target, env, *, release_build=False, release_action=None,
+                 skip_tests=False):
     commit = git("rev-parse", "--verify", commit + "^{commit}")
     env = dict(env)
-    if scopes is not None and "CARGO_TARGET_DIR" not in env:
+    if scopes is not None and "native" in scopes and not skip_tests and "CARGO_TARGET_DIR" not in env:
         import json
         metadata = json.loads(subprocess.check_output(
             ["cargo", "metadata", "--no-deps", "--format-version", "1"],
@@ -418,7 +435,7 @@ def check_commit(commit, scopes, target, env, *, release_build=False, release_ac
         print(f"PREFLIGHT COMMIT: {commit}", flush=True)
         if scopes is None:
             return run_quick(source, env)
-        status = run_checks(source, scopes, target, env)
+        status = 0 if skip_tests else run_checks(source, scopes, target, env)
         if status == 0 and release_build:
             print(f"RELEASE GATE: {shlex.join(NATIVE_RELEASE_BUILD)}", flush=True)
             status = subprocess.run(NATIVE_RELEASE_BUILD, cwd=source, env=env).returncode

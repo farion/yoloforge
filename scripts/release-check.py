@@ -20,6 +20,8 @@ def git(*args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--commit", default="HEAD")
+    parser.add_argument("--skip-tests", action="store_true",
+                        help="Skip preflight tests/checks, but still build and verify release artifacts")
     parser.add_argument("--require", action="store_true", help="Require a successful gate for this exact commit")
     parser.add_argument("--scope", action="append", choices=preflight.SCOPES,
                         help="Verify only the selected deployment scopes")
@@ -41,6 +43,7 @@ def main():
         evidence = json.loads(proof.read_text()) if proof.is_file() else {}
         if (evidence.get("commit") != commit or evidence.get("policy") != POLICY
                 or evidence.get("complete") is not True
+                or (evidence.get("tests_skipped", False) and not args.skip_tests)
                 or not set(scopes).issubset(evidence.get("scopes", preflight.SCOPES))):
             raise SystemExit("Release gate has not passed for " + commit)
         if not set(products).issubset(evidence.get("products", [])):
@@ -59,6 +62,7 @@ def main():
         return
     proof.unlink(missing_ok=True)
     env = preflight.check_environment()
+    env["YOLOFORGE_RELEASE_CHECKS"] = "true"
     env.pop("YOLOFORGE_RELEASE_PACKAGES", None)
     artifacts = {}
 
@@ -71,11 +75,16 @@ def main():
         env["YOLOFORGE_RELEASE_PACKAGES"] = " ".join(sorted({
             package for product in products for package in release_native.PRODUCTS[product]}))
         options = {"release_action": build_products}
+    if args.skip_tests:
+        print("Release: Tests und Preflight-Checks auf ausdrückliche Auswahl übersprungen.", flush=True)
+        options["skip_tests"] = True
     status = preflight.check_commit(commit, scopes, None, env, **options)
     if status:
         sys.exit(status)
     # A previous proof never authorizes a different commit.
     evidence = {"commit": commit, "policy": POLICY, "complete": True, "scopes": scopes}
+    if args.skip_tests:
+        evidence["tests_skipped"] = True
     if products:
         evidence.update(products=products, artifacts=artifacts)
     proof.write_text(json.dumps(evidence, indent=2) + "\n")

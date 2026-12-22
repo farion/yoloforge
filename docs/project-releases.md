@@ -43,7 +43,7 @@ The 28-second watchdog covers both branches, including tool startup and a
 fresh Rust build directory, with margin for a 30-second total budget. Cargo
 dependencies must already be cached. Runner selection and checkout preparation
 are separate. Before tagging, the local release runs the full service-free
-preflight and optimized native builds for the exact release commit. GitHub
+preflight and optimized native builds for the exact release commit by default. GitHub
 additionally checks platform builds and release packages.
 
 Failures automatically reach the Engineer. It repairs tooling and scripts, never
@@ -67,6 +67,19 @@ Database migration 100 adds typed execution and request relations; it does not
 recreate or delete existing sessions.
 
 ## Releases
+
+YoloForge's release form offers **skipTests** (off by default). Selecting it
+skips the local preflight checks and Android release lint, not compilation,
+artifact integrity checks or Android signing/certificate checks. The selection
+also applies when resuming an existing tag. A release gate run with skipped tests
+cannot satisfy a later request that requires tests.
+
+Only selected deployment products are built. Google Play builds only the signed
+AAB, not an unused APK or debug APK. Native release checks keep domain tests and
+the core warning gate without an additional all-targets metadata compilation.
+Runner-only releases do not compile server tests. Packaging and deployment reuse
+the native gate's immutable artifacts; host and container Runner builds remain
+separate because their toolchains and ABIs can differ.
 
 Commit a Bash script at `.factory/release.sh` and, optionally, a manifest at
 `.factory/release.json`. Release scripts are trusted project code and use the

@@ -9,6 +9,7 @@ gate=(--scope source --scope native)
 if [[ ${YOLOFORGE_RELEASE_ANDROID:-true} == true ]]; then gate+=(--scope android); fi
 gate+=(--product server)
 if [[ ${YOLOFORGE_RELEASE_LOCAL_RUNNER:-false} == true ]]; then gate+=(--product local-runner); fi
+if [[ ${YOLOFORGE_RELEASE_SKIP_TESTS:-false} == true ]]; then gate+=(--skip-tests); fi
 destination=/opt/localbox/yoloforgeincoming
 published=
 local_tag=

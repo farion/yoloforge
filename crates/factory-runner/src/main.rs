@@ -1902,6 +1902,7 @@ mod chat_tests {
         let unexpected = Arc::new(Mutex::new(Vec::new()));
         let extra = unexpected.clone();
         let directory = record.agent.as_ref().unwrap().workspace.path.clone();
+        let session_id = record.command.session_id();
         let router = Router::new()
             .route("/api/session/{sid}", get(move |axum::extract::Path(sid): axum::extract::Path<String>| {
                 let directory = directory.clone();
@@ -1913,6 +1914,11 @@ mod chat_tests {
                     "Completion reads only the native tail, never the full history");
                 let answer = native_answer.clone();
                 async move { Json(json!({"data":[answer],"cursor":{"next":"older-history"}})) }
+            }))
+            .route("/factory-message-order", get(move |axum::extract::Query(query): axum::extract::Query<std::collections::BTreeMap<String,String>>| {
+                assert_eq!(query.get("session"), Some(&session_id));
+                assert_eq!(query.get("id").map(String::as_str), Some("reply"));
+                async { Json(json!({"positions":{"reply":49}})) }
             }))
             .route("/v1/runners/{runner}/commands/{id}/archive", put(move |Json(body): Json<ReportArchive>| {
                 let mut archives = archived.lock().unwrap();
@@ -1972,7 +1978,10 @@ mod chat_tests {
         let archives = archives.lock().unwrap();
         assert_eq!(archives.len(), 3);
         assert_eq!(archives[0].batch, archives[1].batch, "Replay the durable partial batch");
-        assert_eq!(archives[2].batch.messages, vec![answer], "Deliver the complete reply with its Intent link");
+        let mut delivered = archives[2].batch.messages.clone();
+        assert_eq!(factory_core::conversation_order::unwrap(&mut delivered[0]), Ok(Some(49)),
+            "Preserve native order when delivering the completed answer");
+        assert_eq!(delivered, vec![answer], "Deliver the complete reply with its Intent link");
         assert!(!archives[2].batch.final_scan_complete, "Full history remains background work");
         assert_eq!(*order.lock().unwrap(), vec!["archive","archive","archive","result"]);
         assert!(unexpected.lock().unwrap().is_empty(), "No full history, snapshot, excerpt or bundle endpoint");

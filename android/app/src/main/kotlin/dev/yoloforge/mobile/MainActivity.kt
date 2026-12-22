@@ -497,12 +497,12 @@ class MainActivity : ComponentActivity() {
                 vault.put("archive-export", null)
             }
 
-            override fun feedback(text: String) {
-                toast(text)
+            override fun feedback(message: String) {
+                toast(message)
             }
 
-            override fun error(text: String?) {
-                message(text)
+            override fun error(message: String?) {
+                this@MainActivity.message(message)
             }
         })
         // The ViewModel retains exports across rotation without persisting raw logs.

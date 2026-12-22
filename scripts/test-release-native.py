@@ -239,6 +239,54 @@ class NativeTests(unittest.TestCase):
         self.assertTrue(any("factory-core" in command for command in commands))
         self.assertTrue(any("factoryd" in command and "stateless_" in command for command in commands))
 
+    def test_release_plan_compiles_only_needed_targets_without_duplicate_checks(self):
+        for packages in (["factory-runner"], ["factoryd", "factory-runner"]):
+            with self.subTest(packages=packages):
+                plan = preflight.checks(preflight.SCOPES, packages=packages, release=True)
+                commands = [command for _, command in plan]
+                cargo_checks = [cmd for cmd in commands if cmd[:2] == ["cargo", "check"]]
+                self.assertEqual(cargo_checks, [preflight.CORE_RUST_CHECK])
+                self.assertTrue(any(cmd[:2] == ["cargo", "test"] for cmd in commands))
+                self.assertEqual(any("factoryd" in cmd for cmd in commands), "factoryd" in packages)
+                self.assertFalse(any("factory-gui" in cmd or "--workspace" in cmd for cmd in commands))
+                self.assertFalse(any(":app:assembleDebug" in cmd for cmd in commands))
+                self.assertTrue(any(":app:testDebugUnitTest" in cmd for cmd in commands))
+                self.assertTrue(any(":app:lintDebug" in cmd for cmd in commands))
+                self.assertEqual(len(commands), len({tuple(cmd) for cmd in commands}))
+
+    def test_skip_tests_still_builds_and_cannot_authorize_a_tested_release(self):
+        commit = "a" * 40
+        source, _, _ = self.fixture_build()
+
+        def check(actual, scopes, target, env, **kwargs):
+            self.assertTrue(kwargs["skip_tests"])
+            kwargs["release_action"](source, env)
+            return 0
+
+        with patch.object(release, "git", side_effect=[commit, self.directory]), \
+                patch.object(preflight, "check_commit", side_effect=check), \
+                patch.object(native, "build", return_value={"fixture": True}) as build, \
+                patch("sys.argv", ["release-check.py", "--product", "local-runner", "--skip-tests"]), \
+                patch("sys.stdout", new_callable=io.StringIO):
+            release.main()
+        build.assert_called_once()
+        evidence = json.loads((Path(self.directory) / "yoloforge-release-check.json").read_text())
+        self.assertTrue(evidence["tests_skipped"])
+        for skip in (False, True):
+            with self.subTest(skip=skip), \
+                    patch.object(release, "git", side_effect=[commit, self.directory]), \
+                    patch.object(native, "verify", return_value=source) as verify, \
+                    patch("sys.argv", ["release-check.py", "--require", "--product", "local-runner",
+                                       *(["--skip-tests"] if skip else [])]), \
+                    patch("sys.stdout", new_callable=io.StringIO):
+                if skip:
+                    release.main()
+                    verify.assert_called_once()
+                else:
+                    with self.assertRaises(SystemExit):
+                        release.main()
+                    verify.assert_not_called()
+
     def test_upload_and_runner_handoff_use_checked_binaries_not_another_build(self):
         upload = (ROOT / "scripts/build-upload-local.sh").read_text()
         factory = (ROOT / ".factory/release.sh").read_text()

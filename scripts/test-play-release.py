@@ -4,11 +4,13 @@ import base64
 import importlib.util
 import os
 from pathlib import Path
+import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("play_bundle", ROOT / "scripts/publish-play-bundle.py")
@@ -84,9 +86,63 @@ class PublisherTests(unittest.TestCase):
                 session.delete.assert_called_once()
 
 
+class AndroidArtifactTests(unittest.TestCase):
+    def run_build(self, artifact, skip_tests=False, wrong_signer=False):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "scripts").mkdir()
+            script = root / "scripts/android-release.py"
+            shutil.copyfile(ROOT / "scripts/android-release.py", script)
+            (root / "Cargo.toml").write_text('[workspace.package]\nversion = "1.2.3"\n')
+            (root / "android").mkdir()
+            (root / "android/release-certificate.sha256").write_text("a" * 64)
+            for name in ("apk/release/app-release.apk", "bundle/release/app-release.aab"):
+                path = root / "android/app/build/outputs" / name
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"signed fixture")
+            commands = []
+
+            def run(command, **kwargs):
+                commands.append(command)
+                digest = ("b" if wrong_signer else "a") * 64
+                stdout = (f"certificate SHA-256 digest: {digest}\n"
+                          if Path(command[0]).name == "apksigner"
+                          else f"SHA256: {digest.upper()}\n")
+                return subprocess.CompletedProcess(command, 0, stdout=stdout)
+
+            with patch("android_signing.signing_environment", return_value={"JAVA_HOME": "/jdk"}), \
+                    patch("subprocess.run", side_effect=run), \
+                    patch("sys.argv", [str(script), "--artifact", artifact,
+                                       *(["--skip-tests"] if skip_tests else [])]), \
+                    patch("sys.stdout"):
+                runpy.run_path(str(script), run_name="__main__")
+            return commands, sorted(path.suffix for path in (root / "dist").iterdir()
+                                    if path.suffix != ".sha256")
+
+    def test_only_requested_artifacts_are_built_and_verified_with_or_without_tests(self):
+        for artifact in ("apk", "aab", "all"):
+            for skip in (False, True):
+                with self.subTest(artifact=artifact, skip=skip):
+                    commands, outputs = self.run_build(artifact, skip)
+                    apk, aab = artifact != "aab", artifact != "apk"
+                    self.assertEqual(":app:assembleRelease" in commands[0], apk)
+                    self.assertEqual(":app:bundleRelease" in commands[0], aab)
+                    self.assertEqual(":app:lintRelease" in commands[0], not skip)
+                    self.assertEqual(sum(Path(cmd[0]).name == "apksigner" for cmd in commands), int(apk))
+                    self.assertEqual(sum(Path(cmd[0]).name == "jarsigner" for cmd in commands), int(aab))
+                    self.assertEqual(sum(Path(cmd[0]).name == "keytool" for cmd in commands), int(aab))
+                    self.assertEqual(outputs, sorted(
+                        ([".apk"] if apk else []) + ([".aab"] if aab else [])))
+
+    def test_skip_tests_never_accepts_another_signer(self):
+        for artifact in ("apk", "aab"):
+            with self.subTest(artifact=artifact), self.assertRaisesRegex(AssertionError, "signer differs"):
+                self.run_build(artifact, skip_tests=True, wrong_signer=True)
+
+
 class ReleaseSetupTests(unittest.TestCase):
     def run_fixture(self, play, failure="", resume=False, signing=None,
-                    release_identity=("fixture", "fixture")):
+                    release_identity=("fixture", "fixture"), skip_tests="false"):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             (root / "scripts").mkdir()
@@ -154,7 +210,8 @@ else:
                        FACTORY_RELEASE_RUNNER_ID=release_identity[1],
                        FACTORY_RELEASE_DEPLOY_RS9TM="false",
                        FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL="false",
-                       FACTORY_RELEASE_DEPLOY_PLAY_INTERNAL=str(play).lower(),
+                        FACTORY_RELEASE_DEPLOY_PLAY_INTERNAL=str(play).lower(),
+                        FACTORY_RELEASE_SKIP_TESTS=skip_tests,
                        FACTORY_INPUT_ANDROID_PLAY_PUBLISHING=
                        '{"type":"service_account","client_email":"fixture","private_key":"fixture"}',
                         FACTORY_RELEASE_RESUME_TAG="v1.2.3" if resume else "")
@@ -192,6 +249,18 @@ else:
                         result.stderr)
                     self.assertNotIn(b"fixture", result.stderr + result.stdout)
                     self.assertEqual(calls, "", "No setup, preparation or publication")
+
+    def test_skip_tests_is_forwarded_to_new_and_resumed_release_gates(self):
+        for resume in (False, True):
+            with self.subTest(resume=resume):
+                result, calls = self.run_fixture(True, resume=resume, skip_tests="true")
+                self.assertEqual(result.returncode, 73, result.stderr)
+                self.assertIn("--skip-tests", calls)
+                self.assertIn("scripts/android-release.py --check-signing", calls)
+        result, calls = self.run_fixture(True, skip_tests="invalid")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"skipTests", result.stderr)
+        self.assertEqual(calls, "")
 
     def test_new_and_resumed_release_use_isolated_tools_before_gate(self):
         for resume in (False, True):

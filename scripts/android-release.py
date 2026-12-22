@@ -17,6 +17,9 @@ parser.add_argument("--signing-dir",type=Path,help="Existing signing directory; 
 parser.add_argument("--init-signing",action="store_true",help="Create a new signing identity; refuses an existing directory")
 parser.add_argument("--initialize-only",action="store_true")
 parser.add_argument("--check-signing",action="store_true",help="Check existing signing inputs without building or creating keys")
+parser.add_argument("--artifact",choices=("apk","aab","all"),default="all",
+                    help="Build only the requested distribution format (default: all)")
+parser.add_argument("--skip-tests",action="store_true",help="Skip release lint, never signature verification")
 args=parser.parse_args()
 if args.check_signing and (args.init_signing or args.initialize_only):
     parser.error("--check-signing cannot initialize keys")
@@ -46,24 +49,33 @@ if args.check_signing:
     print("Existing Android signing inputs are readable; APK/AAB certificate verification remains mandatory.")
     raise SystemExit(0)
 env.setdefault("JAVA_HOME","/usr/lib/jvm/java-17-openjdk-amd64")
-subprocess.run([str(root/"android/gradlew"),"--no-daemon",":app:assembleRelease",":app:bundleRelease",":app:lintRelease"],cwd=root/"android",env=env,check=True)
+tasks=[]
+if args.artifact in ("apk","all"):tasks.append(":app:assembleRelease")
+if args.artifact in ("aab","all"):tasks.append(":app:bundleRelease")
+if not args.skip_tests:tasks.append(":app:lintRelease")
+subprocess.run([str(root/"android/gradlew"),"--no-daemon",*tasks],cwd=root/"android",env=env,check=True)
 sdk=Path(env.get("ANDROID_HOME",env.get("ANDROID_SDK_ROOT",str(Path.home()/"Android/Sdk"))))
 apksigner=sdk/"build-tools/36.0.0/apksigner"
 apk=root/"android/app/build/outputs/apk/release/app-release.apk"
-verification=subprocess.run([str(apksigner),"verify","--verbose","--print-certs",str(apk)],env=env,text=True,capture_output=True,check=True).stdout
-print(verification)
-fingerprint=re.search(r"certificate SHA-256 digest: ([0-9a-f]{64})",verification)
 pinned=(root/"android/release-certificate.sha256").read_text().strip()
-assert fingerprint and fingerprint.group(1)==pinned,"APK signer differs from the pinned release identity"
+artifacts=[]
+if args.artifact in ("apk","all"):
+    verification=subprocess.run([str(apksigner),"verify","--verbose","--print-certs",str(apk)],env=env,text=True,capture_output=True,check=True).stdout
+    print(verification)
+    fingerprint=re.search(r"certificate SHA-256 digest: ([0-9a-f]{64})",verification)
+    assert fingerprint and fingerprint.group(1)==pinned,"APK signer differs from the pinned release identity"
+    artifacts.append(apk)
 aab=root/"android/app/build/outputs/bundle/release/app-release.aab"
 java_bin=Path(env["JAVA_HOME"])/"bin"
-subprocess.run([str(java_bin/"jarsigner"),"-verify",str(aab)],env=env,check=True)
-certificates=subprocess.run([str(java_bin/"keytool"),"-J-Duser.language=en","-J-Duser.country=US","-printcert","-jarfile",str(aab)],env=env,text=True,capture_output=True,check=True).stdout
-bundle_fingerprints=re.findall(r"SHA256:\s+([0-9A-F:]+)",certificates)
-assert [digest.replace(":","").lower() for digest in bundle_fingerprints]==[pinned],"AAB signer differs from the pinned release identity"
+if args.artifact in ("aab","all"):
+    subprocess.run([str(java_bin/"jarsigner"),"-verify",str(aab)],env=env,check=True)
+    certificates=subprocess.run([str(java_bin/"keytool"),"-J-Duser.language=en","-J-Duser.country=US","-printcert","-jarfile",str(aab)],env=env,text=True,capture_output=True,check=True).stdout
+    bundle_fingerprints=re.findall(r"SHA256:\s+([0-9A-F:]+)",certificates)
+    assert [digest.replace(":","").lower() for digest in bundle_fingerprints]==[pinned],"AAB signer differs from the pinned release identity"
+    artifacts.append(aab)
 version=tomllib.loads((root/"Cargo.toml").read_text())["workspace"]["package"]["version"]
 dist=root/"dist";dist.mkdir(exist_ok=True)
-for source in (apk,aab):
+for source in artifacts:
     target=dist/f"yoloforge-android-v{version}{source.suffix}"
     data=source.read_bytes()
     if target.exists():

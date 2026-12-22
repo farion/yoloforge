@@ -34,6 +34,9 @@ deploy=scripts/deploy-local-main.sh
 rs9tm=${FACTORY_RELEASE_DEPLOY_RS9TM-false}
 local_runner=${FACTORY_RELEASE_DEPLOY_RUNNER_LOCAL-false}
 play=${FACTORY_RELEASE_DEPLOY_PLAY_INTERNAL-false}
+skip_tests=${FACTORY_RELEASE_SKIP_TESTS-false}
+[[ $skip_tests == true || $skip_tests == false ]] || die 'skipTests muss true oder false sein.'
+export YOLOFORGE_RELEASE_SKIP_TESTS=$skip_tests
 for choice in "$rs9tm" "$local_runner" "$play"; do
     [[ $choice == true || $choice == false ]] || die 'Release-Ziele müssen true oder false sein.'
 done
@@ -46,6 +49,7 @@ if [[ $rs9tm == true || $local_runner == true ]]; then gate+=(--scope native); f
 if [[ $play == true ]]; then gate+=(--scope android); fi
 if [[ $rs9tm == true ]]; then gate+=(--product server); fi
 if [[ $local_runner == true ]]; then gate+=(--product local-runner); fi
+if [[ $skip_tests == true ]]; then gate+=(--skip-tests); fi
 tag=${FACTORY_RELEASE_RESUME_TAG:-}
 if [[ -n $tag ]]; then
     [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Release-Tag im Format vX.Y.Z angeben.'
@@ -141,7 +145,9 @@ if [[ $play == true ]]; then
     mkdir "$scratch/source"
     git archive "$commit" | tar -x -C "$scratch/source"
     printf 'Signierter Android-Build für %s\n' "$tag"
-    (cd "$scratch/source"; python3 scripts/android-release.py)
+    android_args=(--artifact aab)
+    if [[ $skip_tests == true ]]; then android_args+=(--skip-tests); fi
+    (cd "$scratch/source"; python3 scripts/android-release.py "${android_args[@]}")
     printf 'Signiertes AAB für %s an Google Play Internal Testing übergeben\n' "$tag"
     "$play_python" scripts/publish-play-bundle.py \
         --key "$play_key" --aab "$scratch/source/dist/yoloforge-android-$tag.aab"

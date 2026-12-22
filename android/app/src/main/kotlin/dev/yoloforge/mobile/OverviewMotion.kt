@@ -293,7 +293,7 @@ internal class OverviewMotion(private val board: ViewGroup, private val laneCoun
         override fun setColorFilter(filter: ColorFilter?) {}
 
         // Still abstract on Drawable; required even though Android no longer uses it.
-        @Suppress("deprecation")
+        @Deprecated("Required by Drawable; Android no longer uses opacity")
         override fun getOpacity(): Int {
             return PixelFormat.TRANSLUCENT
         }
