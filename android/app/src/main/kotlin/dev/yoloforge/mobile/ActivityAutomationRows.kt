@@ -85,7 +85,8 @@ internal class ActivityAutomationRows(
                         val title = (if (compact) "" else "Factory · ") + "Integrationsvalidierung #" + row.optLong("integration") + " · " +
                             ProjectAutomation.status(row.optString("state"))
                         collectionContent(target, listOf(title)) {
-                            FactoryTimelineActionScreen(title, "running" == row.optString("state"), compact) { openValidation(row) }
+                            FactoryTimelineActionScreen(title, "running" == row.optString("state"), compact,
+                                ProjectAutomation.color(row.optString("state"))) { openValidation(row) }
                         }
                     }
 
