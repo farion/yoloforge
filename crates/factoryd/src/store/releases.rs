@@ -235,27 +235,10 @@ impl Store {
         }).collect()
     }
 
-    pub(crate) fn release_checkouts(&self, runner: RunnerId) -> Result<Vec<Checkout>> {
+    pub(crate) fn release_checkouts(&self, _runner: RunnerId) -> Result<Vec<Checkout>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let projects=super::relational::query_projects(&db,"WHERE NOT p.deleted ORDER BY p.rowid",[])?;
-        // Existing Engineer sessions still publish from their original checkout.
-        // Keep servicing those sessions, but never discover releases from it.
-        let mut checkouts=projects.iter().map(release_checkout).collect::<Vec<_>>();
-        // The live Engineer's pinned workspace survives project-path edits and
-        // removal of Runner bindings. Publication must not depend on those edits.
-        let commands=super::command_storage::select(&db,
-            "SELECT c.id FROM release_agents a JOIN directs d ON d.id=a.direct_id
-             JOIN commands c ON c.id=d.current_command_id OR EXISTS(
-                 SELECT 1 FROM factory_engineer_origins old WHERE old.direct_id=d.id AND old.previous_command_id=c.id)
-             WHERE c.runner_id=$1 AND c.kind='run_agent' AND c.state='succeeded'
-             AND NOT EXISTS(SELECT 1 FROM project_engineer_publications p WHERE p.command_id=c.id)
-             ORDER BY c.rowid",[runner.to_string()])?;
-        for command in commands {
-            if let Some(checkout)=super::directs::logic::engineer_checkout(&command) {
-                if !checkouts.contains(&checkout) {checkouts.push(checkout);}
-            }
-        }
-        Ok(checkouts)
+        Ok(projects.iter().map(release_checkout).collect())
     }
 
     #[cfg(test)]

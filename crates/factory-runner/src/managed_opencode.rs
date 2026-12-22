@@ -695,7 +695,6 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str, loc
         }
     }
     content["plugins"].as_array_mut().unwrap().push(serde_json::json!(cache_plugin));
-    factory_protocol::releases::configure_engineer_agent(&mut content);
     factory_opencode::token_saving::configure(&mut content, output.parent().context("Missing configuration directory")?, Some(rtk))?;
     let content = serde_json::to_vec(&content)?;
     if fs::read(output).is_ok_and(|existing| existing == content) {
@@ -772,17 +771,19 @@ pub(crate) async fn sync_values_grant(args: &crate::Args, factory: &factory_prot
     let command_id = command.id.to_string();
     let registration_id = registration.to_string();
     let current = fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-    if current.is_some_and(|v| v["command"] == command_id && v["registration"] == registration_id) { return Ok(()); }
+    if current.is_some_and(|v| v["command"] == command_id && v["registration"] == registration_id
+        && v["analysis"].is_boolean()) { return Ok(()); }
     let grant = match factory.values_grant(command.runner_id,registration,command.id).await {
         Ok(grant) => grant,
         Err(factory_protocol::client::ClientError::Http { status, .. }) if status == reqwest::StatusCode::NOT_FOUND => None,
         Err(error) => return Err(error.into()),
     };
-    let mut value = serde_json::json!({"command":command_id,"registration":registration_id});
+    let mut value = serde_json::json!({"command":command_id,"registration":registration_id,"analysis":false});
     if let Some(grant) = grant {
         ensure!(grant.session_root == command.session_root(), "Factory values grant has the wrong session root");
         value["token"] = serde_json::json!(grant.token);
         value["publish"] = serde_json::json!(grant.publish);
+        value["analysis"] = serde_json::json!(grant.analysis);
         value["endpoint"] = serde_json::json!(format!("{}/values-runtime/{}/{}",factory.base_url(),command.runner_id,command.id));
     }
     replace_private(&file,&serde_json::to_vec(&value)?)

@@ -80,15 +80,19 @@ class FactoryMergeContracts(unittest.TestCase):
         self.assertIn("val jobs = task.agentMessages()", merger)
         self.assertIn("if (intentScoped) lastView!! else view", merger)
 
-    def test_follow_up_is_consumed_only_after_delivery_and_engineer_reset_is_not_project_mutation(self):
+    def test_follow_up_is_consumed_only_after_delivery_and_engineer_is_retired(self):
         transcript = source("ActivityConversationTranscript")
         self.assertIn("composeDirectAction = actionKey", transcript)
         self.assertIn("mode.next, composeDirectAction", source("ActivityComposer"))
         self.assertIn("DirectAction.confirmedFollowUp(pending)", source("ActivityDeliveryTransport"))
         self.assertIn('path.endsWith("/engineer/reset")', source("ActivityDeliveryTransport"))
         agents = source("ActivityAgents")
-        self.assertIn('if (role == "engineer") "/reset" else "/cleanup"', agents)
-        self.assertIn('row.optString("root") == IntentFlow.field(currentEngineer, "root_command_id")', agents)
+        self.assertNotIn('"/reset"', agents)
+        self.assertNotIn("openProjectEngineer", agents)
+        self.assertNotIn('NavigationAgent("Engineer"', source("ActivityDrawer"))
+        self.assertNotIn('"engineer"', source("ActivityDrawerData"))
+        self.assertIn('createDirect(project)', source("ActivityOutput"))
+        self.assertIn('OverviewValidationNotice(message, action) { createDirect() }', source("ActivityOverview"))
         self.assertIn('"Sessions auswählen"', agents)
         self.assertNotIn("matchingRunners", source("ProjectRelease") + source("ActivityReleases") + source("ActivitySubagents"))
 

@@ -110,7 +110,7 @@ pub(super) fn permitted(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
     if tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_policy_stops WHERE command_id=$1)",
         [&id],|r|r.get::<_,bool>(0))? {return Ok(false);}
     let sql=match spec.role.as_str() {
-        ""|"implementer"|"direct"|"release-agent" => "SELECT
+        ""|"implementer"|"direct" => "SELECT
             NOT EXISTS(SELECT 1 FROM supervisor_evaluations WHERE followup_command_id=$1)
             AND (EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND kind='agent.user_requested')
                 OR EXISTS(SELECT 1 FROM commands c JOIN directs d ON d.stream_id=c.stream_id

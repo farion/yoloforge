@@ -86,15 +86,6 @@ internal fun MainActivity.loadOverviewText(
     })
 }
 
-internal fun MainActivity.openProjectEngineer(project: String?) {
-    val existing = ProjectEngineer.direct(array("directs"), project)
-    if (existing != null && !IntentFlow.field(existing, "root_command_id").isEmpty()) {
-        directSession(existing)
-        return
-    }
-    releaseWrite("POST", "/v1/projects/" + project + "/project-engineer", null)
-}
-
 internal fun MainActivity.factoryAgentNotice(agent: String?): CollectionContent {
     val text = "Der " + agent + " ist ein Factory-Agent und kann nicht direkt gesteuert werden."
     return CollectionContent(this).apply { show(listOf(text)) { FactoryAgentNoticeScreen(text) } }

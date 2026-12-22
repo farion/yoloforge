@@ -180,8 +180,8 @@ internal fun MainActivity.showAutomationLog(title: String, details: String) {
     AutomationLogDialog(this, title, details).show()
 }
 
-internal fun MainActivity.projectEngineerHeader(header: LinearLayout) {
+internal fun MainActivity.newChatHeader(header: LinearLayout) {
     val project = projectId
-    navigationIcon(header, R.drawable.ic_hard_hat, "Project Engineer",
-        if (online) null else "Keine Verbindung zur Factory.") { openProjectEngineer(project) }
+    navigationIcon(header, R.drawable.ic_plus, "Neuer Chat",
+        if (online) null else "Keine Verbindung zur Factory.") { createDirect(project) }
 }

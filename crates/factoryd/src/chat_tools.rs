@@ -1,4 +1,4 @@
-//! Native Engineer bridge. No device/admin credentials enter the workspace.
+//! Read-only project analysis for native Chats. No admin credentials enter the workspace.
 use super::*;
 use serde::Deserialize;
 
@@ -19,14 +19,9 @@ pub(crate) enum Tool {
         until_ms: Option<u64>,
         lines: Option<usize>,
     },
-    IntentAction { intent: TicketId, body: RunIntentAction },
-    CreateIntent { body: CreateTicket },
-    PromptSession { root: CommandId, body: PromptSession },
-    InterruptSession { root: CommandId, body: InterruptSession },
-    ValidationRuns { before: Option<RequestId> },
+    ValidationRuns { run: Option<RequestId>, before: Option<RequestId> },
     ReleaseDetail { release: RequestId },
     Releases { before: Option<RequestId> },
-    StartRelease { body: factory_protocol::releases::Start },
 }
 
 pub(super) async fn agent(State(app): State<App>,
@@ -35,33 +30,34 @@ pub(super) async fn agent(State(app): State<App>,
     let Some(token)=headers.get("authorization").and_then(|v|v.to_str().ok())
         .and_then(|v|v.strip_prefix("Bearer "))
         .filter(|s|s.len()==64 && s.bytes().all(|b|b.is_ascii_hexdigit())).map(str::to_owned)
-    else {return error(StatusCode::UNAUTHORIZED,ErrorCode::Unauthorized,"Active Engineer grant required");};
+    else {return error(StatusCode::UNAUTHORIZED,ErrorCode::Unauthorized,"Active Chat grant required");};
     let Ok(Json(tool))=body else {
-        return error(StatusCode::BAD_REQUEST,ErrorCode::InvalidRequest,"Invalid Engineer tool input");
+        return error(StatusCode::BAD_REQUEST,ErrorCode::InvalidRequest,"Invalid Chat analysis input");
     };
+    let guard = app.registry.read().await;
+    let Some(entry) = guard.entries.get(&runner)
+        .filter(|entry| entry.connection() != ConnectionState::Unreachable) else {
+        return db_error(StoreError::NotFound, RequestId::new());
+    };
+    let registration = entry.registration;
     let store=app.store.clone();
-    let scope=tokio::task::spawn_blocking(move ||store.engineer_tool_project(runner,command,&token)).await;
+    let scope=tokio::task::spawn_blocking(move ||store.chat_tool_project(runner,registration,command,&token)).await;
     let project=match scope {
         Ok(Ok(project))=>project,
         Ok(Err(e))=>return db_error(e,RequestId::new()),
         Err(_)=>return db_error(StoreError::Internal,RequestId::new()),
     };
+    drop(guard);
     let response=match tool {
         Tool::ServerLogs {cursor,since_ms,until_ms,lines}=>{
             Json(factory_protocol::process_logs::page(&factory_protocol::runner_diagnostics::Query {
                 runner:None,cursor,since_ms,until_ms,lines,
             })).into_response()
         },
-        Tool::Releases {before}=>super::releases::overview(State(app),Path(project),
+        Tool::Releases {before}=>super::releases::overview(State(app.clone()),Path(project),
             axum::extract::Query(super::releases::HistoryQuery {before})).await,
-        Tool::StartRelease {body}=>super::releases::start(State(app),Path(project),Ok(Json(body))).await,
         tool=>{
-            let supported:Vec<_>=if matches!(&tool,Tool::PromptSession {..}) {
-                app.registry.read().await.entries.iter()
-                    .filter(|(_,r)|r.input.capabilities.iter().any(|c|c==SESSION_PROMPT_QUEUE_CAPABILITY))
-                    .map(|(id,_)|*id).collect()
-            } else {vec![]};
-            db_call(RequestId::new(),move ||app.store.engineer_tool(project,command,tool,&supported)).await
+            db_call(RequestId::new(),move ||app.store.chat_tool(project,tool)).await
         },
     };
     let mut response=response;

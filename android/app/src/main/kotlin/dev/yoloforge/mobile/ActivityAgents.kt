@@ -145,9 +145,6 @@ internal fun MainActivity.renderProjectAgents(
                     cleanup,
                     Runnable {
                         if (scoped) agentAssignments(role.name!!, assignments)
-                        else if (ProjectEngineer.isEngineer(role.key)) openProjectEngineer(
-                            project
-                        )
                         else if (latest != null) openAgentSession(
                             project,
                             role.key,
@@ -273,7 +270,6 @@ internal fun MainActivity.reportAgentCleanupErrors(project: String?, data: JSONO
     val cleanup = data.optJSONObject("cleanup")
     for (role in mutableListOf<String>(
         "merger",
-        "engineer",
         "orchestrator",
         "memorizer",
         "supervisor"
@@ -351,11 +347,6 @@ internal fun MainActivity.openAgentSession(
     row: JSONObject,
     sessions: MutableList<JSONObject>
 ) {
-    val currentEngineer = ProjectEngineer.direct(array("directs"), project)
-    if (ProjectEngineer.isEngineer(role) && row.optString("root") == IntentFlow.field(currentEngineer, "root_command_id")) {
-        openProjectEngineer(project)
-        return
-    }
     val root = row.optString("root")
     val id = row.optString("latest")
     val open = Runnable { openAgentSession(project, role, name, row, sessions) }
@@ -386,10 +377,6 @@ internal fun MainActivity.addAgentSessionActions(
     row: JSONObject,
     sessions: MutableList<JSONObject>
 ) {
-    if ("engineer" == role) {
-        loadEngineerSessionActions(header, project, row.optString("root"))
-        return
-    }
     addAction(header, agentSessionPicker(project, role, name, row, sessions), false)
     addAgentSessionCleanup(header, project, role)
 }
@@ -441,26 +428,20 @@ internal fun MainActivity.addAgentSessionCleanup(
     project: String?,
     role: String?
 ): NavigationActionView {
-    if (role != "engineer") showAgentCleanupNotice(project, role)
-    val title = if ("engineer" == role)
-        getString(R.string.engineer_clear_title)
-    else
-        if ("merger" == role) "Integrator-Verlauf leeren" else "Alte Sessions löschen"
-    val delete = iconButton(header, if (role == "engineer") R.drawable.ic_plus else R.drawable.ic_trash, title, Runnable {
+    showAgentCleanupNotice(project, role)
+    val title = if ("merger" == role) "Integrator-Verlauf leeren" else "Alte Sessions löschen"
+    val delete = iconButton(header, R.drawable.ic_trash, title, Runnable {
         compactConfirmation(
             title,
-            (if ("engineer" == role)
-                getString(R.string.engineer_clear_confirmation)
-            else
-                if ("merger" == role)
+            (if ("merger" == role)
                     "Beendete Integrator-Sessions und der Projektverlauf werden geleert. Laufende Arbeit ist geschützt. Intent-, Prüf- und Git-Protokolle bleiben erhalten."
                 else
                     "Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten."),
-            if ("engineer" == role) getString(R.string.engineer_clear_action) else "Löschen",
+            "Löschen",
             Runnable {
                 try {
                     write(
-                        "/v1/projects/" + project + "/agents/" + role + if (role == "engineer") "/reset" else "/cleanup",
+                        "/v1/projects/" + project + "/agents/" + role + "/cleanup",
                         newRequest()
                     )
                 } catch (failure: Exception) {
@@ -516,24 +497,6 @@ internal fun MainActivity.showAgentCleanupNotice(project: String?, role: String?
         }
     }
     poll.run()
-}
-
-internal fun MainActivity.loadEngineerSessionActions(
-    header: LinearLayout,
-    project: String?,
-    root: String?
-) {
-    if (project == null) return
-    addAgentSessionCleanup(header, project, "engineer")
-    iconButton(header, R.drawable.ic_list_checks, "Sessions auswählen", Runnable {
-        val started = generation
-        readProjectAgents(project, started, Consumer { data ->
-            val sessions = records(data.optJSONArray("sessions"))
-            sessions.removeIf { it.optString("role") != "engineer" }
-            val selected = sessions.firstOrNull { it.optString("root") == root }
-            showAgentSessionPicker(project, "engineer", "Engineer", selected, sessions)
-        }, Runnable { toast(getString(R.string.project_agent_load_failed)) })
-    })
 }
 
 internal fun MainActivity.openIntentIntegration(ticket: JSONObject?, back: Runnable?) {

@@ -711,9 +711,9 @@ fn validation_notice(ui: &mut egui::Ui) -> bool {
             ui.horizontal_wrapped(|ui| {
                 ui.add(egui::Label::new(egui::RichText::new(crate::tr!("Kein Validate-Script vorhanden."))
                     .color(AMBER)).wrap());
-                let link = ui.link(crate::tr!("Mit dem Project Engineer erstellen"));
+                let link = ui.link(crate::tr!("In einem neuen Chat erstellen"));
                 #[cfg(test)]
-                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-validation-engineer-link"), link.rect));
+                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-validation-chat-link"), link.rect));
                 link.clicked()
             }).inner
         }).inner
@@ -736,7 +736,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     }
     let show_activity = !app.settings.hide_overview_session_activity;
     if missing_validation(app, project) && validation_notice(ui) {
-        crate::releases::open_engineer(app, project);
+        crate::directs::create(app, project);
     }
     let implementation_capacity = s.project_capacity.get(&project);
     let implementation_limit = s.projects.iter().find(|p| p.id == project && !p.deleted).map(|p|p.max_sessions);
@@ -1538,7 +1538,7 @@ mod tests {
         }).unwrap();
         assert!(text.pos.x + text.galley.size().x <= 320.0);
         assert!(text.galley.job.sections.iter().all(|section| section.format.color == AMBER));
-        let link = ctx.data_mut(|data| data.get_temp::<Rect>(egui::Id::new("test-validation-engineer-link"))).unwrap();
+        let link = ctx.data_mut(|data| data.get_temp::<Rect>(egui::Id::new("test-validation-chat-link"))).unwrap();
         assert!(link.right() <= 320.0);
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Rect(rect) if rect.fill == AMBER.gamma_multiply(0.12)
@@ -1546,7 +1546,7 @@ mod tests {
     }
 
     #[test]
-    fn validation_notice_engineer_link_is_clickable() {
+    fn validation_notice_chat_link_is_clickable() {
         let app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
         let render = |events| {
@@ -1562,7 +1562,7 @@ mod tests {
             clicked
         };
         for _ in 0..3 { assert!(!render(vec![])); }
-        let link = ctx.data_mut(|data| data.get_temp::<Rect>(egui::Id::new("test-validation-engineer-link"))).unwrap();
+        let link = ctx.data_mut(|data| data.get_temp::<Rect>(egui::Id::new("test-validation-chat-link"))).unwrap();
         assert!(render(crate::tests::click_events(link.center())));
     }
 
@@ -4021,10 +4021,10 @@ mod tests {
             d.get_temp(egui::Id::new("test-flow-right-edge")).unwrap(),
         ));
         assert!((activity.right() - right).abs() < 1.0);
-        let engineer: Rect = ctx.data(|d|
-            d.get_temp(egui::Id::new("test-header-project-engineer")).unwrap());
-        assert!(activity.left() > engineer.right());
-        assert!((activity.center().y - engineer.center().y).abs() < 1.0);
+        let chat: Rect = ctx.data(|d|
+            d.get_temp(egui::Id::new("test-header-new-chat")).unwrap());
+        assert!(activity.left() > chat.right());
+        assert!((activity.center().y - chat.center().y).abs() < 1.0);
         assert!((activity.width() - activity.height()).abs() < 1.0);
 
         let output = frame(&mut app, size, vec![]);
