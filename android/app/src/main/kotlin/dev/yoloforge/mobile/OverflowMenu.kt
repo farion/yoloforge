@@ -5,6 +5,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.PopupWindow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -66,10 +67,16 @@ internal class OverflowMenu private constructor(private val anchor: View, privat
     private var maxHeight by mutableStateOf(1f)
     private val completion = PickerCompletion()
     private val view = ComposeView(context).apply {
-        setViewTreeLifecycleOwner(anchor.findViewTreeLifecycleOwner())
-        setViewTreeSavedStateRegistryOwner(anchor.findViewTreeSavedStateRegistryOwner())
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
         setContent { YoloTheme { key(page) { OverflowScreen(displayed, maxHeight) } } }
+    }
+    // The production WindowRecomposer resolves the child of android.R.id.content.
+    // Without this boundary it uses PopupDecorView, outside the owners on our view tree.
+    private val content = FrameLayout(context).apply {
+        id = android.R.id.content
+        setViewTreeLifecycleOwner(anchor.findViewTreeLifecycleOwner())
+        setViewTreeSavedStateRegistryOwner(anchor.findViewTreeSavedStateRegistryOwner())
+        addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
     private val popup = PopupWindow(context, null, android.R.attr.popupMenuStyle).apply {
         enterTransition = null
@@ -77,7 +84,7 @@ internal class OverflowMenu private constructor(private val anchor: View, privat
         windowLayoutType = WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL
         overlapAnchor = false
         inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
-        contentView = view
+        contentView = content
         isFocusable = true
         isOutsideTouchable = true
     }

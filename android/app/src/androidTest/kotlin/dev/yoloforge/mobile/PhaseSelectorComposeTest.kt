@@ -14,11 +14,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -28,7 +30,39 @@ import org.junit.Rule
 import org.junit.Test
 
 class PhaseSelectorComposeTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+
+    @Test fun intentPhaseMenuOpensFromNativeHeaderWithIdleAndActiveAgents() {
+        val opens = ArrayList<String>()
+        compose.runOnUiThread {
+            val context = compose.activity
+            compose.activity.setContentView(
+                android.widget.LinearLayout(context).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    addView(PhaseSelectorView(context, PhaseStatusState()).apply {
+                        render(listOf(
+                            PhaseSelectorView.Entry("Intent", R.drawable.ic_lightbulb, FactoryStyle.BLUE,
+                                true, Runnable { opens.add("Intent") }, emptyList()),
+                            PhaseSelectorView.Entry("Orchestrator", 0, FactoryStyle.MUTED,
+                                false, null, emptyList()),
+                            PhaseSelectorView.Entry("Implementer", R.drawable.ic_gear_six, FactoryStyle.BLUE,
+                                false, Runnable { opens.add("Implementer") }, emptyList()),
+                            PhaseSelectorView.Entry("Review", 0, FactoryStyle.MUTED,
+                                false, null, emptyList()),
+                            PhaseSelectorView.Entry("Integrator", R.drawable.ic_clock, FactoryStyle.AMBER,
+                                false, null, emptyList()),
+                        ))
+                    })
+                }
+            )
+        }
+        compose.onNodeWithContentDescription("Ansicht auswählen: Intent").performTouchInput { click() }
+        compose.onNodeWithText("Orchestrator").assertExists()
+        compose.onNodeWithText("Review").assertExists()
+        compose.onNodeWithText("Integrator").assertExists()
+        compose.onNodeWithText("Implementer").performClick()
+        compose.runOnIdle { assertEquals(listOf("Implementer"), opens) }
+    }
 
     @Test fun actionsAddedLaterStillPrecedeTheComposedOverflowAction() {
         val instrument = InstrumentationRegistry.getInstrumentation()

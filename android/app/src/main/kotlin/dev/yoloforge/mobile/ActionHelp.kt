@@ -28,14 +28,15 @@ internal fun ActionHelp(label: String, blocked: String?, modifier: Modifier = Mo
         tooltip = { PlainTooltip { Text(blocked ?: label) } },
         state = state,
         modifier = if (blocked == null) modifier else modifier.pointerInput(blocked) {
-            // Disabled clickable children still consume touch events in the Main pass.
-            // Observe short taps before them; TooltipBox retains long press/hover handling.
+            // Disabled clickables still consume touch events in Main. Observe
+            // short taps in Initial without stealing events from scrolling or
+            // TooltipBox's existing long-press and hover handlers.
             awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                    waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                if (up != null && up.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
+                    scope.launch { state.show() }
                 }
-                if (up != null) scope.launch { state.show() }
             }
         },
         content = content,
