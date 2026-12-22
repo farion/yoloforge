@@ -1,5 +1,7 @@
 use super::*;
 
+mod missing_session;
+
 pub(super) fn recover_missing_worktree(tx: &Transaction<'_>, owner: &Workstream, command: &RunnerCommand) -> Result<()> {
     const REASON: &str = "Der Runner konnte den Worktree nicht verifizieren. Der Prompt wurde nicht an OpenCode gesendet.";
     for id in &owner.ticket_ids {
@@ -1281,10 +1283,11 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
     let model = super::session_options::continuation_model(tx, failed)?;
     let skills = super::skills::for_ticket(tx, ticket.id, ticket.project_id)?;
     let mcps = super::mcp::for_ticket(tx, ticket.id, ticket.project_id)?;
+    let restart = missing_session::recovery_prompt(tx, failed)?;
     let mut next = Store::enqueue_intent_recovery(tx, owner.id, &EnqueueCommand {
         request_id: RequestId::new(), expected_revision: owner.revision, kind: CommandKind::RunAgent,
-        prompt: Some(INTENT_RECOVERY_PROMPT.into()),
-    }, failed.id, Some(&model), (&skills, &mcps), &ticket.key)?;
+        prompt: Some(restart.clone().unwrap_or_else(|| INTENT_RECOVERY_PROMPT.into())),
+    }, restart.is_none().then_some(failed.id), Some(&model), (&skills, &mcps), &ticket.key)?;
     if next.workspace_spec != failed.workspace_spec {
         return Err(StoreError::WorkConflict);
     }
@@ -1295,7 +1298,9 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
     // The continuation is already executable, not awaiting a new assignment.
     // A queued lifecycle lets source routing demote this running assignment.
     ticket.status = super::intent_state::implementation_state(next.kind, next.state, false, false);
-    super::routing::note(tx, ticket, INTENT_CONTINUED_AFTER_FAILURE_NOTE)?;
+    super::routing::note(tx, ticket, if restart.is_some() {
+        "Die ursprüngliche OpenCode-Session fehlt. Neuer Kontext startet im erhaltenen Arbeitsbereich mit dem letzten Bericht und dem noch nicht gesendeten Folgeauftrag."
+    } else { INTENT_CONTINUED_AFTER_FAILURE_NOTE })?;
     event(tx, "task.session_recovered", ticket.id.to_string(), &serde_json::json!({
         "ticket":ticket,"previous_command":failed.id,"command":next.id
     }))

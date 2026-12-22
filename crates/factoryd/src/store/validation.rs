@@ -46,7 +46,7 @@ fn current_review(reviewer: &RunnerCommand) -> bool {
 
 /// Read only conversational input, not old reviewer/assistant suggestions. This
 /// survives automatic rework turns, which are not manual_session_turns.
-fn user_directions(tx: &Connection, source: &RunnerCommand) -> Result<serde_json::Value> {
+pub(super) fn user_directions(tx: &Connection, source: &RunnerCommand) -> Result<serde_json::Value> {
     let commands = super::command_storage::select(tx,
         "SELECT c.id FROM commands c JOIN command_agents a ON a.command_id=c.id
          WHERE c.stream_id=$1 AND c.rowid<=(SELECT rowid FROM commands WHERE id=$2)

@@ -631,12 +631,12 @@ impl Store {
     }
 
     pub(super) fn enqueue_intent_recovery(
-        tx: &Transaction<'_>, id: StreamId, body: &EnqueueCommand, previous: CommandId,
+        tx: &Transaction<'_>, id: StreamId, body: &EnqueueCommand, previous: Option<CommandId>,
         pinned: Option<&factory_protocol::models::ModelSelection>,
         integrations: (&super::skills::SkillProfile, &McpProfile),
         intent_key: &str,
     ) -> Result<RunnerCommand> {
-        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", pinned, Some(integrations), None, None, true, true, false, None, false, Some(intent_key))
+        Self::enqueue_with_result_origin(tx, id, body, previous, "", pinned, Some(integrations), None, None, true, true, false, None, false, Some(intent_key))
     }
 
     pub(super) fn enqueue_portable_result(
