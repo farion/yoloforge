@@ -70,9 +70,37 @@ fn integration_observed(db: &Transaction<'_>, project: &str, command: CommandId)
     Ok(())
 }
 
+fn personal_result_needs_publication(status: &str, owner: Option<&str>, command: &str) -> Result<bool> {
+    // Another submission may already have integrated this source while its
+    // native Merger turn was running. Retire that turn, not the integration:
+    // never turn an integrated row back into a proposal or validate it again.
+    if status == "integrated" { return Ok(false); }
+    if matches!(status, "conflict" | "proposed") && owner == Some(command) {
+        return Ok(true);
+    }
+    Err(StoreError::WorkConflict)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_completed_integration_releases_its_old_merger_without_republication() {
+        let command = "old-merger";
+        for owner in [Some(command), Some("new-merger"), None] {
+            assert!(!personal_result_needs_publication("integrated", owner, command).unwrap());
+        }
+        for status in ["conflict", "proposed"] {
+            assert!(personal_result_needs_publication(status, Some(command), command).unwrap());
+            assert!(matches!(personal_result_needs_publication(status, Some("new-merger"), command),
+                Err(StoreError::WorkConflict)));
+            assert!(matches!(personal_result_needs_publication(status, None, command),
+                Err(StoreError::WorkConflict)));
+        }
+        assert!(matches!(personal_result_needs_publication("queued", Some(command), command),
+            Err(StoreError::WorkConflict)));
+    }
 
     #[test]
     fn stateless_every_explained_blocker_fits_the_database_rule() {
@@ -396,24 +424,32 @@ impl Store {
             if !valid_git_oid(oid) {return Err(StoreError::Invalid("Invalid Merger result"));}
             let project=super::work::stream(&db,command.stream_id)?.project_id;
             let sequence=if let Some((sequence,base,source))=personal_merger(&command) {
-                if db.execute("UPDATE project_integrations i SET status='proposed',resolution_oid=$1
-                    WHERE i.project_id=$2 AND i.sequence=$3 AND i.base_oid=$4 AND COALESCE(i.resolution_oid,i.oid)=$5
-                      AND (i.status='conflict' OR (i.status='proposed' AND EXISTS(
-                          SELECT 1 FROM project_validation_runs v
-                          JOIN project_integrations checked ON checked.sequence=v.integration
-                          WHERE checked.project_id=i.project_id AND v.commit_oid=i.resolution_oid
-                              AND v.repair_command=$6 AND v.state IN ('failed','script_error'))))
-                      AND i.merger_command=$6",
-                    params![oid,project.to_string(),sequence,base,source,id.to_string()])?!=1 {
-                    return Err(StoreError::WorkConflict);
+                let (status,owner)=db.query_row("SELECT status,merger_command FROM project_integrations
+                    WHERE project_id=$1 AND sequence=$2 FOR UPDATE",
+                    params![project.to_string(),sequence],
+                    |r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?)))?;
+                if !personal_result_needs_publication(&status,owner.as_deref(),&id.to_string())? {
+                    0
+                } else {
+                    if db.execute("UPDATE project_integrations i SET status='proposed',resolution_oid=$1
+                        WHERE i.project_id=$2 AND i.sequence=$3 AND i.base_oid=$4 AND COALESCE(i.resolution_oid,i.oid)=$5
+                          AND (i.status='conflict' OR (i.status='proposed' AND EXISTS(
+                              SELECT 1 FROM project_validation_runs v
+                              JOIN project_integrations checked ON checked.sequence=v.integration
+                              WHERE checked.project_id=i.project_id AND v.commit_oid=i.resolution_oid
+                                  AND v.repair_command=$6 AND v.state IN ('failed','script_error'))))
+                          AND i.merger_command=$6",
+                        params![oid,project.to_string(),sequence,base,source,id.to_string()])?!=1 {
+                        return Err(StoreError::WorkConflict);
+                    }
+                    if oid==source {
+                        // A tooling/cache repair may intentionally leave Git unchanged.
+                        // Run the exact candidate again rather than stranding the proposal.
+                        super::project_checks::retry_failed_candidate(&db,sequence,oid)?;
+                    }
+                    super::project_checks::queue(&db,sequence,oid)?;
+                    sequence
                 }
-                if oid==source {
-                    // A tooling/cache repair may intentionally leave Git unchanged.
-                    // Run the exact candidate again rather than stranding the proposal.
-                    super::project_checks::retry_failed_candidate(&db,sequence,oid)?;
-                }
-                super::project_checks::queue(&db,sequence,oid)?;
-                sequence
             } else if project_merger_base(&command)==Some(oid) {
                 // A diagnosis without changes must not add a redundant integration.
                 0
