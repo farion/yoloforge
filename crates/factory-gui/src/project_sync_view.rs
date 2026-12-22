@@ -520,8 +520,8 @@ impl Status {
             Self::Retrying | Self::CheckFailed => RED,
             Self::LocalChanges => AMBER,
             Self::Syncing => BLUE,
-            Self::Queued | Self::IntegrationWaiting | Self::LocalBehind | Self::Offline => AMBER,
-            Self::Unknown => MUTED,
+            Self::Queued | Self::IntegrationWaiting | Self::LocalBehind => AMBER,
+            Self::Unknown | Self::Offline => MUTED,
             Self::Current => GREEN,
         }
     }
@@ -1843,6 +1843,7 @@ mod tests {
     #[test]
     fn sync_menu_stays_green_in_intents_and_sync_with_offline_runner_history() {
         assert_eq!(Status::Offline.runner_label(),crate::tr!("Synchronisation wartet auf Runner-Verbindung"));
+        assert_eq!(Status::Offline.color(), MUTED);
         let mut app = fixture();
         let project = app.settings.project.unwrap();
         let offline = RunnerId::new();
@@ -1864,6 +1865,9 @@ mod tests {
             let output = frame(&mut app, egui::vec2(1440.0, 1000.0), vec![]);
             if page == Page::Synchronization {
                 assert!(shows(&output,crate::tr!("Synchronisation wartet auf Runner-Verbindung")));
+                assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                    if t.galley.job.text == egui_phosphor::regular::CLOUD_SLASH
+                        && t.fallback_color == MUTED)));
             }
             let menu = app.backend.context().data(|d| d.get_temp::<egui::Rect>(
                 egui::Id::new(("test-project-navigation", Page::Synchronization)))).unwrap();

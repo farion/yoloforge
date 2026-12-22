@@ -76,9 +76,9 @@ public class ProjectSyncTest {
         assertEquals(ProjectSync.Status.UNKNOWN,ProjectSync.fromStatus(response,"p",true).summary);
     }
 
-    @Test public void offlineRunnerNamesConnectionWait() {
+    @Test public void offlineRunnerNamesConnectionWaitAndUsesNeutralColor() {
         assertEquals("Synchronisation wartet auf Runner-Verbindung",ProjectSync.Status.OFFLINE.runnerLabel());
-        assertEquals(FactoryStyle.AMBER,ProjectSync.Status.OFFLINE.color());
+        assertEquals(FactoryStyle.MUTED,ProjectSync.Status.OFFLINE.color());
     }
 
     @Test public void offlineCopiesAreNeutralRegardlessOfLastReportedPhase() throws Exception {

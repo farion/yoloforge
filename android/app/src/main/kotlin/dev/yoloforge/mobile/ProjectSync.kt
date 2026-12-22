@@ -34,9 +34,9 @@ internal class ProjectSync private constructor(
             CURRENT -> GREEN
             RUNNING -> BLUE
             RETRYING, UNAVAILABLE, CHECK_FAILED -> RED
-            QUEUED, LOCAL_BEHIND, OFFLINE, LOCAL_CHANGES, INTEGRATION_WAITING -> AMBER
+            QUEUED, LOCAL_BEHIND, LOCAL_CHANGES, INTEGRATION_WAITING -> AMBER
             NEEDS_INPUT -> PURPLE
-            UNKNOWN, COPY_OFFLINE -> MUTED
+            UNKNOWN, COPY_OFFLINE, OFFLINE -> MUTED
         }
         fun icon() = if (this == LOCAL_CHANGES) R.drawable.ic_box_arrow_up else statusIcon(color())
     }
