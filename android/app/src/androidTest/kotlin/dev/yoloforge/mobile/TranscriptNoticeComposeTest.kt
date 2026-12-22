@@ -94,9 +94,14 @@ class TranscriptNoticeComposeTest {
                     else if (index == 0) R.string.open_code_model_request_failed else R.string.open_code_turn_failed,
                 )
                 assertEquals(Color(if (interrupted) FactoryStyle.MUTED else FactoryStyle.RED), layout(heading).layoutInput.style.color)
-                compose.onNodeWithText(detail).assertExists()
-                compose.onNodeWithText(context.getString(R.string.open_code_details)).performClick()
-                compose.onNodeWithText(context.getString(R.string.open_code_open_technical_details)).assertExists()
+                if (interrupted) {
+                    compose.onNodeWithText(detail).assertDoesNotExist()
+                    compose.onNodeWithText(context.getString(R.string.open_code_details)).assertDoesNotExist()
+                } else {
+                    compose.onNodeWithText(detail).assertExists()
+                    compose.onNodeWithText(context.getString(R.string.open_code_details)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.open_code_open_technical_details)).assertExists()
+                }
                 compose.runOnIdle { assertEquals(++expectedMounts, mountedMessages) }
             }
         }

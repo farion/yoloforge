@@ -89,7 +89,7 @@
     <string name="open_code_model_request_failed">Modellanfrage fehlgeschlagen</string>
     <string name="open_code_turn_failed">Turn fehlgeschlagen</string>
     <string name="open_code_turn_completed">Turn beendet</string>
-    <string name="open_code_turn_interrupted">Turn unterbrochen</string>
+    <string name="open_code_turn_interrupted">Unterbrochen</string>
     <plurals name="open_code_commands">
         <item quantity="one">%d Befehl</item>
         <item quantity="other">%d Befehle</item>

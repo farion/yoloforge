@@ -39,6 +39,8 @@ class TranscriptNoticeProjectionTest {
         val exact = TranscriptNoticeProjection.failure(JSONObject().put("message", "Step interrupted"), title)
         assertEquals(R.string.open_code_turn_interrupted, exact.title)
         assertEquals(FactoryStyle.MUTED, exact.color)
+        assertTrue(exact.interrupted)
+        assertEquals("Step interrupted", exact.detail)
         for (value in listOf(
             JSONObject().put("message", "Connection interrupted: ECONNRESET"),
             JSONObject().put("data", JSONObject().put("message", "Step interrupted")),
@@ -47,6 +49,7 @@ class TranscriptNoticeProjectionTest {
             val notice = TranscriptNoticeProjection.failure(value, title)
             assertEquals(title, notice.title)
             assertEquals(FactoryStyle.RED, notice.color)
+            assertFalse(notice.interrupted)
         }
     }
 

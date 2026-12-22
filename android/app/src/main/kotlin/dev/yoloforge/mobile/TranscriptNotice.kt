@@ -12,10 +12,13 @@ internal data class TranscriptNotice(
     val status: String?,
     val retryAt: Long?,
     val payload: Any?,
+    val interrupted: Boolean = false,
 )
 
 /** Exact native retry/interruption contracts. Unrecognized retries stay in the JSON fallback. */
 internal object TranscriptNoticeProjection {
+    fun isInterruption(error: Any?): Boolean = text(error as? JSONObject, "message") == "Step interrupted"
+
     @JvmStatic
     fun retry(message: JSONObject): TranscriptNotice? {
         val retry = message.optJSONObject("retry") ?: return null
@@ -35,7 +38,7 @@ internal object TranscriptNoticeProjection {
     @JvmStatic
     fun failure(error: Any?, title: Int): TranscriptNotice {
         val fields = error as? JSONObject
-        val interrupted = text(fields, "message") == "Step interrupted"
+        val interrupted = isInterruption(error)
         var detail = text(fields, "message")
         if (TextPolicy.blank(detail)) detail = text(fields?.optJSONObject("data"), "message")
         if (error is String) detail = error
@@ -45,7 +48,7 @@ internal object TranscriptNoticeProjection {
             if (interrupted) FactoryStyle.MUTED else FactoryStyle.RED,
             if (interrupted) FactoryStyle.CELL else 0xff1d181d.toInt(),
             fields, null, error,
-        )
+        ).copy(interrupted = interrupted)
     }
 
     private fun create(
