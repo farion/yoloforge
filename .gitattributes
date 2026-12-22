@@ -6,3 +6,5 @@
 /docs/api/vendor/checksums.json !text
 # Vendored upstream skill and license hashes must not change on Windows checkout.
 /crates/factory-opencode/caveman/** -text
+# Generated SVG bytes are SHA-256 checked in assets/icons/generated.json.
+/deploy/yoloforge.svg -text
