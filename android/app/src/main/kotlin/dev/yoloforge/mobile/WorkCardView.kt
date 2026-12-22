@@ -56,6 +56,7 @@ internal data class WorkCard(
     val canAccept: Boolean = false, val acceptBlocked: String? = null,
     val tokens: String = "",
     val intentState: IntentState? = null, val stateSince: Long = 0,
+    val canFixRelease: Boolean = false, val fixReleaseBlocked: String? = null,
 )
 
 /** Mounting/animation boundary for the existing board; all card content and actions are Compose. */
@@ -64,6 +65,7 @@ internal class WorkCardView(context: Context) : AbstractComposeView(context) {
     private var lines by mutableStateOf<List<PreviewLine>>(emptyList())
     private var open: () -> Unit = {}
     private var accept: () -> Unit = {}
+    private var fixRelease: () -> Unit = {}
     private var animationHolds = 0
 
     init {
@@ -83,10 +85,11 @@ internal class WorkCardView(context: Context) : AbstractComposeView(context) {
         if (animationHolds == 0) disposeComposition()
     }
 
-    fun show(value: WorkCard, open: () -> Unit, accept: () -> Unit = {}) {
+    fun show(value: WorkCard, open: () -> Unit, accept: () -> Unit = {}, fixRelease: () -> Unit = {}) {
         card = value
         this.open = open
         this.accept = accept
+        this.fixRelease = fixRelease
     }
 
     fun preview(value: List<PreviewLine>) { lines = value.toList() }
@@ -98,7 +101,7 @@ internal class WorkCardView(context: Context) : AbstractComposeView(context) {
     @Composable override fun Content() {
         card?.let { value ->
             val color = intentWaitColor(value.intentState, value.stateSince, value.color)
-            YoloTheme { WorkCardScreen(value.copy(color = color), lines, { open() }, { accept() }) }
+            YoloTheme { WorkCardScreen(value.copy(color = color), lines, { open() }, { accept() }, { fixRelease() }) }
         }
     }
 }
@@ -106,6 +109,7 @@ internal class WorkCardView(context: Context) : AbstractComposeView(context) {
 @Composable
 internal fun WorkCardScreen(
     card: WorkCard, lines: List<PreviewLine> = emptyList(), open: () -> Unit, accept: () -> Unit = {},
+    fixRelease: () -> Unit = {},
 ) {
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
         // Keep Row parent data on a direct layout child, not TooltipBox's internal anchor.
@@ -122,6 +126,12 @@ internal fun WorkCardScreen(
                                 icon = if (card.color == FactoryStyle.MUTED) 0 else FactoryStyle.labeledStatusIcon(card.status, card.color))
                         }
                         if (card.tokens.isNotEmpty()) ComposeStatusPill(card.tokens, FactoryStyle.MUTED)
+                        if (card.canFixRelease) ActionHelp("Release im Chat reparieren", card.fixReleaseBlocked) {
+                            IconButton(onClick = fixRelease, enabled = card.fixReleaseBlocked == null) {
+                                Icon(painterResource(R.drawable.ic_robot), "Release im Chat reparieren",
+                                    tint = Color(FactoryStyle.TEXT))
+                            }
+                        }
                     }
                     card.error?.let { Text(it, color = Color(FactoryStyle.RED), fontSize = 12.sp) }
                     Text(card.title, Modifier.padding(top = 4.dp), color = Color(FactoryStyle.TEXT),

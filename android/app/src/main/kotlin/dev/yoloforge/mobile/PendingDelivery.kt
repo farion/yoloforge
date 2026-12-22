@@ -11,6 +11,7 @@ internal data class PendingDelivery(
     val draftPath: String? = null,
     val nextIntent: Boolean = false,
     val directAction: String? = null,
+    val initialChatPrompt: String? = null,
 ) {
     val requestId: String get() = body().getString("request_id")
     fun body(): JSONObject = JSONObject(bodyJson)
@@ -23,6 +24,7 @@ internal data class PendingDelivery(
         .put("draft_path", draftPath)
         .also { if (nextIntent) it.put("next_intent", true) }
         .also { if (directAction != null) it.put("direct_action", directAction) }
+        .also { if (initialChatPrompt != null) it.put("initial_chat_prompt", initialChatPrompt) }
 
     companion object {
         fun fromJson(value: JSONObject): PendingDelivery = PendingDelivery(
@@ -33,6 +35,7 @@ internal data class PendingDelivery(
             draftPath = if (value.isNull("draft_path")) null else value.getString("draft_path"),
             nextIntent = value.optBoolean("next_intent"),
             directAction = if (value.isNull("direct_action")) null else value.getString("direct_action"),
+            initialChatPrompt = if (value.isNull("initial_chat_prompt")) null else value.getString("initial_chat_prompt"),
         )
     }
 }

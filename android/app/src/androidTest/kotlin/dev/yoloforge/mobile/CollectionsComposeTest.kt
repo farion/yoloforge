@@ -27,6 +27,20 @@ import androidx.compose.ui.viewinterop.AndroidView
 class CollectionsComposeTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun releaseFixIsInsideTheRightEdgeAndDoesNotOpenTheLog() {
+        var opens = 0
+        var fixes = 0
+        val card = WorkCard("v1.2.3", "", "Fehlgeschlagen", FactoryStyle.RED, canFixRelease = true)
+        compose.setContent { YoloTheme { WorkCardScreen(card, open = { opens++ }, fixRelease = { fixes++ }) } }
+        val action = compose.onNodeWithContentDescription("Release im Chat reparieren")
+        val tile = compose.onNodeWithContentDescription("v1.2.3")
+        assertTrue(action.getUnclippedBoundsInRoot().right <= tile.getUnclippedBoundsInRoot().right)
+        val bounds = tile.getUnclippedBoundsInRoot()
+        assertTrue(action.getUnclippedBoundsInRoot().left > (bounds.left + bounds.right) / 2)
+        action.performClick()
+        compose.runOnIdle { assertEquals(1, fixes); assertEquals(0, opens) }
+    }
+
     @Test fun acceptingDoesNotAlsoOpenTheCardAndRecompositionDoesNothing() {
         var model by mutableStateOf(WorkCard("Titel", "DEMO-1", "Abnahme", FactoryStyle.PURPLE, canAccept = true))
         var opens = 0

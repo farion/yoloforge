@@ -4046,6 +4046,9 @@ impl App {
                             Ok(_) if request.server != self.server && request.path.ends_with("/archive") => {}
                             Ok(value) => {
                                 if let Ok(direct) = serde_json::from_value::<directs::Direct>(value.clone()) {
+                                    if request.path == "/v1/directs" {
+                                        crate::directs::seed_created_chat(self, id, &request.server, &direct);
+                                    }
                                     if let Some(s) = &mut self.snapshot {
                                         let directs = &mut std::sync::Arc::make_mut(s).directs;
                                         directs.retain(|previous| previous.id != direct.id);
@@ -4322,6 +4325,7 @@ impl App {
                             }
                         }
                         self.settings.pending.retain(|r| r.id != id);
+                        self.settings.pending_chat_prompts.remove(&id);
                         self.delivery_retry_after.remove(&id);
                         self.discussion_implementation_requests.remove(&id);
                         self.settings_dirty = true;

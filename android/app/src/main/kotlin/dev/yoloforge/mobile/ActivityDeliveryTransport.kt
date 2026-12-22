@@ -489,6 +489,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                             if (generation == started) loading(false)
                             markSnapshotDirty()
                             if (path == "/v1/directs" && UnusedChat.unused(result) &&
+                                vault.get(sessionDraftKey(client.base, "/v1/directs/${result.optString("id")}/prompt")) == null &&
                                 IntentFlow(snapshot).supports(UnusedChat.CAPABILITY) && vault.get("pending") == null) {
                                 Outbox(vault).prepare(client, "DELETE", "/v1/directs/${result.optString("id")}",
                                     newRequest().put("only_if_empty", true))

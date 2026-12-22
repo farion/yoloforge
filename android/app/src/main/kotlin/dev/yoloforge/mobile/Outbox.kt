@@ -18,7 +18,8 @@ internal class Outbox(private val store: RecordStore) {
         draftPath: String? = null,
         nextIntent: Boolean = false,
         directAction: String? = null,
-    ) = prepare(PendingDelivery(api.base, method, path, body.toString(), draftPath, nextIntent, directAction))
+        initialChatPrompt: String? = null,
+    ) = prepare(PendingDelivery(api.base, method, path, body.toString(), draftPath, nextIntent, directAction, initialChatPrompt))
 
     @Throws(Exception::class)
     fun prepare(request: PendingDelivery) {
@@ -75,6 +76,10 @@ internal class Outbox(private val store: RecordStore) {
             }
             val result = transport.exchange(method, path, requestBody(method, path, body))
             OutboxReceipts.validate(method, path, body, result)
+            if (path == "/v1/directs" && pending.initialChatPrompt != null && result is JSONObject) {
+                val key = sessionDraftKey(pending.endpoint, "/v1/directs/${result.getString("id")}/prompt")
+                if (store.get(key) == null) store.put(key, JSONObject().put("prompt", pending.initialChatPrompt))
+            }
             clear(pending, false)
             return result as? JSONObject
         } catch (failure: Api.HttpFailure) {

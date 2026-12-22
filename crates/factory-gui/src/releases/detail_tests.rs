@@ -1,5 +1,77 @@
 use super::*;
 
+fn failed_release(app: &App) -> Release {
+    Release {
+        id: RequestId::new(), project: app.settings.project.unwrap(),
+        runner: app.snapshot.as_ref().unwrap().runners[0].id,
+        tag: Some("v1.2.3".into()), status: Status::Failed, cancel_requested: false,
+        started_unix_ms: 0, finished_unix_ms: Some(1_000), script: "script".into(),
+        checkout_commit: None, checkout_dirty: None, attributes: Default::default(),
+    }
+}
+
+#[test]
+fn failed_release_fix_button_is_right_aligned_and_loads_log_without_opening_output() {
+    let mut app = crate::tests::fixture();
+    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities
+        .extend([CAPABILITY.into(), factory_protocol::directs::CAPABILITY.into()]);
+    let release = failed_release(&app);
+    let project = release.project;
+    let id = release.id;
+    app.releases.overviews.insert(project, Overview { history: vec![release], ..Default::default() });
+    let ctx = egui::Context::default();
+    crate::app::configure_style(&ctx);
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput { events,
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(520.0, 400.0))),
+        ..Default::default() }, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| show(ui, app));
+    });
+    let output = draw(&mut app, vec![]);
+    let action = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.job.text == egui_phosphor::regular::CHAT_CIRCLE =>
+            Some(text.galley.mesh_bounds.translate(text.pos.to_vec2()).center()),
+        _ => None,
+    }).expect("Failed release must offer a chat action");
+    assert!(action.x > 450.0, "{action:?}");
+    assert!(app.releases.pending.is_empty(), "Rendering must not fetch logs");
+    draw(&mut app, crate::tests::click_events(action));
+    assert!(app.releases.output.is_none(), "Fix action must not open the log dialog");
+    assert_eq!(app.releases.pending.len(), 1);
+    assert!(app.releases.pending.values().any(|op| *op == Operation::FixChat(project, id)));
+    assert!(app.settings.pending.is_empty(), "No chat before the log arrives");
+    for status in [Status::Running, Status::Succeeded, Status::Cancelled] {
+        app.releases.overviews.get_mut(&project).unwrap().history[0].status = status;
+        let output = draw(&mut app, vec![]);
+        assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Text(text) if text.galley.job.text == egui_phosphor::regular::CHAT_CIRCLE)));
+    }
+}
+
+#[test]
+fn fix_chat_requires_matching_failed_release_and_includes_full_log() {
+    for valid in [false, true] {
+        let mut app = crate::tests::fixture();
+        let release = failed_release(&app);
+        let project = release.project;
+        app.releases.pending.insert(42, Operation::FixChat(project, release.id));
+        let log = format!("{}\nlast failure\n```", "compiler detail\n".repeat(1_000));
+        let result = if valid { Ok(json!(Detail { release, log: log.clone() })) }
+            else { Ok(json!({"error":"missing log"})) };
+        assert!(response(&mut app, 42, &result));
+        assert!(app.releases.pending.is_empty());
+        assert_eq!(app.settings.pending.len(), usize::from(valid));
+        if valid {
+            let request = &app.settings.pending[0];
+            assert_eq!(request.path, "/v1/directs");
+            assert_eq!(request.body["project_id"], json!(project));
+            let prompt = &app.settings.pending_chat_prompts[&request.id];
+            assert!(prompt.ends_with(&log));
+            assert!(prompt.contains("Regressionstests"));
+            assert!(prompt.contains("Kein Release, Deployment, Push oder Ändern von Tags."));
+        }
+    }
+}
+
 #[test]
 fn completed_release_duration_is_visible_in_list_and_output() {
     let mut app = crate::tests::fixture();

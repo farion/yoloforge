@@ -177,7 +177,8 @@ internal fun MainActivity.write(
     method: String,
     path: String,
     body: JSONObject,
-    draftPath: String? = null
+    draftPath: String? = null,
+    initialChatPrompt: String? = null
 ) {
     if (!compatibleIntentSnapshot(false)) {
         toast(IncompatibleServer().message)
@@ -191,7 +192,7 @@ internal fun MainActivity.write(
         "YoloForge",
         "direct_start event=sent client=android command=" + body.getString("request_id") + " at_ms=" + System.currentTimeMillis()
     )
-    Outbox(vault).prepare(api(), method, path, body, draftPath)
+    Outbox(vault).prepare(api(), method, path, body, draftPath, initialChatPrompt = initialChatPrompt)
     if (path == "/v1/projects" || path.startsWith("/v1/projects/")) {
         val reason = if (path == "/v1/projects")
             "Das Projekt wird gerade angelegt."
