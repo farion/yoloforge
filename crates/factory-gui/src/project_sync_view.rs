@@ -903,11 +903,6 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-sync-repair-runner", row.id)),
                         button.as_ref().map_or((egui::Rect::NOTHING,false), |link| (link.rect,link.enabled()))));
                     if button.is_some_and(|link| link.clicked()) { request(app, project, state.revision, vec![row.id], None); }
-                } else if row.status==Status::Offline {
-                    if design::action_link(ui,crate::tr!("Runner verbinden"),design::offline(app.online)).is_some_and(|link| link.clicked()) {
-                        app.settings.page=Page::Infrastructure;
-                        app.active_tab=0;
-                    }
                 }
             })).inner;
             if response.clicked() {
@@ -1697,6 +1692,31 @@ mod tests {
             assert_eq!(occurrences(&frame(&mut app, size, vec![]), Progress::Submitting.reason()), 1,
                 "Only the progress message remains; unavailable actions are hidden");
             assert_eq!(app.settings.pending.len(), 1, "Do not duplicate an in-flight bulk repair");
+        }
+    }
+
+    #[test]
+    fn offline_runner_waits_for_runner_initiated_connection_without_connect_action() {
+        for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
+            for pending in [false, true] {
+                let mut app = fixture();
+                let project = app.settings.project.unwrap();
+                let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+                let runner = snapshot.runners[0].id;
+                snapshot.runners[0].connection = ConnectionState::Unreachable;
+                if pending {
+                    snapshot.project_sync.get_mut(&project).unwrap().repairs
+                        .insert(runner.to_string(), RequestId::new());
+                }
+                for _ in 0..3 {
+                    let output = frame(&mut app, size, vec![]);
+                    assert!(shows(&output, Status::Offline.runner_label()));
+                    assert!(!shows(&output, "Runner verbinden"));
+                    assert!(!shows(&output, "Connect runner"));
+                }
+                assert_eq!(app.page(), Page::Synchronization);
+                assert!(app.settings.pending.is_empty(), "Waiting for a runner must not send requests");
+            }
         }
     }
 
