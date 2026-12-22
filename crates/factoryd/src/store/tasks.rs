@@ -1177,6 +1177,22 @@ mod stopped_recovery_tests {
         assert!(!manual.contains("PROVIDER_INTERRUPTED_SUMMARY"),
             "Manual conversations must use the same technical-interruption policy");
     }
+
+    #[test]
+    fn stateless_stopped_recovery_uses_the_same_session_model_resolution_as_rework() {
+        // The resolver's decision table is tested in session_options. Bind both
+        // automatic admission paths to it so recovery cannot restore old pins.
+        let recovery = include_str!("tasks.rs")
+            .rsplit_once("\npub(super) fn continue_failed_agent(").unwrap().1
+            .split("\nfn retry_failed_inner(").next().unwrap();
+        let rework = include_str!("validation.rs")
+            .split("pub(super) fn dispatch(").nth(1).unwrap();
+        for admission in [recovery, rework] {
+            assert!(admission.contains("session_options::continuation_model(tx,"));
+            assert!(!admission.contains("models::ticket(tx,"));
+            assert!(admission.contains("Some(&model)"));
+        }
+    }
 }
 
 pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
@@ -1262,13 +1278,13 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
     {
         return Err(StoreError::WorkConflict);
     }
-    let pins = super::models::ticket(tx, ticket.id)?;
+    let model = super::session_options::continuation_model(tx, failed)?;
     let skills = super::skills::for_ticket(tx, ticket.id, ticket.project_id)?;
     let mcps = super::mcp::for_ticket(tx, ticket.id, ticket.project_id)?;
     let mut next = Store::enqueue_intent_recovery(tx, owner.id, &EnqueueCommand {
         request_id: RequestId::new(), expected_revision: owner.revision, kind: CommandKind::RunAgent,
         prompt: Some(INTENT_RECOVERY_PROMPT.into()),
-    }, failed.id, pins.as_ref().and_then(|m| m.implementer.as_ref()), (&skills, &mcps), &ticket.key)?;
+    }, failed.id, Some(&model), (&skills, &mcps), &ticket.key)?;
     if next.workspace_spec != failed.workspace_spec {
         return Err(StoreError::WorkConflict);
     }
