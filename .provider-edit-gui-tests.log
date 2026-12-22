@@ -1,0 +1,35 @@
+   Compiling factory-gui v0.2.132 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/4de0971a230f49eda63237f995789332/crates/factory-gui)
+    Finished `test` profile [unoptimized] target(s) in 18.37s
+     Running unittests src/main.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/8280713808931ea53dfe5359c61554bbf54c46fb5d2d9ba7fcd4375a8e743c2f/debug/deps/yoloforge_gui-82d7c1ee55220bdb)
+
+running 27 tests
+test model_settings::tests::copilot_is_available_as_a_direct_oauth_provider ... ok
+test model_settings::tests::claude_agent_catalog_status_enables_native_model_selection ... ok
+test model_settings::tests::defaults_conflict_only_reapplies_user_changed_fields ... ok
+test model_settings::tests::add_access_dialog_only_asks_for_a_name_and_keeps_it_on_close ... ok
+test model_settings::tests::checking_provider_preserves_sidebar_quota_across_frames ... ok
+test model_settings::tests::provider_edit_payload_only_replaces_explicitly_entered_credentials ... ok
+test model_settings::tests::claude_grants_advance_one_at_a_time_and_stop_after_a_concrete_error ... ok
+test model_settings::tests::first_login_opens_confirmation_then_default_models ... ok
+test model_settings::tests::provider_menu_shows_all_choices_at_full_width_without_scrolling ... ok
+test model_settings::tests::device_login_opens_browser_once_and_starts_waiting_automatically ... ok
+test model_settings::tests::claude_registration_completion_clears_form_and_displays_pending_provider ... ok
+test model_settings::tests::claude_saved_consent_without_catalog_can_be_saved_again ... ok
+test model_settings::tests::oauth_failure_is_shown_as_toast_not_as_inline_error ... ok
+test model_settings::tests::memorizer_and_merger_model_selections_are_visible_in_factory_and_project_settings ... ok
+test model_settings::tests::api_key_provider_draft_is_masked_and_never_persisted ... ok
+test model_settings::tests::default_model_and_project_settings_pin_save_to_the_bottom_right ... ok
+test model_settings::tests::connected_provider_remains_in_sidebar_when_quota_route_is_missing_or_empty ... ok
+test model_settings::tests::oauth_completion_journals_only_attempt_and_reconciles_after_restart ... ok
+test model_settings::tests::rejected_default_models_show_the_factory_reason ... ok
+test model_settings::tests::provider_trash_requires_confirmation ... ok
+test model_settings::tests::same_model_on_two_accounts_has_different_display_labels ... ok
+test model_settings::tests::claude_dialog_puts_consent_below_name_and_keeps_actions_outside_scroll_area ... ok
+test model_settings::tests::setup_wizard_blocks_claude_after_consent_query_failure_and_recovers ... ok
+test model_settings::tests::setup_wizard_hides_claude_default_until_factory_consent_is_active ... ok
+test model_settings::tests::provider_edit_keeps_failed_draft_and_actions_visible_and_validates_names ... ok
+test model_settings::tests::onboarding_reuses_key_and_oauth_completion_and_opens_only_the_first_project_wizard ... ok
+test model_settings::tests::provider_edit_dialog_updates_existing_access_without_requiring_secrets_or_login ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 946 filtered out; finished in 0.25s
+

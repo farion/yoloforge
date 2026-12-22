@@ -2,6 +2,40 @@ use super::*;
 use factory_protocol::models::*;
 use std::collections::HashSet;
 
+fn rename_model_access(settings: &mut FactoryModelSettings, alias: &str, name: &str) -> Result<()> {
+    if !crate::valid_text(name, 120) {
+        return Err(StoreError::Invalid("Ungültiger Name für den Modellzugang."));
+    }
+    if settings.accesses.iter().any(|a| a.id != alias && a.name.trim().to_lowercase() == name.to_lowercase()) {
+        return Err(StoreError::Invalid("Dieser Name ist bereits vergeben."));
+    }
+    settings.accesses.iter_mut().find(|a| a.id == alias).ok_or(StoreError::NotFound)?.name = name.into();
+    Ok(())
+}
+
+#[test]
+fn stateless_provider_rename_preserves_models_and_defaults_and_rejects_duplicate_names() {
+    let model = ModelSelection { access_id: "one".into(), model_id: "model".into() };
+    let mut settings = FactoryModelSettings {
+        revision: Revision(7), default_model: Some(model.clone()), roles: RoleModels::default(),
+        accesses: vec![
+            ModelAccess { id: "one".into(), name: "Arbeit".into(), models: vec!["model".into()], transports: Default::default() },
+            ModelAccess { id: "two".into(), name: "Privat".into(), models: vec!["other".into()], transports: Default::default() },
+        ],
+    };
+    let before = settings.clone();
+    rename_model_access(&mut settings, "one", "Arbeit").unwrap();
+    assert_eq!(settings, before);
+    rename_model_access(&mut settings, "one", "Neuer Name").unwrap();
+    let mut expected = before;
+    expected.accesses[0].name = "Neuer Name".into();
+    assert_eq!(settings, expected);
+    assert!(rename_model_access(&mut settings, "one", "pRiVaT").is_err());
+    assert!(rename_model_access(&mut settings, "missing", "Name").is_err());
+    assert!(rename_model_access(&mut settings, "one", "").is_err());
+    assert_eq!(settings, expected);
+}
+
 pub(super) fn factory(db: &Connection) -> Result<Option<FactoryModelSettings>> {
     let mut settings = super::catalog_storage::load_factory_models(db)?;
     if let Some(access) = settings.as_mut().and_then(|s| s.accesses.iter_mut().find(|a| a.id == CLAUDE_AGENT_ACCESS)) {
@@ -468,6 +502,27 @@ fn save_oauth_outcome(db: &Connection, access: &str, attempt: &str, result: &ser
 }
 
 impl Store {
+    pub(crate) fn update_model_access(&self, alias: &str, name: &str, credential: Option<&str>) -> Result<()> {
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut settings = factory(&tx)?.ok_or(StoreError::NotFound)?;
+        rename_model_access(&mut settings, alias, name)?;
+        if let Some(credential) = credential {
+            let old: String = tx.query_row("SELECT credential_id FROM model_access_bindings WHERE access_id=$1",
+                [alias], |r| r.get(0)).optional()?.ok_or(StoreError::NotFound)?;
+            tx.execute("UPDATE model_access_bindings SET credential_id=$2 WHERE access_id=$1",
+                params![alias, credential])?;
+            tx.execute("INSERT INTO model_credential_cleanup(credential_id)
+                SELECT $1 WHERE NOT EXISTS(SELECT 1 FROM model_access_bindings WHERE credential_id=$1)
+                ON CONFLICT DO NOTHING", [&old])?;
+        }
+        settings.revision.0 = settings.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
+        save_factory(&tx, &settings)?;
+        event(&tx, "models.factory_changed", "factory".into(), &settings)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub(crate) fn remove_model_access(&self, alias: &str) -> Result<(FactoryModelSettings, Option<String>)> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;

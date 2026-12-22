@@ -377,6 +377,124 @@ pub(crate) struct Connect {
     url: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Update {
+    name: String,
+    key: Option<String>,
+    url: Option<String>,
+}
+
+pub(crate) async fn update(
+    State(app): State<crate::App>,
+    Extension(principal): Extension<crate::Principal>,
+    gateway: Option<Extension<Gateway>>,
+    Path(alias): Path<String>,
+    Json(body): Json<Update>,
+) -> Response {
+    if principal.role != factory_core::DeviceRole::Admin {
+        return error(StatusCode::FORBIDDEN, "Nur Factory-Admins können Modellzugänge ändern.");
+    }
+    let name = body.name.trim().to_owned();
+    if !crate::valid_text(&name, 120) {
+        return error(StatusCode::BAD_REQUEST, "Ungültiger Name für den Modellzugang.");
+    }
+    // Renaming does not contact OpenCode or the provider and preserves OAuth.
+    if body.key.is_none() && body.url.is_none() {
+        return match tokio::task::spawn_blocking(move || app.store.update_model_access(&alias, &name, None)).await {
+            Ok(Ok(())) => private_json(json!({"connected":true})),
+            Ok(Err(err)) => crate::db_error(err, RequestId::new()),
+            Err(_) => crate::db_error(crate::store::StoreError::Internal, RequestId::new()),
+        };
+    }
+    let (gateway, store) = match login_context(app, principal, gateway) {
+        Ok(ctx) => ctx,
+        Err(response) => return response,
+    };
+    let Some(provider) = Provider::from_access_id(&alias) else {
+        return error(StatusCode::BAD_REQUEST, "Dieser Anbieter verwendet keinen API-Schlüssel.");
+    };
+    // Complete replacement independently of a disconnected desktop.
+    tokio::spawn(async move {
+        let Some(old) = gateway.binding(store.clone(), alias.clone()).await else {
+            return error(StatusCode::NOT_FOUND, "Modellzugang nicht gefunden.");
+        };
+        let previous = credential(&gateway, provider, &old).await;
+        let credential = match updated_credential(provider, previous, body.key, body.url) {
+            Ok(credential) => credential,
+            Err(message) => return error(StatusCode::BAD_REQUEST, message),
+        };
+        if let Err(response) = discover(&gateway, provider, &credential).await {
+            return response;
+        }
+        let id = RequestId::new().to_string();
+        let central = gateway.0.central.url.trim_end_matches('/');
+        let saved = gateway.0.client.post(format!("{central}/api/credential"))
+            .basic_auth("opencode", Some(&gateway.0.central.password))
+            .timeout(Duration::from_secs(5))
+            .json(&json!({"id":id,"integrationID":provider.integration(),"label":name,
+                "value":{"type":"key","key":credential.key,"metadata":{
+                    "endpoint":credential.endpoint,"customEndpoint":credential.custom}},"activate":false}))
+            .send().await.is_ok_and(|r| r.status().is_success());
+        if saved {
+            let binding = id.clone();
+            match tokio::task::spawn_blocking(move || store.update_model_access(&alias, &name, Some(&binding))).await {
+                Ok(Ok(())) => return private_json(json!({"connected":true})),
+                Ok(Err(err)) => {
+                    let _ = gateway.0.client.delete(format!("{central}/api/credential/{id}"))
+                        .basic_auth("opencode", Some(&gateway.0.central.password))
+                        .timeout(Duration::from_secs(5)).send().await;
+                    return crate::db_error(err, RequestId::new());
+                }
+                Err(_) => {}
+            }
+        }
+        let _ = gateway.0.client.delete(format!("{central}/api/credential/{id}"))
+            .basic_auth("opencode", Some(&gateway.0.central.password))
+            .timeout(Duration::from_secs(5)).send().await;
+        error(StatusCode::BAD_GATEWAY, "Der Modellzugang konnte nicht gespeichert werden.")
+    }).await.unwrap_or_else(|_| error(StatusCode::BAD_GATEWAY, "Der Modellzugang konnte nicht gespeichert werden."))
+}
+
+fn updated_credential(provider: Provider, previous: Option<KeyCredential>, key: Option<String>, url: Option<String>)
+    -> Result<KeyCredential, &'static str>
+{
+    let key = key.map(|s| s.trim().to_owned()).or_else(|| previous.as_ref().map(|c| c.key.clone()))
+        .ok_or("Gib den API-Schlüssel ein.")?;
+    if !valid_key(provider, &key) { return Err("Name oder API-Schlüssel ist ungültig."); }
+    let (endpoint, custom) = if let Some(url) = url {
+        if provider.endpoint_env().is_none() { return Err("Dieser Anbieter benötigt keine Server-URL."); }
+        (Some(normalize_endpoint(&url).ok_or("Gib eine gültige Server-URL ein.")?), true)
+    } else if provider.endpoint_env().is_some() {
+        let previous = previous.ok_or("Gib die Server-URL des Anbieters ein.")?;
+        (previous.endpoint, previous.custom)
+    } else { (None, false) };
+    Ok(KeyCredential { key, endpoint, custom })
+}
+
+#[test]
+fn stateless_provider_edit_preserves_omitted_credentials_and_validates_replacements() {
+    let previous = || Some(KeyCredential {
+        key: "stored-secret".into(), endpoint: Some("http://localhost:4000".into()), custom: true,
+    });
+    let kept = updated_credential(Provider::LiteLlm, previous(), None, None).unwrap();
+    assert_eq!(kept.key, "stored-secret");
+    assert_eq!(kept.endpoint.as_deref(), Some("http://localhost:4000"));
+    assert!(kept.custom);
+    let key = updated_credential(Provider::LiteLlm, previous(), Some("new-secret".into()), None).unwrap();
+    assert_eq!(key.key, "new-secret");
+    assert_eq!(key.endpoint, kept.endpoint);
+    let url = updated_credential(Provider::LiteLlm, previous(), None, Some("http://localhost:5000/v1".into())).unwrap();
+    assert_eq!(url.key, "stored-secret");
+    assert_eq!(url.endpoint.as_deref(), Some("http://localhost:5000"));
+    assert!(updated_credential(Provider::Gemini, previous(), Some("bad key".into()), None).is_err());
+    assert!(updated_credential(Provider::Gemini, previous(), Some("".into()), None).is_err());
+    assert!(updated_credential(Provider::Gemini, previous(), None, Some("https://example.com".into())).is_err());
+    assert!(updated_credential(Provider::LiteLlm, previous(), None, Some("file:///etc".into())).is_err());
+    assert!(updated_credential(Provider::Gemini, None, None, None).is_err());
+    assert!(serde_json::from_value::<Update>(json!({"name":"Arbeit","models":[]})).is_err());
+}
+
 pub(crate) async fn connect(
     State(app): State<crate::App>,
     Extension(principal): Extension<crate::Principal>,

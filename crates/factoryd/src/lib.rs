@@ -221,7 +221,7 @@ pub fn router_with_shutdown(
         .route("/v1/models/usage", get(model_routes::usage))
         .route(
             "/v1/model-settings/accesses/{access}",
-            axum::routing::delete(model_gateway::remove_access),
+            axum::routing::delete(model_gateway::remove_access).put(model_gateway::key_provider::update),
         )
         .route(
             "/v1/model-settings/accesses/{access}/status",
