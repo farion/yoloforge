@@ -227,6 +227,7 @@ pub(crate) fn import(path: &str, head: &str, bundle: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn apply(path: &str, head: &str, bundle: &Path) -> Result<(Option<String>,TargetPhase)> {
     import(path,head,bundle)?;
     advance(path,head)
@@ -306,12 +307,12 @@ pub(crate) fn acknowledge_submission(path: &str, scope: &str, oid: &str) -> Resu
     Ok(())
 }
 
-/// A clean, uploaded tip ahead of the Factory has nothing left to transfer.
-/// A newer/divergent Factory head still needs normal checkout reconciliation.
+/// A clean, uploaded tip has nothing left to transfer until the Factory
+/// includes it. A missing Factory head must first be downloaded for this check.
 pub(crate) fn awaiting_integration(path: &str, head: &str, commit: Option<&str>, scope: &str) -> Result<bool> {
     let Some(commit)=commit.filter(|commit|*commit!=head) else {return Ok(false);};
-    Ok(submitted(path,scope)?.as_deref()==Some(commit)
-        && git(Path::new(path),&["merge-base","--is-ancestor",head,commit]).is_ok())
+    Ok(submitted(path,scope)?.as_deref()==Some(commit) && contains(path,head)
+        && !git(Path::new(path),&["merge-base","--is-ancestor",commit,head]).is_ok())
 }
 pub(crate) fn bundle(path: &str, head: &str, oid: &str) -> Result<(tempfile::TempDir, PathBuf)> {
     ensure!(valid_git_oid(oid), "Ungültiger Commit");
@@ -360,7 +361,9 @@ mod tests {
         assert!(!awaiting_integration(path,&newer,Some(&local),scope).unwrap());
         git(root,&["checkout","-b","other",&base]).unwrap();
         let divergent=commit(root,"Divergent Factory");
-        assert!(!awaiting_integration(path,&divergent,Some(&local),scope).unwrap());
+        assert!(awaiting_integration(path,&divergent,Some(&local),scope).unwrap());
+        assert!(!awaiting_integration(path,&"f".repeat(40),Some(&local),scope).unwrap(),
+            "Missing Factory objects must be downloaded before deciding whether integration finished");
     }
 
     #[test]

@@ -2216,9 +2216,20 @@ async fn sync_checkout_with_quiet(client: &FactoryClient, copy: &crate::persiste
     }
     let path=copy.path.clone();
     let target=head.clone();
+    let submission_scope=desktop.map(|desktop|format!("{}/{desktop}",copy.project));
     let (lock,(commit,phase))=tokio::task::spawn_blocking(move || {
-        let result = if present {crate::personal_checkout::advance(&path,&target)}
-            else {crate::personal_checkout::apply(&path,&target,&bundle)};
+        let result = (|| -> anyhow::Result<_> {
+            if !present { crate::personal_checkout::import(&path,&target,&bundle)?; }
+            let (commit,phase,_)=crate::personal_checkout::local_phase(&path,&target)?;
+            if phase==project_sync::TargetPhase::Waiting {
+                if let Some(scope)=submission_scope.as_deref() {
+                    if crate::personal_checkout::awaiting_integration(&path,&target,commit.as_deref(),scope)? {
+                        return Ok((commit,project_sync::TargetPhase::Waiting));
+                    }
+                }
+            }
+            crate::personal_checkout::advance(&path,&target)
+        })();
         result.map(|state|(lock,state))
     }).await??;
     report.commit=commit;report.phase=phase;
@@ -2285,6 +2296,9 @@ mod local_sync_tests {
         };
         let head=commit("Factory");
         let local=commit("Local");
+        let tree=git(&["rev-parse",&format!("{head}^{{tree}}")]);
+        let divergent=git(&["-c","user.name=Test","-c","user.email=test@example.invalid",
+            "commit-tree",&tree,"-p",&head,"-m","Concurrent Factory changes"]);
         let project=ProjectId::new();let desktop=RequestId::new();
         crate::personal_checkout::acknowledge_submission(path,&format!("{project}/{desktop}"),&local).unwrap();
         let copy=crate::persistence::LocalCopy {import_existing:false,server:"http://127.0.0.1:1".into(),project,path:path.into()};
@@ -2292,11 +2306,13 @@ mod local_sync_tests {
         let (tx,rx)=mpsc::channel();
         let sender=Sender {tx,ctx:egui::Context::default(),generation:0};
         let mut quiet=crate::personal_checkout::QuietPeriod::default();
-        for force in [false,true] {
+        for (factory_head,force) in [
+            (&head,false),(&head,true),(&divergent,false),(&divergent,true),(&divergent,false),
+        ] {
             let mut report=project_sync::TargetReport {name:"Desktop".into(),path:path.into(),commit:None,
                 phase:project_sync::TargetPhase::Waiting,auto_submit_at_ms:None};
             assert!(sync_checkout_with_quiet(&client,&copy,&mut report,&sender,project_sync::CheckoutState {
-                head:Some(head.clone()),branch:"main".into(),conflicted:false},Some(desktop),&mut quiet,force).await.unwrap());
+                head:Some(factory_head.clone()),branch:"main".into(),conflicted:false},Some(desktop),&mut quiet,force).await.unwrap());
             assert_eq!(report.phase,project_sync::TargetPhase::Waiting);
             assert_eq!(report.commit.as_ref(),Some(&local));
             assert_eq!(report.auto_submit_at_ms,None);
@@ -2565,7 +2581,7 @@ mod local_sync_tests {
         let project=ProjectId::new();let desktop=RequestId::new();
         let worker=std::thread::spawn(move || {
             let mut uploads=0;
-            for _ in 0..4 {
+            for _ in 0..3 {
                 let (mut stream,_)=listener.accept().unwrap();
                 stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut bytes=Vec::new();let mut buffer=[0;8192];
