@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -30,6 +31,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
@@ -48,6 +50,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
@@ -126,13 +129,18 @@ internal fun ComposerBody(
                         stateDescription = state.blocked.orEmpty()
                         if (error != null) this.error(error)
                     }.onPreviewKeyEvent { key ->
-                        if (!submitOnEnter) return@onPreviewKeyEvent false
+                        if (!state.editable) return@onPreviewKeyEvent false
                         val event = key.nativeKeyEvent
                         val result = ComposerPolicy.key(
                             event.keyCode == android.view.KeyEvent.KEYCODE_ENTER, event.isCtrlPressed, event.isAltPressed,
                             event.isShiftPressed, event.isMetaPressed, event.action == android.view.KeyEvent.ACTION_DOWN,
-                            event.repeatCount, state.answering,
+                            event.repeatCount, state.answering, submitOnEnter,
                         )
+                        if (result.newline) field.edit {
+                            val start = selection.min
+                            replace(start, selection.max, "\n")
+                            selection = TextRange(start + 1)
+                        }
                         result.delivery?.let(send)
                         result.consumed
                     },
@@ -157,7 +165,9 @@ internal fun ComposerBody(
 @Composable
 internal fun ComposerActions(state: ComposerUiState, send: (String) -> Unit, attach: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    Row {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
         if (state.attachVisible) {
             IconButton(
                 onClick = attach, enabled = state.attachBlocked == null,
@@ -165,7 +175,7 @@ internal fun ComposerActions(state: ComposerUiState, send: (String) -> Unit, att
             ) { Icon(painterResource(R.drawable.ic_paperclip), state.attachLabel) }
         }
         Button(
-            onClick = { send("queue") }, enabled = state.blocked == null,
+            onClick = { send("queue") }, enabled = state.blocked == null, shape = FactoryControlShape,
             modifier = Modifier.semantics {
                 contentDescription = state.actionDescription
                 stateDescription = state.blocked.orEmpty()
