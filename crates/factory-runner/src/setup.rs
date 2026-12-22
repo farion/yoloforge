@@ -216,6 +216,15 @@ mod tests {
         assert_eq!(fs::read_to_string(checkout.join(".git")).unwrap(), "do not inspect or rewrite this Git state");
         assert_eq!(fs::read_to_string(checkout.join("dirty.txt")).unwrap(), "uncommitted work");
         assert_eq!(fs::read_to_string(checkout.join("opencode.json")).unwrap(), "{}");
+        // Even a historical Runner-managed folder must no longer impose main
+        // branch admission. It is just an existing directory, never Git work.
+        let old_main = dir.path().join(".project-main").join("project");
+        fs::create_dir_all(&old_main).unwrap();
+        fs::write(old_main.join(".git"), "not a readable Git repository").unwrap();
+        let mut historical = record.command.clone();
+        historical.workspace_spec.as_mut().unwrap().setup.as_mut().unwrap().repository_path =
+            old_main.to_str().unwrap().into();
+        assert!(workspace::chat_workspace(&historical).is_ok(), "The current branch is not a Chat prerequisite");
         record.agent = Some(serde_json::from_value(json!({
             "workspace":{"path":dir.path().join("factory-old-chat"),"branch":"factory/old-chat","base_commit":"old"},
             "endpoint":"http://127.0.0.1:1",

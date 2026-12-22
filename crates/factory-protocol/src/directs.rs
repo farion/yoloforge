@@ -7,25 +7,6 @@ pub const ROLE: &str = "direct";
 /// A Chat opens an existing directory, never a prepared Git worktree.
 pub const CHECKOUT_WORKSPACE: &str = "chat-existing-checkout";
 
-/// One main checkout per project in the selected Runner's own storage.
-/// Use portable separators: the Factory may run on Linux for a Windows Runner.
-pub fn runner_checkout(root: &str, project: ProjectId) -> String {
-    format!("{}/.project-main/{project}", root.trim_end_matches(['/', '\\']))
-}
-
-#[test]
-fn runner_main_checkout_paths_are_portable_and_project_scoped() {
-    let project = ProjectId::new();
-    for (root, expected) in [
-        (r#"C:\Runner\workspaces\"#, format!(r#"C:\Runner\workspaces/.project-main/{project}"#)),
-        ("/srv/runner/", format!("/srv/runner/.project-main/{project}")),
-        (r#"\\host\share\runner\"#, format!(r#"\\host\share\runner/.project-main/{project}"#)),
-    ] {
-        assert_eq!(runner_checkout(root, project), expected);
-        assert_ne!(runner_checkout(root, ProjectId::new()), expected);
-    }
-}
-
 pub fn is_chat(command: &RunnerCommand) -> bool {
     command.agent_spec.as_ref().is_some_and(|spec| spec.role == ROLE)
 }
@@ -33,6 +14,15 @@ pub fn is_chat(command: &RunnerCommand) -> bool {
 pub fn uses_checkout(command: &RunnerCommand) -> bool {
     command.workspace_spec.as_ref().is_some_and(|spec| spec.branch == CHECKOUT_WORKSPACE)
 }
+/// Emitted only before creating an execution/session or submitting a prompt.
+pub const DIRECTORY_START_FAILED: &str = "Chat konnte nicht starten; Projektordner nicht geöffnet: ";
+
+pub fn unsent_chat_turn(command: &RunnerCommand) -> bool {
+    is_chat(command) && command.state == CommandState::Failed
+        && matches!(&command.result, Some(CommandOutput::Agent { agent })
+            if agent.phase == AgentPhase::Failed && agent.summary.starts_with(DIRECTORY_START_FAILED))
+}
+
 pub const CAPABILITY: &str = "direct-sessions-v1";
 pub const INTENT_APPROVAL: &str = "factory_direct_intent";
 pub const FOLLOW_UP_CAPABILITY: &str = "direct-follow-up-intent-v1";

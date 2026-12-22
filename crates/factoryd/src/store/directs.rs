@@ -131,7 +131,7 @@ impl Store {
             }
             let mut pinned_mcps = None;
             if let Some(selection) = &body.selection {
-                validate_chat_runner(tx, &project, selection.runner_id, runner_supports_directs)?;
+                validate_chat_runner(&project, selection.runner_id, runner_supports_directs)?;
                 let model = match &selection.model {
                     Some(model) => Some(model.clone()),
                     None => super::models::role_selection(tx, project.id, "implementer")?,
@@ -572,19 +572,16 @@ fn busy(tx: &Transaction<'_>, direct: &Direct) -> Result<bool> {
     Ok(false)
 }
 
-pub(super) fn chat_workspace(db: &Connection, project: &Project, runner: RunnerId) -> Result<WorkspaceSpec> {
-    let root: Option<String> = db.query_row(
-        "SELECT workspace_path FROM runner_identities WHERE id=$1 AND NOT removed",
-        [runner.to_string()], |row| row.get(0)).optional()?.flatten();
-    root.as_deref().and_then(|root| logic::chat_workspace(project, runner, root))
-        .ok_or(StoreError::Invalid("Der gewählte Runner meldet kein absolutes Arbeitsverzeichnis. Runner aktualisieren und neu verbinden."))
+pub(super) fn chat_workspace(project: &Project, runner: RunnerId) -> Result<WorkspaceSpec> {
+    logic::chat_workspace(project, runner)
+        .ok_or(StoreError::Invalid("Für diesen Runner fehlt der vorhandene Projektordner. In den Projekteinstellungen einen absoluten lokalen Projektpfad zuordnen."))
 }
 
-fn validate_chat_runner(db: &Connection, project: &Project, runner: RunnerId, supports_chats: bool) -> Result<()> {
+fn validate_chat_runner(project: &Project, runner: RunnerId, supports_chats: bool) -> Result<()> {
     if !supports_chats {
         return Err(StoreError::Invalid("Runner does not support chats"));
     }
-    chat_workspace(db, project, runner)?;
+    chat_workspace(project, runner)?;
     Ok(())
 }
 
@@ -615,19 +612,21 @@ pub(super) fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn
     let owner = super::work::stream(tx, stream_id)?;
     let selection = direct.selection.as_ref().ok_or(StoreError::Internal)?;
     let mut previous = direct.root_command_id.and(direct.current_command_id);
-    // Cancelling before pickup/session creation leaves no predecessor execution
-    // to continue. Skip only those explicit facts, never infer from a phase,
-    // elapsed time, missing archive, or the absence of an assistant reply.
+    // Cancellation before session creation and explicit directory-start failures
+    // have no native execution to continue. Never infer that from an ordinary
+    // failure, elapsed time, missing archive or absence of an assistant reply.
     while let Some(id) = previous {
+        let prior = super::command_storage::load(tx, id)?;
         let absent = tx.query_row("SELECT EXISTS(SELECT 1 FROM cancelled_prompts_without_session WHERE command_id=$1)",
             [id.to_string()], |r|r.get::<_,bool>(0))?;
-        if !absent { break; }
-        previous = logic::predecessor_after_cancellation(&super::command_storage::load(tx,id)?,absent);
+        let next = logic::predecessor_after_unsent_turn(&prior, absent);
+        if next == Some(id) { break; }
+        previous = next;
     }
     if !direct.release_agent {
         if let Some(id) = previous {
             let project = super::relational::load_project(tx, direct.project_id)?;
-            let current = chat_workspace(tx, &project, owner.runner_id)?;
+            let current = chat_workspace(&project, owner.runner_id)?;
             if !logic::chat_can_continue(&super::command_storage::load(tx, id)?, &current) {
                 previous = None;
             }
@@ -1033,7 +1032,7 @@ fn validate_intent(intent: &DirectIntent) -> Result<()> {
 }
 
 #[test]
-fn stateless_chat_runner_selection_uses_runner_storage_without_changing_project_configuration() {
+fn stateless_chat_runner_selection_uses_project_directory_without_changing_configuration() {
     let source = RunnerId::new();
     let server = RunnerId::new();
     let checkout = std::env::temp_dir().join("laptop-project");
@@ -1043,17 +1042,15 @@ fn stateless_chat_runner_selection_uses_runner_storage_without_changing_project_
         "runner_bindings":{source.to_string():{"repository_path":checkout,"service_registration":""}}
     })).unwrap();
     let before = serde_json::to_value(&project).unwrap();
-    let local = logic::chat_workspace(&project, source, "C:/runner/workspaces").unwrap();
-    let remote = logic::chat_workspace(&project, server, "/srv/runner/workspaces").unwrap();
-    assert_eq!(local.setup.unwrap().repository_path, format!("C:/runner/workspaces/.project-main/{}",project.id));
-    let remote_path = remote.setup.unwrap().repository_path;
-    assert_eq!(remote_path, format!("/srv/runner/workspaces/.project-main/{}",project.id));
+    let local = logic::chat_workspace(&project, source).unwrap();
+    assert_eq!(Path::new(&local.setup.unwrap().repository_path), checkout);
+    assert!(logic::chat_workspace(&project, server).is_none(), "No implicit copy on another Runner");
     assert_eq!(serde_json::to_value(&project).unwrap(), before, "selection must not rewrite the source anchor");
     project.runner_bindings.clear();
-    assert_eq!(logic::chat_workspace(&project, server, "/srv/runner/workspaces").unwrap().setup.unwrap().repository_path, remote_path);
+    assert!(logic::chat_workspace(&project, source).is_none());
     project.mirrors.insert(server, ProjectMirror { path: "/server/personal-project".into() });
-    assert_eq!(logic::chat_workspace(&project, server, "/srv/runner/workspaces").unwrap().setup.unwrap().repository_path, remote_path,
-        "Personal copies must not redirect a Chat or become an execution prerequisite");
+    assert_eq!(logic::chat_workspace(&project, server).unwrap().setup.unwrap().repository_path, "/server/personal-project",
+        "The configured existing project directory is the Chat's execution directory");
     assert!(super::releases::checkout(&project, server).is_none(), "Chat paths must not change Release admission");
 }
 

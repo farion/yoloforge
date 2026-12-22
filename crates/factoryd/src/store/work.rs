@@ -746,7 +746,7 @@ impl Store {
         }
         let mut workspace_spec = if chat {
             let project = super::relational::load_project(tx, owner.project_id)?;
-            Some(super::directs::chat_workspace(tx, &project, owner.runner_id)?)
+            Some(super::directs::chat_workspace(&project, owner.runner_id)?)
         } else if let Some(workspace) = reviewed_workspace {
             Some(workspace.clone())
         } else if matches!(

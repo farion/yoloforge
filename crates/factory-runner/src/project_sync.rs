@@ -16,49 +16,6 @@ pub(crate) fn repo(root: &Path, id: ProjectId) -> PathBuf {
     root.join(".project-sync").join(id.to_string())
 }
 
-pub(crate) fn main_checkout(root: &Path, id: ProjectId) -> PathBuf {
-    root.join(".project-main").join(id.to_string())
-}
-
-/// Runner storage maintenance, independent of Chat admission/execution. A
-/// project has one ordinary main checkout, never one worktree per conversation.
-fn maintain_main_checkout(root: &Path, project: ProjectId, branch: &str, head: &str) -> Result<()> {
-    let cache = repo(root, project);
-    let directory = main_checkout(root, project);
-    let parent = directory.parent().context("Runner project directory missing")?;
-    factory_platform::private_dir(parent)?;
-    ensure!(fs::canonicalize(parent)? == parent, "Runner project directory changed");
-    if !directory.exists() {
-        let stage = tempfile::Builder::new().prefix(".prepare-").tempdir_in(parent)?;
-        git_bulk(parent, &["clone", "--no-hardlinks", "--no-checkout", "--",
-            &git_path(&cache)?, &git_path(stage.path())?])?;
-        git(stage.path(), &["config", "core.hooksPath", "/dev/null"])?;
-        git(stage.path(), &["checkout", "-B", branch, head])?;
-        factory_platform::rename_noreplace(stage.path(), &directory)?;
-        factory_platform::sync_dir(parent)?;
-    }
-    ensure!(fs::canonicalize(&directory)? == directory && directory.join(".git").is_dir(),
-        "Runner main checkout path is occupied or changed; existing files remain untouched");
-    let origin = git(&directory, &["config", "--get", "remote.origin.url"])?;
-    ensure!(fs::canonicalize(&origin)? == cache,
-        "Runner main checkout belongs to another repository; existing files remain untouched");
-    if tip(&directory, head).is_none() {
-        fetch(&directory, &cache, head)?;
-    }
-    git(&directory, &["update-ref", &format!("refs/remotes/factory/{branch}"), head])?;
-    // A conversation may have made small edits. Neither sync nor another Chat
-    // may switch its branch, reset its index, or overwrite those files.
-    if git(&directory, &["symbolic-ref", "--short", "HEAD"])? == branch
-        && git(&directory, &["status", "--porcelain=v1", "--untracked-files=all"])?.is_empty()
-        && tip(&directory, "HEAD").as_deref() != Some(head)
-        && git(&directory, &["merge-base", "--is-ancestor", "HEAD", head]).is_ok()
-    {
-        git(&directory, &["-c", "merge.autoStash=false", "-c", "submodule.recurse=false",
-            "merge", "--ff-only", "--no-overwrite-ignore", head])?;
-    }
-    Ok(())
-}
-
 const APPLIED: &str = "refs/factory/synced-base";
 
 pub(crate) fn init(path: &Path, oid: &str) -> Result<()> {
@@ -568,8 +525,6 @@ async fn apply_base(client: &FactoryClient, runner: RunnerId, reg: RegistrationI
         if let Some((_, path)) = &bundle { import(cache, head, path)?; }
         pin_sync_commit(cache, head)?;
         align_cache(cache, &p.branch, head, current, applied, current)?;
-        maintain_main_checkout(cache.parent().and_then(Path::parent).context("Runner storage root missing")?,
-            p.id, &p.branch, head)?;
         Ok(())
     })?;
     // A ready cache is not proof that the user's main was updated.
@@ -620,7 +575,8 @@ mod tests {
         project_inner(&client,runner,&root,registration,spec,&root.join("journal")).await.unwrap();
         assert_eq!(acknowledgements.load(Ordering::SeqCst),1);
         assert_eq!(unexpected.load(Ordering::SeqCst),0,"Installing the Factory must not require its new endpoints");
-        assert_eq!(tip(&main_checkout(&root,project),"HEAD").as_ref(),Some(&head));
+        assert_eq!(tip(&cache, "refs/heads/main").as_ref(), Some(&head));
+        assert!(!root.join(".project-main").exists(), "Sync must not create additional Chat copies");
         server.abort();
     }
 
@@ -863,80 +819,6 @@ mod tests {
         git(path, &["add", "--", name]).unwrap();
         git(path, &["commit", "-m", name]).unwrap();
         tip(path, "HEAD").unwrap()
-    }
-
-    #[test]
-    fn runner_main_checkout_is_shared_by_chats_and_never_uses_personal_copies_or_worktrees() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().canonicalize().unwrap();
-        let source = root.join("personal");
-        let first = checkout(&source);
-        let project = ProjectId::new();
-        let cache = repo(&root, project);
-        init(&cache, &first).unwrap();
-        fetch(&cache, &source, &first).unwrap();
-        let directory = main_checkout(&root, project);
-        let personal_head = tip(&source, "HEAD");
-        fs::write(source.join("private"), "personal draft\n").unwrap();
-
-        maintain_main_checkout(&root, project, "main", &first).unwrap();
-        assert!(directory.join(".git").is_dir(), "An ordinary main checkout, not a linked worktree");
-        assert_eq!(git(&directory, &["symbolic-ref", "--short", "HEAD"]).unwrap(), "main");
-        assert_eq!(tip(&directory, "HEAD"), Some(first.clone()));
-        assert!(!directory.join("private").exists());
-        assert_eq!(factory_protocol::directs::runner_checkout(&git_path(&root).unwrap(), project),
-            git_path(&directory).unwrap());
-        let runner = RunnerId::new();
-        let command: RunnerCommand = serde_json::from_value(serde_json::json!({
-            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
-            "ownership_epoch":1,"kind":"run_agent","state":"pending","created_unix_ms":1,
-            "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"hello","profile":ExecutionProfile::default()},
-            "workspace_spec":{"project_id":project,"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
-                "base_branch":"main","setup":{"runner_id":runner,"repository_source":"",
-                    "repository_path":git_path(&directory).unwrap(),"service_registration":""}}
-        })).unwrap();
-        let workspace = crate::workspace::chat_workspace(&command).unwrap();
-        assert_eq!(workspace.path, git_path(&directory).unwrap());
-        assert!(workspace.base_commit.is_empty(), "Chat binding must not produce a Git snapshot");
-
-        let second = commit_file(&source, "second", "confirmed\n");
-        fetch(&cache, &source, &second).unwrap();
-        maintain_main_checkout(&root, project, "main", &second).unwrap();
-        assert_eq!(tip(&directory, "HEAD"), Some(second.clone()), "Clean main follows confirmed Factory main");
-        fs::write(directory.join("base"), "staged\n").unwrap();
-        git(&directory, &["add", "base"]).unwrap();
-        fs::write(directory.join("base"), "chat draft\n").unwrap();
-        fs::write(directory.join("untracked"), "keep\n").unwrap();
-        let index = git(&directory, &["diff", "--cached"]).unwrap();
-        let third = commit_file(&source, "third", "new confirmed\n");
-        fetch(&cache, &source, &third).unwrap();
-        for _ in 0..2 {
-            maintain_main_checkout(&root, project, "main", &third).unwrap();
-            assert_eq!(tip(&directory, "HEAD"), Some(second.clone()));
-            assert_eq!(tip(&directory, "refs/remotes/factory/main"), Some(third.clone()));
-            assert_eq!(git(&directory, &["diff", "--cached"]).unwrap(), index);
-            assert_eq!(fs::read(directory.join("base")).unwrap(), b"chat draft\n");
-            assert_eq!(fs::read(directory.join("untracked")).unwrap(), b"keep\n");
-        }
-        assert_ne!(tip(&source, "HEAD"), personal_head);
-        assert_eq!(fs::read(source.join("private")).unwrap(), b"personal draft\n");
-        assert!(!root.join("worktrees").exists());
-        git(&directory, &["symbolic-ref", "HEAD", "refs/heads/other"]).unwrap();
-        assert!(crate::workspace::chat_workspace(&command).unwrap_err().to_string().contains("nicht auf main"));
-        assert_eq!(fs::read(directory.join("base")).unwrap(), b"chat draft\n");
-    }
-
-    #[test]
-    fn runner_main_checkout_never_adopts_an_occupied_directory() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().canonicalize().unwrap();
-        let project = ProjectId::new();
-        let directory = main_checkout(&root, project);
-        fs::create_dir_all(&directory).unwrap();
-        fs::write(directory.join("keep"), "existing\n").unwrap();
-        assert!(maintain_main_checkout(&root, project, "main", &"a".repeat(40)).is_err());
-        assert_eq!(fs::read(directory.join("keep")).unwrap(), b"existing\n");
-        assert!(!directory.join(".git").exists());
     }
 
     #[test]
@@ -1569,7 +1451,6 @@ async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: 
         let mut paths = Vec::new();
         for project in &projects {
             paths.extend(project.local.iter().chain(&project.personal).map(PathBuf::from));
-            paths.push(main_checkout(&root,project.id));
             if project.legacy.is_some() {
                 if let Some(path) = tokio::task::block_in_place(||legacy(&root, project, args.id, journal, client.base_url()))? {
                     paths.push(path);

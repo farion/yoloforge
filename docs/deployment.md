@@ -87,13 +87,14 @@ Speicherfehler; der Runner versucht nur die Rückführung erneut, nie das Skript
 
 Ein neuer Chat auf einem ausdrücklich gewählten Runner benötigt keine frische
 Sync-Quittung des automatischen Schedulers und keinen `PrepareWorkspace`-Auftrag.
-Er verwendet die gemeinsame Main-Arbeitskopie des Projekts unter
-`<Runner-Arbeitsverzeichnis>/.project-main/<Projekt-ID>`, nicht eine persönliche
-GUI-Kopie oder einen Chat-Worktree. Die unabhängige Projektsynchronisierung
-richtet diese normale Arbeitskopie ein und aktualisiert saubere Main-Stände
-per Fast-forward. Vorhandene Änderungen werden nicht zurückgesetzt.
-Ein bereits gespeicherter Prompt startet automatisch, sobald die Arbeitskopie
-bereitsteht. Die automatische Intent-Zuteilung behält ihre bisherigen
+Er verwendet direkt den vorhandenen Projektordner aus der Zuordnung des gewählten
+Runners (lokaler Projektpfad, Projektkopie oder lokales Projekt-Setup), nicht einen
+Chat-Worktree oder eine zusätzlich erzeugte Runner-Arbeitskopie. Aktueller Branch,
+Index und vorhandene Änderungen bleiben unangetastet. Der Start hängt weder vom
+Runner-Speicherverzeichnis noch von einer Main-Branch-Prüfung ab. Fehlt ein
+zugeordneter Projektordner, wird dies konkret als Konfigurations- bzw.
+Verzeichnisfehler gemeldet, ohne Endlosschleife.
+Die automatische Intent-Zuteilung behält ihre bisherigen
 Sync-Prüfungen. Factory und Runner gemeinsam aktualisieren; Desktop und Android
 verwenden denselben API-Ablauf.
 

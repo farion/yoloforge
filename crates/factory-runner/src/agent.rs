@@ -650,6 +650,15 @@ async fn advance_with_startup(journal: &Journal, record: &mut Record, args: &Arg
     }
     // Historical MCP retry deadlines never hold a saved user message.
     if let Some(execution) = record.agent.as_mut() { execution.mcp_retry_after_ms = 0; }
+    // A missing local directory is a concrete start failure, not a transient
+    // observation error. Report it before OpenCode startup, without creating
+    // another checkout or endlessly replaying the accepted command.
+    if record.agent.is_none() && factory_protocol::directs::is_chat(&command) {
+        if let Err(error) = crate::workspace::chat_workspace(&command) {
+            return Ok(progress(&command, AgentPhase::Failed,
+                format!("{}{error:#}", factory_protocol::directs::DIRECTORY_START_FAILED)));
+        }
+    }
     if !args.allows_local_models() && command.agent_spec.as_ref().is_some_and(|spec|
         spec.profile.provider_id == factory_protocol::models::CLAUDE_AGENT_ACCESS) {
         return Ok(progress(&command, AgentPhase::Failed, "Claude Agent requires a local Runner without container containment"));
@@ -711,6 +720,10 @@ async fn advance_with_startup(journal: &Journal, record: &mut Record, args: &Arg
             Ok(workspace) => workspace,
             Err(error) => {
                 eprintln!("Workspace verification for {} failed: {error:#}", command.id);
+                if factory_protocol::directs::is_chat(&command) {
+                    return Ok(progress(&command, AgentPhase::Failed,
+                        format!("{}{error:#}", factory_protocol::directs::DIRECTORY_START_FAILED)));
+                }
                 if command.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE) {
                     return Ok(progress(&command, AgentPhase::Failed, &format!("Merger konnte nicht starten: {error}")));
                 }
@@ -2763,6 +2776,35 @@ mod tests {
         assert!(!continuation_permission_upgrade(&spec, &[], &[], old.as_ref()));
         spec.continuation = None;
         assert!(!continuation_permission_upgrade(&spec, &[], &[], None));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn chat_directory_errors_are_terminal_before_native_startup_for_new_and_accepted_prompts() {
+        use clap::Parser;
+        let dir = tempfile::tempdir().unwrap();
+        let runner = RunnerId::new();
+        let missing = dir.path().join("missing-project");
+        let journal = Journal::open(&dir.path().join("journal"), "http://127.0.0.1:1", runner).unwrap();
+        // No service registration: the directory failure must not be hidden
+        // behind OpenCode readiness, Factory preparation or a retry loop.
+        let args = Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test"]).unwrap();
+        for state in ["pending", "accepted"] {
+            let command: RunnerCommand = serde_json::from_value(json!({
+                "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+                "ownership_epoch":1,"kind":"run_agent","state":state,"created_unix_ms":1,
+                "workspace_spec":{"project_id":ProjectId::new(),"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
+                    "base_branch":"main","setup":{"runner_id":runner,"repository_source":"",
+                        "repository_path":missing,"service_registration":""}},
+                "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"hello","profile":ExecutionProfile::default()}
+            })).unwrap();
+            let mut record = journal.receive(command).unwrap();
+            let failed = step(&journal, &mut record, &args, None).await.unwrap();
+            assert_eq!(failed.phase, AgentPhase::Failed);
+            assert!(failed.summary.contains("missing-project"), "Report the actual inaccessible directory");
+            assert!(record.agent.is_none(), "No session or prompt may have been attempted");
+            assert!(!missing.exists(), "Never create a replacement checkout");
+            assert!(!crate::workspace::has_plan(&journal, &record.command).unwrap());
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

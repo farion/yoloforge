@@ -9,11 +9,18 @@ pub(in crate::store) fn validate_follow_up(with_changes: bool) -> Result<(), &'s
 }
 
 pub(in crate::store) fn chat_workspace(project: &factory_core::Project,
-    runner: factory_core::RunnerId, root: &str) -> Option<factory_core::WorkspaceSpec> {
-    if !super::super::work::absolute_runner_path(root) { return None; }
-    // Personal copies and legacy repository sources are not Runner workspaces.
-    // Resolve from the registered Runner root, including across OS boundaries.
-    let path = factory_protocol::directs::runner_checkout(root, project.id);
+    runner: factory_core::RunnerId) -> Option<factory_core::WorkspaceSpec> {
+    // A Chat uses the configured project directory on this host, not a copy
+    // derived from Runner storage. Never borrow another Runner's local paths.
+    let setup = project.setup.as_ref().filter(|setup| setup.runner_id == runner);
+    let binding = project.runner_bindings.get(&runner);
+    let path = binding.map(|binding| binding.repository_path.as_str()).filter(|path| !path.is_empty())
+        .or_else(|| project.mirrors.get(&runner).map(|mirror| mirror.path.as_str()))
+        .or_else(|| setup.map(|setup| setup.repository_path.as_str()).filter(|path| !path.is_empty()))
+        .or_else(|| setup.map(|setup| setup.repository_source.as_str())
+            .filter(|path| super::super::work::absolute_runner_path(path)))
+        .or_else(|| setup.map(|_| project.repository.as_str()))?;
+    if !super::super::work::absolute_runner_path(path) { return None; }
     Some(factory_core::WorkspaceSpec {
         project_id: project.id,
         branch: factory_protocol::directs::CHECKOUT_WORKSPACE.into(),
@@ -22,7 +29,7 @@ pub(in crate::store) fn chat_workspace(project: &factory_core::Project,
         target_git: None,
         setup: Some(factory_core::ProjectSetup {
             runner_id: runner, repository_source: String::new(),
-            repository_path: path,
+            repository_path: path.into(),
             service_registration: String::new(),
             harness: None,
         }),
@@ -38,8 +45,8 @@ pub(in crate::store) fn chat_can_continue(previous: &RunnerCommand, current: &fa
                     prior.runner_id == current.runner_id && prior.repository_path == current.repository_path))
 }
 
-pub(in crate::store) fn predecessor_after_cancellation(command: &RunnerCommand, without_session: bool) -> Option<factory_core::CommandId> {
-    if without_session {
+pub(in crate::store) fn predecessor_after_unsent_turn(command: &RunnerCommand, cancelled_without_session: bool) -> Option<factory_core::CommandId> {
+    if cancelled_without_session || factory_protocol::directs::unsent_chat_turn(command) {
         command.agent_spec.as_ref().and_then(|spec|spec.continuation.as_ref()).map(|c|c.previous_command_id)
     } else {Some(command.id)}
 }
@@ -81,16 +88,39 @@ fn stateless_queued_chat_prompts_skip_only_cancelled_predecessors_without_a_sess
         "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"cancelled",
             "profile":ExecutionProfile::default()}
     })).unwrap();
-    assert_eq!(predecessor_after_cancellation(&command,true),None,
+    assert_eq!(predecessor_after_unsent_turn(&command,true),None,
         "The next queued prompt starts its own session when the first prompt was cancelled before startup");
-    assert_eq!(predecessor_after_cancellation(&command,false),Some(command.id),
+    assert_eq!(predecessor_after_unsent_turn(&command,false),Some(command.id),
         "Never discard an existing native conversation based on a failure phase");
     let previous = CommandId::new();
     command.agent_spec.as_mut().unwrap().continuation=Some(SessionContinuation {
         root_command_id:previous,previous_command_id:previous,
     });
-    assert_eq!(predecessor_after_cancellation(&command,true),Some(previous),
+    assert_eq!(predecessor_after_unsent_turn(&command,true),Some(previous),
         "A cancelled unsent continuation cannot become a missing journal prerequisite");
+}
+
+#[test]
+fn stateless_chat_retries_after_directory_failure_without_continuing_a_missing_session() {
+    use factory_core::{AgentPhase, CommandOutput, CommandId, RunnerId, StreamId};
+    let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+        "ownership_epoch":1,"kind":"run_agent","state":"failed","created_unix_ms":1,
+        "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"hello",
+            "profile":factory_core::ExecutionProfile::default()}
+    })).unwrap();
+    command.result = Some(CommandOutput::Agent { agent: factory_core::AgentProgress {
+        session_id: command.session_id(), message_id: factory_core::agent_message_id(command.id),
+        phase: AgentPhase::Failed,
+        summary: format!("{}missing-project", factory_protocol::directs::DIRECTORY_START_FAILED),
+    }});
+    assert!(factory_protocol::directs::unsent_chat_turn(&command));
+    assert_eq!(predecessor_after_unsent_turn(&command, false), None);
+    if let Some(CommandOutput::Agent { agent }) = command.result.as_mut() {
+        agent.summary = "Native model call failed".into();
+    }
+    assert!(!factory_protocol::directs::unsent_chat_turn(&command), "Ordinary failures must retain their native session");
+    assert_eq!(predecessor_after_unsent_turn(&command, false), Some(command.id));
 }
 
 #[test]
@@ -120,27 +150,25 @@ fn stateless_chat_continues_only_in_the_current_project_checkout() {
 fn stateless_chat_uses_existing_checkout_without_git_artifacts_or_harness_writes() {
     use factory_core::{Project, ProjectId, RunnerId};
     let runner = RunnerId::new();
-    let root = "C:/runner/workspaces";
     let project: Project = serde_json::from_value(serde_json::json!({
         "id":ProjectId::new(),"revision":1,"name":"Chat","repository":"factory:managed",
         "base_branch":"main","created_unix_ms":1,
         "runner_bindings":{runner.to_string():{"repository_path":"C:/personal/checkout","service_registration":""}}
     })).unwrap();
-    let spec = chat_workspace(&project, runner, root).unwrap();
+    let spec = chat_workspace(&project, runner).unwrap();
     assert_eq!(spec.branch, factory_protocol::directs::CHECKOUT_WORKSPACE);
     assert!(spec.checkpoint.is_none());
     assert!(spec.target_git.is_none());
     let setup = spec.setup.unwrap();
-    assert_eq!(setup.repository_path, factory_protocol::directs::runner_checkout(root, project.id));
+    assert_eq!(setup.repository_path, "C:/personal/checkout");
     assert!(setup.repository_source.is_empty(), "Chat must not fetch a synchronized snapshot");
     assert!(setup.harness.is_none(), "Chat must not write a generated config into the user's checkout");
-    assert!(chat_workspace(&project, runner, "relative/root").is_none());
     assert!(validate_follow_up(false).is_ok());
     assert!(validate_follow_up(true).is_err(), "A follow-up cannot import a Chat Git snapshot");
 }
 
 #[test]
-fn stateless_chat_resolves_only_the_selected_runners_main_checkout_without_personal_bindings() {
+fn stateless_chat_resolves_existing_project_paths_on_the_selected_runner_only() {
     use factory_core::{Project, ProjectId, RunnerId};
     let runner = RunnerId::new();
     let other = RunnerId::new();
@@ -152,42 +180,47 @@ fn stateless_chat_resolves_only_the_selected_runners_main_checkout_without_perso
             "repository_path":"/other/checkout","service_registration":"other-service"}
     })).unwrap();
     let before = project.clone();
-    let root = r"C:\Runner\workspaces";
-    let expected = factory_protocol::directs::runner_checkout(root, project.id);
-    let workspace = chat_workspace(&project, runner, root).unwrap();
+    let workspace = chat_workspace(&project, runner).unwrap();
     let setup = workspace.setup.unwrap();
-    assert_eq!(setup.repository_path, expected);
+    assert_eq!(setup.repository_path, "C:/users/project");
     assert!(setup.service_registration.is_empty());
     assert!(setup.repository_source.is_empty());
     assert!(setup.harness.is_none());
     assert_eq!(project, before, "Chat resolution must not modify project configuration");
-    assert!(chat_workspace(&project, runner, "").is_none());
 
     project.runner_bindings.insert(runner, factory_core::ProjectLocation {
         repository_path: "/explicit/checkout".into(), service_registration: "native-service".into(),
     });
-    assert_eq!(chat_workspace(&project, runner, root).unwrap().setup.unwrap().repository_path, expected);
+    assert_eq!(chat_workspace(&project, runner).unwrap().setup.unwrap().repository_path, "/explicit/checkout");
+    project.runner_bindings.get_mut(&runner).unwrap().repository_path = "relative/project".into();
+    assert!(chat_workspace(&project, runner).is_none(), "Invalid explicit paths cannot silently select another directory");
     project.runner_bindings.get_mut(&runner).unwrap().repository_path.clear();
-    assert_eq!(chat_workspace(&project, runner, root).unwrap().setup.unwrap().repository_path, expected);
+    assert_eq!(chat_workspace(&project, runner).unwrap().setup.unwrap().repository_path, "C:/users/project");
     project.runner_bindings.clear();
     project.mirrors.clear();
-    assert_eq!(chat_workspace(&project, runner, root).unwrap().setup.unwrap().repository_path, expected);
+    assert!(chat_workspace(&project, runner).is_none(), "Never use another Runner's setup or create a copy");
+    assert_eq!(chat_workspace(&project, other).unwrap().setup.unwrap().repository_path, "/other/checkout");
 
     project.setup.as_mut().unwrap().runner_id = runner;
-    assert_eq!(chat_workspace(&project, runner, root).unwrap().setup.unwrap().repository_path, expected);
+    assert_eq!(chat_workspace(&project, runner).unwrap().setup.unwrap().repository_path, "/other/checkout");
     project.setup.as_mut().unwrap().repository_path.clear();
-    let setup = chat_workspace(&project, runner, root).unwrap().setup.unwrap();
-    assert_eq!(setup.repository_path, expected);
+    let setup = chat_workspace(&project, runner).unwrap().setup.unwrap();
+    assert_eq!(setup.repository_path, "/other/source");
     assert!(setup.service_registration.is_empty());
     project.setup.as_mut().unwrap().repository_source = "https://example.invalid/repo.git".into();
-    assert_eq!(chat_workspace(&project, runner, root).unwrap().setup.unwrap().repository_path, expected);
+    assert!(chat_workspace(&project, runner).is_none(), "A URL is not an existing project directory");
     project.repository = "/legacy/project".into();
-    assert_eq!(chat_workspace(&project, runner, root).unwrap().setup.unwrap().repository_path, expected);
+    assert_eq!(chat_workspace(&project, runner).unwrap().setup.unwrap().repository_path, "/legacy/project");
     project.mirrors.insert(runner, factory_core::ProjectMirror { path: "relative/project".into() });
-    assert_eq!(chat_workspace(&project, runner, root).unwrap().setup.unwrap().repository_path, expected);
-    let linux = chat_workspace(&project, other, "/srv/runner/").unwrap();
-    assert_eq!(linux.setup.unwrap().repository_path, format!("/srv/runner/.project-main/{}", project.id));
-    assert_ne!(factory_protocol::directs::runner_checkout(root, ProjectId::new()), expected);
+    assert!(chat_workspace(&project, runner).is_none());
+    assert!(chat_workspace(&project, other).is_none(), "Local paths cannot cross Runner boundaries");
+    project.setup = None;
+    project.mirrors.clear();
+    project.runner_bindings.insert(runner, factory_core::ProjectLocation {
+        repository_path: r"\\?\C:\Users\project".into(), service_registration: String::new(),
+    });
+    assert_eq!(chat_workspace(&project, runner).unwrap().setup.unwrap().repository_path, r"\\?\C:\Users\project",
+        "Windows paths must be passed through, never joined to portable Runner storage paths");
 }
 
 pub(in crate::store) fn turn_prompt(user_prompt: &str) -> String {
