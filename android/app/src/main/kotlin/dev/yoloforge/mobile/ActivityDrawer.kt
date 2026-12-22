@@ -133,18 +133,7 @@ internal fun MainActivity.openFlyout() {
         FactoryStyle.BLUE, Runnable { projectAgents() }).apply { item = item.copy(blocked = projectBlocker) }
     renderAgentCount(snapshot!!.optJSONObject("_navigation"))
     if (project != null) {
-        val agentProject = projectId!!
-        val roles = listOf("orchestrator", "memorizer", "supervisor").mapNotNull { key -> PROJECT_AGENTS.firstOrNull { it?.key == key } }
-        agentsMenuActions = AgentNavigationView(this).apply {
-            agents = listOf(NavigationAgent("Integrator", R.drawable.ic_plugs_connected)) +
-                roles.map { NavigationAgent(requireNotNull(it.name), it.icon) }
-            val actions = listOf<() -> Unit>({ projectMerger(agentProject) }) +
-                roles.map { role -> { openNavigationAgent(agentProject, role) } }
-            open = { index -> actions[index]() }
-        }
-        rows.addView(agentsMenuActions, LinearLayout.LayoutParams(-1, -2))
-        renderAgentsMenu(agentsMenuActions!!, projectId, null)
-        refreshProjectMenu(agentsMenuActions!!, projectId)
+        refreshProjectMenu(agentsMenuRow!!, projectId)
     }
     sectionLabel(rows, "FACTORY", separated = true)
     navigationRow(rows, R.drawable.ic_hard_drives, "Infrastructure", selected == Section.INFRASTRUCTURE,

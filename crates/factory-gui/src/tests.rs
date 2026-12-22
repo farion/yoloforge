@@ -5222,33 +5222,26 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
 fn agent_navigation_activity_tracks_each_role_and_ignores_waiting_sessions() {
     use factory_protocol::project_agents::{AgentSession, ProjectAgents};
     let mut app = fixture();
-    let ctx = app.backend.context().clone();
+    let project = app.settings.project.unwrap();
+    let roles = ["merger", "orchestrator", "memorizer", "supervisor"];
     for (state, expected) in [("accepted", true), ("finalizing", true),
         ("pending", false), ("waiting_input", false), ("succeeded", false), ("failed", false)] {
-        for role in crate::project_agents::NAVIGATION_ROLES {
+        for role in roles {
             let root = CommandId::new();
             crate::project_agents::set_test_data(&mut app, ProjectAgents {
                 sessions: vec![AgentSession { role: role.into(), root, latest: root,
                     state: state.into(), created_unix_ms: 1 }], ..Default::default()
             });
-            let _ = ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    let activity = crate::project_agents::navigation_working(&mut app, ui);
-                    assert_eq!(activity, crate::project_agents::NAVIGATION_ROLES.map(|r| expected && role == r));
-                });
-            });
+            assert_eq!(roles.map(|r| crate::project_agents::navigation_role_working(&app, project, r)),
+                roles.map(|r| expected && role == r));
         }
     }
     app.online = false;
-    let _ = ctx.run(egui::RawInput::default(), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            assert_eq!(crate::project_agents::navigation_working(&mut app, ui), [false; 4]);
-        });
-    });
+    assert_eq!(roles.map(|r| crate::project_agents::navigation_role_working(&app, project, r)), [false; 4]);
 }
 
 #[test]
-fn agent_navigation_excludes_engineer_and_opens_integrator_without_switching_the_page() {
+fn agent_navigation_has_no_role_shortcuts_and_keeps_agents_page_accessible() {
     use factory_protocol::directs::{Direct, DirectState};
     use factory_protocol::project_agents::{AgentSession, ProjectAgents};
     let mut app = fixture();
@@ -5269,47 +5262,16 @@ fn agent_navigation_excludes_engineer_and_opens_integrator_without_switching_the
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 750.0))),
         events, ..Default::default()
     }, |ctx| app.draw_shell(ctx));
-    let frame = draw(&mut app, vec![]);
+    let _ = draw(&mut app, vec![]);
     let agents: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-project-navigation", Page::ProjectActivity)))).unwrap();
     let sync: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-project-navigation", Page::Synchronization)))).unwrap();
     assert!(agents.top() > sync.bottom());
-    let sidebar: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-sidebar-panel"))).unwrap();
-    let buttons = ["Integrator", "Orchestrator", "Memorizer", "Supervisor"].map(|name|
-        ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-navigation", name)))).unwrap());
-    assert!(buttons.iter().all(|rect| rect.top() > agents.bottom()
-        && rect.top() == buttons[0].top() && rect.size() == buttons[0].size()
-        && sidebar.contains_rect(*rect)));
-    assert!(buttons.windows(2).all(|pair| pair[0].right() < pair[1].left()));
-    let label_left = frame.shapes.iter().find_map(|shape| match &shape.shape {
-        egui::Shape::Text(text) if text.galley.job.text == Page::ProjectActivity.title() => Some(text.pos.x),
-        _ => None,
-    }).expect("Agent navigation label is painted");
-    assert!((buttons[0].left() - label_left).abs() < 1.0);
-    assert!((buttons[3].right() - agents.right()).abs() < 1.0);
-    assert!(buttons[0].width() < agents.width() / 4.0);
-    assert_eq!(buttons[0].height(), 32.0);
-    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-navigation", "Engineer")))).is_none());
-    let integrator: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-agent-navigation", "Integrator")))).unwrap();
-    let _ = draw(&mut app, click_events(integrator.center()));
-    assert_eq!(app.tabs.len(), 1);
-    assert!(app.tabs[0].merger);
-    assert_eq!(app.active_tab, 1);
-    assert_eq!(app.page(), Page::Overview);
-    let _ = draw(&mut app, vec![]);
-    let _ = draw(&mut app, click_events(integrator.center()));
-    assert_eq!(app.tabs.len(), 1);
-    for (role, name) in [("orchestrator", "Orchestrator"), ("memorizer", "Memorizer"), ("supervisor", "Supervisor")] {
-        let root = CommandId::new();
-        crate::project_agents::set_test_data(&mut app, ProjectAgents {
-            sessions: vec![AgentSession { role: role.into(), root, latest: root,
-                state: "accepted".into(), created_unix_ms: 1 }], ..Default::default()
-        });
-        let _ = draw(&mut app, vec![]);
-        let button = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-navigation", name)))).unwrap();
-        let _ = draw(&mut app, click_events(button.center()));
-        assert_eq!(app.tabs[app.active_tab - 1].root, root);
-        assert_eq!(app.page(), Page::Overview);
+    for name in ["Integrator", "Orchestrator", "Memorizer", "Supervisor", "Engineer"] {
+        assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-agent-navigation", name)))).is_none());
     }
+    assert!(app.tabs.is_empty());
+    let _ = draw(&mut app, click_events(agents.center()));
+    assert_eq!(app.page(), Page::ProjectActivity);
 }
 
 #[test]

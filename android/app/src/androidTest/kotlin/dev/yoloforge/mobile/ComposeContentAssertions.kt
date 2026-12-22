@@ -212,9 +212,9 @@ class ComposeContentAssertions : TestRule {
         compose.onNodeWithTag("phase-caret", useUnmergedTree = true).assertIsDisplayed()
     }
 
-    fun reattachAgentMenu(activity: MainActivity) {
+    fun reattachAgentsRow(activity: MainActivity) {
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            val menu = requireNotNull(activity.agentsMenuActions)
+            val menu = requireNotNull(activity.agentsMenuRow)
             val parent = menu.parent as android.view.ViewGroup
             val index = parent.indexOfChild(menu)
             parent.removeView(menu)

@@ -32,7 +32,6 @@ internal fun MainActivity.closeFlyout() {
     connectionHeader = null
     connectionHeaderSnapshot = null
     releasesMenuRow = null
-    agentsMenuActions = null
     agentsMenuRow = null
     intentsMenuRow = null
     directsMenuRow = null

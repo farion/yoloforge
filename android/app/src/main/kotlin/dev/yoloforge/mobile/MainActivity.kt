@@ -87,7 +87,6 @@ class MainActivity : ComponentActivity() {
 
     internal var releasesMenuRow: NavigationRowView? = null
 
-    internal var agentsMenuActions: AgentNavigationView? = null
     internal var agentsMenuRow: NavigationRowView? = null
 
     internal var intentsMenuRow: NavigationRowView? = null

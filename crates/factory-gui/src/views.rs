@@ -643,7 +643,6 @@ impl App {
                                         } else if page == Page::ProjectActivity {
                                              let row = design::navigation_row_with_icon(ui,
                                                  Some(page.icon()), page.title(), selected, None);
-                                             crate::project_agents::navigation_actions(self, ui, blocked);
                                             row
                                         } else if page == Page::Synchronization && blocked.is_none() {
                                            crate::project_sync_view::navigation(ui, self, selected)
@@ -807,6 +806,7 @@ impl App {
                                  crate::directs::create(self, project);
                             }
                         } else if let Some(project) = self.settings.project.filter(|_| page == Page::Synchronization) {
+                            crate::project_agents::refresh_navigation_role(self, ui, project);
                             let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 let color = crate::project_agents::navigation_role_working(self, project, "merger")
                                     .then(|| if self.factory_flow.animations_enabled() {

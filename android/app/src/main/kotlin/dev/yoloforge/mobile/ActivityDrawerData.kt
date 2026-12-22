@@ -64,16 +64,6 @@ internal fun MainActivity.renderIntentsMenu(navigation: JSONObject?) {
         hint = if (drafts == 0) "" else if (drafts == 1) "1 Entwurf" else "$drafts Entwürfe")
 }
 
-internal fun MainActivity.renderAgentsMenu(buttons: AgentNavigationView, project: String?, agents: JSONObject?) {
-    val roles = listOf("merger", "orchestrator", "memorizer", "supervisor")
-    val sessions = records(agents?.optJSONArray("sessions"))
-    buttons.agents = buttons.agents.mapIndexed { index, agent ->
-        agent.copy(working = navigationAgentWorking(online, project == projectId, roles[index], sessions))
-    }
-    buttons.blocked = if (online) null else "Keine Verbindung zur Factory."
-    if (syncPageProject == project) renderSyncIntegrator()
-}
-
 internal fun MainActivity.renderDirectsMenu(navigation: JSONObject?) {
     renderAgentCount(navigation)
     val row = directsMenuRow ?: return
@@ -93,26 +83,21 @@ internal fun MainActivity.renderAgentCount(navigation: JSONObject?) {
     row.item = row.item.copy(count = count, countColor = FactoryStyle.MUTED)
 }
 
-internal fun MainActivity.refreshProjectMenu(badge: AgentNavigationView, project: String?) {
-    if (agentsMenuActions !== badge || project != projectId || isDestroyed) return
+internal fun MainActivity.refreshProjectMenu(badge: NavigationRowView, project: String?) {
+    if (agentsMenuRow !== badge || project != projectId || isDestroyed) return
     if (!foreground || !online) {
         connectionHandler.postDelayed({ refreshProjectMenu(badge, project) }, 5000)
         return
     }
     background(MainActivity.Work {
         var navigation: JSONObject? = null
-        var agents: JSONObject? = null
         try {
             navigation = api().request("POST", Api.VIEW_PATH,
                 JSONObject().put("view", "metadata").put("navigation_project", project)).optJSONObject("navigation")
         } catch (failure: Exception) { Log.d("YoloForge", "Project navigation unavailable", failure) }
-        try { agents = api().request("GET", "/v1/projects/$project/agents", null) }
-        catch (failure: Exception) { Log.d("YoloForge", "Project agents unavailable", failure) }
         val result = navigation
-        val agentResult = agents
         ui(Runnable ui@{
-            if (agentsMenuActions !== badge || project != projectId) return@ui
-            renderAgentsMenu(badge, project, agentResult)
+            if (agentsMenuRow !== badge || project != projectId) return@ui
             if (result != null) { renderDirectsMenu(result); renderIntentsMenu(result) }
             connectionHandler.postDelayed({ refreshProjectMenu(badge, project) }, 5000)
         })

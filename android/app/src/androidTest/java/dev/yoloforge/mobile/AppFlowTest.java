@@ -716,7 +716,7 @@ public final class AppFlowTest {
         });
     }
 
-    @Test public void agentMenuFadesTheActualIconsAcrossRefreshAndReattachment() throws Exception {
+    @Test public void agentsMenuHasNoRoleShortcutsAfterReattachment() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject agents=new JSONObject("""
                 {"sessions":[
@@ -729,13 +729,11 @@ public final class AppFlowTest {
             factory.reply("/v1/projects/demo/agents",200,agents.toString());
             selectDemo();click("Navigation öffnen");
             String[] roles={"Engineer","Integrator","Orchestrator","Memorizer","Supervisor"};
-            for(int i=0;i<roles.length;i++)compose.waitForActionReason(roles[i],i<2?"Arbeitet":"Bereit");
-            compose.reattachAgentMenu((MainActivity)activity);
-            for(int i=0;i<roles.length;i++)compose.waitForActionReason(roles[i],i<2?"Arbeitet":"Bereit");
-            agents.getJSONArray("sessions").getJSONObject(0).put("state","waiting_input");
-            agents.getJSONArray("sessions").getJSONObject(1).put("state","succeeded");
-            factory.reply("/v1/projects/demo/agents",200,agents.toString());
-            for(String role:roles)compose.waitForActionReason(role,"Bereit");
+            for(String role:roles)assertFalse(controlExists(role));
+            compose.reattachAgentsRow((MainActivity)activity);
+            for(String role:roles)assertFalse(controlExists(role));
+            click("Agenten");
+            assertTrue(controlExists("Navigation öffnen"));
         });
     }
 
