@@ -1,4 +1,6 @@
 {
+  "Nur Chats": ["Nur Chats", "Chats only"],
+  "Chats & Intents": ["Chats & Intents", "Chats & Intents"],
   "Background-Task": ["Background-Task", "Background task"],
   "In einem neuen Chat erstellen": ["In einem neuen Chat erstellen", "Create in a new Chat"],
   "Bitte einen Chat, einen Release-Ablauf zu erstellen.": ["Bitte einen Chat, einen Release-Ablauf zu erstellen.", "Ask a Chat to create a release workflow."],

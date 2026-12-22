@@ -617,7 +617,7 @@ internal object Infrastructure {
         return Node(
             Kind.RUNNER,
             runner.optString("name", "Runner"),
-            R.drawable.ic_cpu,
+            RunnerRole.icon(runner),
             status,
             color,
             if (fresh && !faulty && !storageBlocked && !deliveryPending && "unsupported" == IntentFlow.Companion.field(
@@ -629,6 +629,7 @@ internal object Infrastructure {
                 java.util.List.of<String>(
                     address(runner, fresh),
                     location,
+                    RunnerRole.label(runner),
                     version(IntentFlow.Companion.field(runner, "version"), -1),
                     if (storageBlocked) workspaceError else "OpenCode: " + (if (fresh) runtime else "Stand veraltet") + (if (runtimeVersion.isEmpty()) "" else " · " + runtimeVersion),
                     workText

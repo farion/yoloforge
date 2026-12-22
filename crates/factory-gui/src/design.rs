@@ -18,6 +18,13 @@ pub const LIST_ROW_HEIGHT: f32 = 44.0;
 pub const PICKER_ROW_HEIGHT: f32 = 38.0;
 pub const MAIN_MENU_ITEM_GAP: f32 = 4.0;
 pub const RUNNER_ICON: &str = egui_phosphor::regular::CPU;
+pub(crate) fn runner_icon(no_intents: bool) -> &'static str {
+    if no_intents { egui_phosphor::regular::CHAT_CIRCLE_TEXT } else { RUNNER_ICON }
+}
+
+pub(crate) fn runner_role_label(no_intents: bool) -> &'static str {
+    if no_intents { crate::tr!("Nur Chats") } else { crate::tr!("Chats & Intents") }
+}
 pub(crate) const WORK_INDICATOR_DOT: Color32 = Color32::from_rgb(48, 64, 102);
 pub(crate) const WORK_INDICATOR_COLORS: [Color32; 6] = [
     Color32::from_rgb(117, 151, 244),

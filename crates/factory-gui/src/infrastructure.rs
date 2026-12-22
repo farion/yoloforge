@@ -75,6 +75,7 @@ pub(crate) fn runner_issue_lines(issues: &[RunnerIssue]) -> impl Iterator<Item =
 
 #[derive(Clone, Debug)]
 struct Node {
+    role: Option<String>,
     resources: Option<ResourceDisplay>,
     version: String,
     compatibility: Option<Compatibility>,
@@ -317,7 +318,7 @@ fn infrastructure(app: &App, now: u64) -> Graph {
     };
     let clients=app.clients.iter().map(|client| {
         let fresh=app.online && now.saturating_sub(client.observed_unix_ms)<30_000;
-        Node {resources:None,version:version_text(client.version.as_deref(),client.protocol_version),
+        Node {role:None,resources:None,version:version_text(client.version.as_deref(),client.protocol_version),
             compatibility:Some(compatibility::client(app.snapshot.as_deref(),client.protocol_version,fresh)),
             service:None,address:Some(address_with_ping(client.ip,client.ping_ms.filter(|_| fresh))),id:format!("client:{}",client.id),icon:match client.name.as_str() {
                 "Desktop"=>icons::DESKTOP,
@@ -334,7 +335,7 @@ fn infrastructure(app: &App, now: u64) -> Graph {
             color:if fresh {GREEN} else {MUTED}}
     }).collect::<Vec<_>>();
     let clients = if clients.is_empty() {
-        vec![Node {resources:None,version:version_text(Some(env!("CARGO_PKG_VERSION")),Some(factory_protocol::PROTOCOL_VERSION)),
+        vec![Node {role:None,resources:None,version:version_text(Some(env!("CARGO_PKG_VERSION")),Some(factory_protocol::PROTOCOL_VERSION)),
             compatibility:Some(compatibility::server(app.snapshot.as_deref(),app.online)),
             service:None,address:Some(crate::tr!("IP unbekannt").into()),id:"this-desktop".into(),icon:icons::DESKTOP,title:format!("{} ({})",crate::tr!("Dieser Desktop"),factory_protocol::client_operating_system()),status:crate::tr!("Lokal geöffnet").into(),activity:crate::tr!("Weitere Clients unbekannt").into(),sync:None,detail:crate::tr!("Dieser Desktop ist lokal geöffnet. Es liegen noch keine bestätigten Client-Beobachtungen vor. Ältere Server/Clients benötigen ein Update für die Client-Präsenz.").into(),color:BLUE}]
     } else {
@@ -347,7 +348,7 @@ fn infrastructure(app: &App, now: u64) -> Graph {
     } else {
         app.snapshot.as_ref().map(|s| Activity::from_commands(s, s.commands.iter())).unwrap_or_default()
     };
-    let server=Node {version:version_text(app.snapshot.as_ref().map(|s|s.server_version.as_str()),app.snapshot.as_ref().map(|s|s.protocol_version)),
+    let server=Node {role:None,version:version_text(app.snapshot.as_ref().map(|s|s.server_version.as_str()),app.snapshot.as_ref().map(|s|s.protocol_version)),
         resources:Some(resource_display(app.snapshot.as_ref().and_then(|s|s.server_resources.as_ref()), app.online)),
         compatibility:Some(compatibility::server(app.snapshot.as_deref(),app.online)),
         service:None,address:Some(app.server.clone()),id:"server".into(),icon:icons::HARD_DRIVES,title:crate::tr!("Factory-Server").into(),
@@ -495,9 +496,10 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         let version = version_text(Some(&r.version),None);
         let version = opencode_version(&r.opencode).map_or(version.clone(), |runtime|
             crate::tr!("{version} · OpenCode {runtime}", version = version, runtime = runtime));
-        runners.push(Node {version,compatibility:Some(compatibility::runner(s,r,healthy)),
+        runners.push(Node {role:Some(crate::design::runner_role_label(r.no_intents()).into()),
+            version,compatibility:Some(compatibility::runner(s,r,healthy)),
             resources:Some(resource_display(r.resources.as_ref(), healthy)),
-            service:Some(service),address:Some(address_with_ping(r.ip,r.ping_ms.filter(|_| healthy))),id:runner_key(r.id),icon:crate::design::RUNNER_ICON,title:r.name.clone(),status:status.into(),activity:a.text(),
+            service:Some(service),address:Some(address_with_ping(r.ip,r.ping_ms.filter(|_| healthy))),id:runner_key(r.id),icon:crate::design::runner_icon(r.no_intents()),title:r.name.clone(),status:status.into(),activity:a.text(),
             sync:Some(runner_sync(r.project_sync, healthy)),
             detail:crate::tr!("Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}", r.id,r.location,r.version,timestamp(r.last_seen_unix_ms),r.opencode,a.text(),activity_details(s,&commands)),color});
         for instance in instances.iter().filter(|i| i.runner_id == r.id) {
@@ -511,14 +513,14 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
             let fresh = healthy && now.saturating_sub(instance.observed_unix_ms) < 30_000;
             let color = if fresh { a.color() } else { MUTED };
             let key = instance_key(r.id, &instance.id);
-            nodes.push(Node {resources:None,version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
+            nodes.push(Node {role:None,resources:None,version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
                 service:None,address:None,id:key.clone(),icon:icons::TERMINAL_WINDOW,title:format!("OpenCode · {}",crate::design::elide(&instance.id,6)),status:if fresh {crate::tr!("Präsenz bestätigt")} else {crate::tr!("Präsenz veraltet")}.into(),activity:a.text(),
                 detail:crate::tr!("Instanz: {}\nRunner: {}\nBeobachtet: {}\n{}{}", instance.id,r.name,timestamp(instance.observed_unix_ms),a.text(),activity_details(s,&commands)),color});
             edges.push((runner_key(r.id), key, color));
         }
         if !has_instances {
             let key = format!("unknown:{}", r.id);
-            nodes.push(Node {resources:None,version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
+            nodes.push(Node {role:None,resources:None,version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
                 service:None,address:None,id:key.clone(),icon:icons::TERMINAL_WINDOW,title:"OpenCode".into(),status:crate::tr!("Keine Instanzmeldung").into(),activity:String::new(),detail:crate::tr!("Runner: {}", r.name),color:MUTED});
             edges.push((runner_key(r.id), key, MUTED));
         }
@@ -530,6 +532,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
     {
         let key = instance_key(instance.runner_id, &instance.id);
         nodes.push(Node {
+            role:None,
             resources:None,
             version:version_text(None,None), compatibility:None,
             service: None,
@@ -598,6 +601,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 let key = runner_key(runner.id);
                 if !runners.iter().any(|node| node.id == key) {
                     runners.push(Node {
+                        role:Some(crate::design::runner_role_label(false).into()),
                         resources:Some(resource_display(None, false)),
                         version:version_text(None,None),
                         compatibility:None,
@@ -860,7 +864,8 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
         let response = ui.interact(rect, ui.id().with((id, &node.id)), if runner_id.is_some() && !is_restarting { Sense::click() } else { Sense::hover() });
         let response = if let Some(runner) = runner_id.filter(|_| !is_restarting) {
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &node.title));
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true,
+                node.role.as_ref().map_or_else(||node.title.clone(),|role|format!("{} · {role}",node.title))));
             if response.clicked() && !(managed_runner.is_some() && response.interact_pointer_pos().is_some_and(|pos| restart_rect.contains(pos))) {
                 remove = Some(RunnerNodeAction::Details(runner));
             }
@@ -954,6 +959,7 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             .as_ref()
             .map(|address| (address, 12.0, MUTED, 49.0))
             .into_iter()
+            .chain(node.role.as_ref().map(|role| (role, 12.0, MUTED, 123.0)))
             .chain(node.service.as_ref().map(|service| (service, 12.0, MUTED, 146.0)))
             .chain(node.sync.as_ref().map(|(sync, color)| (sync, 12.0, *color, 194.0)))
             .chain(node.resources.iter().flat_map(|resources| resources.lines.iter().enumerate()
@@ -1091,6 +1097,47 @@ mod tests {
     use super::*;
     use factory_protocol::{ClientPresence, OpenCodeInstance};
     use std::sync::Arc;
+
+    #[test]
+    fn infrastructure_runner_role_text_and_icon_are_visible_without_changing_status() {
+        for no_intents in [false,true] {
+            for online in [false,true] {
+                let mut app=live_fixture();
+                app.online=online;
+                let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+                let runner=&mut snapshot.runners[0];
+                runner.capabilities=if no_intents {
+                    vec![factory_protocol::NO_INTENTS_CAPABILITY.into()]
+                } else {vec![]};
+                let node=workers(&app,None,false,now_ms()).columns[0].1.remove(0);
+                let role=crate::design::runner_role_label(no_intents);
+                let icon=crate::design::runner_icon(no_intents);
+                assert_eq!(node.role.as_deref(),Some(role));
+                assert_eq!(node.icon,icon);
+                let ctx=app.backend.context().clone();
+                let mut frame=None;
+                for _ in 0..2 {
+                    frame=Some(ctx.run(egui::RawInput {
+                        screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(1360.0,900.0))),
+                        ..Default::default()
+                    },|ctx| {egui::CentralPanel::default().show(ctx,|ui|show(ui,&mut app));}));
+                }
+                let shapes=frame.unwrap().shapes;
+                assert!(shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(text)
+                    if text.galley.job.text==icon)));
+                let role_text=shapes.iter().find_map(|shape|match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text==role=>Some(text),
+                    _=>None,
+                }).expect("Runner role is painted as text in Infrastructure");
+                let version_text=shapes.iter().find_map(|shape|match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text==node.version
+                        && text.pos.x==role_text.pos.x && text.pos.y<role_text.pos.y=>Some(text),
+                    _=>None,
+                }).expect("version stays above role");
+                assert!(version_text.pos.y+version_text.galley.size().y<role_text.pos.y);
+            }
+        }
+    }
 
     fn resource_sample() -> factory_core::resources::ResourceUsage {
         factory_core::resources::ResourceUsage {
@@ -1357,7 +1404,7 @@ mod tests {
         // Check the base color; the separate header animation test checks pulsing.
         ctx.style_mut(|style| style.animation_time = 0.0);
         let mut slot = None;
-        use egui_phosphor::regular::DESKTOP;
+        use egui_phosphor::regular::CPU;
         let id = app.snapshot.as_ref().unwrap().runners[0].id;
         let project = app.settings.project.unwrap();
         for (frame, (behind, blocked, syncing, color, label)) in [
@@ -1382,7 +1429,7 @@ mod tests {
             let rect: Rect = ctx.data(|data| data.get_temp(egui::Id::new(("test-header-runner", id)))).unwrap();
             assert_eq!(rect, *slot.get_or_insert(rect), "Sync changes must not reflow the header");
             let painted = output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if rect.contains(text.pos) && text.galley.job.text == DESKTOP =>
+                egui::Shape::Text(text) if rect.contains(text.pos) && text.galley.job.text == CPU =>
                     Some(text.galley.job.sections[0].format.color),
                 _ => None,
             });

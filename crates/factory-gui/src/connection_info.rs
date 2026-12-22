@@ -6,7 +6,7 @@ use crate::{
 };
 use egui::{Color32, FontId, Galley};
 use egui_phosphor::regular as icons;
-use factory_core::{CommandId, CommandKind, ConnectionState, OpenCodeStatus, Project, ProjectId, RunnerId, RunnerLocation};
+use factory_core::{CommandId, CommandKind, ConnectionState, OpenCodeStatus, Project, ProjectId, RunnerId};
 #[cfg(test)]
 use factory_core::{AgentPhase, CommandState};
 use factory_protocol::{project_sync, RunnerActivity, RunnerView, RunnerWork, Snapshot};
@@ -202,10 +202,7 @@ impl RunnerDetails<'_> {
     }
 
     fn icon(&self) -> &'static str {
-        match self.runner.location {
-            RunnerLocation::Local => icons::DESKTOP,
-            RunnerLocation::Server => icons::CLOUD,
-        }
+        design::runner_icon(self.runner.no_intents())
     }
 
     fn connection_label(&self) -> &'static str {
@@ -273,7 +270,8 @@ impl RunnerDetails<'_> {
                 ConnectionState::Suspect => AMBER,
                 ConnectionState::Unreachable => MUTED,
             },
-            version: version_text(Some(&self.runner.version), None),
+            version: format!("{} · {}", version_text(Some(&self.runner.version), None),
+                design::runner_role_label(self.runner.no_intents())),
             sync: if self.show_sync { sync.into() } else { String::new() },
             resources: resource_lines(self.runner.resources.as_ref(), self.online()),
             activity,
@@ -497,6 +495,40 @@ mod tests {
     use super::*;
     use crate::{backend::Event, persistence::LocalCopy};
     use factory_protocol::DesktopPresence;
+
+    #[test]
+    fn runner_role_icons_in_headers_follow_capability_not_location_or_health() {
+        for location in [factory_core::RunnerLocation::Local,factory_core::RunnerLocation::Server] {
+            for no_intents in [false,true] {
+                for online in [false,true] {
+                    let mut app=crate::tests::fixture();
+                    app.online=online;
+                    let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+                    let runner=&mut snapshot.runners[0];
+                    runner.location=location;
+                    runner.capabilities=if no_intents {
+                        vec![factory_protocol::NO_INTENTS_CAPABILITY.into()]
+                    } else { vec![] };
+                    let expected=if no_intents {icons::CHAT_CIRCLE_TEXT} else {icons::CPU};
+                    let details=runners(&app,None).next().unwrap();
+                    assert_eq!(details.icon(),expected);
+                    assert!(details.tooltip().plain_text().contains(design::runner_role_label(no_intents)));
+                    let ctx=app.backend.context().clone();
+                    let frame=ctx.run(Default::default(),|ctx| {
+                        egui::CentralPanel::default().show(ctx,|ui| {
+                            let (_,item)=header_runners(ui,&app,None).remove(0);
+                            assert_eq!(item.icon,expected);
+                            assert!(!item.name.job.text.contains(design::runner_role_label(no_intents)));
+                            assert!(!item.detail.job.text.contains(design::runner_role_label(no_intents)));
+                            item.show(ui);
+                        });
+                    });
+                    assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                        egui::Shape::Text(text) if text.galley.job.text==expected)));
+                }
+            }
+        }
+    }
 
     #[test]
     fn personal_header_icon_is_green_only_for_a_current_local_copy() {
@@ -750,7 +782,7 @@ mod tests {
                 });
             });
             let color = frame.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.job.text == icons::DESKTOP =>
+                egui::Shape::Text(text) if text.galley.job.text == design::RUNNER_ICON =>
                     Some(text.galley.job.sections[0].format.color),
                 _ => None,
             }).expect("runner icon is painted");

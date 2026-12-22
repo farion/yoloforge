@@ -293,6 +293,10 @@ pub struct RunnerView {
 }
 
 impl RunnerView {
+    pub fn no_intents(&self) -> bool {
+        self.capabilities.iter().any(|capability| capability == NO_INTENTS_CAPABILITY)
+    }
+
     /// Synchronization can run on a project other than the one the client is showing.
     pub fn syncing(&self) -> bool {
         self.project_sync.is_some_and(|sync| sync.syncing)

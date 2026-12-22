@@ -56,9 +56,9 @@ internal object ConnectionHeader {
             val info = InfoTooltip(node.title(), runnerVersion, emptyList(),
                 InfoTooltip.Component(pillStatus, pillColor, if (project == null) "" else status.label,
                     resources(runner?.optJSONObject("resources"), online && field(runner, "connection") == "online"),
-                    node.activity(), runnerNotes(runner)))
+                     node.activity(), runnerNotes(runner))).section("Runner", RunnerRole.label(runner))
             items.add(Item("runner:" + node.runnerId(), node.title(), runnerVersion,
-                if (field(runner, "location") == "server") R.drawable.ic_cloud else R.drawable.ic_desktop,
+                RunnerRole.icon(runner),
                 if (node.working()) BLUE else node.color(), if (project == null) null else status, info))
         }
         return Collections.unmodifiableList(items)

@@ -6,6 +6,35 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ConnectionHeaderTest {
+    @Test public void roleIconsAndInfrastructureTextFollowCapabilityNotLocationOrConnection() throws Exception {
+        for(String location:java.util.List.of("server","local")) {
+            for(boolean noIntents:new boolean[]{false,true}) {
+                for(boolean online:new boolean[]{false,true}) {
+                    JSONObject runner=new JSONObject().put("id","r").put("name","Runner")
+                        .put("version","2.3").put("location",location)
+                        .put("connection","online").put("last_seen_unix_ms",1000)
+                        .put("opencode",new JSONObject().put("status","ready"));
+                    if(noIntents) runner.put("capabilities",new JSONArray().put("no-intents-v1"));
+                    JSONObject presence=new JSONObject().put("runners",new JSONArray().put(runner));
+                    var node=Infrastructure.runner(runner,online,1000);
+                    var item=ConnectionHeader.items(presence,presence,new ProjectSync(null,null,false),
+                        null,online,"Online",FactoryStyle.GREEN,1000).get(1);
+                    int expected=noIntents?R.drawable.ic_chat_circle_text:R.drawable.ic_cpu;
+                    String label=noIntents?"Nur Chats":"Chats & Intents";
+                    assertEquals(expected,node.icon());
+                    assertEquals(expected,item.icon());
+                    assertTrue(node.facts().contains(label));
+                    assertTrue(item.hint().contains(label));
+                    assertEquals("Runner",item.name());
+                    assertEquals("2.3",item.detail()); // Header adds no role text.
+                    assertEquals(online?FactoryStyle.GREEN:FactoryStyle.MUTED,node.color());
+                }
+            }
+        }
+        assertEquals(R.drawable.ic_cpu,RunnerRole.icon(null));
+        assertFalse(RunnerRole.noIntents(new JSONObject().put("capabilities",new JSONArray().put("future-feature"))));
+    }
+
     @Test public void unreachableRunnerIsGrayInInfrastructureAndHeaderDespiteCachedWorkAndErrors() throws Exception {
         JSONObject runner=new JSONObject().put("id","r").put("name","Runner")
             .put("connection","unreachable").put("last_seen_unix_ms",1000).put("release_running",true)
@@ -84,8 +113,8 @@ public class ConnectionHeaderTest {
         assertEquals("1.2",items.get(0).detail());
         assertEquals(ProjectSync.Status.CURRENT,items.get(0).sync());
         assertEquals(ProjectSync.Status.CURRENT,items.get(1).sync());
-        assertEquals(R.drawable.ic_cloud,items.get(1).icon());
-        assertEquals(R.drawable.ic_desktop,items.get(2).icon());
+        assertEquals(R.drawable.ic_cpu,items.get(1).icon());
+        assertEquals(R.drawable.ic_cpu,items.get(2).icon());
         assertEquals(FactoryStyle.BLUE,items.get(2).color());
         assertEquals(ProjectSync.Status.OFFLINE,items.get(12).sync());
         assertTrue(items.stream().noneMatch(item->item.key().startsWith("cop")));
