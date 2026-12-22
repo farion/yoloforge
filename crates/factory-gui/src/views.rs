@@ -792,9 +792,12 @@ impl App {
                                  }
                                   let open = design::button(ui, egui::Button::new(format!("{}  {}", egui_phosphor::regular::CHAT_CIRCLE, crate::tr!("Neuer Chat"))),
                                     design::offline(self.online));
-                                if page == Page::Overview {
-                                    ui.label(crate::tr!("Fragen oder Probleme?"));
-                                }
+                                 if page == Page::Overview {
+                                     ui.label(crate::tr!("Fragen oder Probleme?"));
+                                 }
+                                 if page == Page::Releases {
+                                     ui.label(crate::tr!("Release-Script ändern?"));
+                                 }
                                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(breadcrumb));
                                 open
                             }).inner;
