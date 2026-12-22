@@ -422,6 +422,13 @@ def document(gateway=False):
         }
         if handler in known_responses:
             op["responses"]["200"] = response(schema(known_responses[handler], file))
+        if handler in ("archive_routes::pending_order", "archive_routes::report_order"):
+            op["deprecated"] = True
+            op["description"] += " Retired order-repair compatibility route. Authenticated older runners receive no work; in-flight reports do not modify archive positions."
+            op["responses"]["200"] = response(
+                {"type": "null"} if handler.endswith("pending_order") else {"type": "boolean", "const": True},
+                "No repair work" if handler.endswith("pending_order") else "Legacy report consumed without mutation",
+            )
         if handler == "work_routes::pending_session_interrupts":
             op["description"] += " Independent cancellation lane. Waits up to 20 seconds for pending command IDs, waking on committed runner work; preserves queued prompts."
         if handler == "depart" and method == "delete" and path == "/v1/runners/{id}/registrations/{registration}":

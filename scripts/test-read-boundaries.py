@@ -335,7 +335,7 @@ class ReadBoundaries(unittest.TestCase):
                 f'            version={current};\n'
                 '        }', store)
             self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
-        self.assertIn("pub const SCHEMA_VERSION: u32 = 162;", store)
+        self.assertIn("pub const SCHEMA_VERSION: u32 = 163;", store)
         self.assertIn('if version == 161 {\n'
                       '            tx.execute_batch(include_str!("../postgres/162_conversation_order.sql"))?;', store)
         self.assertIn("if version == 158 {\n"
@@ -344,7 +344,7 @@ class ReadBoundaries(unittest.TestCase):
         for module in ("usage_totals", "statistics", "statistics_native"):
             self.assertIn(f"mod {module};", store)
 
-    def test_native_conversation_order_is_stored_and_repaired_outside_view_requests(self):
+    def test_native_conversation_order_is_captured_without_repair_work(self):
         order = source("crates/factoryd/src/store/conversation_order.rs")
         self.assertIn("FROM unnest($1::text[]) source(command_id)", order)
         self.assertIn("ORDER BY changed_sequence DESC LIMIT 1", order)
@@ -357,6 +357,20 @@ class ReadBoundaries(unittest.TestCase):
         migration = source("crates/factoryd/postgres/162_conversation_order.sql")
         self.assertIn("PRIMARY KEY(root_id,child_id,message_id)", migration)
         self.assertIn("archive_order_repairs", migration)
+        retired = source("crates/factoryd/postgres/163_retire_order_repairs.sql")
+        self.assertIn("DROP TABLE archive_order_repairs", retired)
+        self.assertIn('include_str!("../postgres/163_retire_order_repairs.sql")',
+                      source("crates/factoryd/src/store.rs"))
+        for path in ("crates/factoryd/src/store/conversation_order.rs",
+                     "crates/factoryd/src/store/desktop.rs"):
+            self.assertNotIn("archive_order_repairs", source(path))
+        self.assertNotIn("conversation_order::step", source("crates/factory-runner/src/main.rs"))
+        self.assertNotIn("pending_archive_order", source("crates/factory-protocol/src/client.rs"))
+        self.assertNotIn("db_call", function("crates/factoryd/src/archive_routes.rs", "pending_order"))
+        adapter = function("crates/factory-opencode/src/lib.rs", "archive_page_in_order")
+        self.assertIn('("factory_archive", "1")', adapter)
+        self.assertIn("self.attach_positions(&value,&mut messages)?", adapter)
+        self.assertNotIn("message_positions(", source("crates/factory-opencode/src/conversation_order.rs"))
 
     def test_integration_preview_index_matches_job_scoped_query(self):
         migration = source("crates/factoryd/postgres/155_integration_preview_index.sql")

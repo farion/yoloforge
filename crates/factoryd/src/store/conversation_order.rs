@@ -1,5 +1,5 @@
 use super::*;
-use factory_core::conversation_order::{position,ArchiveOrderRepair,ArchiveOrderReport};
+use factory_core::conversation_order::position;
 
 pub(super) fn root(tx:&Transaction<'_>,id:CommandId)->Result<(String,u64)> {
     Ok(tx.query_row("SELECT root.id,root.rowid FROM command_agents ca
@@ -67,17 +67,14 @@ pub(super) fn capture(tx:&Transaction<'_>,id:CommandId,child:&str,message:&mut s
     let mid=message["id"].as_str().ok_or(StoreError::Invalid("Missing native identity"))?.to_owned();
     if let Some(native)=factory_core::conversation_order::unwrap(message).map_err(StoreError::Invalid)? {
         save(tx,id,child,&mid,native,false,false)?;
-    } else if message["type"]!=PUBLICATION_ARCHIVE_TYPE {
-        let (root,_)=root(tx,id)?;
-        tx.execute("INSERT INTO archive_order_repairs(root_id,child_id)
-            SELECT $1,$2 WHERE NOT EXISTS(SELECT 1 FROM archive_conversation_order
-                WHERE root_id=$1 AND child_id=$2 AND message_id=$3) ON CONFLICT DO NOTHING",params![root,child,mid])?;
     }
+    // Legacy outboxes may lack a source key. Keep their stable archive identity;
+    // never schedule reconstruction of a source that may no longer exist.
     Ok(())
 }
 
 /// Header-only native order. No bodies, clocks, network I/O or live projection.
-/// `anchor` identifies a message; even a repaired position cannot invalidate it.
+/// `anchor` identifies a message independently of content revisions.
 pub(super) fn headers(tx:&Transaction<'_>,sources:&[String],child:Option<&str>,after:Option<u64>,before:Option<u64>,latest_content:u64)
     ->Result<(Vec<(u64,u64,u64,usize,u64,u64)>,u64)> {
     let base="WITH versions AS (
@@ -124,64 +121,6 @@ pub(super) fn headers(tx:&Transaction<'_>,sources:&[String],child:Option<&str>,a
         r.get(0)?,r.get(1)?,r.get(2)?,r.get::<_,i32>(3)?.max(0) as usize,r.get(4)?,r.get(5)?
     )))?.collect::<pg::Result<Vec<_>>>()?;
     Ok((rows,latest))
-}
-
-impl Store {
-    pub fn pending_archive_order(&self,runner:RunnerId)->Result<Option<ArchiveOrderRepair>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
-        let job:Option<(String,String,String)>=db.query_row("SELECT q.root_id,q.child_id,c.id FROM archive_order_repairs q
-            CROSS JOIN LATERAL (SELECT c.id FROM commands c JOIN command_agents ca ON ca.command_id=c.id
-                WHERE COALESCE(ca.continuation_root,ca.command_id)=q.root_id AND c.runner_id=$1
-                ORDER BY c.rowid DESC LIMIT 1) c
-            WHERE q.retry_after_ms<=$2 ORDER BY q.retry_after_ms,q.root_id,q.child_id LIMIT 1",
-            params![runner.to_string(),super::super::unix_ms()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-        let Some((root,child,command))=job else {return Ok(None);};
-        let ids=db.prepare("SELECT DISTINCT a.message_id FROM archive_messages a JOIN command_agents ca ON ca.command_id=a.command_id
-            JOIN archive_native n ON n.sequence=a.sequence
-            WHERE COALESCE(ca.continuation_root,ca.command_id)=$1 AND COALESCE(a.child_session_id,'')=$2
-                AND n.type_utf8 IS DISTINCT FROM convert_to($3,'UTF8')
-                AND NOT EXISTS(SELECT 1 FROM archive_conversation_order o
-                    WHERE o.root_id=$1 AND o.child_id=$2 AND o.message_id=a.message_id)
-            ORDER BY a.message_id LIMIT 32")?.query_map(params![root,child,PUBLICATION_ARCHIVE_TYPE],|r|r.get(0))?
-            .collect::<pg::Result<Vec<String>>>()?;
-        let id:CommandId=command.parse().map_err(|_|StoreError::Internal)?;
-        Ok(Some(ArchiveOrderRepair {command_id:id,session_id:if child.is_empty() {
-            format!("ses_factory_{}",root.replace('-',""))
-        }else {child},message_ids:ids}))
-    }
-
-    pub fn report_archive_order(&self,runner:RunnerId,id:CommandId,body:ArchiveOrderReport)->Result<bool> {
-        if body.positions.len()>32 || body.error.as_ref().is_some_and(|s|s.len()>4096) {return Err(StoreError::Invalid("Invalid native order report"));}
-        let mut db=self.0.get().map_err(|_|StoreError::Internal)?;
-        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let owner:String=tx.query_row("SELECT runner_id FROM commands WHERE id=$1",[id.to_string()],|r|r.get(0))?;
-        if owner!=runner.to_string() {return Err(StoreError::WorkConflict);}
-        let (root,_)=root(&tx,id)?;
-        let root_session=format!("ses_factory_{}",root.replace('-',""));
-        let child=if body.session_id==root_session {""} else {
-            if !super::archive::valid_child_session_id(&body.session_id) ||
-                !tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_subagents s JOIN command_agents ca ON ca.command_id=s.command_id
-                    WHERE COALESCE(ca.continuation_root,ca.command_id)=$1 AND s.session_id=$2)",
-                    params![root,body.session_id],|r|r.get::<_,bool>(0))? {return Err(StoreError::Invalid("Foreign native order session"));}
-            &body.session_id
-        };
-        for (mid,native) in &body.positions {
-            let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_messages a JOIN command_agents ca ON ca.command_id=a.command_id
-                WHERE COALESCE(ca.continuation_root,ca.command_id)=$1 AND COALESCE(a.child_session_id,'')=$2 AND a.message_id=$3)",
-                params![root,child,mid],|r|r.get(0))?;
-            if !exists {return Err(StoreError::Invalid("Foreign native order message"));}
-            save(&tx,id,child,mid,*native,false,body.captured_order)?;
-        }
-        publications(&tx,&root)?;
-        if let Some(error)=body.error {
-            tx.execute("UPDATE archive_order_repairs SET retry_after_ms=$3,last_error=$4 WHERE root_id=$1 AND child_id=$2",
-                params![root,child,super::super::unix_ms()+3_600_000,error])?;
-        } else if body.positions.is_empty() {
-            tx.execute("DELETE FROM archive_order_repairs WHERE root_id=$1 AND child_id=$2",params![root,child])?;
-        }
-        tx.commit()?;
-        Ok(true)
-    }
 }
 
 #[test]

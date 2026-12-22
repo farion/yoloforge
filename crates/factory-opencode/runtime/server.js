@@ -28,6 +28,7 @@ import { nativePlugin } from "./native-runtime.js";
 import { initializePluginRuntime } from "./plugin-runtime.js";
 import { statisticsOverrides, statisticsLog } from "./statistics-runtime.js";
 import { FactoryContinuity, continuityOverride, conversationOrderOverride } from "./continuity.js";
+import { archiveInput } from "./conversation-order.js";
 
 // Do not make an agent's later `opencode` invocations behave as Bun commands.
 delete process.env.BUN_BE_BUN;
@@ -111,10 +112,21 @@ const program = Effect.gen(function* () {
   const app = Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = new URL(request.url, "http://127.0.0.1");
-    if (!["/factory-statistics", "/factory-continuity", "/factory-message-order"].includes(url.pathname)) return yield* nativeApp;
+    const archive = /^\/api\/session\/(ses_[A-Za-z0-9_-]+)\/message$/u.exec(url.pathname);
+    const archiveRequest = archive && url.searchParams.get("factory_archive") === "1";
+    if (!archiveRequest && !["/factory-statistics", "/factory-continuity", "/factory-message-order"].includes(url.pathname)) return yield* nativeApp;
     const authorization = `Basic ${Buffer.from(`opencode:${process.env.OPENCODE_PASSWORD}`).toString("base64")}`;
     if (request.method !== "GET" || request.headers.authorization !== authorization)
       return HttpServerResponse.empty({status:401});
+    if (archiveRequest) {
+      let input;
+      try { input = archiveInput(archive[1], url.searchParams); }
+      catch { return HttpServerResponse.empty({status:400}); }
+      return yield* Context.get(context, FactoryContinuity).archive(input).pipe(
+        Effect.map(page => page === undefined ? HttpServerResponse.empty({status:404}) : HttpServerResponse.jsonUnsafe(page)),
+        Effect.catchCause(() => Effect.succeed(HttpServerResponse.empty({status:503}))),
+      );
+    }
     const session = url.searchParams.get("session");
     const after = Number(url.searchParams.get("after") ?? "0");
     if (!session || session.length>200 || !/^ses_[A-Za-z0-9_-]+$/u.test(session) || !Number.isSafeInteger(after) || after < 0)

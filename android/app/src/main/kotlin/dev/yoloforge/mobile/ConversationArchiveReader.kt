@@ -38,7 +38,7 @@ internal class ConversationArchiveReader(readPrompts: Boolean) {
             try {
                 when {
                     previous == null -> if (needRecent || multiRun && additionalRuns-- > 0) remember(client, id, latest(client, id))
-                    force || !previous.complete || previous.orderPending -> remember(
+                    force || !previous.complete -> remember(
                         client, id,
                         when {
                             force && emptyArchive(previous) -> latest(client, id)
@@ -110,7 +110,6 @@ internal class ConversationArchiveReader(readPrompts: Boolean) {
             cache[id] = Window(
                 previous.sequence, next, previous.complete,
                 ConversationHistory.orderedWindow(listOf(messages(id, reply), previous.messages)),
-                previous.orderPending,
             )
         }
         return page(client, false)

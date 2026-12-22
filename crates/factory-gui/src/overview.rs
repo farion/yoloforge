@@ -348,8 +348,8 @@ pub(crate) fn receive_activity(
     let Some(preview) = app.factory_flow.activity.get_mut(&execution).filter(|p| p.request == Some(request)) else { return; };
     preview.request = None;
     let Ok(windows) = result else { return; };
-    preview.complete = windows.iter().all(|(_, window)| !window.order_pending
-        && window.status.as_ref().is_some_and(|s| s.final_scan_complete));
+    preview.complete = windows.iter().all(|(_, window)|
+        window.status.as_ref().is_some_and(|s| s.final_scan_complete));
     let revisions: Vec<_> = windows.iter().map(|(id, window)| (*id, window.latest_sequence)).collect();
     if preview.revisions == revisions { return; }
     preview.revisions = revisions;

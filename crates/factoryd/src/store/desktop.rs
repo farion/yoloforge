@@ -356,10 +356,6 @@ impl Store {
         let sources=if child.is_none() {engineer_archive_sources(&tx,id)?} else {vec![id.to_string()]};
         let latest_content=latest_archive_sequence(&tx,&sources,child)?;
         let (rows,latest_sequence)=super::conversation_order::headers(&tx,&sources,child,after,before,latest_content)?;
-        let order_pending=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_order_repairs q
-            JOIN command_agents ca ON COALESCE(ca.continuation_root,ca.command_id)=q.root_id
-            WHERE ca.command_id=ANY($1::text[]) AND q.child_id=$2 AND q.last_error='')",
-            params![sources,child.unwrap_or("")],|r|r.get(0))?;
         let plan=factory_core::conversation_order::plan_page(rows.into_iter().map(
             |(sequence,revision,captured,bytes,position,cursor)|factory_core::conversation_order::PageRow {
                 sequence,revision,captured,bytes,position,cursor,
@@ -388,7 +384,7 @@ impl Store {
             super::subagent_assets::page_files(&tx,root,&seqs)?
         } else { vec![] };
         Ok(SubagentWindow { files, history:ArchiveWindow {
-            order_pending,
+            order_pending:false,
             status,
             entries,
             positions,

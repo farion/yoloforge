@@ -42,14 +42,16 @@ pub(super) async fn write(
 }
 pub(super) async fn pending_order(State(app):State<App>,Path(runner):Path<RunnerId>,headers:HeaderMap)->Response {
     let _guard=match work_routes::runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
-    let store=app.store.clone();
-    db_call(RequestId::new(),move||store.pending_archive_order(runner)).await
+    // Compatibility for older Runners: the repair queue has been retired.
+    // Beyond runner authentication, no store lease or history query is needed.
+    Json(Option::<factory_core::conversation_order::ArchiveOrderRepair>::None).into_response()
 }
 pub(super) async fn report_order(State(app):State<App>,Path((runner,id)):Path<(RunnerId,CommandId)>,
     headers:HeaderMap,Json(body):Json<factory_core::conversation_order::ArchiveOrderReport>)->Response {
     let _guard=match work_routes::runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
-    let store=app.store.clone();
-    db_call(RequestId::new(),move||store.report_archive_order(runner,id,body)).await
+    // An in-flight legacy report must not rewrite a now-stable archive.
+    let _=(id,body);
+    Json(true).into_response()
 }
 pub(super) async fn statistics_source(State(app):State<App>,Path((runner,id)):Path<(RunnerId,CommandId)>,
     headers:HeaderMap,Json(body):Json<factory_protocol::statistics::ReportNativeStatistics>)->Response {

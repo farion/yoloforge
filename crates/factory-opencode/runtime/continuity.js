@@ -3,7 +3,7 @@ import {SessionRestart} from "@opencode/core/session/execution/restart";
 import {SessionStore} from "@opencode/core/session/store";
 import {SessionExecution} from "@opencode/core/session/execution";
 import {Database} from "@opencode/core/database/database";
-import {orderQuery, orderPositions} from "./conversation-order.js";
+import {orderQuery, orderPositions, archivePage} from "./conversation-order.js";
 
 export class FactoryContinuity extends Context.Service()("yoloforge/FactoryContinuity") {}
 let orderDb;
@@ -26,6 +26,19 @@ const observations = Layer.effect(FactoryContinuity, Effect.gen(function* () {
     return {
       pending: store.listSuspended(),
       order: (session, ids) => orderDb.all(orderQuery(session, ids)).pipe(Effect.map(orderPositions)),
+      archive: input => Effect.gen(function* () {
+        // Decode through the native store, retaining all original message data.
+        // Keys come from the same immutable session_message.seq used to page it.
+        if (!(yield* store.get(input.sessionID))) return undefined;
+        if (input.cursor) {
+          const anchor = yield* orderDb.all(orderQuery(input.sessionID, [input.cursor.id]));
+          if (anchor.length !== 1) return yield* Effect.die("Archive source cursor no longer exists");
+        }
+        const messages = yield* store.messages(input);
+        const ids = messages.slice(0, 16).map(message => message.id);
+        const positions = orderPositions(yield* orderDb.all(orderQuery(input.sessionID, ids)));
+        return archivePage(input, messages, positions);
+      }),
       read: session => Effect.gen(function* () {
         const claimed = (yield* store.listSuspended()).includes(session);
         const active = yield* execution.isActive(session);

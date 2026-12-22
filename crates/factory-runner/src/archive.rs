@@ -724,7 +724,7 @@ mod tests {
                         // already be delivered independently of that failure.
                         return StatusCode::SERVICE_UNAVAILABLE.into_response();
                     }
-                    Json(json!({"data":[answer],"cursor":{"next":null}})).into_response()
+                     Json(json!({"data":[answer],"positions":{"reply":49},"cursor":{"next":null}})).into_response()
                 }
             }))
             .route("/v1/runners/{runner}/commands/{id}/archive", put(receive))
@@ -793,6 +793,8 @@ mod tests {
         assert_eq!(seen.len(), 3);
         assert_eq!(seen[0].batch, pending);
         assert_eq!(seen[1].batch, pending);
+        let mut answer=answer;
+        factory_core::conversation_order::wrap(&mut answer,49);
         assert_eq!(seen[2].batch.messages, vec![answer]);
         assert_eq!(seen[2].batch.revision, 2);
         assert!(!seen[2].batch.final_scan_complete);
@@ -822,12 +824,13 @@ mod tests {
                 Json(json!({"data":{"id":sid,"metadata":{"factory_command":id},"location":{"directory":"/work"}}}))
             }))
             .route("/api/session/{sid}/message", get(move |Query(query): Query<BTreeMap<String,String>>| {
-                let (old, prompt, partial, complete) = native_messages.clone();
-                async move {
-                    match (query.get("order").map(String::as_str), query.get("cursor").map(String::as_str)) {
-                        (Some("desc"), None) => Json(json!({"data":[partial,prompt],"cursor":{"next":"older"}})),
-                        (Some("asc"), None) => Json(json!({"data":[old],"cursor":{"next":"newer"}})),
-                        (None, Some("newer")) => Json(json!({"data":[prompt,complete],"cursor":{"next":null}})),
+                 let (old, prompt, partial, complete) = native_messages.clone();
+                 async move {
+                     let prompt_id=prompt["id"].as_str().unwrap().to_owned();
+                     match (query.get("order").map(String::as_str), query.get("cursor").map(String::as_str)) {
+                         (Some("desc"), None) => Json(json!({"data":[partial,prompt],"positions":{"msg_reply":49,prompt_id:47},"cursor":{"next":"older"}})),
+                         (Some("asc"), None) => Json(json!({"data":[old],"positions":{"msg_old":0},"cursor":{"next":"newer"}})),
+                         (None, Some("newer")) => Json(json!({"data":[prompt,complete],"positions":{prompt_id:47,"msg_reply":49},"cursor":{"next":null}})),
                         _ => panic!("Unexpected archive query: {query:?}"),
                     }
                 }
@@ -862,6 +865,10 @@ mod tests {
             "endpoint":endpoint,"session_attempted":true,"prompt_attempted":true
         })).unwrap());
         record.archive.next = Some("stale-live-cursor".into());
+        let (mut old,mut prompt,mut partial,mut complete)=(old,prompt,partial,complete);
+        for (message,position) in [(&mut old,0),(&mut prompt,47),(&mut partial,49),(&mut complete,49)] {
+            factory_core::conversation_order::wrap(message,position);
+        }
         let registration = RegistrationId::new();
         assert!(step(&client, &journal, &mut record, &args, registration).await.unwrap());
         assert!(!record.archive.finished);
@@ -915,7 +922,8 @@ mod tests {
             }))
             .route("/api/session/{id}/message", get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
                 let count = if id.starts_with("ses_factory_") {16} else {1};
-                Json(json!({"data":(0..count).map(|i| json!({"id":format!("msg_{i}"),"type":"assistant","sessionID":id})).collect::<Vec<_>>(),"cursor":{"next":null}}))
+                Json(json!({"data":(0..count).map(|i| json!({"id":format!("msg_{i}"),"type":"assistant","sessionID":id})).collect::<Vec<_>>(),
+                    "positions":(0..count).map(|i|(format!("msg_{i}"),i)).collect::<std::collections::BTreeMap<_,_>>(),"cursor":{"next":null}}))
             }))
             .route("/v1/runners/{runner}/commands/{id}/subagent-scan", put(move |Json(body): Json<factory_protocol::subagents::SubagentScanPage>| {
                 let receipts=child_receipts.clone();
@@ -1000,7 +1008,7 @@ mod tests {
             .route("/api/session/{sid}/inbox",get(||async {Json(json!({"data":[]}))}))
             .route("/api/session/{sid}/form",get(||async {Json(json!({"data":[]}))}))
             .route("/api/session/{sid}/permission",get(||async {Json(json!({"data":[]}))}))
-            .route("/api/session/{sid}/message",get(||async {Json(json!({"data":[{"id":"msg_1"}],"cursor":{"next":null}}))}))
+            .route("/api/session/{sid}/message",get(||async {Json(json!({"data":[{"id":"msg_1"}],"positions":{"msg_1":0},"cursor":{"next":null}}))}))
             .route("/v1/runners/{runner}/commands/{id}/subagent-scan",put(move |Json(page):Json<factory_protocol::subagents::SubagentScanPage>| {
                 let verify=verify.clone();
                 async move {

@@ -32,7 +32,6 @@ mod draft_reset;
 mod direct_cleanup;
 mod subagent_files;
 mod statistics_source;
-mod conversation_order;
 mod archive_blobs;
 mod archive_files;
 mod attach;
@@ -1644,26 +1643,6 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
     let mut next_presence = std::time::Instant::now();
     let mut mcp_probe: Option<lifecycle::Task<()>> = None;
     let mut next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
-    let _order_repair = connected_sync::spawn(connection.clone(), {
-        let reader=std::sync::Arc::new(std::sync::Mutex::new(journal.maintenance_lane()?));
-        let (client,args)=(client.clone(),args.clone());
-        move || {
-            let (client,args,reader)=(client.clone(),args.clone(),reader.clone());
-            async move {
-                loop {
-                    let lane=reader.lock().unwrap().maintenance_lane();
-                    let result=match lane {
-                        Ok(lane)=>conversation_order::step(&client,lane,&args,registration).await,
-                        Err(error)=>Err(error),
-                    };
-                    if let Err(error)=result {
-                        eprintln!("Conversation order repair deferred: {error:#}");
-                    }
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                }
-            }
-        }
-    });
     let _project_sync = connected_sync::spawn(connection, {
         let (client, args, journal) = (client.clone(), args.clone(), journal.path().to_owned());
         move || {
@@ -1910,7 +1889,6 @@ mod chat_tests {
         let unexpected = Arc::new(Mutex::new(Vec::new()));
         let extra = unexpected.clone();
         let directory = record.agent.as_ref().unwrap().workspace.path.clone();
-        let session_id = record.command.session_id();
         let router = Router::new()
             .route("/api/session/{sid}", get(move |axum::extract::Path(sid): axum::extract::Path<String>| {
                 let directory = directory.clone();
@@ -1921,12 +1899,8 @@ mod chat_tests {
                 assert_eq!(query.get("order").map(String::as_str), Some("desc"),
                     "Completion reads only the native tail, never the full history");
                 let answer = native_answer.clone();
-                async move { Json(json!({"data":[answer],"cursor":{"next":"older-history"}})) }
-            }))
-            .route("/factory-message-order", get(move |axum::extract::Query(query): axum::extract::Query<std::collections::BTreeMap<String,String>>| {
-                assert_eq!(query.get("session"), Some(&session_id));
-                assert_eq!(query.get("id").map(String::as_str), Some("reply"));
-                async { Json(json!({"positions":{"reply":49}})) }
+                assert_eq!(query.get("factory_archive").map(String::as_str), Some("1"));
+                async move { Json(json!({"data":[answer],"positions":{"reply":49},"cursor":{"next":"older-history"}})) }
             }))
             .route("/v1/runners/{runner}/commands/{id}/archive", put(move |Json(body): Json<ReportArchive>| {
                 let mut archives = archived.lock().unwrap();

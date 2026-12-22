@@ -400,7 +400,7 @@ mod tests {
             during_read.lock().unwrap().apply("ses_live", &event("session.text.delta",
                 "ses_live", "msg_live", 0, "atenbankfreie Tests verwenden."));
             async { Json(json!({"data":[{"id":"msg_live","type":"assistant",
-                "content":[{"type":"text","text":"D"}]}],"cursor":{"next":null}})) }
+                "content":[{"type":"text","text":"D"}]}],"positions":{"msg_live":7},"cursor":{"next":null}})) }
         }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -448,7 +448,7 @@ mod tests {
                 "/api/session/ses_live/message",
                 get(move || {
                     let message = native_message.clone();
-                    async move { Json(json!({"data":[message],"cursor":{"next":null}})) }
+                    async move { Json(json!({"data":[message],"positions":{"msg_live":7},"cursor":{"next":null}})) }
                 }),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

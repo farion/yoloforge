@@ -290,10 +290,11 @@ async fn live_archive_shows_new_prompt_without_traversing_older_pages() {
     let server = Router::new().route("/api/session/ses_test/message", get(
         |Query(query): Query<BTreeMap<String, String>>| async move {
             assert_eq!(query.get("limit").map(String::as_str), Some("16"));
+            assert_eq!(query.get("factory_archive").map(String::as_str), Some("1"));
             Json(match (query.get("order").map(String::as_str), query.get("cursor").map(String::as_str)) {
-                (Some("desc"), None) => json!({"data":[{"id":"reply"},{"id":"current-prompt"}],"cursor":{"next":"older"}}),
-                (Some("asc"), None) => json!({"data":[{"id":"old-prompt"}],"cursor":{"next":"newer"}}),
-                (None, Some("newer")) => json!({"data":[{"id":"current-prompt"},{"id":"reply"}],"cursor":{"next":null}}),
+                (Some("desc"), None) => json!({"data":[{"id":"reply"},{"id":"current-prompt"}],"positions":{"reply":49,"current-prompt":47},"cursor":{"next":"older"}}),
+                (Some("asc"), None) => json!({"data":[{"id":"old-prompt"}],"positions":{"old-prompt":0},"cursor":{"next":"newer"}}),
+                (None, Some("newer")) => json!({"data":[{"id":"current-prompt"},{"id":"reply"}],"positions":{"reply":49,"current-prompt":47},"cursor":{"next":null}}),
                 _ => panic!("unexpected archive request: {query:?}"),
             })
         },
@@ -303,9 +304,13 @@ async fn live_archive_shows_new_prompt_without_traversing_older_pages() {
     let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
     let client = OpenCodeClient::from_credentials(url, "test".into()).unwrap();
     let live = client.live_archive_page("ses_test").await.unwrap();
-    assert_eq!(live, vec![json!({"id":"current-prompt"}), json!({"id":"reply"})]);
+    let mut expected=vec![json!({"id":"current-prompt"}), json!({"id":"reply"})];
+    for (message,position) in expected.iter_mut().zip([47,49]) {factory_core::conversation_order::wrap(message,position);}
+    assert_eq!(live, expected);
     let (old, next) = client.archive_page("ses_test", None).await.unwrap();
-    assert_eq!(old, vec![json!({"id":"old-prompt"})]);
+    let mut expected=json!({"id":"old-prompt"});
+    factory_core::conversation_order::wrap(&mut expected,0);
+    assert_eq!(old, vec![expected]);
     assert_eq!(client.archive_page("ses_test", next.as_deref()).await.unwrap(), (live, None));
     server.abort();
 }
@@ -756,7 +761,7 @@ impl OpenCodeClient {
                 self.registration.url.trim_end_matches('/')
             ))
             .basic_auth("opencode", Some(&self.registration.password))
-            .query(&[("limit", "16")]);
+            .query(&[("limit", "16"), ("factory_archive", "1")]);
         request = if let Some(cursor) = cursor {
             request.query(&[("cursor", cursor)])
         } else {
@@ -794,7 +799,7 @@ impl OpenCodeClient {
             next.as_deref() != cursor || next.is_none(),
             "Archive cursor did not advance"
         );
-        self.attach_positions(session,&mut messages).await?;
+        self.attach_positions(&value,&mut messages)?;
         Ok((messages, next))
     }
     /// Newest page only; return oldest-to-newest for display. Never interpret a failed read as empty.

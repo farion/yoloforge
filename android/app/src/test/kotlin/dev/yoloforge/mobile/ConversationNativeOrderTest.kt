@@ -85,7 +85,7 @@ class ConversationNativeOrderTest {
         assertEquals(0L, rows[0].position())
     }
 
-    @Test fun completedArchivesKeepCatchingUpOnlyWhileBackgroundOrderRepairIsPending() {
+    @Test fun completedArchivesDoNotPollForRetiredOrderRepairs() {
         ArchiveHttpFixture().use { http ->
             val initial = JSONObject(page(100, 0, mapOf(1L to 900L), row("old", 1, "assistant")))
             initial.getJSONObject("status").put("final_scan_complete", true)
@@ -97,10 +97,10 @@ class ConversationNativeOrderTest {
             val reader = ConversationHistory.Reader()
             reader.read(http.client, listOf("run"), false, "")
             assertTrue("Content completion is not an order-repair status", reader.finalScanComplete("run"))
-            assertEquals(0L, reader.read(http.client, listOf("run"), false, "").messages()[0].position())
+            assertEquals(900L, reader.read(http.client, listOf("run"), false, "").messages()[0].position())
             reader.read(http.client, listOf("run"), false, "")
             assertEquals(1, http.count(path))
-            assertEquals(1, http.count("$path&after=100"))
+            assertEquals(0, http.count("$path&after=100"))
             assertEquals(0, http.count("$path&after=200"))
             assertEquals(0, http.count("/v1/health"))
         }

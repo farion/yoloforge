@@ -54,13 +54,14 @@ mod client_presence_tests {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ArchiveWindow {
-    /// Background migration is still recovering native order facts. Content
-    /// completion remains independent; clients keep their existing catch-up lane.
+    /// Deprecated compatibility field, always false. Positions arrive with
+    /// message content; completed archives never need order-repair polling.
     #[serde(default)]
     pub order_pending: bool,
     pub status: Option<ArchiveStatus>,
     pub entries: Vec<ArchivedMessage>,
-    /// Content revision sequence to authoritative conversation position.
+    /// Content revision sequence to stored conversation position. Legacy rows
+    /// without a source key retain their stable first archive identity.
     /// `next_after` is an update cursor, not a conversation position.
     /// `next_before` is an opaque archive-message identity anchor.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]

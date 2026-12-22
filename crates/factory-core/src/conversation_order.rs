@@ -78,6 +78,7 @@ pub fn plan_page(rows:impl IntoIterator<Item=PageRow>,after:Option<u64>,latest:u
     plan
 }
 
+/// Retired wire contract, retained only for old runner compatibility.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ArchiveOrderRepair {
     pub command_id: crate::CommandId,
@@ -85,6 +86,7 @@ pub struct ArchiveOrderRepair {
     pub message_ids: Vec<String>,
 }
 
+/// In-flight old-runner reports are consumed without changing archive order.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ArchiveOrderReport {
     pub session_id: String,

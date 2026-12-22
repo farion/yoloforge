@@ -43,7 +43,8 @@ test("native recovery reattaches all roles once, preserves interactions and boun
   const {FactoryContinuity, continuityOverride, decorateOrderDatabase} = await import(pathToFileURL(path.join(directory, "continuity.js")));
   const database = {db:{select:() => query, all:sql => {
     assert.match(sql, /SELECT id,seq FROM session_message/);
-    return Effect.succeed([{id:"msg_late",seq:47},{id:"msg_old",seq:0}]);
+    return Effect.succeed([{id:"msg_late",seq:47},{id:"msg_old",seq:0}]
+      .filter(row => sql.includes(Buffer.from(row.id).toString("hex"))));
   }}};
   const roles = ["chat", "implementer", "reviewer", "orchestrator", "read_only"];
   const turns = new Map([...roles, "completed", "stopped", "paused"].map(role => [role, {
@@ -55,7 +56,16 @@ test("native recovery reattaches all roles once, preserves interactions and boun
   const original = structuredClone(turns);
   const active = new Set(), notices = [], exhausted = [];
   const store = {
-    get:id => Effect.succeed(turns.has(id) ? {id} : undefined),
+    messages:input => {
+      if (input.cursor) {
+        assert.deepEqual(input.cursor, {id:"msg_old",direction:"next"});
+        return Effect.succeed([{id:"msg_late",type:"assistant",content:[]}]);
+      }
+      assert.deepEqual(input, {sessionID:"ses_test", order:"asc", limit:17});
+      return Effect.succeed([{id:"msg_old",type:"user",text:"Original"},
+        {id:"msg_late",type:"assistant",content:[]}]);
+    },
+    get:id => Effect.succeed(turns.has(id) || id === "ses_test" ? {id} : undefined),
     listSuspended:() => Effect.succeed([...turns].filter(([,t]) => t.claimed).map(([id]) => id)),
     releaseOrphanedChildClaims:() => Effect.void,
     countResume:id => Effect.sync(() => {
@@ -88,6 +98,18 @@ test("native recovery reattaches all roles once, preserves interactions and boun
   const boot = () => Effect.runPromise(Effect.gen(function* () {
     const continuity = yield* FactoryContinuity;
     assert.deepEqual(yield* continuity.order("ses_test",["msg_old","msg_late"]),{msg_late:47,msg_old:0});
+    assert.deepEqual(yield* continuity.archive({sessionID:"ses_test",order:"asc",limit:17}), {
+      data:[{id:"msg_old",type:"user",text:"Original"},{id:"msg_late",type:"assistant",content:[]}],
+      positions:{msg_late:47,msg_old:0},cursor:{next:null},
+    });
+    assert.equal(yield* continuity.archive({sessionID:"ses_removed",order:"asc",limit:17}), undefined);
+    assert.deepEqual(yield* continuity.archive({sessionID:"ses_test",order:"asc",limit:17,
+      cursor:{id:"msg_old",direction:"next"}}), {
+      data:[{id:"msg_late",type:"assistant",content:[]}], positions:{msg_late:47},cursor:{next:null},
+    });
+    const missingAnchor = yield* Effect.exit(continuity.archive({sessionID:"ses_test",order:"asc",limit:17,
+      cursor:{id:"msg_removed",direction:"next"}}));
+    assert.equal(missingAnchor._tag, "Failure", "a lost source boundary cannot silently complete an archive");
     assert.deepEqual(new Set(yield* continuity.pending),
       new Set([...turns].filter(([,turn]) => turn.claimed).map(([id]) => id)));
     assert.deepEqual(yield* continuity.read("completed"), {claimed:false, active:false});

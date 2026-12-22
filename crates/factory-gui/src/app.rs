@@ -30,7 +30,7 @@ mod indexed_context_tests {
     use super::*;
 
     #[test]
-    fn native_order_pending_keeps_completed_archives_on_the_existing_catchup_lane() {
+    fn completed_archives_do_not_poll_for_retired_order_repairs() {
         let mut app=crate::tests::fixture();
         let snapshot=app.snapshot.as_ref().unwrap().clone();
         let command=snapshot.commands[0].clone();
@@ -40,21 +40,7 @@ mod indexed_context_tests {
         tab.cursors.insert(command.id,100);
         tab.statuses.insert(command.id,ArchiveStatus {session_id:command.session_id(),revision:1,
             captured_unix_ms:1,final_scan_complete:true});
-        tab.archive_order_pending.insert(command.id);
         tab.next_poll=Instant::now();
-        app.poll_tabs();
-        let (request,mode)=app.tabs[0].loading[&command.id];
-        assert_eq!(mode,ArchiveRead::Newer(100));
-        app.backend.emit_for_test(Event::Archive(command.id,request,mode,Ok(Box::new(ArchiveWindow {
-            status:Some(ArchiveStatus {session_id:command.session_id(),revision:1,
-                captured_unix_ms:1,final_scan_complete:true}),
-            entries:vec![],positions:BTreeMap::new(),next_after:200,next_before:None,latest_sequence:200,
-            more_newer:false,order_pending:false,
-        }))));
-        app.receive();
-        assert!(app.tabs[0].statuses[&command.id].final_scan_complete);
-        assert!(!app.tabs[0].archive_order_pending.contains(&command.id));
-        app.tabs[0].next_poll=Instant::now();
         app.poll_tabs();
         assert!(!app.tabs[0].loading.contains_key(&command.id));
     }
@@ -727,7 +713,6 @@ pub struct SessionTab {
     pub initialized: BTreeSet<CommandId>,
     pub message_positions: BTreeMap<String, u64>,
     pub position_observed_at: BTreeMap<String,u64>,
-    pub archive_order_pending: BTreeSet<CommandId>,
     pub root: CommandId,
     pub project: ProjectId,
     pub title: String,
@@ -1918,7 +1903,6 @@ impl App {
             initialized: BTreeSet::new(),
             message_positions: BTreeMap::new(),
             position_observed_at: BTreeMap::new(),
-            archive_order_pending: BTreeSet::new(),
             root,
             project,
             title,
@@ -3234,7 +3218,6 @@ impl App {
                             tab.initialized.clear();
                             tab.message_positions.clear();
                             tab.position_observed_at.clear();
-                            tab.archive_order_pending.clear();
                             tab.cursors.clear();
                             tab.older_cursors.clear();
                             tab.older_requested = false;
@@ -4424,8 +4407,6 @@ impl App {
                                 // An older page can observe a newer server revision. Never advance
                                 // the forward cursor (or conclude the live scan) from that page.
                                 if !matches!(mode, ArchiveRead::Older(Some(_))) {
-                                    if p.order_pending {tab.archive_order_pending.insert(id);}
-                                    else {tab.archive_order_pending.remove(&id);}
                                     tab.cursors.insert(id, p.next_after);
                                     if p.more_newer { tab.next_poll = Instant::now(); }
                                     if let Some(status) = &p.status {
@@ -4969,8 +4950,7 @@ impl App {
             let integration = tab.showing_intent_integrator(Some(snapshot));
             let mut commands = tab.archive_sources(snapshot).into_iter().enumerate().filter_map(|(i, id)|
                 ((integration || i == 0 || tab.initialized.contains(&id)) && !tab.loading.contains_key(&id)
-                    && (tab.archive_order_pending.contains(&id)
-                        || !tab.statuses.get(&id).is_some_and(|s| s.final_scan_complete))).then_some(id)
+                    && !tab.statuses.get(&id).is_some_and(|s| s.final_scan_complete)).then_some(id)
             ).collect::<Vec<_>>();
             if !commands.is_empty() {
                 let count = commands.len();

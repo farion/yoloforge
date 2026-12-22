@@ -219,7 +219,11 @@ mod tests {
         let fake = Fake::default();
         let messages = (0..20).map(|i| json!({"id":format!("msg_{i}"),"type":"user",
             "text":format!("Original {i}")})).collect::<Vec<_>>();
-        let originals = messages.clone();
+        let originals = messages.iter().enumerate().map(|(i,message)| {
+            let mut message=message.clone();
+            factory_core::conversation_order::wrap(&mut message,i as u64);
+            message
+        }).collect::<Vec<_>>();
         let root_id = Arc::new(Mutex::new(CommandId::new()));
         let native_id = root_id.clone();
         let router = Router::new()
@@ -235,8 +239,8 @@ mod tests {
                 async move {
                     assert!(!fake.native_changed.load(Ordering::SeqCst), "Delivery must never reread the next native turn");
                     if query.contains_key("cursor") {
-                        Json(json!({"data":messages[16..],"cursor":{"next":null}}))
-                    } else { Json(json!({"data":messages[..16],"cursor":{"next":"page2"}})) }
+                        Json(json!({"data":messages[16..],"positions":(16..20).map(|i|(format!("msg_{i}"),i)).collect::<BTreeMap<_,_>>(),"cursor":{"next":null}}))
+                    } else { Json(json!({"data":messages[..16],"positions":(0..16).map(|i|(format!("msg_{i}"),i)).collect::<BTreeMap<_,_>>(),"cursor":{"next":"page2"}})) }
                 }
             }))
             .route("/api/session/{sid}/{kind}", get(|| async { Json(json!({"data":[]})) }))

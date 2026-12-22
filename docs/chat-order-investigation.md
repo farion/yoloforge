@@ -49,25 +49,35 @@ must replace this first-arrival merge contract as well as fixing server paging.
 
 ## Implemented order contract
 
-The private runner archive adapter reads the existing native sequence through
-an authenticated, bounded identity lookup. The lossless local outbox transports
-it separately from the original metadata; Factory restores the exact native
-message before fingerprinting or saving its content.
+The authenticated archive request (`factory_archive=1`) returns original messages
+and their existing native `session_message.seq` keys together. It decodes through
+the native store and bounds each page to 16 messages plus one pagination lookahead.
+It preserves the pinned native cursor encoding, so durable cursors survive updates.
+Missing sessions return 404; a missing cursor source or incomplete position map
+fails the page rather than silently ending the archive or scheduling repairs.
+The runner validates the complete position map before persisting anything.
+Its lossless outbox atomically stores content, source positions and the cursor;
+retries replay that exact durable batch, without rereading OpenCode.
+Factory restores the exact original metadata before fingerprinting content.
 
 Migration 162 adds normalized native-order facts and current-content references.
 Views read stored headers only, not OpenCode. History cursors identify messages,
-not numerical positions; forward cursors identify updates, including order-only
-repairs referencing an unchanged content revision. Neither client takes a
+not numerical positions; forward cursors identify updates, including position
+facts referencing an unchanged content revision. Neither client takes a
 minimum position or reorders native prompts by clocks.
 
-The independent runner repair worker recovers existing positions from surviving
-native sessions or complete, ordered local captures (also checking earlier
-continuations). Native messages, tools and their parts stay intact. Factory
-publication facts are placed after the native idle boundary of their own turn;
-native handoff tool calls do not move.
+Migration 163 retires the repair queue. There is no order-repair worker, enqueue,
+retry timer or historical repair selection in normal operation or view reads.
+Old runner polling endpoints remain authenticated compatibility sinks: they
+return no work and accept in-flight reports without rewriting archive positions.
+Native messages, tools and their parts stay intact. Factory publication facts
+are placed after the native idle boundary of their own turn; native handoff tool
+calls do not move.
 
-If both the native session and its complete ordered captures have been removed,
-the repair records the concrete source error and retries independently of
-prompt delivery. Transfer sequences alone cannot recover lost page boundaries;
-the existing contents remain available. No production repair or deployment was
-performed in this worktree.
+Legacy messages without a stored source position keep their stable first archive
+identity as the fallback order. This does not claim to reconstruct lost native
+page boundaries. Existing source positions and content are preserved, with no
+new source probing or invented native sequence. Completed archives do not poll
+for position repairs in either client. Update Factory and runners together so
+new captures use the source-position contract. No production migration or
+deployment is performed by editing this checkout.

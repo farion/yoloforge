@@ -5,7 +5,7 @@ import dev.yoloforge.mobile.ConversationHistory.Message
 
 /** Archive JSON is translated here; excerpts never masquerade as archive revisions. */
 internal object ConversationArchiveTransport {
-    data class Window(val sequence: Long, val before: Long, val complete: Boolean, val messages: List<Message>, val orderPending: Boolean = false)
+    data class Window(val sequence: Long, val before: Long, val complete: Boolean, val messages: List<Message>)
 
     fun path(id: String): String = "/v1/commands/$id"
     fun endpoint(id: String): String = "${path(id)}/archive/window?conversation=true"
@@ -20,7 +20,7 @@ internal object ConversationArchiveTransport {
         } ?: return excerpt(client, id)
         return Window(
             page.optLong("next_after", page.optLong("latest_sequence")),
-            page.optLong("next_before"), complete(page), messages(id, page), page.optBoolean("order_pending"),
+            page.optLong("next_before"), complete(page), messages(id, page),
         )
     }
 
@@ -45,7 +45,6 @@ internal object ConversationArchiveTransport {
                 return Window(
                     next, previous.before, complete(page) && next >= page.optLong("latest_sequence"),
                     if (changes.isEmpty()) previous.messages else ConversationHistory.orderedWindow(listOf(previous.messages, changes)),
-                    page.optBoolean("order_pending"),
                 )
             }
             cursor = next
