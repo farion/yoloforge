@@ -66,7 +66,9 @@ internal class ToolCardView(context: Context) : AbstractComposeView(context) {
     override fun Content() {
         YoloTheme {
             val call = compact
-            if (call != null) CompactToolCallScreen(call, activity?.running() == true, open)
+            if (call != null) CompactToolCallScreen(
+                activity?.let { CompactToolCall.from(it, context.getString(R.string.open_code_tool_unnamed)) } ?: call,
+                activity?.running() == true, open, activity?.isBackground() == true)
             else ToolCardScreen(state, activity?.running() == true, background, open, section)
         }
     }
@@ -145,7 +147,7 @@ internal class ToolCardView(context: Context) : AbstractComposeView(context) {
 }
 
 @Composable
-internal fun CompactToolCallScreen(call: CompactToolCall, active: Boolean, open: (() -> Unit)?) {
+internal fun CompactToolCallScreen(call: CompactToolCall, active: Boolean, open: (() -> Unit)?, background: Boolean = false) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val focused by interaction.collectIsFocusedAsState()
@@ -164,6 +166,13 @@ internal fun CompactToolCallScreen(call: CompactToolCall, active: Boolean, open:
                     }
                     Icon(painterResource(icon), call.status, Modifier.size(16.dp), tint = Color(color))
                 }
+            }
+        }
+        if (background) {
+            val label = androidx.compose.ui.res.stringResource(R.string.open_code_background_task)
+            ActionHelp(label, null) {
+                Icon(painterResource(R.drawable.ic_stack), label,
+                    Modifier.padding(end = 8.dp).size(16.dp), tint = Color(FactoryStyle.MUTED))
             }
         }
         Text(call.name, color = color,

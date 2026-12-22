@@ -23,8 +23,9 @@ internal data class CompactToolCall(val name: String, val input: String, val sta
             if (activity.kind() == "instruction") CompactToolCall(
                 instructionTitle(activity.value()).split(Regex("\\s+")).joinToString(" ").trim(), "", "completed")
             else if (activity.output() != null) CompactToolCall("shell",
-                activity.command().split(Regex("\\s+")).joinToString(" ").trim(), ProjectAutomation.toolStatus(activity.value()))
-            else from(activity.value(), unnamed)
+                activity.command().split(Regex("\\s+")).joinToString(" ").trim(),
+                activity.status())
+            else from(activity.value(), unnamed).copy(status = activity.status())
 
         fun from(part: JSONObject, unnamed: String): CompactToolCall {
             val name = TranscriptToolHeading.name(part)

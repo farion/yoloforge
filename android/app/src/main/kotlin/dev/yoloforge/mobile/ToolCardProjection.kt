@@ -49,7 +49,7 @@ internal object ToolCardProjection {
         val inputValue = field(state, part, "input")
         val input = inputValue as? JSONObject
         val heading = OpenCodeTranscript.toolHeading(part, inputValue, java.util.function.IntFunction { label(it) })
-        lines.add(ToolCardLine(budget.take(heading.text()), active = true))
+        lines.add(ToolCardLine(budget.take(heading.text()), active = activity.background == null))
         if (input != null) {
             for (key in input.keys()) {
                 if (budget.cut) break
@@ -83,6 +83,20 @@ internal object ToolCardProjection {
             } else code(rendered, key = "output")
             if (error.isNotEmpty()) lines.add(ToolCardLine(budget.take(error), FactoryStyle.RED, key = "error"))
             if (absent(inputValue) && absent(output) && error.isEmpty()) add(value(part))
+        }
+        activity.background?.let { background ->
+            val status = when {
+                background.running() -> label(R.string.open_code_tool_running)
+                background.result == null -> ""
+                background.result?.status() == "failed" -> label(R.string.open_code_tool_error)
+                else -> label(R.string.open_code_tool_completed)
+            }
+            val title = "${label(R.string.open_code_background_task)} · ${background.id}" +
+                if (status.isEmpty()) "" else " · $status"
+            lines.add(ToolCardLine(budget.take(title), active = true, key = "background"))
+            background.result?.let { result ->
+                code(result.output().orEmpty(), key = "background-output")
+            }
         }
         return ToolCardState(lines.toList(), budget.cut)
     }

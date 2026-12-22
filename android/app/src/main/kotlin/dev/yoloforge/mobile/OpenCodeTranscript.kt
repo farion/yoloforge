@@ -38,6 +38,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
     private var thinking = false
     private var executionEnded = false
     private var activityTurn = ActivityTurn()
+    private val backgroundShells = TranscriptBackgroundShells()
     private val activities = ArrayList<Activity>()
     private var bluePromptRendered: Runnable? = null
 
@@ -51,6 +52,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         private val key: String,
         private val toolKey: ToolKey?,
         private val turn: ActivityTurn? = null,
+        val background: TranscriptBackgroundShells.Task? = null,
     ) {
         fun kind(): String = kind
         fun value(): JSONObject = value
@@ -58,9 +60,24 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         fun output(): String? = output
         fun key(): String = key
         fun toolKey(): ToolKey? = toolKey
-        fun turn(): ActivityTurn? = turn
+        fun turn(): ActivityTurn? = background?.lifetime ?: turn
+        fun isBackground(): Boolean = background != null ||
+            (kind == "command" && value.optString("type", value.optString("role")) == "synthetic")
+        fun attribute(name: String): String? {
+            val text = value.optString("text").ifEmpty { nativeParts(value)?.optJSONObject(0)?.optString("text").orEmpty() }
+            return Regex("""\b${Regex.escape(name)}=(["'])(.*?)\1""").find(text.substringBefore("command="))?.groupValues?.get(2)
+        }
+        fun status(): String {
+            background?.result?.let { return it.status() }
+            if (value.optString("type", value.optString("role")) == "synthetic" && kind == "command") {
+                return if (attribute("state") in listOf("failed", "error", "cancelled", "interrupted"))
+                    "failed" else "completed"
+            }
+            return ProjectAutomation.toolStatus(value)
+        }
 
         fun running(): Boolean {
+            if (background != null) return background.running()
             val active = (output == null || value.optString("type", value.optString("role")) == "shell") &&
                 ProjectAutomation.toolRunning(value)
             return turn?.running(active) ?: active
@@ -102,7 +119,10 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
 
     fun execution(command: JSONObject?): OpenCodeTranscript {
         executionEnded = executionFinished(command)
-        if (executionEnded) activityTurn.complete()
+        if (executionEnded) {
+            activityTurn.complete()
+            backgroundShells.finish()
+        }
         return this
     }
 
@@ -111,8 +131,10 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
     }
 
     private fun addActivity(activity: Activity) {
+        if (activity.value().optString("type", activity.value().optString("role")) == "synthetic" &&
+            activity.kind() == "command" && backgroundShells.complete(activity)) return
         activities.add(Activity(activity.kind(), activity.value(), activity.command(), activity.output(),
-            activity.key(), activity.toolKey(), activityTurn))
+            activity.key(), activity.toolKey(), activityTurn, backgroundShells.launch(activity.value(), executionEnded)))
     }
 
     fun onBluePromptRendered(callback: Runnable?) { bluePromptRendered = callback }
@@ -557,7 +579,11 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
                     if (output is JSONObject) string(output, "output") else string(message, "output"), key, selection)
             }
             if (role == "synthetic") {
-                val match = shellResult.matcher(TextPolicy.trim(string(message, "text")))
+                val text = string(message, "text").ifEmpty {
+                    val parts = nativeParts(message)
+                    if (parts?.length() == 1) parts.optJSONObject(0)?.optString("text").orEmpty() else ""
+                }
+                val match = shellResult.matcher(TextPolicy.trim(text))
                 if (match.matches()) return Activity("command", message, requireNotNull(match.group(3)),
                     match.group(4), key, selection)
             }

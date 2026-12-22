@@ -13,6 +13,7 @@ internal class ToolOutputDialog(
     context.getString(R.string.open_code_close_tool), null) {
     private var rendered: OpenCodeTranscript.Activity? = null
     private var content: LinearLayout? = null
+    private var renderedResult: JSONObject? = null
 
     init { update(activity) }
 
@@ -20,13 +21,18 @@ internal class ToolOutputDialog(
         for (row in rows) {
             if (source != row.source() || key.message() != row.value().optString("id", source + "/" + row.sequence())) continue
             if (rendered?.value() === row.value() && key.index() < 0) return
-            key.resolve(row.value())?.let(::update)
+            key.resolve(row.value())?.let { activity ->
+                update(if (TranscriptBackgroundShells.taskId(activity.value()) != null)
+                    TranscriptBackgroundShells.resolve(rows, source, key) ?: activity else activity)
+            }
             return
         }
     }
 
     private fun update(activity: OpenCodeTranscript.Activity) {
-        if (rendered?.value() === activity.value()) return
+        val result = activity.background?.result?.value()
+        if (rendered?.value() === activity.value() && renderedResult === result) return
+        renderedResult = result
         val initial = rendered == null
         val follow = !initial && atEnd()
         val anchor = if (!initial && !follow) content?.let { TranscriptAnchors.capture(it, scroll) } else null

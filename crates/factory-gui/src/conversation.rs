@@ -284,6 +284,9 @@ pub struct Activity<'a> {
     value: &'a Value,
     kind: ActivityKind,
     turn_complete: bool,
+    background_running: bool,
+    background_result: Option<&'a Value>,
+    merged: bool,
 }
 
 impl Activity<'_> {
@@ -292,9 +295,10 @@ impl Activity<'_> {
     }
 
     fn running(&self) -> bool {
-        !self.turn_complete
+        if self.background_result.is_some() { return false; }
+        self.background_running || (!self.turn_complete
             && (self.part.is_some() || self.value["type"].as_str().or(self.value["role"].as_str()) == Some("shell"))
-            && tool_running(self.value)
+            && tool_running(self.value))
     }
 }
 
@@ -470,7 +474,7 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
                 };
                 if let Some(kind) = kind {
                     pending.push(Activity { command: *command, entry, part: None, value: message, kind,
-                        turn_complete: completed[row_index] });
+                        turn_complete: completed[row_index], background_running: false, background_result: None, merged: false });
                     continue;
                 }
             }
@@ -505,6 +509,8 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
                                         command: *command, entry, part: Some(index), value: tool,
                                         kind: ActivityKind::tool(tool),
                                         turn_complete: completed[row_index],
+                                        background_running: false,
+                                        background_result: None, merged: false,
                                     });
                                 }
                             } else if !matches!(part, Part::EncryptedReasoning) {
@@ -527,7 +533,65 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
         display.push(DisplayRow::Original(row));
     }
     flush(&mut display, &mut pending);
+    project_background_shells(&mut display);
+    for row in &mut display {
+        if let DisplayRow::Activity(items) = row { items.retain(|item| !item.merged); }
+    }
+    display.retain(|row| !matches!(row, DisplayRow::Activity(items) if items.is_empty()));
     display
+}
+
+/// A completed tool invocation can have handed off a still-running process.
+/// Match its later harness result in execution order; never alter native data.
+fn project_background_shells(display: &mut [DisplayRow<'_>]) {
+    let mut items: Vec<_> = display.iter_mut().filter_map(|row| match row {
+        DisplayRow::Activity(items) => Some(items.iter_mut()),
+        _ => None,
+    }).flatten().collect();
+    let mut pending: BTreeMap<(CommandId, String), std::collections::VecDeque<usize>> = BTreeMap::new();
+    for index in 0..items.len() {
+        let item = &items[index];
+        if item.part.is_some() && background_shell_started(item.value) {
+            if let Some(command) = tool_input(item.value)["command"].as_str() {
+                let key = (item.command, command.to_owned());
+                pending.entry(key).or_default().push_back(index);
+                items[index].background_running = true;
+            }
+        } else if let Some((command, _)) = background_shell_result(item.value) {
+            let key = (item.command, command.to_owned());
+            let id = background_shell_attribute(item.value, "id");
+            let launch = pending.get_mut(&key).and_then(|queue| {
+                if let Some(id) = id {
+                    let position = queue.iter().position(|index| background_shell_task_id(items[*index].value).as_deref() == Some(id))?;
+                    queue.remove(position)
+                } else { queue.pop_front() }
+            });
+            if let Some(launch) = launch {
+                items[launch].background_running = false;
+                items[launch].background_result = Some(items[index].value);
+                items[index].merged = true;
+            }
+        }
+    }
+}
+
+fn background_shell_started(part: &Value) -> bool {
+    background_shell_task_id(part).is_some()
+}
+
+fn background_shell_task_id(part: &Value) -> Option<String> {
+    if !matches!(tool_name(part), "shell" | "bash") { return None; }
+    let output = tool_output(part);
+    output.trim_start().strip_prefix("Command moved to the background (shell ID: ")?
+        .split_once(')').map(|(id, _)| id.to_owned())
+}
+
+fn background_shell_attribute<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
+    let text = parts(value).into_iter().find_map(|part| match part { Part::Text(text) => Some(text), _ => None })?;
+    let header = text.split("command=").next()?;
+    let (_, attribute) = header.split_once(&format!(" {name}="))?;
+    let quote = attribute.chars().next().filter(|quote| matches!(quote, '\'' | '"'))?;
+    attribute[1..].split_once(quote).map(|(value, _)| value)
 }
 
 /// Use execution records as the authority when native history has no idle or
@@ -542,6 +606,7 @@ pub fn display_rows_with_execution<'a>(
         if let DisplayRow::Activity(items) = row {
             for item in items {
                 item.turn_complete |= finished.contains(&item.command);
+                if finished.contains(&item.command) { item.background_running = false; }
             }
         }
     }
@@ -733,9 +798,13 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
             for (index, item) in items.iter().enumerate() {
                 let rect = ui.push_id((item.entry.message["id"].as_str(), item.part, index), |ui| {
                     if item.part.is_some() {
-                        render_tool_row_active(ui, item.value,
-                            Some(ToolSelection::new(item.command, item.entry, item.part, item.value, false)),
-                            TOOL_BACKGROUND, item.running());
+                        let source = ToolSelection::new(item.command, item.entry, item.part, item.value, false);
+                        if background_shell_started(item.value) {
+                            compact_activity_row(ui, tool_name(item.value), tool_input(item.value)["command"].as_str().unwrap_or(""),
+                                item.background_result.map_or(tool_status(item.value), tool_status), source, item.running(), true);
+                        } else {
+                            render_tool_row_active(ui, item.value, Some(source), TOOL_BACKGROUND, item.running());
+                        }
                     } else {
                         let source = Some(ToolSelection::new(item.command, item.entry, None, item.value, false));
                         native_activity_with_execution(ui, item.value, source, TOOL_BACKGROUND, item.running());
@@ -1600,6 +1669,12 @@ pub fn tool_name(part: &Value) -> &str {
     [&part["name"], &part["tool"]].into_iter().find_map(nonblank_string).unwrap_or("")
 }
 pub fn tool_status(part: &Value) -> &str {
+    if part["type"].as_str().or(part["role"].as_str()) == Some("synthetic")
+        && background_shell_result(part).is_some() {
+        return if matches!(background_shell_attribute(part, "state"), Some("failed" | "error" | "cancelled" | "interrupted")) {
+            "failed"
+        } else { "completed" };
+    }
     [&part["state"]["status"], &part["status"]].into_iter().find_map(nonblank_string).unwrap_or("")
 }
 fn nonblank_string(value: &Value) -> Option<&str> {
@@ -2859,9 +2934,9 @@ fn native_activity_with_execution(ui: &mut egui::Ui, value: &Value, source: Opti
     if let Some(source) = source {
         if role == Some("shell") || result.is_some() {
             compact_activity_row(ui, "shell", title.strip_prefix("$ ").unwrap_or(&title),
-                tool_status(value), source, active);
+                tool_status(value), source, active, result.is_some());
         } else {
-            compact_activity_row(ui, &title, "", "completed", source, active);
+            compact_activity_row(ui, &title, "", "completed", source, active, false);
         }
         return;
     }
@@ -3176,17 +3251,17 @@ fn compact_tool_row(ui: &mut egui::Ui, part: &Value, source: ToolSelection, acti
     let argument = patch_paths.as_deref().or_else(|| keys.iter().find_map(|key| nonblank_string(&input[*key])))
         .or_else(|| (!matches!(name, "shell" | "bash")).then(|| nonblank_string(input)).flatten())
         .unwrap_or("");
-    compact_activity_row(ui, name, argument, tool_status(part), source, active);
+    compact_activity_row(ui, name, argument, tool_status(part), source, active, false);
 }
 
-fn compact_activity_row(ui: &mut egui::Ui, name: &str, argument: &str, status: &str, source: ToolSelection, active: bool) {
+fn compact_activity_row(ui: &mut egui::Ui, name: &str, argument: &str, status: &str, source: ToolSelection, active: bool, background: bool) {
     let title = format!("{} {}", if name.is_empty() { crate::tr!("Tool-Aufruf ohne Namen") } else { name }, argument)
         .split_whitespace().collect::<Vec<_>>().join(" ");
     let height = line_height(ui) + 8.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
     let font = FontId::monospace(CLI_FONT_SIZE);
     let indent = 2.0 * activity_glyph_width(ui, &font);
-    let start = rect.left_top() + egui::vec2(f32::from(LOG_INSET) + indent, 4.0);
+    let mut start = rect.left_top() + egui::vec2(f32::from(LOG_INSET) + indent, 4.0);
     let (icon, color) = match status {
         "error" | "failed" => (egui_phosphor::regular::X, RED),
         "completed" | "success" => (egui_phosphor::regular::CHECK, GREEN),
@@ -3197,14 +3272,20 @@ fn compact_activity_row(ui: &mut egui::Ui, name: &str, argument: &str, status: &
     } else {
         ui.painter().text(start - egui::vec2(24.0, 0.0), egui::Align2::LEFT_TOP, icon, FontId::proportional(CLI_FONT_SIZE), color);
     }
+    if background {
+        ui.painter().text(start, egui::Align2::LEFT_TOP, egui_phosphor::regular::STACK,
+            FontId::proportional(CLI_FONT_SIZE), MUTED);
+        start.x += 24.0;
+    }
     let text_color = if response.hovered() || response.has_focus() { Color32::WHITE } else { MUTED };
     let mut job = egui::text::LayoutJob::simple_singleline(title.clone(), font, text_color);
-    job.wrap.max_width = (rect.width() - 2.0 * f32::from(LOG_INSET) - indent).max(1.0);
+    job.wrap.max_width = (rect.right() - f32::from(LOG_INSET) - start.x).max(1.0);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
     ui.painter().galley(start, galley, text_color);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &title));
+    let response = response.on_hover_text(if background { format!("{}\n{title}", crate::tr!("Background-Task")) } else { title });
     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         ui.data_mut(|data| data.insert_temp(tool_dialog_id(), source));
     }
@@ -3333,6 +3414,11 @@ pub(crate) fn show_tool_dialog(ctx: &egui::Context, rows: &[TranscriptRow], onli
         ctx.data_mut(|data| data.remove::<ToolSelection>(id));
         return;
     };
+    let display = display_rows(rows, false);
+    let background = display.iter().filter_map(|row| match row {
+        DisplayRow::Activity(items) => Some(items),
+        _ => None,
+    }).flatten().find(|item| std::ptr::eq(item.value, tool) && background_shell_started(tool));
     let size = design::wide_dialog_content_size(ctx.content_rect().size());
     let modal = egui::Modal::new(id)
         .frame(egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING))
@@ -3365,7 +3451,21 @@ pub(crate) fn show_tool_dialog(ctx: &egui::Context, rows: &[TranscriptRow], onli
                 scroll.show_viewport(ui, |ui, viewport| {
                     transcript_style(ui);
                     if selection.index.is_some() {
-                        render_tool_row(ui, tool, None, Color32::TRANSPARENT);
+                        render_tool_row_active(ui, tool, None, Color32::TRANSPARENT,
+                            background.is_none() && tool_running(tool));
+                        if let Some(background) = background {
+                            tool_detail_section(ui, "background", |ui| {
+                                let status = if background.running() { "running" }
+                                    else { background.background_result.map_or("", tool_status) };
+                                let title = tool_heading(crate::tr!("Background-Task"), status,
+                                    &background_shell_task_id(tool).unwrap_or_default());
+                                activity_block(ui, &title, background.running(), Color32::TRANSPARENT, |ui| {
+                                    if let Some(result) = background.background_result {
+                                        native_activity(ui, result, None, Color32::TRANSPARENT);
+                                    }
+                                });
+                            });
+                        }
                     } else {
                         native_activity(ui, tool, None, Color32::TRANSPARENT);
                     }
@@ -5818,6 +5918,119 @@ mod tests {
             let expected = format!("$ Tool-Aufruf ohne Namen · {label}");
             assert!(texts.contains(&expected), "{texts:?}");
         }
+    }
+
+    #[test]
+    fn background_shell_lifetime_merges_results_and_keeps_animation_across_agent_turns() {
+        let command = CommandId::new();
+        let other = CommandId::new();
+        let row = |command, sequence, message| TranscriptRow::Message(command, Arc::new(
+            ArchivedMessage { sequence, sample_revision: 1, captured_unix_ms: sequence, message }));
+        let launch = |id| json!({"id":id,"type":"assistant","content":[
+            {"type":"tool","callId":id,"name":"shell","state":{"status":"completed",
+                "input":{"command":"cargo check","background":true},
+                "output":"Command moved to the background (shell ID: sh_test).\nPID: 123\nOutput is streaming to: task.out"}}]});
+        let result = |id, state| json!({"id":id,"type":"synthetic","text":format!(
+            "<background-result kind=\"shell\" state=\"{state}\" command=\"cargo check\">\nFinal background output\n</background-result>")});
+        let mut rows = vec![row(command, 1, launch("launch")),
+            row(command, 2, json!({"type":"idle","outcome":"succeeded"})),
+            row(other, 3, result("unrelated", "completed"))];
+        let original = match &rows[0] { TranscriptRow::Message(_, entry) => entry.message.clone(), _ => unreachable!() };
+        let display = display_rows(&rows, false);
+        let DisplayRow::Activity(items) = &display[0] else { panic!("launch"); };
+        assert!(items[0].running(), "A background process outlives its assistant turn");
+        let ctx = egui::Context::default();
+        ctx.data_mut(|data| data.insert_temp(items[0].expansion_key(), true));
+        let frame = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| { activity_group(ui, items); });
+        });
+        assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Rect(rect) if design::WORK_INDICATOR_COLORS.contains(&rect.fill))));
+        assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Text(text) if text.galley.text() == egui_phosphor::regular::STACK)));
+        rows.push(row(command, 4, result("result", "failed")));
+        let display = display_rows(&rows, false);
+        let all: Vec<_> = display.iter().filter_map(|row| match row {
+            DisplayRow::Activity(items) => Some(items.iter()), _ => None,
+        }).flatten().collect();
+        assert_eq!(all.len(), 2, "one launch/result row, plus the unrelated execution's result");
+        assert!(!all[0].running());
+        assert_eq!(tool_status(all[0].background_result.unwrap()), "failed");
+        let DisplayRow::Activity(items) = &display[0] else { panic!("launch"); };
+        assert_eq!(activity_summary(items), crate::tr!("1 Befehl"));
+        let TranscriptRow::Message(_, entry) = &rows[0] else { unreachable!() };
+        assert_eq!(entry.message, original, "projection preserves all native data");
+    }
+
+    #[test]
+    fn background_shell_dialog_contains_launch_task_and_result_in_one_selection() {
+        let command = CommandId::new();
+        let entry = Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+            message: json!({"id":"launch","type":"assistant","content":[{
+                "type":"tool","callId":"bg","name":"shell","state":{"status":"completed",
+                    "input":{"command":"check"},
+                    "output":"Command moved to the background (shell ID: sh_dialog).\nPID: 123"}}]}) });
+        let selection = ToolSelection::new(command, &entry, Some(0), archived_tool(&entry, 0).unwrap(), false);
+        let mut rows = vec![TranscriptRow::Message(command, entry)];
+        let ctx = egui::Context::default();
+        ctx.data_mut(|data| data.insert_temp(tool_dialog_id(), selection));
+        let draw = |rows: &[TranscriptRow]| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 900.0))),
+            ..Default::default()
+        }, |ctx| show_tool_dialog(ctx, rows, true));
+        draw(&rows);
+        rows.push(TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+            sequence: 2, sample_revision: 1, captured_unix_ms: 2,
+            message: json!({"type":"synthetic","text":"<background-result kind=\"shell\" command=\"check\">\nTask finished successfully\n</background-result>"}),
+        })));
+        let frame = draw(&rows);
+        let mut text = Vec::new();
+        for shape in &frame.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+        let text = text.join("\n");
+        assert!(text.contains("sh_dialog"), "{text}");
+        assert!(text.contains("Task finished successfully"), "{text}");
+        assert!(text.contains(crate::tr!("Background-Task")), "{text}");
+        assert_eq!(display_rows(&rows, false).len(), 1);
+    }
+
+    #[test]
+    fn background_shell_repeated_commands_settle_one_process_at_a_time() {
+        let command = CommandId::new();
+        let row = |sequence, message| TranscriptRow::Message(command, Arc::new(
+            ArchivedMessage { sequence, sample_revision: 1, captured_unix_ms: sequence, message }));
+        let launch = |id| json!({"id":id,"type":"assistant","content":[{"type":"tool","name":"shell",
+            "state":{"status":"completed","input":{"command":"test"},
+                "output":"Command moved to the background (shell ID: sh_test)."}}]});
+        let rows = [row(1, launch("one")), row(2, launch("two")),
+            row(3, json!({"type":"synthetic","text":"<background-result kind=\"shell\" command=\"test\">\nDone\n</background-result>"}))];
+        let display = display_rows(&rows, false);
+        let DisplayRow::Activity(items) = &display[0] else { panic!("activity"); };
+        assert_eq!(items.len(), 2);
+        assert!(!items[0].running());
+        assert!(items[1].running());
+        assert_eq!(tool_status(items[0].background_result.unwrap()), "completed");
+        assert!(!background_shell_started(&json!({"name":"read","output":"Command moved to the background (shell ID: sh_test)."})));
+    }
+
+    #[test]
+    fn background_shell_task_ids_match_out_of_order_results_and_content_arrays() {
+        let command = CommandId::new();
+        let row = |sequence, message| TranscriptRow::Message(command, Arc::new(
+            ArchivedMessage { sequence, sample_revision: 1, captured_unix_ms: sequence, message }));
+        let launch = |id| json!({"id":id,"type":"assistant","content":[{"type":"tool","name":"shell",
+            "state":{"status":"running","input":{"command":"test"}, "content":[{"type":"text",
+                "text":format!("Command moved to the background (shell ID: {id}).")} ]}}]});
+        let result = |id, state| json!({"type":"synthetic","text":format!(
+            "<background-result kind=\"shell\" id=\"{id}\" state=\"{state}\" command=\"test\">\nOutput\n</background-result>")});
+        let rows = [row(1, launch("one")), row(2, launch("two")),
+            row(3, result("unrelated", "completed")), row(4, result("two", "failed"))];
+        let display = display_rows(&rows, false);
+        let DisplayRow::Activity(items) = &display[0] else { panic!("activity"); };
+        assert_eq!(items.len(), 3, "the unmatched result stays accessible");
+        assert!(items[0].running());
+        assert!(!items[1].running());
+        assert_eq!(tool_status(items[1].background_result.unwrap()), "failed");
+        assert_eq!(tool_status(items[2].value), "completed");
     }
 
     #[test]
