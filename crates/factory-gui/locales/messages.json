@@ -1,4 +1,6 @@
 {
+  "In einem neuen Chat erstellen": ["In einem neuen Chat erstellen", "Create in a new Chat"],
+  "Bitte einen Chat, einen Release-Ablauf zu erstellen.": ["Bitte einen Chat, einen Release-Ablauf zu erstellen.", "Ask a Chat to create a release workflow."],
   "{} ({} Intents) · Limit {}": ["{} ({} Intents) · Limit {}", "{} ({} Intents) · limit {}"],
   "{} ({}/{}) · {} wartend": ["{} ({}/{}) · {} wartend", "{} ({}/{}) · {} waiting"],
   "Leeren Chat löschen": ["Leeren Chat löschen", "Delete empty chat"],

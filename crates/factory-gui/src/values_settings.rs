@@ -170,7 +170,6 @@ fn agent_name(role: &str) -> &str {
         "reviewer" => "Reviewer",
         "merger" | "integrator" => "Integrator",
         "direct" => crate::tr!("Chat"),
-        "release-agent" => crate::tr!("Projekt-Engineer"),
         "supervisor" => "Supervisor",
         "orchestrator" | "orchestrator-question" => "Orchestrator",
         "memorizer" | "orchestrator-memory" => "Memorizer",
@@ -723,7 +722,7 @@ mod tests {
             crate::tests::shape_text(&shape.shape, &mut text);
         }
         for name in ["Implementer", "Reviewer", "Integrator", "Chat",
-            crate::tr!("Projekt-Engineer"), "Supervisor", "Orchestrator", "Memorizer"] {
+            "Supervisor", "Orchestrator", "Memorizer"] {
             assert_eq!(text.iter().filter(|label| label.as_str() == name).count(), 1, "{name}: {text:?}");
         }
         for role in roles {

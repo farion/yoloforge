@@ -723,9 +723,9 @@ impl App {
                     } else { format!("{name}  ›  {}", page.title()) };
                     let breadcrumb = egui::Label::new(RichText::new(breadcrumb)
                         .size(design::PAGE_TITLE_FONT_SIZE)).truncate();
-                    let engineer = project.filter(|_| matches!(page, Page::Overview | Page::Releases)).map(|p| p.id);
+                    let chat_project = project.filter(|_| matches!(page, Page::Overview | Page::Releases)).map(|p| p.id);
                     page_header_row(ui, |ui| {
-                        if let Some(project) = engineer {
+                        if let Some(project) = chat_project {
                               let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                  if page == Page::Overview {
                                      let _right = ui.available_rect_before_wrap().right();
@@ -747,7 +747,7 @@ impl App {
                                  if page == Page::Releases {
                                      crate::releases::new_release_button(ui, self);
                                  }
-                                 let open = design::button(ui, egui::Button::new(format!("{}  {}", egui_phosphor::regular::HARD_HAT, crate::tr!("Project Engineer"))),
+                                  let open = design::button(ui, egui::Button::new(format!("{}  {}", egui_phosphor::regular::CHAT_CIRCLE, crate::tr!("Neuer Chat"))),
                                     design::offline(self.online));
                                 if page == Page::Overview {
                                     ui.label(crate::tr!("Fragen oder Probleme?"));
@@ -756,9 +756,9 @@ impl App {
                                 open
                             }).inner;
                             #[cfg(test)]
-                            ui.data_mut(|d| d.insert_temp(egui::Id::new("test-header-project-engineer"), open.rect));
+                             ui.data_mut(|d| d.insert_temp(egui::Id::new("test-header-new-chat"), open.rect));
                             if open.clicked() {
-                                crate::releases::open_engineer(self, project);
+                                 crate::directs::create(self, project);
                             }
                         } else if let Some(project) = self.settings.project.filter(|_| page == Page::Synchronization) {
                             let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2765,7 +2765,7 @@ impl App {
                 if let Some(role) = agent_actions {
                     let [more, delete, choose] = design::session_content_header(ui, &title, [
                         (more_action.0, more_action.1, None),
-                        (if role=="engineer" {egui_phosphor::regular::PLUS} else {egui_phosphor::regular::TRASH},
+                        (egui_phosphor::regular::TRASH,
                             crate::project_agents::cleanup_title(role), (!self.online).then_some(crate::tr!("Offline"))),
                         (egui_phosphor::regular::LIST_CHECKS, crate::tr!("Sessions auswählen"), None),
                     ], status);

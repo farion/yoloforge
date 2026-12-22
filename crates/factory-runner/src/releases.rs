@@ -64,33 +64,11 @@ impl Drop for Listener {
 }
 
 async fn listen(client: FactoryClient, runner: RunnerId, registration: RegistrationId,cache_root:PathBuf) {
-    // Both futures belong to the Listener's task, so reconnect/drop cancels
-    // both. A long release/validation must never block Engineer publication.
+    // Both futures belong to the Listener's task, so reconnect/drop cancels both.
     tokio::join!(
-        publish_engineers(&client,runner,registration),
         listen_automation(&client,runner,registration,&cache_root),
         returns::maintain(&client,runner,registration,&cache_root),
     );
-}
-
-async fn publish_engineers(client: &FactoryClient, runner: RunnerId, registration: RegistrationId) {
-    loop {
-        if let Ok(checkouts) = client.release_checkouts(runner, registration).await {
-            for checkout in &checkouts {
-                if checkout.path == PROJECT_CHECKOUT { continue; }
-                if let Ok(Some(command))=client.engineer_publication_for_checkout(runner,registration,checkout).await {
-                    if let Err(error)=crate::project_checks::publish_engineer(client,runner,registration,checkout,command).await {
-                        eprintln!("Project Engineer publication: {error:#}");
-                        if let Err(report_error)=client.engineer_publication_error(runner,registration,checkout.project,
-                            &factory_protocol::project_checks::PublicationError {command,error:format!("{error:#}")}).await {
-                            eprintln!("Project Engineer publication error report: {report_error}");
-                        }
-                    }
-                }
-            }
-        }
-        tokio::time::sleep(Duration::from_secs(3)).await;
-    }
 }
 
 async fn listen_automation(client: &FactoryClient, runner: RunnerId, registration: RegistrationId,cache_root:&Path) {

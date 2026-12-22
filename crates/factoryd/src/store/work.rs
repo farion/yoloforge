@@ -1,7 +1,6 @@
 use super::*;
 
-const INDEPENDENT_SESSION_ROLES: [&str; 3] = [MERGER_ROLE, factory_protocol::directs::ROLE,
-    factory_protocol::releases::AGENT_ROLE];
+const INDEPENDENT_SESSION_ROLES: [&str; 2] = [MERGER_ROLE, factory_protocol::directs::ROLE];
 
 fn scoped_merger_prompt(prompt: &str) -> bool {
     prompt.starts_with(PERSONAL_MERGER_PREFIX) || prompt.starts_with(PROJECT_MERGER_PREFIX)
@@ -93,7 +92,7 @@ fn uses_factory_session_slot(kind: CommandKind, agent: Option<(&str, bool)>) -> 
 
 #[test]
 fn stateless_directs_do_not_need_a_factory_session_slot() {
-    for role in [factory_protocol::directs::ROLE, factory_protocol::releases::AGENT_ROLE, MERGER_ROLE] {
+    for role in [factory_protocol::directs::ROLE, MERGER_ROLE] {
         assert!(!uses_factory_session_slot(CommandKind::RunAgent, Some((role, false))));
     }
     assert!(!uses_factory_session_slot(CommandKind::PrepareWorkspace, None));
@@ -668,17 +667,18 @@ impl Store {
         intent_recovery: bool, manual_turn: bool, reviewed_workspace: Option<&WorkspaceSpec>, deferred: bool,
         intent_key: Option<&str>,
     ) -> Result<RunnerCommand> {
+        if role == factory_protocol::releases::AGENT_ROLE {
+            return Err(StoreError::Invalid("Der Projekt-Engineer wurde entfernt. Bitte einen neuen Chat öffnen."));
+        }
         let direct = factory_protocol::directs::is_manual_role(role);
         let chat = role == factory_protocol::directs::ROLE;
-        let release_agent = role == factory_protocol::releases::AGENT_ROLE;
         let project_merger=role==MERGER_ROLE && tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM project_mergers WHERE stream_id=$1)",[id.to_string()],|r|r.get::<_,bool>(0))?;
         let publication = role == MERGER_ROLE
             && body.prompt.as_deref().is_some_and(|prompt| prompt.starts_with(DIRECT_MERGE_PREFIX));
         let supervised = !role.is_empty() && !direct && role != MERGER_ROLE && !publication;
         let mut owner = stream(tx, id)?;
-        let factory_engineer=release_agent && owner.runner_id==super::factory_merger::actor();
-        if owner.runner_id==super::factory_merger::actor() && !project_merger && !factory_engineer {
+        if owner.runner_id==super::factory_merger::actor() && !project_merger {
             return Err(StoreError::Invalid("Factory-Merger über den Projekt-Merger-Tab verwenden"));
         }
         if super::manual_sessions::held(tx, id)? != manual_turn {
@@ -687,7 +687,7 @@ impl Store {
         if super::draft_resets::retired(tx, owner.id)? {
             return Err(StoreError::WorkConflict);
         }
-        if !factory_engineer && !chat { super::tasks::require_no_publication_recovery(tx, owner.project_id)?; }
+        if !chat { super::tasks::require_no_publication_recovery(tx, owner.project_id)?; }
         if !direct && tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM directs WHERE stream_id=$1)",
             [id.to_string()], |row| row.get::<_, bool>(0),
@@ -744,14 +744,6 @@ impl Store {
         if busy && !deferred {
             return Err(StoreError::WorkConflict);
         }
-        // A persistent native Engineer stays in its original checkout even if
-        // project Runner bindings are removed. A new session still uses current
-        // configuration; a continuation must not relocate the native context.
-        let engineer_workspace=if release_agent && previous.is_some() && reviewed_workspace.is_none() {
-            previous.map(|id|super::command_storage::load(tx,id)).transpose()?
-                .and_then(|command|command.workspace_spec)
-        } else {None};
-        let reviewed_workspace=reviewed_workspace.or(engineer_workspace.as_ref());
         let mut workspace_spec = if chat {
             let project = super::relational::load_project(tx, owner.project_id)?;
             Some(super::directs::chat_workspace(tx, &project, owner.runner_id)?)
@@ -767,7 +759,7 @@ impl Store {
                 | CommandKind::TargetGit
         ) {
             let project=super::relational::load_project(tx,owner.project_id)?;
-            let synced = if body.kind == CommandKind::PrepareWorkspace && !release_agent && owner.checkpoint.is_none() {
+            let synced = if body.kind == CommandKind::PrepareWorkspace && owner.checkpoint.is_none() {
                 super::project_sync::state(tx, project.id)?
             } else { None };
             let setup = if let Some(sync) = synced {
@@ -783,22 +775,6 @@ impl Store {
                     service_registration: project.runner_bindings.get(&owner.runner_id).map(|b| b.service_registration.clone()).unwrap_or_default(),
                     harness: project.setup.as_ref().and_then(|s| s.harness.clone()),
                 })
-            } else if factory_engineer {
-                let head: String=tx.query_row("SELECT head FROM project_sync WHERE project_id=$1 AND head IS NOT NULL",
-                    [project.id.to_string()],|r|r.get(0)).optional()?
-                    .ok_or(StoreError::Invalid("Factory-Repository fehlt; zuerst Projektdateien in die Factory einreichen"))?;
-                Some(ProjectSetup {
-                    runner_id:owner.runner_id,repository_source:format!("{SYNC_REPOSITORY_PREFIX}{head}"),
-                    repository_path:String::new(),service_registration:String::new(),harness:None,
-                })
-            } else if release_agent {
-                let checkout = super::releases::checkout(&project, owner.runner_id)
-                    .ok_or(StoreError::Invalid("Release Agent requires an existing target checkout"))?;
-                let mut setup = project.setup.clone().ok_or(StoreError::WorkConflict)?;
-                setup.runner_id = owner.runner_id;
-                setup.repository_path = checkout.path;
-                setup.service_registration = project.runner_bindings[&owner.runner_id].service_registration.clone();
-                Some(setup)
             } else if let Some(mut setup) = project.setup.clone() {
                 let binding = project.runner_bindings.get(&owner.runner_id);
                 let from_checkpoint = if let Some(import) = &owner.checkpoint {
@@ -836,15 +812,13 @@ impl Store {
                 setup,
                 checkpoint: owner.checkpoint.clone(),
                 project_id: project.id,
-                branch: if release_agent { factory_protocol::releases::AGENT_WORKSPACE.into() } else { owner.branch.clone() },
+                branch: owner.branch.clone(),
                 base_branch: project.base_branch,
             })
         } else {
             None
         };
-        // The Release Agent validates the live target checkout on every turn.
-        // Copying a historical preparation here would silently undo a corrected binding.
-        if requires_prepared_workspace(role) && !release_agent && reviewed_workspace.is_none()
+        if requires_prepared_workspace(role) && reviewed_workspace.is_none()
             && workspace_spec.is_some() && body.kind != CommandKind::PrepareWorkspace {
             let prepared=super::command_storage::select(tx,"SELECT id FROM commands WHERE stream_id=$1
                 AND state='succeeded' AND kind='prepare_workspace' AND ownership_epoch=$2
@@ -942,8 +916,7 @@ impl Store {
                 // A turn rejected before submission never changed the native
                 // session and has no archive to wait for.
                 let mut parent = parent;
-                while (release_agent && factory_protocol::releases::unsent_agent_turn(&parent))
-                    || (manual_turn && unsent_discussion_reply(&parent))
+                while manual_turn && unsent_discussion_reply(&parent)
                 {
                     let Some(prior) = parent.agent_spec.as_ref().and_then(|s| s.continuation.as_ref()) else {
                         break;
@@ -983,7 +956,7 @@ impl Store {
                 {
                     return Err(StoreError::WorkConflict);
                 }
-                if continuation_requires_archive(&parent,intent_recovery,manual_turn,deferred,factory_engineer) {
+                if continuation_requires_archive(&parent,intent_recovery,manual_turn,deferred) {
                     let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND final_scan_complete)",[previous.to_string()],|r|r.get(0))?;
                     if !archived { return Err(StoreError::WorkConflict); }
                 }
@@ -1474,14 +1447,14 @@ pub(super) fn can_continue_after(parent: &RunnerCommand, recover_failed: bool) -
 }
 
 fn continuation_requires_archive(
-    parent: &RunnerCommand, intent_recovery: bool, manual_turn: bool, deferred: bool, factory_engineer: bool,
+    parent: &RunnerCommand, intent_recovery: bool, manual_turn: bool, deferred: bool,
 ) -> bool {
     let failed_implementation = intent_recovery && parent.state==CommandState::Failed
         && is_implementer(parent) && !parent.requires_target_git()
         && parent.agent_spec.as_ref().is_some_and(|spec|!spec.read_only);
     let queued_discussion_reply=manual_turn && parent.state==CommandState::Succeeded
         && parent.agent_spec.as_ref().is_some_and(|spec|spec.discussion);
-    !(failed_implementation || queued_discussion_reply || deferred || factory_engineer
+    !(failed_implementation || queued_discussion_reply || deferred
         || factory_protocol::interactive::background_archive(parent))
 }
 
@@ -1492,17 +1465,17 @@ fn stateless_failed_implementer_continuation_does_not_wait_for_archive_delivery(
         "ownership_epoch":1,"kind":"run_agent","state":"failed","created_unix_ms":1,
         "agent_spec":{"role":"implementer","prompt":"Implement","profile":ExecutionProfile::default()}
     })).unwrap();
-    assert!(!continuation_requires_archive(&parent,true,false,false,false),
+    assert!(!continuation_requires_archive(&parent,true,false,false),
         "Automatic recovery must not reintroduce the archive gate at final admission");
-    assert!(continuation_requires_archive(&parent,false,false,false,false));
+    assert!(continuation_requires_archive(&parent,false,false,false));
     parent.agent_spec.as_mut().unwrap().manual_turn=true;
-    assert!(!continuation_requires_archive(&parent,true,true,false,false));
+    assert!(!continuation_requires_archive(&parent,true,true,false));
     for role in ["reviewer","orchestrator",MERGER_ROLE] {
         let spec=parent.agent_spec.as_mut().unwrap();
         spec.role=role.into();
         spec.manual_turn=false;
         spec.read_only=true;
-        assert!(continuation_requires_archive(&parent,true,false,false,false),
+        assert!(continuation_requires_archive(&parent,true,false,false),
             "Recovery does not bypass automatic review/integration requirements: {role}");
     }
 }

@@ -12,7 +12,6 @@ const ROLES: &[Role] = &[
     ("merger", "Integrator", icons::PLUGS_CONNECTED, || crate::tr!("Integriert geprüfte Änderungen.")),
     ("memorizer", "Memorizer", icons::TRAY, || crate::tr!("Speichert wiederverwendbare Erkenntnisse.")),
     ("supervisor", "Supervisor", icons::PULSE, || crate::tr!("Prüft laufende Arbeit auf Blockaden.")),
-    ("engineer", "Engineer", icons::HARD_HAT, || crate::tr!("Betreut Projektprüfungen und Releases.")),
     ("direct", "Chats", icons::TERMINAL_WINDOW, || crate::tr!("Zeigt die arbeitenden Chats dieses Projekts.")),
 ];
 
@@ -71,7 +70,7 @@ fn refresh(app: &mut App, ui: &egui::Ui, project: ProjectId) {
     }
 }
 
-pub(crate) const NAVIGATION_ROLES: [&str; 5] = ["engineer", "merger", "orchestrator", "memorizer", "supervisor"];
+pub(crate) const NAVIGATION_ROLES: [&str; 4] = ["merger", "orchestrator", "memorizer", "supervisor"];
 
 pub(crate) fn navigation_actions(app: &mut App, ui: &mut egui::Ui, blocked: Option<&str>) {
     let working = navigation_working(app, ui);
@@ -91,8 +90,8 @@ pub(crate) fn navigation_actions(app: &mut App, ui: &mut egui::Ui, blocked: Opti
     });
 }
 
-pub(crate) fn navigation_working(app: &mut App, ui: &egui::Ui) -> [bool; 5] {
-    let Some(project) = app.settings.project else { return [false; 5]; };
+pub(crate) fn navigation_working(app: &mut App, ui: &egui::Ui) -> [bool; 4] {
+    let Some(project) = app.settings.project else { return [false; 4]; };
     refresh(app, ui, project);
     NAVIGATION_ROLES.map(|role| navigation_role_working(app, project, role))
 }
@@ -497,7 +496,6 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
 
 fn open_role(app: &mut App, project: ProjectId, role: &'static str) {
     if role == "direct" { app.agents.dialog = Some(role); }
-    else if role == "engineer" { crate::releases::open_engineer(app, project); }
     else if role == "merger" { crate::project_merger_view::open(app, project); }
     else if let Some(session) = app.agents.data.as_ref()
         .and_then(|d| d.sessions.iter().find(|s| s.role == role)).cloned() {
@@ -538,11 +536,6 @@ fn show_direct_assignments(app: &mut App, ctx: &egui::Context, project: ProjectI
 }
 
 fn open_session(app: &mut App, project: ProjectId, role: &'static str, session: &AgentSession) {
-    if role == "engineer" && app.snapshot.as_ref().is_some_and(|s| s.directs.iter()
-        .any(|d| d.project_id == project && d.release_agent && d.root_command_id == Some(session.root))) {
-        crate::releases::open_engineer(app, project);
-        return;
-    }
     if role == "merger" && app.agents.data.as_ref().and_then(|d| d.sessions.iter().find(|s| s.role == role))
         .is_some_and(|latest| latest.root == session.root) {
         crate::project_merger_view::open(app, project);
@@ -564,10 +557,6 @@ fn open_session(app: &mut App, project: ProjectId, role: &'static str, session: 
 fn session_role(app: &App, index: usize) -> Option<&'static str> {
     let tab = &app.tabs[index];
     app.agents.sessions.get(&tab.root).copied().or_else(|| tab.merger.then_some("merger"))
-        .or_else(|| {
-            let id = tab.direct_id?;
-            app.snapshot.as_ref()?.directs.iter().any(|d| d.id == id && d.release_agent).then_some("engineer")
-        })
 }
 
 fn role_sessions<'a>(app: &'a App, role: &'static str) -> impl Iterator<Item = &'a AgentSession> {
@@ -585,8 +574,7 @@ pub(crate) fn session_actions(app: &mut App, ui: &egui::Ui, index: usize) -> Opt
 }
 
 pub(crate) fn cleanup_title(role: &str) -> &'static str {
-    if role == "engineer" { crate::tr!("Neue Engineer-Session") }
-    else if role == "merger" { crate::tr!("Integrator-Verlauf leeren") }
+    if role == "merger" { crate::tr!("Integrator-Verlauf leeren") }
     else { crate::tr!("Alte Sessions löschen") }
 }
 
@@ -616,16 +604,14 @@ pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, r
     if app.agents.confirm_cleanup {
         let modal = egui::Modal::new(egui::Id::new("project-agent-session-cleanup")).show(ui.ctx(), |ui| {
             ui.heading(cleanup_title(role));
-            if role == "engineer" {
-                ui.label(crate::tr!("Die laufende Engineer-Arbeit wird beendet und wartende Nachrichten werden verworfen. Die neue Session nutzt denselben Workspace. Bisherige Sessions sowie Dateien, Prüf- und Release-Protokolle bleiben erhalten."));
-            } else if role == "merger" {
+            if role == "merger" {
                 ui.label(crate::tr!("Beendete Integrator-Sessions und der Projektverlauf werden geleert. Laufende Arbeit ist geschützt. Intent-, Prüf- und Git-Protokolle bleiben erhalten."));
             } else {
                 ui.label(crate::tr!("Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten."));
             }
             ui.horizontal(|ui| {
                 let cancel = ui.button(crate::tr!("Abbrechen"));
-                let confirm = ui.button(if role=="engineer" {crate::tr!("Neue Engineer-Session")} else {crate::tr!("Löschen")});
+                let confirm = ui.button(crate::tr!("Löschen"));
                 #[cfg(test)]
                 ui.data_mut(|d| d.insert_temp(egui::Id::new("test-agent-session-confirm-cleanup"), confirm.rect));
                 (cancel.clicked(), confirm.clicked())
@@ -633,10 +619,9 @@ pub(crate) fn show_session_actions(app: &mut App, ui: &egui::Ui, index: usize, r
         });
         if modal.should_close() || modal.inner.0 || modal.inner.1 { app.agents.confirm_cleanup = false; }
         if modal.inner.1 {
-            let action=if role=="engineer" {"reset"} else {"cleanup"};
-            app.write(cleanup_title(role), "POST", format!("/v1/projects/{project}/agents/{role}/{action}"),
+            app.write(cleanup_title(role), "POST", format!("/v1/projects/{project}/agents/{role}/cleanup"),
                 serde_json::json!(DeleteSessions { request_id: RequestId::new() }));
-            if role != "engineer" { app.agents.refresh = None; }
+            app.agents.refresh = None;
         }
     }
     if let Some(session) = selected { open_session(app, project, role, &session); }
