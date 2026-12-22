@@ -8,6 +8,7 @@ import argparse
 import copy
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -42,9 +43,16 @@ def split(text, delimiter=","):
     return [p for p in parts if p]
 
 
-def closing(text, start, left="{", right="}"):
+@lru_cache(maxsize=32)
+def masked_literals(text):
     # Mask Rust raw strings before counting delimiters; examples contain JSON/braces.
-    text = re.sub(r'''r(#+)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])' '''.strip(), lambda m: " " * len(m[0]), text, flags=re.S)
+    # A file is scanned for many signatures/definitions. Mask it once, not once
+    # per delimiter pair; bound retention independently of repository size.
+    return re.sub(r'''r(#+)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])' '''.strip(), lambda m: " " * len(m[0]), text, flags=re.S)
+
+
+def closing(text, start, left="{", right="}"):
+    text = masked_literals(text)
     depth, quoted, escape = 0, False, False
     for i in range(start, len(text)):
         char = text[i]
@@ -82,6 +90,8 @@ def module(path):
 
 
 def load():
+    masked_literals.cache_clear()
+    wire_module.cache_clear()
     for path in sorted((ROOT / "crates/factoryd/src").rglob("*.rs")):
         if path.name != "store.rs" and "store" not in path.parts:
             continue
@@ -130,6 +140,17 @@ def load():
     }
 
 
+@lru_cache(maxsize=128)
+def wire_module(path):
+    text = path.read_text(encoding="utf-8")
+    alias = re.search(r"\b(\w+)\s+as\s+wire\b", text)
+    name = alias[1] if alias else "project_sync"
+    if name == "self":
+        parent = re.search(r"factory_protocol::(\w+)::\{\s*self\s+as\s+wire\b", text)
+        name = parent[1] if parent else "project_sync"
+    return name
+
+
 def resolve(name, path):
     if name.startswith(("self::", "super::")):
         scope = module(path).rstrip(".").split(".")
@@ -147,12 +168,9 @@ def resolve(name, path):
     name = name.replace("factory_core::", "core.").replace("factory_protocol::", "protocol.")
     # `wire` is a local Rust alias, not a global alias for project_sync.
     # Project Engineer validation has its own protocol and must retain it.
-    wire_alias = re.search(r"\b(\w+)\s+as\s+wire\b", path.read_text(encoding="utf-8"))
-    wire_module = wire_alias[1] if wire_alias else "project_sync"
-    if wire_module == "self":
-        parent = re.search(r"factory_protocol::(\w+)::\{\s*self\s+as\s+wire\b", path.read_text(encoding="utf-8"))
-        wire_module = parent[1] if parent else "project_sync"
-    name = name.replace("wire::", f"protocol.{wire_module}.").replace("::", ".")
+    if "wire::" in name:
+        name = name.replace("wire::", f"protocol.{wire_module(path)}.")
+    name = name.replace("::", ".")
     if name in DEFS or name in SCHEMAS or name in ALIASES:
         return name
     local = module(path) + name

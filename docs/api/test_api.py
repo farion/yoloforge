@@ -5,6 +5,7 @@ import json
 import re
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("api_generate", HERE / "generate.py")
@@ -152,6 +153,31 @@ class ApiTests(unittest.TestCase):
         source = gen.ROOT / "crates/factory-protocol/src/subagents.rs"
         self.assertEqual(gen.resolve("crate::ArchiveWindow", source), "protocol.desktop.ArchiveWindow")
         self.assertIsNone(gen.resolve("crate::nonexistent::ArchiveWindow", source))
+
+    def test_delimiter_scans_reuse_masking_without_changing_offsets(self):
+        text = '{ let value = r##"{"nested":"}"}"##; call(")"); } tail'
+        gen.masked_literals.cache_clear()
+        with patch.object(gen.re, "sub", wraps=gen.re.sub) as substitute:
+            self.assertEqual(gen.closing(text, 0), text.index(" tail") - 1)
+            self.assertEqual(gen.closing(text, text.index("("), "(", ")"),
+                             text.index("; }") - 1)
+        self.assertEqual(substitute.call_count, 1)
+        self.assertEqual(len(gen.masked_literals(text)), len(text))
+
+    def test_type_resolution_only_reads_wire_aliases_once_per_source(self):
+        source = gen.ROOT / "crates/factoryd/src/store/project_checks.rs"
+        gen.wire_module.cache_clear()
+        with patch.object(Path, "read_text", return_value="use factory_protocol::project_checks as wire;") as read:
+            self.assertIsNone(gen.resolve("String", source))
+            read.assert_not_called()
+            self.assertEqual(gen.resolve("wire::Run", source), "protocol.project_checks.Run")
+            self.assertEqual(gen.resolve("wire::Run", source), "protocol.project_checks.Run")
+            read.assert_called_once_with(encoding="utf-8")
+        # A new generation must observe changed source, not a previous alias.
+        gen.load()
+        with patch.object(Path, "read_text", return_value="use factory_protocol::project_sync::{self as wire};"):
+            self.assertEqual(gen.resolve("wire::Integration", source), "protocol.project_sync.Integration")
+        gen.wire_module.cache_clear()
 
     def test_retired_snapshots_and_gui_callback(self):
         for path in ("/v1/snapshot", "/v1/desktop/snapshot", "/v1/runners/{id}/snapshot"):
