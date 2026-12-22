@@ -108,45 +108,48 @@ internal fun WorkCardScreen(
     card: WorkCard, lines: List<PreviewLine> = emptyList(), open: () -> Unit, accept: () -> Unit = {},
 ) {
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-        ActionHelp(card.description, null, Modifier.weight(1f)) {
-            Column(Modifier.fillMaxWidth()
-                .workCardSurface(card.color)
-                .clickable(onClick = open).semantics { contentDescription = card.title }.padding(12.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    if (card.status.isNotEmpty()) androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
-                        ComposeStatusPill(
-                            if (card.reference.isEmpty()) card.status else "${card.reference}: ${card.status}", card.color,
-                            icon = if (card.color == FactoryStyle.MUTED) 0 else FactoryStyle.labeledStatusIcon(card.status, card.color))
+        // Row parent data belongs on its direct child, not inside TooltipBox.
+        Box(Modifier.weight(1f)) {
+            ActionHelp(card.description, null) {
+                Column(Modifier.fillMaxWidth()
+                    .workCardSurface(card.color)
+                    .clickable(onClick = open).semantics { contentDescription = card.title }.padding(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        if (card.status.isNotEmpty()) androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
+                            ComposeStatusPill(
+                                if (card.reference.isEmpty()) card.status else "${card.reference}: ${card.status}", card.color,
+                                icon = if (card.color == FactoryStyle.MUTED) 0 else FactoryStyle.labeledStatusIcon(card.status, card.color))
+                        }
+                        if (card.tokens.isNotEmpty()) ComposeStatusPill(card.tokens, FactoryStyle.MUTED)
                     }
-                    if (card.tokens.isNotEmpty()) ComposeStatusPill(card.tokens, FactoryStyle.MUTED)
-                }
-                card.error?.let { Text(it, color = Color(FactoryStyle.RED), fontSize = 12.sp) }
-                Text(card.title, Modifier.padding(top = 4.dp), color = Color(FactoryStyle.TEXT),
-                    fontSize = if (card.compact) 14.sp else 16.sp, lineHeight = 19.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (card.metadata.isNotEmpty()) Text(card.metadata, color = Color(FactoryStyle.MUTED),
-                    fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (card.preview.isNotEmpty()) Text(card.preview, color = Color(FactoryStyle.TEXT), fontSize = 14.sp,
-                    maxLines = 3, overflow = TextOverflow.Ellipsis)
-                if (lines.isNotEmpty()) {
-                    Text(card.activityRole, color = Color(FactoryStyle.MUTED), fontSize = 12.sp)
-                    Column(Modifier.fillMaxWidth().padding(top = 6.dp)
-                        .background(Color.Black, RoundedCornerShape(5.dp)).padding(6.dp)) {
-                        for (index in 0..2) {
-                            val line = lines.getOrNull(index)
-                            Text(previewAnnotatedText(line?.text() ?: ""), Modifier.alpha(workAlpha(line?.active() == true)),
-                                color = Color(line?.color() ?: FactoryStyle.TEXT), fontSize = 12.sp,
-                                lineHeight = 15.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+                    card.error?.let { Text(it, color = Color(FactoryStyle.RED), fontSize = 12.sp) }
+                    Text(card.title, Modifier.padding(top = 4.dp), color = Color(FactoryStyle.TEXT),
+                        fontSize = if (card.compact) 14.sp else 16.sp, lineHeight = 19.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (card.metadata.isNotEmpty()) Text(card.metadata, color = Color(FactoryStyle.MUTED),
+                        fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (card.preview.isNotEmpty()) Text(card.preview, color = Color(FactoryStyle.TEXT), fontSize = 14.sp,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    if (lines.isNotEmpty()) {
+                        Text(card.activityRole, color = Color(FactoryStyle.MUTED), fontSize = 12.sp)
+                        Column(Modifier.fillMaxWidth().padding(top = 6.dp)
+                            .background(Color.Black, RoundedCornerShape(5.dp)).padding(6.dp)) {
+                            for (index in 0..2) {
+                                val line = lines.getOrNull(index)
+                                Text(previewAnnotatedText(line?.text() ?: ""), Modifier.alpha(workAlpha(line?.active() == true)),
+                                    color = Color(line?.color() ?: FactoryStyle.TEXT), fontSize = 12.sp,
+                                    lineHeight = 15.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+                            }
                         }
                     }
-                }
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(card.footer, Modifier.weight(1f), color = Color(FactoryStyle.MUTED), fontSize = 12.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    for (milestone in card.milestones) Icon(painterResource(milestone.icon), milestone.description,
-                        Modifier.padding(start = 4.dp).size(14.dp).alpha(workAlpha(milestone.working)),
-                        tint = Color(milestone.color))
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(card.footer, Modifier.weight(1f), color = Color(FactoryStyle.MUTED), fontSize = 12.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        for (milestone in card.milestones) Icon(painterResource(milestone.icon), milestone.description,
+                            Modifier.padding(start = 4.dp).size(14.dp).alpha(workAlpha(milestone.working)),
+                            tint = Color(milestone.color))
+                    }
                 }
             }
         }

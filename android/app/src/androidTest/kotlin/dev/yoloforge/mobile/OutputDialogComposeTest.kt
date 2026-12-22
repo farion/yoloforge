@@ -71,10 +71,14 @@ class OutputDialogComposeTest {
         compose.runOnIdle {
             dialog = FilePreviewDialog(context, "src/test.kt", { true }) { fail("Unexpected failure") }
             dialog.show()
-            repeat(2) { dialog.load { reads.incrementAndGet(); JSONObject().put("status", "text").put("content", "whole output") } }
         }
         try {
+            compose.onNodeWithContentDescription(context.getString(R.string.content_loading)).assertIsDisplayed()
+            compose.runOnIdle {
+                repeat(2) { dialog.load { reads.incrementAndGet(); JSONObject().put("status", "text").put("content", "whole output") } }
+            }
             compose.waitUntil(5000) { compose.onAllNodesWithText("whole output").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription(context.getString(R.string.content_loading)).assertDoesNotExist()
             compose.onNodeWithText("whole output").assertIsDisplayed()
             compose.onNodeWithText("src/test.kt").assertIsDisplayed()
             compose.runOnIdle { assertEquals(1, reads.get()) }

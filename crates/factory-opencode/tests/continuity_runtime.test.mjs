@@ -24,7 +24,8 @@ test("managed host binds before recovery and reconciles before exposing observat
 
 test("native recovery reattaches all roles once, preserves interactions and bounds repeated crashes",
   {skip:!modules}, async () => {
-  const {Effect, Layer} = await load("effect/dist/index.js");
+  const {Effect, Layer, Schema} = await load("effect/dist/index.js");
+  const {PublicSessionMessage} = await load("@opencode/protocol/dist/groups/message.js");
   const {LayerNode} = await load("@opencode/util/dist/effect/layer-node.js");
   const {SessionRestart} = await load("@opencode/core/dist/session/execution/restart.js");
   const {SessionStore} = await load("@opencode/core/dist/session/store.js");
@@ -75,16 +76,20 @@ test("native recovery reattaches all roles once, preserves interactions and boun
   }]));
   const original = structuredClone(turns);
   const active = new Set(), notices = [], exhausted = [];
-  const store = {
-    messages:input => {
+  const wireMessages = [
+    {id:"msg_old",type:"user",text:"Original",files:[],time:{created:123}},
+    {id:"msg_late",type:"user",text:"Later",files:[],time:{created:456}},
+  ];
+  const messages = input => {
       if (input.cursor) {
         assert.deepEqual(input.cursor, {id:"msg_old",direction:"next"});
-        return Effect.succeed([{id:"msg_late",type:"assistant",content:[]}]);
+        return Effect.succeed([Schema.decodeUnknownSync(PublicSessionMessage)(wireMessages[1])]);
       }
       assert.deepEqual(input, {sessionID:"ses_test", order:"asc", limit:17});
-      return Effect.succeed([{id:"msg_old",type:"user",text:"Original"},
-        {id:"msg_late",type:"assistant",content:[]}]);
-    },
+      return Effect.succeed(wireMessages.map(wire => Schema.decodeUnknownSync(PublicSessionMessage)(wire)));
+  };
+  const store = {
+    messages:() => Effect.die("archive must use the native public projection, not raw storage domain values"),
     get:id => Effect.succeed(turns.has(id) || id === "ses_test" ? {id} : undefined),
     listSuspended:() => Effect.succeed([...turns].filter(([,t]) => t.claimed).map(([id]) => id)),
     releaseOrphanedChildClaims:() => Effect.void,
@@ -119,13 +124,13 @@ test("native recovery reattaches all roles once, preserves interactions and boun
     const continuity = yield* FactoryContinuity;
     assert.deepEqual(yield* continuity.order("ses_test",["msg_old","msg_late"]),{msg_late:47,msg_old:0});
     assert.deepEqual(yield* continuity.archive({sessionID:"ses_test",order:"asc",limit:17}), {
-      data:[{id:"msg_old",type:"user",text:"Original"},{id:"msg_late",type:"assistant",content:[]}],
+      data:wireMessages,
       positions:{msg_late:47,msg_old:0},cursor:{next:null},
     });
     assert.equal(yield* continuity.archive({sessionID:"ses_removed",order:"asc",limit:17}), undefined);
     assert.deepEqual(yield* continuity.archive({sessionID:"ses_test",order:"asc",limit:17,
       cursor:{id:"msg_old",direction:"next"}}), {
-      data:[{id:"msg_late",type:"assistant",content:[]}], positions:{msg_late:47},cursor:{next:null},
+      data:[wireMessages[1]], positions:{msg_late:47},cursor:{next:null},
     });
     const missingAnchor = yield* Effect.exit(continuity.archive({sessionID:"ses_test",order:"asc",limit:17,
       cursor:{id:"msg_removed",direction:"next"}}));
@@ -152,7 +157,7 @@ test("native recovery reattaches all roles once, preserves interactions and boun
       SessionExecution.node.replace(Layer.succeed(SessionExecution.Service, execution)),
       Bus.node.replace(Layer.succeed(Bus.Service, bus)),
       Job.node.replace(Layer.succeed(Job.Service, {pendingBackground:Effect.succeed([])})),
-      Session.node.replace(Layer.succeed(Session.Service, {synthetic:() => Effect.die("never resend a prompt")})),
+      Session.node.replace(Layer.succeed(Session.Service, {messages,synthetic:() => Effect.die("never resend a prompt")})),
       Instance.node.replace(Layer.succeed(Instance.Service, {})),
       Database.node.replace(Database.node.mapLayer(() => decorateOrderDatabase(Layer.succeed(Database.Service, database)))),
       Shell.daemonNode.replace(Layer.empty),

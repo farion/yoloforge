@@ -575,7 +575,7 @@ impl OptionsDialog {
         }
         let blocked = design::offline(app.online).or(design::pending(self.write.is_some() || self.mcp_check.is_some() || pending(app,&self.path())));
         egui::ScrollArea::vertical().max_height((height-66.0).max(0.0)).show(ui, |ui| {
-            if self.read.is_some() {ui.spinner();}
+            if self.read.is_some() {crate::skeleton::show(ui, crate::skeleton::Kind::Form);}
             if let Some(error) = &self.error {ui.colored_label(RED,error);}
             if !self.loaded { return; }
             if self.initial.is_none() {ui.label(crate::tr!("Gilt ab dem nächsten OpenCode-Turn."));}
@@ -692,6 +692,30 @@ pub(crate) fn saved_intent_link(ui: &mut egui::Ui, app: &mut App, ticket: Ticket
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_options_initial_read_uses_form_skeleton_and_failure_removes_it() {
+        let mut app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let mut dialog = OptionsDialog {
+            kind: OptionKind::Model, project: app.settings.project.unwrap(), initial: None,
+            root: CommandId::new(), read: Some(900), write: None, mcp_check: None,
+            loaded: false, mcp_editable: true, model: None, mcps: None, error: None,
+        };
+        let mut draw = |app: &mut App| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 720.0))),
+            ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| { dialog.show(ui, app, 600.0); });
+        });
+        let fields = |output: &egui::FullOutput| output.shapes.iter().filter(|shape| matches!(
+            &shape.shape, egui::Shape::Rect(rect) if rect.rect.height() == 32.0)).count();
+        assert!(fields(&draw(&mut app)) >= 3);
+        app.responses.insert(900, Err(crate::backend::Failure {
+            message: "HTTP 503".into(), uncertain: false,
+        }));
+        assert_eq!(fields(&draw(&mut app)), 0);
+    }
 
     fn unused_chat(app: &mut App) -> Direct {
         let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());

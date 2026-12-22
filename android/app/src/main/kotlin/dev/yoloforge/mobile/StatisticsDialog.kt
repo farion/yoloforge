@@ -1,12 +1,13 @@
 package dev.yoloforge.mobile
 
 import android.content.Context
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -91,7 +92,9 @@ internal class StatisticsDialog(context: Context, kind: String, private val id: 
                 Text("Beobachtete Anfragedauer ist keine Modellrechenzeit. Gemeldete Kosten sind keine Rechnung.",
                     color = Color(FactoryStyle.TEXT))
                 failure?.let { Text(it, color = Color(FactoryStyle.RED)) }
-                if (result == null && failure == null) CircularProgressIndicator()
+                if (result == null && failure == null) {
+                    Box(Modifier.fillMaxWidth().height(240.dp)) { SkeletonScreen(ContentSkeleton.Kind.ROWS) }
+                }
                 val rows = result?.optJSONArray("rows")
                 if (result != null) for (section in StatisticsData.SECTIONS) {
                     Text(section[1], Modifier.padding(top = 16.dp, bottom = 8.dp),

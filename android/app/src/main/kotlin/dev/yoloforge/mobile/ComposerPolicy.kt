@@ -1,11 +1,17 @@
 package dev.yoloforge.mobile
 
-/** Hardware Enter is consumed once; Shift+Enter and unrelated shortcuts stay with the text field. */
+/** App-owned Enter bindings; Foundation's default Shift mapping has no newline command. */
 internal object ComposerPolicy {
-    data class KeyResult(val consumed: Boolean, val delivery: String? = null)
+    data class KeyResult(val consumed: Boolean, val delivery: String? = null, val newline: Boolean = false)
 
-    fun key(enter: Boolean, ctrl: Boolean, alt: Boolean, shift: Boolean, meta: Boolean, down: Boolean, repeat: Int, answering: Boolean): KeyResult {
-        if (!enter || shift) return KeyResult(false)
+    fun key(enter: Boolean, ctrl: Boolean, alt: Boolean, shift: Boolean, meta: Boolean, down: Boolean, repeat: Int,
+            answering: Boolean, submitOnEnter: Boolean = true): KeyResult {
+        if (!enter) return KeyResult(false)
+        if (shift) {
+            if (ctrl || alt || meta) return KeyResult(false)
+            return KeyResult(true, newline = down && repeat == 0)
+        }
+        if (!submitOnEnter) return KeyResult(false)
         val deliveryShortcut = ctrl && !meta && !answering
         if ((ctrl || alt || meta) && !deliveryShortcut) return KeyResult(false)
         return KeyResult(true, PromptDelivery.shortcut(ctrl, alt, shift, meta, down, repeat))

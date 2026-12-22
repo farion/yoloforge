@@ -694,6 +694,7 @@ pub async fn control(
             registration,
             record.command.id,
             &ReportControl {
+                native_session_present: None,
                 proof,
                 control_request: control.request_id,
                 ownership_epoch: record.command.ownership_epoch,

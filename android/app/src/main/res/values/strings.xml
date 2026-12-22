@@ -22,7 +22,6 @@
     <string name="chat_intent_saved">Intent gespeichert und eingereiht. Öffnen</string>
     <string name="chat_intent_draft_saved">Entwurf gespeichert. Öffnen</string>
     <string name="session_mcps" translatable="false">MCPs</string>
-    <string name="select_mcps">MCPs auswählen</string>
     <string name="phase_acceptance">Warten auf Abnahme</string>
     <string name="overview_missing_validation">Kein Validate-Script vorhanden.</string>
     <string name="overview_create_validation">In einem neuen Chat erstellen</string>
@@ -147,7 +146,6 @@
     <string name="open_code_interrupt_confirm">esc nochmal drücken für Abbruch</string>
     <string name="open_code_file_read">Dateiinhalt · nur gelesen</string>
     <string name="open_code_file_preview">Dateivorschau</string>
-    <string name="open_code_file_loading">Datei wird geladen …</string>
     <string name="open_code_file_empty">Die Datei ist leer.</string>
     <string name="open_code_file_runner_unavailable">Der Runner hat auf die Vorschau nicht geantwortet.</string>
     <string name="open_code_file_workspace_unavailable">Der Worktree dieser Session ist nicht mehr verfügbar.</string>

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.text.TextRange
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -44,7 +45,54 @@ class ComposerComposeTest {
         input.performKeyInput { pressKey(Key.Enter) }
         compose.runOnIdle { assertEquals(listOf("queue"), sent); assertEquals(listOf("edited draft"), edits) }
         input.performKeyInput { keyDown(Key.ShiftLeft); pressKey(Key.Enter); keyUp(Key.ShiftLeft) }
-        compose.runOnIdle { assertEquals(1, sent.size); assertTrue(text.text().contains('\n')) }
+        compose.runOnIdle {
+            assertEquals(1, sent.size)
+            assertEquals("edited draft\n", text.text())
+            assertEquals(TextRange("edited draft\n".length), text.field.selection)
+        }
+    }
+
+    @Test
+    fun shiftEnterReplacesAReversedSelectionInAnAnswerAndMovesTheCursorAfterTheNewline() {
+        val text = ComposerTextState("left selected right")
+        val sent = mutableListOf<String>()
+        compose.setContent {
+            YoloTheme {
+                ComposerBody(
+                    text.field, ComposerUiState(answering = true), remember { FocusRequester() }, 0,
+                    {}, { sent.add(it) }, {}, {}, {},
+                )
+            }
+        }
+        val input = compose.onNodeWithContentDescription("OpenCode-Prompt")
+        input.performClick()
+        compose.runOnIdle { text.field.edit { selection = TextRange(13, 5) } }
+        input.performKeyInput { keyDown(Key.ShiftLeft); pressKey(Key.Enter); keyUp(Key.ShiftLeft) }
+        compose.runOnIdle {
+            assertEquals("left \n right", text.text())
+            assertEquals(TextRange(6), text.field.selection)
+            assertTrue(sent.isEmpty())
+        }
+    }
+
+    @Test
+    fun multilineFormHandlesShiftEnterWithoutChangingNormalEnterOrSubmitting() {
+        val text = ComposerTextState("")
+        val sent = mutableListOf<String>()
+        compose.setContent {
+            YoloTheme {
+                ComposerBody(
+                    text.field, ComposerUiState(), remember { FocusRequester() }, 0,
+                    {}, { sent.add(it) }, {}, {}, {}, submitOnEnter = false,
+                )
+            }
+        }
+        val input = compose.onNodeWithContentDescription("OpenCode-Prompt")
+        input.performTextReplacement("draft")
+        input.performKeyInput { keyDown(Key.ShiftLeft); pressKey(Key.Enter); keyUp(Key.ShiftLeft) }
+        compose.runOnIdle { assertEquals("draft\n", text.text()); assertTrue(sent.isEmpty()) }
+        input.performKeyInput { pressKey(Key.Enter) }
+        compose.runOnIdle { assertEquals("draft\n\n", text.text()); assertTrue(sent.isEmpty()) }
     }
 
     @Test

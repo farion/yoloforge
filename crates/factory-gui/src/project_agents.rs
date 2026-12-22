@@ -17,6 +17,9 @@ const ROLES: &[Role] = &[
 
 #[derive(Default)]
 pub(crate) struct View {
+    // Inactive projects retain their data and in-flight reads. Navigation and
+    // session tabs may render different projects in the same frame.
+    cached: BTreeMap<ProjectId, View>,
     project: Option<ProjectId>,
     server: String,
     data: Option<ProjectAgents>,
@@ -59,8 +62,18 @@ fn read(app: &mut App, path: String) -> u64 {
 }
 
 fn refresh(app: &mut App, ui: &egui::Ui, project: ProjectId) {
-    if app.agents.server != app.server || app.agents.project != Some(project) {
+    if app.agents.server != app.server {
         app.agents = View { project: Some(project), server: app.server.clone(), ..Default::default() };
+    } else if app.agents.project != Some(project) {
+        let mut cached = std::mem::take(&mut app.agents.cached);
+        let next = cached.remove(&project).unwrap_or_else(|| View {
+            project: Some(project), server: app.server.clone(), ..Default::default()
+        });
+        let previous = std::mem::replace(&mut app.agents, next);
+        if let Some(previous_project) = previous.project {
+            cached.insert(previous_project, previous);
+        }
+        app.agents.cached = cached;
     }
     if app.online && app.agents.pending.is_none() {
         if app.agents.refresh.is_none_or(|t| t <= Instant::now()) {
@@ -104,28 +117,38 @@ pub(crate) fn navigation_role_working(app: &App, project: ProjectId, role: &str)
 }
 
 pub(crate) fn response(app: &mut App, id: u64, result: &Result<serde_json::Value, Failure>) -> bool {
-    if app.agents.pending == Some(id) {
-        app.agents.pending = None;
-        app.agents.refresh = Some(Instant::now() + Duration::from_secs(5));
+    let matches = |view: &View| view.pending == Some(id)
+        || view.log.as_ref().is_some_and(|log| log.pending == Some(id));
+    let view = if matches(&app.agents) {
+        &mut app.agents
+    } else if let Some(view) = app.agents.cached.values_mut().find(|view| matches(view)) {
+        view
+    } else {
+        return false;
+    };
+    if view.pending == Some(id) {
+        view.pending = None;
+        view.refresh = Some(Instant::now() + Duration::from_secs(5));
         match result.as_ref().map_err(|e| e.message.clone()).and_then(|v| serde_json::from_value(v.clone()).map_err(|e| e.to_string())) {
             Ok(data) => {
                 let data: ProjectAgents = data;
                 let errors: Vec<_> = data.cleanup.iter().filter_map(|(role, cleanup)| {
                     let error = cleanup.error.as_ref()?;
-                    let previous = app.agents.data.as_ref()?;
+                    let previous = view.data.as_ref()?;
                     (previous.cleanup.get(role)
                         .and_then(|old|old.error.as_ref()) != Some(error)).then(||error.clone())
                 }).collect();
+                let project = view.project;
+                view.data = Some(data); view.error = None;
                 for error in errors {
-                    app.project_notice(crate::app::ToastKind::Error, app.agents.project, error);
+                    app.project_notice(crate::app::ToastKind::Error, project, error);
                 }
-                app.agents.data = Some(data); app.agents.error = None;
             }
-            Err(error) => app.agents.error = Some(error),
+            Err(error) => view.error = Some(error),
         }
         return true;
     }
-    if let Some(log) = app.agents.log.as_mut().filter(|log| log.pending == Some(id)) {
+    if let Some(log) = view.log.as_mut().filter(|log| log.pending == Some(id)) {
         log.pending = None;
         log.refresh = Instant::now() + Duration::from_secs(5);
         match result.as_ref().map_err(|e| e.message.clone()).and_then(|v| serde_json::from_value::<TaskHistoryPage>(v.clone()).map_err(|e| e.to_string())) {
@@ -402,6 +425,52 @@ fn agent_card_pill_sits_below_the_title_and_icon_only_pulses_for_work() {
 
 pub(crate) fn columns(width: f32) -> usize {
     if width >= 700.0 { 3 } else if width >= 420.0 { 2 } else { 1 }
+}
+
+#[test]
+fn navigation_and_session_projects_keep_independent_reads_and_skeletons() {
+    let mut app = crate::tests::fixture();
+    let first = app.settings.project.unwrap();
+    let second = ProjectId::new();
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, project| {
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| refresh(app, ui, project));
+        });
+    };
+    let request = app.next_request;
+    for _ in 0..6 {
+        draw(&mut app, first);
+        draw(&mut app, second);
+    }
+    assert_eq!(app.next_request, request + 2, "one read per project, not per frame");
+    let data = serde_json::to_value(ProjectAgents::default()).unwrap();
+    assert!(response(&mut app, request, &Ok(data.clone())), "inactive response is retained");
+    assert!(response(&mut app, request + 1, &Ok(data)));
+    for _ in 0..6 {
+        for project in [first, second] {
+            draw(&mut app, project);
+            assert!(app.agents.data.is_some(), "returning to a loaded project needs no skeleton");
+            assert!(app.agents.pending.is_none());
+            assert_eq!(app.agents.project, Some(project));
+        }
+    }
+    assert_eq!(app.next_request, request + 2, "switching scopes must not restart polling");
+    draw(&mut app, first);
+    app.agents.refresh = Some(Instant::now());
+    draw(&mut app, first);
+    draw(&mut app, second);
+    assert!(response(&mut app, request + 2, &Err(Failure {
+        message: "HTTP 503".into(), uncertain: false,
+    })));
+    draw(&mut app, first);
+    assert!(app.agents.data.is_some(), "background failure preserves the loaded cards");
+    assert_eq!(app.agents.error.as_deref(), Some("HTTP 503"));
+    app.server.push_str("/other");
+    draw(&mut app, first);
+    assert!(app.agents.cached.is_empty(), "never reuse another server's project data");
+    assert!(app.agents.data.is_none());
+    assert!(!response(&mut app, request + 1, &Ok(serde_json::Value::Null)));
 }
 
 #[test]

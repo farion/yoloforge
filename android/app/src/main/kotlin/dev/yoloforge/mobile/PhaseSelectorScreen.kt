@@ -2,6 +2,7 @@ package dev.yoloforge.mobile
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -54,9 +55,10 @@ internal fun PhaseSelectorScreen(entries: List<PhaseSelectorView.Entry>, pill: P
     val selected = entries.firstOrNull { it.selected } ?: entries.firstOrNull()
     Row(Modifier.fillMaxWidth().testTag("phase-strip").background(Color(FactoryStyle.SHELL)).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f).heightIn(min = 64.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (selected != null) TextButton(onClick = open,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("phase-selector")
+                contentPadding = PaddingValues(12.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("phase-selector")
                     .onGloballyPositioned { positioned(it.boundsInRoot()) }
                     .background(Color(FactoryStyle.CELL), RoundedCornerShape(4.dp))
                     .semantics { contentDescription = "Ansicht auswählen: ${selected.title}" }) {

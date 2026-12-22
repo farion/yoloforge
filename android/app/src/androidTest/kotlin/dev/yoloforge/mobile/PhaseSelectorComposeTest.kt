@@ -11,6 +11,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -67,8 +69,7 @@ class PhaseSelectorComposeTest {
             assertTrue(selection.right <= slot.left)
             assertEquals(slot.width, pill.width, 1f)
             assertEquals(selection.width - 4f, slot.width, 1f)
-            assertTrue(selection.height >= 32f)
-            assertTrue(root.height >= 40f)
+            compose.onNodeWithTag("phase-selector").assertHeightIsAtLeast(48.dp)
             assertTrue(selection.top - root.top >= 4f)
             assertTrue(root.bottom - selection.bottom >= 4f)
             compose.onNodeWithTag("phase-icon", useUnmergedTree = true).assertIsDisplayed()
@@ -77,6 +78,32 @@ class PhaseSelectorComposeTest {
             assertEquals(FactoryStyle.CELL, image[1, image.height / 2].toArgb())
         }
         assertTrue(android.graphics.Color.luminance(FactoryStyle.CELL) > android.graphics.Color.luminance(FactoryStyle.SHELL))
+    }
+
+    @Test fun selectorStaysCompactWithEvenPaddingAndRemainsClickable() {
+        var opens = 0
+        val entry = PhaseSelectorView.Entry("Orchestrator", R.drawable.ic_clock,
+            FactoryStyle.BLUE, true, Runnable {}, emptyList())
+        compose.setContent {
+            YoloTheme {
+                PhaseSelectorScreen(listOf(entry),
+                    PhasePill("Eingereiht", FactoryStyle.BLUE, R.drawable.ic_clock, true),
+                    { opens++ })
+            }
+        }
+        val selector = compose.onNodeWithTag("phase-selector")
+        selector.assertHeightIsEqualTo(48.dp)
+        val bounds = selector.fetchSemanticsNode().boundsInRoot
+        val icon = compose.onNodeWithTag("phase-icon", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val caret = compose.onNodeWithTag("phase-caret", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val padding = with(compose.density) { 12.dp.toPx() }
+        assertEquals(padding, icon.left - bounds.left, 1f)
+        assertEquals(padding, bounds.right - caret.right, 1f)
+        assertEquals(bounds.center.y, icon.center.y, 1f)
+        selector.performClick()
+        compose.runOnIdle { assertEquals(1, opens) }
     }
 
     @Test fun selectionAndAttemptsAreExplicitAndAnEmptySelectionDoesNotHideTheStatus() {

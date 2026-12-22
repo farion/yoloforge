@@ -97,6 +97,7 @@ internal fun MainActivity.screen(
     }
     releaseList = null
     chatListShell = null
+    intentListShell = null
     agentsPage = null
     newReleaseButton = null
     syncPage = null

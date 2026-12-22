@@ -7,6 +7,13 @@ SOURCES = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yolofor
 
 
 class HeaderActionsTest(unittest.TestCase):
+    def test_phase_selector_uses_compact_touch_height_and_even_content_padding(self):
+        source = (SOURCES / "PhaseSelectorScreen.kt").read_text(encoding="utf-8")
+        self.assertIn("contentPadding = PaddingValues(12.dp)", source)
+        self.assertIn("heightIn(min = 48.dp)", source)
+        self.assertNotIn("64.dp", source)
+        self.assertIn("TextButton(onClick = open", source)
+
     def test_navigation_icons_use_the_same_placement_as_icon_buttons(self):
         source = (SOURCES / "ActivityWidgets.kt").read_text(encoding="utf-8")
         helper = source.split("internal fun MainActivity.navigationIcon(", 1)[1].split(

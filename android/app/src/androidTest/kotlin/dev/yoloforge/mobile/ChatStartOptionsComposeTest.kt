@@ -40,9 +40,16 @@ class ChatStartOptionsComposeTest {
                 }
             }
         }
-        compose.onNodeWithText("Runner").assertIsDisplayed()
-        compose.onNodeWithText("Modell").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Runner").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Modell").assertIsDisplayed()
         compose.onNodeWithText("MCPs").assertIsDisplayed()
+        val runner = compose.onNodeWithContentDescription("Runner").fetchSemanticsNode().boundsInRoot
+        val model = compose.onNodeWithContentDescription("Modell").fetchSemanticsNode().boundsInRoot
+        val mcps = compose.onNodeWithContentDescription("MCPs").fetchSemanticsNode().boundsInRoot
+        val gap = with(compose.density) { 8.dp.toPx() }
+        assertEquals(gap, model.top - runner.bottom, 1f)
+        assertEquals(gap, mcps.top - model.bottom, 1f)
+        assertEquals(runner.left, mcps.left, 1f)
         compose.runOnIdle { assertTrue(calls.isEmpty()) }
         compose.onNodeWithContentDescription("Runner").performClick()
         compose.onNodeWithText("Desktop").performClick()
@@ -63,8 +70,29 @@ class ChatStartOptionsComposeTest {
                 )
             }
         }
-        compose.onNodeWithText("Runner").assertIsDisplayed()
-        compose.onNodeWithText("Factory").assertIsDisplayed()
+        compose.onNodeWithText("Runner: Factory").assertIsDisplayed()
         compose.onNodeWithContentDescription("Runner").assertDoesNotExist()
+    }
+
+    @Test
+    fun desktopWidthKeepsAllThreeControlsInOneCompactRow() {
+        compose.setContent {
+            Box(Modifier.width(420.dp)) {
+                YoloTheme {
+                    ChatStartOptionsScreen(
+                        ChatStartOptionsUiState(listOf("Laptop"), 0, false, listOf("Default Modell"), 0),
+                        {}, {}, {},
+                    )
+                }
+            }
+        }
+        val runner = compose.onNodeWithContentDescription("Runner").fetchSemanticsNode().boundsInRoot
+        val model = compose.onNodeWithContentDescription("Modell").fetchSemanticsNode().boundsInRoot
+        val mcps = compose.onNodeWithContentDescription("MCPs").fetchSemanticsNode().boundsInRoot
+        assertEquals(runner.top, model.top, 1f)
+        assertEquals(runner.top, mcps.top, 1f)
+        val gap = with(compose.density) { 8.dp.toPx() }
+        assertEquals(gap, model.left - runner.right, 1f)
+        assertEquals(gap, mcps.left - model.right, 1f)
     }
 }

@@ -2,7 +2,6 @@ package dev.yoloforge.mobile
 
 import androidx.core.view.isEmpty
 
-import android.widget.LinearLayout
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import java.util.Arrays
 import org.json.JSONObject
@@ -10,31 +9,39 @@ import org.json.JSONObject
 internal fun MainActivity.project() {
     if (showEmptyProjectPage()) return
     section = Section.INTENTS
+    if (intentListShell == null) {
+        sectionScreen("Intents")
+        intentListShell = IntentListShell(this, { index ->
+            if (intentBucket != index) {
+                intentBucket = index
+                project()
+            }
+        }, { query ->
+            intentQuery = query
+            project()
+        }).also { page.addView(it.view) }
+    }
+    val shell = requireNotNull(intentListShell)
+    shell.filters(intentBucket, intentQuery, listOf("active", "draft", "archive").map { intentCount(it) })
     if (!scopedView(
             "tasks",
             intentQuery,
             "",
             false,
             arrayOf<String>("active", "draft", "archive")[intentBucket],
-            Runnable { this.project() })
-    ) return
-    section = Section.INTENTS
-    sectionScreen("Intents")
-    val p = find("projects", projectId)
-    if (p == null) {
-        collectionContent(labels = listOf("Wähle im Menü ein Projekt aus.")) { CollectionMessage("Wähle im Menü ein Projekt aus.") }
+            Runnable { this.project() },
+            retainedRows = shell.rows)
+    ) {
+        shell.loading()
         return
     }
-    val list = LinearLayout(this)
-    list.setOrientation(LinearLayout.VERTICAL)
-    val titles = arrayOf<String>("Queue", "Entwurf", "Archiv")
-    collectionContent(labels = titles.toList() + "Intents durchsuchen …") {
-        CollectionFilters(titles.mapIndexed { index, title ->
-            CollectionTab(title, intentCount(arrayOf("active", "draft", "archive")[index]))
-        }, intentBucket, { index -> intentBucket = index; project() }, intentQuery,
-            { query -> intentQuery = query; project() })
+    shell.rows.removeAllViews()
+    val p = find("projects", projectId)
+    if (p == null) {
+        collectionContent(shell.rows, listOf("Wähle im Menü ein Projekt aus.")) { CollectionMessage("Wähle im Menü ein Projekt aus.") }
+        return
     }
-    page.addView(list)
+    val list = shell.rows
     val flow = IntentFlow(snapshot)
     val buckets: MutableList<MutableList<JSONObject>?> =
         Arrays.asList<MutableList<JSONObject>?>(
@@ -58,7 +65,7 @@ internal fun MainActivity.project() {
         )
     }
     render.run()
-    pageNavigation(Runnable { this.project() })
+    pageNavigation(Runnable { this.project() }, list)
 }
 
 internal fun MainActivity.intentCount(bucket: String?): Int {

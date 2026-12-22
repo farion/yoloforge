@@ -190,6 +190,7 @@ class MainActivity : ComponentActivity() {
 
     internal var sessionArchive = false
     internal var chatListShell: ChatListShell? = null
+    internal var intentListShell: IntentListShell? = null
     internal var agentsPage: ProjectAgentsPage? = null
 
     internal var overviewPreview = true
