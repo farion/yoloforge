@@ -543,6 +543,11 @@ impl Journal {
                   JOIN command_inputs i ON i.command_id=c.id
                   JOIN command_outcomes o ON o.command_id=c.id AND o.source='local'
                   WHERE c.reported=1 AND c.kind='run_agent' AND c.inputs_purged=0
+                  AND NOT EXISTS(SELECT 1 FROM command_agent_results lost
+                    WHERE lost.command_id=c.id AND lost.source='local'
+                      AND lost.phase='failed' AND lost.summary=?2
+                      AND NOT EXISTS(SELECT 1 FROM archive_outbox b WHERE b.command_id=c.id AND b.batch_present=1)
+                      AND NOT EXISTS(SELECT 1 FROM archive_blobs b WHERE b.command_id=c.id AND b.received<b.bytes))
                   AND (a.finished=0 OR a.supplement_scan_complete=0
                     OR EXISTS(SELECT 1 FROM archive_blobs b WHERE b.command_id=c.id AND b.received<b.bytes))
                   AND a.retry_after_ms<=?1
@@ -552,7 +557,7 @@ impl Journal {
                       AND (COALESCE(i.agent_discussion,0)=1 OR e.prompt_attempted=0)
                       THEN 0 ELSE 1 END,
                       a.retry_after_ms,c.rowid,c.id LIMIT 1",
-                [&bound],
+                params![bound, WORKER_SESSION_LOST],
                 |r| r.get(0),
             )
             .optional()?;

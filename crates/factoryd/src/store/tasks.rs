@@ -1115,6 +1115,33 @@ mod stopped_recovery_tests {
     }
 
     #[test]
+    fn stateless_continuation_assignment_fences_repeated_recovery_and_reassigned_runners() {
+        let failed = interrupted();
+        let owner = Workstream {
+            id: failed.stream_id, project_id: ProjectId::new(), revision: Revision(1),
+            goal: "Retain the implementation".into(), runner_id: failed.runner_id,
+            ownership_epoch: failed.ownership_epoch, branch: "retained".into(),
+            ticket_ids: vec![], status: StreamState::Failed, created_unix_ms: 1, checkpoint: None,
+        };
+        assert!(continuation_assignment_matches(Some(failed.id), &owner, &failed));
+        let replacement = CommandId::new();
+        for _ in 0..3 {
+            assert!(!continuation_assignment_matches(Some(replacement), &owner, &failed),
+                "The transaction's execution pointer prevents another replacement on later scheduler ticks");
+        }
+        assert!(!continuation_assignment_matches(None, &owner, &failed));
+        for field in 0..3 {
+            let mut changed = owner.clone();
+            match field {
+                0 => changed.id = StreamId::new(),
+                1 => changed.runner_id = RunnerId::new(),
+                _ => changed.ownership_epoch += 1,
+            }
+            assert!(!continuation_assignment_matches(Some(failed.id), &changed, &failed));
+        }
+    }
+
+    #[test]
     fn stateless_stopped_manual_implementer_recovers_without_archive_or_provider_error() {
         let mut command=interrupted();
         for manual in [true,false] {
@@ -1265,9 +1292,14 @@ pub(super) fn retry_failed(tx: &Transaction<'_>, id: TicketId, body: &RetryTask)
     retry_failed_inner(tx, id, body, false)
 }
 
+fn continuation_assignment_matches(current: Option<CommandId>, owner: &Workstream, failed: &RunnerCommand) -> bool {
+    current == Some(failed.id) && owner.id == failed.stream_id
+        && owner.runner_id == failed.runner_id && owner.ownership_epoch == failed.ownership_epoch
+}
+
 pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, failed: &RunnerCommand) -> Result<()> {
     let owner = super::work::stream(tx, failed.stream_id)?;
-    if ticket.execution_command != Some(failed.id)
+    if !continuation_assignment_matches(ticket.execution_command, &owner, failed)
         || failed.kind != CommandKind::RunAgent || failed.state != CommandState::Failed
         || owner.project_id != ticket.project_id || owner.ticket_ids.as_slice() != [ticket.id]
         || failed.requires_target_git()
@@ -1275,15 +1307,18 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
         || !matches!(&failed.result, Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Failed)
         || !tx.query_row("SELECT id=$1 FROM commands WHERE stream_id=$2 ORDER BY rowid DESC NULLS LAST LIMIT 1",
             params![failed.id.to_string(), owner.id.to_string()], |r| r.get::<_, bool>(0))?
-        || tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=$1 AND state<>'answered')",
-            [failed.id.to_string()], |r| r.get::<_, bool>(0))?
     {
+        return Err(StoreError::WorkConflict);
+    }
+    let restart = missing_session::recovery_prompt(tx, failed)?;
+    if !missing_session::lost_worker(failed) && tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=$1 AND state<>'answered')",
+        [failed.id.to_string()], |r| r.get::<_, bool>(0))? {
         return Err(StoreError::WorkConflict);
     }
     let model = super::session_options::continuation_model(tx, failed)?;
     let skills = super::skills::for_ticket(tx, ticket.id, ticket.project_id)?;
     let mcps = super::mcp::for_ticket(tx, ticket.id, ticket.project_id)?;
-    let restart = missing_session::recovery_prompt(tx, failed)?;
     let mut next = Store::enqueue_intent_recovery(tx, owner.id, &EnqueueCommand {
         request_id: RequestId::new(), expected_revision: owner.revision, kind: CommandKind::RunAgent,
         prompt: Some(restart.clone().unwrap_or_else(|| INTENT_RECOVERY_PROMPT.into())),
@@ -1299,11 +1334,18 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
     // A queued lifecycle lets source routing demote this running assignment.
     ticket.status = super::intent_state::implementation_state(next.kind, next.state, false, false);
     super::routing::note(tx, ticket, if restart.is_some() {
-        "Die ursprüngliche OpenCode-Session fehlt. Neuer Kontext startet im erhaltenen Arbeitsbereich mit dem letzten Bericht und dem noch nicht gesendeten Folgeauftrag."
+        "Die ursprüngliche OpenCode-Session fehlt. Neuer Kontext übernimmt im erhaltenen Arbeitsbereich die aktuellen Anweisungen und gleicht vorhandene Änderungen ab; frühere Aktionen werden nicht erneut zugestellt."
     } else { INTENT_CONTINUED_AFTER_FAILURE_NOTE })?;
     event(tx, "task.session_recovered", ticket.id.to_string(), &serde_json::json!({
         "ticket":ticket,"previous_command":failed.id,"command":next.id
     }))
+}
+
+pub(super) fn recover_lost_worker(tx: &Transaction<'_>, ticket: &mut Ticket, failed: &RunnerCommand) -> Result<bool> {
+    if !missing_session::lost_worker(failed) { return Ok(false); }
+    if stopped_recovery_blocked(tx, failed)? { return Ok(true); }
+    continue_failed_agent(tx, ticket, failed)?;
+    Ok(true)
 }
 
 fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, automatic: bool) -> Result<Ticket> {

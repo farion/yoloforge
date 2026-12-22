@@ -635,16 +635,34 @@ pub(super) fn require_drained(tx: &Connection, id: CommandId) -> Result<()> {
     Ok(())
 }
 
+/// Fence admission to an absent native source, retaining every queued input and
+/// its delivery boundary for the replacement's reconciliation context. This is
+/// not a delivered receipt and does not change any requested delivery action.
+pub(super) fn seal_lost_source(tx: &Transaction<'_>, id: CommandId) -> Result<()> {
+    tx.execute("INSERT INTO session_prompt_queue_seals(command_id) VALUES($1) ON CONFLICT DO NOTHING",
+        [id.to_string()])?;
+    Ok(())
+}
+
 pub(super) fn directions(tx: &Connection, id: &str) -> Result<Vec<String>> {
-    let mut query = tx.prepare("SELECT q.prompt_utf8
+    queued_directions(tx, id, false)
+}
+
+pub(super) fn recovery_directions(tx: &Connection, id: &str) -> Result<Vec<String>> {
+    queued_directions(tx, id, true)
+}
+
+fn queued_directions(tx: &Connection, id: &str, full: bool) -> Result<Vec<String>> {
+    let sql = format!("SELECT q.prompt_utf8
         FROM session_prompt_queue q WHERE q.command_id=$1 AND q.deferred_direct_id IS NULL
         AND NOT EXISTS(SELECT 1 FROM session_prompt_deliveries d WHERE d.sequence=q.sequence
             AND d.requested='cancel' AND d.actual<>'delivered')
-        ORDER BY q.sequence DESC NULLS LAST LIMIT 6")?;
+        ORDER BY q.sequence DESC NULLS LAST{}", if full { "" } else { " LIMIT 6" });
+    let mut query = tx.prepare(&sql)?;
     let mut prompts = query
         .query_map([id], |row| {
             let text = String::from_utf8(row.get::<_, Vec<u8>>(0)?).map_err(|_| pg::Error::Conversion)?;
-            Ok(text.chars().take(3000).collect::<String>())
+            Ok(if full { text } else { text.chars().take(3000).collect::<String>() })
         })?
         .collect::<pg::Result<Vec<_>>>()?;
     prompts.reverse();

@@ -105,6 +105,9 @@ pub(crate) async fn backfill_record(
 
 async fn backfill_step(factory: &FactoryClient, journal: &Journal, record: &mut Record,
     args: &Args, registration: RegistrationId) -> Result<bool> {
+    if worker_session_lost(&record.result) {
+        return step(factory, journal, record, args, registration).await;
+    }
     if journal.has_conversation_archive(record.command.id) {
         return crate::conversation_archive::deliver(factory, journal, record, args, registration).await;
     }
@@ -224,6 +227,14 @@ async fn step_native(
     if record.inputs_purged { return Ok(true); }
     if record.command.kind != CommandKind::RunAgent || record.agent.is_none() {
         return Ok(true);
+    }
+    if worker_session_lost(&record.result) {
+        // Deliver only what was already captured before the loss. Do not fetch
+        // the absent native source or invent a final-scan receipt.
+        if record.archive.pending.is_some() {
+            upload(factory, journal, record, registration).await?;
+        }
+        return crate::archive_blobs::step(factory, journal, record, registration).await;
     }
     if !record.agent.as_ref().unwrap().prompt_attempted {
         // A terminal pre-send failure has no native messages for this command.

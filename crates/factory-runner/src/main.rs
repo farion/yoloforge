@@ -68,6 +68,8 @@ mod dispatch;
 mod termination;
 mod target_git;
 mod workspace;
+#[cfg(test)]
+mod session_loss_tests;
 use journal::{Journal, Record};
 
 #[cfg(all(test, unix))]
@@ -206,7 +208,11 @@ async fn report_inner(
     let args = &effective;
     let conversational = factory_protocol::interactive::background_archive(&record.command);
     let chat = factory_protocol::directs::is_chat(&record.command);
-    if conversational && !chat {
+    let lost_session = worker_session_lost(&record.result);
+    if lost_session {
+        // The failure receipt must reach recovery even when the native archive
+        // source has disappeared. Do not mark the missing history complete.
+    } else if conversational && !chat {
         if let Err(error) = conversation_archive::capture(journal, &mut record, args).await {
             let summary = format!("Lokaler Chat-Verlauf konnte nicht gespeichert werden; automatischer Wiederholungsversuch folgt: {error:#}")
                 .chars().take(2048).collect();
@@ -232,11 +238,11 @@ async fn report_inner(
         client.observe_agent(record.command.runner_id,registration,record.command.id,&ObserveAgent {ownership_epoch:record.command.ownership_epoch,progress:AgentProgress {session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),phase:AgentPhase::Unknown,summary:"Contained runtime identity/state unavailable; local result retained and stream reserved".into()}}).await?;
         return Ok(());
     }
-    if !compaction::process(client, journal, &mut record, args, registration, false).await
+    if !lost_session && !compaction::process(client, journal, &mut record, args, registration, false).await
         .with_context(|| format!("Checking compaction before reporting command {}", record.command.id))? {
         return Ok(());
     }
-    let archived = if conversational || publication::is_approved_publication(&record.command) {
+    let archived = if lost_session || conversational || publication::is_approved_publication(&record.command) {
         Ok(true)
     } else {
         archive::step(client, journal, &mut record, args, registration).await
@@ -256,7 +262,7 @@ async fn report_inner(
     }
     // Excerpts are a live preview, not a prerequisite for native continuation.
     // A frozen conversational archive delivers the complete text in background.
-    if !conversational {
+    if !conversational && !lost_session {
         sync_excerpt(client, registration, &record).await
             .with_context(|| format!("Reporting session excerpt for command {}", record.command.id))?;
     }
@@ -792,6 +798,16 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                     recovery: record.agent.as_ref().and_then(|a| a.recovery),
                     progress: progress.clone(),
                 }).await?;
+            }
+            if progress.phase == AgentPhase::Failed && progress.summary == WORKER_SESSION_LOST {
+                // Nothing below may read or send to a context whose absence was
+                // just confirmed. Persist the terminal receipt before reporting;
+                // a lost Factory response retries this exact result after restart.
+                record.result = Some(CommandOutput::Agent { agent: progress });
+                live_output.remove(&record.command.id);
+                tokio::task::block_in_place(|| journal.save(&record))?;
+                report(client, journal, registration, record, args).await?;
+                return Ok(true);
             }
             if matches!(progress.phase, AgentPhase::Succeeded | AgentPhase::Failed)
                 && !agent::seal_followups(client, registration, &record).await?

@@ -1289,6 +1289,15 @@ impl Store {
                 }) {
                     return Err(StoreError::WorkConflict);
                 }
+                let lost_session = worker_session_lost(&Some(result.clone()));
+                if lost_session {
+                    if !worker_session_recovery_scope(&value) { return Err(StoreError::WorkConflict); }
+                    // There is no native source left to compact or deliver into.
+                    // Keep the queued input/history; the new context reconciles
+                    // it instead of sending it a second time to the old ID.
+                    super::compaction::native_context_lost(tx, id)?;
+                    super::session_prompt_queue::seal_lost_source(tx, id)?;
+                }
                 if super::compaction::latest(tx, id)?.is_some_and(|v| !v.state.terminal()) {
                     return Err(StoreError::WorkConflict);
                 }
