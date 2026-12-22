@@ -14,6 +14,56 @@ spec.loader.exec_module(preflight)
 
 
 class PreflightTests(unittest.TestCase):
+    @unittest.skipUnless(preflight.os.name == "nt", "Win32 filesystem path boundary")
+    def test_python_checks_and_discovery_read_long_checkout_paths(self):
+        import subprocess
+        with tempfile.TemporaryDirectory(dir=preflight.io_path(tempfile.gettempdir())) as raw:
+            root = Path(raw)
+            checks = root / ("checks-" * 20)
+            checks.mkdir(parents=True)
+            (root / "expected.txt").write_text("long checkout data", encoding="utf-8")
+            (checks / "probe.py").write_text(
+                "from pathlib import Path\n"
+                "print((Path(__file__).resolve().parents[1] / 'expected.txt').read_text(encoding='utf-8'))\n",
+                encoding="utf-8")
+            (checks / "test_probe.py").write_text(
+                "from pathlib import Path\nimport unittest\n"
+                "class Probe(unittest.TestCase):\n"
+                "    def test_read(self):\n"
+                "        self.assertEqual((Path(__file__).resolve().parents[1] / 'expected.txt')"
+                ".read_text(encoding='utf-8'), 'long checkout data')\n", encoding="utf-8")
+            self.assertGreater(len(str(checks)), 260)
+            for command in [
+                    [preflight.sys.executable, f"{checks.name}/probe.py"],
+                    [preflight.sys.executable, "-m", "unittest", "discover", "-s", checks.name, "-p", "test_*.py"]]:
+                result = subprocess.run(preflight.source_command(command, root),
+                                        cwd=preflight.source_directory(command, root),
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("long checkout data" if command[1].endswith(".py") else "Ran 1 test",
+                              result.stdout + result.stderr)
+
+    def test_windows_python_paths_preserve_verbatim_drive_unc_and_device_paths(self):
+        for path, expected in [
+                (r"C:\checkout\scripts\check.py", r"\\?\C:\checkout\scripts\check.py"),
+                (r"\\server\share\check.py", r"\\?\UNC\server\share\check.py"),
+                (r"\\?\C:\checkout\check.py", r"\\?\C:\checkout\check.py"),
+                (r"\\.\device", r"\\.\device")]:
+            self.assertEqual(preflight.io_path(path, windows=True), expected)
+        self.assertEqual(preflight.io_path("/tmp/checkout", windows=False), "/tmp/checkout")
+
+    def test_windows_python_entrypoints_and_discovery_use_explicit_io_paths(self):
+        root = Path("C:/checkout")
+        with patch.object(preflight.os, "name", "nt"):
+            script = preflight.source_command(["python.exe", "scripts/check.py", "--check"], root)
+            discovery = preflight.source_command(
+                ["python.exe", "-m", "unittest", "discover", "-s", "android/tools", "-p", "test_*.py"], root)
+            self.assertEqual(script[1], preflight.io_path(root / "scripts/check.py", windows=True))
+            self.assertEqual(discovery[5], preflight.io_path(root / "android/tools", windows=True))
+            self.assertEqual(discovery[-1], "test_*.py")
+            native = ["rustfmt", "--emit", "stdout", "src/main.rs"]
+            self.assertEqual(preflight.source_command(native, root), native)
+
     def test_release_product_classification_requires_concrete_test_assertions(self):
         classify = preflight.product_test_failure
         self.assertTrue(classify(["cargo", "test"], [
@@ -378,18 +428,24 @@ class PreflightTests(unittest.TestCase):
         script = [python, "scripts/check.py", "--check"]
         discovery = [python, "-m", "unittest", "discover", "-s", "android/tools", "-p", "test_*.py"]
         with patch.object(preflight.os, "name", "nt"):
-            self.assertEqual(preflight.python_source_command(script, root),
+            self.assertEqual(preflight.source_command(script, root),
                              [python, r"\\?\C:\runner\deep worktree\scripts\check.py", "--check"])
-            self.assertEqual(preflight.python_source_command(discovery, root),
-                             [python, "-m", "unittest", "discover", "-s",
-                              r"\\?\C:\runner\deep worktree\android\tools", "-p", "test_*.py"])
+            self.assertEqual(preflight.source_command(discovery, root),
+                              [python, "-m", "unittest", "discover", "-s",
+                               r"\\?\C:\runner\deep worktree\android\tools", "-p", "test_*.py"])
+            long_discovery = [*discovery[:4], "--start-directory", *discovery[5:]]
+            self.assertEqual(preflight.source_command(long_discovery, root)[5],
+                             r"\\?\C:\runner\deep worktree\android\tools")
             for source in [r"\\server\share\worktree", r"\\?\UNC\server\share\worktree"]:
-                self.assertEqual(preflight.python_source_command(script, source)[1],
+                self.assertEqual(preflight.source_command(script, source)[1],
                                  r"\\?\UNC\server\share\worktree\scripts\check.py")
-            self.assertEqual(preflight.python_source_command(["rustfmt", "source.rs"], root),
-                             ["rustfmt", "source.rs"])
+            self.assertEqual(preflight.source_command(["rustfmt", "source.rs"], root),
+                              ["rustfmt", "source.rs"])
+            self.assertEqual(preflight.source_directory(script, root),
+                             r"\\?\C:\runner\deep worktree")
+            self.assertEqual(preflight.source_directory(["rustfmt"], root), root)
         with patch.object(preflight.os, "name", "posix"):
-            self.assertEqual(preflight.python_source_command(script, root), script)
+            self.assertEqual(preflight.source_command(script, root), script)
         self.assertEqual(script, [python, "scripts/check.py", "--check"])
 
     def test_quick_timeout_kills_worker_and_children(self):
@@ -455,7 +511,7 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(len(commands), len(preflight.source_checks()) + 2)
         self.assertEqual(sum(cmd[0] == "rustfmt" for cmd in commands), 1)
         for command in preflight.source_checks():
-            self.assertIn(preflight.python_source_command(command, Path(raw)), commands)
+            self.assertIn(preflight.source_command(command, Path(raw)), commands)
         self.assertIn(["cargo", "metadata", "--offline", "--locked", "--no-deps",
                        "--format-version", "1"], commands)
 
@@ -470,7 +526,8 @@ class PreflightTests(unittest.TestCase):
         cwd.assert_called_once_with(root)
         self.assertEqual(run.call_count, len(preflight.source_checks()) + 2)
         for call in run.call_args_list:
-            self.assertEqual(call.kwargs["cwd"], "native-cwd")
+            self.assertEqual(call.kwargs["cwd"], preflight.io_path(root)
+                             if preflight.python_tool(call.args[0]) else "native-cwd")
             self.assertEqual(call.kwargs["stdin"], preflight.subprocess.DEVNULL)
 
     def test_quick_failure_or_missing_tool_never_skips_another_check(self):

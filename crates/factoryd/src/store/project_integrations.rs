@@ -114,7 +114,10 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
                 item.delivery_reason=Some(super::factory_merger::blocker_reason(&code).into());
                 item.blocker=Some(code);
             }
-            if matches!(row.get::<_,Option<String>>(12)?.as_deref(),Some("failed"|"script_error")) {
+            // The immutable check remains failed in its journal. An assigned,
+            // unblocked repair command owns the current operation instead;
+            // a new execution blocker must still be reported immediately.
+            if candidate_failure_blocks(row.get::<_,Option<String>>(12)?.as_deref(),item.working,item.blocker.as_deref()) {
                 item.blocker=Some("validation_failed".into());
                 item.delivery_reason=Some(format!("Validierung des Integrationskandidaten fehlgeschlagen (Exit {}). \
                     Details im Validierungsprotokoll; der Kandidat bleibt gespeichert.",
@@ -133,6 +136,10 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
         }
     }
     Ok(item)
+}
+
+fn candidate_failure_blocks(validation:Option<&str>,repair_working:bool,execution_blocker:Option<&str>)->bool {
+    execution_blocker.is_none() && !repair_working && matches!(validation,Some("failed"|"script_error"))
 }
 
 pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool, blocker: Option<&str>)
@@ -200,8 +207,9 @@ fn progress_items(db: &Connection, project: ProjectId, paused: bool, blocker: Op
                 else if !sync_ready {Some("factory_state")}
                 else if item.status==Status::Integrated {item.blocker.as_deref()}
                 else if failed {Some("git_failed")}
-                else if !working && item.status==Status::Proposed && matches!(row.get::<_,Option<String>>(13)?.as_deref(),
-                    Some("failed"|"script_error")) {Some("validation_failed")}
+                else if !working && execution_blocker.is_some() {execution_blocker.as_deref()}
+                else if item.status==Status::Proposed && candidate_failure_blocks(
+                    row.get::<_,Option<String>>(13)?.as_deref(),working,execution_blocker.as_deref()) {Some("validation_failed")}
                 else if item.status==Status::Conflict && !working {
                     execution_blocker.as_deref().or(blocker).or(retryable.then_some("agent_failed"))
                 }
@@ -734,6 +742,7 @@ impl Store {
             merger_prepare=NULL,merger_command=NULL,retry_after_ms=0 WHERE project_id=$1 AND sequence=$2 AND ({PERSONAL_RETRYABLE})"),
             params![project.to_string(), sequence])? != 1 { return Err(StoreError::WorkConflict); }
         super::agent_policy::authorize(&db,super::agent_policy::Repair::Integration(sequence))?;
+        super::intent_state::integration_transition(&db,project,sequence)?;
         let row = entry(&db, project, sequence)?;
         db.commit()?;
         self.wake_scheduler();
@@ -812,6 +821,7 @@ impl Store {
             let id: ProjectId = project.parse().map_err(|_| StoreError::Internal)?;
             if base(&db, id).ok().as_deref() != Some(&pinned) {
                 db.execute("UPDATE project_integrations SET status='queued',merger_prepare=NULL,retry_after_ms=0 WHERE sequence=$1", [sequence])?;
+                super::intent_state::integration_transition(&db,id,sequence)?;
                 continue;
             }
             let cause=super::agent_policy::Repair::Integration(sequence);
@@ -866,6 +876,7 @@ impl Store {
                     db.execute("UPDATE project_integrations SET merger_prepare=(SELECT prepare_id FROM project_mergers WHERE project_id=$1),
                         merger_command=$2 WHERE sequence=$3",
                         params![project,command.as_ref().map(|c|c.id.to_string()),sequence])?;
+                    super::intent_state::integration_transition(&db,id,sequence)?;
                 },
                 Err(StoreError::Invalid(_)|StoreError::WorkConflict|StoreError::RevisionConflict(_))=>{
                     db.execute_batch("ROLLBACK TO start_project_merger")?;
@@ -906,6 +917,36 @@ fn delivery_command(db: &Transaction<'_>, project: ProjectId, runner: RunnerId, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_failed_validation_is_history_only_while_unblocked_repair_owns_work() {
+        for failed in ["failed","script_error"] {
+            assert!(candidate_failure_blocks(Some(failed),false,None));
+            assert!(!candidate_failure_blocks(Some(failed),true,None));
+            // Stopping/failing recovery exposes the unchanged failed check.
+            assert!(candidate_failure_blocks(Some(failed),false,None));
+            for blocker in ["workspace_failed","internal_failure","model_missing"] {
+                assert!(!candidate_failure_blocks(Some(failed),false,Some(blocker)),
+                    "The new execution error must not be overwritten by the old validation failure");
+            }
+        }
+        for state in [None,Some("queued"),Some("running"),Some("succeeded")] {
+            for working in [false,true] {
+                assert!(!candidate_failure_blocks(state,working,None));
+            }
+        }
+    }
+
+    #[test]
+    fn stateless_repair_assignment_updates_intent_in_the_owning_transaction() {
+        let source=include_str!("project_integrations.rs");
+        let assignment=source.split_once("UPDATE project_integrations SET merger_prepare=(SELECT prepare_id").unwrap().1
+            .split_once("Err(StoreError::Invalid").unwrap().0;
+        assert!(assignment.contains("super::intent_state::integration_transition(&db,id,sequence)?"));
+        let rebase=source.split_once("if base(&db, id).ok().as_deref() != Some(&pinned)").unwrap().1
+            .split_once("continue;").unwrap().0;
+        assert!(rebase.contains("super::intent_state::integration_transition(&db,id,sequence)?"));
+    }
 
     #[test]
     fn stateless_failed_candidate_keeps_submission_identity_even_if_already_submitted() {

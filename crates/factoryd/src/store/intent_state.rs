@@ -370,9 +370,7 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
         .collect::<pg::Result<Vec<_>>>()?;
     for raw in ids {
         let mut ticket=relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
-        let note=row.delivery_reason.clone().unwrap_or_else(||
-            if state==TicketState::TargetMainConfirmed {INTEGRATION_CONFIRMED_NOTE.into()}
-             else {state.explanation(true).into()});
+        let note=integration_note(&row,state);
         if ticket.status!=state || ticket.routing_note!=note {
             ticket.status=state;
             ticket.routing_note=note;
@@ -381,6 +379,11 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
         if row.blocker.is_some() {desktop::require_intent_attention(tx,&ticket,&ticket.routing_note)?;}
     }
     Ok(())
+}
+
+fn integration_note(row:&factory_protocol::project_sync::Integration,state:TicketState)->String {
+    if state==TicketState::TargetMainConfirmed {INTEGRATION_CONFIRMED_NOTE.into()}
+    else {row.delivery_reason.clone().unwrap_or_else(||state.explanation(true).into())}
 }
 
 pub(super) fn integration_state(row:&factory_protocol::project_sync::Integration)->TicketState {
@@ -630,6 +633,51 @@ mod tests {
         integration.result=Some("b".repeat(40));
         assert_eq!(integration_state(&integration),TicketState::TargetMainConfirmed,
             "A stale error cannot downgrade a completed Factory integration");
+    }
+
+    #[test]
+    fn stateless_integration_recovery_replaces_current_error_but_never_claims_early_success() {
+        use factory_protocol::project_sync::{Integration,IntegrationStatus};
+        for blocker in ["internal_failure","workspace_failed","git_failed","validation_failed"] {
+            let mut row:Integration=serde_json::from_value(serde_json::json!({
+                "sequence":704,"source":"intent","oid":"a".repeat(40),
+                "status":"conflict","blocker":blocker,"delivery_reason":"previous failure"
+            })).unwrap();
+            let failed=integration_state(&row);
+            assert_eq!(failed.pill_status(),"error");
+            let historical_error=integration_note(&row,failed);
+            // The execution write clears the blocker and replaces the owner;
+            // merely setting working cannot suppress a still-active error.
+            row.working=true;
+            assert_eq!(integration_state(&row),failed);
+            row.blocker=None;
+            row.delivery_reason=None;
+            let recovering=integration_state(&row);
+            assert_eq!(recovering,TicketState::IntegrationAgentMerge);
+            assert_eq!(recovering.pill_status(),"working");
+            assert_ne!(integration_note(&row,recovering),historical_error);
+            assert!(!row.factory_integrated());
+            // Another failed attempt becomes the current error again.
+            row.working=false;
+            row.blocker=Some("workspace_failed".into());
+            row.delivery_reason=Some("new failure".into());
+            assert_eq!(integration_state(&row),TicketState::IntegrationFailure);
+            assert_eq!(integration_note(&row,integration_state(&row)),"new failure");
+            assert_eq!(historical_error,"previous failure");
+            row.blocker=None;
+            row.delivery_reason=None;
+            row.working=true;
+            assert_eq!(integration_state(&row),recovering);
+            row.status=IntegrationStatus::Proposed;
+            assert_eq!(integration_state(&row),TicketState::IntegrationRetry);
+            assert!(!row.factory_integrated());
+            row.status=IntegrationStatus::Integrated;
+            row.result=Some("b".repeat(40));
+            // Historical diagnostics must never become the success detail.
+            row.delivery_reason=Some("previous failure".into());
+            assert_eq!(integration_state(&row),TicketState::TargetMainConfirmed);
+            assert_eq!(integration_note(&row,integration_state(&row)),INTEGRATION_CONFIRMED_NOTE);
+        }
     }
 
     #[test]
