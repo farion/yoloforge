@@ -277,17 +277,18 @@ mod archive_tests {
 }
 
 pub struct Backend {
-    runtime: RuntimeGuard,
+    sender_id: RequestId,
+    runtime: std::sync::Arc<RuntimeGuard>,
+    shared: std::rc::Rc<std::cell::RefCell<DesktopConnection>>,
+    connection_revision: u64,
     tx: mpsc::Sender<Envelope>,
     pub rx: mpsc::Receiver<Envelope>,
     ctx: egui::Context,
     client: Option<FactoryClient>,
     pub(crate) desktop_id: Option<RequestId>,
     connection: Option<tokio::task::JoinHandle<()>>,
-    local_sync: Option<AbortTask>,
     local_sync_wakeup: std::sync::Arc<tokio::sync::Notify>,
     local_sync_immediate: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<ProjectId>>>,
-    local_copies: Vec<crate::persistence::LocalCopy>,
     intent_archive_read: Option<AbortTask>,
     desktop_scope: tokio::sync::watch::Sender<factory_protocol::desktop_reads::ViewQuery>,
     desktop_pending: bool,
@@ -297,7 +298,272 @@ pub struct Backend {
     #[cfg(test)]
     manual_snapshots: bool,
 }
+/// One Factory identity, write queue and checkout worker for the whole desktop.
+/// Each window has its own read scope and response queue.
+#[derive(Default)]
+struct DesktopConnection {
+    revision: u64,
+    client: Option<FactoryClient>,
+    desktop_id: Option<RequestId>,
+    local_sync: Option<AbortTask>,
+    local_copies: Vec<crate::persistence::LocalCopy>,
+    reads: std::sync::Arc<CommonReads>,
+}
+
+#[derive(Default)]
+struct CommonReads {
+    tasks: std::sync::Mutex<CommonReadTasks>,
+    subscribers: std::sync::Arc<std::sync::Mutex<Vec<std::sync::Weak<ReadSubscriber>>>>,
+    cached: std::sync::Arc<std::sync::Mutex<CommonReadCache>>,
+    presence_changed: std::sync::Arc<tokio::sync::Notify>,
+    project_details: tokio::sync::Mutex<std::collections::BTreeMap<ProjectId, Project>>,
+}
+#[derive(Default)]
+struct CommonReadTasks {
+    boot: Option<BootId>,
+    feed: Option<AbortTask>,
+    presence: Option<AbortTask>,
+    metadata: Option<AbortTask>,
+    metadata_at: Option<std::time::Instant>,
+}
+#[derive(Default)]
+struct CommonReadCache {
+    presence: Option<DesktopPresence>,
+    access: Option<Result<AccessView, String>>,
+    instances: Option<Result<Vec<OpenCodeInstance>, String>>,
+    clients: Option<Result<Vec<ClientPresence>, String>>,
+}
+struct ReadSubscriber {
+    sender: Sender,
+    scope: tokio::sync::watch::Receiver<desktop_reads::ViewQuery>,
+    dirty: tokio::sync::watch::Sender<u64>,
+}
+
+fn each_reader(
+    subscribers: &std::sync::Mutex<Vec<std::sync::Weak<ReadSubscriber>>>,
+    mut visit: impl FnMut(&ReadSubscriber),
+) {
+    subscribers.lock().unwrap().retain(|weak| {
+        let Some(reader) = weak.upgrade() else { return false; };
+        visit(&reader);
+        true
+    });
+}
+
+impl CommonReads {
+    fn subscribe(&self, reader: ReadSubscriber) -> std::sync::Arc<ReadSubscriber> {
+        let reader = std::sync::Arc::new(reader);
+        // Register and replay under the same lock order as publishers, so a new
+        // window cannot miss an update between cache replay and subscription.
+        let cached = self.cached.lock().unwrap();
+        self.subscribers.lock().unwrap().push(std::sync::Arc::downgrade(&reader));
+        if let Some(value) = &cached.presence { reader.sender.send(Event::Presence(value.clone())); }
+        if let Some(value) = &cached.access { reader.sender.send(Event::Access(value.clone())); }
+        if let Some(value) = &cached.instances { reader.sender.send(Event::Instances(value.clone())); }
+        if let Some(value) = &cached.clients { reader.sender.send(Event::Clients(value.clone())); }
+        reader
+    }
+
+    fn observe(&self, snapshot: &Snapshot, client: &FactoryClient, sync: &std::sync::Arc<tokio::sync::Notify>) {
+        let mut tasks = self.tasks.lock().unwrap();
+        if tasks.boot != Some(snapshot.boot_id) {
+            *tasks = CommonReadTasks { boot: Some(snapshot.boot_id), ..Default::default() };
+            *self.cached.lock().unwrap() = CommonReadCache::default();
+        }
+        if tasks.feed.as_ref().is_none_or(|task| task.0.is_finished()) {
+            let client = client.clone();
+            let subscribers = self.subscribers.clone();
+            let sync = sync.clone();
+            let presence_changed = self.presence_changed.clone();
+            let mut after = snapshot.event_cursor;
+            tasks.feed = Some(AbortTask(tokio::spawn(async move {
+                loop {
+                    if let Ok(mut stream) = client.desktop_event_stream(after).await {
+                        sync.notify_one();
+                        each_reader(&subscribers, |reader| {
+                            reader.sender.send(Event::StatisticsChanged(String::new()));
+                            reader.dirty.send_modify(|v| *v = v.wrapping_add(1));
+                        });
+                        while let Ok(Some(event)) = stream.next().await {
+                            after = event.sequence;
+                            wake_local_sync(&sync, &event);
+                            if event.kind == "command.updated" { presence_changed.notify_one(); }
+                            each_reader(&subscribers, |reader| {
+                                if event.kind == "statistics.updated" {
+                                    reader.sender.send(Event::StatisticsChanged(event.aggregate_id.clone()));
+                                } else if desktop_event_relevant(&reader.scope.borrow(), &event) {
+                                    reader.dirty.send_modify(|v| *v = v.wrapping_add(1));
+                                }
+                            });
+                        }
+                    }
+                    each_reader(&subscribers, |reader| {
+                        reader.dirty.send_modify(|v| *v = v.wrapping_add(1));
+                    });
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+            })));
+        }
+        let live = snapshot.server_capabilities.iter().any(|c| c == DESKTOP_PRESENCE_CAPABILITY);
+        if live && tasks.presence.as_ref().is_none_or(|task| task.0.is_finished()) {
+            let client = client.clone();
+            let cached = self.cached.clone();
+            let subscribers = self.subscribers.clone();
+            let changed = self.presence_changed.clone();
+            tasks.presence = Some(AbortTask(tokio::spawn(async move {
+                loop {
+                    let seconds = match client.desktop_presence().await {
+                        Ok(state) => {
+                            let working = state.runners.iter().any(|runner|
+                                runner.connection == ConnectionState::Online
+                                && (runner.release_running || runner.syncing()
+                                    || runner.project_sync.is_some_and(|sync| sync.projects > 0)
+                                    || state.runner_activity.as_ref().and_then(|a| a.get(&runner.id))
+                                        .is_some_and(|counts| counts.running > 0 || counts.queued > 0)));
+                            let mut cache = cached.lock().unwrap();
+                            cache.presence = Some(state.clone());
+                            each_reader(&subscribers, |reader| reader.sender.send(Event::Presence(state.clone())));
+                            if working { 2 } else { 10 }
+                        }
+                        Err(_) => {
+                            each_reader(&subscribers, |reader| {
+                                reader.dirty.send_modify(|v| *v = v.wrapping_add(1));
+                            });
+                            10
+                        }
+                    };
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(seconds)) => {},
+                        _ = changed.notified() => {},
+                    }
+                }
+            })));
+        } else if !live {
+            tasks.presence = None;
+        }
+        if tasks.metadata.as_ref().is_none_or(|task| task.0.is_finished())
+            && tasks.metadata_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(60))
+        {
+            tasks.metadata_at = Some(std::time::Instant::now());
+            let client = client.clone();
+            let cached = self.cached.clone();
+            let subscribers = self.subscribers.clone();
+            tasks.metadata = Some(AbortTask(tokio::spawn(async move {
+                let access = client.management_request("GET", "/v1/me", &Value::Null).await
+                    .map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()));
+                {
+                    let mut cache = cached.lock().unwrap();
+                    cache.access = Some(access.clone());
+                    each_reader(&subscribers, |reader| reader.sender.send(Event::Access(access.clone())));
+                }
+                if !live {
+                    let instances = client.instances().await.map_err(|e| e.to_string());
+                    {
+                        let mut cache = cached.lock().unwrap();
+                        cache.instances = Some(instances.clone());
+                        each_reader(&subscribers, |reader| reader.sender.send(Event::Instances(instances.clone())));
+                    }
+                    let clients = client.management_request("GET", "/v1/desktop/clients", &Value::Null).await
+                        .map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()));
+                    let mut cache = cached.lock().unwrap();
+                    cache.clients = Some(clients.clone());
+                    each_reader(&subscribers, |reader| reader.sender.send(Event::Clients(clients.clone())));
+                }
+            })));
+        }
+    }
+}
+#[cfg(test)]
+#[test]
+fn project_windows_share_factory_resources_but_not_read_scopes_or_response_queues() {
+    let mut first = Backend::new(egui::Context::default());
+    first.use_manual_snapshots_for_test();
+    first.connect("http://127.0.0.1:1", &"t".repeat(32)).unwrap();
+    let project = ProjectId::new();
+    let mut second = first.project_window(egui::Context::default(), project);
+    assert!(std::sync::Arc::ptr_eq(&first.runtime, &second.runtime));
+    assert!(std::rc::Rc::ptr_eq(&first.shared, &second.shared));
+    assert_eq!(first.desktop_id, second.desktop_id);
+    assert!(first.storage_tx.same_channel(&second.storage_tx));
+    assert_eq!(first.desktop_scope.borrow().project, None);
+    assert_eq!(second.desktop_scope.borrow().project, Some(project));
+    second.emit_for_test(Event::Saved(Ok("second".into())));
+    assert!(first.rx.try_recv().is_err());
+    assert!(matches!(second.rx.try_recv().unwrap().event, Event::Saved(Ok(_))));
+    drop(first);
+    assert!(second.is_connected(), "closing the first window must not disconnect peers");
+    let mut third = second.project_window(egui::Context::default(), ProjectId::new());
+    second.disconnect();
+    let generation = third.generation;
+    assert!(third.sync_connection());
+    assert!(!third.is_connected());
+    assert!(third.generation > generation);
+    assert!(!third.sync_connection());
+    let (tx, rx) = mpsc::channel();
+    second.runtime.spawn(async move { tx.send(72).unwrap(); });
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), 72);
+}
+
+#[cfg(test)]
+#[test]
+fn project_windows_replay_common_data_and_keep_broadcasts_after_a_peer_closes() {
+    let first = Backend::new(egui::Context::default());
+    let second = first.project_window(egui::Context::default(), ProjectId::new());
+    let common = CommonReads::default();
+    common.cached.lock().unwrap().clients = Some(Ok(Vec::new()));
+    let (dirty, _) = tokio::sync::watch::channel(0);
+    let a = common.subscribe(ReadSubscriber {
+        sender: first.sender(), scope: first.desktop_scope.subscribe(), dirty: dirty.clone(),
+    });
+    let _b = common.subscribe(ReadSubscriber {
+        sender: second.sender(), scope: second.desktop_scope.subscribe(), dirty,
+    });
+    assert!(matches!(first.rx.try_recv().unwrap().event, Event::Clients(Ok(_))));
+    assert!(matches!(second.rx.try_recv().unwrap().event, Event::Clients(Ok(_))));
+    let mut publisher = first.sender();
+    publisher.local_readers = Some(common.subscribers.clone());
+    drop(a);
+    drop(first);
+    publisher.send(Event::LocalSyncFailure(ProjectId::new(), "test failure".into()));
+    assert!(matches!(second.rx.try_recv().unwrap().event,
+        Event::LocalSyncFailure(_, error) if error == "test failure"));
+    assert_eq!(common.subscribers.lock().unwrap().len(), 1);
+}
+
 impl Backend {
+    pub(crate) fn project_window(&self, ctx: egui::Context, project: ProjectId) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let (desktop_scope, _) = tokio::sync::watch::channel(desktop_reads::ViewQuery {
+            project: Some(project), navigation_project: Some(project), ..Default::default()
+        });
+        let mut backend = Self {
+            sender_id: RequestId::new(),
+            runtime: self.runtime.clone(), shared: self.shared.clone(), connection_revision: 0,
+            tx, rx, ctx, client: None, desktop_id: None, connection: None,
+            local_sync_wakeup: self.local_sync_wakeup.clone(),
+            local_sync_immediate: self.local_sync_immediate.clone(),
+            intent_archive_read: None, desktop_scope, desktop_pending: false, generation: 0,
+            notification_epoch: self.notification_epoch.clone(), storage_tx: self.storage_tx.clone(),
+            #[cfg(test)]
+            manual_snapshots: self.manual_snapshots,
+        };
+        backend.sync_connection();
+        backend
+    }
+
+    pub(crate) fn sync_connection(&mut self) -> bool {
+        let shared = self.shared.borrow();
+        if self.connection_revision == shared.revision { return false; }
+        self.connection_revision = shared.revision;
+        self.client = shared.client.clone();
+        self.desktop_id = shared.desktop_id;
+        drop(shared);
+        self.generation += 1;
+        self.cancel_intent_archive_read();
+        if let Some(task) = self.connection.take() { task.abort(); }
+        if let Some(client) = self.client.clone() { self.start_reads(client); }
+        true
+    }
     pub(crate) fn notification_epoch(&self) -> u64 {
         self.notification_epoch.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -313,8 +579,6 @@ impl Backend {
             .build()
             .expect("Tokio runtime");
         let (storage_tx, mut storage_rx) = tokio::sync::mpsc::unbounded_channel::<StorageWrite>();
-        let error_tx = tx.clone();
-        let repaint = ctx.clone();
         runtime.spawn(async move {
             while let Some(write) = storage_rx.recv().await {
                 let result = tokio::task::spawn_blocking(move || crate::persistence::save_settings(&write.settings))
@@ -331,22 +595,23 @@ impl Backend {
                         request.sender.send(Event::Request(request.id, Err(Failure { message: crate::tr!("Nicht gesendet: lokales Anfragejournal konnte nicht gespeichert werden.").into(), uncertain: false })));
                     }
                 } else if result.is_err() {
-                    let _ = error_tx.send(Envelope { generation: u64::MAX, event: Event::Saved(Err(crate::tr!("Lokales Speichern fehlgeschlagen. Entwurf vor dem Beenden sichern.").into())) }); repaint.request_repaint();
+                    write.sender.send(Event::Saved(Err(crate::tr!("Lokales Speichern fehlgeschlagen. Entwurf vor dem Beenden sichern.").into())));
                 }
             }
         });
         Self {
-            runtime: RuntimeGuard(Some(runtime)),
+            sender_id: RequestId::new(),
+            runtime: std::sync::Arc::new(RuntimeGuard(Some(runtime))),
+            shared: Default::default(),
+            connection_revision: 0,
             tx,
             rx,
             ctx,
             client: None,
             desktop_id: None,
             connection: None,
-            local_sync: None,
             local_sync_wakeup: Default::default(),
             local_sync_immediate: Default::default(),
-            local_copies: vec![],
             intent_archive_read: None,
             desktop_scope,
             desktop_pending: false,
@@ -359,6 +624,7 @@ impl Backend {
     }
     pub fn persist(&self, settings: crate::persistence::Settings) {
         let _ = self.storage_tx.send(StorageWrite {
+            sender: self.sender(),
             settings,
             request: None,
             ack: None,
@@ -368,6 +634,7 @@ impl Backend {
     pub fn persist_confirmed(&self, settings: crate::persistence::Settings) -> mpsc::Receiver<anyhow::Result<()>> {
         let (tx, rx) = mpsc::channel();
         if let Err(error) = self.storage_tx.send(StorageWrite {
+            sender: self.sender(),
             settings, request: None, ack: Some(tx),
         }) {
             if let Some(ack) = error.0.ack {
@@ -390,31 +657,39 @@ impl Backend {
             crate::persistence::desktop_client_id()?
         };
         let client = FactoryClient::new_desktop(server, token, desktop_id)?;
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.revision += 1;
+            shared.client = Some(client.clone());
+            shared.desktop_id = Some(desktop_id);
+            shared.reads = Default::default();
+            self.connection_revision = shared.revision;
+        }
         if let Some(task) = self.connection.take() {
             task.abort();
         }
         self.generation += 1;
         self.client = Some(client.clone());
         self.desktop_id = Some(desktop_id);
+        self.start_reads(client);
+        Ok(())
+    }
+    fn start_reads(&mut self, client: FactoryClient) {
         #[cfg(test)]
-        if self.manual_snapshots {
-            return Ok(());
-        }
+        if self.manual_snapshots { return; }
         let sender = self.sender();
         let mut scope = self.desktop_scope.subscribe();
         let local_sync_wakeup = self.local_sync_wakeup.clone();
+        let common = self.shared.borrow().reads.clone();
         self.connection = Some(self.runtime.spawn(async move {
-            let mut cursor = None;
-            let mut feed: Option<AbortTask> = None;
-            let mut metadata: Option<AbortTask> = None;
-            let mut presence: Option<AbortTask> = None;
             let mut live_presence = false;
             let mut snapshots = SnapshotStatus::default();
             let mut online = false;
             let (dirty_tx, mut dirty_rx) = tokio::sync::watch::channel(0_u64);
-            let (presence_tx, presence_rx) = tokio::sync::watch::channel(0_u64);
+            let _subscription = common.subscribe(ReadSubscriber {
+                sender: sender.clone(), scope: scope.clone(), dirty: dirty_tx,
+            });
             let mut first = true;
-            let mut project_details=std::collections::BTreeMap::<ProjectId,Project>::new();
             let mut window=crate::scroll_window::Window::default();
             let mut search_query=String::new();
             loop {
@@ -471,7 +746,11 @@ impl Backend {
                         if *scope.borrow()!=query { first=true; continue; }
                          // Keep artwork out of the byte-bounded list response and
                          // resolve cache misses by global project ID, not view scope.
-                         let mut view=window.receive(&query,view);
+                          let mut view=window.receive(&query,view);
+                          let mut project_details = tokio::select! {
+                              details = common.project_details.lock() => details,
+                              _ = scope.changed() => { first = true; continue; }
+                          };
                          project_details.retain(|id, detail| view.snapshot.projects.iter()
                              .any(|p| p.id == *id && p.revision == detail.revision));
                          let selected = selected_project_for_view(&query, &view.snapshot.projects);
@@ -492,7 +771,8 @@ impl Backend {
                              _ = fetch => {},
                              _ = scope.changed() => { first = true; continue; }
                          }
-                         attach_project_details(&mut view.snapshot.projects,&project_details);
+                          attach_project_details(&mut view.snapshot.projects,&project_details);
+                          drop(project_details);
                         if *scope.borrow()!=query { first=true; continue; }
                          let snapshot = &mut view.snapshot;
                          snapshot.tickets=view.rows.iter().map(factory_protocol::desktop_reads::IntentRow::list_ticket).collect();
@@ -500,96 +780,9 @@ impl Backend {
                         online = true;
                         live_presence = snapshot.server_capabilities.iter()
                             .any(|capability| capability == DESKTOP_PRESENCE_CAPABILITY);
-                        if live_presence {
-                            if presence.as_ref().is_none_or(|task| task.0.is_finished()) {
-                                let client = client.clone();
-                                let sender = sender.clone();
-                                let dirty = dirty_tx.clone();
-                                let mut presence_changed = presence_rx.clone();
-                                presence = Some(AbortTask(tokio::spawn(async move {
-                                    loop {
-                                        let seconds = match client.desktop_presence().await {
-                                            Ok(state) => {
-                                                let sync = state.runners.iter().any(|runner| runner.connection == ConnectionState::Online
-                                                    && runner.project_sync.is_some_and(|sync| sync.projects > 0));
-                                                 let working = state.runners.iter().any(|runner| runner.connection == ConnectionState::Online
-                                                     && (runner.release_running || runner.syncing()
-                                                         || state.runner_activity.as_ref().and_then(|activity| activity.get(&runner.id))
-                                                             .is_some_and(|counts| counts.running > 0 || counts.queued > 0)));
-                                                sender.send(Event::Presence(state));
-                                                if sync || working { 2 } else { 10 }
-                                            }
-                                            // Recheck the full connection through the existing
-                                            // error/reconnect path, without discarding cached data.
-                                            Err(_) => {
-                                                dirty.send_modify(|value| *value = value.wrapping_add(1));
-                                                10
-                                            }
-                                        };
-                                        wait_for_snapshot(&mut presence_changed, Duration::from_secs(seconds), Duration::from_millis(250)).await;
-                                    }
-                                })));
-                            }
-                        } else {
-                            presence = None;
-                        }
-                        // Restart on server restore: durable cursors may move backwards.
-                        if cursor.is_some_and(|v| snapshot.event_cursor < v) {
-                            feed = None;
-                        }
-                        cursor = Some(snapshot.event_cursor);
-                        if feed.as_ref().is_none_or(|t| t.0.is_finished()) {
-                            let client = client.clone(); let dirty = dirty_tx.clone(); let mut after = snapshot.event_cursor;
-                            let presence_changed = presence_tx.clone();
-                            let local_sync_wakeup = local_sync_wakeup.clone();
-                            let selection=scope.clone();
-                            let statistics_sender=sender.clone();
-                            feed = Some(AbortTask(tokio::spawn(async move {
-                                let mut reconnecting = false;
-                                loop {
-                                    if let Ok(mut stream) = client.desktop_event_stream(after).await {
-                                        // Reconcile checkouts on connection/reconnection, then
-                                        // use this same feed instead of a second sync endpoint.
-                                        local_sync_wakeup.notify_one();
-                                        statistics_sender.send(Event::StatisticsChanged(String::new()));
-                                        // Presence and other transient state may have changed
-                                        // while disconnected even without a durable event.
-                                        if reconnecting { dirty.send_modify(|v| *v = v.wrapping_add(1)); }
-                                        while let Ok(Some(e)) = stream.next().await {
-                                            after = e.sequence;
-                                            if e.kind == "statistics.updated" {
-                                                statistics_sender.send(Event::StatisticsChanged(e.aggregate_id));
-                                                continue;
-                                            }
-                                            wake_local_sync(&local_sync_wakeup, &e);
-                                            if e.kind == "command.updated" {
-                                                presence_changed.send_modify(|v| *v = v.wrapping_add(1));
-                                            }
-                                            if desktop_event_relevant(&selection.borrow(),&e) {
-                                                dirty.send_modify(|v| *v = v.wrapping_add(1));
-                                            }
-                                        }
-                                    }
-                                    reconnecting = true;
-                                    dirty.send_modify(|v| *v = v.wrapping_add(1));
-                                    tokio::time::sleep(Duration::from_secs(2)).await;
-                                }
-                            })));
-                        }
+                        common.observe(snapshot, &client, &local_sync_wakeup);
                         sender.send(Event::SnapshotPeer(peer));
                          sender.send(Event::DesktopView(query.clone(),view,window.views()));
-                        if metadata.as_ref().is_none_or(|task| task.0.is_finished()) {
-                            let client = client.clone();
-                            let sender = sender.clone();
-                            let legacy_presence = !live_presence;
-                            metadata = Some(AbortTask(tokio::spawn(async move {
-                                sender.send(Event::Access(client.management_request("GET", "/v1/me", &Value::Null).await.map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))));
-                                if legacy_presence {
-                                    sender.send(Event::Instances(client.instances().await.map_err(|e| e.to_string())));
-                                    sender.send(Event::Clients(client.management_request("GET","/v1/desktop/clients",&Value::Null).await.map_err(|e|e.to_string()).and_then(|v|serde_json::from_value(v).map_err(|e|e.to_string()))));
-                                }
-                            })));
-                        }
                     }
                     Err(error) if snapshots.report_failure(&error) => {
                         online = false;
@@ -604,7 +797,6 @@ impl Backend {
                 }
             }
         }));
-        Ok(())
     }
     pub fn is_connected(&self) -> bool {
         self.client.is_some()
@@ -701,8 +893,16 @@ impl Backend {
         });
     }
     pub fn disconnect(&mut self) {
-        self.local_sync=None;
-        self.local_copies.clear();
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.local_sync = None;
+            shared.local_copies.clear();
+            shared.client = None;
+            shared.desktop_id = None;
+            shared.reads = Default::default();
+            shared.revision += 1;
+            self.connection_revision = shared.revision;
+        }
         self.local_sync_immediate.lock().unwrap().clear();
         self.desktop_pending=false;
         self.desktop_scope.send_replace(Default::default());
@@ -717,9 +917,11 @@ impl Backend {
     }
     fn sender(&self) -> Sender {
         Sender {
+            id: self.sender_id,
             tx: self.tx.clone(),
             ctx: self.ctx.clone(),
             generation: self.generation,
+            local_readers: None,
         }
     }
     pub fn context(&self) -> &egui::Context {
@@ -881,21 +1083,23 @@ impl Backend {
 
     pub(crate) fn configure_local_copies(&mut self, server: &str, settings: &[crate::persistence::LocalCopy]) {
         let copies=settings.iter().filter(|c|c.server.trim_end_matches('/')==server.trim_end_matches('/')).cloned().collect::<Vec<_>>();
-        if self.local_copies==copies && self.local_sync.is_some() {return;}
+        let mut shared = self.shared.borrow_mut();
+        if shared.local_copies==copies && shared.local_sync.is_some() {return;}
         let Some(client)=self.client.clone() else {return;};
         #[cfg(test)]
         if self.manual_snapshots {return;}
-        self.local_sync=None;
-        for removed in self.local_copies.iter().filter(|old|!copies.iter().any(|c|c.project==old.project)) {
+        shared.local_sync=None;
+        for removed in shared.local_copies.iter().filter(|old|!copies.iter().any(|c|c.project==old.project)) {
             let client=client.clone();let project=removed.project;
             self.runtime.spawn(async move {let _=perform_request(&client,"DELETE",&format!("/v1/projects/{project}/local-targets"),&Value::Null).await;});
         }
-        self.local_copies=copies.clone();
-        let sender=self.sender();
+        shared.local_copies=copies.clone();
+        let mut sender=self.sender();
+        sender.local_readers = Some(shared.reads.subscribers.clone());
         let desktop=self.desktop_id;
         let changed=self.local_sync_wakeup.clone();
         let immediate=self.local_sync_immediate.clone();
-        self.local_sync=Some(AbortTask(self.runtime.spawn(async move {
+        shared.local_sync=Some(AbortTask(self.runtime.spawn(async move {
             let name=std::env::var("COMPUTERNAME").or_else(|_|std::env::var("HOSTNAME"))
                 .unwrap_or_else(|_|"Desktop".into()).chars().take(80).collect::<String>();
             let result: anyhow::Result<()> = async {
@@ -1055,6 +1259,7 @@ impl Backend {
         };
         let sender = self.sender();
         let _ = self.storage_tx.send(StorageWrite {
+            sender: self.sender(),
             settings,
             request: Some(DurableRequest {
                 id,
@@ -2088,12 +2293,33 @@ impl Drop for Backend {
 }
 #[derive(Clone)]
 struct Sender {
+    id: RequestId,
     tx: mpsc::Sender<Envelope>,
     ctx: egui::Context,
     generation: u64,
+    local_readers: Option<std::sync::Arc<std::sync::Mutex<Vec<std::sync::Weak<ReadSubscriber>>>>>,
 }
 impl Sender {
     fn send(&self, event: Event) {
+        if let Some(readers) = &self.local_readers {
+            match &event {
+                Event::LocalTarget(project, report) => {
+                    each_reader(readers, |reader| {
+                        if reader.sender.id != self.id {
+                            reader.sender.send(Event::LocalTarget(*project, report.clone()));
+                        }
+                    });
+                }
+                Event::LocalSyncFailure(project, error) => {
+                    each_reader(readers, |reader| {
+                        if reader.sender.id != self.id {
+                            reader.sender.send(Event::LocalSyncFailure(*project, error.clone()));
+                        }
+                    });
+                }
+                _ => {}
+            }
+        }
         let _ = self.tx.send(Envelope {
             generation: self.generation,
             event,
@@ -2102,6 +2328,7 @@ impl Sender {
     }
 }
 struct StorageWrite {
+    sender: Sender,
     settings: crate::persistence::Settings,
     request: Option<DurableRequest>,
     ack: Option<mpsc::Sender<anyhow::Result<()>>>,
@@ -2207,7 +2434,7 @@ mod local_sync_tests {
         let copy=crate::persistence::LocalCopy {import_existing:false,server:"http://127.0.0.1:1".into(),project,path:path.into()};
         let client=FactoryClient::new_desktop(&copy.server,"desktop-sync-test-token-at-least-32-bytes",desktop).unwrap();
         let (tx,rx)=mpsc::channel();
-        let sender=Sender {tx,ctx:egui::Context::default(),generation:0};
+        let sender=Sender {id:RequestId::new(),tx,ctx:egui::Context::default(),generation:0,local_readers:None};
         let mut quiet=crate::personal_checkout::QuietPeriod::default();
         for (factory_head,force) in [
             (&head,false),(&head,true),(&divergent,false),(&divergent,true),(&divergent,false),
@@ -2250,7 +2477,7 @@ mod local_sync_tests {
             server: "http://127.0.0.1:1".into(), path: path.into() };
         let client = FactoryClient::new(&copy.server, "desktop-sync-test-token-at-least-32-bytes").unwrap();
         let (tx, rx) = mpsc::channel();
-        let sender = Sender { tx, ctx: egui::Context::default(), generation: 0 };
+        let sender = Sender { id: RequestId::new(), tx, ctx: egui::Context::default(), generation: 0, local_readers: None };
         let mut report = project_sync::TargetReport { auto_submit_at_ms: None,
             name: "Desktop".into(), path: path.into(), commit: None, phase: project_sync::TargetPhase::Waiting };
         let state = || project_sync::CheckoutState { head: Some(head.clone()), branch: "main".into(), conflicted: false };
@@ -2329,7 +2556,7 @@ mod local_sync_tests {
             server: server.clone(), path: path.into() };
         let client = FactoryClient::new_desktop(&server, "desktop-sync-test-token-at-least-32-bytes", desktop).unwrap();
         let (tx, _rx) = mpsc::channel();
-        let sender = Sender { tx, ctx: egui::Context::default(), generation: 0 };
+        let sender = Sender { id: RequestId::new(), tx, ctx: egui::Context::default(), generation: 0, local_readers: None };
         let mut report = project_sync::TargetReport { auto_submit_at_ms: None,
             name: "Desktop".into(), path: path.into(), commit: None, phase: project_sync::TargetPhase::Waiting };
         let state = || project_sync::CheckoutState { head: Some(head.clone()), branch: "main".into(), conflicted: false };
@@ -2422,7 +2649,7 @@ mod local_sync_tests {
         };
         let client = FactoryClient::new(&copy.server, "desktop-sync-test-token-at-least-32-bytes").unwrap();
         let (tx, rx) = mpsc::channel();
-        let sender = Sender { tx, ctx: egui::Context::default(), generation: 0 };
+        let sender = Sender { id: RequestId::new(), tx, ctx: egui::Context::default(), generation: 0, local_readers: None };
         let mut report = project_sync::TargetReport {auto_submit_at_ms:None,
             name: "Desktop".into(), path: copy.path.clone(), commit: None, phase: TargetPhase::Waiting,
         };
@@ -2521,7 +2748,7 @@ mod local_sync_tests {
         let copy=crate::persistence::LocalCopy {import_existing: false,server:server.clone(),project,path:path.into()};
         let client=FactoryClient::new_desktop(&server,"desktop-sync-test-token-at-least-32-bytes",desktop).unwrap();
         let (tx,_rx)=mpsc::channel();
-        let sender=Sender {tx,ctx:egui::Context::default(),generation:0};
+        let sender=Sender {id:RequestId::new(),tx,ctx:egui::Context::default(),generation:0,local_readers:None};
         let mut report=project_sync::TargetReport {auto_submit_at_ms:None,name:"Desktop".into(),path:path.into(),commit:None,phase:project_sync::TargetPhase::Waiting};
         let state=|head: String|project_sync::CheckoutState {head:Some(head),branch:"main".into(),conflicted:false};
         let mut quiet = checkout::QuietPeriod::default();
@@ -2586,7 +2813,7 @@ mod local_sync_tests {
         };
         let client = FactoryClient::new(&copy.server, "desktop-sync-test-token-at-least-32-bytes").unwrap();
         let (tx, rx) = mpsc::channel();
-        let sender = Sender { tx, ctx: egui::Context::default(), generation: 0 };
+        let sender = Sender { id: RequestId::new(), tx, ctx: egui::Context::default(), generation: 0, local_readers: None };
         let mut report = project_sync::TargetReport {auto_submit_at_ms:None,
             name: "Desktop".into(), path: copy.path.clone(), commit: None, phase: TargetPhase::Waiting,
         };

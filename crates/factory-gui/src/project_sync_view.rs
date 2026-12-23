@@ -1593,6 +1593,10 @@ mod tests {
     fn reintegration_is_the_same_intent_state_in_list_and_overview_even_if_source_runner_is_offline() {
         let mut app=fixture();
         let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        // The reviewed source is historical, not a live execution waiting for
+        // its offline Runner. Integration is queued independently of it.
+        snapshot.commands[0].state=CommandState::Succeeded;
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase=AgentPhase::Succeeded;
         let mut ticket=snapshot.tickets[0].clone();
         ticket.routing_note=INTEGRATION_WAITING_NOTE.into();
         ticket.status = TicketState::IntegrationQueued;

@@ -1323,8 +1323,12 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     s.tickets[0].status = TicketState::DiscussionRunning;
     assert_status(s, running);
     s.runners[0].connection = ConnectionState::Unreachable;
-    assert_status(s, running); // Connectivity cannot replace the canonical status.
+    assert_status(s, crate::tr!("Wartet auf Runner"));
+    assert_eq!(s.tickets[0].status, TicketState::DiscussionRunning,
+        "the live Runner blocker changes presentation, not the canonical Intent state");
+    assert!(intent_status_description(s, &s.tickets[0]).contains("Test-Runner"));
     s.runners[0].connection = ConnectionState::Online;
+    assert_status(s, running);
     s.commands[0].state = CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
     s.tickets[0].status = TicketState::DiscussionNeedsDecision;
@@ -7315,7 +7319,7 @@ fn header_local_copy_opens_for_the_visible_project_and_stays_open_offline() {
 
 #[test]
 fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
-    use egui_phosphor::regular::{ARROWS_CLOCKWISE, CLOCK, CLOUD, DESKTOP, FACTORY, GEAR_SIX, HARD_DRIVE, WARNING};
+    use egui_phosphor::regular::{ARROWS_CLOCKWISE, CLOCK, CPU, FACTORY, GEAR_SIX, HARD_DRIVE, WARNING};
     use crate::app::{AMBER, BLUE, GREEN, MUTED, RED};
     use factory_core::OpenCodeStatus;
 
@@ -7381,8 +7385,9 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         assert!(!output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
             if slot.contains(t.pos) && [ARROWS_CLOCKWISE, CLOCK, GEAR_SIX, WARNING].contains(&t.galley.job.text.as_str()))));
     };
-    assert_icon(&output, local, DESKTOP, crate::connection_info::pulse_color(&ctx, BLUE));
-    assert_icon(&output, cloud, CLOUD, MUTED);
+    // Both Runners can execute Intents: role icons do not encode location.
+    assert_icon(&output, local, CPU, crate::connection_info::pulse_color(&ctx, BLUE));
+    assert_icon(&output, cloud, CPU, MUTED);
     for label in ["Cloud Build", "v0.2.12"] {
         assert_eq!(text(&output, cloud, |s| s == label).galley.job.sections[0].format.color, MUTED);
     }
@@ -7413,7 +7418,7 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         egui::Shape::Rect(r) if slot.contains_rect(r.rect) && r.rect.size() == egui::vec2(16.0, 4.0) => Some(r.fill),
         _ => None,
     }).unwrap();
-    let glyph = text(&output, local, |s| s == DESKTOP);
+    let glyph = text(&output, local, |s| s == CPU);
     assert!((glyph.pos.y + glyph.galley.size().y / 2.0 - (name.pos.y + name.galley.size().y / 2.0)).abs() < 1.0);
     time += 0.6;
     let faded = draw(&mut app, wide, time, vec![]);
@@ -7451,7 +7456,7 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         snapshot.commands[0].state = command;
         snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         time += 0.2;
-        assert_icon(&draw(&mut app, wide, time, vec![]), local, DESKTOP, color);
+        assert_icon(&draw(&mut app, wide, time, vec![]), local, CPU, color);
         assert_eq!(rect(egui::Id::new(("test-header-runner", local_id))), local);
     }
 
@@ -7866,7 +7871,7 @@ fn inactive_intent_tab_keeps_its_caption_when_paged_context_disappears() {
     assert_eq!(app.tabs[0].display_title(app.snapshot.as_deref()), expected);
     assert_eq!(app.tabs[0].display_title(None), expected);
     app.active_tab = 1;
-    assert_eq!(app.window_title(), expected);
+    assert_eq!(app.window_title(), format!("Projekt 界 — {expected}"));
     // An unrelated intent on the same session must not relabel an explicitly bound tab.
     let mut other = fixture().snapshot.as_ref().unwrap().tickets[0].clone();
     other.id = TicketId::new();
@@ -7893,15 +7898,15 @@ fn opencode_tab_and_window_start_with_the_assigned_intent() {
 
     app.open_session(project, command.session_root());
     assert_eq!(app.tabs[0].display_title(app.snapshot.as_deref()), "OpenCode-Vorschau");
-    assert_eq!(app.window_title(), "YoloForge");
+    assert_eq!(app.window_title(), "Projekt 界 — YoloForge");
 
     // A snapshot update applies the assignment without reopening the tab.
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].execution_command = Some(command.id);
     assert_eq!(app.tabs[0].display_title(app.snapshot.as_deref()), expected.as_str());
-    assert_eq!(app.window_title(), expected.as_str());
+    assert_eq!(app.window_title(), format!("Projekt 界 — {expected}"));
 
     app.active_tab = 0;
-    assert_eq!(app.window_title(), "YoloForge");
+    assert_eq!(app.window_title(), "Projekt 界 — YoloForge");
     let ctx = app.backend.context().clone();
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         let output = ctx.run(egui::RawInput {
@@ -7920,9 +7925,9 @@ fn opencode_tab_and_window_start_with_the_assigned_intent() {
     app.view_intent(intent);
     assert!(app.dialog.is_none());
     assert_eq!(app.tabs[app.active_tab - 1].root, command.session_root());
-    assert_eq!(app.window_title(), expected.as_str());
+    assert_eq!(app.window_title(), format!("Projekt 界 — {expected}"));
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].intent_title = Some("Bildvorschau aktualisieren".into());
-    assert_eq!(app.window_title(), "YOLO-123: Bildvorschau aktualisieren");
+    assert_eq!(app.window_title(), "Projekt 界 — YOLO-123: Bildvorschau aktualisieren");
 }
 
 #[test]
@@ -9493,6 +9498,10 @@ fn intent_integrator_uses_one_project_task_with_its_owned_native_history() {
         assert_eq!(crate::project_merger_view::intent_result(Some(TicketState::WaitingAcceptance), None),
             Some((crate::tr!("Ergebnis an die Abnahme übergeben."), crate::app::GREEN)));
         app.intent_integrations.insert(ticket,Arc::new(integration));
+        // A newly received timeline replaces stale preparation/blocker flags
+        // left by the previously loaded view.
+        app.tabs[app.active_tab-1].merger_preparing=true;
+        app.tabs[app.active_tab-1].merger_blocker=Some("target_checkout".into());
         Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::TargetMainConfirmed;
         let visible_text = |output: egui::FullOutput| {
             let mut text = Vec::new();
@@ -9501,19 +9510,21 @@ fn intent_integrator_uses_one_project_task_with_its_owned_native_history() {
         };
         let _ = draw(&mut app, vec![]);
         let text=visible_text(draw(&mut app,vec![]));
-        assert_eq!(text.iter().filter(|line|line.contains("TEST-625")).count(),1,"{text:?}");
-        assert!(!text.iter().any(|line|line.contains("OpenCode repair")||line.contains("Submission archive")));
-        assert!(!text.iter().any(|line|line.contains("Git-Konflikt erkannt")),"details start collapsed");
+        assert_eq!(text.iter().filter(|line|line.contains("OpenCode repair")).count(),1,
+            "owned native history is visible without expanding a parent: {text:?}");
+        assert!(!text.iter().any(|line|line.contains("Submission archive")),
+            "the submission's historical source is not owned by this integration");
+        let conflict=text.iter().position(|line|line.contains("Git-Konflikt auflösen"))
+            .expect("the Factory event is visible in the flat timeline");
+        let repair=text.iter().position(|line|line.contains("OpenCode repair")).unwrap();
+        assert!(conflict<repair,"the native answer follows the conflict event: {text:?}");
+        assert!(!text.iter().any(|line|line.contains("Integrator wird vorbereitet.")));
         let project=app.tabs[app.active_tab-1].project;
-        ctx.data_mut(|d|{
-            d.insert_temp(egui::Id::new(("integrator-task",project,"integration/1")),true);
-            d.insert_temp(egui::Id::new(("task-agent",agent_id)),true);
-            d.insert_temp(egui::Id::new(("task-git-loaded",project,1u64,ticket)),true);
-        });
-        draw(&mut app,vec![]);
-        let text=visible_text(draw(&mut app,vec![]));
-        assert!(text.iter().any(|line|line.contains("OpenCode repair")),"{text:?}");
-        assert!(!text.iter().any(|line|line.contains("Submission archive")));
+        assert!(ctx.data(|d|d.get_temp::<egui::Rect>(
+            egui::Id::new(("test-integrator-task",project,"integration/1")))).is_none(),
+            "Intent history must not be hidden behind an integration parent");
+        assert!(!app.tabs[app.active_tab-1].merger_preparing);
+        assert!(app.tabs[app.active_tab-1].merger_blocker.is_none());
         assert_eq!(app.tabs[app.active_tab-1].merger_tasks.len(),1);
         assert!(crate::project_agents::integrator_log(&app,ticket).is_none(),"no parallel Factory event-log request");
 
@@ -11026,7 +11037,9 @@ fn offline_runner_keeps_its_routing_run_in_the_active_orchestrator_view() {
     ticket.execution_command = None;
     let id = ticket.id;
     snapshot.intent_routing_commands.insert(id, root);
-    assert_eq!(task_display_status(snapshot, &snapshot.tickets[0]), TicketState::Backlog.label_de());
+    assert_eq!(task_display_status(snapshot, &snapshot.tickets[0]), crate::tr!("Wartet auf Runner"));
+    assert_eq!(snapshot.tickets[0].status, TicketState::Backlog,
+        "the offline routing run does not mutate the canonical queued state");
     app.view_intent(id);
     assert!(app.dialog.is_none());
     let active = app.active_tab - 1;

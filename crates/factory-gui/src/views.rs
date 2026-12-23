@@ -527,9 +527,8 @@ impl App {
                                      |project| self.project_overview_attention(snapshot.as_deref(), project),
                                      self.factory_flow.animations_enabled(),
                                  );
-                                if selected_project != self.settings.project {
-                                    self.set_project(selected_project);
-                                    self.active_tab = 0;
+                                 if selected_project != self.settings.project {
+                                     self.select_project(selected_project);
                                 }
                                 let menu = ui
                                     .add_enabled_ui(self.online, |ui| {

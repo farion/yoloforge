@@ -249,6 +249,8 @@ pub(crate) fn prepare_intent(app:&mut App,index:usize) {
         }
     }
     tab.merger_tasks=view.tasks.clone();
+    tab.merger_preparing=view.preparing;
+    tab.merger_blocker=view.blocker.clone();
     tab.merger_validations=view.validations.iter().cloned().map(std::sync::Arc::new).collect();
     tab.merger_handoffs=view.handoffs.clone();
     for task in &view.tasks {
