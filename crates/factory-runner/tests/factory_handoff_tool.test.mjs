@@ -7,6 +7,7 @@ const source = await readFile(new URL("../src/direct_intent_tool.js", import.met
 const handoffDescription = await readFile(new URL("../../../prompts/shared/factory-handoff-tool.md", import.meta.url), "utf8")
 const directSystem = await readFile(new URL("../../../prompts/shared/direct-system.md", import.meta.url), "utf8")
 const buildGuidance = await readFile(new URL("../../../prompts/shared/no-intents-chat.md", import.meta.url), "utf8")
+const engineerSystem = await readFile(new URL("../../../prompts/release/system.md", import.meta.url), "utf8")
 const root = "00000000-0000-4000-8000-000000000001"
 const sessionID = `ses_factory_${root.replaceAll("-", "")}`
 
@@ -98,6 +99,40 @@ test("GitHub build repair guidance applies to Chats on both execution and no-int
     assert.match(instructions, /Do not rerun workflows that publish or deploy without explicit user authorization/u)
     assert.equal(event.system.some(block => block.text === buildGuidance), noIntents)
   }
+})
+
+test("requested Git and PR merges stay in Chats on every Runner with required checks", async () => {
+  for (const noIntents of [false, true]) {
+    const f = await fixture({ metadata: { factory_direct: true } }, async () => {}, source, noIntents)
+    const event = { sessionID, system: [], tools: { bash: {}, patch: {} } }
+    await f.hook(event)
+    const instructions = event.system.map(block => block.text).join("\n\n")
+    assert.match(instructions, /perform requested commits, pushes, PR integration and merges directly in this Chat/u)
+    assert.match(instructions, /Do not propose or require an Intent for this work/u)
+    assert.match(instructions, /integration and conflict resolution, related code\/test fixes/u)
+    assert.match(instructions, /takes precedence over the general implementation restriction and the --no-intents default/u)
+    assert.match(instructions, /commit preflight before each push/u)
+    assert.match(instructions, /Never run Git commands unless the user explicitly requests/u)
+    assert.match(instructions, /does not authorize unrelated changes, force pushes, releases or deployment/u)
+    assert.match(instructions, /do not reset, clean or overwrite/u)
+    assert.equal("factory_handoff" in event.tools, false)
+    assert.deepEqual(Object.keys(event.tools), ["bash", "patch"])
+  }
+  assert.match(buildGuidance, /Git \/ pull-request work stays in this Chat/u)
+  assert.match(buildGuidance, /Do not propose or require an Intent for this work/u)
+  assert.match(buildGuidance, /Git request authorizes these necessary checks without a separate build\/test request/u)
+})
+
+test("Engineer handles requested Git and PR merges without Factory redirection", () => {
+  assert.match(engineerSystem, /Git-\/Pull-Request-Arbeiten erledigst du direkt in diesem Chat/u)
+  assert.match(engineerSystem, /Commits, Pushes, PR-Integration und Merges/u)
+  assert.match(engineerSystem, /Schlage dafür keinen Intent vor und verlange keinen Factory-Auftrag/u)
+  assert.match(engineerSystem, /Integration und Konfliktbehebung, zugehörige Code-\/Testkorrekturen/u)
+  assert.match(engineerSystem, /Vorrang vor den allgemeinen Implementierungs- und Build-\/Testbeschränkungen, auch auf --no-intents-Runnern/u)
+  assert.match(engineerSystem, /Commit-Preflight vor jedem Push/u)
+  assert.match(engineerSystem, /Führe Git-Schritte nur aus, wenn der Nutzer sie beauftragt hat/u)
+  assert.match(engineerSystem, /kein Reset, Clean oder Überschreiben/u)
+  assert.match(engineerSystem, /Keine auftragsfremden Änderungen, Force-Pushes, Releases oder Deployments/u)
 })
 
 test("the tool sends only its own call identity, without credentials or arbitrary targets", async () => {
