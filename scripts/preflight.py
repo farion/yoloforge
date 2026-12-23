@@ -70,6 +70,7 @@ def checks(scopes, target=None, *, packages=None, release=False):
             [python, "scripts/test-push-github-release.py"],
              [python, "scripts/test-release-runner-local.py"],
              [python, "scripts/test-release-native.py"],
+            [python, "scripts/test-reuse-ci-packages.py"],
             [python, "scripts/test-android-signing.py"],
             [python, "scripts/test-app-icons.py"],
             *source_checks(),
@@ -121,7 +122,13 @@ def checks(scopes, target=None, *, packages=None, release=False):
         result = [(android, command) for android, command in result
                   if not (command[:3] == ["cargo", "check", "--locked"]
                           and command[:len(CORE_RUST_CHECK)] != CORE_RUST_CHECK)
-                  and not (packages and "factoryd" not in packages and "factoryd" in command)]
+                   and not (packages and "factoryd" not in packages and "factoryd" in command)]
+        if "native" in scopes and not packages:
+            # The spike and server integration targets are not compiled by the
+            # service-free test commands. Keep their compile coverage, without
+            # checking the entire already-tested workspace a second time.
+            result.append((False, [*cargo, "check", "--locked", "-p", "factoryd",
+                                   "-p", "factory-opencode-spike", "--all-targets", *target_args]))
         result = [(android, [arg for arg in command if arg != ":app:assembleDebug"])
                   for android, command in result]
         # The source partition already checks generated intent states.

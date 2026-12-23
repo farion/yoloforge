@@ -11,16 +11,21 @@ PLATFORMS = [
 ]
 
 
-def expected_assets(version):
+def native_assets(version):
     return {
         f"yoloforge-{kind}-{version}-{os}-{arch}" + (".zip" if os == "windows" else ".tar.gz")
         for os, arch in PLATFORMS
         for kind in (["gui", "runner", "server"] if os == "linux" else ["gui", "runner"])
-    } | {f"yoloforge-android-{version}.{ext}" for ext in ("apk", "aab")}
+    }
 
 
-def verify(directory, version):
-    expected = expected_assets(version)
+def expected_assets(version):
+    return native_assets(version) | {f"yoloforge-android-{version}.{ext}" for ext in ("apk", "aab")}
+
+
+def verify_assets(directory, expected):
+    if any(path.is_symlink() or not path.is_file() for path in directory.iterdir()):
+        raise ValueError("Release assets must be regular files")
     actual = {path.name for path in directory.iterdir() if path.is_file()}
     required = expected | {name + ".sha256" for name in expected}
     if actual != required:
@@ -36,7 +41,12 @@ def verify(directory, version):
         if (directory / (name + ".sha256")).read_text(encoding="ascii") != checksum:
             raise ValueError(f"Checksum mismatch: {name}")
         sums.append(checksum)
-    (directory / "SHA256SUMS").write_text("".join(sums), encoding="ascii")
+    return "".join(sums)
+
+
+def verify(directory, version):
+    summary = verify_assets(directory, expected_assets(version))
+    (directory / "SHA256SUMS").write_text(summary, encoding="ascii")
 
 
 def main():

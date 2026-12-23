@@ -45,6 +45,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Verify preinstalled Android SDK packages
         run: |
           test -f "${ANDROID_HOME:?Android SDK not found}/platforms/android-36/android.jar"

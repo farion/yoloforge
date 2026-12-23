@@ -66,6 +66,12 @@ jobs:
           python-version: '3.13'
       - name: Install Rust stable
         run: rustup toolchain install stable --profile minimal
+      - name: Cache Rust dependencies and compiled dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: native-${{ matrix.runner }}-${{ matrix.target }}
+          # Only trusted main/tag builds populate caches; PRs can restore them.
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
       - name: Linux SDL3 and OpenGL dependencies
         if: runner.os == 'Linux'
         run: |
@@ -81,6 +87,8 @@ jobs:
           git config --global core.autocrlf false
           git config --global core.symlinks true
       - name: Shared native preflight without PostgreSQL
+        env:
+          YOLOFORGE_RELEASE_CHECKS: 'true'
         run: python scripts/preflight.py --scope native --target "$BUILD_TARGET"
       - name: Build server and runner
         env:

@@ -34,10 +34,34 @@ Kein Paket enthält Laufzeitdaten, Tokens oder Journale.
   als Actions-Artefakte bereit.
 - `.github/workflows/release.yml`: Tag-Push `v*` oder manueller Start mit einem
   vorhandenen Tag. Tag und Workspace-Version müssen übereinstimmen. Der
-  Release-Workflow führt die native Build- und Testmatrix selbst aus; ein
-  vorheriger `CI`-Lauf auf `main` ist keine Voraussetzung. Alle Release-Builds
+  Release-Workflow übernimmt vollständige native Pakete aus einem erfolgreichen
+  `CI`-Push-Lauf auf `main` desselben Repositorys und exakt desselben Commits,
+  sofern Version und sämtliche Prüfsummen passen. Fehlen passende Artefakte,
+  sind sie abgelaufen oder scheitert der Download, führt er automatisch die
+  native Build- und Testmatrix selbst aus; ein vorheriger `CI`-Lauf ist keine
+  Voraussetzung. Ein noch laufender CI-Lauf wird nicht abgewartet.
+  Android wird parallel zur Artefaktsuche separat signiert gebaut. Alle Release-Builds
   müssen erfolgreich sein, die zehn nativen Pakete, beide Android-Dateien und ihre SHA-256-Prüfsummen müssen
   vorliegen. Erst dann wird das Draft-Release veröffentlicht.
+
+### Build-Caches
+
+Die native Matrix nutzt `Swatinem/rust-cache` für Cargo-Downloads und kompilierte
+Abhängigkeiten. Runner-Image, Target und Rust-Compiler trennen die Caches;
+CI und Releases nutzen dieselben Schlüssel. Nur `main`- und Tag-Läufe schreiben
+Caches, Pull Requests dürfen sie lesen. Ein fehlender Cache löst einen normalen
+Build aus; Tests und Paketprüfungen laufen weiterhin.
+
+Der native CI-Preflight aktiviert `YOLOFORGE_RELEASE_CHECKS=true`: Bereits von
+Tests kompilierte Targets benötigen keinen zusätzlichen Workspace-Check.
+Der Core-Warning-Check und sämtliche Tests bleiben erhalten. Server-Integrationstargets
+und der OpenCode-Spike werden weiterhin separat geprüft, ohne Dienste zu starten.
+
+Android nutzt `gradle/actions/setup-gradle` und den lokalen Gradle-Build-Cache.
+Nur der `main`-CI-Lauf speichert den Gradle-Cache; Pull Requests und signierte
+Release-Builds lesen ihn nur. Signing-Dateien bleiben außerhalb des gecachten
+Gradle-Verzeichnisses; der Release-Lauf speichert auch keine signierten Task-Ausgaben.
+Der erste Lauf ohne passenden Cache bleibt ein vollständiger kalter Build.
 
 Bei Plattformfehlern zuerst den betroffenen Commit nativ prüfen, **bevor**
 ein neuer Release-Tag gesetzt wird. Für Windows:
