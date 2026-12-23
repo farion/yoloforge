@@ -113,6 +113,8 @@ internal fun ActivityConversation.updateEditor(
                 sessionComposer(requireNotNull(draftPath), path, null, blocked)
             if (editor == null) return
             editor!!.path = path
+            editor!!.intentSession = ticket != null
+            editor!!.intentImplementation = ticket != null && run != null && !IntentFlow.discussion(run)
             if (editor!!.answerAction == null) showNormalPrompt()
 
         }

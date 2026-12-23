@@ -29,6 +29,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal fun ActivityConversation.renderMessages() {
+    if (unifiedHistory != null) {
+        renderUnifiedHistory(if (scroll.following()) null else TranscriptAnchors.capture(messages, scroll))
+        return
+    }
     with(this@renderMessages.owner) {
         with(this@renderMessages) {
             val provisional: MutableList<JSONObject> = ArrayList<JSONObject>()

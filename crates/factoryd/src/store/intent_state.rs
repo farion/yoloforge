@@ -236,7 +236,9 @@ pub(super) fn implementation_state(
         (CommandKind::PrepareWorkspace, _) => TicketState::ImplementationPreparing,
         (_, CommandState::Pending) => TicketState::ImplementationStarting,
         (_, CommandState::Succeeded) if followup_queued => TicketState::ImplementationStarting,
-        (_, CommandState::Succeeded) if manually_held => TicketState::ManualHeld,
+        // A follow-up's internal scheduling fence is not user ownership.
+        // Archive/snapshot settlement releases it automatically.
+        (_, CommandState::Succeeded) if manually_held => TicketState::InProgress,
         _ => TicketState::InProgress,
     }
 }
@@ -722,7 +724,7 @@ mod tests {
             (CommandState::Pending, false, TicketState::ImplementationStarting, "working"),
             (CommandState::Accepted, false, TicketState::InProgress, "working"),
             (CommandState::Succeeded, true, TicketState::ImplementationStarting, "working"),
-            (CommandState::Succeeded, false, TicketState::ManualHeld, "user"),
+            (CommandState::Succeeded, false, TicketState::InProgress, "working"),
             (CommandState::Failed, false, TicketState::RecoveryQueued, "technical"),
         ] {
             let state = implementation_state(CommandKind::RunAgent, command, true, followup);

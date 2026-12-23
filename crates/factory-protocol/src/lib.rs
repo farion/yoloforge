@@ -1556,3 +1556,4 @@ pub mod file_preview;
 mod intent_state_contract_tests;
 pub mod project_checks;
 pub mod project_agents;
+pub mod intent_history;

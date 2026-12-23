@@ -1402,6 +1402,7 @@ fn new_intent_sdl_shift_enter_inserts_newline_and_enter_queues_the_full_prompt()
 fn manual_command_receipt(previous: &RunnerCommand, prompt: &str) -> RunnerCommand {
     let mut command = previous.clone();
     command.id = CommandId::new();
+    command.created_unix_ms = previous.created_unix_ms + 1;
     command.state = CommandState::Pending;
     let spec = command.agent_spec.as_mut().unwrap();
     spec.manual_turn = true;
@@ -1411,7 +1412,7 @@ fn manual_command_receipt(previous: &RunnerCommand, prompt: &str) -> RunnerComma
 }
 
 #[test]
-fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
+fn intent_never_offers_user_takeover_or_handoff() {
     let mut app = fixture();
     let project = app.settings.project.unwrap();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -1432,7 +1433,7 @@ fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
             ..Default::default()
         }, |ctx| app.draw_shell(ctx));
     };
-    let action = || ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(action_id)).unwrap();
+    let action = || ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(action_id));
     let open_menu = |app: &mut App| {
         let button = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
         draw(app, click_events(button.center()));
@@ -1441,19 +1442,8 @@ fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
     for _ in 0..3 { draw(&mut app, vec![]); }
     assert!(app.session_prompts.contains_key(&root), "Factory turns keep the composer visible");
     open_menu(&mut app);
-    assert!(action().1);
-    draw(&mut app, click_events(action().0.center()));
-    let pending = app.settings.pending[0].clone();
-    assert_eq!(pending.path, format!("/v1/commands/{root}/manual"));
-    assert_eq!(pending.body["manual"], true);
-    app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(true))));
-    app.receive();
-    draw(&mut app, vec![]);
-    open_menu(&mut app);
-    assert!(!action().1);
-    assert!(app.session_prompts.contains_key(&root), "Keep the editor available while the Factory turn finishes");
-    assert!(!ctx.data(|d| d.get_temp::<bool>(
-        egui::Id::new(("test-session-prompt-enabled", root)))).unwrap());
+    assert!(action().is_none());
+    assert!(app.settings.pending.is_empty());
 
     let cmd = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
     cmd.state = CommandState::Succeeded;
@@ -1464,14 +1454,8 @@ fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ManualHeld;
     for _ in 0..3 { draw(&mut app, vec![]); }
     assert!(app.session_prompts.contains_key(&root));
-    assert!(action().1);
-    draw(&mut app, click_events(action().0.center()));
-    let pending = app.settings.pending[0].clone();
-    assert_eq!(pending.body["manual"], false);
-    assert!(app.dialog.is_none(), "Handoff sends directly, without a confirmation dialog");
-    app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(false))));
-    app.receive();
-    draw(&mut app, vec![]);
+    assert!(action().is_none(), "Even a legacy ManualHeld snapshot must not reintroduce manual mode");
+    assert!(app.settings.pending.is_empty());
     assert!(!app.snapshot.as_ref().unwrap().manual_sessions.contains(&root));
 }
 
@@ -1530,10 +1514,11 @@ fn factory_session_prompt_stays_visible_when_takeover_is_unavailable() {
                 egui::Id::new(("test-session-prompt-enabled", root)))).unwrap());
             let editor = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-task-prompt"))).unwrap();
             let _ = draw(&mut app, click_events(editor.center()));
-            let _ = draw(&mut app, vec![egui::Event::Text("Diese Eingabe darf nichts ändern.".into())]);
+            let _ = draw(&mut app, vec![egui::Event::Text(" Weiter bearbeiten.".into())]);
             let _ = draw(&mut app, click_events(submit.center()));
             assert!(app.settings.pending.is_empty(), "Visibility must not bypass send authorization");
-            assert_eq!(app.session_prompts[&root].draft.prompt, "Mein Entwurf bleibt erreichbar.");
+            assert_eq!(app.session_prompts[&root].draft.prompt, "Mein Entwurf bleibt erreichbar. Weiter bearbeiten.",
+                "A phase lock disables sending, not editing the draft");
         }
     }
 }
@@ -1603,7 +1588,7 @@ fn review_blocked_continuation_keeps_chat_without_loading_the_root() {
 }
 
 #[test]
-fn completed_factory_session_offers_handoff_without_manual_ownership() {
+fn completed_factory_session_does_not_require_a_user_handoff() {
     for (state, ready) in [(TicketState::InProgress, true), (TicketState::ValidationExhausted, true),
         (TicketState::ValidationBlocked, true), (TicketState::Validating, false)] {
         let mut app = fixture();
@@ -1635,21 +1620,13 @@ fn completed_factory_session_offers_handoff_without_manual_ownership() {
         let _ = draw(&mut app, vec![]);
         let action = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(
             egui::Id::new(("test-manual-session-action", root))));
-        if ready {
-            let (rect, enabled) = action.expect("Handoff is reachable without takeover");
-            assert!(enabled);
-            let _ = draw(&mut app, click_events(rect.center()));
-            let [request] = app.settings.pending.as_slice() else { panic!("Expected one handoff"); };
-            assert_eq!(request.path, format!("/v1/commands/{root}/manual"));
-            assert_eq!(request.body["manual"], false);
-        } else {
-            assert!(action.is_none(), "Do not duplicate an active Review");
-        }
+        assert!(action.is_none(), "Automatic implementation has no user takeover or handoff action");
+        assert!(app.settings.pending.is_empty());
     }
 }
 
 #[test]
-fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box() {
+fn sending_followup_keeps_automatic_ownership_and_the_prompt_box_position() {
     for (from_intent, size) in [(true, egui::vec2(820.0, 560.0)), (false, egui::vec2(1360.0, 900.0))] {
         let mut app = fixture();
         app.online = true;
@@ -1678,7 +1655,6 @@ fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box()
         };
         let submit = || ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
         let enabled = || ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", root)))).unwrap();
-        let handoff = || ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new(("test-manual-session-action", root)))).unwrap();
         let geometry = || ctx.data(|d| (
             d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root))).unwrap(),
             d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll")).unwrap().1,
@@ -1704,15 +1680,14 @@ fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box()
             assert_eq!(geometry(), initial_geometry);
         }
         assert!(!enabled(), "Only one chat prompt can wait behind a running turn");
-        assert!(app.snapshot.as_ref().unwrap().manual_sessions.contains(&root));
+        assert!(!app.snapshot.as_ref().unwrap().manual_sessions.contains(&root));
         assert_eq!(app.submitted_session_prompts(0).len(), 1, "Show the queued prompt exactly once");
 
-        // While a prompt is queued, handoff is available only as a disabled menu item.
+        // A follow-up never creates a manual workflow action.
         let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
         draw(&mut app, click_events(more.center()));
         let text = draw(&mut app, vec![]);
-        assert!(text.iter().any(|label| label == crate::tr!("An Factory übergeben")));
-        assert!(!handoff().1);
+        assert!(!text.iter().any(|label| label == crate::tr!("An Factory übergeben")));
         assert_eq!(geometry(), initial_geometry);
 
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -1724,19 +1699,15 @@ fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box()
         agent.summary = format!("{PUBLICATION_PREPARED_PREFIX}\nWorktree snapshot ready.");
         turn.result = Some(CommandOutput::Agent { agent });
         s.tickets[0].execution_command = Some(turn.id);
-        s.tickets[0].status = TicketState::ManualHeld;
+        s.tickets[0].status = TicketState::InProgress;
         s.commands.push(turn);
         draw(&mut app, vec![]);
-        assert!(enabled() && handoff().1);
-        // Close the menu: the ready handoff must be discoverable below the prompt.
+        assert!(enabled());
+        // Completion also keeps the workflow automatic.
         draw(&mut app, vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None,
             pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]);
         let text = draw(&mut app, vec![]);
-        assert!(text.iter().any(|label| label == crate::tr!("An Factory übergeben")));
-        let link = ctx.data(|d| d.get_temp::<egui::Rect>(
-            egui::Id::new(("test-manual-session-link", root)))).expect("Ready handoff link");
-        assert!(geometry().0.contains_rect(link), "Link belongs under the prompt, outside the menu");
-        assert!(link.top() >= submit().bottom());
+        assert!(!text.iter().any(|label| label == crate::tr!("An Factory übergeben")));
         app.session_prompts.get_mut(&root).unwrap().draft.prompt = "Noch eine Änderung.".into();
         draw(&mut app, vec![]);
         let text = draw(&mut app, click_events(submit().center()));
@@ -1751,12 +1722,8 @@ fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box()
         })));
         app.receive();
         draw(&mut app, vec![]);
-        let link = ctx.data(|d| d.get_temp::<egui::Rect>(
-            egui::Id::new(("test-manual-session-link", root)))).unwrap();
-        draw(&mut app, click_events(link.center()));
-        let [request] = app.settings.pending.as_slice() else { panic!("Expected direct handoff"); };
-        assert_eq!(request.path, format!("/v1/commands/{root}/manual"));
-        assert_eq!(request.body["manual"], false);
+        assert!(app.settings.pending.is_empty());
+        assert_eq!(app.session_prompts[&root].draft.prompt, "Noch eine Änderung.");
     }
 }
 
@@ -2274,7 +2241,7 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
     let output = render(&mut app, vec![]);
     let mut text = vec![];
     for shape in output.shapes { shape_text(&shape.shape, &mut text); }
-    assert!(text.iter().any(|t| t == crate::tr!("Senden")));
+    assert!(text.iter().any(|t| t == crate::tr!("Reinrufen")));
     assert!(!text.iter().any(|t| t == "Implementer-Modell" || t == "MCPs" || t == "Zuordnung"));
     assert!(text.iter().any(|t| t == egui_phosphor::regular::PAPERCLIP));
     assert!(!text.iter().any(|t| t == egui_phosphor::regular::CLIPBOARD));
@@ -2568,7 +2535,7 @@ fn queued_session_prompt_continuation_is_replaced_by_the_next_turns_archived_mes
 }
 
 #[test]
-fn prompt_delivery_composer_sends_attachments_once_and_keeps_normal_send_queued() {
+fn intent_prompt_delivery_sends_attachments_once_at_the_next_model_step() {
     let mut app=fixture();
     let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
     let project=snapshot.projects[0].id;
@@ -2587,7 +2554,7 @@ fn prompt_delivery_composer_sends_attachments_once_and_keeps_normal_send_queued(
     let draw=|app:&mut App,events|ctx.run(egui::RawInput {
         screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1360.,900.))),events,..Default::default()
     },|ctx|app.draw_shell(ctx));
-    for (index,expected) in ["steer","interrupt","queue","steer","queue","interrupt","queue","queue","queue"].into_iter().enumerate() {
+    for (index,expected) in ["steer","interrupt","steer","steer","steer","interrupt","steer"].into_iter().enumerate() {
         let _=draw(&mut app,vec![]);
         let composer=app.session_prompts.get_mut(&root).unwrap();
         composer.draft.prompt=format!("Follow-up {index}");
@@ -2623,6 +2590,8 @@ fn prompt_delivery_composer_sends_attachments_once_and_keeps_normal_send_queued(
             request_id,root,command_id:root,continuation:false,
         }))));
         app.receive();
+        assert!(!app.snapshot.as_ref().unwrap().manual_sessions.contains(&root),
+            "A native follow-up must not transfer the Intent to manual ownership");
         let _=draw(&mut app,vec![]);
         assert!(app.settings.pending.is_empty());
     }
@@ -2637,9 +2606,9 @@ fn prompt_delivery_composer_sends_attachments_once_and_keeps_normal_send_queued(
     let panel:egui::Rect=ctx.data(|d|d.get_temp(egui::Id::new(("test-session-prompt-panel",root)))).unwrap();
     let _=draw(&mut app,click_events(editor.intersect(panel).center()));
     let _=draw(&mut app,enter_events(egui::Modifiers::CTRL|egui::Modifiers::ALT));
-    assert_eq!(app.settings.pending.len(),1);
-    assert_eq!(app.settings.pending[0].path,format!("/v1/commands/{root}/idle/manual-prompt"),
-        "An idle action must not silently queue behind a concurrently started execution");
+    assert!(app.settings.pending.is_empty(),
+        "Delivery actions are only offered for the running implementer");
+    assert_eq!(app.session_prompts[&root].draft.prompt,"Idle follow-up");
 }
 
 #[test]

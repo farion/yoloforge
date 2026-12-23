@@ -177,7 +177,7 @@ internal fun ComposerActions(state: ComposerUiState, send: (String) -> Unit, att
             ) { Icon(painterResource(R.drawable.ic_paperclip), state.attachLabel) }
         }
         Button(
-            onClick = { send("queue") }, enabled = state.blocked == null, shape = FactoryControlShape,
+            onClick = { send(state.defaultDelivery) }, enabled = state.blocked == null, shape = FactoryControlShape,
             modifier = Modifier.semantics {
                 contentDescription = state.actionDescription
                 stateDescription = state.blocked.orEmpty()
@@ -194,9 +194,11 @@ internal fun ComposerActions(state: ComposerUiState, send: (String) -> Unit, att
                         "queue" to R.string.prompt_delivery_queue,
                         "steer" to R.string.prompt_delivery_steer,
                         "interrupt" to R.string.prompt_delivery_interrupt,
-                    )) {
+                     )) {
+                        if (state.intentImplementation && mode == "queue") continue
                         DropdownMenuItem(
-                            text = { Text(stringResource(label)) },
+                            text = { Text(stringResource(if (state.intentImplementation && mode == "interrupt")
+                                R.string.prompt_delivery_interrupt_now else label)) },
                             onClick = { menu = false; send(mode) },
                         )
                     }

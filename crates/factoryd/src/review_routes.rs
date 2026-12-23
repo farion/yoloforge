@@ -1,4 +1,22 @@
 use super::*;
+#[derive(serde::Deserialize)]
+pub(super) struct InputQuery { pub before: Option<u64> }
+pub(super) async fn submit_intent_input(
+    State(app): State<App>, Path(id): Path<TicketId>,
+    body: Result<Json<factory_protocol::intent_history::SubmitInput>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body))=body else {return error(StatusCode::BAD_REQUEST,ErrorCode::InvalidRequest,"Invalid Intent input");};
+    let supported=app.registry.read().await.entries.iter().filter(|(_,r)|
+        r.input.capabilities.iter().any(|c|c==SESSION_PROMPT_QUEUE_CAPABILITY)
+        && r.input.capabilities.iter().any(|c|c==SESSION_PROMPT_DELIVERY_CAPABILITY)).map(|(id,_)|*id).collect::<Vec<_>>();
+    db_call(body.request_id,move ||app.store.submit_intent_input(id,body,&supported)).await
+}
+
+pub(super) async fn intent_inputs(
+    State(app): State<App>, Path(id): Path<TicketId>, Query(query): Query<InputQuery>,
+) -> Response {
+    db_call(RequestId::new(),move ||app.store.intent_inputs(id,query.before)).await
+}
 pub(super) async fn set_discussion(
     State(app): State<App>, Path(id): Path<TicketId>,
     body: Result<Json<SetDiscussion>, JsonRejection>,

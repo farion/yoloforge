@@ -1437,6 +1437,12 @@ impl TaskDialog {
         composer
     }
 
+    pub(crate) fn intent_session(app:&App,project:ProjectId,intent:TicketId)->Box<Self> {
+        let mut composer=Self::session(app,project,CommandId(intent.0));
+        composer.draft.ticket=Some(intent);
+        composer
+    }
+
     pub(crate) fn show_session_prompt(&mut self, ui: &mut egui::Ui, app: &mut App, blocked: Option<&'static str>, footer: &mut SessionPromptFooter) -> Option<u64> {
         let reopen = self.draft.requested_session.and_then(|root| app.completed_prompt_ticket(root));
         self.show_prompt_in_session(ui, app, None, reopen, blocked, footer)
@@ -1450,28 +1456,45 @@ impl TaskDialog {
         footer: &mut SessionPromptFooter,
     ) -> Option<u64> {
         let root = self.draft.requested_session.expect("Session composer target");
+        let intent_target=self.draft.ticket.filter(|_|direct.is_none() && app.snapshot.as_deref().is_some_and(|s|
+            server_supports(s,factory_protocol::intent_history::CAPABILITY)));
+        let intent_state=intent_target.and_then(|id|app.snapshot.as_ref()?.tickets.iter().find(|t|t.id==id)).map(|t|t.status);
+        let intent_mode=intent_state.map(factory_protocol::intent_history::composer_mode);
         let incompatible = direct.is_some() && app.snapshot.as_deref()
             .is_some_and(|s| !server_supports(s, factory_protocol::directs::CAPABILITY));
         let native_root = if direct.is_some() {
             app.snapshot.as_ref().and_then(|s| s.directs.iter().find(|d| d.id == root)).and_then(|d| d.root_command_id)
         } else {
-            Some(root)
+            intent_target.and_then(|id|app.snapshot.as_ref()?.tickets.iter().find(|t|t.id==id)?.execution_command
+                .and_then(|id|app.snapshot.as_ref()?.commands.iter().find(|c|c.id==id)).map(RunnerCommand::session_root))
+                .or(Some(root))
         };
         let native_path = native_root.map(|id| format!("/v1/commands/{id}/queued-prompt"));
         let direct_queue = direct.is_some() && app.snapshot.as_deref().is_some_and(|s|
             s.directs.iter().find(|d| d.id == root).is_some_and(|d| crate::directs::durable_prompt_queue(s, d)));
         let native_queue = (!direct_queue || app.snapshot.as_deref().is_some_and(|s|server_supports(s,SESSION_PROMPT_DELIVERY_CAPABILITY)))
             && reopen.is_none() && native_root.is_some_and(|id| app.native_prompt_queue(id));
-        let normal_path = if direct.is_some() { format!("/v1/directs/{root}/prompt") } else { format!("/v1/commands/{root}/manual-prompt") };
+        let normal_path = if direct.is_some() { format!("/v1/directs/{root}/prompt") } else { format!("/v1/commands/{}/manual-prompt",native_root.unwrap_or(root)) };
         let idle_path=if direct.is_some() {format!("/v1/directs/{root}/idle/prompt")}else{format!("/v1/commands/{root}/idle/manual-prompt")};
         let reopen_path = reopen.map(|(ticket, implementation)| {
             let action = if implementation { "implementation-prompt" } else { "discussion-prompt" };
             format!("/v1/tasks/{ticket}/{action}")
         });
-        let path = reopen_path.as_ref().unwrap_or_else(|| if native_queue { native_path.as_ref().unwrap_or(&normal_path) } else { &normal_path });
+        let intent_path=intent_target.and_then(|id|match intent_mode? {
+            factory_protocol::intent_history::ComposerMode::Supplement|factory_protocol::intent_history::ComposerMode::Interject=>Some(format!("/v1/tasks/{id}/inputs")),
+            factory_protocol::intent_history::ComposerMode::Rework=>Some(format!("/v1/tasks/{id}/implementation-prompt")),
+            factory_protocol::intent_history::ComposerMode::Discussion if intent_state.is_some_and(|s|s.completed())=>
+                Some(format!("/v1/tasks/{id}/discussion-prompt")),
+            factory_protocol::intent_history::ComposerMode::Discussion if !native_root.is_some_and(|root|
+                app.snapshot.as_ref().is_some_and(|s|s.commands.iter().any(|c|c.session_root()==root
+                    && c.agent_spec.as_ref().is_some_and(|spec|spec.discussion))))=>
+                Some(format!("/v1/tasks/{id}/inputs")),
+            _=>None,
+        });
+        let path = intent_path.as_ref().or(reopen_path.as_ref()).unwrap_or_else(|| if native_queue { native_path.as_ref().unwrap_or(&normal_path) } else { &normal_path });
         if self.request.is_none() {
             self.request = app.settings.pending.iter().find(|r|
-                r.server == self.draft.server && (r.path == normal_path || r.path==idle_path || native_path.as_ref() == Some(&r.path)
+                r.server == self.draft.server && (intent_path.as_ref()==Some(&r.path) || r.path == normal_path || r.path==idle_path || native_path.as_ref() == Some(&r.path)
                      || r.path.ends_with("/discussion-prompt") || r.path.ends_with("/implementation-prompt"))
                     && r.body["request_id"] == json!(self.id)).map(|r| r.id);
         }
@@ -1502,15 +1525,24 @@ impl TaskDialog {
             app.session_attachment_target = Some((root, self.id));
         }
         footer.offer_attachments = true;
-        footer.offer_delivery = reopen.is_none() && app.snapshot.as_deref().is_some_and(|s|
-            server_supports(s, SESSION_PROMPT_DELIVERY_CAPABILITY));
-        let (submit_from_prompt, submit) = session_prompt_bar(ui, root, footer, blocked,
-            |ui| ui.add_enabled_ui(blocked.is_none(), |ui| self.show_body(ui, app)).inner);
+        footer.intent_delivery = intent_mode==Some(factory_protocol::intent_history::ComposerMode::Interject)
+            || direct.is_none() && app.snapshot.as_deref().is_some_and(|s|
+            s.commands.iter().find(|c|c.session_root()==root)
+                .is_some_and(|c|c.agent_spec.as_ref().is_some_and(|spec|!spec.discussion)));
+        footer.offer_delivery = reopen.is_none() && (direct.is_some() || footer.intent_delivery && (native_queue || intent_path.is_some()) && blocked.is_none())
+            && app.snapshot.as_deref().is_some_and(|s| server_supports(s, SESSION_PROMPT_DELIVERY_CAPABILITY));
+        let label = if intent_mode==Some(factory_protocol::intent_history::ComposerMode::Supplement) {
+            crate::tr!("Ergänzen")
+        } else if intent_mode==Some(factory_protocol::intent_history::ComposerMode::Rework) || reopen.is_some_and(|(_, implementation)| implementation) {
+            crate::tr!("Nacharbeit anfordern")
+        } else if footer.intent_delivery { crate::tr!("Reinrufen") } else { crate::tr!("Senden") };
+        let (submit_from_prompt, submit) = session_prompt_bar_with_action(ui, root, footer, label, blocked,
+            |ui| self.show_body(ui, app));
         let shortcut=ui.ctx().data_mut(|d|
             d.remove_temp::<PromptDelivery>(egui::Id::new(("session-delivery-shortcut",root))));
         let selected=footer.delivery.take();
         let delivery=if submit.clicked() {None}else{selected.or(shortcut)};
-        if delivery.is_some() && !footer.offer_delivery {
+        if delivery.is_some() && !footer.offer_delivery && blocked.is_none() {
             app.project_notice(ToastKind::Error,Some(self.draft.project),crate::tr!("Diese Session unterstützt die Zustellaktion noch nicht."));
             return None;
         }
@@ -1537,14 +1569,16 @@ impl TaskDialog {
                     request_id: self.id, prompt: self.draft.prompt.clone(),
                     images: self.draft.images.clone(), files: self.draft.files.clone(),
                 }) };
-                 if native_queue && direct.is_none() && app.snapshot.as_deref().is_some_and(|s|
+                 if intent_path.is_none() && native_queue && direct.is_none() && app.snapshot.as_deref().is_some_and(|s|
                      server_supports(s, SESSION_PROMPT_CONTINUATION_CAPABILITY)) {
                      body["allow_continuation"] = json!(true);
                  }
-                 if native_queue && footer.offer_delivery {
-                     body["delivery"] = json!(delivery.unwrap_or_default());
+                 if intent_path.as_ref().is_some_and(|p|p.ends_with("/inputs")) || native_queue && footer.offer_delivery {
+                      body["delivery"] = json!(delivery.unwrap_or(if footer.intent_delivery || intent_path.as_ref().is_some_and(|p|p.ends_with("/inputs")) {
+                          PromptDelivery::Steer
+                      } else { PromptDelivery::Queue }));
                  }
-                 let path=if !native_queue && delivery.is_some_and(|mode|mode!=PromptDelivery::Queue) {idle_path.clone()}else{path.clone()};
+                 let path=if intent_path.is_none() && !native_queue && delivery.is_some_and(|mode|mode!=PromptDelivery::Queue) {idle_path.clone()}else{path.clone()};
                   if body.pointer("/selection/optional_mcps").is_some_and(Value::is_array) {
                       let read = crate::model_settings::ephemeral(app, "GET",
                           format!("/v1/projects/{}/mcp/local", self.draft.project), Value::Null);
@@ -2813,6 +2847,7 @@ impl QuestionAnswer {
 pub(crate) struct SessionPromptFooter {
     pub(crate) interrupt_hint: bool,
     offer_delivery: bool,
+    intent_delivery: bool,
     delivery: Option<PromptDelivery>,
     pub(crate) details: String,
     pub(crate) status: Option<(std::borrow::Cow<'static, str>, egui::Color32)>,
@@ -2843,6 +2878,10 @@ impl SessionPromptFooter {
                 ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-session-delivery-menu"),menu.rect));
                 egui::Popup::menu(&menu).show(|ui|{
                         for (mode,label) in prompt_delivery_choices() {
+                            if self.intent_delivery && mode == PromptDelivery::Queue { continue; }
+                            let label = if self.intent_delivery && mode == PromptDelivery::Interrupt {
+                                crate::tr!("Unterbrechen und sofort senden")
+                            } else { label };
                             let response=ui.button(label);
                             #[cfg(test)]
                             ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-session-delivery-choice",mode as u8)),response.rect));

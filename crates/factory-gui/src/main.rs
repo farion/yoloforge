@@ -10,6 +10,7 @@ mod session_interrupt;
 mod directs;
 mod infrastructure;
 mod intent_archive;
+mod intent_history_view;
 mod scroll_window;
 mod skeleton;
 mod list_scroll;

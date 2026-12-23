@@ -24,6 +24,7 @@ internal class ActivityConversation(
     internal val transcript: LinearLayout,
     internal var follow: Boolean
 ) {
+    internal var unifiedHistory: IntentHistoryState? = null
     internal val reads =
         with(owner) { with(this@ActivityConversation) { ConversationReadScope(owner) } }
 

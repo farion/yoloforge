@@ -1,6 +1,21 @@
 use factory_core::{AgentPhase, CommandState};
 use factory_protocol::PromptDelivery;
 
+/// Intents accept requirements at the next model boundary, never after the
+/// implementation has finished. The wire default remains Queue for direct Chats.
+pub(super) fn effective_delivery(delivery: PromptDelivery, implementation: bool) -> PromptDelivery {
+    if implementation && delivery == PromptDelivery::Queue { PromptDelivery::Steer } else { delivery }
+}
+
+#[test]
+fn stateless_intent_delivery_defaults_to_next_model_step_without_changing_chats() {
+    for delivery in [PromptDelivery::Queue, PromptDelivery::Steer, PromptDelivery::Interrupt, PromptDelivery::Cancel] {
+        assert_eq!(effective_delivery(delivery, false), delivery);
+        assert_eq!(effective_delivery(delivery, true),
+            if delivery == PromptDelivery::Queue { PromptDelivery::Steer } else { delivery });
+    }
+}
+
 pub(super) fn native_inbox_open(state: CommandState, phase: Option<AgentPhase>, supported: bool, sealed: bool) -> bool {
     // Admission does not require OpenCode to have received the initial prompt.
     // The durable inbox is also safe while the Runner prepares the command.

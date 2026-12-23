@@ -19,6 +19,7 @@ import org.json.JSONObject
 
 @JvmOverloads
 internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean = false) {
+    if (unifiedHistory != null) { requestUnifiedHistory(force); return }
     with(this@request.owner) {
         with(this@request) {
             if (liveConversation != this) return
@@ -404,7 +405,7 @@ internal fun ActivityConversation.finish() {
         with(this@finish) {
             inFlight = false
             if (liveConversation != this || !foreground) return
-            if (showingOrchestrator()) renderPassive()
+            if (unifiedHistory == null && showingOrchestrator()) renderPassive()
             if (olderRequested) readOlder() else if (forceNext || snapshotNext) request(false) else if (online) connectionHandler.postDelayed(
                 poll,
                 2000

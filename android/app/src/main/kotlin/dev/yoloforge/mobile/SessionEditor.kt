@@ -65,6 +65,11 @@ internal class SessionEditor(
     @JvmField var selection: PromptSelection? = null
     @JvmField var answerAction: Runnable? = null
     @JvmField var sendDelivery: Consumer<String>? = null
+    @JvmField var intentImplementation: Boolean = false
+    @JvmField var intentSession: Boolean = false
+    @JvmField var intentInput: Boolean = false
+    @JvmField var intentLabel: String? = null
+    @JvmField var intentMode: IntentHistoryPolicy.Mode? = null
     @JvmField var editAnswer: Consumer<String>? = null
     @JvmField var pasteAnswerImage: Consumer<Uri>? = null
 
@@ -103,7 +108,8 @@ internal class SessionEditor(
 
     private fun send(delivery: String) {
         flushEdit()
-        if (sendEnabled()) sendDelivery?.accept(delivery)
+        if (sendEnabled()) sendDelivery?.accept(PromptDelivery.effective(delivery,
+            answerAction == null && (intentInput || intentImplementation && path?.endsWith("/queued-prompt") == true)))
     }
 
     /** Read the canonical field before a semantic command; do not wait for a composition observer. */
@@ -140,15 +146,19 @@ internal class SessionEditor(
         if (!answering) attach = Runnable { attachAction.accept(this) }
         ui = ui.copy(
             answering = answering,
-            editable = if (answering) ui.editable else blocked == null,
+            editable = if (answering) ui.editable else intentSession || intentImplementation || blocked == null,
             blocked = blocked,
-            sendLabel = if (answering) label else "Senden",
+            sendLabel = if (answering) label else intentLabel ?: if (path?.endsWith("/implementation-prompt") == true) "Nacharbeit anfordern"
+                else if (intentImplementation) "Reinrufen" else "Senden",
             actionDescription = label,
             attachVisible = !answering,
             attachLabel = "Bilder und Dateien hinzufügen",
             attachBlocked = blocked,
-            deliveryMenu = !answering && PromptDelivery.target(path, "steer") != null && deliverySupported.asBoolean,
+            deliveryMenu = !answering && (!intentSession || intentImplementation && (intentInput || path?.endsWith("/queued-prompt") == true) && blocked == null)
+                && PromptDelivery.target(path, "steer") != null && deliverySupported.asBoolean,
+            intentImplementation = intentImplementation,
         )
+        if (!answering) intentMode?.let { ui = IntentHistoryPolicy.composer(ui, it, blocked) }
         refreshAttachments()
     }
 

@@ -69,6 +69,7 @@ internal fun ActivityConversation.update(
     currentTicket: JSONObject?,
     currentDirect: JSONObject?
 ) {
+    if (unifiedHistory != null) { updateUnifiedHistory(flow, latest, currentTicket); return }
     with(this@update.owner) {
         with(this@update) {
             if (!compatibleIntentSnapshot(true)) return

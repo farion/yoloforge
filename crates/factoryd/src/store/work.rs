@@ -345,6 +345,7 @@ impl Store {
             };
             value.agent_progress = Some(body.progress);
             super::command_storage::save_observation(&tx,&value)?;
+            super::intent_inputs::observe(&tx,&value)?;
             event(&tx,"command.updated",value.id.to_string(),&value)?;
             let mut owner = stream(&tx, value.stream_id)?;
             save_stream(&tx, &mut owner, status)?;
@@ -1084,6 +1085,11 @@ impl Store {
             value.agent_progress = Some(factory_protocol::directs::startup_progress(&value, "runner", ""));
         }
         if !deferred {
+            if is_implementer(&value) && value.agent_spec.as_ref().is_some_and(|s|!s.read_only || s.discussion) {
+                if let [ticket] = owner.ticket_ids.as_slice() {
+                    super::intent_inputs::bind_initial(tx,*ticket,&mut value)?;
+                }
+            }
             Self::queue_command(tx, &mut owner, &value)?;
             if value.kind == CommandKind::Checkpoint {
                 super::checkpoints::create(tx, &value, &owner, result_origin)?;
@@ -1369,6 +1375,9 @@ impl Store {
                     CommandState::Failed
                 };
                 value.result = Some(result);
+                if implementation_complete(&value) {
+                    super::session_prompt_queue::require_delivered(tx,id)?;
+                }
                 if value.kind == CommandKind::PrepareWorkspace
                     && factory_protocol::directs::startup_step(value.agent_progress.as_ref()).is_some() {
                     value.agent_progress = None;
@@ -1376,6 +1385,7 @@ impl Store {
                 super::controls::completed(tx, value.stream_id, id)?;
                 super::questions::close(tx, id)?;
                 super::command_storage::save_result(tx,&value)?;
+                super::intent_inputs::observe(tx,&value)?;
                 event(tx,"command.updated",value.id.to_string(),&value)?;
                 if ok {
                     super::validation::completed(tx, &value)?;

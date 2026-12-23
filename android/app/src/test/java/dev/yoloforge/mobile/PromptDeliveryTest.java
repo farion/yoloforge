@@ -4,6 +4,12 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class PromptDeliveryTest {
+    @Test public void intentDefaultsToNextModelStepButChatKeepsQueue(){
+        for(String mode:java.util.List.of("queue","steer","interrupt","cancel")){
+            assertEquals(mode,PromptDelivery.effective(mode,false));
+            assertEquals(mode.equals("queue")?"steer":mode,PromptDelivery.effective(mode,true));
+        }
+    }
     @Test public void terminalDeliveryNeverRestoresAProvisionalPromptOutsideTheHistoryWindow(){
         for(String state:java.util.List.of("delivered","cancelled"))
             assertTrue(PromptDelivery.isTerminal(state));

@@ -16721,6 +16721,205 @@
         }
       }
     },
+    "/v1/tasks/{id}/inputs": {
+      "get": {
+        "operationId": "get_v1_tasks_id_inputs",
+        "tags": [
+          "review_routes"
+        ],
+        "summary": "Intent inputs",
+        "description": "Implemented by `review_routes::intent_inputs` in `crates/factoryd/src/review_routes.rs`.",
+        "x-rust-handler": "review_routes::intent_inputs",
+        "x-rust-source": "crates/factoryd/src/review_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.TicketId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.intent_history.InputPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_v1_tasks_id_inputs",
+        "tags": [
+          "review_routes"
+        ],
+        "summary": "Submit intent input",
+        "description": "Implemented by `review_routes::submit_intent_input` in `crates/factoryd/src/review_routes.rs`.",
+        "x-rust-handler": "review_routes::submit_intent_input",
+        "x-rust-source": "crates/factoryd/src/review_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.TicketId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.intent_history.InputReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.intent_history.SubmitInput"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/tasks/{id}/discussion-prompt": {
       "post": {
         "operationId": "post_v1_tasks_id_discussion_prompt",
@@ -44522,6 +44721,155 @@
           "complete"
         ],
         "x-rust-source": "crates/factory-protocol/src/input_purges.rs"
+      },
+      "protocol.intent_history.Input": {
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "command_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "accepted_unix_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "delivered_unix_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "processed_unix_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "sequence",
+          "request_id",
+          "accepted_unix_ms",
+          "prompt",
+          "attachments"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/intent_history.rs"
+      },
+      "protocol.intent_history.InputPage": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.intent_history.Input"
+            }
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/intent_history.rs"
+      },
+      "protocol.intent_history.InputReceipt": {
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "ticket_id": {
+            "$ref": "#/components/schemas/core.TicketId"
+          },
+          "accepted_unix_ms": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "sequence",
+          "request_id",
+          "ticket_id",
+          "accepted_unix_ms"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/intent_history.rs"
+      },
+      "protocol.intent_history.SubmitInput": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.images.PromptImage"
+            }
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.images.PromptFile"
+            }
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/protocol.PromptDelivery"
+          }
+        },
+        "required": [
+          "request_id",
+          "prompt"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/intent_history.rs"
       },
       "protocol.interactive.InteractiveState": {
         "oneOf": [

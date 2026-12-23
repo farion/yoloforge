@@ -441,7 +441,9 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         attachments: SubmittedPromptContent? = null,
         preview: IntConsumer? = null,
         delivery: Consumer<String>? = null,
+        key: String? = null,
     ) {
+        if (key != null) { messageKey = key; blockOrdinal = 0 }
         user(text, "", false, marker, attachments, preview, delivery)
     }
 

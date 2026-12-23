@@ -78,14 +78,16 @@ class SessionControlsTest {
         assertFalse(state.handoff)
     }
 
-    @Test fun handoffLinkOnlyAppearsForReadyManualSessionAndDisappearsForNextPrompt() {
+    @Test fun legacyManualIntentNeverRequiresUserHandoff() {
         val run = JSONObject().put("id", "run").put("state", "succeeded").put("kind", "run_agent")
             .put("result", JSONObject().put("kind", "agent").put("agent",
                 JSONObject().put("phase", "succeeded").put("summary", IntentFlow.PUBLICATION_PREPARED + "\nReady")))
         val ticket = ticket(IntentState.ManualHeld).put("execution_command", "run")
         val flow = flow(run)
         val ready = controls(flow, run, ticket)
-        assertTrue(ready.showHandoffLink(null))
+        assertFalse(ready.handoff)
+        assertFalse(ready.takeOver)
+        assertFalse(ready.showHandoffLink(null))
         assertFalse(ready.showHandoffLink("Der vorherige Auftrag wird gerade übermittelt."))
         assertFalse(controls(flow, run, ticket, online = false).showHandoffLink(null))
         run.put("state", "accepted")
@@ -93,12 +95,12 @@ class SessionControlsTest {
         run.put("state", "failed")
         assertFalse(controls(flow, run, ticket).showHandoffLink(null))
         run.put("state", "succeeded")
-        assertTrue(controls(flow, run, ticket).showHandoffLink(null))
+        assertFalse(controls(flow, run, ticket).showHandoffLink(null))
         ticket.put("status", IntentState.HandoffPending.code)
         assertFalse(controls(flow, run, ticket).showHandoffLink(null))
     }
 
-    @Test fun savedFactoryTurnCanBeHandedOffWithoutManualTakeover() {
+    @Test fun savedFactoryTurnContinuesWithoutManualTakeoverOrHandoff() {
         val agent = JSONObject().put("phase", "succeeded")
             .put("summary", IntentFlow.PUBLICATION_PREPARED + "\nReady")
         val run = JSONObject().put("id", "run").put("stream_id", "stream")
@@ -110,9 +112,9 @@ class SessionControlsTest {
         for (intentState in listOf(IntentState.InProgress, IntentState.ValidationBlocked, IntentState.ValidationExhausted)) {
             val ticket = ticket(intentState).put("execution_command", "run")
             val state = controls(flow, run, ticket)
-            assertTrue(intentState.code, state.handoff)
+            assertFalse(intentState.code, state.handoff)
             assertNull(intentState.code, state.handoffBlocked)
-            assertTrue(state.showHandoffLink(null))
+            assertFalse(state.showHandoffLink(null))
             run.put("state", "accepted")
             assertNotNull(controls(flow, run, ticket).handoffBlocked)
             run.put("state", "succeeded")

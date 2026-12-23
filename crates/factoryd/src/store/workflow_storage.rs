@@ -428,9 +428,13 @@ pub(super) fn insert_queued_prompt(tx: &Transaction<'_>, command_id: CommandId, 
     } else {
         super::statistics::user_prompt_for_command(tx,body.request_id,command_id)?;
     }
+    insert_prompt(tx, Some(command_id), body, deferred_direct)
+}
+
+pub(super) fn insert_prompt(tx: &Transaction<'_>, command_id: Option<CommandId>, body: &PromptSession, deferred_direct: Option<CommandId>) -> Result<u64> {
     let seq: u64 = tx.query_row(
         "INSERT INTO session_prompt_queue(command_id,request_id,prompt_utf8,deferred_direct_id) VALUES($1,$2,$3,$4) RETURNING sequence",
-        params![command_id.to_string(), body.request_id.to_string(), body.prompt.as_bytes(), deferred_direct.map(|id| id.to_string())],
+        params![command_id.map(|id|id.to_string()), body.request_id.to_string(), body.prompt.as_bytes(), deferred_direct.map(|id| id.to_string())],
         |r| r.get(0),
     )?;
     for (pos, img) in body.images.iter().enumerate() {
@@ -453,7 +457,10 @@ pub(super) fn insert_queued_prompt(tx: &Transaction<'_>, command_id: CommandId, 
 pub(super) fn poll_queued_prompt(db: &Connection, command_id: CommandId, after: u64) -> Result<Option<QueuedSessionPrompt>> {
     let row: Option<(u64, String, Vec<u8>)> = db.query_row(
         "SELECT sequence,request_id,prompt_utf8 FROM session_prompt_queue
-         WHERE command_id=$1 AND sequence>$2 AND deferred_direct_id IS NULL ORDER BY sequence NULLS FIRST LIMIT 1",
+         WHERE command_id=$1 AND sequence>$2 AND deferred_direct_id IS NULL
+         AND NOT EXISTS(SELECT 1 FROM intent_input_runs i WHERE i.sequence=session_prompt_queue.sequence
+             AND i.command_id=session_prompt_queue.command_id AND i.initial_input)
+         ORDER BY sequence NULLS FIRST LIMIT 1",
         params![command_id.to_string(), after],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     ).optional()?;
@@ -467,7 +474,7 @@ pub(super) fn next_direct_prompt(db: &Connection, direct: CommandId) -> Result<O
     load_queued_prompt(db, row)
 }
 
-fn load_queued_prompt(db: &Connection, row: Option<(u64, String, Vec<u8>)>) -> Result<Option<QueuedSessionPrompt>> {
+pub(super) fn load_queued_prompt(db: &Connection, row: Option<(u64, String, Vec<u8>)>) -> Result<Option<QueuedSessionPrompt>> {
     let Some((sequence, req_id, prompt_bytes)) = row else { return Ok(None); };
     let mut images = Vec::new();
     let mut files = Vec::new();
