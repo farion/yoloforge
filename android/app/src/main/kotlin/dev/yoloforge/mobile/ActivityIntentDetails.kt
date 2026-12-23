@@ -286,7 +286,7 @@ internal fun MainActivity.intentActionMenu(
         if (action == IntentAction.Accept) {
             if (includeAccept && IntentFlow.permits(ticket, "accept")) menu.action(
                 action.label,
-                R.drawable.ic_check_circle,
+                R.drawable.ic_check,
                 intentActionBlocker(flow, ticket, action),
                 Runnable { sendIntentAction(ticket, action) })
             continue
@@ -354,7 +354,7 @@ internal fun MainActivity.sendIntentAction(ticket: JSONObject, action: IntentAct
 }
 
 internal fun MainActivity.intentAcceptButton(): NavigationActionView {
-    val button = iconButton(R.drawable.ic_check_circle, IntentAction.Accept.label, null)
+    val button = iconButton(R.drawable.ic_check, IntentAction.Accept.label, null)
     button.setLayoutParams(LinearLayout.LayoutParams(dp(44), dp(44)))
     return button
 }
