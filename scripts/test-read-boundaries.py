@@ -175,6 +175,9 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("next_sync_work().await", worker)
         for periodic in ("interval(", "sleep(", ".tick()", "timeout("):
             self.assertNotIn(periodic, worker)
+        # Without a last wake-up the shutdown waits forever for a project event.
+        shutdown = main.split("opencode.shutdown().await;", 1)[1]
+        self.assertIn(".stop_sync_work();", shutdown.split("observation_worker.await", 1)[0])
         for operation in ("refresh_project_sync_step(project)", "refresh_read_observations(project)",
                           "prepare_project_merger_step(project)"):
             self.assertIn(operation, worker)
