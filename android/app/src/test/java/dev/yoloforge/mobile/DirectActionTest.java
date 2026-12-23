@@ -7,6 +7,14 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public final class DirectActionTest {
+    @Test public void followUpArchiveQuestionTargetsOnlyTheConfirmedSourceChat() {
+        assertEquals("chat", DirectAction.followUpChat("/v1/directs/chat/finish/intent/none/without-changes"));
+        assertEquals("other", DirectAction.followUpChat("/v1/directs/other/finish/intent/command/with-changes"));
+        assertNull(DirectAction.followUpChat("/v1/tasks/submit"));
+        assertNull(DirectAction.followUpChat("/v1/directs/chat/archive"));
+        assertNull(DirectAction.followUpChat("/v1/directs/chat/finish/intent/none/without-changes/extra"));
+    }
+
     private static final String INTENT="[Folge-Intent erstellen](yoloforge://direct/follow-up)";
     private static final String RELEASE="[Release anlegen](yoloforge://direct/release)";
 

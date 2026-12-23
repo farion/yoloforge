@@ -19,8 +19,10 @@ Factory-Settings bleiben dem Desktop vorbehalten.
 
 Das blaue **+** rechts neben **Chats** legt einen neuen Chat an. Das blaue **+** rechts neben **Intents** öffnet den Dialog für einen neuen Intent. Die Zähler stehen links davon.
 **Folge-Intent erstellen** im Chat öffnet denselben Dialog mit vorausgefülltem
-Prompt. Erst wenn die Factory den Intent eingereiht oder als Entwurf gespeichert
-hat, archiviert sie den Chat automatisch.
+Prompt. Nachdem die Factory den Intent eingereiht oder als Entwurf gespeichert
+hat, fragt ein Dialog nach der Archivierung. Ohne Bestätigung bleibt der Chat offen.
+Ein vorgeschlagener Intent ist optional: Bei Ablehnung oder ausdrücklichem Wunsch
+erledigt der Agent auch aufwändige Arbeiten direkt im Chat.
 Wie am Desktop stehen Aktionslinks nur unter der letzten abgeschlossenen Antwort.
 Nach dem Antippen sind sie auf diesem Gerät dauerhaft deaktiviert und mit
 **[ausgeführt]** markiert; nach einem weiteren Prompt oder der Archivierung

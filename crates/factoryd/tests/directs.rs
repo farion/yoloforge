@@ -253,10 +253,12 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
         let ticket = store.submit_direct_conversion(id, None, false, body.clone()).unwrap();
         assert_eq!(ticket.status, status);
         assert_eq!(ticket.draft, draft);
-        assert_eq!(state(id), DirectState::Archived);
+        assert_eq!(state(id), DirectState::Open, "Saving an Intent does not consent to archiving the Chat");
         assert_eq!(store.direct_result_intent(id).unwrap(), Some(ticket.id));
         let replay = store.submit_direct_conversion(id, None, false, body).unwrap();
         assert_eq!((replay.id, replay.status), (ticket.id, status));
+        assert_eq!(state(id), DirectState::Open);
+        assert_eq!(store.set_direct_archived(id, archive(true)).unwrap().state, DirectState::Archived);
         assert!(store.submit_direct_conversion(id, None, false, submit("Duplicate", draft)).is_err());
     }
     assert_eq!(store.snapshot().unwrap().tickets.len(), 2);

@@ -27,6 +27,24 @@ struct RepaintSchedule {
     at: Instant,
 }
 
+fn predicted_frame_seconds(refresh_rate: Option<f32>) -> f32 {
+    refresh_rate.filter(|hz| hz.is_finite() && *hz > 0.0)
+        .map_or(1.0 / 60.0, |hz| hz.recip())
+}
+
+fn display_frame_seconds(window: &sdl3::video::Window) -> f32 {
+    predicted_frame_seconds(window.get_display().and_then(|display| display.get_mode())
+        .ok().map(|mode| mode.refresh_rate))
+}
+
+/// SDL truncates durations to whole milliseconds. Round up so a future
+/// deadline never turns into a non-blocking poll (or a sub-ms busy loop).
+fn event_wait_duration(delay: Duration) -> Duration {
+    Duration::from_millis(delay.as_millis()
+        .saturating_add(u128::from(delay.subsec_nanos() % 1_000_000 != 0))
+        .min(i32::MAX as u128) as u64)
+}
+
 impl RepaintSchedule {
     fn new(now: Instant) -> Self { Self { at: now } }
 
@@ -96,7 +114,9 @@ impl ProjectWindow {
         let mut app = app(&ctx);
         app.native_project_windows = true;
         let _ = window.set_title(&app.window_title());
-        Ok(Self { app, ctx, input: Default::default(), gl, painter, gl_context, window,
+        let mut input = NativeInput::default();
+        input.raw.predicted_dt = display_frame_seconds(&window);
+        Ok(Self { app, ctx, input, gl, painter, gl_context, window,
             repaint: RepaintSchedule::new(Instant::now()) })
     }
 
@@ -293,6 +313,9 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
             }
             let factor = state.factor();
             let ProjectWindow { app, window, input, .. } = state;
+            if matches!(event, Event::Window { win_event: WindowEvent::DisplayChanged(_), .. }) {
+                input.raw.predicted_dt = display_frame_seconds(window);
+            }
             if let Some(text_only) = paste_shortcut(&event, window.id()) {
                 let target = (!text_only).then(|| app.native_attachment_target()).flatten();
                 if let Some((target, paths)) = target.and_then(|target| clipboard_files().map(|paths| (target, paths))) {
@@ -497,7 +520,7 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
             .min().unwrap_or_default();
         if !windows.is_empty() && !delay.is_zero() {
             let wait_profile = profiler.as_ref().and_then(|profiler| profiler.begin());
-            pending = pump.wait_event_timeout(delay);
+            pending = pump.wait_event_timeout(event_wait_duration(delay));
             if let Some(wait_profile) = wait_profile {
                 profiler.as_mut().unwrap().record_input(0, wait_profile.finish_as("event.wait"));
             }
@@ -932,6 +955,44 @@ fn system_cursor(icon: egui::CursorIcon) -> SystemCursor {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn event_wait_preserves_future_deadlines_without_zero_timeout_polling() {
+        for nanos in [1, 999_999, 1_000_000, 1_000_001, 8_333_333, 500_000_000] {
+            let delay = Duration::from_nanos(nanos);
+            let wait = event_wait_duration(delay);
+            assert!(wait >= delay);
+            assert!(wait - delay < Duration::from_millis(1));
+            assert_eq!(wait.subsec_nanos() % 1_000_000, 0);
+        }
+        assert_eq!(event_wait_duration(Duration::ZERO), Duration::ZERO);
+        assert_eq!(event_wait_duration(Duration::MAX), Duration::from_millis(i32::MAX as u64));
+    }
+
+    #[test]
+    fn display_refresh_prediction_keeps_delayed_animation_repaints_delayed() {
+        for hz in [60.0, 120.0, 144.0] {
+            assert_eq!(predicted_frame_seconds(Some(hz)), 1.0 / hz);
+        }
+        for hz in [None, Some(0.0), Some(-1.0), Some(f32::NAN), Some(f32::INFINITY)] {
+            assert_eq!(predicted_frame_seconds(hz), 1.0 / 60.0);
+        }
+        let ctx = egui::Context::default();
+        for frame in 0..4 {
+            let input = egui::RawInput {
+                time: Some(frame as f64 / 120.0),
+                predicted_dt: predicted_frame_seconds(Some(120.0)),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                ctx.request_repaint_after(Duration::from_millis(16));
+            });
+            if frame >= 2 {
+                let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+                assert!(delay > Duration::ZERO && delay <= Duration::from_millis(16), "{delay:?}");
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

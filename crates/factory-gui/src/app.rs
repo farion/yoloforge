@@ -1054,6 +1054,7 @@ pub struct App {
     pub tabs: Vec<SessionTab>,
     pub active_tab: usize,
     pub dialog: Option<Dialog>,
+    pending_chat_archive_questions: Vec<(String, CommandId)>,
     pub(crate) image_preview: Option<ImagePreview>,
     pub factory_settings: Option<crate::project_settings::ProjectSettings>,
     pub models: crate::model_settings::Models,
@@ -1275,6 +1276,7 @@ impl App {
             tabs: vec![],
             active_tab: 0,
             dialog: None,
+            pending_chat_archive_questions: Vec::new(),
             image_preview: None,
             factory_settings: None,
             models: Default::default(),
@@ -2782,6 +2784,13 @@ impl App {
             let close = dialog.show(ctx, self);
             if !close && self.dialog.is_none() {
                 self.dialog = Some(dialog);
+            }
+        }
+        if self.dialog.is_none() {
+            if let Some(index) = self.pending_chat_archive_questions.iter().position(|(server, _)| server == &self.server) {
+                let (_, id) = self.pending_chat_archive_questions.remove(index);
+                crate::directs::confirm_archive_id(self, id);
+                ctx.request_repaint();
             }
         }
         // Draw last so the image owns the backdrop and Escape, not the dialog below.
@@ -4425,6 +4434,16 @@ impl App {
                             self.delivery_retry_after.insert(id, Instant::now() + Duration::from_secs(15));
                         }
                     }
+                    if result.is_ok() {
+                        if let Some((server, direct)) = self.settings.pending.iter().find(|r| r.id == id)
+                            .and_then(|r| r.path.strip_prefix("/v1/directs/")
+                                .and_then(|rest| rest.split_once("/finish/intent/"))
+                                .and_then(|(raw, _)| raw.parse::<CommandId>().ok())
+                                .map(|direct| (r.server.clone(), direct)))
+                        {
+                            self.pending_chat_archive_questions.push((server, direct));
+                        }
+                    }
                     if result.is_ok() || result.as_ref().is_err_and(|e| !e.uncertain) {
                         if let Some(key) = self.settings.pending_direct_actions.remove(&id) {
                             if result.is_ok() {
@@ -5537,6 +5556,59 @@ mod toast_tests {
 #[cfg(test)]
 mod remembered_connection_tests {
     use super::*;
+
+    #[test]
+    fn follow_up_save_asks_before_archiving_and_cancel_keeps_chat_open() {
+        for success in [true, false] {
+            for draft in [true, false] {
+                let mut app = crate::tests::fixture();
+                let direct = CommandId::new();
+                app.settings.pending.push(PendingWrite {
+                    import_existing: false, local_copy_path: None, id: 41,
+                    server: app.server.clone(), method: "POST".into(),
+                    path: format!("/v1/directs/{direct}/finish/intent/none/without-changes"),
+                    body: serde_json::json!({"submission":{"draft":draft}}), label: "Test".into(),
+                });
+                let result = if success { Ok(serde_json::json!({})) } else {
+                    Err(Failure { message: "rejected".into(), uncertain: false })
+                };
+                app.backend.emit_for_test(Event::Request(41, result));
+                app.receive();
+                assert_eq!(app.pending_chat_archive_questions.len(), usize::from(success));
+                assert!(app.settings.pending.is_empty(), "Saving never submits an archive request");
+                let ctx = app.backend.context().clone();
+                let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_dialog(ctx));
+                if success {
+                    let path = format!("/v1/directs/{direct}/archive");
+                    assert!(matches!(app.dialog, Some(Dialog::Form(ref form))
+                        if form.path == path && form.body["archived"] == true && form.request.is_none()));
+                    assert!(app.pending_chat_archive_questions.is_empty());
+                    // Closing the confirmation is not permission to archive.
+                    app.dialog = None;
+                    let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_dialog(ctx));
+                }
+                assert!(app.dialog.is_none());
+                assert!(app.settings.pending.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn follow_up_archive_question_waits_for_existing_dialog_and_its_own_server() {
+        let mut app = crate::tests::fixture();
+        let direct = CommandId::new();
+        app.pending_chat_archive_questions.push(("other-server".into(), direct));
+        app.dialog = Some(Dialog::task(app.server.clone(), ProjectId::new(), None));
+        let ctx = app.backend.context().clone();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_dialog(ctx));
+        assert!(matches!(app.dialog, Some(Dialog::Task(_))));
+        app.dialog = None;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_dialog(ctx));
+        assert!(app.dialog.is_none(), "Never archive a chat on a different Factory");
+        app.pending_chat_archive_questions[0].0 = app.server.clone();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_dialog(ctx));
+        assert!(matches!(app.dialog, Some(Dialog::Form(_))));
+    }
 
     #[test]
     fn follow_up_link_is_consumed_only_on_success_even_after_its_dialog_closes() {

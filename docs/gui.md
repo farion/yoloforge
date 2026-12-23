@@ -490,13 +490,16 @@ Dort lässt er sich bearbeiten, als Entwurf speichern oder einreihen. **Release
 anlegen** öffnet das Release-Formular des Projekts mit dessen Standardwerten;
 erst die Bestätigung startet das Release. Kleinere Konfigurationsänderungen,
 Dokumentation und Spezifikationen bleiben im Chat möglich. Größere
-Implementierungen und Releases führt der Agent im Chat nicht selbst aus.
+Implementierungen empfiehlt der Agent als Folge-Intent. Wird dieser abgelehnt
+oder die Ausführung im Chat ausdrücklich gewünscht, erledigt er sie direkt,
+auch mit Tools wie Blender. Releases führt der Agent im Chat nicht selbst aus.
 Es werden keine Git-Änderungen zum Folge-Intent übernommen. Der Chatabschluss
 wartet weder auf Git noch auf das Kopieren der vollständigen Session-Historie;
 OpenCode hält den nativen Verlauf, die Oberflächen lesen ihre Verlaufskopie
-unabhängig im Hintergrund. Sobald die Factory
-den Intent eingereiht oder als Entwurf gespeichert hat, archiviert sie den Chat
-automatisch. Sein Verlauf und Arbeitsstand bleiben erhalten. Orchestrator und
+unabhängig im Hintergrund. Nachdem die Factory
+den Intent eingereiht oder als Entwurf gespeichert hat, fragt ein Dialog,
+ob der Chat archiviert werden soll. Ohne Bestätigung bleibt er offen und
+beschreibbar. Sein Verlauf und Arbeitsstand bleiben erhalten. Orchestrator und
 Supervisor werten den Chat selbst nicht aus.
 Chats und der Projekt-Engineer belegen keine Factory-Scheduler-Slots. Sobald
 OpenCode den Prompt angenommen hat, ist er blau markiert. Während des Turns

@@ -101,6 +101,7 @@ def checks(scopes, target=None, *, packages=None, release=False):
             ["node", "--test", "crates/factory-opencode/tests/turn_signal.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/native_access.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/native_provider_runtime.test.mjs"],
+            ["node", "--test", "crates/factory-opencode/tests/model_startup_runtime.test.mjs"],
             ["node", "--test", "crates/factory-opencode/tests/continuity_runtime.test.mjs"],
             ["node", "--test", "crates/factory-opencode/runtime/scope.test.mjs"],
             ["node", "--test", "crates/factory-opencode/runtime/conversation-order.test.mjs"],

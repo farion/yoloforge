@@ -13,9 +13,14 @@ internal data class DirectAction(private val kind: Kind, private val source: Str
 
     companion object {
         @JvmStatic
+        fun followUpChat(path: String): String? =
+            Regex("^/v1/directs/([^/]+)/finish/intent/[^/]+(?:/without-changes|/with-changes)?$")
+                .matchEntire(path)?.groupValues?.get(1)
+
+        @JvmStatic
         fun confirmedFollowUp(pending: JSONObject): String {
             val path = pending.optString("path")
-            return if (path.startsWith("/v1/directs/") && path.contains("/finish/intent/"))
+            return if (followUpChat(path) != null)
                 pending.optString("direct_action") else ""
         }
         @JvmField val FENCE: Pattern = Pattern.compile("^ {0,3}(`{3,}|~{3,})([^\\r\\n]*)$")

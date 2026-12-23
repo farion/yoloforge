@@ -401,19 +401,7 @@ internal fun MainActivity.directSession(
         })
     if (!agent) live.directArchive =
         iconButton(header, R.drawable.ic_book, "Chat archivieren", Runnable {
-            if (IntentFlow.directOpen(live.direct)) compactConfirmation(
-                "Chat archivieren",
-                "Diesen Chat archivieren? Verlauf und Arbeitsdateien bleiben erhalten. Die Session ist danach schreibgeschützt.",
-                "Archivieren", Runnable {
-                    try {
-                        write(
-                            "/v1/directs/" + id + "/archive",
-                            newRequest().put("archived", true)
-                        )
-                    } catch (e: Exception) {
-                        toast("Chat konnte nicht archiviert werden.")
-                    }
-                })
+            if (IntentFlow.directOpen(live.direct)) confirmChatArchive(id)
         })
     liveConversation = live
     live.bindState()

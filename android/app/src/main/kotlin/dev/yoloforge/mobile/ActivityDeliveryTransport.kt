@@ -226,7 +226,8 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                     return@background
                 }
             }
-            val converting = path.startsWith("/v1/directs/") && path.contains("/finish/intent/")
+            val followUpChat = DirectAction.followUpChat(path)
+            val converting = followUpChat != null
             if ("DELETE" == method && path.startsWith("/v1/tasks/") && pending.has("draft_path")) {
                 val key = pending.getString("draft_path")
                 ui(Runnable ui@{
@@ -317,13 +318,14 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                                 section = Section.INTENTS
                             }
                             refresh()
-                        } else if (generation == started) {
+                         } else if (generation == started) {
                             if (!composing && inlineDrafts.isEmpty()) {
                                 refresh()
                             } else if (reason != null) {
                                 loading(false)
-                            }
-                        }
+                             }
+                         }
+                         if (followUpChat != null) confirmChatArchive(followUpChat)
                     } catch (failure: Exception) {
                         if (generation == started) loading(false)
                         Log.w("YoloForge", "Could not clear submitted intent draft", failure)

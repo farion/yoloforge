@@ -83,6 +83,22 @@ test("handoff is visible only in an explicitly pinned top-level implementation",
   }
 })
 
+test("substantial work and Blender remain allowed after declining an Intent on every Runner", async () => {
+  for (const noIntents of [false, true]) {
+    const f = await fixture({ metadata: { factory_direct: true } }, async () => {}, source, noIntents)
+    const event = { sessionID, system: [], tools: { blender: {}, patch: {} } }
+    await f.hook(event)
+    const instructions = event.system.map(block => block.text).join("\n\n")
+    assert.match(instructions, /including Blender to build 3D models/u)
+    assert.match(instructions, /suggest a follow-up Intent as an option, not a requirement/u)
+    assert.match(instructions, /If the user declines the Intent or asks to do the work here, carry out/u)
+    assert.match(instructions, /even when it is substantial/u)
+    assert.doesNotMatch(instructions, /Do not start substantial code changes|even if explicitly asked/u)
+    assert.deepEqual(Object.keys(event.tools), ["blender", "patch"])
+    if (noIntents) assert.match(instructions, /including necessary builds and tests/u)
+  }
+})
+
 test("GitHub build repair guidance applies to Chats on both execution and no-intents Runners", async () => {
   for (const noIntents of [false, true]) {
     const f = await fixture({ metadata: { factory_direct: true } }, async () => {}, source, noIntents)
@@ -109,7 +125,7 @@ test("requested Git and PR merges stay in Chats on every Runner with required ch
     assert.match(instructions, /perform requested commits, pushes, PR integration and merges directly in this Chat/u)
     assert.match(instructions, /Do not propose or require an Intent for this work/u)
     assert.match(instructions, /integration and conflict resolution, related code\/test fixes/u)
-    assert.match(instructions, /takes precedence over the general implementation restriction and the --no-intents default/u)
+    assert.match(instructions, /takes precedence over the Intent recommendation and the --no-intents default/u)
     assert.match(instructions, /commit preflight before each push/u)
     assert.match(instructions, /Never run Git commands unless the user explicitly requests/u)
     assert.match(instructions, /does not authorize unrelated changes, force pushes, releases or deployment/u)

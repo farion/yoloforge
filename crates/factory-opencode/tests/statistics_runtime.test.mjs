@@ -178,7 +178,7 @@ test("statistics host overrides load the pinned server graph without starting se
     await writeFile(path.join(directory,"package.json"),'{"type":"module"}');
     await symlink(modules,path.join(directory,"node_modules"));
     for (const file of ["server.js","continuity.js","conversation-order.js","scope.js","plugin-runtime.js","statistics-runtime.js","statistics-capture.js","event-publication.js",
-      "native-runtime.js","native-models.js","native-auth.js","native-scope.js","native-catalog.js"]) {
+      "native-runtime.js","native-models.js","native-auth.js","native-scope.js","native-catalog.js","model-startup.js"]) {
       await writeFile(path.join(directory,file),await readFile(new URL(`../runtime/${file}`,import.meta.url)));
     }
     const result=await promisify(execFile)(process.execPath,[path.join(directory,"server.js"),"--check"],{timeout:10_000});

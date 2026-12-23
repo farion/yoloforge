@@ -272,7 +272,6 @@ pub(super) fn validate_conversion(tx: &Transaction<'_>, direct_id: CommandId, pr
     if busy(tx, &direct)? {
         return Err(StoreError::Invalid("Warte, bis der laufende OpenCode-Turn beendet ist."));
     }
-    requested_archive_state(direct.state, true, direct.release_agent)?;
     let _ = source;
     Ok((direct, None))
 }
@@ -280,11 +279,30 @@ pub(super) fn validate_conversion(tx: &Transaction<'_>, direct_id: CommandId, pr
 pub(super) fn finish_conversion(tx: &Transaction<'_>, mut direct: Direct, ticket: &Ticket, snapshot: Option<CommandId>) -> Result<()> {
     tx.execute("INSERT INTO direct_result_intents(direct_id,ticket_id,snapshot_command_id) VALUES($1,$2,$3)",
         params![direct.id.to_string(),ticket.id.to_string(),snapshot.map(|c|c.to_string())])?;
-    direct.state = DirectState::Archived;
-    direct.decision_pending = false;
+    complete_follow_up(&mut direct);
     save(tx, &direct)?;
     event(tx, "direct.state", direct.id.to_string(), &direct)?;
     Ok(())
+}
+
+fn complete_follow_up(direct: &mut Direct) {
+    // Saving a follow-up is not consent to archive the conversation.
+    direct.decision_pending = false;
+}
+
+#[test]
+fn stateless_follow_up_keeps_chat_writable_until_explicit_archive() {
+    let mut direct: Direct = serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(), "project_id":ProjectId::new(), "state":"open",
+        "created_unix_ms":1, "decision_pending":true, "preparation_failed":false
+    })).unwrap();
+    for _ in 0..2 {
+        complete_follow_up(&mut direct);
+        assert_eq!(direct.state, DirectState::Open);
+        assert!(!direct.decision_pending);
+    }
+    direct.state = requested_archive_state(direct.state, true, false).unwrap();
+    assert_eq!(direct.state, DirectState::Archived);
 }
 
 pub(super) fn conversion_seed(tx: &Transaction<'_>, ticket: TicketId) -> Result<Option<CheckpointImport>> {

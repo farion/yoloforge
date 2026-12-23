@@ -29,6 +29,7 @@ import { initializePluginRuntime } from "./plugin-runtime.js";
 import { statisticsOverrides, statisticsLog } from "./statistics-runtime.js";
 import { FactoryContinuity, continuityOverride, conversationOrderOverride } from "./continuity.js";
 import { archiveInput } from "./conversation-order.js";
+import { modelStartupOverride } from "./model-startup.js";
 
 // Do not make an agent's later `opencode` invocations behave as Bun commands.
 delete process.env.BUN_BE_BUN;
@@ -72,6 +73,7 @@ const configuration = makeLocationNode({
 
 const options = serverOptions(process.env, repo);
 const overrides = [
+  modelStartupOverride,
   ...statisticsOverrides,
   continuityOverride,
   conversationOrderOverride(options.database),

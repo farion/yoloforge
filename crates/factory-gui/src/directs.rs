@@ -507,9 +507,13 @@ pub(crate) fn archive_blocker(app: &App, s: &Snapshot, direct: &Direct) -> Optio
 }
 
 pub(crate) fn confirm_archive(app: &mut App, direct: &Direct) {
+    confirm_archive_id(app, direct.id);
+}
+
+pub(crate) fn confirm_archive_id(app: &mut App, id: CommandId) {
     app.dialog = Some(Dialog::form(crate::tr!("Chat archivieren"),
         crate::tr!("Diesen Chat archivieren? Verlauf und Arbeitsdateien bleiben erhalten. Die Session ist danach schreibgeschützt."),
-        "POST",format!("/v1/directs/{}/archive",direct.id),json!(SetDirectArchived {request_id:RequestId::new(), archived:true})));
+        "POST",format!("/v1/directs/{id}/archive"),json!(SetDirectArchived {request_id:RequestId::new(), archived:true})));
 }
 
 pub(crate) fn confirm_delete(app: &mut App, direct: &Direct) {
