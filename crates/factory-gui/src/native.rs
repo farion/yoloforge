@@ -15,7 +15,36 @@ use std::{
 
 use crate::app::App;
 
-struct Wake;
+struct Wake {
+    window: u32,
+    at: Instant,
+    pass: u64,
+}
+
+/// Repaint deadlines belong to a window, not to the desktop event loop.
+/// A queued callback can outlive the frame that already satisfied it.
+struct RepaintSchedule {
+    at: Instant,
+}
+
+impl RepaintSchedule {
+    fn new(now: Instant) -> Self { Self { at: now } }
+
+    fn request(&mut self, at: Instant) { self.at = self.at.min(at); }
+
+    fn wake(&mut self, at: Instant, requested_pass: u64, completed_pass: u64) {
+        if completed_pass <= requested_pass.saturating_add(1) { self.request(at); }
+    }
+
+    fn due(&self, now: Instant) -> bool { self.at <= now }
+
+    fn painted(&mut self, now: Instant, delay: Duration) {
+        // App housekeeping and exit timers must still progress without input.
+        self.at = now + delay.min(Duration::from_millis(500));
+    }
+
+    fn delay(&self, now: Instant) -> Duration { self.at.saturating_duration_since(now) }
+}
 
 /// SDL IDs, rather than iteration order or the currently focused window, own
 /// input, GL resources and egui memory.
@@ -27,6 +56,7 @@ struct ProjectWindow {
     painter: egui_glow::Painter,
     gl_context: sdl3::video::GLContext,
     window: sdl3::video::Window,
+    repaint: RepaintSchedule,
 }
 
 impl ProjectWindow {
@@ -55,13 +85,19 @@ impl ProjectWindow {
         let _ = video.gl_set_swap_interval(sdl3::video::SwapInterval::VSync);
         let sender = events.event_sender();
         let ctx = egui::Context::default();
+        let window_id = window.id();
         ctx.set_request_repaint_callback(move |info| {
-            if info.delay.is_zero() { let _ = sender.push_custom_event(Wake); }
+            if let Some(at) = Instant::now().checked_add(info.delay) {
+                let _ = sender.push_custom_event(Wake {
+                    window: window_id, at, pass: info.current_cumulative_pass_nr,
+                });
+            }
         });
         let mut app = app(&ctx);
         app.native_project_windows = true;
         let _ = window.set_title(&app.window_title());
-        Ok(Self { app, ctx, input: Default::default(), gl, painter, gl_context, window })
+        Ok(Self { app, ctx, input: Default::default(), gl, painter, gl_context, window,
+            repaint: RepaintSchedule::new(Instant::now()) })
     }
 
     fn factor(&self) -> f32 {
@@ -205,6 +241,12 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
     while !windows.is_empty() {
         let mut closing = std::collections::BTreeSet::new();
         for event in pending.take().into_iter().chain(pump.poll_iter()) {
+            if let Some(wake) = event.as_user_event_type::<Wake>() {
+                if let Some(state) = windows.get_mut(&wake.window) {
+                    state.repaint.wake(wake.at, wake.pass, state.ctx.cumulative_pass_nr());
+                }
+                continue;
+            }
             let id = match window_event_target(&event) {
                 WindowEventTarget::Quit => { closing.extend(windows.keys().copied()); continue; }
                 WindowEventTarget::Close(id) => { closing.insert(id); continue; }
@@ -213,6 +255,7 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
             };
             let Some(state) = windows.get_mut(&id) else { continue; };
             if closing.contains(&id) { continue; }
+            state.repaint.request(Instant::now());
             data.enter(&mut state.app);
             let factor = state.factor();
             let ProjectWindow { app, window, input, .. } = state;
@@ -231,13 +274,12 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
             input.event(&event, window.id(), factor);
             data.leave(app, id);
         }
-        let mut delay = Duration::from_millis(500);
         let mut selections = Vec::new();
         for (&id, state) in &mut windows {
-            if closing.contains(&id) { continue; }
+            if closing.contains(&id) || !state.repaint.due(Instant::now()) { continue; }
             data.enter(&mut state.app);
             let factor = state.factor();
-            let ProjectWindow { app, ctx, window, input, gl, painter, gl_context } = state;
+            let ProjectWindow { app, ctx, window, input, gl, painter, gl_context, repaint } = state;
             window.gl_make_current(gl_context).map_err(|e| anyhow::anyhow!(e.to_string()))?;
             let scale = window.display_scale().max(0.1);
             let (w, h) = window.size_in_pixels();
@@ -248,7 +290,9 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
             input.raw.time = Some(started.elapsed().as_secs_f64());
             input.raw.viewports.entry(egui::ViewportId::ROOT).or_default()
                 .native_pixels_per_point = Some(scale);
+            let frame_started = Instant::now();
             let output = ctx.run(input.raw.take(), |ctx| app.update(ctx));
+            let mut repaint_delay = Duration::MAX;
             let title = app.window_title();
             if window.title() != title.as_ref() {
                 let _ = window.set_title(&title);
@@ -305,7 +349,7 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                 [w, h], output.pixels_per_point, &primitives, &output.textures_delta,
             );
             if let Some(viewport) = output.viewport_output.get(&egui::ViewportId::ROOT) {
-                delay = delay.min(viewport.repaint_delay);
+                repaint_delay = viewport.repaint_delay;
                 for command in &viewport.commands {
                     match command {
                         egui::ViewportCommand::Close => { closing.insert(id); }
@@ -315,13 +359,14 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                                 user_data: user_data.clone(),
                                 image: Arc::new(painter.read_screen_rgba([w, h])),
                             });
-                            delay = Duration::ZERO;
+                            repaint_delay = Duration::ZERO;
                         }
                         _ => {}
                     }
                 }
             }
             window.gl_swap_window();
+            repaint.painted(frame_started, repaint_delay);
             if let Some(project) = app.project_window_request.take() {
                 selections.push((id, project));
             }
@@ -361,6 +406,9 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                 data.close(id);
             }
         }
+        let now = Instant::now();
+        let delay = windows.values().map(|state| state.repaint.delay(now))
+            .min().unwrap_or_default();
         if !windows.is_empty() && !delay.is_zero() {
             pending = pump.wait_event_timeout(delay);
         }
@@ -795,6 +843,60 @@ fn system_cursor(icon: egui::CursorIcon) -> SystemCursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repaint_deadlines_do_not_redraw_unrelated_project_windows() {
+        let now = Instant::now();
+        let mut a = RepaintSchedule::new(now);
+        let mut b = RepaintSchedule::new(now);
+        a.painted(now, Duration::MAX);
+        b.painted(now, Duration::MAX);
+        for millis in 1..100 {
+            let frame = now + Duration::from_millis(millis);
+            a.request(frame);
+            assert!(a.due(frame));
+            assert!(!b.due(frame), "events for A must not redraw B");
+            a.painted(frame, Duration::MAX);
+        }
+        assert!(b.due(now + Duration::from_millis(500)),
+            "background housekeeping must continue without events");
+    }
+
+    #[test]
+    fn repaint_wakes_coalesce_and_ignore_already_rendered_passes() {
+        let now = Instant::now();
+        let mut schedule = RepaintSchedule::new(now);
+        schedule.painted(now, Duration::MAX);
+        for _ in 0..100 {
+            schedule.wake(now, 7, 9);
+        }
+        assert!(!schedule.due(now), "old queued wakes must not create redraw loops");
+        schedule.wake(now + Duration::from_millis(80), 9, 9);
+        schedule.wake(now + Duration::from_millis(40), 9, 10);
+        schedule.wake(now + Duration::from_millis(100), 9, 10);
+        assert_eq!(schedule.delay(now), Duration::from_millis(40));
+        assert!(!schedule.due(now + Duration::from_millis(39)));
+        assert!(schedule.due(now + Duration::from_millis(40)));
+        schedule.painted(now + Duration::from_millis(40), Duration::MAX);
+        assert!(!schedule.due(now + Duration::from_millis(40)));
+    }
+
+    #[test]
+    fn repaint_schedule_keeps_animation_input_and_background_wakes_responsive() {
+        let now = Instant::now();
+        let mut schedule = RepaintSchedule::new(now);
+        assert!(schedule.due(now), "new windows need their first frame");
+        schedule.painted(now, Duration::from_millis(33));
+        assert_eq!(schedule.delay(now), Duration::from_millis(33));
+        // A backend message can arrive while there is no native input.
+        schedule.wake(now + Duration::from_millis(10), 12, 12);
+        assert_eq!(schedule.delay(now), Duration::from_millis(10));
+        // User input must never wait for the pending animation deadline.
+        schedule.request(now);
+        assert!(schedule.due(now));
+        schedule.painted(now, Duration::ZERO);
+        assert!(schedule.due(now), "an explicit immediate repaint stays immediate");
+    }
 
     #[test]
     fn project_windows_open_once_activate_existing_and_ignore_current_selection() {

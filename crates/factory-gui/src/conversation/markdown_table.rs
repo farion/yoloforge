@@ -144,6 +144,14 @@ fn column_widths(preferred: &[f32], available: f32, minimum: f32) -> Vec<f32> {
 }
 
 impl Table<'_> {
+    pub(super) fn into_owned(self) -> Table<'static> {
+        Table {
+            alignments: self.alignments,
+            rows: self.rows.into_iter().map(|row| row.into_iter()
+                .map(|cell| cell.into_iter().map(Event::into_static).collect()).collect()).collect(),
+        }
+    }
+
     pub(super) fn show(&self, ui: &mut Ui, local: &mut impl FnMut(&str)) {
         let inset = Margin::symmetric(10, 4);
         let code_bg = ui.visuals().code_bg_color;

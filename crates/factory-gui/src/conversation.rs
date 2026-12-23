@@ -1,5 +1,6 @@
 //! A native CLI-style transcript, not an archive-card inspector or terminal emulator.
 mod markdown_table;
+mod markdown_prepare;
 mod native_blocks;
 use crate::{
     app::{App, AMBER, BLUE, GREEN, MUTED, PETROL, PURPLE, RED},
@@ -298,7 +299,7 @@ impl TranscriptCache {
 
 pub(crate) enum DisplayRow<'a> {
     Original(&'a TranscriptRow),
-    MessageSlice(CommandId, &'a ArchivedMessage, Range<usize>, bool),
+    MessageSlice(CommandId, &'a Arc<ArchivedMessage>, Range<usize>, bool),
     Activity(Vec<Activity<'a>>),
 }
 
@@ -678,7 +679,7 @@ fn has_response_tail(message: &Value, parts: &[Part<'_>]) -> bool {
         || !message["error"].is_null() || !message["retry"].is_null()
         || !message["_factory_turn_marker"]["error"].is_null()
         || message[ARCHIVE_FILES_KEY].as_array().is_some_and(|files| !files.is_empty())
-        || !archive_inline_files(message).is_empty()
+        || has_archive_inline_files(message)
 }
 
 fn activity_summary(items: &[Activity<'_>]) -> String {
@@ -820,7 +821,14 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
             });
         }
         ui.push_id(id, |ui| {
-            for (index, item) in items.iter().enumerate() {
+            let mut index = 0;
+            while index < items.len() {
+                let skipped = reserve_offscreen_activity_run(ui, &items[index..]);
+                if skipped > 0 {
+                    index += skipped;
+                    continue;
+                }
+                let item = &items[index];
                 let rect = ui.push_id((item.entry.message["id"].as_str(), item.part, index), |ui| {
                     if item.part.is_some() {
                         let source = ToolSelection::new(item.command, item.entry, item.part, item.value, false);
@@ -836,6 +844,7 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
                     }
                 }).response.rect;
                 ui.data_mut(|data| data.insert_temp(item.expansion_key().with("rect"), rect));
+                index += 1;
             }
         });
         // Wait for the expanded layout; invisible history measurements must not consume the jump.
@@ -847,6 +856,30 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
         }
     }
     response
+}
+
+fn reserve_offscreen_activity_run(ui: &mut egui::Ui, items: &[Activity<'_>]) -> usize {
+    let height = line_height(ui) + 8.0;
+    let spacing = ui.spacing().item_spacing.y;
+    let top = ui.next_widget_position();
+    let width = ui.available_width();
+    let rect = |index: usize| egui::Rect::from_min_size(
+        top + egui::vec2(0.0, index as f32 * (height + spacing)), egui::vec2(width, height));
+    let count = items.iter().enumerate().take_while(|(index, item)|
+        item.part.is_some() && !matches!(tool_name(item.value), "question" | "form" | "permission")
+            && !ui.is_rect_visible(rect(*index))).count();
+    if count > 0 {
+        // Keep exact positions for scroll anchors, but don't create hundreds of
+        // offscreen widgets or inspect their inputs/output during a live frame.
+        ui.allocate_exact_size(egui::vec2(width, count as f32 * (height + spacing) - spacing),
+            egui::Sense::hover());
+        ui.data_mut(|data| {
+            for (index, item) in items[..count].iter().enumerate() {
+                data.insert_temp(item.expansion_key().with("rect"), rect(index));
+            }
+        });
+    }
+    count
 }
 
 impl TranscriptRow {
@@ -1591,7 +1624,7 @@ fn empty_user(message: &Value) -> bool {
     message["type"].as_str().or(message["role"].as_str()) == Some("user")
         && message["error"].is_null()
         && message[ARCHIVE_FILES_KEY].as_array().is_none_or(Vec::is_empty)
-        && archive_inline_files(message).is_empty()
+        && !has_archive_inline_files(message)
         && parts(message).iter().all(|part| matches!(part,
             Part::Text(text) | Part::Reasoning(text) if text.trim().is_empty()))
 }
@@ -2015,6 +2048,7 @@ pub fn transcript_style(ui: &mut egui::Ui) {
 
 const MAX_MARKDOWN_BYTES: usize = 64 * 1024;
 
+#[cfg(test)]
 fn is_prompt_markdown(text: &str) -> bool {
     text.len() <= MAX_MARKDOWN_BYTES && has_markdown_formatting(text, true)
 }
@@ -2042,7 +2076,7 @@ fn prompt_text(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str) {
 }
 
 fn prompt_text_with_links(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, local: &mut impl FnMut(&str)) {
-    if is_prompt_markdown(text) {
+    if markdown_prepare::is_prompt(ui.ctx(), text) {
         // The enclosing prompt already copies its exact source, not a rendered fragment.
         render_markdown_links(ui, cache, text, false, local);
     } else {
@@ -2066,31 +2100,28 @@ fn render_markdown_links(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &
     } else {
         // Never load images or local files during Markdown rendering. File link
         // clicks are handled separately by the workspace preview flow.
-        let safe = markdown_without_images(text);
-        let viewer = |ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, local: &mut dyn FnMut(&str)| {
+        let prepared = markdown_prepare::get(ui.ctx(), text);
+        let safe = &prepared.safe;
+        let viewer = |ui: &mut egui::Ui, cache: &mut CommonMarkCache, prose: &markdown_prepare::Prose, local: &mut dyn FnMut(&str)| {
+            let text = &safe[prose.range.clone()];
             if !text.trim().is_empty() {
-                let links: std::collections::BTreeSet<String> = pulldown_cmark::Parser::new(text).filter_map(|event| match event {
-                    pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link { dest_url, .. })
-                        if factory_protocol::file_preview::is_local(&dest_url) || dest_url.starts_with("yoloforge:") => Some(dest_url.into_string()),
-                    _ => None,
-                }).collect();
                 // Preserve padded logs as wrapped plain text, but let CommonMark
                 // wrap actual Markdown. Source tokens such as link destinations
                 // may be much wider than the text actually displayed.
                 let block = ui.scope(|ui| {
                     ui.set_min_width(ui.available_width());
-                    if markdown_needs_plain_wrap(ui, text) && !has_markdown_formatting(text, false) {
+                    if prose.needs_plain_wrap(ui) && !prose.formatted {
                         let text = text.trim_end();
                         // A fenced block inside a quote leaves its opening quote
                         // marker in the preceding source slice.
                         let text = text.strip_suffix("\n>").unwrap_or(text).trim_end();
                         read_text(ui, text, true);
                     } else {
-                        for link in &links { cache.add_link_hook(link.as_str()); }
+                        for link in &prose.links { cache.add_link_hook(link.as_str()); }
                         egui_commonmark::CommonMarkViewer::new()
                             .explicit_image_uri_scheme(true)
                             .show(ui, cache, text);
-                        for link in &links {
+                        for link in &prose.links {
                             if cache.remove_link_hook(link) == Some(true) && !link.starts_with("yoloforge:") { local(link); }
                         }
                     }
@@ -2098,37 +2129,32 @@ fn render_markdown_links(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &
                 if copy { copy_block(ui, &block.response, || text.trim_end().to_owned()); }
             }
         };
-        let mut start = 0;
-        let tables = markdown_table::parse(&safe).into_iter().map(|(range, table)| (range, Some(table), None));
-        let code = markdown_code_blocks(&safe).into_iter().map(|(range, code)| (range, None, Some(code)));
-        let mut blocks: Vec<_> = tables.chain(code).collect();
-        blocks.sort_by_key(|(range, _, _)| range.start);
-        for (index, (range, table, code)) in blocks.into_iter().enumerate() {
-            viewer(ui, cache, &safe[start..range.start], local);
+        for (index, block) in prepared.blocks.iter().enumerate() {
+            let prose = &prepared.prose[index];
+            viewer(ui, cache, prose, local);
             ui.push_id(("transcript-block", index), |ui| {
-                if let Some((language, code)) = code {
+                if let markdown_prepare::Content::Code(language, code) = &block.content {
                     // CommonMark uses a TextEdit here, which has its own text
                     // viewport. Code in the transcript should wrap like tool
                     // output and never scroll independently of the transcript.
                     let gap = line_height(ui) * 0.5;
-                    if range.start > start && !safe[start..range.start].trim().is_empty() {
+                    if !safe[prose.range.clone()].trim().is_empty() {
                         ui.add_space(gap);
                     }
-                    let code = code.strip_suffix('\n').unwrap_or(&code);
-                    let block = code_block_frame(ui, code, language.as_deref().or_else(|| inferred_code_language(code)));
-                    if copy { copy_block(ui, &block, || code.to_owned()); }
-                    if !safe[range.end..].trim().is_empty() {
+                    let code = code.strip_suffix('\n').unwrap_or(code);
+                    let response = code_block_frame(ui, code, language.as_deref().or_else(|| inferred_code_language(code)));
+                    if copy { copy_block(ui, &response, || code.to_owned()); }
+                    if !safe[block.range.end..].trim().is_empty() {
                         ui.add_space(gap);
                     }
-                } else if let Some(table) = table {
-                    let text = &safe[range.clone()];
+                } else if let markdown_prepare::Content::Table(table) = &block.content {
+                    let text = &safe[block.range.clone()];
                     let block = ui.scope(|ui| table.show(ui, local));
                     if copy { copy_block(ui, &block.response, || text.to_owned()); }
                 }
             });
-            start = range.end;
         }
-        viewer(ui, cache, &safe[start..], local);
+        viewer(ui, cache, prepared.prose.last().unwrap(), local);
     }
 }
 
@@ -2194,11 +2220,9 @@ fn read_activity_output(ui: &mut egui::Ui, output: &str, shell: bool) {
     read_code(ui, output, language);
 }
 
+#[cfg(test)]
 fn markdown_needs_plain_wrap(ui: &egui::Ui, text: &str) -> bool {
-    let cell = ui.fonts_mut(|fonts| fonts.glyph_width(&FontId::monospace(CLI_FONT_SIZE), 'M'));
-    let columns = ((ui.available_width() - 24.0) / cell.max(1.0)).max(1.0) as usize;
-    text.lines().any(|line| line.split_whitespace().any(|word| word.chars().count() > columns)
-        || line.as_bytes().windows(8).any(|run| run == b"        ") && line.chars().count() > columns)
+    markdown_prepare::Prose::new(text, 0..text.len()).needs_plain_wrap(ui)
 }
 
 fn markdown_code_blocks(text: &str) -> Vec<(Range<usize>, (Option<String>, String))> {
@@ -2270,7 +2294,7 @@ fn message(
     entry: &ArchivedMessage,
     versions: bool,
 ) -> egui::Response {
-    message_content(ui, app, command, entry, versions, None, true, false)
+    message_content(ui, app, command, &Arc::new(entry.clone()), versions, None, true, false)
 }
 
 pub(crate) fn older_history_control(ui: &mut egui::Ui, loading: bool, blocked: Option<&str>) -> bool {
@@ -2548,7 +2572,7 @@ fn message_content(
     ui: &mut egui::Ui,
     app: &mut App,
     command: CommandId,
-    entry: &ArchivedMessage,
+    entry: &Arc<ArchivedMessage>,
     versions: bool,
     range: Option<Range<usize>>,
     tail: bool,
@@ -2663,7 +2687,7 @@ fn message_content(
             let retry = (role == "assistant").then(|| native_blocks::retry_info(value)).flatten();
             let turn_error = &value["_factory_turn_marker"]["error"];
             let literal_fallback = content.is_empty() && value["error"].is_null() && turn_error.is_null()
-                && archive_inline_files(value).is_empty()
+                && !has_archive_inline_files(value)
                 && value[ARCHIVE_FILES_KEY].as_array().is_none_or(Vec::is_empty);
             if literal_fallback && retry.is_none() {
                 log_line(ui, log_inset, |ui| {
@@ -3286,6 +3310,7 @@ fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Option<ToolSe
 }
 
 fn compact_tool_row(ui: &mut egui::Ui, part: &Value, source: ToolSelection, active: bool) {
+    if reserve_offscreen_compact_row(ui) { return; }
     let input = tool_input(part);
     let name = tool_name(part);
     let patch_paths = matches!(name, "patch" | "apply_patch").then(|| patch_view::path_summary(part)).flatten();
@@ -3297,7 +3322,22 @@ fn compact_tool_row(ui: &mut egui::Ui, part: &Value, source: ToolSelection, acti
     compact_activity_row(ui, name, argument, tool_status(part), source, active, false);
 }
 
+fn reserve_offscreen_compact_row(ui: &mut egui::Ui) -> bool {
+    // Compact rows have an exact height. Reserve it without parsing patch paths
+    // or laying out long arguments outside the viewport. The selection scope
+    // expands this same clip rect when offscreen selection endpoints are needed.
+    let size = egui::vec2(ui.available_width(), line_height(ui) + 8.0);
+    if ui.is_rect_visible(egui::Rect::from_min_size(ui.next_widget_position(), size)) {
+        return false;
+    }
+    ui.allocate_exact_size(size, egui::Sense::hover());
+    true
+}
+
 fn compact_activity_row(ui: &mut egui::Ui, name: &str, argument: &str, status: &str, source: ToolSelection, active: bool, background: bool) {
+    if reserve_offscreen_compact_row(ui) { return; }
+    #[cfg(test)]
+    ui.data_mut(|data| *data.get_temp_mut_or_default::<usize>(egui::Id::new("test-compact-layout-count")) += 1);
     let title = format!("{} {}", if name.is_empty() { crate::tr!("Tool-Aufruf ohne Namen") } else { name }, argument)
         .split_whitespace().collect::<Vec<_>>().join(" ");
     let height = line_height(ui) + 8.0;
@@ -3625,24 +3665,60 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &App) {
     }
 }
 
-fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &ArchivedMessage, preview: bool, inset: i8) {
-    let mut files = archive_inline_files(&entry.message);
-    if let Some(value) = entry.message.get(ARCHIVE_FILES_KEY) {
-        if let Ok(captured) = serde_json::from_value::<Vec<ArchiveFile>>(value.clone()) {
-            files.extend(captured);
-        }
+#[derive(Clone, Copy)]
+struct AttachmentSource<'a>(&'a Arc<ArchivedMessage>);
+
+impl std::hash::Hash for AttachmentSource<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&Arc::as_ptr(self.0), state);
     }
-    for (index, file) in files.iter().enumerate() {
+}
+
+struct PreparedArchiveAttachments {
+    // Retaining the immutable source also prevents reuse of its cache-key address.
+    _source: Arc<ArchivedMessage>,
+    files: Vec<ArchiveFile>,
+    images: Vec<Option<PromptImage>>,
+}
+
+#[derive(Default)]
+struct AttachmentComputer;
+
+impl egui::cache::ComputerMut<AttachmentSource<'_>, Arc<PreparedArchiveAttachments>> for AttachmentComputer {
+    fn compute(&mut self, source: AttachmentSource<'_>) -> Arc<PreparedArchiveAttachments> {
+        let entry = source.0;
+        let mut files = archive_inline_files(&entry.message);
+        if let Some(value) = entry.message.get(ARCHIVE_FILES_KEY) {
+            if let Ok(captured) = serde_json::from_value::<Vec<ArchiveFile>>(value.clone()) {
+                files.extend(captured);
+            }
+        }
+        let images = files.iter().map(|file| {
+            (file.status == "captured" && file.mime.starts_with("image/"))
+                .then(|| file.data.as_ref().map(|data| PromptImage {
+                    name: file.name.clone(), mime: file.mime.clone(), data: data.clone(),
+                })).flatten()
+        }).collect();
+        Arc::new(PreparedArchiveAttachments { _source: entry.clone(), files, images })
+    }
+}
+
+type AttachmentCache = egui::cache::FrameCache<Arc<PreparedArchiveAttachments>, AttachmentComputer>;
+
+fn prepared_archive_attachments(ctx: &egui::Context, entry: &Arc<ArchivedMessage>) -> Arc<PreparedArchiveAttachments> {
+    // egui evicts entries no longer used by visible/overscan rows. No payload
+    // hashing is needed on cache hits, and revisions get new immutable sources.
+    ctx.memory_mut(|memory| memory.caches.cache::<AttachmentCache>().get(AttachmentSource(entry)))
+}
+
+fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &Arc<ArchivedMessage>, preview: bool, inset: i8) {
+    let prepared = prepared_archive_attachments(ui.ctx(), entry);
+    for (index, file) in prepared.files.iter().enumerate() {
         ui.push_id(("attachment", index), |ui| log_line(ui, inset, |ui| {
             if file.status == "captured" {
                 if let Some(data) = &file.data {
-                    if !preview && file.mime.starts_with("image/") {
-                        let image = PromptImage {
-                            name: file.name.clone(),
-                            mime: file.mime.clone(),
-                            data: data.clone(),
-                        };
-                        transcript_thumbnail(ui, app, format!("archive/{command}/{}/{index}", entry.sequence), &image);
+                    if let Some(image) = prepared.images[index].as_ref().filter(|_| !preview) {
+                        transcript_thumbnail(ui, app, format!("archive/{command}/{}/{index}", entry.sequence), image);
                     }
                     if ui.link(crate::tr!("{} speichern …", file.name)).clicked() {
                         match file.bytes() {
@@ -3672,6 +3748,165 @@ fn transcript_thumbnail(ui: &mut egui::Ui, app: &mut App, key: String, image: &P
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn expanded_tool_group_render_timing() {
+        let command = CommandId::new();
+        let rows: Vec<_> = (0..256).map(|sequence| TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+            sequence, sample_revision: 1, captured_unix_ms: 0,
+            message: json!({"id":format!("tool-{sequence}"),"type":"assistant",
+                "content":[{"type":"tool","name":"shell","state":{"status":"completed",
+                    "input":{"command":format!("command-{sequence} {}", "argument ".repeat(64))},"output":"done"}}]}),
+        }))).collect();
+        let display = display_rows(&rows, false);
+        let [DisplayRow::Activity(items)] = display.as_slice() else { panic!("one activity group"); };
+        let ctx = egui::Context::default();
+        ctx.data_mut(|data| for item in items { data.insert_temp(item.expansion_key(), true); });
+        let mut elapsed = std::time::Duration::ZERO;
+        for frame in 0..10 {
+            let started = std::time::Instant::now();
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1_000.0, 700.0))),
+                ..Default::default()
+            }, |ctx| {
+                ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-compact-layout-count"), 0usize));
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    transcript_style(ui);
+                    let row_height = line_height(ui) + 8.0;
+                    let scroll = egui::ScrollArea::vertical().show(ui, |ui| { activity_group(ui, items); });
+                    assert!(scroll.content_size.y >= 256.0 * row_height,
+                        "offscreen rows must retain their complete scroll extent");
+                });
+                let count = ctx.data(|data| data.get_temp::<usize>(
+                    egui::Id::new("test-compact-layout-count")).unwrap_or_default());
+                assert!(count > 0 && count < 64, "only viewport rows need text layout, got {count}");
+            });
+            if frame >= 2 { elapsed += started.elapsed(); }
+        }
+        eprintln!("expanded tool group render: {:.3} ms/frame", elapsed.as_secs_f64() * 1_000.0 / 8.0);
+        for offset in [2_000.0, 4_000.0] {
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1_000.0, 700.0))),
+                ..Default::default()
+            }, |ctx| {
+                ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-compact-layout-count"), 0usize));
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    transcript_style(ui);
+                    let scroll = egui::ScrollArea::vertical().animated(false)
+                        .vertical_scroll_offset(offset).show(ui, |ui| { activity_group(ui, items); });
+                    assert!((scroll.state.offset.y - offset).abs() < 1.0);
+                });
+                let count = ctx.data(|data| data.get_temp::<usize>(
+                    egui::Id::new("test-compact-layout-count")).unwrap_or_default());
+                assert!(count > 0 && count < 64, "scrolled tool rows must remain virtualized: {count}");
+                assert!(ctx.data(|data| data.get_temp::<egui::Rect>(
+                    items.last().unwrap().expansion_key().with("rect"))).is_some(),
+                    "skipped rows still need positions for history anchoring");
+            });
+        }
+    }
+
+    #[test]
+    fn shell_history_projection_with_large_content_arrays() {
+        let command = CommandId::new();
+        let output = "ordinary completed command output\n".repeat(4_000);
+        let rows: Vec<_> = (0..16).map(|sequence| TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+            sequence, sample_revision: 1, captured_unix_ms: 0,
+            message: json!({"id":format!("shell-{sequence}"),"type":"assistant",
+                "content":[{"type":"tool","name":"shell","state":{"status":"completed",
+                    "input":{"command":"test"},"content":[{"type":"text","text":output}]}}]}),
+        }))).collect();
+        let started = std::time::Instant::now();
+        for _ in 0..8 {
+            let display = display_rows(&rows, false);
+            assert!(matches!(display.as_slice(), [DisplayRow::Activity(items)] if items.len() == rows.len()));
+        }
+        eprintln!("large shell history projection: {:.3} ms/frame",
+            started.elapsed().as_secs_f64() * 1_000.0 / 8.0);
+    }
+
+    #[test]
+    fn repeated_rich_markdown_render_timing() {
+        let ctx = egui::Context::default();
+        let mut cache = CommonMarkCache::default();
+        let paragraph = "## Native output\n\n**Result:** [workspace file](file:///workspace/src/main.rs) and [documentation](https://example.test/long/path?q=value).\n\n\
+            | Stage | Result |\n| --- | --- |\n| Parse | **Ready** |\n\n\
+            ```rust\nfn main() { println!(\"ready\"); }\n```\n\n";
+        let text = paragraph.repeat(48);
+        let mut elapsed = std::time::Duration::ZERO;
+        for frame in 0..10 {
+            let started = std::time::Instant::now();
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1_000.0, 700.0))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    transcript_style(ui);
+                    egui::ScrollArea::vertical().show(ui, |ui| render_markdown(ui, &mut cache, &text, true));
+                });
+            });
+            if frame >= 2 { elapsed += started.elapsed(); }
+        }
+        eprintln!("rich markdown render: {:.3} ms/frame", elapsed.as_secs_f64() * 1_000.0 / 8.0);
+    }
+
+    #[test]
+    fn inline_attachment_preparation_is_reused_and_evicted_with_visible_rows() {
+        use base64::Engine as _;
+        let ctx = egui::Context::default();
+        let mut entry = Arc::new(ArchivedMessage {
+            sequence: 1, sample_revision: 1, captured_unix_ms: 0,
+            message: json!({"content":[{"mime":"image/png","name":"image.png",
+                "data":base64::engine::general_purpose::STANDARD.encode(vec![42; 256 * 1024])}]}),
+        });
+        let mut previous = None;
+        for _ in 0..16 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                let prepared = prepared_archive_attachments(ctx, &entry);
+                assert_eq!(prepared.files.len(), 1);
+                assert_eq!(prepared.files[0].status, "captured");
+                assert_eq!(prepared.images[0].as_ref().unwrap().name, "image.png");
+                if let Some(previous) = &previous { assert!(Arc::ptr_eq(previous, &prepared)); }
+                previous = Some(prepared);
+            });
+        }
+        // Even a replacement with unchanged sequence/revision must not reuse
+        // stale attachment data. COW creates a distinct immutable source.
+        Arc::make_mut(&mut entry).message["content"][0]["data"] = json!("invalid");
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let prepared = prepared_archive_attachments(ctx, &entry);
+            assert!(!Arc::ptr_eq(previous.as_ref().unwrap(), &prepared));
+            assert_eq!(prepared.files[0].status, "invalid_inline_data_or_over_limit");
+            assert!(prepared.images[0].is_none());
+            previous = Some(prepared);
+        });
+        let retired = Arc::downgrade(previous.as_ref().unwrap());
+        drop(previous);
+        for _ in 0..3 {
+            let _ = ctx.run(egui::RawInput::default(), |_| {});
+        }
+        assert!(retired.upgrade().is_none(), "offscreen attachment buffers must be released");
+    }
+
+    #[test]
+    fn inline_image_history_projection_preserves_attachments_without_payload_work() {
+        use base64::Engine as _;
+        let command = CommandId::new();
+        let data = base64::engine::general_purpose::STANDARD.encode(vec![42; 256 * 1024]);
+        let rows: Vec<_> = (0..8).map(|sequence| TranscriptRow::Message(command, Arc::new(ArchivedMessage {
+            sequence, sample_revision: 1, captured_unix_ms: 0,
+            message: json!({"id":format!("image-{sequence}"),"type":"assistant",
+                "content":[{"type":"file","mime":"image/png","name":"image.png",
+                    "uri":format!("data:image/png;base64,{data}")}]}),
+        }))).collect();
+        let started = std::time::Instant::now();
+        for _ in 0..4 {
+            let display = display_rows(&rows, false);
+            assert_eq!(display.len(), rows.len());
+        }
+        eprintln!("inline image history projection: {:.3} ms/frame",
+            started.elapsed().as_secs_f64() * 1_000.0 / 4.0);
+    }
+
     #[test]
     fn transcript_cache_reuses_large_history_across_animation_frames() {
         let command = CommandId::new();
@@ -5208,7 +5443,7 @@ mod tests {
         let ctx = app.backend.context().clone();
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                message_content(ui, &mut app, command, &entry, false, None, true, false);
+                message_content(ui, &mut app, command, &Arc::new(entry.clone()), false, None, true, false);
             });
         });
         let job = output.shapes.iter().find_map(|shape| match &shape.shape {
@@ -5301,7 +5536,7 @@ mod tests {
             }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| {
                 transcript_style(ui);
                 let bounds = ui.available_rect_before_wrap();
-                message_content(ui, &mut app, command, &entry, false, None, true, false);
+                message_content(ui, &mut app, command, &Arc::new(entry.clone()), false, None, true, false);
                 assert!(ui.min_rect().right() <= bounds.right() + 1.0);
             }); });
             let labels: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
