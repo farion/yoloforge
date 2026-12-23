@@ -45,6 +45,34 @@ keinen weiteren Release-Build; die vorgesehenen Tests laufen weiterhin.
 Server und lokaler Runner werden bei gemeinsamer Auswahl getrennt gebaut,
 damit Container-ABI und Host-Plattform nicht versehentlich vermischt werden.
 
+### Reviewer- und Git-Sperren-Recovery ausrollen
+
+Der Quellstand des Releases 0.2.141 enthält weder die Ersetzung eines beendeten,
+gestoppten Reviewer-Controllers noch die automatische Indexsperren-Recovery.
+Später nach Factory main synchronisierte Korrekturen verändern dieses bereits
+gebaute Release nicht. Für ein Update ist der Quellcommit des neuen Releases
+maßgeblich, nicht nur die angezeigte Versionsnummer.
+
+Die Reviewer-Korrektur gehört zum Factory-Server: Neue Reviews erhalten einen
+frischen Controller, wenn der bisherige beendet, aber noch gestoppt ist. Frühere
+Reviews und ihre Stop-Anforderungen bleiben erhalten; aktive Reviewer werden
+nicht ersetzt.
+
+Die Git-Korrektur gehört zur gemeinsamen Checkout-Bibliothek und muss mit den
+betroffenen Runnern beziehungsweise Desktop-Clients ausgeliefert werden.
+Unter Linux werden verwaiste Indexsperren erst nach Ruhefrist, Prozessprüfung
+und atomarer Kernel-Schreib-Lease entfernt. Zombie-Prozesse gelten nicht als laufende
+Git-Vorgänge. Nicht lesbare fremde Prozess-Deskriptoren verhindern die Recovery
+nicht; offene Sperrdateien bleiben durch die Kernel-Lease geschützt. Index,
+Branch und Arbeitsdateien werden für diese Recovery nicht zurückgesetzt.
+
+Gezielte datenbankfreie Regressionstests:
+
+```sh
+cargo test --locked -p factoryd --lib store::validation::stateless_
+cargo test --locked -p factory-platform --lib
+```
+
 ### Lokalen Runner ohne Neustartsperre ersetzen
 
 Ein ausdrücklich angeforderter Runner-Neustart ist eine lokale Prozessaktion.

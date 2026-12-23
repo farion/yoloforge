@@ -27,7 +27,7 @@ fn recover_idle(path: &Path, metadata: &fs::Metadata) -> Result<()> {
     // Git keeps its index lock open while writing. Also check Git processes:
     // commit can close the descriptor before renaming the lock over the index.
     // Inspection failure must never authorize removal.
-    inspect_processes(Path::new("/proc"), metadata)
+    inspect_processes(Path::new("/proc"))
         .context("Git-Indexsperre bleibt erhalten; Prüfung laufender Prozesse fehlgeschlagen")?;
     remove_same_file(path, metadata)
 }
@@ -74,8 +74,7 @@ fn remove_same_file(path: &Path, original: &fs::Metadata) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn inspect_processes(proc: &Path, lock: &fs::Metadata) -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
+fn inspect_processes(proc: &Path) -> Result<()> {
     for process in fs::read_dir(proc)? {
         let process = process?;
         if !process.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()) { continue; }
@@ -83,20 +82,20 @@ fn inspect_processes(proc: &Path, lock: &fs::Metadata) -> Result<()> {
         let inspect = || -> Result<()> {
             let name = fs::read_to_string(directory.join("comm"))?;
             let name = name.trim();
-            ensure!(name != "git" && !name.starts_with("git-"),
-                "Git-Prozess {} läuft noch; automatische Wiederholung folgt", process.file_name().to_string_lossy());
-            // Other users cannot normally inspect this account's private index.
-            // Their Git processes are still checked above, including root.
-            if process.metadata()?.uid() != lock.uid() { return Ok(()); }
-            for fd in fs::read_dir(directory.join("fd"))? {
-                let fd = fd?;
-                match fs::metadata(fd.path()) {
-                    Ok(open) => ensure!(open.dev() != lock.dev() || open.ino() != lock.ino(),
-                        "Ein laufender Prozess verwendet die Git-Indexsperre; automatische Wiederholung folgt"),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
-                    Err(error) => return Err(error.into()),
-                }
+            if name == "git" || name.starts_with("git-") {
+                let status = fs::read_to_string(directory.join("status"))?;
+                let state = status.lines().find_map(|line| line.strip_prefix("State:"))
+                    .and_then(|state| state.trim_start().chars().next())
+                    .context("Git-Prozessstatus ist unvollständig; Indexsperre bleibt erhalten")?;
+                // Zombies retain their process name until the parent reaps
+                // them, but cannot execute or retain open file descriptors.
+                ensure!(matches!(state, 'Z' | 'X' | 'x'),
+                    "Git-Prozess {} läuft noch; automatische Wiederholung folgt", process.file_name().to_string_lossy());
             }
+            // /proc/<pid>/fd can be inaccessible even for the same UID (e.g.
+            // non-dumpable processes or sandbox policy). Do not require that
+            // weaker, racy scan: remove_same_file obtains a kernel write lease
+            // which excludes every open descriptor, including other accounts.
             Ok(())
         };
         if let Err(error) = inspect() {
@@ -117,6 +116,7 @@ mod tests {
         let path = proc.join("123");
         fs::create_dir_all(path.join("fd")).unwrap();
         fs::write(path.join("comm"), name).unwrap();
+        fs::write(path.join("status"), "Name:\tprocess\nState:\tS (sleeping)\n").unwrap();
         path
     }
 
@@ -128,12 +128,13 @@ mod tests {
         let metadata = fs::metadata(&lock).unwrap();
         let proc = dir.path().join("proc");
         let pid = process(&proc, "git\n");
-        assert!(inspect_processes(&proc, &metadata).is_err());
+        assert!(inspect_processes(&proc).is_err());
         fs::write(pid.join("comm"), "editor\n").unwrap();
-        std::os::unix::fs::symlink(&lock, pid.join("fd/4")).unwrap();
-        assert!(inspect_processes(&proc, &metadata).is_err());
-        fs::remove_file(pid.join("fd/4")).unwrap();
-        inspect_processes(&proc, &metadata).unwrap();
+        let open = fs::File::open(&lock).unwrap();
+        inspect_processes(&proc).unwrap();
+        assert!(remove_same_file(&lock, &metadata).is_err());
+        assert!(lock.exists());
+        drop(open);
         remove_same_file(&lock, &metadata).unwrap();
         assert!(!lock.exists());
     }
@@ -146,8 +147,8 @@ mod tests {
         let metadata = fs::metadata(&lock).unwrap();
         let proc = dir.path().join("proc");
         let pid = process(&proc, "editor\n");
-        fs::remove_dir(pid.join("fd")).unwrap();
-        assert!(inspect_processes(&proc, &metadata).is_err());
+        fs::remove_file(pid.join("comm")).unwrap();
+        assert!(inspect_processes(&proc).is_err());
         let replacement = dir.path().join("replacement");
         fs::write(&replacement, "new owner").unwrap();
         fs::rename(replacement, &lock).unwrap();
@@ -166,6 +167,48 @@ mod tests {
         assert!(lock.exists());
         drop(open);
         remove_same_file(&lock, &metadata).unwrap();
+    }
+
+    #[test]
+    fn inaccessible_process_descriptors_do_not_block_kernel_guarded_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("index.lock");
+        fs::write(&lock, "abandoned index write").unwrap();
+        let metadata = fs::metadata(&lock).unwrap();
+        let proc = dir.path().join("proc");
+        let pid = process(&proc, "sandboxed-service\n");
+        // Model a procfs policy that denies descriptor enumeration. The kernel
+        // lease, not access to another process's descriptors, decides safety.
+        fs::remove_dir(pid.join("fd")).unwrap();
+        fs::write(pid.join("fd"), "not enumerable").unwrap();
+        inspect_processes(&proc).unwrap();
+        let open = fs::File::open(&lock).unwrap();
+        assert!(remove_same_file(&lock, &metadata).is_err());
+        assert!(lock.exists());
+        drop(open);
+        remove_same_file(&lock, &metadata).unwrap();
+        assert!(!lock.exists());
+    }
+
+    #[test]
+    fn zombie_git_processes_do_not_reserve_an_index_after_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("index.lock");
+        fs::write(&lock, "abandoned index write").unwrap();
+        let metadata = fs::metadata(&lock).unwrap();
+        let proc = dir.path().join("proc");
+        let pid = process(&proc, "git\n");
+        for state in ["R (running)", "S (sleeping)", "T (stopped)"] {
+            fs::write(pid.join("status"), format!("State:\t{state}\n")).unwrap();
+            assert!(inspect_processes(&proc).is_err());
+            assert!(lock.exists());
+        }
+        fs::write(pid.join("status"), "State:\tZ (zombie)\n").unwrap();
+        inspect_processes(&proc).unwrap();
+        remove_same_file(&lock, &metadata).unwrap();
+        assert!(!lock.exists());
+        fs::write(pid.join("status"), "Name:\tgit\n").unwrap();
+        assert!(inspect_processes(&proc).is_err());
     }
 
     #[test]
@@ -197,7 +240,7 @@ mod tests {
         let proc = dir.path().join("proc");
         process(&proc, "editor\n");
         recover_with(dir.path(), |path, metadata| {
-            inspect_processes(&proc, metadata)?;
+            inspect_processes(&proc)?;
             remove_same_file(path, metadata)
         }).unwrap();
         assert!(!lock.exists());
