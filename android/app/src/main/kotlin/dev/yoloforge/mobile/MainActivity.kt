@@ -892,12 +892,6 @@ class MainActivity : ComponentActivity() {
                 "Supervisor",
                 R.drawable.ic_pulse,
                 "Prüft laufende Arbeit auf Blockaden."
-            ),
-            ProjectAgent(
-                "engineer",
-                "Engineer",
-                R.drawable.ic_hard_hat,
-                "Betreut Projektprüfungen und Releases."
             )
         )
 

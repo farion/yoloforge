@@ -144,26 +144,11 @@ pub(super) fn list_directs(db: &Connection, project: Option<ProjectId>) -> Resul
     )
 }
 
-fn engineer_cleanup_directs_sql() -> String {
-    format!("SELECT {DIRECT_COLS} FROM directs d
-        WHERE d.project_id=$1 AND d.release_agent AND NOT d.deleted")
-}
-
-pub(super) fn engineer_cleanup_directs(db: &Connection, project: ProjectId) -> Result<Vec<Direct>> {
-    // The UI's canonical-only list is not the cleanup scope: superseded
-    // Engineer pointers can otherwise revive an explicitly deleted context.
-    query_directs(db, &engineer_cleanup_directs_sql(), [project.to_string()])
-}
-
 #[test]
-fn stateless_engineer_cleanup_loads_historical_pointers_not_only_the_visible_owner() {
-    let sql = engineer_cleanup_directs_sql();
-    assert_eq!(sql.split(" FROM directs d").nth(1).map(str::trim),
-        Some("WHERE d.project_id=$1 AND d.release_agent AND NOT d.deleted"));
-    let cleanup = include_str!("factory_engineer.rs").split("pub(super) fn reset(").nth(1).unwrap()
-        .split("impl Store").next().unwrap();
-    assert!(cleanup.contains("workflow_storage::engineer_cleanup_directs(tx,project)"));
-    assert!(!cleanup.contains("list(tx,"), "the UI list intentionally omits superseded Engineer records");
+fn stateless_engineer_retirement_archives_all_historical_pointers_not_only_the_visible_owner() {
+    let sql = include_str!("../../postgres/161_retire_engineer.sql");
+    assert!(sql.contains("UPDATE directs SET state='archived' WHERE release_agent"));
+    assert!(!sql.contains("release_agents"), "superseded Engineer records are retired too");
 }
 
 pub(super) fn directs_for_ids(db: &Connection, ids: Vec<String>) -> Result<Vec<Direct>> {

@@ -27,7 +27,7 @@
     <string name="chat_intent_draft_saved">Draft saved. Open</string>
     <string name="phase_acceptance">Waiting for acceptance</string>
     <string name="overview_missing_validation">No validate script is present.</string>
-    <string name="overview_create_validation">Create one with the Project Engineer</string>
+    <string name="overview_create_validation">Create in a new Chat</string>
     <string name="required_field_title">%1$s *</string>
     <string name="overview_lane_count">%1$s (%2$d)</string>
     <string name="overview_lane_count_limit">%1$s (%2$d Intents) · limit %3$d</string>

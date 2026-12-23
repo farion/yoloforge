@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import test from "node:test"
 
 const source = await readFile(new URL("../src/project_knowledge_tool.js", import.meta.url), "utf8")
-const { registerProjectKnowledge, registerFactoryValues, registerEngineerTools } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`)
+const { registerProjectKnowledge, registerFactoryValues, registerChatAnalysisTools } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`)
 const name = "factory_project_knowledge"
 const command = "00000000-0000-4000-8000-000000000001"
 const root = `ses_factory_${command.replaceAll("-", "")}`
@@ -82,17 +82,17 @@ async function valuesFixture({ publishAllowed = false, response = () => Response
   }, run: (tool, sessionID, input = {}) => tools[tool].execute(input, { sessionID }) }
 }
 
-test("Engineer tools are root-only, independently granted, whitelisted and never retry mutations", async () => {
+test("Chat analysis tools are root-only, independently granted, read-only and whitelisted", async () => {
   const tools = {}, hooks = [], calls = []
   let enabled = false, status = 200
-  await registerEngineerTools({
+  await registerChatAnalysisTools({
     tool: { transform: callback => callback({ add: entry => { tools[entry.name] = entry } }) },
     session: {
       get: ({ sessionID }) => sessionID === "child" ? { id: "child", parentID: root } : { id: sessionID, metadata: { factory_command: command } },
       hook: (_, callback) => { hooks.push(callback) },
     },
   }, {
-    grantFor: () => ({ engineer: enabled, token: "opaque", endpoint: "https://factory.example/values-runtime/actor/command" }),
+    grantFor: () => ({ analysis: enabled, engineer: true, token: "opaque", endpoint: "https://factory.example/values-runtime/actor/command" }),
     request: (url, options) => { calls.push({ url, options }); return Response.json({ accepted: true }, { status }) },
   })
   const visible = async sessionID => {
@@ -102,7 +102,9 @@ test("Engineer tools are root-only, independently granted, whitelisted and never
   }
   assert.deepEqual(await visible(root), ["unrelated"])
   enabled = true
-  assert.equal((await visible(root)).length, 18)
+  assert.equal((await visible(root)).length, 13)
+  for (const name of ["factory_intent_action", "factory_create_intent", "factory_prompt_session",
+    "factory_interrupt_session", "factory_start_release"]) assert.equal(tools[name], undefined)
   for (const sessionID of ["child", "foreign"]) {
     assert.deepEqual(await visible(sessionID), ["unrelated"])
     assert.match((await tools.factory_read_session.execute({ root: command }, { sessionID })).content, /Not available/)
@@ -110,7 +112,7 @@ test("Engineer tools are root-only, independently granted, whitelisted and never
   }
   assert.equal(calls.length, 0)
   assert.deepEqual(JSON.parse((await tools.factory_read_session.execute({ root: command, project: "foreign", action: "start_release" }, { sessionID: root })).content), { accepted: true })
-  assert.equal(calls[0].url, "https://factory.example/engineer-runtime/actor/command")
+  assert.equal(calls[0].url, "https://factory.example/chat-runtime/actor/command")
   assert.deepEqual(JSON.parse(calls[0].options.body), { action: "read_session", root: command })
   assert.equal(calls[0].options.redirect, "error")
   assert.equal(calls[0].options.headers.authorization, "Bearer opaque")
@@ -122,26 +124,29 @@ test("Engineer tools are root-only, independently granted, whitelisted and never
     action: "server_logs", lines: 30, since_ms: 10, until_ms: 20, cursor: "boot:1",
   })
   status = 409
-  const result = await tools.factory_intent_action.execute({ intent: command,
-    body: { request_id: command, expected_revision: 3, action: "validate" } }, { sessionID: root })
+  const result = await tools.factory_read_intent.execute({ intent: command }, { sessionID: root })
   assert.match(result.content, /HTTP 409/)
-  assert.equal(calls.length, 3, "Conflicts do not cause hidden mutation retries")
+  assert.equal(calls.length, 3, "Errors do not cause hidden retries")
   enabled = false
   assert.deepEqual(await visible(root), ["unrelated"])
+  enabled = true
+  await tools.factory_validation_runs.execute({ run: command }, { sessionID: root })
+  assert.deepEqual(JSON.parse(calls.at(-1).options.body), { action: "validation_runs", run: command })
+  assert.equal(tools.factory_validation_runs.input.properties.run.format, "uuid")
 })
 
 test("server logs enforce the response byte budget and never echo denied log bodies", async () => {
   const tools = {}, calls = []
   let content = JSON.stringify({ status: "ok", lines: [], next_cursor: "boot:0", has_more: false })
   let status = 200
-  await registerEngineerTools({
+  await registerChatAnalysisTools({
     tool: { transform: callback => callback({ add: entry => { tools[entry.name] = entry } }) },
     session: {
       get: ({ sessionID }) => ({ id: sessionID, metadata: { factory_command: command } }),
       hook: () => {},
     },
   }, {
-    grantFor: () => ({ engineer: true, token: "opaque", endpoint: "https://factory.example/values-runtime/actor/command" }),
+    grantFor: () => ({ analysis: true, token: "opaque", endpoint: "https://factory.example/values-runtime/actor/command" }),
     request: (url, options) => { calls.push({ url, options }); return new Response(content, { status }) },
   })
   const run = () => tools.factory_server_logs.execute({}, { sessionID: root })

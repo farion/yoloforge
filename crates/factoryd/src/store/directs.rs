@@ -67,41 +67,9 @@ impl Store {
         })
     }
 
-    pub(crate) fn release_agent(&self, project_id: ProjectId, _candidates: Vec<release_protocol::AvailableRunner>) -> Result<Direct> {
-        self.mutate(RequestId::new(), "release.agent", &project_id, |tx| {
-            project(tx, project_id)?;
-            let id: Option<String> = tx.query_row("SELECT direct_id FROM release_agents WHERE project_id=$1",
-                [project_id.to_string()], |r| r.get(0)).optional()?;
-            if let Some(id) = id {
-                let mut direct=load(tx, id.parse().map_err(|_| StoreError::Internal)?)?;
-                if direct.state==DirectState::Archived {
-                    direct.state=DirectState::Open;
-                    save(tx,&direct)?;
-                    event(tx,"direct.state",direct.id.to_string(),&direct)?;
-                }
-                super::factory_engineer::restore_context(tx,&mut direct)?;
-                return Ok(direct);
-            }
-            // Recover an old unlinked Engineer instead of creating another
-            // logical conversation. Keep every other historical record intact.
-            let existing:Option<String>=tx.query_row("SELECT id FROM directs
-                WHERE project_id=$1 AND release_agent AND NOT deleted
-                ORDER BY (root_command_id IS NOT NULL) DESC,created_ms DESC,id LIMIT 1",
-                [project_id.to_string()],|r|r.get(0)).optional()?;
-            let mut direct = match existing {
-                Some(id)=>load(tx,id.parse().map_err(|_|StoreError::Internal)?)?,
-                None=>insert(tx, project_id, true)?,
-            };
-            if direct.state==DirectState::Archived {
-                direct.state=DirectState::Open;
-                save(tx,&direct)?;
-                event(tx,"direct.state",direct.id.to_string(),&direct)?;
-            }
-            tx.execute("INSERT INTO release_agents(project_id,direct_id) VALUES($1,$2)",
-                params![project_id.to_string(), direct.id.to_string()])?;
-            super::factory_engineer::restore_context(tx,&mut direct)?;
-            Ok(direct)
-        })
+    #[cfg(test)]
+    pub(crate) fn release_agent(&self, _project_id: ProjectId, _candidates: Vec<release_protocol::AvailableRunner>) -> Result<Direct> {
+        Err(StoreError::NotFound)
     }
 
     pub fn prompt_direct(&self, id: CommandId, body: PromptDirect) -> Result<Direct> {
@@ -129,17 +97,15 @@ impl Store {
     pub(crate) fn prompt_direct_when_idle(&self, id: CommandId, body: PromptDirect, runner_supports_directs: bool, require_idle: bool) -> Result<Direct> {
         let result = self.mutate(body.request_id, &format!("direct.{}{id}",if require_idle {"idle_prompt/"}else{"prompt/"}), &body, |tx| {
             let mut direct = load(tx, id)?;
+            if direct.release_agent {
+                return Err(StoreError::Invalid("Der Projekt-Engineer wurde entfernt. Bitte einen neuen Chat öffnen."));
+            }
             // Same writer transaction as the stop: whichever arrives first,
             // this exact prompt can never be admitted after cancellation.
             if tx.query_row("SELECT EXISTS(SELECT 1 FROM direct_prompt_cancellations
                 WHERE direct_id=$1 AND prompt_request_id=$2)",
                 params![id.to_string(),body.request_id.to_string()], |r|r.get::<_,bool>(0))? {
                 return Ok(direct);
-            }
-            if direct.release_agent {
-                let canonical:String=tx.query_row("SELECT direct_id FROM release_agents WHERE project_id=$1",
-                    [direct.project_id.to_string()],|r|r.get(0))?;
-                direct=load(tx,canonical.parse().map_err(|_|StoreError::Internal)?)?;
             }
             reconcile_current(tx, &direct)?;
             if require_idle && busy(tx,&direct)? {return Err(StoreError::WorkConflict);}
@@ -150,25 +116,6 @@ impl Store {
             validate_turn(&body)?;
             super::statistics::user_prompt(tx,body.request_id,"chat",&direct.id.to_string())?;
             let project = project(tx, direct.project_id)?;
-            if direct.release_agent {
-                if let Some(command) = super::project_agents::engineer_deletion(tx, direct.project_id)? {
-                    // Clearing is asynchronous. Accept inputs durably, but do
-                    // not create a replacement native session before deletion.
-                    super::workflow_storage::insert_queued_prompt(tx, command,
-                        &PromptSession {request_id:body.request_id,prompt:body.prompt.clone(),
-                            images:body.images.clone(),files:body.files.clone()},Some(direct.id))?;
-                    if direct.selection.is_none() {
-                        direct.selection=Some(body.selection.clone().unwrap_or(DirectSelection {
-                            runner_id:super::factory_merger::actor(),model:None,optional_mcps:None,
-                        }));
-                        save(tx,&direct)?;
-                    }
-                    event(tx,"direct.prompted",direct.id.to_string(),&direct)?;
-                    return Ok(direct);
-                }
-                super::factory_engineer::prompt(tx,&mut direct,&body)?;
-                return Ok(direct);
-            }
             if direct.selection.is_some() != body.selection.is_none() {
                 return Err(StoreError::Invalid("Chat settings can only be set on the first prompt"));
             }
@@ -660,9 +607,6 @@ pub(super) fn prepare_turn(tx: &Transaction<'_>, direct: &mut Direct, stream: St
     direct.current_command_id = Some(prepare.id);
     direct.decision_pending = false;
     direct.preparation_failed = false;
-    if direct.release_agent && prepare.runner_id == super::factory_merger::actor() {
-        super::factory_engineer::track(tx,direct,prepare.id)?;
-    }
     Ok(())
 }
 
@@ -719,9 +663,6 @@ pub(super) fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn
     agent.files = turn.files;
     agent.images = turn.images;
     super::work::save_command(tx, &command, "pending")?;
-    if super::factory_engineer::is_factory(&command) {
-        super::factory_engineer::track(tx,direct,command.id)?;
-    }
     if previous.is_none() {
         direct.root_command_id = Some(command.id);
     }
@@ -742,7 +683,6 @@ const RECONCILE_SCOPE: &str = "EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=
 /// Retry admission on the scheduler as well as on completion. Pauses and
 /// temporarily unavailable integrations must not discard an accepted prompt.
 pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
-    super::factory_engineer::migrate_queued(tx)?;
     // Repair historical/live projections even when no new prompt is waiting.
     // Never infer completion from an excerpt, elapsed time or attention metadata.
     let stale = super::command_storage::select(tx,
@@ -765,7 +705,7 @@ pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
     }
     let mut statement = tx.prepare("SELECT d.id FROM directs d JOIN commands c ON c.id=d.current_command_id
         JOIN active_projects p ON p.id=d.project_id
-        WHERE NOT d.deleted AND d.state!='archived' AND NOT p.paused AND c.state IN ('succeeded','failed')
+        WHERE NOT d.deleted AND NOT d.release_agent AND d.state!='archived' AND NOT p.paused AND c.state IN ('succeeded','failed')
         AND (EXISTS(SELECT 1 FROM session_prompt_queue q WHERE q.deferred_direct_id=d.id)
             OR (((c.kind='prepare_workspace' AND (c.state='succeeded'
                     OR (d.release_agent AND d.root_command_id IS NULL AND c.runner_id=$1)))
@@ -996,6 +936,9 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
     if direct.current_command_id != Some(command.id) {
         return Ok(());
     }
+    // Historical Engineer receipts remain readable, but cannot create release
+    // requests, reopen sessions or admit another queued turn.
+    if direct.release_agent { return Ok(()); }
     if direct.release_agent && command.state==CommandState::Succeeded {
         if let Some(CommandOutput::Agent{agent})=&command.result {
             if factory_protocol::project_checks::release_request(&agent.summary).is_some() {

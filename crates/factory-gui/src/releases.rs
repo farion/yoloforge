@@ -69,7 +69,6 @@ enum Operation {
     Overview(ProjectId),
     History(ProjectId, RequestId),
     Detail(ProjectId, RequestId),
-    Agent(ProjectId),
 }
 
 fn start_path(project: ProjectId) -> String { format!("/v1/projects/{project}/releases") }
@@ -365,26 +364,6 @@ pub(crate) fn response(
                 })
                 .is_some(),
         ),
-        Operation::Agent(project) => (
-            project,
-            crate::tr!(
-                "Projekt-Engineer nicht verfügbar. Factory-Verbindung und Projekt-Runner prüfen."
-            ),
-            decode::<factory_protocol::directs::Direct>(result).is_some_and(|direct| {
-                if direct.project_id != project || !direct.release_agent {
-                    return false;
-                }
-                if let Some(snapshot) = &mut app.snapshot {
-                    let directs = &mut std::sync::Arc::make_mut(snapshot).directs;
-                    directs.retain(|d| d.id != direct.id);
-                    directs.push(direct.clone());
-                }
-                if app.settings.project == Some(project) {
-                    app.open_direct(&direct);
-                }
-                true
-            }),
-        ),
     };
     if received {
         app.releases.errors.remove(&op);
@@ -488,21 +467,6 @@ fn preferred<'a>(
     )).map(|(_, def)| def)
 }
 
-pub(crate) fn open_engineer(app:&mut App,project:ProjectId) {
-    app.releases.next=None;
-    if let Some(direct)=app.snapshot.as_ref().and_then(|s|s.directs.iter()
-        .find(|d|d.project_id==project && d.release_agent)).cloned() {
-        app.open_direct(&direct);
-        if direct.root_command_id.is_none() {
-            request(app,Operation::Agent(project),"POST",
-                format!("/v1/projects/{project}/project-engineer"),Value::Null);
-        }
-    } else {
-        request(app,Operation::Agent(project),"POST",
-            format!("/v1/projects/{project}/project-engineer"),Value::Null);
-    }
-}
-
 pub(crate) fn engineer_steps(app:&App,project:ProjectId) -> Vec<crate::project_merger_view::TimelineStep> {
     use crate::project_merger_view::TimelineStep;
     let Some(overview)=app.releases.overviews.get(&project) else {return Vec::new();};
@@ -564,7 +528,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     };
     if o.history.is_empty() {
         design::list_empty_state_with_hint(ui, Page::Releases.icon(), crate::tr!("Noch keine Releases."),
-            Some(crate::tr!("Bitte den Project Engineer, einen Release-Ablauf zu erstellen.")));
+            Some(crate::tr!("Bitte einen Chat, einen Release-Ablauf zu erstellen.")));
         return;
     }
     let mut picked = None;
@@ -1178,18 +1142,16 @@ mod tests {
                 if matches!(page,Page::Overview|Page::Releases) {
                     let _=draw(&mut app,crate::tests::click_events(menu.center()));
                     let button=ctx.data(|d|d.get_temp::<egui::Rect>(
-                        egui::Id::new("test-header-project-engineer"))).unwrap();
+                         egui::Id::new("test-header-new-chat"))).unwrap();
                     let header=ctx.data(|d|d.get_temp::<egui::Rect>(
                         egui::Id::new("test-page-header"))).unwrap();
                     assert!(header.contains_rect(button));
                     let _=draw(&mut app,crate::tests::click_events(button.center()));
-                    if !cached {
-                        let request=*app.releases.pending.iter().find(|(_,op)|**op==Operation::Agent(project))
-                            .expect("header must request the Engineer").0;
-                        assert!(response(&mut app,request,&Ok(json!(direct))));
-                    }
-                    assert!(app.active_tab>0);
-                    assert_eq!(app.tabs[app.active_tab-1].direct_id,Some(direct.id));
+                    let request = app.settings.pending.iter().find(|request| request.path == "/v1/directs")
+                        .expect("header must create a new Chat, even with a cached Engineer");
+                    assert_eq!(request.body["project_id"], json!(project));
+                    assert!(!app.settings.pending.iter().any(|request| request.path.ends_with("/project-engineer")));
+                    assert!(app.tabs.is_empty());
                 }
             }
         }

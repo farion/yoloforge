@@ -29,7 +29,7 @@ internal fun MainActivity.releases() {
         collectionContent(labels = listOf("Projekt auswählen")) { CollectionMessage("Projekt auswählen") }
         return
     }
-    projectEngineerHeader(header)
+    newChatHeader(header)
     newReleaseButton = navigationIcon(header, R.drawable.ic_plus, "Neues Release",
         "Die Release-Konfiguration liegt noch nicht vor.") {}
     releaseList = LinearLayout(this)
@@ -119,7 +119,7 @@ internal fun MainActivity.renderReleases(data: JSONObject?, failed: Boolean) {
                 if (data.optBoolean("busy"))
                     ProjectRelease.busyReason(data)
                 else
-                    if (definition == null) "Der Projekt-Engineer richtet das Release-Skript automatisch ein oder wartet auf einen geeigneten Runner." else null
+                    if (definition == null) "Das Release-Skript kann in einem neuen Chat eingerichtet werden." else null
         newReleaseButton!!.blocked = blocked
         newReleaseButton!!.action = {
             if (blocked == null) releaseEditor(
@@ -133,14 +133,14 @@ internal fun MainActivity.renderReleases(data: JSONObject?, failed: Boolean) {
         if (data.optBoolean("busy")) releaseText(list, ProjectRelease.busyReason(data))
         else if (online && definition == null) releaseText(
             list,
-            "Der Projekt-Engineer richtet das Release-Skript automatisch ein oder wartet auf einen geeigneten Runner."
+            "Das Release-Skript kann in einem neuen Chat eingerichtet werden."
         )
     }
     sectionLabel(list, "Release-Verlauf")
     val history: MutableList<JSONObject> = records(data.optJSONArray("history"))
     if (history.isEmpty()) {
         emptyList(list, "Noch keine Releases.")
-        val hint = "Bitte den Project Engineer, einen Release-Ablauf zu erstellen."
+        val hint = "Bitte einen Chat, einen Release-Ablauf zu erstellen."
         collectionContent(list, listOf(hint)) {
             androidx.compose.material3.Text(hint, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                 color = androidx.compose.ui.graphics.Color(FactoryStyle.TEXT))
@@ -382,11 +382,6 @@ internal fun MainActivity.directSession(
     )
     bindSessionMenu(header, live)
     if (agentActions != null) agentActions.accept(header)
-    else if (agent) loadEngineerSessionActions(
-        header,
-        direct.optString("project_id"),
-        IntentFlow.field(direct, "root_command_id")
-    )
     if (!agent) live.directTrash =
         iconButton(header, R.drawable.ic_trash, "Chat löschen", Runnable {
             if (live.direct != null) compactConfirmation(

@@ -29,7 +29,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 160;
+pub const SCHEMA_VERSION: u32 = 161;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -684,6 +684,14 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/160_archive_root_sequence.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=160")?;
             version=160;
+        }
+        if version == 160 {
+            tx.normalized_history.set(true);
+            retired_engineer::retire(&tx)
+                .map_err(|error|anyhow::anyhow!("Could not retire Project Engineer: {error:?}"))?;
+            tx.execute_batch(include_str!("../postgres/161_retire_engineer.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=161")?;
+            version=161;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         intent_state::ensure_contract(&tx)
@@ -1505,4 +1513,5 @@ fn ticket_fields(title: &str, description: &str, criteria: &str, priority: u8) -
     Ok(())
 }
 mod project_agents;
-mod engineer_tools;
+mod chat_tools;
+mod retired_engineer;

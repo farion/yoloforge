@@ -37,7 +37,7 @@ mod desktop;
 mod knowledge_routes;
 mod project_knowledge_tool;
 mod runner_diagnostics;
-mod engineer_tools;
+mod chat_tools;
 mod settings_values;
 mod live;
 mod mcp_probe;
@@ -212,7 +212,6 @@ pub fn router_with_shutdown(
         .route("/v1/tasks/{id}/agent-log/{role}", get(desktop::intent_agent_log))
         .route("/v1/projects/{id}/agents", get(desktop::project_agents))
         .route("/v1/projects/{id}/agents/{role}/cleanup", post(desktop::delete_project_agent_sessions))
-        .route("/v1/projects/{id}/agents/engineer/reset", post(desktop::reset_project_engineer))
         .route("/v1/tasks/{id}/models", get(model_routes::task))
         .route(
             "/v1/model-settings",
@@ -390,13 +389,10 @@ pub fn router_with_shutdown(
         )
         .route("/v1/projects/{id}/directs", get(direct_routes::list))
         .route("/v1/projects/{id}/releases", get(releases::overview).post(releases::start))
-        .route("/v1/projects/{id}/release-agent", post(releases::agent))
-        .route("/v1/projects/{id}/project-engineer", post(releases::agent))
         .route("/v1/projects/{id}/validations", get(releases::validation_runs))
         .route("/v1/runners/{runner}/commands/{command}/validations", get(releases::runner_validation_runs))
         .route("/v1/runners/{id}/validations/next", post(releases::next_validation))
         .route("/v1/runners/{id}/validations/{run}", post(releases::validation_update))
-        .route("/v1/runners/{id}/project-engineer/{project}", get(releases::engineer_publication).put(releases::publish_engineer).post(releases::engineer_publication_error))
         .route("/v1/projects/{project}/releases/{id}", get(releases::detail).delete(releases::cancel))
         .route("/v1/runners/{runner}/releases/checkouts", get(releases::checkouts))
         .route("/v1/runners/{runner}/releases/listen", post(releases::listen))
@@ -459,7 +455,6 @@ pub fn router_with_shutdown(
         .route("/v1/runners/{runner}/diagnostics", get(runner_diagnostics::poll))
         .route("/v1/runners/{runner}/diagnostics/{id}", post(runner_diagnostics::report))
         .route("/runner-diagnostics-runtime/{runner}/{command}", post(runner_diagnostics::agent))
-        .route("/engineer-runtime/{runner}/{command}", post(engineer_tools::agent))
         .route("/v1/runners/{runner}/file-preview/{id}", post(file_preview::report))
         .route("/v1/commands/{id}/subagents", get(archive_routes::subagents))
         .route("/v1/commands/{id}/subagents/{child}", get(archive_routes::subagent_window))
@@ -689,6 +684,7 @@ pub fn router_with_shutdown(
         .route("/v1/projects/{id}/values", get(settings_values::project_list).post(settings_values::project_create))
         .route("/v1/projects/{id}/values/{key}", axum::routing::put(settings_values::project_edit).delete(settings_values::project_delete))
         .route("/v1/runners/{runner}/commands/{command}/values-grant", post(settings_values::issue))
+        .route("/chat-runtime/{runner}/{command}", post(chat_tools::agent))
         .route("/values-runtime/{runner}/{command}", post(settings_values::agent)
             .layer(axum::extract::DefaultBodyLimit::max(4096)))
         .layer(middleware::from_fn_with_state(state.clone(), authenticate))
@@ -734,13 +730,13 @@ fn uses_endpoint_authentication(path: &str) -> bool {
         || path.starts_with("/project-knowledge-runtime/")
         || path.starts_with("/values-runtime/")
         || path.starts_with("/runner-diagnostics-runtime/")
-        || path.starts_with("/engineer-runtime/")
+        || path.starts_with("/chat-runtime/")
 }
 
 #[test]
 fn stateless_runtime_routes_use_endpoint_authentication_not_device_credentials() {
     for prefix in ["mcp-runtime", "project-knowledge-runtime", "values-runtime",
-        "runner-diagnostics-runtime", "engineer-runtime"] {
+        "runner-diagnostics-runtime", "chat-runtime"] {
         assert!(uses_endpoint_authentication(&format!("/{prefix}/runner/command")),
             "{prefix} must reach its scoped grant authentication");
         assert!(!uses_endpoint_authentication(&format!("/{prefix}-other/runner/command")));
@@ -1481,8 +1477,6 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
     snapshot.server_capabilities.push(factory_protocol::directs::ARCHIVE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::SESSION_OPTIONS_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::PROMPT_QUEUE_CAPABILITY.into());
-    snapshot.server_capabilities.push(factory_protocol::releases::ENGINEER_PROMPT_QUEUE_CAPABILITY.into());
-    snapshot.server_capabilities.push(factory_protocol::releases::FACTORY_ENGINEER_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::desktop_reads::TAB_STATUS_CAPABILITY.into());
     snapshot.session_states=factory_protocol::interactive::project(&snapshot);
     snapshot

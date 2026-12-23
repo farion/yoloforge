@@ -335,7 +335,7 @@ class ReadBoundaries(unittest.TestCase):
                 f'            version={current};\n'
                 '        }', store)
             self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
-        self.assertIn("pub const SCHEMA_VERSION: u32 = 160;", store)
+        self.assertIn("pub const SCHEMA_VERSION: u32 = 161;", store)
         self.assertIn("if version == 158 {\n"
                       "            structured_storage::ensure_metadata_payload(&tx)", store)
         self.assertIn('include_str!("../postgres/160_archive_root_sequence.sql")', store)

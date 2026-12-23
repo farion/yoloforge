@@ -10,7 +10,6 @@ pub const AGENTS: &[&str] = &[
     "merger",
     "integrator",
     "direct",
-    "release-agent",
     "supervisor",
     "orchestrator",
     "orchestrator-question",
@@ -112,4 +111,6 @@ pub struct RunGrant {
     pub token: String,
     pub session_root: factory_core::CommandId,
     pub publish: bool,
+    #[serde(default)]
+    pub analysis: bool,
 }

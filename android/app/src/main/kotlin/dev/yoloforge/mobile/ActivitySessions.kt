@@ -52,16 +52,6 @@ internal fun MainActivity.session(
                 )
             })
     ) return
-    if (ticket == null && "release-agent" == IntentFlow.role(latest)) {
-        val engineerProject = commandProject(latest)
-        val closed = records(array("session_closures")).any {
-            IntentFlow.root(latest) == it.optString("root_command_id")
-        }
-        if (engineerProject != null && !closed) {
-            openProjectEngineer(engineerProject.optString("id"))
-            return
-        }
-    }
     if (ticket != null) try {
         viewQuery = intentSessionQuery(
             selectedTicket,
