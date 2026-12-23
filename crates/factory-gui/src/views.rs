@@ -3872,6 +3872,20 @@ impl App {
                 ui.colored_label(MUTED, transition_note);
             }
         }
+        let follow = tab.follow && !awaiting_session;
+        let show_versions = tab.show_versions;
+        let archive_loading = tab.loading.values().any(|(_, mode)| *mode == crate::backend::ArchiveRead::Latest);
+        let archive_ready = tab.archives.keys().any(|id| tab.archive_in_phase(self.snapshot.as_deref(), *id))
+            || tab.cursors.keys().any(|id| tab.archive_in_phase(self.snapshot.as_deref(), *id));
+        let archive_failed = !tab.archive_errors.is_empty();
+        let loading_older = tab.loading_older();
+        let older = self.snapshot.as_ref().and_then(|s| tab.older_archive(s));
+        let older_blocked = design::offline(self.online);
+        let engineer_tab=direct.as_ref().is_some_and(|d|d.release_agent);
+        let transcript_cache_id = ui.make_persistent_id(("prepared-transcript", root));
+        let mut transcript_cache = ui.data_mut(|data|
+            data.remove_temp::<conversation::TranscriptCache>(transcript_cache_id)).unwrap_or_default();
+        let prepare_rows = || {
         let mut entries = conversation::ordered_messages(tab.archives.iter()
             .filter(|(id,_)|tab.archive_in_phase(self.snapshot.as_deref(),**id))
             .flat_map(|(id, values)| values.iter().map(move |entry| (*id, entry.clone()))),
@@ -3899,16 +3913,6 @@ impl App {
                         .chain(ticket.files.iter().map(|f| f.name.as_str()))));
             }
         }
-        let follow = tab.follow && !awaiting_session;
-        let show_versions = tab.show_versions;
-        let archive_loading = tab.loading.values().any(|(_, mode)| *mode == crate::backend::ArchiveRead::Latest);
-        let archive_ready = tab.archives.keys().any(|id| tab.archive_in_phase(self.snapshot.as_deref(), *id))
-            || tab.cursors.keys().any(|id| tab.archive_in_phase(self.snapshot.as_deref(), *id));
-        let archive_failed = !tab.archive_errors.is_empty();
-        let loading_older = tab.loading_older();
-        let older = self.snapshot.as_ref().and_then(|s| tab.older_archive(s));
-        let older_blocked = design::offline(self.online);
-        let engineer_tab=direct.as_ref().is_some_and(|d|d.release_agent);
         // Native archive positions define conversation order. Message clocks
         // are only used to insert Factory steps, never to reorder native rows.
         let native_scripts=if (merger_tab || engineer_tab) && !show_versions {conversation::project_script_steps(&entries)} else {Vec::new()};
@@ -3932,6 +3936,21 @@ impl App {
         if integrator.is_some() {
             rows=conversation::interleave_factory_steps(rows,crate::project_merger_view::timeline_steps(tab));
         }
+        rows
+        };
+        // Factory timelines have additional live inputs; native session rows
+        // depend only on these immutable sources and presentation metadata.
+        let rows = if merger_tab || engineer_tab || integrator.is_some() {
+            std::sync::Arc::new(prepare_rows())
+        } else {
+            let sources = tab.archives.iter()
+                .filter(|(id, _)| tab.archive_in_phase(self.snapshot.as_deref(), **id))
+                .flat_map(|(id, entries)| entries.iter().map(move |entry| (*id, entry.clone())))
+                .collect();
+            transcript_cache.prepare(self.snapshot.as_ref(), sources, &tab.message_positions,
+                &tab.question_details, (root, selected, tab.intent, tab.show_versions), prepare_rows)
+        };
+        ui.data_mut(|data| data.insert_temp(transcript_cache_id, transcript_cache));
         let mut submitted = if integrator.is_none() { self.submitted_session_prompts(index) } else { Default::default() };
         // A newly assigned Intent phase can initially contain just the queued
         // follow-up. Start at its text, not at the bottom of its attachments.

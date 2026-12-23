@@ -244,6 +244,52 @@ pub(crate) enum TranscriptRow {
     Factory(crate::project_merger_view::TimelineStep),
 }
 
+/// Cache presentation work, not painted widgets. Source Arcs are immutable:
+/// comparing their identity avoids scanning/copying potentially huge tool output
+/// on every animation frame. Keep the snapshot weak so inactive tabs do not
+/// retain obsolete application snapshots.
+#[derive(Clone, Default)]
+pub(crate) struct TranscriptCache {
+    snapshot: Option<std::sync::Weak<factory_protocol::Snapshot>>,
+    sources: Vec<(CommandId, Arc<ArchivedMessage>)>,
+    positions: BTreeMap<String, u64>,
+    questions: BTreeMap<QuestionId, Question>,
+    context: Option<(CommandId, Option<CommandId>, Option<TicketId>, bool)>,
+    rows: Arc<Vec<TranscriptRow>>,
+}
+
+impl TranscriptCache {
+    pub(crate) fn prepare(
+        &mut self,
+        snapshot: Option<&Arc<factory_protocol::Snapshot>>,
+        sources: Vec<(CommandId, Arc<ArchivedMessage>)>,
+        positions: &BTreeMap<String, u64>,
+        questions: &BTreeMap<QuestionId, Question>,
+        context: (CommandId, Option<CommandId>, Option<TicketId>, bool),
+        build: impl FnOnce() -> Vec<TranscriptRow>,
+    ) -> Arc<Vec<TranscriptRow>> {
+        let same_snapshot = match (&self.snapshot, snapshot) {
+            (None, None) => true,
+            (Some(previous), Some(current)) => previous.ptr_eq(&Arc::downgrade(current)),
+            _ => false,
+        };
+        let same_sources = self.sources.len() == sources.len()
+            && self.sources.iter().zip(&sources).all(|((id, old), (next_id, next))|
+                id == next_id && Arc::ptr_eq(old, next));
+        if self.context != Some(context) || !same_snapshot || !same_sources
+            || self.positions != *positions || self.questions != *questions
+        {
+            self.rows = Arc::new(build());
+            self.snapshot = snapshot.map(Arc::downgrade);
+            self.sources = sources;
+            self.positions = positions.clone();
+            self.questions = questions.clone();
+            self.context = Some(context);
+        }
+        self.rows.clone()
+    }
+}
+
 pub(crate) enum DisplayRow<'a> {
     Original(&'a TranscriptRow),
     MessageSlice(CommandId, &'a ArchivedMessage, Range<usize>, bool),
@@ -3620,6 +3666,71 @@ fn transcript_thumbnail(ui: &mut egui::Ui, app: &mut App, key: String, image: &P
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn transcript_cache_reuses_large_history_across_animation_frames() {
+        let command = CommandId::new();
+        let sources: Vec<_> = (0..1_000).map(|sequence| (command, Arc::new(ArchivedMessage {
+            sequence, sample_revision: 1, captured_unix_ms: 0,
+            message: json!({"id":format!("message-{sequence}"),"type":"assistant",
+                "content":[{"type":"tool","name":"read","state":{"output":"large output\n".repeat(100)}}]}),
+        }))).collect();
+        let original = sources[0].1.clone();
+        let positions = BTreeMap::new();
+        let questions = BTreeMap::new();
+        let context = (command, None, None, false);
+        let mut cache = TranscriptCache::default();
+        let first = cache.prepare(None, sources.clone(), &positions, &questions, context, || {
+            sources.iter().map(|(command, entry)| TranscriptRow::Message(*command, entry.clone())).collect()
+        });
+        for _ in 0..120 {
+            let next = cache.prepare(None, sources.clone(), &positions, &questions, context,
+                || panic!("unchanged animation frame must not rebuild history"));
+            assert!(Arc::ptr_eq(&first, &next));
+        }
+        assert!(Arc::ptr_eq(&original, &sources[0].1));
+        assert!(original.message.get("_factory_turn_marker").is_none());
+    }
+
+    #[test]
+    fn transcript_cache_invalidates_every_presentation_dependency() {
+        let app = crate::tests::fixture();
+        let mut snapshot = app.snapshot.clone();
+        let command = snapshot.as_ref().unwrap().commands[0].id;
+        let mut context = (command, None, None, false);
+        let entry = Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1,
+            captured_unix_ms: 0, message: json!({"id":"message","type":"user","text":"old"}) });
+        let mut sources = vec![(command, entry)];
+        let mut positions = BTreeMap::new();
+        let mut questions = BTreeMap::new();
+        let mut cache = TranscriptCache::default();
+        let mut previous = cache.prepare(snapshot.as_ref(), sources.clone(), &positions, &questions, context, Vec::new);
+        for change in 0..13 {
+            match change {
+                0 => Arc::make_mut(&mut sources[0].1).message["text"] = json!("streamed update"),
+                1 => sources.push((command, Arc::new((*sources[0].1).clone()))),
+                2 => { sources.remove(0); }
+                3 => { positions.insert("message".into(), 5); }
+                4 => { let question = snapshot.as_ref().unwrap().questions[0].clone();
+                    questions.insert(question.id, question); }
+                5 => questions.values_mut().next().unwrap().external.payload["title"] = json!("loaded details"),
+                6 => context.3 = true,
+                7 => context.1 = Some(CommandId::new()),
+                8 => context.2 = Some(TicketId::new()),
+                9 => snapshot = snapshot.map(|snapshot| Arc::new((*snapshot).clone())),
+                10 => Arc::make_mut(snapshot.as_mut().unwrap()).questions.clear(),
+                11 => snapshot = None,
+                12 => sources[0].0 = CommandId::new(),
+                _ => unreachable!(),
+            }
+            let next = cache.prepare(snapshot.as_ref(), sources.clone(), &positions, &questions, context, Vec::new);
+            assert!(!Arc::ptr_eq(&previous, &next), "dependency {change} must rebuild");
+            let reused = cache.prepare(snapshot.as_ref(), sources.clone(), &positions, &questions, context,
+                || panic!("updated inputs must be cached too"));
+            assert!(Arc::ptr_eq(&next, &reused));
+            previous = next;
+        }
+    }
+
     #[test]
     fn generic_tool_json_is_pretty_highlighted_and_capture_is_unchanged() {
         use super::*;
