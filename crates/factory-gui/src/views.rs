@@ -2890,7 +2890,7 @@ impl App {
                 #[cfg(test)]
                 ui.data_mut(|d| d.insert_temp(egui::Id::new("test-session-back"), back.rect));
                 go_back = back.clicked();
-                if statistics_target.is_some() && !is_intent {
+                if statistics_target.is_some() && !is_intent && direct.is_none() {
                     let statistics=design::flat_icon_button(ui,egui_phosphor::regular::CHART_BAR,
                         crate::tr!("Statistik"),(!self.online).then_some(crate::tr!("Offline")));
                     open_statistics=statistics.clicked();
@@ -2919,24 +2919,34 @@ impl App {
                     Some((more, None, false, false))
                 } else if let Some(direct) = direct.filter(|d| d.state != factory_protocol::directs::DirectState::Archived) {
                     let archive_blocked = snapshot.as_ref().and_then(|s| crate::directs::archive_blocker(self, s, direct));
-                    let [trash, archive, more] = design::session_content_header(ui, &title, [
-                        (egui_phosphor::regular::TRASH, crate::tr!("Chat löschen"), delete_blocked),
-                        (egui_phosphor::regular::BOOK, crate::tr!("Chat archivieren"), archive_blocked),
+                    let [more, statistics, archive, trash] = design::session_content_header(ui, &title, [
                         (more_action.0, more_action.1, None),
+                        (egui_phosphor::regular::CHART_BAR, crate::tr!("Statistik"),
+                            (!self.online).then_some(crate::tr!("Offline"))),
+                        (egui_phosphor::regular::BOOK, crate::tr!("Chat archivieren"), archive_blocked),
+                        (egui_phosphor::regular::TRASH, crate::tr!("Chat löschen"), delete_blocked),
                     ], status);
+                    open_statistics = statistics.clicked();
                     #[cfg(test)]
                     ui.data_mut(|d| {
+                        d.insert_temp(egui::Id::new("test-statistics-button"), statistics.rect);
                         d.insert_temp(egui::Id::new("test-direct-trash"), trash.rect);
                         d.insert_temp(egui::Id::new("test-direct-archive"), (archive.rect, archive.enabled()));
                     });
                     Some((more, None, trash.clicked(), archive.clicked()))
                 } else if direct.is_some() {
-                    let [trash, more] = design::session_content_header(ui, &title, [
-                        (egui_phosphor::regular::TRASH, crate::tr!("Chat löschen"), delete_blocked),
+                    let [more, statistics, trash] = design::session_content_header(ui, &title, [
                         (more_action.0, more_action.1, None),
+                        (egui_phosphor::regular::CHART_BAR, crate::tr!("Statistik"),
+                            (!self.online).then_some(crate::tr!("Offline"))),
+                        (egui_phosphor::regular::TRASH, crate::tr!("Chat löschen"), delete_blocked),
                     ], status);
+                    open_statistics = statistics.clicked();
                     #[cfg(test)]
-                    ui.data_mut(|d| d.insert_temp(egui::Id::new("test-direct-trash"), trash.rect));
+                    ui.data_mut(|d| {
+                        d.insert_temp(egui::Id::new("test-statistics-button"), statistics.rect);
+                        d.insert_temp(egui::Id::new("test-direct-trash"), trash.rect);
+                    });
                     Some((more, None, trash.clicked(), false))
                 } else if is_intent {
                     let ([more, statistics], accept) = design::intent_content_header(ui, &title, [

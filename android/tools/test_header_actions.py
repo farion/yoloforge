@@ -7,6 +7,15 @@ SOURCES = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yolofor
 
 
 class HeaderActionsTest(unittest.TestCase):
+    def test_chat_statistics_and_overflow_follow_lifecycle_actions(self):
+        source = (SOURCES / "ActivityReleases.kt").read_text(encoding="utf-8")
+        header = source.split("val live: ActivityConversation = ActivityConversation(", 1)[1]
+        self.assertLess(header.index('R.drawable.ic_trash'), header.index("bindSessionMenu(header, live)"))
+        self.assertLess(header.index('R.drawable.ic_book'), header.index("bindSessionMenu(header, live)"))
+        menu = (SOURCES / "ActivitySessions.kt").read_text(encoding="utf-8").split(
+            "internal fun MainActivity.bindSessionMenu(", 1)[1]
+        self.assertLess(menu.index("statisticsButton(header"), menu.index("R.drawable.ic_dots_three"))
+
     def test_agent_chat_header_uses_robot_while_release_creation_keeps_plus(self):
         source = (SOURCES / "ActivityOutput.kt").read_text(encoding="utf-8")
         helper = source.split("internal fun MainActivity.newChatHeader(", 1)[1]

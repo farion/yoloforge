@@ -9066,6 +9066,61 @@ fn acceptance_checkmark_sits_between_status_and_menu_in_opencode() {
 }
 
 #[test]
+fn chat_statistics_is_immediately_left_of_rightmost_more_and_opens_dialog() {
+    use factory_protocol::directs::{Direct, DirectState};
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
+        for state in [DirectState::Open, DirectState::Archived] {
+            let mut app = fixture();
+            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.questions.clear();
+            let direct = Direct {
+                id: CommandId::new(), project_id: snapshot.projects[0].id,
+                state, reference: Some("Ein sehr langer Chat-Titel ".repeat(12)),
+                release_agent: false, created_unix_ms: 1, stream_id: None, selection: None,
+                root_command_id: None, current_command_id: None, preparation_failed: false,
+                queue_wait: None, decision_pending: false,
+            };
+            snapshot.directs.push(direct.clone());
+            app.open_direct(&direct);
+            let ctx = app.backend.context().clone();
+            let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events, ..Default::default()
+            }, |ctx| {
+                app.draw_shell(ctx);
+                app.draw_dialog(ctx);
+                crate::statistics::show(ctx, app);
+            });
+            for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+            let rect = |name| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(name))).unwrap();
+            let statistics = rect("test-statistics-button");
+            let more = rect("test-session-more");
+            let trash = rect("test-direct-trash");
+            assert!(trash.right() < statistics.left());
+            if state == DirectState::Open {
+                let archive = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-direct-archive"))).unwrap().0;
+                assert!(trash.right() < archive.left() && archive.right() < statistics.left());
+            }
+            assert!(statistics.right() <= more.left());
+            assert!((statistics.center().y - more.center().y).abs() < 1.0);
+            assert!(more.left() - statistics.right() <= crate::design::ICON_BUTTON_SIZE);
+            assert!(more.right() <= size.x && more.right() > size.x - 64.0);
+            let _ = draw(&mut app, click_events(more.center()));
+            let output = draw(&mut app, vec![]);
+            let mut text = Vec::new();
+            for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+            assert!(text.iter().any(|text| text == crate::tr!("Modell ändern")));
+            let _ = draw(&mut app, click_events(more.center()));
+            let _ = draw(&mut app, click_events(statistics.center()));
+            let output = draw(&mut app, vec![]);
+            let mut text = Vec::new();
+            for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+            assert!(text.iter().any(|text| text == crate::tr!("Statistik")));
+        }
+    }
+}
+
+#[test]
 fn intent_statistics_is_immediately_left_of_more_and_opens_dialog() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
