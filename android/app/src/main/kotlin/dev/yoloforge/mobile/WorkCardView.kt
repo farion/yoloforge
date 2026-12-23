@@ -172,7 +172,7 @@ internal fun WorkCardScreen(
                     modifier = Modifier.fillMaxSize()
                         .background(Color(FactoryStyle.PURPLE), RoundedCornerShape(10.dp))
                         .alpha(if (card.acceptBlocked == null) 1f else .5f)) {
-                    Icon(painterResource(R.drawable.ic_check_circle), IntentAction.Accept.label,
+                    Icon(painterResource(R.drawable.ic_check), IntentAction.Accept.label,
                         tint = Color.White)
                 }
             }
