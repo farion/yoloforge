@@ -2924,7 +2924,8 @@ impl SessionPromptFooter {
                     ui.label(egui::RichText::new(crate::tr!("esc nochmal drücken für Abbruch"))
                         .monospace().color(crate::app::PURPLE));
                     if !self.details.is_empty() {
-                        ui.add(egui::Label::new(egui::RichText::new(&self.details).monospace().color(MUTED)).truncate())
+                        ui.add(egui::Label::new(egui::RichText::new(&self.details).monospace().color(MUTED))
+                            .truncate().show_tooltip_when_elided(false))
                             .on_hover_text(&self.details);
                     }
                     return;
@@ -2938,9 +2939,10 @@ impl SessionPromptFooter {
                         details.append(&format!(" · {}", self.details), 0., egui::TextFormat { font_id, color: MUTED, ..Default::default() });
                     }
                     let tooltip = details.text.clone();
-                    ui.add(egui::Label::new(details).truncate()).on_hover_text(tooltip);
+                    ui.add(egui::Label::new(details).truncate().show_tooltip_when_elided(false)).on_hover_text(tooltip);
                 } else if !self.details.is_empty() {
-                    ui.add(egui::Label::new(egui::RichText::new(&self.details).monospace().color(MUTED)).truncate())
+                    ui.add(egui::Label::new(egui::RichText::new(&self.details).monospace().color(MUTED))
+                        .truncate().show_tooltip_when_elided(false))
                         .on_hover_text(&self.details);
                 }
             });
@@ -5443,6 +5445,43 @@ mod tests {
             assert_eq!(draft.images, entry.images);
             assert_eq!(draft.values["color"], "blue");
             assert!(app.settings.pending.is_empty(), "Previewing/removing must not submit an answer");
+        }
+    }
+
+    #[test]
+    fn session_footer_shows_exactly_one_complete_tooltip() {
+        for width in [360.0, 900.0, 2400.0] {
+            for (interrupt_hint, with_status) in [(false, true), (false, false), (true, false)] {
+                let ctx = egui::Context::default();
+                let details = "Model / Provider · Runner with a long descriptive name";
+                let expected = if with_status { format!("Ready · {details}") } else { details.into() };
+                let mut footer = SessionPromptFooter {
+                    interrupt_hint,
+                    details: details.into(),
+                    status: with_status.then(|| ("Ready".into(), crate::app::GREEN)),
+                    ..Default::default()
+                };
+                let mut draw = |events| ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 200.0))),
+                    events, ..Default::default()
+                }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| { footer.row(ui, None); });
+                });
+                let mut output = draw(vec![]);
+                for _ in 0..3 { output = draw(vec![]); }
+                let target = output.shapes.iter().find_map(|shape| {
+                    if let egui::Shape::Text(text) = &shape.shape {
+                        if text.galley.text() == expected {
+                            return Some(text.pos + text.galley.size() * 0.5);
+                        }
+                    }
+                    None
+                }).expect("Footer details must be rendered");
+                let text = crate::tests::hover_frame_text(&ctx, target, &mut draw);
+                // One label in the row, one complete copy in the tooltip, even when elided.
+                assert_eq!(text.iter().filter(|line| **line == expected).count(), 2,
+                    "width={width}, interrupt={interrupt_hint}, status={with_status}: {text:?}");
+            }
         }
     }
 
