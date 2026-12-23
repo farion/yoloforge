@@ -1146,13 +1146,19 @@ mod tests {
         assert!(queue.contains("AND (w.branch IS NULL OR w.branch<>$5 OR (c.state='accepted' AND EXISTS("));
         assert!(queue.contains("agent_policy_stops stopped WHERE stopped.command_id=c.id"));
         assert!(!queue.contains("join(\"factory-engineer\")"));
-        let runtime=include_str!("factory_sessions.rs").split("#[cfg(test)]\nmod tests").next().unwrap();
-        assert!(!runtime.contains("fn prepare_engineer_with"));
-        assert!(!runtime.contains("engineer_lane"));
-        let execution=runtime.split("async fn run_command_inner(").nth(1).unwrap();
-        assert!(execution.find("if let Some(reason)=store.factory_agent_policy_stop").unwrap()
-            < execution.find("if initial_cancelled").unwrap(),
-            "Retired native turns must actually stop before any initial-prompt shortcut settles them");
+        let source=include_str!("factory_sessions.rs").replace("\r\n","\n");
+        // Checkout line endings must not pull the assertions themselves into
+        // the production-code scan. Exercise both Unix and Windows sources.
+        for source in [source.clone(),source.replace("\n","\r\n")] {
+            let source=source.replace("\r\n","\n");
+            let runtime=source.split("#[cfg(test)]\nmod tests").next().unwrap();
+            assert!(!runtime.contains("fn prepare_engineer_with"));
+            assert!(!runtime.contains("engineer_lane"));
+            let execution=runtime.split("async fn run_command_inner(").nth(1).unwrap();
+            assert!(execution.find("if let Some(reason)=store.factory_agent_policy_stop").unwrap()
+                < execution.find("if initial_cancelled").unwrap(),
+                "Retired native turns must actually stop before any initial-prompt shortcut settles them");
+        }
     }
 
     #[test]

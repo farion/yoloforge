@@ -105,7 +105,7 @@ fn cache_delivery_never_moves_attached_chat_main_or_overwrites_local_work() {
     init(&cache,&base).unwrap();
     fetch(&cache,&source,&format!("{base}:refs/heads/main")).unwrap();
     let main=root.join("main");
-    git(&cache,&["worktree","add",main.to_str().unwrap(),"main"]).unwrap();
+    git(&cache,&["worktree","add",&git_path(&main).unwrap(),"main"]).unwrap();
     fs::write(main.join("SPEC.md"),"uncommitted chat work").unwrap();
     fs::write(source.join("incoming"),"Factory content").unwrap();
     checkout::git(&source,&["add","."]).unwrap();
