@@ -932,6 +932,9 @@ impl SessionTab {
 }
 
 pub struct App {
+    /// Native project selection is a request to the window manager, not navigation.
+    pub(crate) project_window_request: Option<ProjectId>,
+    pub(crate) native_project_windows: bool,
     pub(crate) statistics: crate::statistics::State,
     pub(crate) agents: crate::project_agents::View,
     pub(crate) releases: crate::releases::State,
@@ -1098,9 +1101,25 @@ impl App {
         screenshot: Option<std::path::PathBuf>,
         exit_after_ms: Option<u64>,
     ) -> Self {
+        Self::new_impl(ctx, server, screenshot, exit_after_ms, None)
+    }
+
+    pub(crate) fn project_window(ctx: &egui::Context, source: &App, project: ProjectId) -> Self {
+        Self::new_impl(ctx, source.server.clone(), None, None, Some((source, project)))
+    }
+
+    fn new_impl(
+        ctx: &egui::Context,
+        server: String,
+        screenshot: Option<std::path::PathBuf>,
+        exit_after_ms: Option<u64>,
+        source: Option<(&App, ProjectId)>,
+    ) -> Self {
         configure_style(ctx);
         egui_extras::install_image_loaders(ctx);
-        let loaded = if cfg!(test) {
+        let loaded = if let Some((source, _)) = source {
+            Ok(source.settings.clone())
+        } else if cfg!(test) {
             Ok(Settings::default())
         } else {
             crate::persistence::load_settings()
@@ -1109,7 +1128,7 @@ impl App {
         // Navigation is session-local; start in Overview even with older saved state.
         settings.page = Page::default();
         let mut remembered_local = None;
-        let connection_load_failed = if cfg!(test) {
+        let connection_load_failed = if cfg!(test) || source.is_some() {
             false
         } else {
             match crate::persistence::load_remembered_factory() {
@@ -1130,11 +1149,14 @@ impl App {
         let explicit = !server.is_empty();
         let server = settings.startup_server(server);
         let stored_credential = settings.credential_for(&server).cloned();
-        let backend = Backend::new(ctx.clone());
+        let backend = source.map_or_else(|| Backend::new(ctx.clone()),
+            |(source, project)| source.backend.project_window(ctx.clone(), project));
         let next_request = settings.pending.iter().map(|r| r.id)
             .chain(settings.merger_submissions.iter().map(|s|s.local_request))
             .chain(settings.project_saves.iter().map(|s| s.request())).max().unwrap_or(0) + 1;
         let mut app = Self {
+            project_window_request: None,
+            native_project_windows: source.is_some(),
             factory_flow: crate::overview::FlowState::default(),
             local_runners: vec![],
             local_startup: None,
@@ -1262,6 +1284,16 @@ impl App {
             screenshot_requested: false,
             exit_after_ms,
         };
+        if let Some((source, project)) = source {
+            app.settings.project = Some(project);
+            app.snapshot = source.snapshot.clone();
+            app.online = source.online;
+            app.connecting = source.connecting;
+            app.access = source.access.clone();
+            app.local_runners = source.local_runners.clone();
+            app.next_request = source.next_request;
+            return app;
+        }
         if connection_load_failed {
             app.notice(crate::tr!("Gespeicherte Factory-Verbindung konnte nicht geladen werden."));
         }
@@ -1623,6 +1655,16 @@ impl App {
             self.settings.project = project;
             self.restore_view();
             self.settings_dirty = true;
+        }
+    }
+
+    pub(crate) fn select_project(&mut self, project: Option<ProjectId>) {
+        if self.settings.project == project { return; }
+        if self.native_project_windows {
+            self.project_window_request = project;
+        } else {
+            self.set_project(project);
+            self.active_tab = 0;
         }
     }
     pub fn open_session(&mut self, project: ProjectId, root: CommandId) {
@@ -5007,21 +5049,26 @@ impl App {
     }
 
     pub fn on_exit(&mut self) {
-        crate::directs::leave_current_chat(self);
         if let Some((language, ack)) = self.language_save.take() {
             if matches!(ack.recv_timeout(Duration::from_secs(5)), Ok(Ok(()))) {
                 self.settings.language = language;
             }
         }
+        self.persist_window_drafts();
+        if let Err(error) = self.backend.flush(self.settings.clone()) {
+            eprintln!("{}", crate::tr!("YoloForge: Desktop-Settings beim Beenden: {error:#}", error = error));
+        }
+    }
+
+    /// Window teardown saves local input only; chat/Intent lifecycle belongs to
+    /// explicit user actions, not to the lifetime of a native window.
+    pub(crate) fn persist_window_drafts(&mut self) {
         for (_, composer) in std::mem::take(&mut self.session_prompts) { composer.persist(self); }
         if let Some(settings) = self.factory_settings.take() {
             settings.persist(self);
         }
         if let Some(dialog) = self.dialog.take() {
             dialog.persist_drafts(self);
-        }
-        if let Err(error) = self.backend.flush(self.settings.clone()) {
-            eprintln!("{}", crate::tr!("YoloForge: Desktop-Settings beim Beenden: {error:#}", error = error));
         }
     }
     pub fn clipboard_image_target(&self) -> Option<RequestId> {
@@ -5065,9 +5112,12 @@ impl App {
 
     pub(crate) fn window_title(&self) -> Cow<'static, str> {
         let tab = self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index));
-        tab.and_then(|tab| self.snapshot.as_deref().and_then(|s| tab.intent_title(s))
+        let caption = tab.and_then(|tab| self.snapshot.as_deref().and_then(|s| tab.intent_title(s))
             .or_else(|| tab.intent_caption.clone()))
-            .map_or(Cow::Borrowed(WINDOW_TITLE), Cow::Owned)
+            .unwrap_or_else(|| WINDOW_TITLE.to_owned());
+        self.settings.project.and_then(|id| self.available_projects().iter().find(|p| p.id == id))
+            .map_or_else(|| Cow::Owned(caption.clone()),
+                |project| Cow::Owned(format!("{} — {caption}", project.name)))
     }
 
     pub fn update(&mut self, ctx: &egui::Context) {

@@ -17,6 +17,152 @@ use crate::app::App;
 
 struct Wake;
 
+/// SDL IDs, rather than iteration order or the currently focused window, own
+/// input, GL resources and egui memory.
+struct ProjectWindow {
+    app: App,
+    ctx: egui::Context,
+    input: NativeInput,
+    gl: Arc<glow::Context>,
+    painter: egui_glow::Painter,
+    gl_context: sdl3::video::GLContext,
+    window: sdl3::video::Window,
+}
+
+impl ProjectWindow {
+    fn new(
+        video: &sdl3::VideoSubsystem,
+        events: &sdl3::EventSubsystem,
+        app: impl FnOnce(&egui::Context) -> App,
+    ) -> Result<Self> {
+        let mut window = video.window(crate::app::WINDOW_TITLE, 1360, 900)
+            .opengl().resizable().high_pixel_density().build()
+            .context(crate::tr!("SDL3-Fenster konnte nicht erstellt werden"))?;
+        let mut icon = application_icon()?;
+        let surface = sdl3::surface::Surface::from_data(
+            icon.as_mut(), 256, 256, 256 * 4, sdl3::pixels::PixelFormat::RGBA32,
+        ).map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        window.set_icon(&surface);
+        window.set_minimum_size(820, 560).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let gl_context = window.gl_create_context().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        // SAFETY: this window's context is current and outlives its painter.
+        let gl = Arc::new(unsafe {
+            glow::Context::from_loader_function(|name| video.gl_get_proc_address(name)
+                .map_or(std::ptr::null(), |f| f as *const _))
+        });
+        let painter = egui_glow::Painter::new(gl.clone(), "", None, false)
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let _ = video.gl_set_swap_interval(sdl3::video::SwapInterval::VSync);
+        let sender = events.event_sender();
+        let ctx = egui::Context::default();
+        ctx.set_request_repaint_callback(move |info| {
+            if info.delay.is_zero() { let _ = sender.push_custom_event(Wake); }
+        });
+        let mut app = app(&ctx);
+        app.native_project_windows = true;
+        let _ = window.set_title(&app.window_title());
+        Ok(Self { app, ctx, input: Default::default(), gl, painter, gl_context, window })
+    }
+
+    fn factor(&self) -> f32 {
+        self.window.pixel_density().max(0.1)
+            / (self.window.display_scale().max(0.1) * self.ctx.zoom_factor())
+    }
+}
+
+impl Drop for ProjectWindow {
+    fn drop(&mut self) {
+        // A different window may have rendered last. Never destroy its GL objects.
+        if self.window.gl_make_current(&self.gl_context).is_ok() {
+            self.painter.destroy();
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ProjectSelection {
+    Unchanged,
+    Activate(u32),
+    Open(factory_core::ProjectId),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum WindowEventTarget {
+    Quit,
+    Close(u32),
+    Input(u32),
+    Wake,
+}
+
+fn window_event_target(event: &Event) -> WindowEventTarget {
+    match event {
+        Event::Quit { .. } => WindowEventTarget::Quit,
+        Event::Window { window_id, win_event: WindowEvent::CloseRequested, .. } =>
+            WindowEventTarget::Close(*window_id),
+        _ => event.get_window_id().map_or(WindowEventTarget::Wake, WindowEventTarget::Input),
+    }
+}
+
+fn project_selection(
+    current: Option<factory_core::ProjectId>,
+    selected: factory_core::ProjectId,
+    windows: impl Iterator<Item = (u32, Option<factory_core::ProjectId>)>,
+) -> ProjectSelection {
+    if current == Some(selected) { return ProjectSelection::Unchanged; }
+    windows.filter(|(_, project)| *project == Some(selected)).map(|(id, _)| id).next()
+        .map_or(ProjectSelection::Open(selected), ProjectSelection::Activate)
+}
+
+/// Persistent data and request IDs belong to the desktop, not to an arbitrary
+/// window. Navigation remains local when entering/leaving this serialized loop.
+struct DesktopData {
+    settings: crate::persistence::Settings,
+    next_request: u64,
+    in_flight: std::collections::BTreeSet<u64>,
+    request_owners: std::collections::BTreeMap<u64, u32>,
+    server: String,
+}
+
+impl DesktopData {
+    fn new(app: &App, window: u32) -> Self {
+        Self { settings: app.settings.clone(), next_request: app.next_request,
+            in_flight: app.in_flight.clone(), server: app.server.clone(),
+            request_owners: app.in_flight.iter().map(|&id| (id, window)).collect() }
+    }
+    fn enter(&self, app: &mut App) {
+        let project = app.settings.project;
+        let page = app.settings.page;
+        app.settings = self.settings.clone();
+        app.settings.project = project;
+        app.settings.page = page;
+        app.next_request = self.next_request;
+        app.in_flight = self.in_flight.clone();
+        app.server = self.server.clone();
+        if app.backend.sync_connection() {
+            app.snapshot = None;
+            app.online = false;
+            app.connecting = app.backend.is_connected();
+        }
+    }
+    fn leave(&mut self, app: &App, window: u32) {
+        self.settings = app.settings.clone();
+        self.next_request = app.next_request;
+        self.request_owners.retain(|request, _| app.in_flight.contains(request));
+        for &request in app.in_flight.difference(&self.in_flight) {
+            self.request_owners.insert(request, window);
+        }
+        self.in_flight = app.in_flight.clone();
+        self.server = app.server.clone();
+    }
+    fn close(&mut self, window: u32) {
+        self.request_owners.retain(|request, owner| {
+            if *owner != window { return true; }
+            self.in_flight.remove(request);
+            false
+        });
+    }
+}
+
 pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u64>) -> Result<()> {
     // Match the Linux desktop entry so Wayland docks group the window correctly.
     sdl3::hint::set("SDL_APP_ID", "yoloforge");
@@ -40,74 +186,36 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
         attr.set_context_flags().forward_compatible().set();
     }
     attr.set_double_buffer(true);
-    let mut window = video
-        .window(crate::app::WINDOW_TITLE, 1360, 900)
-        .opengl()
-        .resizable()
-        .high_pixel_density()
-        .build()
-        .context(crate::tr!("SDL3-Fenster konnte nicht erstellt werden"))?;
-    let mut icon = application_icon()?;
-    let surface = sdl3::surface::Surface::from_data(
-        icon.as_mut(), 256, 256, 256 * 4, sdl3::pixels::PixelFormat::RGBA32,
-    ).map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    window.set_icon(&surface);
-    window
-        .set_minimum_size(820, 560)
-        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-    let _gl_context = window
-        .gl_create_context()
-        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-    // SAFETY: the SDL GL context is current on this thread and outlives Painter.
-    let gl = Arc::new(unsafe {
-        glow::Context::from_loader_function(|name| {
-            video
-                .gl_get_proc_address(name)
-                .map_or(std::ptr::null(), |f| f as *const _)
-        })
-    });
-    let mut painter = egui_glow::Painter::new(gl.clone(), "", None, false)
-        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-    let _ = video.gl_set_swap_interval(sdl3::video::SwapInterval::VSync);
     let events = sdl.event().map_err(|e| anyhow::anyhow!(e.to_string()))?;
     events
         .register_custom_event::<Wake>()
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-    let sender = events.event_sender();
-    let ctx = egui::Context::default();
-    ctx.set_request_repaint_callback(move |info| {
-        // Delayed UI repaints are already reflected in viewport.repaint_delay.
-        // Waking immediately for those would turn a 500 ms timer into a busy loop.
-        if info.delay.is_zero() {
-            let _ = sender.push_custom_event(Wake);
-        }
-    });
-    let mut app = App::new(&ctx, server, screenshot, exit_after_ms);
+    let first = ProjectWindow::new(&video, &events,
+        |ctx| App::new(ctx, server, screenshot, exit_after_ms))?;
+    let mut data = DesktopData::new(&first.app, first.window.id());
+    let mut windows = std::collections::BTreeMap::from([(first.window.id(), first)]);
     let mut pump = sdl
         .event_pump()
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-    let mut input = NativeInput::default();
     let started = Instant::now();
     let mut pending = None;
     let mut cursor = None;
     let mut cursor_icon = egui::CursorIcon::None;
     let text_input = video.text_input();
-    let mut running = true;
-    while running {
-        let density = window.pixel_density().max(0.1);
-        let scale = window.display_scale().max(0.1);
-        let factor = density / (scale * ctx.zoom_factor());
+    while !windows.is_empty() {
+        let mut closing = std::collections::BTreeSet::new();
         for event in pending.take().into_iter().chain(pump.poll_iter()) {
-            if matches!(
-                event,
-                Event::Quit { .. }
-                    | Event::Window {
-                        win_event: WindowEvent::CloseRequested,
-                        ..
-                    }
-            ) {
-                running = false;
-            }
+            let id = match window_event_target(&event) {
+                WindowEventTarget::Quit => { closing.extend(windows.keys().copied()); continue; }
+                WindowEventTarget::Close(id) => { closing.insert(id); continue; }
+                WindowEventTarget::Input(id) => id,
+                WindowEventTarget::Wake => continue,
+            };
+            let Some(state) = windows.get_mut(&id) else { continue; };
+            if closing.contains(&id) { continue; }
+            data.enter(&mut state.app);
+            let factor = state.factor();
+            let ProjectWindow { app, window, input, .. } = state;
             if let Some(text_only) = paste_shortcut(&event, window.id()) {
                 let target = (!text_only).then(|| app.native_attachment_target()).flatten();
                 if let Some((target, paths)) = target.and_then(|target| clipboard_files().map(|paths| (target, paths))) {
@@ -117,117 +225,146 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                     clipboard_image,
                     || video.clipboard().clipboard_text().ok(),
                 ) {
-                    deliver_clipboard_image(&mut app, target, image);
+                    deliver_clipboard_image(app, target, image);
                 }
             }
             input.event(&event, window.id(), factor);
+            data.leave(app, id);
         }
-        if !running {
-            break;
-        }
-        let (w, h) = window.size_in_pixels();
-        let ppp = scale * ctx.zoom_factor();
-        input.raw.screen_rect = Some(egui::Rect::from_min_size(
-            egui::Pos2::ZERO,
-            egui::vec2(w as f32, h as f32) / ppp,
-        ));
-        input.raw.time = Some(started.elapsed().as_secs_f64());
-        input
-            .raw
-            .viewports
-            .entry(egui::ViewportId::ROOT)
-            .or_default()
-            .native_pixels_per_point = Some(scale);
-        let output = ctx.run(input.raw.take(), |ctx| app.update(ctx));
-        let title = app.window_title();
-        if window.title() != title.as_ref() {
-            let _ = window.set_title(&title);
-        }
-        input.raw.hovered_files = if input.dragging {
-            vec![egui::HoveredFile::default()]
-        } else {
-            vec![]
-        };
-        for command in &output.platform_output.commands {
-            match command {
-                egui::OutputCommand::CopyText(text) => {
-                    if let Err(error) = copy_text(text, &video) {
-                        app.notice_error(crate::tr!("Text konnte nicht kopiert werden: {error}", error = error));
-                    }
-                }
-                egui::OutputCommand::OpenUrl(url) => {
-                    if webbrowser::open(&url.url).is_err() {
-                        app.notice_error(crate::tr!("Der Browser konnte nicht geöffnet werden."));
-                    }
-                }
-                egui::OutputCommand::CopyImage(_) => {}
-            }
-        }
-        if cursor_icon != output.platform_output.cursor_icon {
-            cursor_icon = output.platform_output.cursor_icon;
-            sdl.mouse()
-                .show_cursor(cursor_icon != egui::CursorIcon::None);
-            cursor = Cursor::from_system(system_cursor(cursor_icon)).ok();
-            if let Some(cursor) = &cursor {
-                cursor.set();
-            }
-        }
-        if let Some(ime) = output.platform_output.ime {
-            if !text_input.is_active(&window) {
-                text_input.start(&window);
-            }
-            let rect = ime.cursor_rect;
-            text_input.set_rect(
-                &window,
-                sdl3::rect::Rect::new(
-                    (rect.left() / factor) as i32,
-                    (rect.top() / factor) as i32,
-                    (rect.width() / factor).ceil().max(1.0) as u32,
-                    (rect.height() / factor).ceil().max(1.0) as u32,
-                ),
-                0,
-            );
-        } else if text_input.is_active(&window) {
-            text_input.stop(&window);
-        }
-        let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
-        // SAFETY: this thread owns the current GL context for the entire loop.
-        unsafe {
-            gl.clear_color(0.06, 0.07, 0.09, 1.0);
-            gl.clear(glow::COLOR_BUFFER_BIT);
-        }
-        painter.paint_and_update_textures(
-            [w, h],
-            output.pixels_per_point,
-            &primitives,
-            &output.textures_delta,
-        );
         let mut delay = Duration::from_millis(500);
-        if let Some(viewport) = output.viewport_output.get(&egui::ViewportId::ROOT) {
-            delay = delay.min(viewport.repaint_delay);
-            for command in &viewport.commands {
+        let mut selections = Vec::new();
+        for (&id, state) in &mut windows {
+            if closing.contains(&id) { continue; }
+            data.enter(&mut state.app);
+            let factor = state.factor();
+            let ProjectWindow { app, ctx, window, input, gl, painter, gl_context } = state;
+            window.gl_make_current(gl_context).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let scale = window.display_scale().max(0.1);
+            let (w, h) = window.size_in_pixels();
+            let ppp = scale * ctx.zoom_factor();
+            input.raw.screen_rect = Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO, egui::vec2(w as f32, h as f32) / ppp,
+            ));
+            input.raw.time = Some(started.elapsed().as_secs_f64());
+            input.raw.viewports.entry(egui::ViewportId::ROOT).or_default()
+                .native_pixels_per_point = Some(scale);
+            let output = ctx.run(input.raw.take(), |ctx| app.update(ctx));
+            let title = app.window_title();
+            if window.title() != title.as_ref() {
+                let _ = window.set_title(&title);
+            }
+            input.raw.hovered_files = if input.dragging {
+                vec![egui::HoveredFile::default()]
+            } else {
+                vec![]
+            };
+            for command in &output.platform_output.commands {
                 match command {
-                    egui::ViewportCommand::Close => running = false,
-                    egui::ViewportCommand::Screenshot(user_data) => {
-                        input.raw.events.push(egui::Event::Screenshot {
-                            viewport_id: egui::ViewportId::ROOT,
-                            user_data: user_data.clone(),
-                            image: Arc::new(painter.read_screen_rgba([w, h])),
-                        });
-                        delay = Duration::ZERO;
+                    egui::OutputCommand::CopyText(text) => {
+                        if let Err(error) = copy_text(text, &video) {
+                            app.notice_error(crate::tr!("Text konnte nicht kopiert werden: {error}", error = error));
+                        }
                     }
-                    _ => {}
+                    egui::OutputCommand::OpenUrl(url) => {
+                        if webbrowser::open(&url.url).is_err() {
+                            app.notice_error(crate::tr!("Der Browser konnte nicht geöffnet werden."));
+                        }
+                    }
+                    egui::OutputCommand::CopyImage(_) => {}
+                }
+            }
+            if window.has_input_focus() && cursor_icon != output.platform_output.cursor_icon {
+                cursor_icon = output.platform_output.cursor_icon;
+                sdl.mouse().show_cursor(cursor_icon != egui::CursorIcon::None);
+                cursor = Cursor::from_system(system_cursor(cursor_icon)).ok();
+                if let Some(cursor) = &cursor { cursor.set(); }
+            }
+            if let Some(ime) = output.platform_output.ime.filter(|_| window.has_input_focus()) {
+                if !text_input.is_active(&window) { text_input.start(&window); }
+                let rect = ime.cursor_rect;
+                text_input.set_rect(
+                    &window,
+                    sdl3::rect::Rect::new(
+                        (rect.left() / factor) as i32,
+                        (rect.top() / factor) as i32,
+                        (rect.width() / factor).ceil().max(1.0) as u32,
+                        (rect.height() / factor).ceil().max(1.0) as u32,
+                    ),
+                    0,
+                );
+            } else if text_input.is_active(&window) {
+                text_input.stop(&window);
+            }
+            let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+            // SAFETY: this window's context is current until its swap completes.
+            unsafe {
+                gl.clear_color(0.06, 0.07, 0.09, 1.0);
+                gl.clear(glow::COLOR_BUFFER_BIT);
+            }
+            painter.paint_and_update_textures(
+                [w, h], output.pixels_per_point, &primitives, &output.textures_delta,
+            );
+            if let Some(viewport) = output.viewport_output.get(&egui::ViewportId::ROOT) {
+                delay = delay.min(viewport.repaint_delay);
+                for command in &viewport.commands {
+                    match command {
+                        egui::ViewportCommand::Close => { closing.insert(id); }
+                        egui::ViewportCommand::Screenshot(user_data) => {
+                            input.raw.events.push(egui::Event::Screenshot {
+                                viewport_id: egui::ViewportId::ROOT,
+                                user_data: user_data.clone(),
+                                image: Arc::new(painter.read_screen_rgba([w, h])),
+                            });
+                            delay = Duration::ZERO;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            window.gl_swap_window();
+            if let Some(project) = app.project_window_request.take() {
+                selections.push((id, project));
+            }
+            data.leave(app, id);
+        }
+        // Resolve requests against the live registry after rendering. A second
+        // request in the same frame sees any window just created by the first.
+        for (source, project) in selections {
+            if closing.contains(&source) { continue; }
+            match project_selection(windows[&source].app.settings.project, project,
+                windows.iter().filter(|(id, _)| !closing.contains(id))
+                    .map(|(&id, w)| (id, w.app.settings.project))) {
+                ProjectSelection::Unchanged => {}
+                ProjectSelection::Activate(id) => {
+                    // SDL_RaiseWindow uses xdg_activation_v1 on Wayland, carrying
+                    // SDL's input serial. It requests, never forces, keyboard focus.
+                    windows.get_mut(&id).unwrap().window.raise();
+                }
+                ProjectSelection::Open(project) => {
+                    let state = windows.get_mut(&source).unwrap();
+                    data.enter(&mut state.app);
+                    match ProjectWindow::new(&video, &events,
+                        |ctx| App::project_window(ctx, &state.app, project)) {
+                        Ok(window) => { windows.insert(window.window.id(), window); }
+                        Err(error) => state.app.notice_error(error.to_string()),
+                    }
                 }
             }
         }
-        window.gl_swap_window();
-        if running && !delay.is_zero() {
+        for id in closing {
+            if let Some(mut state) = windows.remove(&id) {
+                data.enter(&mut state.app);
+                state.app.on_exit();
+                data.leave(&state.app, id);
+                // Requests keep running on the shared runtime. If the receiver
+                // closes, another window can reconcile their durable journal.
+                data.close(id);
+            }
+        }
+        if !windows.is_empty() && !delay.is_zero() {
             pending = pump.wait_event_timeout(delay);
         }
     }
-    // Closing the native window only persists drafts; it never stops services.
-    app.on_exit();
-    painter.destroy();
     drop(cursor);
     Ok(())
 }
@@ -658,6 +795,144 @@ fn system_cursor(icon: egui::CursorIcon) -> SystemCursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_windows_open_once_activate_existing_and_ignore_current_selection() {
+        let a = factory_core::ProjectId::new();
+        let b = factory_core::ProjectId::new();
+        let mut registry = std::collections::BTreeMap::from([(41, Some(a))]);
+        assert_eq!(project_selection(Some(a), a, registry.iter().map(|(&id, &p)| (id, p))),
+            ProjectSelection::Unchanged);
+        assert_eq!(project_selection(Some(a), b, registry.iter().map(|(&id, &p)| (id, p))),
+            ProjectSelection::Open(b));
+        registry.insert(72, Some(b));
+        for _ in 0..3 {
+            assert_eq!(project_selection(Some(a), b, registry.iter().map(|(&id, &p)| (id, p))),
+                ProjectSelection::Activate(72));
+            assert_eq!(registry.len(), 2);
+        }
+        registry.remove(&72);
+        assert_eq!(project_selection(Some(a), b, registry.iter().map(|(&id, &p)| (id, p))),
+            ProjectSelection::Open(b));
+    }
+
+    #[test]
+    fn project_window_selection_preserves_navigation_tabs_and_unsent_input() {
+        let mut a = crate::tests::fixture();
+        a.native_project_windows = true;
+        let project_a = a.settings.project.unwrap();
+        let project_b = factory_core::ProjectId::new();
+        let root = a.snapshot.as_ref().unwrap().commands[0].session_root();
+        a.open_session(project_a, root);
+        a.query = "window A".into();
+        a.new_task();
+        let Some(crate::dialogs::Dialog::Task(task)) = &mut a.dialog else { panic!() };
+        task.draft.prompt = "unsent in A".into();
+        let draft_id = task.id;
+        let active_tab = a.active_tab;
+        let page = a.settings.page;
+        a.select_project(Some(project_a));
+        assert_eq!(a.project_window_request, None);
+        a.select_project(Some(project_b));
+        assert_eq!(a.project_window_request.take(), Some(project_b));
+        let mut b = App::project_window(&egui::Context::default(), &a, project_b);
+        assert_eq!(a.settings.project, Some(project_a));
+        assert_eq!(a.query, "window A");
+        assert_eq!(a.settings.page, page);
+        assert_eq!(a.active_tab, active_tab);
+        assert_eq!(a.tabs.len(), 1);
+        assert!(b.tabs.is_empty());
+        assert!(b.dialog.is_none());
+        assert!(b.query.is_empty());
+        assert_eq!(b.settings.page, crate::model::Page::Overview);
+        b.query = "window B".into();
+        b.new_task();
+        let Some(crate::dialogs::Dialog::Task(task)) = &mut b.dialog else { panic!() };
+        task.draft.prompt = "unsent in B".into();
+        assert_ne!(task.id, draft_id);
+        let data = DesktopData::new(&a, 41);
+        data.enter(&mut b);
+        assert_eq!(b.query, "window B");
+        assert_eq!(b.settings.project, Some(project_b));
+        let Some(crate::dialogs::Dialog::Task(task)) = &a.dialog else { panic!() };
+        assert_eq!(task.draft.prompt, "unsent in A");
+        let Some(crate::dialogs::Dialog::Task(task)) = &b.dialog else { panic!() };
+        assert_eq!(task.draft.prompt, "unsent in B");
+        // The initial snapshot is immutable shared data; view-local updates use COW.
+        assert!(Arc::ptr_eq(a.snapshot.as_ref().unwrap(), b.snapshot.as_ref().unwrap()));
+        Arc::make_mut(b.snapshot.as_mut().unwrap()).tickets.clear();
+        assert!(!a.snapshot.as_ref().unwrap().tickets.is_empty());
+    }
+
+    #[test]
+    fn project_windows_share_settings_and_request_ids_without_retrying_peer_writes() {
+        let mut a = crate::tests::fixture();
+        let mut b = App::project_window(&egui::Context::default(), &a, factory_core::ProjectId::new());
+        let mut data = DesktopData::new(&a, 41);
+        a.settings.task_keep_open = true;
+        a.in_flight.insert(a.next_request);
+        a.next_request += 1;
+        data.leave(&a, 41);
+        data.enter(&mut b);
+        assert!(b.settings.task_keep_open);
+        assert_eq!(b.next_request, a.next_request);
+        assert_eq!(b.in_flight, a.in_flight);
+        let b_request = b.next_request;
+        b.in_flight.insert(b_request);
+        b.next_request += 1;
+        data.leave(&b, 72);
+        data.close(41);
+        data.enter(&mut b);
+        assert_eq!(b.in_flight, std::collections::BTreeSet::from([b_request]));
+        assert_eq!(data.next_request, b_request + 1);
+    }
+
+    #[test]
+    fn project_window_close_persists_input_without_chat_or_intent_lifecycle_requests() {
+        let mut app = crate::tests::fixture();
+        let snapshot = app.snapshot.clone().unwrap();
+        app.new_task();
+        let Some(crate::dialogs::Dialog::Task(task)) = &mut app.dialog else { panic!() };
+        task.draft.prompt = "keep this when closing".into();
+        let project = task.draft.project;
+        app.persist_window_drafts();
+        assert!(app.dialog.is_none());
+        assert!(app.settings.task_drafts.iter().any(|draft|
+            draft.project == project && draft.prompt == "keep this when closing"));
+        assert!(app.settings.pending.is_empty(), "closing must not cancel, delete or finish server work");
+        assert!(Arc::ptr_eq(app.snapshot.as_ref().unwrap(), &snapshot));
+    }
+
+    #[test]
+    fn project_window_events_target_only_their_sdl_id_including_close_and_focus() {
+        let mut inputs = std::collections::BTreeMap::from([
+            (41, NativeInput::default()), (72, NativeInput::default()),
+        ]);
+        let events = [
+            Event::TextInput { timestamp: 0, window_id: 72, text: "B".into() },
+            Event::DropBegin { timestamp: 0, window_id: 41 },
+            Event::Window { timestamp: 0, window_id: 72, win_event: WindowEvent::FocusGained },
+            Event::Window { timestamp: 0, window_id: 72, win_event: WindowEvent::CloseRequested },
+            Event::TextInput { timestamp: 0, window_id: 999, text: "stale".into() },
+        ];
+        let mut closed = Vec::new();
+        for event in events {
+            let id = match window_event_target(&event) {
+                WindowEventTarget::Close(id) => { closed.push(id); continue; }
+                WindowEventTarget::Input(id) => id,
+                _ => continue,
+            };
+            let Some(input) = inputs.get_mut(&id) else { continue; };
+            input.event(&event, id, 1.0);
+        }
+        assert_eq!(window_event_target(&Event::Quit { timestamp: 0 }), WindowEventTarget::Quit);
+        assert_eq!(closed, [72]);
+        assert!(inputs[&41].dragging);
+        assert!(!inputs[&72].dragging);
+        assert!(!inputs[&41].raw.events.iter().any(|e| matches!(e, egui::Event::Text(_))));
+        assert!(inputs[&72].raw.events.contains(&egui::Event::Text("B".into())));
+        assert!(inputs[&72].raw.events.contains(&egui::Event::WindowFocused(true)));
+    }
 
     fn wheel(x: f32, y: f32, direction: sdl3::mouse::MouseWheelDirection) -> Event {
         Event::MouseWheel {
