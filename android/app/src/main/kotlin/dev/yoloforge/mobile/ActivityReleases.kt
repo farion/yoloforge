@@ -383,7 +383,6 @@ internal fun MainActivity.directSession(
         transcript,
         true
     )
-    bindSessionMenu(header, live)
     if (agentActions != null) agentActions.accept(header)
     if (!agent) live.directTrash =
         iconButton(header, R.drawable.ic_trash, "Chat löschen", Runnable {
@@ -403,6 +402,7 @@ internal fun MainActivity.directSession(
         iconButton(header, R.drawable.ic_book, "Chat archivieren", Runnable {
             if (IntentFlow.directOpen(live.direct)) confirmChatArchive(id)
         })
+    bindSessionMenu(header, live)
     liveConversation = live
     live.bindState()
     live.update(flow, run, null, direct)
