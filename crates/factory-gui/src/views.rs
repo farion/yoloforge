@@ -1156,21 +1156,25 @@ impl App {
     }
 
     fn header_logo_and_status(&mut self, ui: &mut egui::Ui) {
-        let logo_size = if self.settings.sidebar_collapsed {
-            egui::vec2(36.0, 36.0 * 558.0 / 1540.0)
+        let (logo_size, logo_uri, logo_bytes) = if self.settings.sidebar_collapsed {
+            (
+                egui::Vec2::splat(36.0),
+                "bytes://yolosquarelogo.png",
+                include_bytes!("../../../assets/icons/yolosquarelogo.png").as_slice(),
+            )
         } else {
-            egui::vec2(HEADER_LOGO_HEIGHT * (1540.0 / 558.0), HEADER_LOGO_HEIGHT).round_ui()
+            (
+                egui::vec2(HEADER_LOGO_HEIGHT * (1540.0 / 558.0), HEADER_LOGO_HEIGHT).round_ui(),
+                "bytes://yoloforgelogo.png",
+                include_bytes!("../../../yoloforgelogo.png").as_slice(),
+            )
         };
         // The logo sits over the sidebar, so it can extend beside the tabs
         // without making the action row taller than the buttons.
         let logo_rect = egui::Rect::from_min_size(ui.available_rect_before_wrap().min, logo_size);
         self.header_actions(ui, ui.available_width() - logo_size.x.ceil() - 8.0);
         let logo = ui.interact(logo_rect, ui.make_persistent_id("header-logo"), egui::Sense::click());
-        egui::Image::from_bytes(
-            "bytes://yoloforgelogo.png",
-            include_bytes!("../../../yoloforgelogo.png").as_slice(),
-        )
-        .paint_at(ui, logo_rect);
+        egui::Image::from_bytes(logo_uri, logo_bytes).paint_at(ui, logo_rect);
         logo.widget_info(|| egui::WidgetInfo::labeled(
             egui::WidgetType::Button, true, crate::tr!("Zurück zur Factory"),
         ));
@@ -1180,7 +1184,10 @@ impl App {
             self.active_tab = 0;
         }
         #[cfg(test)]
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-header-logo"), logo_rect));
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::new("test-header-logo"), logo_rect);
+            d.insert_temp(egui::Id::new("test-header-logo-uri"), logo_uri);
+        });
     }
 
     fn header_tabs(&mut self, ui: &mut egui::Ui) {

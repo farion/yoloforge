@@ -14,6 +14,27 @@ fn rect(app: &App, key: impl std::hash::Hash) -> egui::Rect {
 }
 
 #[test]
+fn sidebar_rail_uses_existing_square_logo_only_when_collapsed() {
+    let mut app = fixture();
+    for collapsed in [false, true, false] {
+        app.settings.sidebar_collapsed = collapsed;
+        frame(&mut app, egui::vec2(760.0, 360.0), vec![]);
+        let uri = app.backend.context().data(|d|
+            d.get_temp::<&'static str>(egui::Id::new("test-header-logo-uri"))).unwrap();
+        let logo = rect(&app, "test-header-logo");
+        assert_eq!(uri, if collapsed { "bytes://yolosquarelogo.png" } else { "bytes://yoloforgelogo.png" });
+        if collapsed {
+            assert_eq!(logo.size(), egui::Vec2::splat(36.0));
+            assert!(logo.right() <= 56.0, "Compact logo stays above the sidebar rail");
+        } else {
+            assert!(logo.width() > logo.height(), "Expanded sidebar keeps the full wordmark");
+        }
+        assert!(rect(&app, "test-global-header").contains_rect(logo));
+        assert!(!logo.intersects(rect(&app, "test-sidebar-toggle")));
+    }
+}
+
+#[test]
 fn sidebar_rail_toggle_persists_both_widths_and_does_not_expand_on_hover() {
     let mut app = fixture();
     let size = egui::vec2(1360.0, 900.0);
