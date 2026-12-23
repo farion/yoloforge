@@ -256,13 +256,13 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
     let text_input = video.text_input();
     while !windows.is_empty() {
         let mut closing = std::collections::BTreeSet::new();
-        let mut events = pump.poll_iter();
+        let mut polled_events = pump.poll_iter();
         loop {
             let event = if pending.is_some() {
                 pending.take()
             } else {
                 let poll_profile = profiler.as_ref().and_then(|profiler| profiler.begin());
-                let event = events.next();
+                let event = polled_events.next();
                 if let Some(poll_profile) = poll_profile {
                     profiler.as_mut().unwrap().record_input(0, poll_profile.finish_as("event.poll"));
                 }
