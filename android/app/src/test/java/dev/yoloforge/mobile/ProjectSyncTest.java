@@ -12,7 +12,7 @@ public class ProjectSyncTest {
             ProjectSync.runnerCheckoutPath(project,runner));
         JSONObject checkout=new JSONObject().put("runner",runner).put("phase","local_changes");
         assertEquals(ProjectSync.Status.CHECKOUT_CHANGES,ProjectSync.runnerCheckoutStatus(checkout));
-        assertEquals(FactoryStyle.BLUE,ProjectSync.runnerCheckoutStatus(checkout).color());
+        assertEquals(FactoryStyle.AMBER,ProjectSync.runnerCheckoutStatus(checkout).color());
         checkout.put("phase","waiting").put("request",java.util.UUID.randomUUID().toString());
         assertEquals(ProjectSync.Status.CHECKOUT_WAITING,ProjectSync.runnerCheckoutStatus(checkout));
         assertEquals(R.drawable.ic_clock,ProjectSync.runnerCheckoutStatus(checkout).icon());

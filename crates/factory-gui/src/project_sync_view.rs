@@ -328,7 +328,6 @@ fn target_label(phase: wire::TargetPhase, current: bool, connected: bool, has_co
     if !connected {return crate::tr!("Warte auf Sync · GUI offline");}
     match phase {
         wire::TargetPhase::Syncing=>crate::tr!("Synchronisieren"),
-        wire::TargetPhase::LocalChanges if !current=>crate::tr!("Lokale Kopie nicht synchron"),
         wire::TargetPhase::LocalChanges=>crate::tr!("Lokale Änderungen vorhanden"),
         wire::TargetPhase::Unavailable=>crate::tr!("Warte auf Sync · Kopie nicht verfügbar"),
         wire::TargetPhase::Waiting if !current && has_commit=>crate::tr!("Warte auf Integration"),
@@ -628,6 +627,7 @@ fn runner_status(row: &Row, checkout: Option<&wire::RunnerCheckout>) -> Status {
         return Status::Syncing;
     }
     if row.pending { return Status::Queued; }
+    if checkout.request.is_some() { return Status::Queued; }
     match checkout.report.phase {
         wire::TargetPhase::Current => row.status,
         wire::TargetPhase::LocalChanges => Status::LocalChanges,
@@ -635,6 +635,23 @@ fn runner_status(row: &Row, checkout: Option<&wire::RunnerCheckout>) -> Status {
         wire::TargetPhase::Unavailable => Status::Retrying,
         wire::TargetPhase::Syncing => Status::Syncing,
     }
+}
+
+fn checkout_takeover_available(checkout: &wire::RunnerCheckout) -> bool {
+    checkout.request.is_none() && matches!(checkout.report.phase,
+        wire::TargetPhase::LocalChanges | wire::TargetPhase::Unavailable)
+}
+
+fn checkout_wait_reason(checkout: &wire::RunnerCheckout, connected: bool, head: Option<&str>) -> Option<&'static str> {
+    if checkout.request.is_some() && checkout.report.phase != wire::TargetPhase::Syncing {
+        return Some(if connected { crate::tr!("Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners.") }
+            else { crate::tr!("Übernahme eingereiht; startet nach Wiederverbindung des Runners.") });
+    }
+    if checkout.report.phase == wire::TargetPhase::Waiting {
+        return Some(if head.is_none() { crate::tr!("Wartet auf den ersten Factory-Referenzstand.") }
+            else { crate::tr!("Lokaler Stand eingereicht; wartet auf Integration in den Factory-Stand.") });
+    }
+    None
 }
 
 fn pending_write(app: &App, project: ProjectId) -> Option<&PendingWrite> {
@@ -926,20 +943,25 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
             }, |ui| {
                 if let Some(checkout) = checkout {
                     if let Some(error) = &checkout.error { ui.colored_label(RED,error); }
-                    if checkout.request.is_some() {
-                        ui.label(crate::tr!("Integration gespeichert; wartet auf den Runner."));
-                    } else if let Some(due) = checkout.report.auto_submit_at_ms.filter(|_|row.connected) {
-                        ui.label(crate::tr!("Automatische Integration in {} s",
-                            due.saturating_sub(crate::overview::now_ms()).div_ceil(1000)));
+                    if let Some(reason) = checkout_wait_reason(checkout, row.connected, state.head.as_deref()) {
+                        ui.label(reason);
+                    }
+                    if let Some(due) = checkout.report.auto_submit_at_ms.filter(|_|row.connected
+                        && checkout.request.is_none() && checkout.report.phase == wire::TargetPhase::LocalChanges) {
+                        ui.colored_label(AMBER, local_countdown(due, crate::overview::now_ms()));
                         ui.ctx().request_repaint_after(Duration::from_secs(1));
                     }
-                    let integrate = design::action_link(ui,crate::tr!("Jetzt integrieren"),design::offline(app.online)
-                        .or(checkout.request.is_some().then_some(crate::tr!("Integration bereits gespeichert."))));
+                    let label = if checkout.report.phase == wire::TargetPhase::Unavailable { crate::tr!("Übernahme erneut versuchen") }
+                        else if checkout.report.auto_submit_at_ms.is_some() { crate::tr!("Jetzt direkt übernehmen") }
+                        else { crate::tr!("Lokale Änderungen einreichen") };
+                    let integrate = if checkout_takeover_available(checkout) {
+                        design::action_link(ui,label,design::offline(app.online).or(design::pending(app.sync_details.writing)))
+                    } else { None };
                     #[cfg(test)]
                     ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-runner-checkout-integrate",checkout.runner)),
                         integrate.as_ref().map_or((egui::Rect::NOTHING,false),|link|(link.rect,link.enabled()))));
                     if integrate.is_some_and(|link|link.clicked()) {
-                        app.write(crate::tr!("Jetzt integrieren"),"POST",
+                        app.write(label,"POST",
                             format!("/v1/projects/{project}/runner-checkouts/{}/integrate",checkout.runner),
                             serde_json::json!(wire::CheckoutRequest {request_id:RequestId::new()}));
                     }
@@ -1015,9 +1037,69 @@ mod tests {
             if text.pos.y > heading.bottom() && text.galley.job.text==name)).count(),1);
         assert!(shows(&output,"index.lock already exists"));
         assert!(shows(&output,"cache repair failed"));
-        assert!(shows(&output,crate::tr!("Jetzt integrieren")));
+        assert!(shows(&output,crate::tr!("Übernahme erneut versuchen")));
         assert!(shows(&output,crate::tr!("Factory-Stand übernehmen")));
         assert!(!shows(&output,"Old checkout name"));
+    }
+
+    #[test]
+    fn local_changes_are_named_even_when_commit_differs_from_factory() {
+        assert_eq!(target_label(wire::TargetPhase::LocalChanges,false,true,true),
+            crate::tr!("Lokale Änderungen vorhanden"));
+        assert_eq!(local_countdown(301_000,1_000),crate::tr!(
+            "Lokale Änderungen – automatische Übernahme in {}, sofern keine weiteren Änderungen erfolgen.", "5:00"));
+    }
+
+    #[test]
+    fn runner_checkout_states_render_takeover_only_for_pending_local_work() {
+        for (phase, pending, connected, error, expected) in [
+            (wire::TargetPhase::Current, false, true, None, Status::Current),
+            (wire::TargetPhase::LocalChanges, false, true, None, Status::LocalChanges),
+            (wire::TargetPhase::LocalChanges, true, true, None, Status::Queued),
+            (wire::TargetPhase::Syncing, true, true, None, Status::Syncing),
+            (wire::TargetPhase::Waiting, false, true, None, Status::IntegrationWaiting),
+            (wire::TargetPhase::LocalChanges, true, false, None, Status::Offline),
+            (wire::TargetPhase::Unavailable, false, true, Some("fatal: index.lock"), Status::Retrying),
+        ] {
+            let mut app = fixture();
+            let project = app.settings.project.unwrap();
+            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.server_capabilities.push(wire::STATUS_CAPABILITY.into());
+            let runner = snapshot.runners[0].id;
+            snapshot.runners[0].connection = if connected { ConnectionState::Online } else { ConnectionState::Unreachable };
+            let head = snapshot.project_sync[&project].head.clone();
+            let checkout = wire::RunnerCheckout {
+                project, runner, seen_ms: 0, request: pending.then(RequestId::new),
+                error: error.map(str::to_owned),
+                report: wire::TargetReport { name: "Runner checkout".into(), path: "/runner/project".into(),
+                    commit: head, phase,
+                    auto_submit_at_ms: (phase == wire::TargetPhase::LocalChanges)
+                        .then(|| crate::overview::now_ms() + 300_000) },
+            };
+            let available = checkout_takeover_available(&checkout);
+            let reason = checkout_wait_reason(&checkout, connected, Some("head"));
+            let view = wire::StatusView {
+                boot_id: snapshot.boot_id, state: snapshot.project_sync.get(&project).cloned(),
+                runners: snapshot.runners.clone(), runner_checkouts: vec![checkout],
+                requires_input: false, comparison: None,
+            };
+            app.sync_status.scope = scope(&app);
+            receive_status(&mut app, project, 0, Some(view));
+            let row = rows(&app, project).into_iter().find(|row|row.id == runner).unwrap();
+            assert_eq!(row.status, expected, "{phase:?}, pending={pending}");
+            let output = frame(&mut app, egui::vec2(1440.0,1200.0), vec![]);
+            let (button, enabled) = app.backend.context().data(|d| d.get_temp::<(egui::Rect,bool)>(
+                egui::Id::new(("test-runner-checkout-integrate",runner)))).unwrap();
+            assert_eq!(enabled, available);
+            assert_eq!(button == egui::Rect::NOTHING, !available);
+            if let Some(reason) = reason { assert!(shows(&output,reason)); }
+            if let Some(error) = error { assert!(shows(&output,error)); }
+            if phase == wire::TargetPhase::LocalChanges && connected && !pending {
+                assert!(shows(&output,crate::tr!("Jetzt direkt übernehmen")));
+                assert!(shows(&output, &local_countdown(crate::overview::now_ms()+300_000,crate::overview::now_ms())));
+            }
+            assert!(!shows(&output,crate::tr!("Jetzt integrieren")));
+        }
     }
 
     #[test]

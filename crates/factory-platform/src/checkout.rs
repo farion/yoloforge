@@ -8,17 +8,32 @@ pub fn git(path: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&git_bytes(path, args)?).trim_end().to_owned())
 }
 
-fn git_bytes(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
+fn git_output(path: &Path, args: &[&str]) -> Result<std::process::Output> {
     let mut command = Command::new("git");
     for (key, _) in std::env::vars_os().filter(|(k,_)| k.to_string_lossy().starts_with("GIT_")) {
         command.env_remove(key);
     }
-    let out = command.current_dir(path).env("GIT_OPTIONAL_LOCKS", "0")
+    Ok(command.current_dir(path).env("GIT_OPTIONAL_LOCKS", "0")
         .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
-        .args(args).output()?;
+        .args(args).output()?)
+}
+
+fn git_bytes(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let out = git_output(path, args)?;
     ensure!(out.status.success(), "Git-Befehl fehlgeschlagen (git {}): {}",
         args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
     Ok(out.stdout)
+}
+
+/// Exit 1 is a negative ancestry result; all other failures are blockers.
+fn is_ancestor(path: &Path, ancestor: &str, head: &str) -> Result<bool> {
+    let out = git_output(path, &["merge-base", "--is-ancestor", ancestor, head])?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => anyhow::bail!("Git-Vergleich fehlgeschlagen: {}",
+            String::from_utf8_lossy(&out.stderr).trim()),
+    }
 }
 
 /// Content identity, not merely the porcelain filename list. No index writes,
@@ -279,9 +294,10 @@ pub fn pending_contents(path: &str, head: &str, scope: &str) -> Result<Option<u6
     use std::hash::{Hash, Hasher};
     let dirty = changes(path)?;
     let current = current(path)?;
-    let unpublished = current.as_deref().is_some_and(|oid| oid != head
-        && !awaiting_integration(path, head, Some(oid), scope).unwrap_or(false)
-        && git(Path::new(path), &["merge-base", "--is-ancestor", oid, head]).is_err());
+    let unpublished = if let Some(oid) = current.as_deref().filter(|oid| *oid != head) {
+        !awaiting_integration(path, head, Some(oid), scope)?
+            && !is_ancestor(Path::new(path), oid, head)?
+    } else { false };
     if dirty.is_none() && !unpublished { return Ok(None); }
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     current.hash(&mut hash);
@@ -410,7 +426,7 @@ pub fn acknowledge_submission(path: &str, scope: &str, oid: &str) -> Result<()> 
 pub fn awaiting_integration(path: &str, head: &str, commit: Option<&str>, scope: &str) -> Result<bool> {
     let Some(commit)=commit.filter(|commit|*commit!=head) else {return Ok(false);};
     Ok(submitted(path,scope)?.as_deref()==Some(commit) && contains(path,head)
-        && !git(Path::new(path),&["merge-base","--is-ancestor",commit,head]).is_ok())
+        && !is_ancestor(Path::new(path),commit,head)?)
 }
 pub fn bundle(path: &str, head: &str, oid: &str) -> Result<(tempfile::TempDir, PathBuf)> {
     ensure!(valid_git_oid(oid), "Ungültiger Commit");
@@ -455,6 +471,19 @@ mod tests {
         assert_eq!(std::fs::read_to_string(lock).unwrap(),"held by another writer");
         assert_eq!(std::fs::read_to_string(dir.path().join("file")).unwrap(),"local edits");
         assert_eq!(current(path).unwrap().as_deref(),Some(base.as_str()));
+    }
+
+    #[test]
+    fn missing_git_comparison_is_a_blocker_not_local_changes_or_a_quiet_deadline() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().to_str().unwrap();
+        prepare(path,"main").unwrap();
+        commit(dir.path(),"base");
+        let missing="f".repeat(40);
+        let error=pending_contents(path,&missing,"project/runner").unwrap_err().to_string();
+        assert!(error.contains("Git-Vergleich fehlgeschlagen"),"{error}");
+        assert!(error.contains("Not a valid commit name"),"{error}");
+        assert!(changes(path).unwrap().is_none());
     }
 
     #[test]

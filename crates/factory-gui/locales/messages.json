@@ -1,4 +1,9 @@
 {
+  "Übernahme erneut versuchen": ["Übernahme erneut versuchen", "Retry takeover"],
+  "Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners.": ["Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners.", "Takeover queued; waiting for the Runner's background sync."],
+  "Übernahme eingereiht; startet nach Wiederverbindung des Runners.": ["Übernahme eingereiht; startet nach Wiederverbindung des Runners.", "Takeover queued; starts when the Runner reconnects."],
+  "Wartet auf den ersten Factory-Referenzstand.": ["Wartet auf den ersten Factory-Referenzstand.", "Waiting for the first Factory reference revision."],
+  "Lokaler Stand eingereicht; wartet auf Integration in den Factory-Stand.": ["Lokaler Stand eingereicht; wartet auf Integration in den Factory-Stand.", "Local revision submitted; waiting for integration into the Factory revision."],
   "Wartet auf Runner-Verbindung": ["Wartet auf Runner-Verbindung", "Waiting for Runner connection"],
   "Lokale Änderungen": ["Lokale Änderungen", "Local changes"],
   "Synchronisiert": ["Synchronisiert", "Syncing"],

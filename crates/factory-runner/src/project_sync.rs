@@ -1502,6 +1502,15 @@ mod tests {
     }
 }
 
+async fn report_busy_checkout(client: &FactoryClient, runner: RunnerId, reg: RegistrationId,
+    project: ProjectId, mut report: wire::TargetReport) -> Result<()> {
+    report.phase=wire::TargetPhase::Unavailable;
+    report.auto_submit_at_ms=None;
+    client.runner_checkout_failure(runner,reg,project,report,
+        "Checkout-Sperre belegt; wartet auf den laufenden lokalen Sync-Vorgang. Automatischer Neuversuch folgt.".into()).await?;
+    Ok(())
+}
+
 pub(crate) async fn maintain(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path) {
     loop {
         match run(client, args, reg, journal).await {
@@ -1599,6 +1608,7 @@ async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: 
                 Ok(false)=>{
                     // A specific operation owns the checkout; retry only this
                     // outstanding attempt, never poll idle checkouts.
+                    report_busy_checkout(client,args.id,reg,id,report).await?;
                     let due=std::time::Instant::now()+std::time::Duration::from_secs(3);
                     retries.insert(id,due);
                     next_wake=Some(next_wake.map_or(due,|old:std::time::Instant|old.min(due)));
