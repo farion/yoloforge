@@ -345,6 +345,7 @@ fn advance_checkout(path: &str, head: &str, detached: bool) -> Result<(Option<St
         if git(root,&["merge-base","--is-ancestor",old,head]).is_err() {
             return Ok((Some(old.clone()),TargetPhase::LocalChanges));
         }
+        super::checkout_lock::recover(root).context("Git-Schreibzugriff blockiert (git merge --ff-only)")?;
         git(root,&["merge","--ff-only","--no-edit","--no-overwrite-ignore",head])?;
     } else {
         ensure!(branch.starts_with("refs/heads/"),"Ungültiger lokaler Branch");
@@ -353,6 +354,7 @@ fn advance_checkout(path: &str, head: &str, detached: bool) -> Result<(Option<St
         if std::fs::read_dir(root)?.any(|entry|entry.map_or(true,|e|e.file_name()!=".git")) {
             return Ok((None,TargetPhase::LocalChanges));
         }
+        super::checkout_lock::recover(root).context("Git-Schreibzugriff blockiert (git read-tree -m -u)")?;
         git(root,&["read-tree","-m","-u",head])?;
         git(root,&["update-ref",&branch,head,&"0".repeat(head.len())])?;
     }
@@ -395,6 +397,7 @@ fn commit_checkout(path: &str, head: &str, detached: bool) -> Result<String> {
     let root=checked_copy(path,head)?;
     checkout_reference(path, detached)?;
     if !git(&root,&["status","--porcelain","--untracked-files=normal"])?.is_empty() {
+        super::checkout_lock::recover(&root).context("Git-Schreibzugriff blockiert (git add --all -- .)")?;
         git(&root,&["add","--all","--","."])?;
         // Edits can be reverted between observation and staging. Never create
         // an empty commit; edits arriving after staging remain in the worktree.
@@ -465,8 +468,9 @@ mod tests {
         std::fs::write(dir.path().join("file"),"local edits").unwrap();
         let lock = dir.path().join(".git/index.lock");
         std::fs::write(&lock,"held by another writer").unwrap();
-        let error = commit_runner(path,&base).unwrap_err().to_string();
+        let error = format!("{:#}", commit_runner(path,&base).unwrap_err());
         assert!(error.contains("git add --all -- ."),"{error}");
+        assert!(error.contains("Git-Indexsperre ist noch frisch"),"{error}");
         assert!(error.contains("index.lock"),"{error}");
         assert_eq!(std::fs::read_to_string(lock).unwrap(),"held by another writer");
         assert_eq!(std::fs::read_to_string(dir.path().join("file")).unwrap(),"local edits");

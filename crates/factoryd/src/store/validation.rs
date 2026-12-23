@@ -771,9 +771,10 @@ fn stateless_reviews_use_fresh_sessions_after_approval_or_failed_continuation() 
 #[derive(Debug, PartialEq, Eq)]
 enum ReviewControllerAction { Reuse, Wait, Replace }
 
-fn review_controller_action(prepared: bool, busy: bool, orchestrator: bool) -> ReviewControllerAction {
+fn review_controller_action(prepared: bool, busy: bool, orchestrator: bool, control: Option<PauseState>) -> ReviewControllerAction {
     if orchestrator { ReviewControllerAction::Replace }
     else if busy { ReviewControllerAction::Wait }
+    else if control.is_some_and(|state| state != PauseState::Released) { ReviewControllerAction::Replace }
     else if prepared { ReviewControllerAction::Reuse }
     else { ReviewControllerAction::Replace }
 }
@@ -782,13 +783,34 @@ fn review_controller_action(prepared: bool, busy: bool, orchestrator: bool) -> R
 fn stateless_reviews_never_reserve_the_orchestrator_stream() {
     for prepared in [false, true] {
         for busy in [false, true] {
-            assert_eq!(review_controller_action(prepared, busy, true), ReviewControllerAction::Replace);
+            assert_eq!(review_controller_action(prepared, busy, true, None), ReviewControllerAction::Replace);
         }
     }
-    assert_eq!(review_controller_action(true, false, false), ReviewControllerAction::Reuse);
-    assert_eq!(review_controller_action(true, true, false), ReviewControllerAction::Wait);
-    assert_eq!(review_controller_action(false, true, false), ReviewControllerAction::Wait);
-    assert_eq!(review_controller_action(false, false, false), ReviewControllerAction::Replace);
+    assert_eq!(review_controller_action(true, false, false, None), ReviewControllerAction::Reuse);
+    assert_eq!(review_controller_action(true, true, false, None), ReviewControllerAction::Wait);
+    assert_eq!(review_controller_action(false, true, false, None), ReviewControllerAction::Wait);
+    assert_eq!(review_controller_action(false, false, false, None), ReviewControllerAction::Replace);
+}
+
+#[test]
+fn stateless_reviews_replace_idle_stopped_controllers_without_releasing_the_stop() {
+    // A previous review completed during a stop. Its retained control must not
+    // reserve the project's shared reviewer for unrelated future Intents.
+    for state in [PauseState::Requested, PauseState::HeldBeforeExecution,
+        PauseState::InterruptUnverified, PauseState::SessionInterrupted,
+        PauseState::Frozen, PauseState::ResumeRequested] {
+        for prepared in [false, true] {
+            assert_eq!(review_controller_action(prepared, false, false, Some(state)),
+                ReviewControllerAction::Replace, "{state:?}");
+            // Never replace an active reviewer while its stop is still running.
+            assert_eq!(review_controller_action(prepared, true, false, Some(state)),
+                ReviewControllerAction::Wait, "{state:?}");
+        }
+    }
+    assert_eq!(review_controller_action(true, false, false, Some(PauseState::Released)),
+        ReviewControllerAction::Reuse);
+    assert_eq!(review_controller_action(true, true, false, Some(PauseState::Released)),
+        ReviewControllerAction::Wait);
 }
 
 fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCommand, ticket: TicketId) -> Result<Option<Workstream>> {
@@ -817,7 +839,8 @@ fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCom
               EXISTS(SELECT 1 FROM orchestrators WHERE stream_id=$1)",
             params![id, owner.ownership_epoch], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
         )?;
-        match review_controller_action(prepared, busy, orchestrator) {
+        let control = super::controls::load(tx, owner.id)?.map(|control| control.state);
+        match review_controller_action(prepared, busy, orchestrator, control) {
             ReviewControllerAction::Reuse => return Ok(Some(owner)),
             ReviewControllerAction::Wait => return Ok(None),
             ReviewControllerAction::Replace => {}
@@ -826,7 +849,8 @@ fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCom
             if !super::delivery::ready(tx, ticket, "review_workspace")? { return Ok(None); }
             super::delivery::defer(tx, ticket, "review_workspace")?;
         }
-        // Remove only the mapping; any in-flight historical review stays intact.
+        // Remove only the mapping. Historical reviews and their stop/termination
+        // controls stay intact; a fresh workspace/session cannot resume them.
         tx.execute("DELETE FROM validation_controllers WHERE stream_id=$1", [&id])?;
     }
     let mut owner = Store::create_stream_in(tx, &CreateStream {

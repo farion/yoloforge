@@ -405,3 +405,4 @@ fn claude_agent_links_only_the_login_keychain_into_the_isolated_home() {
     assert!(link_login_keychain(home.path(), true, Some(user.path())).is_err());
 }
 pub mod checkout;
+mod checkout_lock;
