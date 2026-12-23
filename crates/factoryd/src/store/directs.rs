@@ -460,85 +460,6 @@ fn save(tx: &Transaction<'_>, direct: &Direct) -> Result<()> {
     super::workflow_storage::save_direct(tx, direct)
 }
 
-pub(super) fn retire_deleted_engineer_context(direct: &mut Direct, deleted: bool) -> bool {
-    if !direct.release_agent || direct.root_command_id.is_none() || !deleted { return false; }
-    reset_engineer_session(direct);
-    true
-}
-
-pub(super) fn reset_engineer_session(direct: &mut Direct) {
-    direct.root_command_id = None;
-    direct.current_command_id = None;
-    direct.decision_pending = false;
-    direct.stream_id = None;
-    direct.selection = None;
-    direct.preparation_failed = false;
-    direct.state = DirectState::Open;
-}
-
-#[test]
-fn stateless_engineer_cleanup_retires_all_old_pointers_and_refuses_deleted_context_recovery() {
-    let project = ProjectId::new();
-    let make_direct = || Direct {
-        queue_wait: None, decision_pending: true, id: CommandId::new(), reference: None,
-        project_id: project, release_agent: true, state: DirectState::Open, created_unix_ms: 10,
-        stream_id: Some(StreamId::new()),
-        selection: Some(DirectSelection { runner_id: RunnerId::new(), model: None, optional_mcps: None }),
-        root_command_id: Some(CommandId::new()), current_command_id: Some(CommandId::new()),
-        preparation_failed: false,
-    };
-    let mut historical = make_direct();
-    let mut canonical = make_direct();
-    let mut unrelated = make_direct();
-    unrelated.release_agent = false;
-    let deleted = std::collections::BTreeSet::from([
-        historical.root_command_id.unwrap(), canonical.root_command_id.unwrap(),
-    ]);
-    let old_root = historical.root_command_id.unwrap();
-    for direct in [&mut historical, &mut canonical] {
-        let identity = (direct.id, direct.project_id, direct.created_unix_ms);
-        let deleting = deleted.contains(&direct.root_command_id.unwrap());
-        assert!(retire_deleted_engineer_context(direct, deleting));
-        assert_eq!((direct.id, direct.project_id, direct.created_unix_ms), identity);
-        assert!(direct.root_command_id.is_none() && direct.current_command_id.is_none());
-        assert!(direct.stream_id.is_none() && direct.selection.is_none());
-        assert!(!direct.decision_pending);
-    }
-    assert!(!retire_deleted_engineer_context(&mut unrelated, true));
-    assert!(unrelated.root_command_id.is_some(), "ordinary chats are outside Engineer cleanup");
-
-    // Recovering an old owner mapping must not override its durable deletion
-    // receipt. This is the same retirement used before restore_context's
-    // early return for an already-populated root.
-    historical.root_command_id = Some(old_root);
-    historical.current_command_id = Some(old_root);
-    assert!(retire_deleted_engineer_context(&mut historical, deleted.contains(&old_root)));
-    assert!(historical.root_command_id.is_none() && historical.current_command_id.is_none());
-    assert!(!retire_deleted_engineer_context(&mut historical, true), "repeated cleanup is idempotent");
-
-    let mut live = make_direct();
-    assert!(!retire_deleted_engineer_context(&mut live, false));
-    assert!(live.root_command_id.is_some(), "an undeleted context must remain attached");
-}
-
-#[test]
-fn stateless_engineer_cleanup_resets_session_without_replacing_the_direct() {
-    let mut direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id: ProjectId::new(),
-        release_agent: true, state: DirectState::Archived, created_unix_ms: 10,
-        stream_id: Some(StreamId::new()),
-        selection: Some(DirectSelection { runner_id: RunnerId::new(), model: None, optional_mcps: None }),
-        root_command_id: Some(CommandId::new()),
-        current_command_id: Some(CommandId::new()), preparation_failed: true };
-    let identity = (direct.id, direct.project_id, direct.created_unix_ms);
-    reset_engineer_session(&mut direct);
-    assert_eq!((direct.id, direct.project_id, direct.created_unix_ms), identity);
-    assert!(direct.release_agent);
-    assert_eq!(direct.state, DirectState::Open);
-    assert!(direct.root_command_id.is_none() && direct.current_command_id.is_none());
-    assert!(direct.stream_id.is_none() && direct.selection.is_none());
-    assert!(!direct.preparation_failed);
-}
-
 fn stop_closed_chat(tx: &Transaction<'_>, direct: &Direct) -> Result<()> {
     let Some(stream) = direct.stream_id else { return Ok(()); };
     let commands = super::command_storage::select(tx,
@@ -1046,7 +967,6 @@ fn stateless_chat_runner_selection_uses_project_directory_without_changing_confi
         "Personal checkout mappings never affect Chat admission or execution");
     assert!(validate_chat_runner(true).is_ok());
     assert!(validate_chat_runner(false).is_err());
-    assert!(super::releases::checkout(&project, server).is_none(), "Chat paths must not change Release admission");
 }
 
 #[test]

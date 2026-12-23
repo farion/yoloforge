@@ -95,16 +95,6 @@ pub(super) fn deleting(tx: &Connection, root: CommandId) -> Result<bool> {
         [root.to_string()], |row| row.get(0))?)
 }
 
-pub(super) fn engineer_deletion(tx: &Connection, project: ProjectId) -> Result<Option<CommandId>> {
-    tx.query_row("SELECT deletion.root_id FROM project_agent_session_deletions deletion
-        JOIN command_agents a ON a.command_id=deletion.root_id
-        JOIN commands c ON c.id=a.command_id JOIN streams s ON s.id=c.stream_id
-        WHERE s.project_id=$1 AND a.role='release-agent' AND NOT deletion.complete
-        ORDER BY c.rowid LIMIT 1", [project.to_string()],
-        |r|r.get::<_,String>(0)).optional()?
-        .map(|id|id.parse().map_err(|_|StoreError::Internal)).transpose()
-}
-
 fn session_heads_sql() -> String {
     SESSION_HEADS.replace("{turns}", &TURNS.replace("{role}", ROLE))
 }

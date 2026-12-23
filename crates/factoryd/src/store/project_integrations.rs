@@ -56,8 +56,6 @@ fn stateless_terminal_merger_turns_resume_only_without_input_or_technical_blocke
     }
 }
 pub(super) const FACTORY_INTEGRATED_SQL: &str = "i.status='integrated' AND i.result_oid IS NOT NULL";
-pub(super) const REPAIR_CONFLICT_SET: &str =
-    "status='conflict',merger_command=NULL,merger_prepare=NULL,retry_after_ms=0";
 
 // Pick one ready batch per project, then rotate by submission sequence.
 // An earlier conflict, validation, upload or expired owner is not a dependency.
@@ -967,9 +965,6 @@ mod tests {
         }
         row.resolution = None;
         assert_eq!(repair_source(&row), original);
-        // An actual script-merge conflict cannot overwrite the immutable
-        // receipt or discard the exact candidate.
-        assert!(!REPAIR_CONFLICT_SET.contains("oid"));
         let migration = include_str!("../../postgres/118_integration_candidate_identity.sql");
         assert!(migration.contains("status <> 'proposed' OR resolution_oid IS NOT NULL"));
         assert!(migration.contains("status <> 'integrated' OR resolution_oid IS NULL"));

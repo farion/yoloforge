@@ -12,26 +12,6 @@ fn project(db: &Connection, id: ProjectId) -> Result<Project> {
     super::relational::load_project(db,id)
 }
 
-pub(super) fn checkout(project: &Project, runner: RunnerId) -> Option<Checkout> {
-    let binding = project.runner_bindings.get(&runner)?;
-    let path = if !binding.repository_path.is_empty() {
-        &binding.repository_path
-    } else {
-        &project.setup.as_ref()?.repository_source
-    };
-    if !(Path::new(path).is_absolute()
-        || path.as_bytes().get(1) == Some(&b':')
-        || path.starts_with("\\\\"))
-    {
-        return None;
-    }
-    Some(Checkout {
-        project: project.id,
-        branch: project.base_branch.clone(),
-        path: path.clone(),
-    })
-}
-
 fn release_checkout(project: &Project) -> Checkout {
     Checkout {
         project: project.id,
@@ -52,7 +32,6 @@ fn stateless_release_source_ignores_retired_repository_modes_and_personal_paths(
     let observed = release_checkout(&project);
     assert_eq!(observed.path, PROJECT_CHECKOUT);
     assert_eq!(observed.branch, "main");
-    assert!(checkout(&project, runner).is_none());
     project.repository = "/legacy/source".into();
     project.setup = Some(ProjectSetup {
         repository_source: "/legacy/source".into(), runner_id: runner,
@@ -864,7 +843,7 @@ mod tests {
                     id: runner,
                     name: "Runner".into(),
                     agent_ready: true,
-                    checkout: checkout(&project, runner).unwrap(),
+                    checkout: release_checkout(&project),
                     configuration: Configuration::Missing,
                 }],
             )

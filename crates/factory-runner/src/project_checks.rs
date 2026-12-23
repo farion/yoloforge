@@ -33,18 +33,6 @@ pub(crate) fn cache(root:&Path,project:ProjectId) -> Result<std::path::PathBuf> 
     Ok(path)
 }
 
-pub(crate) async fn publish_engineer(client: &FactoryClient,runner: RunnerId,reg: RegistrationId,
-    checkout: &factory_protocol::releases::Checkout,command: CommandId) -> Result<()> {
-    let checkout=checkout.clone();
-    let (project,oid,_dir,bundle)=crate::lifecycle::spawn_blocking(move || -> Result<_> {
-        let (path,oid)=crate::releases::checked_checkout(&checkout)?;
-        let (dir,bundle)=crate::project_sync::bundle(&path,&oid,None)?;
-        Ok((checkout.project,oid,dir,bundle))
-    }).await??;
-    client.publish_engineer(runner,reg,project,&wire::Publish {command,oid},&bundle).await?;
-    Ok(())
-}
-
 async fn pipe<R:AsyncRead+Unpin>(mut reader:R,sender:mpsc::Sender<Vec<u8>>) {
     let mut buffer=[0;8192];
     let mut pending=Vec::new();
