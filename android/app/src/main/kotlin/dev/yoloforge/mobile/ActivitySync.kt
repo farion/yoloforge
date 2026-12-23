@@ -135,7 +135,7 @@ internal fun MainActivity.renderProjectSync() {
             open = { localCopyDetails(project, copy) },
             autoSubmitAtMs = if (copy.isNull("auto_submit_at_ms")) null else copy.optLong("auto_submit_at_ms"))
     }
-    val runners = sync.rows.map { row ->
+    val runners = sync.rows.associate { row ->
         val messages = mutableListOf<String>()
         if (row.pending() && !row.connected()) messages.add("Reparatur gespeichert. Sie startet nach Wiederverbindung des Runners.")
         val error = IntentFlow.field(IntentFlow.child(sync.state, "blocked"), row.id())
@@ -144,13 +144,25 @@ internal fun MainActivity.renderProjectSync() {
         val repairBlocker = common ?: if (!row.supported())
             "Dieser Runner unterstützt keine bestätigte Sync-Reparatur. Bitte aktualisiere diesen Runner."
             else if (row.pending()) "Für diesen Runner ist bereits eine Reparatur eingereiht." else null
-        SyncTile(row.name(), IntentFlow.field(row.runner(), "ip").ifEmpty { "IP nicht gemeldet" },
+        row.id() to SyncTile(row.name(), IntentFlow.field(row.runner(), "ip").ifEmpty { "IP nicht gemeldet" },
             row.status(), row.applied(), sync.distance(row.applied(), sync.comparison).orEmpty(), row.status().runnerLabel(),
             messages, open = {
                 val runner = row.runner() ?: JSONObject().put("name", row.name()).put("connection", "unreachable")
                 openInfrastructureNode(Infrastructure.runner(runner, online, System.currentTimeMillis()), Runnable { projectSync() })
             }, action = if (online && repairBlocker == null && row.status() != ProjectSync.Status.CURRENT)
                 SyncAction("Factory-Stand übernehmen") { confirmSyncRepair(project, sync, listOf(row), false) } else null)
+    }.toMutableMap()
+    for (checkout in records(syncStatus.status(project)?.optJSONArray("runner_checkouts"))) {
+        val id = checkout.getString("runner")
+        val row = sync.rows.find { it.id() == id }
+        val pending = IntentFlow.field(checkout, "request").isNotEmpty()
+        val connected = row?.connected() == true
+        val commit = IntentFlow.field(checkout, "commit")
+        runners[id] = runnerCheckoutTile(runners[id], checkout, connected,
+            sync.distance(commit, sync.comparison).orEmpty(),
+            if (online && !pending) SyncAction("Jetzt integrieren") {
+                write(ProjectSync.runnerCheckoutPath(project, id), newRequest())
+            } else null)
     }
     val hasCopies = IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)
     val copiesMessage = if (sync.copiesReadFailed) "Lokale Kopien konnten nicht geladen werden. Der Abruf wird wiederholt."
@@ -158,7 +170,7 @@ internal fun MainActivity.renderProjectSync() {
         else if (copies.isEmpty()) "Keine lokale Kopie registriert." else ""
     val next = IntentFlow.field(sync.copies, "next")
     val earlier = syncStatus.targetCursor().isNotEmpty()
-    content.show(listOf(factory.title) + copies.map { it.title } + runners.map { it.title }) {
+    content.show(listOf(factory.title) + copies.map { it.title } + runners.values.map { it.title }) {
         if (sync.conflict) CollectionMessage("Widersprüchliche Projektstände. Eine Reparatur übernimmt den Factory-Stand.")
         if (sync.repairInProgress()) CollectionMessage("Sync-Reparatur läuft oder wartet auf einen Runner.")
         if (online && allBlocker == null) CollectionAction("Alle Syncprobleme beheben") {
@@ -174,23 +186,8 @@ internal fun MainActivity.renderProjectSync() {
             if (online && next.isNotEmpty()) CollectionAction("Weitere lokale Kopien") { showSyncCopiesAfter(next) }
         }
         SyncHeading("Runner")
-        for (checkout in records(syncStatus.status(project)?.optJSONArray("runner_checkouts"))) {
-            val error = IntentFlow.field(checkout, "error")
-            val pending = IntentFlow.field(checkout, "request").isNotEmpty()
-            val connected = sync.rows.any { it.id() == checkout.optString("runner") && it.connected() }
-            val status = if (!connected && error.isEmpty()) ProjectSync.Status.CHECKOUT_OFFLINE
-                else ProjectSync.runnerCheckoutStatus(checkout)
-            SyncTileScreen(SyncTile(checkout.optString("name", "Runner"), IntentFlow.field(checkout, "path"),
-                status, IntentFlow.field(checkout, "commit"), "",
-                messages = if (error.isNotEmpty()) listOf(error) else if (pending)
-                    listOf("Integration gespeichert; wartet auf den Runner.") else emptyList(),
-                autoSubmitAtMs = if (!connected || checkout.isNull("auto_submit_at_ms")) null else checkout.optLong("auto_submit_at_ms"),
-                action = if (online && !pending) SyncAction("Jetzt integrieren") {
-                    write(ProjectSync.runnerCheckoutPath(project, checkout.getString("runner")), newRequest())
-                } else null))
-        }
         if (runners.isEmpty()) CollectionMessage("Noch kein Runner für dieses Projekt bekannt.")
-        for (runner in runners) SyncTileScreen(runner)
+        for (runner in runners.values) SyncTileScreen(runner)
     }
 }
 

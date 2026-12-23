@@ -16,8 +16,8 @@ fn git_bytes(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let out = command.current_dir(path).env("GIT_OPTIONAL_LOCKS", "0")
         .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
         .args(args).output()?;
-    ensure!(out.status.success(), "Git-Arbeitskopie konnte nicht geprüft werden: {}",
-        String::from_utf8_lossy(&out.stderr).trim());
+    ensure!(out.status.success(), "Git-Befehl fehlgeschlagen (git {}): {}",
+        args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
     Ok(out.stdout)
 }
 
@@ -439,6 +439,23 @@ pub fn bundle(path: &str, head: &str, oid: &str) -> Result<(tempfile::TempDir, P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn index_lock_failure_identifies_the_write_and_preserves_the_lock_and_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+        prepare(path,"main").unwrap();
+        let base = commit(dir.path(),"base");
+        std::fs::write(dir.path().join("file"),"local edits").unwrap();
+        let lock = dir.path().join(".git/index.lock");
+        std::fs::write(&lock,"held by another writer").unwrap();
+        let error = commit_runner(path,&base).unwrap_err().to_string();
+        assert!(error.contains("git add --all -- ."),"{error}");
+        assert!(error.contains("index.lock"),"{error}");
+        assert_eq!(std::fs::read_to_string(lock).unwrap(),"held by another writer");
+        assert_eq!(std::fs::read_to_string(dir.path().join("file")).unwrap(),"local edits");
+        assert_eq!(current(path).unwrap().as_deref(),Some(base.as_str()));
+    }
 
     #[test]
     fn restart_preserves_deadline_and_identical_events_do_not_extend_it() {

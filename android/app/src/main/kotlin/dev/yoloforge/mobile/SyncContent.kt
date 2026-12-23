@@ -42,6 +42,7 @@ internal data class SyncTile(
     val open: (() -> Unit)? = null, val action: SyncAction? = null,
     val messageColor: Int = FactoryStyle.MUTED,
     val autoSubmitAtMs: Long? = null,
+    val secondaryAction: SyncAction? = null,
 ) {
     fun icon() = status.icon()
 }
@@ -90,6 +91,7 @@ internal fun SyncTileScreen(tile: SyncTile) {
             LocalCopyCountdown(due, tile.status.color())
         }
         tile.action?.let { TextButton(onClick = it.run) { Text(it.title, color = Color(FactoryStyle.BLUE)) } }
+        tile.secondaryAction?.let { TextButton(onClick = it.run) { Text(it.title, color = Color(FactoryStyle.BLUE)) } }
     }
 }
 

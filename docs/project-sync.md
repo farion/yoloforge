@@ -92,8 +92,12 @@ Rechts steht der gemeldete Commit. Die Factory ist der Referenzstand; für
 Kopien zählt die Factory die Commits beider Seiten in ihrer Git-Historie.
 Vorausliegende oder abgezweigte Stände werden nicht als bloßer Rückstand
 angezeigt. Fehlt der Factory ein Commit-Objekt, bleibt der Commit sichtbar,
-aber ohne geschätzten Abstand. Die Runner-Kachel zeigt die IP statt eines
-Pfads und öffnet beim Anklicken die normalen Runner-Details.
+aber ohne geschätzten Abstand. Die Runner-Kachel zeigt die IP und, falls
+gemeldet, den Checkout-Pfad. Anklicken öffnet die normalen Runner-Details.
+Arbeitskopie und Registrierung werden anhand der Runner-ID in genau einer
+Kachel zusammengeführt. Sie zeigt IP und Checkout-Pfad, Fehler beider Quellen
+sowie die Integrations- und Reparaturaktionen. Ein alter Checkout-Name erzeugt
+keinen zweiten Runner-Eintrag.
 
 Offline-Runner mit offenen Reparaturen und Desktop-Kopien ohne Statusmeldung
 in den letzten 30 Sekunden bleiben in den Details sichtbar. Sie verhindern
