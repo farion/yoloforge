@@ -149,7 +149,7 @@ internal fun MainActivity.renderProjectSync() {
             messages, open = {
                 val runner = row.runner() ?: JSONObject().put("name", row.name()).put("connection", "unreachable")
                 openInfrastructureNode(Infrastructure.runner(runner, online, System.currentTimeMillis()), Runnable { projectSync() })
-            }, action = if (online && repairBlocker == null && row.status() != ProjectSync.Status.CURRENT)
+            }, action = if (online && repairBlocker == null && row.status() == ProjectSync.Status.RETRYING)
                 SyncAction("Factory-Stand übernehmen") { confirmSyncRepair(project, sync, listOf(row), false) } else null)
     }.toMutableMap()
     for (checkout in records(syncStatus.status(project)?.optJSONArray("runner_checkouts"))) {
@@ -160,9 +160,9 @@ internal fun MainActivity.renderProjectSync() {
         val commit = IntentFlow.field(checkout, "commit")
         runners[id] = runnerCheckoutTile(runners[id], checkout, connected,
             sync.distance(commit, sync.comparison).orEmpty(),
-            if (online && !pending) SyncAction("Jetzt integrieren") {
+            if (online && !pending) SyncAction(runnerCheckoutTakeoverLabel(checkout)) {
                 write(ProjectSync.runnerCheckoutPath(project, id), newRequest())
-            } else null)
+            } else null, sync.head.isNotEmpty())
     }
     val hasCopies = IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)
     val copiesMessage = if (sync.copiesReadFailed) "Lokale Kopien konnten nicht geladen werden. Der Abruf wird wiederholt."

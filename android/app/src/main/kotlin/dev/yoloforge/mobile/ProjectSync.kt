@@ -28,21 +28,21 @@ internal class ProjectSync private constructor(
         LOCAL_CHANGES("Lokale Änderungen vorhanden"), LOCAL_BEHIND("Lokale Kopie nicht synchron"),
         CHECK_FAILED("Integrationsprüfung fehlgeschlagen"), INTEGRATION_WAITING("Warte auf Integration"),
         UNAVAILABLE("Lokale Kopie nicht verfügbar"),
-        CHECKOUT_WAITING("Wartet auf Factory"), CHECKOUT_CHANGES("Lokale Änderungen"),
-        CHECKOUT_OFFLINE("Wartet auf Runner-Verbindung");
+        CHECKOUT_WAITING("Warte auf Integration"), CHECKOUT_CHANGES("Lokale Änderungen vorhanden"),
+        CHECKOUT_OFFLINE("Synchronisation wartet auf Runner-Verbindung");
 
         fun runnerLabel() = if (this == OFFLINE) "Synchronisation wartet auf Runner-Verbindung" else label
         fun color(): Int = when (this) {
             CURRENT -> GREEN
-            RUNNING, CHECKOUT_WAITING, CHECKOUT_CHANGES, CHECKOUT_OFFLINE -> BLUE
+            RUNNING -> BLUE
             RETRYING, UNAVAILABLE, CHECK_FAILED -> RED
-            QUEUED, LOCAL_BEHIND, LOCAL_CHANGES, INTEGRATION_WAITING -> AMBER
+            QUEUED, LOCAL_BEHIND, LOCAL_CHANGES, INTEGRATION_WAITING, CHECKOUT_CHANGES, CHECKOUT_WAITING -> AMBER
             NEEDS_INPUT -> PURPLE
-            UNKNOWN, COPY_OFFLINE, OFFLINE -> MUTED
+            UNKNOWN, COPY_OFFLINE, OFFLINE, CHECKOUT_OFFLINE -> MUTED
         }
         fun icon() = when (this) {
             LOCAL_CHANGES, CHECKOUT_CHANGES -> R.drawable.ic_box_arrow_up
-            CHECKOUT_WAITING, CHECKOUT_OFFLINE -> R.drawable.ic_clock
+            CHECKOUT_WAITING, CHECKOUT_OFFLINE, QUEUED, INTEGRATION_WAITING -> R.drawable.ic_clock
             else -> statusIcon(color())
         }
     }
@@ -211,6 +211,7 @@ internal class ProjectSync private constructor(
             field(checkout, "phase") == "local_changes" -> Status.CHECKOUT_CHANGES
             field(checkout, "phase") == "current" -> Status.CURRENT
             field(checkout, "phase") == "syncing" -> Status.RUNNING
+            field(checkout, "phase") == "unavailable" -> Status.UNAVAILABLE
             else -> Status.CHECKOUT_WAITING
         }
 
