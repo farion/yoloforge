@@ -227,7 +227,12 @@ internal fun MainActivity.intentCard(
     ticket: JSONObject,
     preview: Boolean
 ): View {
-    val statusColor = IntentFlow.intentColor(ticket)
+    val runnerWait = flow.runnerWaitDescription(ticket)
+    val presentationState = if (runnerWait != null) IntentState.WaitingRunner else IntentFlow.state(ticket)
+    val statusColor = if (runnerWait != null)
+        if (presentationState.presentationStatus(ticket.optLong("state_changed_unix_ms"),
+                System.currentTimeMillis()) == "waiting") FactoryStyle.BLUE else FactoryStyle.AMBER
+        else IntentFlow.intentColor(ticket)
     val overview = section == Section.OVERVIEW
     val run = flow.currentRun(ticket)
     val command = flow.command(ticket)
@@ -246,12 +251,13 @@ internal fun MainActivity.intentCard(
     val state = WorkCard(
         title = MainActivity.intentTitle(ticket), reference = ticketReference(ticket),
         status = flow.status(ticket).orEmpty(), color = statusColor,
-        intentState = IntentFlow.state(ticket), stateSince = ticket.optLong("state_changed_unix_ms"),
+        intentState = presentationState, stateSince = ticket.optLong("state_changed_unix_ms"),
         description = TokenTotals.intentTooltip(snapshot, ticket, flow.statusDescription(ticket).orEmpty()),
         tokens = if (overview) "" else TokenTotals.intent(snapshot, ticket),
         preview = if (overview) "" else IntentFlow.listPreview(intentPrompt(ticket)).orEmpty(),
-        metadata = if (!overview || inlinePreview) metadata else "",
-        footer = if (overview) { if (inlinePreview) "" else metadata } else intentListFooter(ticket),
+        metadata = if (runnerWait == null && (!overview || inlinePreview)) metadata else "",
+        footer = runnerWait ?: if (overview) { if (inlinePreview) "" else metadata } else intentListFooter(ticket),
+        wrapFooter = runnerWait != null,
         compact = overview, error = if (overview) overviewDismissals.error(overviewCloseKey(ticket.optString("id"))) else null,
         milestones = intentMilestones(IntentFlow.state(ticket), flow.milestoneWorking(ticket)),
         activityRole = if (activityRun != null) IntentFlow.runRole(activityRun) else if (gitCommands.isNotEmpty()) "Git Merge" else "",

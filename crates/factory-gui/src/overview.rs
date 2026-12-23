@@ -432,6 +432,7 @@ struct Card<'a> {
     active: bool,
     working: bool,
     success: bool,
+    runner_wait: Option<String>,
 }
 
 pub(crate) fn agent_running(s: &Snapshot, command: &RunnerCommand) -> bool {
@@ -456,6 +457,7 @@ fn completed_card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
         active: false,
         working: false,
         success: true,
+        runner_wait: None,
     }
 }
 
@@ -467,18 +469,19 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
         IntentOverviewColumn::Completed => return completed_card(s, ticket),
     };
     let command = current_intent_run(s, ticket);
+    let runner_wait = crate::model::intent_runner_wait_description(s, ticket);
     let waiting = ticket.status.requires_attention()
         && (ticket.status.permits("answer") || ticket.status.permits("implement"));
     let failure = (!waiting && ticket.status.requires_attention()
         && matches!(ticket.status.tone(), "warning" | "error"))
         .then(|| task_display_status(s, ticket));
-    let command_active = ticket.status.pill_status() == "working"
+    let command_active = runner_wait.is_none() && ticket.status.pill_status() == "working"
         && !waiting && failure.is_none() && command.is_some_and(|c|
         c.state == CommandState::Accepted);
     let running = command_active && command.is_some_and(|c| agent_running(s, c));
     let analyzing = intent_analyzing(ticket) && ticket.status.pill_status() == "working";
-    Card { ticket, command, stage, waiting, failure, active: command_active || analyzing,
-        working: running || analyzing, success: false }
+    Card { ticket, command, stage, waiting, failure, active: command_active || (analyzing && runner_wait.is_none()),
+        working: (running || analyzing) && runner_wait.is_none(), success: false, runner_wait }
 }
 
 impl Card<'_> {
@@ -487,6 +490,11 @@ impl Card<'_> {
     }
 
     fn attention_at(&self, now: u64) -> FactoryAttention {
+        if self.runner_wait.is_some() {
+            return if TicketState::WaitingRunner.presentation_status(self.ticket.state_changed_unix_ms, now) == "waiting" {
+                FactoryAttention::WaitingNormal
+            } else { FactoryAttention::Waiting };
+        }
         match self.ticket.status.pill_status() {
             "error" => FactoryAttention::Blocked,
             "user" if self.ticket.status.permits("accept") => FactoryAttention::WaitingAcceptance,
@@ -500,6 +508,7 @@ impl Card<'_> {
     }
 
     fn merge_activity(&self) -> Option<&'static str> {
+        if self.runner_wait.is_some() { return None; }
         let command = self.command?;
         if command.state != CommandState::Accepted {
             return None;
@@ -527,7 +536,7 @@ impl Card<'_> {
     }
 
     fn status_gear_angle(&self, animate: bool, clock: u64) -> Option<f32> {
-        (self.ticket.status.pill_status() == "working").then(|| {
+        (self.runner_wait.is_none() && self.ticket.status.pill_status() == "working").then(|| {
             if animate {
                 (clock % 2400) as f32 / 2400.0 * std::f32::consts::TAU
             } else {
@@ -537,7 +546,9 @@ impl Card<'_> {
     }
 
     fn color(&self, _s: &Snapshot) -> Color32 {
-        crate::views::intent_wait_color(self.ticket.status, self.ticket.state_changed_unix_ms)
+        crate::views::intent_wait_color(
+            if self.runner_wait.is_some() { TicketState::WaitingRunner } else { self.ticket.status },
+            self.ticket.state_changed_unix_ms)
     }
     fn status(&self, s: &Snapshot) -> &'static str {
         task_display_status(s, self.ticket)
@@ -1248,8 +1259,17 @@ fn card_title(ui:&egui::Ui,title:String,width:f32)->std::sync::Arc<egui::Galley>
 
 fn card_height(ui: &egui::Ui, card: &Card<'_>, width: f32) -> f32 {
     let galley=card_title(ui,task_intent_text(card.ticket),width);
+    if let Some(detail) = &card.runner_wait {
+        return CARD_TITLE_TOP + galley.size().y + 6.0
+            + runner_wait_text(ui, detail, width).size().y + 30.0;
+    }
     let rows = galley.rows.len().clamp(1, 3);
     design::FLOW_CARD_SIZE.y - (3 - rows) as f32 * 16.0
+}
+
+fn runner_wait_text(ui: &egui::Ui, detail: &str, width: f32) -> std::sync::Arc<egui::Galley> {
+    ui.painter().layout(detail.to_owned(), FontId::proportional(design::FLOW_CARD_META_SIZE),
+        MUTED, (width - 2.0 * CARD_INSET).max(1.0))
 }
 
 fn card_border_color(
@@ -1373,14 +1393,18 @@ fn draw_card(
     let body_height = rect.height() - activity_height;
     let milestones = intent_milestones(s, c.ticket);
     let milestone_rect = design::IntentMilestones::rect(rect.right() - CARD_INSET, rect.bottom() - 16.0);
-    text(
+    if let Some(detail) = &c.runner_wait {
+        let title_height = card_title(ui, task_intent_text(c.ticket), card_width).size().y;
+        ui.painter().galley(at(CARD_INSET, CARD_TITLE_TOP + title_height + 6.0),
+            runner_wait_text(ui, detail, card_width), MUTED);
+    } else { text(
         ui,
         at(12.0, body_height - 23.0),
         &metadata,
         design::FLOW_CARD_META_SIZE,
         MUTED,
         if activity.is_some() { content_width } else { content_width - design::IntentMilestones::WIDTH - 8.0 },
-    );
+    ); }
     if let Some((agent, activity)) = activity {
         text(ui, at(CARD_INSET, body_height), agent, 11.0, MUTED, content_width);
         let panel = Rect::from_min_size(at(CARD_INSET, body_height + ACTIVITY_HEADER_HEIGHT),
@@ -1388,7 +1412,7 @@ fn draw_card(
         ui.painter().rect_filled(panel, 5, Color32::BLACK);
         paint_activity_lines(ui, panel, activity, activity_font());
     }
-    milestones.paint(ui, milestone_rect, animate);
+    milestones.paint(ui, milestone_rect, animate && c.runner_wait.is_none());
     let response = response.on_hover_ui(|ui| {
         let width = (ui.ctx().content_rect().width() - 24.0).clamp(64.0, 440.0);
         ui.set_width(width);
@@ -2121,6 +2145,81 @@ mod tests {
     }
 
     #[test]
+    fn unreachable_publication_runner_has_short_pill_and_full_blocker_not_git_activity() {
+        let app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let mut s = (**app.snapshot.as_ref().unwrap()).clone();
+        s.questions.clear();
+        s.tickets[0].status = TicketState::IntegrationQueued;
+        s.tickets[0].key = "YOLO-707".into();
+        s.tickets[0].state_changed_unix_ms = 1_000_000;
+        s.runners[0].name = "Windows".into();
+        s.runners[0].connection = ConnectionState::Unreachable;
+        let source = s.commands[0].id;
+        s.commands[0].state = CommandState::Succeeded;
+        let mut publication = s.commands[0].clone();
+        publication.id = CommandId::new();
+        publication.state = CommandState::Accepted;
+        let spec = publication.agent_spec.as_mut().unwrap();
+        spec.role = MERGER_ROLE.into();
+        spec.prompt = format!("{DIRECT_MERGE_PREFIX}{source}");
+        s.tickets[0].execution_command = Some(publication.id);
+        s.commands.push(publication);
+        // The transcript still belongs to the source, not the live merger.
+        assert_eq!(current_intent_run(&s, &s.tickets[0]).unwrap().id, source);
+        let tile = card(&s, &s.tickets[0]);
+        let detail = "Wartet auf Runner „Windows“ – nicht erreichbar. Review freigegeben; Integration ausstehend.";
+        assert_eq!(tile.status_label(&s), "Wartet auf Runner");
+        assert_eq!(intent_status_description(&s, &s.tickets[0]), detail);
+        assert_eq!(tile.stage, Stage::Validation);
+        assert!(!tile.active && !tile.working);
+        assert_eq!(tile.status_gear_angle(true, 300), None);
+        assert_eq!(tile.merge_activity(), None);
+        assert_eq!(tile.attention_at(1_000_001), FactoryAttention::WaitingNormal);
+        assert_eq!(tile.attention_at(1_060_000), FactoryAttention::Waiting);
+
+        for width in [240.0, 480.0] {
+            let mut bounds = Rect::NOTHING;
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    bounds = Rect::from_min_size(ui.cursor().min, egui::vec2(width, card_height(ui, &tile, width)));
+                    draw_card(ui, &s, &tile, &[], bounds, width, None, None, true, 0);
+                });
+            });
+            let text = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == detail => Some(text),
+                _ => None,
+            }).expect("full blocker is visible on the card, not only in its tooltip");
+            assert!(!text.galley.elided);
+            assert!(text.pos.x + text.galley.size().x <= bounds.right() - CARD_INSET + 0.1);
+            assert!(text.pos.y + text.galley.size().y <= bounds.bottom() - 28.0);
+            assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.job.text.contains("Git prüft die Übernahme"))));
+        }
+        let mut other = s.runners[0].clone();
+        other.id = RunnerId::new();
+        other.connection = ConnectionState::Online;
+        s.commands[0].runner_id = other.id;
+        s.commands[0].state = CommandState::Accepted;
+        s.runners.push(other);
+        assert_eq!(task_display_status(&s, &s.tickets[0]), crate::tr!("Wartet auf Runner"),
+            "a reused source session does not own the publication's placement");
+        s.commands[0].state = CommandState::Succeeded;
+        s.runners[0].connection = ConnectionState::Online;
+        assert_eq!(task_display_status(&s, &s.tickets[0]), TicketState::IntegrationQueued.label_de());
+        assert!(crate::model::intent_runner_wait_description(&s, &s.tickets[0]).is_none());
+        s.runners[0].connection = ConnectionState::Unreachable;
+        for status in [TicketState::InternalFailure, TicketState::ImplementationNeedsReply,
+            TicketState::WaitingAcceptance, TicketState::Cancelled] {
+            s.tickets[0].status = status;
+            assert_eq!(task_display_status(&s, &s.tickets[0]), status.label_de());
+        }
+        s.tickets[0].status = TicketState::IntegrationQueued;
+        s.commands[1].state = CommandState::Succeeded;
+        assert!(crate::model::intent_waiting_runner(&s, &s.tickets[0]).is_none());
+    }
+
+    #[test]
     fn publication_and_snapshot_recovery_stay_in_validation() {
         let mut snapshot = (*crate::tests::fixture().snapshot.unwrap()).clone();
         snapshot.tickets[0].status = TicketState::IntegrationQueued;
@@ -2470,7 +2569,9 @@ mod tests {
         assert_eq!(card(s, &s.tickets[0]).status_label(s), TicketState::DispatchPreparing.label_de());
         s.runners[0].opencode = OpenCodeStatus::Unavailable;
         s.runners[0].connection = ConnectionState::Unreachable;
-        assert_eq!(card(s, &s.tickets[0]).status_label(s), TicketState::DispatchPreparing.label_de());
+        assert_eq!(card(s, &s.tickets[0]).status_label(s), crate::tr!("Wartet auf Runner"));
+        assert!(!card(s, &s.tickets[0]).working);
+        assert_eq!(card(s, &s.tickets[0]).stage, Stage::Routing);
     }
 
     #[test]

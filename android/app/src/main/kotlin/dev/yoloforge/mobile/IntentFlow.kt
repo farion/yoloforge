@@ -64,6 +64,10 @@ internal class IntentFlow(snapshot: JSONObject?) {
 
     fun statusDescription(ticket: JSONObject?): String? = projectStatusDescription(ticket)
 
+    fun waitingRunner(ticket: JSONObject?): JSONObject? = projectWaitingRunner(ticket)
+
+    fun runnerWaitDescription(ticket: JSONObject?): String? = projectRunnerWaitDescription(ticket)
+
     fun command(ticket: JSONObject?): JSONObject? = projectCommand(ticket)
 
     internal fun sameStream(command: JSONObject?, ticket: JSONObject?): Boolean =

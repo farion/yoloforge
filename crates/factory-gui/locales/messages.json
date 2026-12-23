@@ -4004,6 +4004,12 @@
     "Waiting to start"
   ],
   "Git prüft die Übernahme": ["Git prüft die Übernahme", "Git is checking the integration"],
+  "Wartet auf Runner „{}“ – nicht erreichbar.": ["Wartet auf Runner „{}“ – nicht erreichbar.", "Waiting for Runner “{}” – unreachable."],
+  "Review ausstehend.": ["Review ausstehend.", "Review pending."],
+  "Ergebnissicherung ausstehend.": ["Ergebnissicherung ausstehend.", "Saving the result is pending."],
+  "Intent-Analyse ausstehend.": ["Intent-Analyse ausstehend.", "Intent analysis pending."],
+  "Ausführung ausstehend.": ["Ausführung ausstehend.", "Execution pending."],
+  "Review freigegeben; Integration ausstehend.": ["Review freigegeben; Integration ausstehend.", "Review approved; integration pending."],
   "Merger bearbeitet einen Konflikt": ["Integrator bearbeitet einen Konflikt", "Integrator is resolving a conflict"],
   "Git prüft die Lösung erneut": ["Git prüft die Lösung erneut", "Git is rechecking the resolution"],
   "Dispatching": ["Dispatching", "Dispatching"],

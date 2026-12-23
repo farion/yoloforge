@@ -220,6 +220,36 @@ pub fn runner_offline_for_command(s: &Snapshot, c: &RunnerCommand) -> bool {
         && s.runners.iter().any(|r| r.id == c.runner_id && r.connection == ConnectionState::Unreachable)
 }
 
+/// The live execution owns placement; a publication's historical source only
+/// owns the transcript. Never mistake that completed source for the merger.
+pub(crate) fn intent_waiting_runner<'a>(s: &'a Snapshot, t: &Ticket) -> Option<&'a factory_protocol::RunnerView> {
+    if !matches!(t.status.pill_status(), "working" | "technical") { return None; }
+    let live = |c: &&RunnerCommand| matches!(c.state, CommandState::Pending | CommandState::Accepted);
+    let execution = s.commands.iter().find(|c| Some(c.id) == t.execution_command).filter(live);
+    let command = execution.filter(|c| direct_merge_source(c).is_some()
+            || c.agent_spec.as_ref().is_some_and(|spec| spec.role == APPROVED_PUBLICATION_ROLE))
+        .or_else(|| current_intent_run(s, t).filter(live))
+        .or(execution)?;
+    s.runners.iter().find(|r| r.id == command.runner_id && r.connection == ConnectionState::Unreachable)
+}
+
+pub(crate) fn intent_runner_wait_description(s: &Snapshot, t: &Ticket) -> Option<String> {
+    let runner = intent_waiting_runner(s, t)?;
+    let blocker = crate::tr!("Wartet auf Runner „{}“ – nicht erreichbar.", runner.name);
+    let next = match t.status {
+        TicketState::IntegrationQueued | TicketState::IntegrationRetry | TicketState::IntegrationAgentMerge
+        | TicketState::IntegrationCheckoutBlocked | TicketState::IntegrationCheckoutResume | TicketState::TargetMainPending =>
+            crate::tr!("Review freigegeben; Integration ausstehend."),
+        TicketState::SnapshotRetry => crate::tr!("Ergebnissicherung ausstehend."),
+        _ => match t.status.overview() {
+            IntentOverviewColumn::Validation => crate::tr!("Review ausstehend."),
+            IntentOverviewColumn::Orchestrator => crate::tr!("Intent-Analyse ausstehend."),
+            _ => crate::tr!("Ausführung ausstehend."),
+        },
+    };
+    Some(format!("{blocker} {next}"))
+}
+
 /// Delivery can repoint a ticket at a separate Git or Merger run. Follow its
 /// explicit ancestry, not the latest Implementer (which may belong to another intent).
 pub(crate) fn publication_session_source<'a>(s: &'a Snapshot, mut command: &'a RunnerCommand) -> Option<&'a RunnerCommand> {
@@ -314,6 +344,7 @@ pub(crate) fn intent_status_label(status: TicketState) -> &'static str {
 
 /// Presentation only: explanations never select a state, color or action.
 pub(crate) fn intent_status_description(s: &Snapshot, t: &Ticket) -> String {
+    if let Some(detail) = intent_runner_wait_description(s, t) { return detail; }
     let detail = if t.status.permits("accept") || t.status.completed() {
         None
     } else {
@@ -346,7 +377,9 @@ pub(crate) fn intent_analyzing_state(status: TicketState) -> bool {
 
 /// User-facing Intent status shared by lists, Overview and sessions.
 pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
-    if intent_analyzing(t) && t.status.pill_status() == "working" {
+    if intent_waiting_runner(s, t).is_some() {
+        crate::tr!("Wartet auf Runner")
+    } else if intent_analyzing(t) && t.status.pill_status() == "working" {
         crate::tr!("Analysiere Intent")
     } else { task_status(s, t) }
 }

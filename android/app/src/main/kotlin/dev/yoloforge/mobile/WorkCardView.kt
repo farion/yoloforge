@@ -57,6 +57,7 @@ internal data class WorkCard(
     val tokens: String = "",
     val intentState: IntentState? = null, val stateSince: Long = 0,
     val canFixRelease: Boolean = false, val fixReleaseBlocked: String? = null,
+    val wrapFooter: Boolean = false,
 )
 
 /** Mounting/animation boundary for the existing board; all card content and actions are Compose. */
@@ -155,7 +156,7 @@ internal fun WorkCardScreen(
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(card.footer, Modifier.weight(1f), color = Color(FactoryStyle.MUTED), fontSize = 12.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            maxLines = if (card.wrapFooter) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
                         for (milestone in card.milestones) Icon(painterResource(milestone.icon), milestone.description,
                             Modifier.padding(start = 4.dp).size(14.dp).alpha(workAlpha(milestone.working)),
                             tint = Color(milestone.color))

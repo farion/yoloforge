@@ -27,6 +27,7 @@ import dev.yoloforge.mobile.IntentFlow.Companion.indexedOverviewAttention
 import dev.yoloforge.mobile.IntentFlow.Companion.intentClarification
 import dev.yoloforge.mobile.IntentFlow.Companion.intentHasBlocker
 import dev.yoloforge.mobile.IntentFlow.Companion.lifecycle
+import dev.yoloforge.mobile.IntentFlow.Companion.live
 import dev.yoloforge.mobile.IntentFlow.Companion.permits
 import dev.yoloforge.mobile.IntentFlow.Companion.phase
 import dev.yoloforge.mobile.IntentFlow.Companion.result
@@ -42,7 +43,7 @@ internal fun IntentFlow.projectIntentClarifications(ticket: JSONObject?): Mutabl
 }
 
 internal fun IntentFlow.projectMilestoneWorking(ticket: JSONObject?): Boolean {
-    return state(ticket).milestoneWorking
+    return state(ticket).milestoneWorking && waitingRunner(ticket) == null
 }
 
 internal fun IntentFlow.projectIntentBlockerDetail(ticket: JSONObject?): String {
@@ -71,6 +72,7 @@ internal fun IntentFlow.projectIntentBlockerDetail(ticket: JSONObject?): String 
 }
 
 internal fun IntentFlow.projectStatusDescription(ticket: JSONObject?): String? {
+    runnerWaitDescription(ticket)?.let { return it }
     val status: IntentState = state(ticket)
     if (status.permits("accept") || "done" == status.lifecycle) return status.explanation(true)
     var detail: String = visibleRoutingNote(ticket)
@@ -179,11 +181,41 @@ internal fun IntentFlow.projectOverviewOrder(ticket: JSONObject): Int {
 }
 
 internal fun IntentFlow.projectStatus(ticket: JSONObject?): String {
+    if (waitingRunner(ticket) != null) return "Wartet auf Runner"
     val startup = implementationStartupLabel(ticket)
     if (startup != null) return startup
     return if (analyzing(ticket) && "working" == state(ticket).pillStatus()) "Analysiere Intent" else state(
         ticket
     ).label(true)
+}
+
+internal fun IntentFlow.projectWaitingRunner(ticket: JSONObject?): JSONObject? {
+    if (state(ticket).pillStatus !in listOf("working", "technical")) return null
+    // currentRun may intentionally show the completed source's transcript
+    // while execution_command points at the live publication on another Runner.
+    val execution = find("commands", field(ticket, "execution_command"))?.takeIf { live(it) }
+    val run = execution?.takeIf { role(it) == "approved-publication"
+            || (role(it) == "merger" && field(spec(it), "prompt").startsWith("factory_direct_merge=")) }
+        ?: currentRun(ticket)?.takeIf { live(it) }
+        ?: execution
+        ?: return null
+    return runner(run)?.takeIf { field(it, "connection") == "unreachable" }
+}
+
+internal fun IntentFlow.projectRunnerWaitDescription(ticket: JSONObject?): String? {
+    val runner = waitingRunner(ticket) ?: return null
+    val next = when (state(ticket)) {
+        IntentState.IntegrationQueued, IntentState.IntegrationRetry, IntentState.IntegrationAgentMerge,
+        IntentState.IntegrationCheckoutBlocked, IntentState.IntegrationCheckoutResume, IntentState.TargetMainPending ->
+            "Review freigegeben; Integration ausstehend."
+        IntentState.SnapshotRetry -> "Ergebnissicherung ausstehend."
+        else -> when (state(ticket).column) {
+            "Validation" -> "Review ausstehend."
+            "Orchestrator" -> "Intent-Analyse ausstehend."
+            else -> "Ausführung ausstehend."
+        }
+    }
+    return "Wartet auf Runner „${field(runner, "name")}“ – nicht erreichbar. $next"
 }
 
 internal fun IntentFlow.projectOverviewAttention(project: String?): OverviewAttention? {

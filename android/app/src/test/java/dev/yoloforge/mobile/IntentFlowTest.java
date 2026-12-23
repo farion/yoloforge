@@ -10,6 +10,42 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void unreachablePublicationRunnerHasShortPillAndFullBlocker() throws Exception {
+        var source=new JSONObject().put("id","source").put("stream_id","stream")
+            .put("kind","run_agent").put("state","succeeded").put("runner_id","old")
+            .put("agent_spec",new JSONObject().put("role","implementer"));
+        var merger=new JSONObject().put("id","merge").put("stream_id","stream")
+            .put("kind","run_agent").put("state","accepted").put("runner_id","windows")
+            .put("agent_spec",new JSONObject().put("role","merger").put("prompt","factory_direct_merge=source"));
+        var runner=new JSONObject().put("id","windows").put("name","Windows").put("connection","unreachable");
+        var ticket=new JSONObject().put("id","ticket").put("status","integration_queued").put("execution_command","merge");
+        var snapshot=new JSONObject().put("commands",new JSONArray().put(source).put(merger))
+            .put("runners",new JSONArray().put(runner));
+        var flow=new IntentFlow(snapshot);
+        assertSame(source,flow.currentRun(ticket));
+        assertSame(runner,flow.waitingRunner(ticket));
+        assertEquals("Wartet auf Runner",flow.status(ticket));
+        assertEquals("Wartet auf Runner „Windows“ – nicht erreichbar. Review freigegeben; Integration ausstehend.",
+            flow.statusDescription(ticket));
+        assertEquals(IntentFlow.VALIDATION,flow.stage(ticket));
+        assertEquals("integration_queued",ticket.getString("status"));
+        source.put("state","accepted");
+        assertSame("A reused source session does not own the publication's placement",runner,flow.waitingRunner(ticket));
+        source.put("state","succeeded");
+        runner.put("connection","online");
+        assertNull(flow.waitingRunner(ticket));
+        assertEquals("Wartet auf Integration",flow.status(ticket));
+        runner.put("connection","unreachable");
+        for(var status:List.of("internal_failure","implementation_needs_reply","waiting_acceptance","cancelled")){
+            ticket.put("status",status);
+            assertNull(flow.waitingRunner(ticket));
+            assertEquals(IntentFlow.state(ticket).label(true),flow.status(ticket));
+        }
+        ticket.put("status","integration_queued");
+        merger.put("state","succeeded");
+        assertNull(flow.waitingRunner(ticket));
+    }
+
     @Test public void acceptedPromptStaysActiveUntilItsExecutionIsObserved() throws Exception {
         var direct=new JSONObject().put("state","open").put("current_command_id","old");
         var run=new JSONObject().put("id","old").put("kind","run_agent").put("state","succeeded");
