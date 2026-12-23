@@ -3025,6 +3025,49 @@ fn session_prompt_runner_failure_shows_one_toast_without_replaying_history() {
 }
 
 #[test]
+fn direct_composer_accepts_another_prompt_after_receipt_while_agent_is_working() {
+    use crate::backend::Event;
+    use factory_protocol::directs::{Direct, DirectSelection, DirectState, CAPABILITY, PROMPT_QUEUE_CAPABILITY};
+    let mut app = fixture();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.questions.clear();
+    s.server_capabilities.extend([CAPABILITY.into(), PROMPT_QUEUE_CAPABILITY.into()]);
+    let command = &mut s.commands[0];
+    command.state = CommandState::Accepted;
+    command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    let direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(),
+        reference: None, project_id: s.projects[0].id, state: DirectState::Open,
+        created_unix_ms: 1, release_agent: false, stream_id: Some(command.stream_id),
+        selection: Some(DirectSelection { runner_id: command.runner_id, model: None, optional_mcps: None }),
+        root_command_id: Some(command.session_root()), current_command_id: Some(command.id), preparation_failed: false };
+    s.directs.push(direct.clone());
+    app.open_direct(&direct);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 750.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    draw(&mut app, vec![]);
+    for prompt in ["First follow-up", "Second follow-up"] {
+        let editor = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
+        ctx.memory_mut(|mem| mem.request_focus(editor));
+        draw(&mut app, vec![egui::Event::Text(prompt.into())]);
+        assert_eq!(app.session_prompts[&direct.id].draft.prompt, prompt);
+        assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", direct.id)))), Some(true));
+        let button = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", direct.id)))).unwrap();
+        draw(&mut app, click_events(button.center()));
+        let [request] = app.settings.pending.as_slice() else { panic!("Expected one queued prompt"); };
+        assert_eq!(request.body["prompt"], prompt);
+        let request = request.id;
+        app.backend.emit_for_test(Event::Request(request, Ok(json!(direct))));
+        app.receive();
+        draw(&mut app, vec![]);
+        assert!(app.session_prompts[&direct.id].draft.prompt.is_empty());
+        assert!(app.settings.pending.is_empty());
+    }
+}
+
+#[test]
 fn direct_composer_can_send_while_workspace_is_preparing() {
     use factory_protocol::directs::{Direct, DirectSelection, DirectState, CAPABILITY, PROMPT_QUEUE_CAPABILITY};
     let mut app = fixture();
