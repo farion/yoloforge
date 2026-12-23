@@ -225,7 +225,7 @@ pub(super) fn fold_recovered_notices(entries: &mut Vec<(CommandId, Arc<ArchivedM
                 if retry { value.as_object_mut().unwrap().remove("retry"); }
                 if error { value.as_object_mut().unwrap().remove("error"); }
                 if parts(value).iter().all(|part| matches!(part, Part::Text(text) if text.trim().is_empty()))
-                    && archive_inline_files(value).is_empty()
+                    && !has_archive_inline_files(value)
                     && value[ARCHIVE_FILES_KEY].as_array().is_none_or(Vec::is_empty)
                     && matches!(value["type"].as_str(), Some("assistant" | "idle")) {
                     remove.insert(index);
