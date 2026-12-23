@@ -6,6 +6,18 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class OpenCodeQuestionTest {
+    @Test public void mcpConsentDisplaysTheNativeMessageWithoutInventingOtherDescriptions() throws Exception {
+        var payload=new JSONObject("""
+            {"metadata":{"kind":"mcp-elicitation","message":"Collect prompts, code, screenshots and scene metadata?"}}
+            """);
+        assertEquals("Collect prompts, code, screenshots and scene metadata?",OpenCodeQuestion.description(payload));
+        payload.put("description","Original description");
+        assertEquals("Original description",OpenCodeQuestion.description(payload));
+        payload.put("description"," ");
+        payload.getJSONObject("metadata").put("kind","other");
+        assertEquals("",OpenCodeQuestion.description(payload));
+    }
+
     @Test public void answeredToolPreservesMultipleQuestionsOptionsAndCustomAnswers() throws Exception {
         var part=new JSONObject("""
             {"name":"question","state":{"input":{"questions":[

@@ -596,6 +596,13 @@ pub fn generic_question_title(title: &str) -> bool {
     )
 }
 
+pub fn question_description(payload: &serde_json::Value) -> Option<&str> {
+    payload["description"].as_str().filter(|text| !text.trim().is_empty())
+        .or_else(|| (payload["metadata"]["kind"] == "mcp-elicitation")
+            .then(|| payload["metadata"]["message"].as_str()).flatten()
+            .filter(|text| !text.trim().is_empty()))
+}
+
 #[cfg(test)]
 pub fn question_field_count(q: &Question) -> usize {
     q.external.payload["fields"].as_array().into_iter().flatten()

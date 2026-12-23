@@ -194,6 +194,13 @@ internal data class OpenCodeQuestion(
     }
 
     companion object {
+        @JvmStatic fun description(payload: JSONObject): String {
+            val description = field(payload, "description")
+            if (description.isNotBlank()) return description
+            val metadata = child(payload, "metadata")
+            return if (field(metadata, "kind") == "mcp-elicitation") field(metadata, "message") else ""
+        }
+
         @JvmStatic
         fun isOpen(row: JSONObject?): Boolean {
             if (row == null || IntentFlow.factoryHandoff(row)) return false

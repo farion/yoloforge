@@ -4444,6 +4444,17 @@ impl App {
                             self.pending_chat_archive_questions.push((server, direct));
                         }
                     }
+                    if let Some(request) = self.settings.pending.iter().find(|r| r.id == id).cloned() {
+                        let composers: Vec<_> = self.session_prompts.iter()
+                            .filter(|(_, composer)| composer.draft.server == request.server
+                                && serde_json::json!(composer.id) == request.body["request_id"])
+                            .map(|(&root, _)| root).collect();
+                        for root in composers {
+                            let mut composer = self.session_prompts.remove(&root).unwrap();
+                            if composer.complete_session_prompt(&request, &result) { composer.persist(self); }
+                            self.session_prompts.insert(root, composer);
+                        }
+                    }
                     if result.is_ok() || result.as_ref().is_err_and(|e| !e.uncertain) {
                         if let Some(key) = self.settings.pending_direct_actions.remove(&id) {
                             if result.is_ok() {

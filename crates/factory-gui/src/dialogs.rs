@@ -1431,8 +1431,18 @@ impl TaskDialog {
         if let Some(saved) = app.settings.session_prompts.iter().find(|saved|
             saved.draft.server == app.server && saved.draft.requested_session == Some(root))
         {
-            composer.id = saved.id;
             composer.draft = saved.draft.clone();
+            // A draft is not an immutable submission. Only an outstanding
+            // journal entry may retain its retry identity across a restart.
+            if let Some(request) = app.settings.pending.iter().find(|request|
+                request.server == saved.draft.server && request.body["request_id"] == json!(saved.id)
+                    && request.body["prompt"].as_str() == Some(saved.draft.prompt.as_str())
+                    && request.body.get("images").unwrap_or(&json!([])) == &json!(saved.draft.images)
+                    && request.body.get("files").unwrap_or(&json!([])) == &json!(saved.draft.files))
+            {
+                composer.id = saved.id;
+                composer.request = Some(request.id);
+            }
         }
         composer
     }
@@ -1441,6 +1451,29 @@ impl TaskDialog {
         let mut composer=Self::session(app,project,CommandId(intent.0));
         composer.draft.ticket=Some(intent);
         composer
+    }
+
+    /// Admission belongs to the request lifecycle, not to the next visible
+    /// composer frame or the lifetime of the transient response cache.
+    pub(crate) fn complete_session_prompt(
+        &mut self, request: &crate::persistence::PendingWrite, result: &Result<Value, crate::backend::Failure>,
+    ) -> bool {
+        if !self.session_prompt || request.server != self.draft.server
+            || request.body["request_id"] != json!(self.id)
+            || result.as_ref().is_err_and(|error| error.uncertain) {
+            return false;
+        }
+        if result.is_ok() {
+            self.draft.prompt.clear();
+            self.draft.images.clear();
+            self.draft.files.clear();
+            self.image_keys.clear();
+            self.focused = false;
+        }
+        self.request = None;
+        self.id = RequestId::new();
+        self.dirty = true;
+        true
     }
 
     pub(crate) fn show_session_prompt(&mut self, ui: &mut egui::Ui, app: &mut App, blocked: Option<&'static str>, footer: &mut SessionPromptFooter) -> Option<u64> {
@@ -1497,26 +1530,6 @@ impl TaskDialog {
                 r.server == self.draft.server && (intent_path.as_ref()==Some(&r.path) || r.path == normal_path || r.path==idle_path || native_path.as_ref() == Some(&r.path)
                      || r.path.ends_with("/discussion-prompt") || r.path.ends_with("/implementation-prompt"))
                     && r.body["request_id"] == json!(self.id)).map(|r| r.id);
-        }
-        if let Some(id) = self.request {
-            match app.responses.get(&id) {
-                Some(Ok(_)) => {
-                    self.draft.prompt.clear();
-                    self.draft.images.clear();
-                    self.draft.files.clear();
-                    self.image_keys.clear();
-                    self.id = RequestId::new();
-                    self.request = None;
-                    self.focused = false;
-                    self.dirty = true;
-                }
-                Some(Err(error)) if !error.uncertain => {
-                    self.request = None;
-                    self.id = RequestId::new();
-                    self.dirty = true;
-                }
-                _ => {},
-            }
         }
         let mcp_submitted = self.poll_mcp_prompt(app);
         let blocked = design::offline(app.online).or(design::incompatible(incompatible)).or(design::pending(self.request.is_some() || self.mcp_prompt_check.is_some()))
