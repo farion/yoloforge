@@ -470,6 +470,22 @@ impl App {
             )
             .show(ctx, |ui| {
                 self.header_logo_and_status(ui);
+                let collapsed = self.settings.sidebar_collapsed;
+                let side_width = if collapsed { 56.0 } else { SIDEBAR_WIDTH };
+                let toggle_rect = egui::Rect::from_min_size(
+                    egui::pos2(side_width - 6.0 - design::ICON_BUTTON_SIZE,
+                        HEADER_HEIGHT - design::ICON_BUTTON_SIZE),
+                    egui::Vec2::splat(design::ICON_BUTTON_SIZE));
+                let mut toggle_ui = ui.new_child(egui::UiBuilder::new().id_salt("sidebar-toggle").max_rect(toggle_rect));
+                let toggle = design::flat_icon_button(&mut toggle_ui,
+                        if collapsed { egui_phosphor::regular::CARET_DOUBLE_RIGHT } else { egui_phosphor::regular::CARET_DOUBLE_LEFT },
+                        if collapsed { crate::tr!("Menü ausklappen") } else { crate::tr!("Menü einklappen") }, None);
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("test-sidebar-toggle"), toggle.rect));
+                if toggle.clicked() {
+                    self.settings.sidebar_collapsed = !collapsed;
+                    self.settings_dirty = true;
+                }
                 if !self.tabs.is_empty() {
                     ui.add_space(design::ICON_BUTTON_SIZE + HEADER_ROW_GAP);
                     ui.horizontal(|ui| {
@@ -491,17 +507,6 @@ impl App {
                 )
                 .show(ctx, |ui| {
                     let collapsed = self.settings.sidebar_collapsed;
-                    egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 4)).show(ui, |ui| {
-                        let toggle = design::flat_icon_button(ui,
-                            if collapsed { egui_phosphor::regular::SIDEBAR_SIMPLE } else { egui_phosphor::regular::CARET_DOUBLE_LEFT },
-                            if collapsed { crate::tr!("Menü ausklappen") } else { crate::tr!("Menü einklappen") }, None);
-                        #[cfg(test)]
-                        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-sidebar-toggle"), toggle.rect));
-                        if toggle.clicked() {
-                            self.settings.sidebar_collapsed = !collapsed;
-                            self.settings_dirty = true;
-                        }
-                    });
                     // Keep the content inset, but let scrolling and the scrollbar
                     // cover the entire panel. Moving the bar's outer gap inward
                     // preserves the width reserved for it and thus the menu layout.
@@ -541,9 +546,8 @@ impl App {
                                     self.factory_flow.animations_enabled());
                                 if selected_project != self.settings.project { self.select_project(selected_project); }
                                 let menu = ui.add_enabled_ui(self.online, |ui| {
-                                    let button = egui::Button::new(RichText::new(egui_phosphor::regular::DOTS_THREE_VERTICAL).size(20.0))
-                                        .min_size(egui::vec2(44.0, 36.0));
-                                    let response = ui.add(button);
+                                    let response = design::navigation_icon(ui, egui_phosphor::regular::DOTS_THREE_VERTICAL,
+                                        crate::tr!("Projektmenü"), false, &[], None, "");
                                     design::rail_popup(&response).show(|ui| {
                                         egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 32.0).max(0.0))
                                             .show(ui, |ui| self.project_menu(ui));
@@ -557,7 +561,7 @@ impl App {
                             } else {
                             ui.horizontal(|ui| {
                                 let width =
-                                    (ui.available_width() - 36.0 - ui.spacing().item_spacing.x)
+                                     (ui.available_width() - design::RAIL_BUTTON_SIZE.x - ui.spacing().item_spacing.x)
                                         .max(60.0);
                                 let selector = crate::project_logo::project_picker(
                                      ui, width, self.available_projects(), &mut selected_project,
@@ -569,15 +573,10 @@ impl App {
                                 }
                                 let menu = ui
                                     .add_enabled_ui(self.online, |ui| {
-                                        ui.spacing_mut().button_padding = egui::vec2(6.0, 6.0);
-                                        let button = egui::Button::new(
-                                            RichText::new(
-                                                egui_phosphor::regular::DOTS_THREE_VERTICAL,
-                                            )
-                                            .size(20.0),
-                                        ).min_size(egui::vec2(0.0, selector.rect.height()));
-                                        egui::containers::menu::MenuButton::from_button(button)
-                                            .ui(ui, |ui| self.project_menu(ui)).0
+                                        let response = design::navigation_icon(ui, egui_phosphor::regular::DOTS_THREE_VERTICAL,
+                                            crate::tr!("Projektmenü"), false, &[], None, "");
+                                        egui::Popup::menu(&response).show(|ui| self.project_menu(ui));
+                                        response
                                     })
                                     .inner;
                                 menu.widget_info(|| {
@@ -664,10 +663,9 @@ impl App {
                                                    snapshot.as_deref().and_then(|s| crate::directs::create_blocked(self, s))
                                                } else { None };
                                                let label = if page == Page::Tasks { crate::tr!("+ Intent") } else { crate::tr!("+ Chat") };
-                                               let add = design::accent_button(ui,
-                                                   egui::Button::new(RichText::new(egui_phosphor::regular::PLUS).size(20.0))
-                                                       .min_size(egui::vec2(44.0, 30.0)),
-                                                   blocked.or(action_blocked).or(design::no_project(self.settings.project.is_none())), design::primary_action_fill());
+                                                let icon = if page == Page::Sessions { egui_phosphor::regular::CHAT_CIRCLE } else { egui_phosphor::regular::LIST_CHECKS };
+                                                let add = design::navigation_action_button(ui, icon, label,
+                                                    blocked.or(action_blocked).or(design::no_project(self.settings.project.is_none())), true);
                                                add.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, add.enabled(), label));
                                                #[cfg(test)]
                                                ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-rail-add", page)), (add.rect, add.enabled())));
@@ -694,8 +692,9 @@ impl App {
                                                  self.factory_flow.animations_enabled());
                                              let reason = blocked.or(action_blocked)
                                                  .or(design::no_project(self.settings.project.is_none()));
-                                             let add = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui|
-                                                  design::navigation_action_button(ui, label, reason)).inner;
+                                              let icon = if page == Page::Sessions { egui_phosphor::regular::CHAT_CIRCLE } else { egui_phosphor::regular::LIST_CHECKS };
+                                              let add = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui|
+                                                   design::navigation_action_button(ui, icon, label, reason, false)).inner;
                                              if add.clicked() {
                                                  if page == Page::Tasks {
                                                      self.new_task();
@@ -1157,7 +1156,11 @@ impl App {
     }
 
     fn header_logo_and_status(&mut self, ui: &mut egui::Ui) {
-        let logo_size = egui::vec2(HEADER_LOGO_HEIGHT * (1540.0 / 558.0), HEADER_LOGO_HEIGHT).round_ui();
+        let logo_size = if self.settings.sidebar_collapsed {
+            egui::vec2(36.0, 36.0 * 558.0 / 1540.0)
+        } else {
+            egui::vec2(HEADER_LOGO_HEIGHT * (1540.0 / 558.0), HEADER_LOGO_HEIGHT).round_ui()
+        };
         // The logo sits over the sidebar, so it can extend beside the tabs
         // without making the action row taller than the buttons.
         let logo_rect = egui::Rect::from_min_size(ui.available_rect_before_wrap().min, logo_size);

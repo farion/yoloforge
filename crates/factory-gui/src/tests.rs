@@ -5130,9 +5130,12 @@ fn sidebar_shows_only_intent_drafts_and_working_agents() {
             let plus = action(crate::tr!("+ Intent"));
             assert!(rect.contains_rect(plus));
             assert_eq!(plus.x_range(), action(crate::tr!("+ Chat")).x_range());
-            for label in ["+ Intent", "+ Chat"] {
+            for (label, icon) in [
+                (crate::tr!("+ Intent"), egui_phosphor::regular::LIST_CHECKS),
+                (crate::tr!("+ Chat"), egui_phosphor::regular::CHAT_CIRCLE),
+            ] {
                 assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
-                    if text.galley.text() == label && action(label).contains_rect(text.visual_bounding_rect()))));
+                    if text.galley.text() == icon && action(label).contains_rect(text.visual_bounding_rect()))));
             }
             for shape in &output.shapes {
                 if let egui::Shape::Text(text) = &shape.shape {
@@ -11548,22 +11551,23 @@ fn sidebar_scrollbar_fills_panel_edges_without_moving_menu_content() {
             assert!((panel.width() - 300.0).abs() < 1.0);
             assert!((viewport.left() - panel.left()).abs() < 1.0);
             let toggle = rect("test-sidebar-toggle");
-            assert!(toggle.top() >= panel.top());
-            assert!(viewport.top() > toggle.bottom());
+            assert!(rect("test-global-header").contains_rect(toggle));
+            assert!(viewport.top() >= toggle.bottom() - 1.0);
             assert!((viewport.bottom() - panel.bottom()).abs() < 1.0);
             let (selector, menu) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(
                 egui::Id::new("test-project-controls"))).unwrap();
             assert!((selector.left() - panel.left() - 18.0).abs() < 1.0);
-            assert!((selector.height() - 36.0).abs() < 1.0);
+            assert!((selector.height() - 44.0).abs() < 1.0);
             let scroll = ctx.style().spacing.scroll;
             let reserved = if height < 900.0 {
                 scroll.bar_width + scroll.bar_inner_margin + scroll.bar_outer_margin
             } else { 0.0 };
             let selector_width = panel.width() - 36.0 - reserved
-                - 36.0 - ctx.style().spacing.item_spacing.x;
+                - 44.0 - ctx.style().spacing.item_spacing.x;
             assert!((selector.width() - selector_width).abs() < 1.0,
                 "Project selector width changed at {scale}×: {selector:?}");
-            assert!((menu.width() - 32.0).abs() < 1.0);
+            assert!((menu.width() - 44.0).abs() < 1.0);
+            assert!((menu.center().y - selector.center().y).abs() < 1.0);
             if height < 900.0 {
                 assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
                     egui::Shape::Rect(bar)

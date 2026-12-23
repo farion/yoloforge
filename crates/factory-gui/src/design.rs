@@ -1790,12 +1790,23 @@ pub(crate) enum RowIndicator {
     Status(&'static str, Color32, &'static str),
 }
 
-/// Fixed rail target. The central glyph and the two corner slots never overlap.
+pub(crate) const RAIL_BUTTON_SIZE: egui::Vec2 = egui::vec2(44.0, 44.0);
+
+/// Center the visible glyph, not the font's advance or line box.
+pub(crate) fn paint_centered_icon(ui: &egui::Ui, center: egui::Pos2, icon: &str, size: f32, color: Color32) -> egui::Rect {
+    let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(size), color);
+    let pos = center - glyph.mesh_bounds.center().to_vec2();
+    let bounds = glyph.mesh_bounds.translate(pos.to_vec2());
+    ui.painter().galley(pos, glyph, color);
+    bounds
+}
+
+/// Fixed rail target; badges are overlays and never affect its geometry.
 pub(crate) fn navigation_icon(
     ui: &mut egui::Ui, icon: &str, title: &str, selected: bool,
     counts: &[(usize, Color32)], indicator: Option<RowIndicator>, hint: &str,
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(44.0, 48.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(RAIL_BUTTON_SIZE, egui::Sense::click());
     if selected || response.hovered() || response.has_focus() {
         ui.painter().rect_filled(rect, 5, if selected { SELECTED_FILL } else { HOVER_FILL });
     }
@@ -1803,9 +1814,8 @@ pub(crate) fn navigation_icon(
         ui.painter().rect_filled(egui::Rect::from_min_size(
             rect.left_top() + egui::vec2(0.0, 10.0), egui::vec2(2.0, 28.0)), 1, crate::app::BLUE);
     }
-    let glyph = egui::Rect::from_center_size(rect.center() - egui::vec2(5.0, 0.0), egui::vec2(20.0, 20.0));
-    ui.painter().text(glyph.center(), egui::Align2::CENTER_CENTER, icon,
-        egui::FontId::proportional(20.0), if selected { Color32::WHITE } else { crate::app::MUTED });
+    let glyph = paint_centered_icon(ui, rect.center(), icon, 20.0,
+        if selected { Color32::WHITE } else { crate::app::MUTED });
     let total = counts.iter().fold(0usize, |total, (n, _)| total.saturating_add(*n));
     let badge = (total > 0).then(|| if total > 99 { "99+".into() } else { total.to_string() });
     if let Some(text) = &badge {
@@ -1939,7 +1949,7 @@ pub fn navigation_row_with_status_icon(
     .on_hover_text(status_label)
 }
 
-const NAVIGATION_ACTION_SIZE: egui::Vec2 = egui::vec2(88.0, ICON_BUTTON_SIZE);
+const NAVIGATION_ACTION_SIZE: egui::Vec2 = egui::Vec2::splat(ICON_BUTTON_SIZE);
 const NAVIGATION_TEXT_PADDING: f32 = 14.0;
 const NAVIGATION_GLYPH_WIDTH: f32 = 28.0;
 pub(crate) fn navigation_row_with_trailing_action(
@@ -2017,10 +2027,7 @@ fn navigation_row_content(
         + if activity.is_some() || status_icon.is_some() { BADGE_MIN_WIDTH + 6.0 } else { 0.0 };
     let icon_width = match icon {
         Some(RowIcon::Glyph(icon)) => {
-            ui.painter().text(
-                egui::pos2(rect.left() + 23.0, rect.center().y),
-                egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(20.0), color,
-            );
+            paint_centered_icon(ui, egui::pos2(rect.left() + 23.0, rect.center().y), icon, 20.0, color);
             NAVIGATION_GLYPH_WIDTH
         }
         Some(RowIcon::Logo(logo)) => {
@@ -2211,13 +2218,16 @@ pub(crate) fn primary_action_hover_fill() -> Color32 {
     crate::app::BLUE.gamma_multiply(0.8)
 }
 
-pub(crate) fn navigation_action_button(ui: &mut egui::Ui, label: &str, blocked: Option<&str>) -> egui::Response {
-    let response = accent_button(ui, egui::Button::new(label).min_size(NAVIGATION_ACTION_SIZE), blocked, primary_action_fill());
+pub(crate) fn navigation_action_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>, rail: bool) -> egui::Response {
+    let response = accent_button(ui, egui::Button::new(()).min_size(
+        if rail { RAIL_BUTTON_SIZE } else { NAVIGATION_ACTION_SIZE }), blocked, primary_action_fill());
+    paint_centered_icon(ui, response.rect.center(), icon, 20.0, ui.style().interact(&response).text_color());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
     #[cfg(test)]
     ui.ctx().data_mut(|data| {
         data.insert_temp(egui::Id::new(("test-navigation-action", label)), response.rect)
     });
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
 }
 
 pub fn flat_icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
@@ -2235,10 +2245,7 @@ fn icon_button_impl(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<
                 let response = ui.add(egui::Button::new(()).min_size(egui::Vec2::splat(ICON_BUTTON_SIZE)));
                 if ui.is_rect_visible(response.rect) {
                     let color = color.unwrap_or_else(|| ui.style().interact(&response).text_color());
-                    let glyph = ui.painter().layout_no_wrap(icon.into(), egui::FontId::proportional(20.0), color);
-                    // Font advance and line height don't describe the visible icon's center.
-                    let pos = response.rect.center() - glyph.mesh_bounds.center().to_vec2();
-                    ui.painter().galley(pos, glyph, color);
+                    paint_centered_icon(ui, response.rect.center(), icon, 20.0, color);
                 }
                 response
             }, blocked)

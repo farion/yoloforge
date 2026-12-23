@@ -25,6 +25,8 @@ fn sidebar_rail_toggle_persists_both_widths_and_does_not_expand_on_hover() {
         let restored: crate::persistence::Settings = serde_json::from_value(encoded).unwrap();
         assert_eq!(restored.sidebar_collapsed, collapsed);
         let toggle = rect(&app, "test-sidebar-toggle").center();
+        assert!(rect(&app, "test-global-header").contains_rect(rect(&app, "test-sidebar-toggle")));
+        assert!(!rect(&app, "test-header-logo").intersects(rect(&app, "test-sidebar-toggle")));
         frame(&mut app, size, vec![egui::Event::PointerMoved(toggle)]);
         assert_eq!(app.settings.sidebar_collapsed, collapsed);
         frame(&mut app, size, click_events(toggle));
@@ -50,7 +52,9 @@ fn sidebar_rail_navigation_and_creation_have_separate_targets() {
         let (add, enabled) = action(page);
         assert!(enabled);
         assert_eq!(nav.width(), 44.0);
-        assert_eq!(nav.height(), 48.0);
+        assert_eq!(nav.height(), 44.0);
+        assert_eq!(nav.size(), add.size());
+        assert_eq!(nav.center().x, add.center().x);
         assert!(add.top() >= nav.bottom());
         assert!(!nav.intersects(add));
         frame(&mut app, size, click_events(nav.center()));
@@ -208,7 +212,60 @@ fn sidebar_rail_badges_keep_counts_status_priority_selection_and_glyph_clear() {
     assert_eq!(status.unwrap().1, crate::app::RED);
     assert!(details.contains("120 Drafts\n2 Errors\n3 Questions"));
     assert!(details.contains("Working"));
-    assert!(glyph.top() > target.top() + 10.0);
-    assert!(glyph.right() < target.right() - 10.0);
-    assert!(glyph.bottom() < target.bottom() - 10.0);
+    assert!(target.contains_rect(glyph));
+    assert!((glyph.center() - target.center()).length() < 0.01);
+    assert_eq!(target.size(), design::RAIL_BUTTON_SIZE);
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            design::navigation_icon(ui, Page::Tasks.icon(), title, false, &[], None, "");
+        });
+    });
+    let (plain_target, plain_glyph, ..) = ctx.data(|d|
+        d.get_temp::<(egui::Rect, egui::Rect, bool, Option<String>, Option<(String, egui::Color32)>, String)>(
+            egui::Id::new(("test-rail-icon", title)))).unwrap();
+    assert_eq!(target, plain_target, "Badges must not resize or move the button");
+    assert_eq!(glyph, plain_glyph, "Badges must not move the central glyph");
+}
+
+#[test]
+fn sidebar_icons_and_creation_actions_have_centered_visible_glyphs() {
+    let mut app = fixture();
+    let size = egui::vec2(1360.0, 1500.0);
+    for collapsed in [false, true] {
+        app.settings.sidebar_collapsed = collapsed;
+        let output = frame(&mut app, size, vec![]);
+        let controls = app.backend.context().data(|d|
+            d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-project-controls"))).unwrap();
+        assert_eq!(controls.0.height(), controls.1.height());
+        assert_eq!(controls.1.size(), design::RAIL_BUTTON_SIZE);
+        if collapsed {
+            for page in [Page::Sessions, Page::Tasks, Page::Overview, Page::Releases,
+                Page::Synchronization, Page::ProjectActivity] {
+                let button = rect(&app, ("test-project-navigation", page));
+                let text = output.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == page.icon()
+                        && button.contains(text.pos + text.galley.mesh_bounds.center().to_vec2()) => Some(text),
+                    _ => None,
+                }).unwrap();
+                let center = text.pos + text.galley.mesh_bounds.center().to_vec2();
+                assert!((center - button.center()).length() < 0.01, "{page:?}");
+            }
+        }
+        for (page, icon, label) in [
+            (Page::Sessions, egui_phosphor::regular::CHAT_CIRCLE, crate::tr!("+ Chat")),
+            (Page::Tasks, egui_phosphor::regular::LIST_CHECKS, crate::tr!("+ Intent")),
+        ] {
+            let button = rect(&app, ("test-navigation-action", label));
+            let text = output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(text) if text.galley.job.text == icon
+                    && button.contains(text.pos + text.galley.mesh_bounds.center().to_vec2()) => Some(text),
+                _ => None,
+            }).expect("Creation action must paint its own semantic icon");
+            let center = text.pos + text.galley.mesh_bounds.center().to_vec2();
+            assert!((center - button.center()).length() < 0.01);
+            assert_eq!(button.width(), if collapsed { 44.0 } else { 36.0 });
+            let nav = rect(&app, ("test-project-navigation", page));
+            assert!(!nav.intersects(button) || !collapsed);
+        }
+    }
 }

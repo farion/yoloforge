@@ -1,6 +1,6 @@
 //! Optional project artwork: bounded raster upload, retained form draft and square display.
 use crate::design;
-use egui::{AtomExt, Rect, Response, Ui};
+use egui::{Rect, Response, Ui};
 use factory_core::{Project, ProjectId, ProjectLogo, PROJECT_LOGO_SIDE};
 use serde_json::{json, Value};
 use std::{
@@ -245,7 +245,7 @@ pub(crate) fn rail_picker(
 ) -> Response {
     let project = projects.iter().find(|p| Some(p.id) == *selected);
     let title = crate::tr!("Projekt wechseln: {}", project.map_or(crate::tr!("Projekt auswählen"), |p| p.name.as_str()));
-    let (rect, trigger) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::click());
+    let (rect, trigger) = ui.allocate_exact_size(design::RAIL_BUTTON_SIZE, egui::Sense::click());
     if trigger.hovered() || trigger.has_focus() {
         ui.painter().rect_filled(rect, 5, design::HOVER_FILL);
     }
@@ -307,17 +307,23 @@ pub(crate) fn project_picker(
         .max(viewport.bottom() - anchor - ui.spacing().interact_size.y);
     let project = projects.iter().find(|p| Some(p.id) == *selected);
     let title = project.map_or_else(|| crate::tr!("Projekt auswählen"), |p| p.name.as_str());
-    let logo = project.and_then(|p| p.logo.as_ref())
-        .and_then(|logo| image_widget(ui.ctx(), logo, 24.0));
-    let text = title.atom_shrink(true);
-    let button = match logo {
-        Some(logo) => egui::Button::new((logo, text)),
-        None => egui::Button::new(text),
-    };
-    let size = egui::vec2(width, ui.spacing().interact_size.y);
+    let size = egui::vec2(width, design::RAIL_BUTTON_SIZE.y);
     let trigger = ui.allocate_ui(size, |ui| {
-        ui.add(button.right_text(egui_phosphor::regular::CARET_DOWN).min_size(size).truncate())
+        ui.add(egui::Button::new(()).min_size(size))
     }).inner.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(title);
+    if ui.is_rect_visible(trigger.rect) {
+        let rect = trigger.rect;
+        paint_tile(ui, Rect::from_center_size(
+            egui::pos2(rect.left() + 24.0, rect.center().y), egui::vec2(24.0, 24.0)), project);
+        let color = ui.style().interact(&trigger).text_color();
+        let text = ui.painter().layout_job(design::elided_text_job(
+            title.into(), egui::FontId::proportional(16.0), color, (rect.width() - 76.0).max(1.0), 1));
+        ui.painter().galley(
+            egui::pos2(rect.left() + 44.0, rect.center().y - text.mesh_bounds.center().y), text, color);
+        design::paint_centered_icon(ui, egui::pos2(rect.right() - 18.0, rect.center().y),
+            egui_phosphor::regular::CARET_DOWN, 20.0, color);
+    }
+    trigger.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, trigger.enabled(), title));
     egui::Popup::menu(&trigger)
         .width(trigger.rect.width())
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
