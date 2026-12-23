@@ -128,7 +128,7 @@ internal fun MainActivity.inlineQuestion(question: JSONObject, target: LinearLay
         }
     }
     sectionLabel(fields, payload.optString("title", payload.optString("action", "Rückfrage")))
-    val description = IntentFlow.field(payload, "description")
+    val description = OpenCodeQuestion.description(payload)
     if (!description.isEmpty()) collectionContent(fields, listOf(description)) { IntentLiteralScreen(description) }
     val note = IntentFlow.field(question, "orchestration_note")
     if (!note.isEmpty()) collectionContent(fields, listOf(note)) { IntentLiteralScreen(note, FactoryStyle.MUTED) }

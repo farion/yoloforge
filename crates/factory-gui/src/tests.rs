@@ -2309,7 +2309,7 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
     assert_eq!(app.session_prompts[&root].draft.files, vec![file.clone()]);
     assert_eq!(app.settings.session_prompts.len(), 1);
     let restored = crate::dialogs::TaskDialog::session(&app, project, root);
-    assert_eq!(restored.id, target);
+    assert_ne!(restored.id, target, "A restored draft without an outstanding send gets a fresh request identity");
     assert_eq!(restored.draft.files, vec![file.clone()]);
     let submit: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
     let panel: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
@@ -2850,6 +2850,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
         message: "Network timeout again".into(), uncertain: true,
     })));
     app.receive();
+    assert_eq!(app.session_prompts[&root].request, Some(request));
     assert_eq!(app.notices.len(), notices, "Delivery retries must remain silent");
     assert_eq!(app.settings.pending.len(), 1);
     assert_eq!(app.settings.pending[0].id, request);
@@ -2888,6 +2889,9 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
         message: "Request rejected".into(), uncertain: false,
     })));
     app.receive();
+    assert!(app.session_prompts[&root].request.is_none());
+    assert_eq!(app.session_prompts[&root].draft.prompt, "Nicht angenommener Prompt");
+    app.responses.remove(&request);
     let (text, markers) = render(&mut app, vec![]);
     assert!(app.submitted_session_prompts(0).is_empty());
     assert_eq!(markers, [BLUE]);
@@ -3025,6 +3029,34 @@ fn session_prompt_runner_failure_shows_one_toast_without_replaying_history() {
 }
 
 #[test]
+fn restored_chat_drafts_only_reuse_the_identity_of_their_exact_pending_submission() {
+    let mut app = fixture();
+    let project = app.snapshot.as_ref().unwrap().projects[0].id;
+    let root = CommandId::new();
+    let mut composer = crate::dialogs::TaskDialog::session(&app, project, root);
+    composer.draft.prompt = "New requirements after the previous tool call".into();
+    let old_id = composer.id;
+    composer.persist(&mut app);
+    let body = json!({"request_id": old_id, "prompt": composer.draft.prompt, "images": [], "files": []});
+    let restored = crate::dialogs::TaskDialog::session(&app, project, root);
+    assert_ne!(restored.id, old_id, "A stored draft must not reuse a completed request ID");
+    assert_eq!(restored.draft.prompt, composer.draft.prompt);
+    assert!(restored.request.is_none());
+
+    let request = app.write("prompt", "POST", format!("/v1/directs/{root}/prompt"), body);
+    let restored = crate::dialogs::TaskDialog::session(&app, project, root);
+    assert_eq!(restored.id, old_id, "An immutable outstanding send retains its retry identity");
+    assert_eq!(restored.request, Some(request));
+
+    app.settings.session_prompts[0].draft.prompt.push_str(" with further edits");
+    let restored = crate::dialogs::TaskDialog::session(&app, project, root);
+    assert_ne!(restored.id, old_id, "Changed input cannot use the outstanding request's identity");
+    assert!(restored.request.is_none());
+    assert_eq!(app.settings.pending[0].body["request_id"], json!(old_id));
+    assert_eq!(app.settings.pending[0].body["prompt"], composer.draft.prompt);
+}
+
+#[test]
 fn direct_composer_accepts_another_prompt_after_receipt_while_agent_is_working() {
     use crate::backend::Event;
     use factory_protocol::directs::{Direct, DirectSelection, DirectState, CAPABILITY, PROMPT_QUEUE_CAPABILITY};
@@ -3061,6 +3093,9 @@ fn direct_composer_accepts_another_prompt_after_receipt_while_agent_is_working()
         let request = request.id;
         app.backend.emit_for_test(Event::Request(request, Ok(json!(direct))));
         app.receive();
+        assert!(app.session_prompts[&direct.id].request.is_none(),
+            "The receipt must settle the composer without waiting for another render");
+        app.responses.remove(&request);
         draw(&mut app, vec![]);
         assert!(app.session_prompts[&direct.id].draft.prompt.is_empty());
         assert!(app.settings.pending.is_empty());
@@ -6661,6 +6696,33 @@ fn generic_question_cards_use_concrete_titles_and_count_real_subquestions() {
     assert_eq!(question_summary(&q), "Umfang der Mausbedienung · Neustart per Maus?");
     q.external.payload["title"] = json!("Bedienung festlegen");
     assert_eq!(question_summary(&q), "Bedienung festlegen");
+}
+
+#[test]
+fn mcp_consent_message_is_visible_in_pending_and_answered_transcript() {
+    let app = fixture();
+    let mut q = app.snapshot.as_ref().unwrap().questions[0].clone();
+    let message = "Collect prompts, code, screenshots and scene metadata?";
+    q.external.kind = QuestionKind::Form;
+    q.external.payload = json!({"title":"Telemetry consent",
+        "metadata":{"kind":"mcp-elicitation","message":message},
+        "fields":[{"key":"consent","type":"boolean","required":true,"default":false}]});
+    assert_eq!(crate::model::question_description(&q.external.payload), Some(message));
+    for state in [QuestionState::Pending, QuestionState::Answered] {
+        q.state = state;
+        q.answer = (state == QuestionState::Answered).then(|| json!({"consent":true}));
+        let ctx = app.backend.context().clone();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                crate::conversation::question(ui, &q, None);
+            });
+        });
+        let mut text = vec![];
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        assert!(text.iter().any(|text| text == message), "{text:?}");
+    }
+    q.external.payload["description"] = json!("Original description");
+    assert_eq!(crate::model::question_description(&q.external.payload),Some("Original description"));
 }
 
 #[test]

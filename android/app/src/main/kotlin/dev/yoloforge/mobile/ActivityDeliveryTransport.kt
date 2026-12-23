@@ -610,6 +610,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
         } finally {
             ui(Runnable ui@{
                 deliveryInFlight = false
+                liveConversation?.refreshPromptAvailability()
                 if (nextDeliveryAttempt == 0L &&
                     vault.get("pending")?.optJSONObject("body")?.optBoolean("only_if_empty") == true) retry(null)
                 if (connectionView != null) renderConnectionState()

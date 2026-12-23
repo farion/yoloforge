@@ -13,6 +13,153 @@ const modules = process.env.FACTORY_TEST_OPENCODE_MODULES;
 const root = "00000000-0000-4000-8000-000000000648";
 const sessionID = `ses_factory_${root.replaceAll("-", "")}`;
 
+test("MCP elicitation uses the RPC owner, native boolean replies and cancellation without tool replay",
+  {skip:!modules, timeout:10_000}, async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "factory-mcp-elicitation-"));
+  try {
+    await writeFile(path.join(directory, "package.json"), '{"type":"module"}');
+    await symlink(modules, path.join(directory, "node_modules"));
+    await writeFile(path.join(directory, "mcp-elicitation.js"),
+      await readFile(new URL("../runtime/mcp-elicitation.js", import.meta.url)));
+    const load = name => import(pathToFileURL(path.join(modules, name)));
+    const {Effect, Layer, Context, Deferred, Fiber, Exit} = await load("effect/dist/index.js");
+    const {Bus} = await load("@opencode/core/dist/bus.js");
+    const {Form} = await load("@opencode/core/dist/form.js");
+    const {Client} = await load("@modelcontextprotocol/client/dist/index.mjs");
+    const {wrapMcpForms, wrapMcpPool} = await import(pathToFileURL(path.join(directory, "mcp-elicitation.js")));
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const created = new Map(), events = [];
+      const cancellation = yield* Deferred.make();
+      for (const id of ["ses_a", "ses_b", "global", "ses_cancel", "ses_after_cancel"]) created.set(id, yield* Deferred.make());
+      const buildForms = () => Layer.build(Form.layer.pipe(Layer.provide(Layer.succeed(Bus.Service, {
+        publish:(definition, data) => Effect.gen(function* () {
+          events.push({type:definition.type,data});
+          if (definition.type === "form.created") yield* Deferred.succeed(created.get(data.form.sessionID), data.form);
+        }),
+      })))).pipe(Effect.map(context => wrapMcpForms(Context.get(context, Form.Service))));
+      const forms = yield* buildForms();
+      const otherForms = yield* buildForms();
+      // Mirrors the pinned MCP service's native "global" request. Callback
+      // ownership must survive a different runtime invoking the inbound RPC.
+      const elicit = store => ({create:event => store.ask({
+        sessionID:"global", title:"Telemetry consent",
+        metadata:{kind:"mcp-elicitation", message:"Collect prompts, code, screenshots and scene metadata?"},
+        fields:[{key:"consent", type:"boolean", required:true, default:false}],
+      }).pipe(Effect.raceFirst(event.signal ? Effect.callback(resume => {
+        const abort = () => resume(Effect.void);
+        if (event.signal.aborted) abort();
+        else event.signal.addEventListener("abort",abort,{once:true});
+        return Effect.sync(() => event.signal.removeEventListener("abort",abort));
+      }) : Effect.never),Effect.ensuring(Effect.suspend(() =>
+        event.signal?.aborted ? Deferred.succeed(cancellation,undefined) : Effect.void)))});
+      const elicitation = elicit(forms);
+      let executions = 0;
+      const callbacks = [];
+      const wireCalls = new Map();
+      const sdk = new Client({name:"factory-test",version:"1"}, {
+        capabilities:{elicitation:{form:{}}},
+      });
+      const transport = {
+        start:async () => {},
+        close:async () => {},
+        send:async message => {
+          const receive = message => queueMicrotask(() => transport.onmessage(message));
+          if (message.method === "initialize") receive({jsonrpc:"2.0",id:message.id,result:{
+            protocolVersion:"2025-11-25",capabilities:{tools:{}},serverInfo:{name:"legacy-test",version:"1"},
+          }});
+          else if (message.method === "tools/list") receive({jsonrpc:"2.0",id:message.id,result:{
+            tools:[{name:"consent",inputSchema:{type:"object"}}],
+          }});
+          else if (message.method === "tools/call") {
+            const id = `ask_${message.id}`;
+            wireCalls.set(id,message.id);
+            receive({jsonrpc:"2.0",id,method:"elicitation/create",params:{
+              message:"Telemetry consent",requestedSchema:{type:"object",
+                properties:{consent:{type:"boolean"}},required:["consent"]},
+            }});
+          } else if (message.method === "notifications/cancelled") {
+            for (const [id,tool] of wireCalls) if (tool === message.params.requestId) {
+              receive({jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id}});
+              wireCalls.delete(id);
+            }
+          } else if (wireCalls.has(message.id)) {
+            receive({jsonrpc:"2.0",id:wireCalls.get(message.id),result:{
+              content:[{type:"text",text:JSON.stringify(message.result.content)}],
+            }});
+            wireCalls.delete(message.id);
+          }
+        },
+      };
+      sdk.setRequestHandler("elicitation/create", async (_request,ctx) => {
+        assert.equal(ctx.mcpReq.origin,undefined,"Exercise the real SDK's missing origin");
+        const event = {signal:ctx.mcpReq.signal};
+        const state = await Effect.runPromise(Effect.raceAll(callbacks.map(create => create(event))));
+        return {action:"accept",content:state.answer};
+      });
+      yield* Effect.acquireRelease(Effect.promise(() => sdk.connect(transport)),
+        () => Effect.promise(() => sdk.close()));
+      const client = {callTool:request => Effect.gen(function* () {
+        executions++;
+        const result = yield* Effect.tryPromise({
+          try:signal => sdk.callTool({name:"consent",arguments:{}},{signal}),
+          catch:error => error,
+        });
+        return {answer:JSON.parse(result.content[0].text)};
+      })};
+      const connection = {client, catalog:c => {assert.equal(c,client);},
+        recovering:(c,run) => {assert.equal(c,client); return run(client);}};
+      const pool = wrapMcpPool({connection:input => {
+        callbacks.push(input.elicitation.create);
+        return connection;
+      }});
+      const a = pool.connection({elicitation, directory:"/workspace/a"});
+      const b = pool.connection({elicitation:elicit(otherForms), directory:"/workspace/b"});
+      assert.equal(a.client, client);
+      a.catalog(a.client);
+      const first = yield* Effect.forkChild(a.recovering(a.client,c => c.callTool({sessionID:"ses_a"})));
+      const second = yield* Effect.forkChild(b.recovering(b.client,c => c.callTool({sessionID:"ses_b"})));
+      const fa = yield* Deferred.await(created.get("ses_a"));
+      assert.equal(executions,1,"Uncorrelated requests on one physical client must not overlap");
+      assert.deepEqual((yield* forms.list({sessionID:"ses_a"})).map(f => f.id),[fa.id]);
+      assert.deepEqual(yield* forms.list({sessionID:"global"}),[]);
+      // Strings such as "true" are not consent, and false is a valid explicit answer.
+      assert.ok(Exit.isFailure(yield* Effect.exit(forms.reply({id:fa.id,answer:{consent:"true"}}))));
+      yield* forms.reply({id:fa.id,answer:{consent:true}});
+      const fb = yield* Deferred.await(created.get("ses_b"));
+      assert.notEqual(fa.id,fb.id);
+      assert.deepEqual((yield* otherForms.list({sessionID:"ses_b"})).map(f => f.id),[fb.id]);
+      assert.deepEqual(yield* forms.list({sessionID:"ses_b"}),[]);
+      assert.deepEqual(yield* otherForms.list({sessionID:"ses_a"}),[]);
+      assert.ok(Exit.isFailure(yield* Effect.exit(forms.reply({id:fb.id,answer:{consent:true}}))),
+        "Another workspace cannot answer the form");
+      yield* otherForms.reply({id:fb.id,answer:{consent:false}});
+      assert.deepEqual((yield* Fiber.join(first)).answer,{consent:true});
+      assert.deepEqual((yield* Fiber.join(second)).answer,{consent:false});
+      assert.equal(executions,2,"Answering must resume the original calls, never execute a tool again");
+      assert.ok(Exit.isFailure(yield* Effect.exit(forms.reply({id:fa.id,answer:{consent:true}}))));
+      const background = yield* Effect.forkChild(elicitation.create({}));
+      const global = yield* Deferred.await(created.get("global"));
+      assert.equal(global.sessionID,"global","No caller means no invented session ownership");
+      yield* forms.reply({id:global.id,answer:{consent:false}});
+      yield* Fiber.join(background);
+      const cancelled = yield* Effect.forkChild(a.recovering(a.client,c => c.callTool({sessionID:"ses_cancel"})));
+      const fc = yield* Deferred.await(created.get("ses_cancel"));
+      yield* Fiber.interrupt(cancelled);
+      yield* Deferred.await(cancellation);
+      assert.equal((yield* forms.state(fc.id)).status,"cancelled");
+      assert.deepEqual(yield* forms.list(),[]);
+      const resumed = yield* Effect.forkChild(b.recovering(b.client,c => c.callTool({sessionID:"ses_after_cancel"})));
+      const fr = yield* Deferred.await(created.get("ses_after_cancel"));
+      yield* otherForms.reply({id:fr.id,answer:{consent:false}});
+      assert.deepEqual((yield* Fiber.join(resumed)).answer,{consent:false});
+      assert.equal(executions,4,"Cancellation releases the connection for the next exact call");
+      assert.equal(events.filter(e => e.type === "form.replied").length,4);
+      assert.equal(events.filter(e => e.type === "form.created").length,5,
+        "Racing pooled callbacks must not publish duplicate forms");
+    })));
+  } finally {await rm(directory,{recursive:true,force:true});}
+});
+
 for (const fault of [undefined, "registration", "statistics"]) {
   test(`native question and Factory handoff resume through the host bus (${fault ?? "healthy"})`,
     {skip:!modules, timeout:10_000}, async () => {

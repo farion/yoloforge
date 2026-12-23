@@ -1255,8 +1255,7 @@ pub(crate) fn question_with_composer(ui: &mut egui::Ui, question: &Question, app
         let permission = question.external.kind == QuestionKind::Permission;
         let title = payload["title"].as_str().filter(|title| !title.trim().is_empty()
             && !crate::model::generic_question_title(title));
-        let description = payload["description"].as_str().filter(|text| !text.trim().is_empty()
-            && Some(*text) != title);
+        let description = crate::model::question_description(payload).filter(|text| Some(*text) != title);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
             let (icon, label) = if permission {

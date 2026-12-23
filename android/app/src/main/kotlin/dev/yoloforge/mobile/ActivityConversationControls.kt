@@ -121,6 +121,16 @@ internal fun ActivityConversation.updateEditor(
     }
 }
 
+/** Transport completion changes availability even when no session event follows. */
+internal fun ActivityConversation.refreshPromptAvailability() {
+    if (editor == null) return
+    when {
+        unifiedHistory != null -> updateUnifiedComposer()
+        editor!!.answerAction != null -> updateReplyAction()
+        else -> showNormalPrompt()
+    }
+}
+
 internal fun ActivityConversation.showNormalPrompt() {
     with(this@showNormalPrompt.owner) {
         with(this@showNormalPrompt) {
