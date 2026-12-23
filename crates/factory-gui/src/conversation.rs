@@ -1387,7 +1387,10 @@ pub(crate) fn paint_activity_spinner(ui: &egui::Ui, painter: &egui::Painter, top
     let tick = ACTIVITY_TICK_MS as f64 / 1000.0;
     let frame = ui.input(|input| input.time) / tick;
     let head = frame.floor() as usize % ACTIVITY_RING.len();
-    let step = (width / 2.0).min(height / 3.0);
+    // Slot widths differ between group, tool and task headers. They control
+    // placement, not icon size: always use the compact monospace-cell format.
+    let glyph_width = activity_glyph_width(ui, &FontId::monospace(CLI_FONT_SIZE));
+    let step = (width.min(glyph_width) / 2.0).min(height / 3.0);
     for (index, (x, y)) in ACTIVITY_RING.into_iter().enumerate() {
         let center = cell.center() + egui::vec2((x - 0.5) * step, (y - 1.0) * step);
         painter.rect_filled(egui::Rect::from_center_size(center, egui::Vec2::splat(step * 0.72)), 0,
@@ -6625,6 +6628,45 @@ mod tests {
             json!({"type":"idle","outcome":"future"}),
             json!({"type":"user","finish":"stop","time":{"completed":2}}),
         ] { assert!(!activity_turn_complete(&message), "{message}"); }
+    }
+
+    #[test]
+    fn activity_spinner_keeps_the_small_format_in_wider_header_slots() {
+        for pixels_per_point in [1.0, 1.5, 2.0] {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(pixels_per_point);
+            let mut cells = Vec::new();
+            let mut small_side = 0.0;
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let glyph = activity_glyph_width(ui, &FontId::monospace(CLI_FONT_SIZE));
+                    let height = line_height(ui);
+                    small_side = (glyph / 2.0).min(height / 3.0) * 0.72;
+                    for width in [glyph, 16.0, 18.0] {
+                        let (cell, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+                        paint_activity_spinner(ui, ui.painter(), cell.min, width, height);
+                        cells.push(egui::Rect::from_min_size(cell.min, egui::vec2(width, height)));
+                    }
+                });
+            });
+            let squares = output.shapes.into_iter().filter_map(|shape| match shape.shape {
+                egui::Shape::Rect(rect) if design::WORK_INDICATOR_COLORS.contains(&rect.fill) => Some(rect.rect),
+                _ => None,
+            }).collect::<Vec<_>>();
+            assert_eq!(squares.len(), 18);
+            let small = &squares[..6];
+            assert!((small[0].width() - small_side).abs() < 0.001);
+            for (index, group) in squares.chunks_exact(6).enumerate() {
+                for (actual, expected) in group.iter().zip(small) {
+                    assert!((actual.size() - expected.size()).length() < 0.001,
+                        "Header slots must not enlarge the icon");
+                    let actual_offset = actual.center() - cells[index].center();
+                    let expected_offset = expected.center() - cells[0].center();
+                    assert!((actual_offset - expected_offset).length() < 0.001);
+                    assert!(cells[index].contains_rect(*actual));
+                }
+            }
+        }
     }
 
     #[test]
