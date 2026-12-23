@@ -126,7 +126,13 @@ Die automatische Intent-Zuteilung behält ihre bisherigen
 Sync-Prüfungen. Factory und Runner gemeinsam aktualisieren; Desktop und Android
 verwenden denselben API-Ablauf.
 
-### Project Engineer auf der Factory
+### Historischer Project Engineer (entfernt)
+
+Der Project Engineer wurde entfernt. Es gibt keinen Engineer-Systemprompt,
+keine native Engineer-Registrierung und keinen Agentwechsel zu dieser Rolle
+mehr. Die folgenden Angaben dokumentieren ausschließlich den Altbestand;
+neue Aufträge laufen über Chats beziehungsweise den regulären Intent-/Release-Ablauf.
+Vorhandene Historien und Dateien bleiben erhalten.
 
 Ab Schema 130 und Capability `factory-owned-engineer-v1` arbeitet der manuelle
 Project Engineer in der vorhandenen Factory-OpenCode-Laufzeit. Pro Projekt bleibt

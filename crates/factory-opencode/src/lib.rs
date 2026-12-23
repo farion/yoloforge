@@ -356,32 +356,6 @@ async fn switches_model_and_checks_the_native_session_receipt() {
 }
 
 #[tokio::test]
-async fn engineer_readiness_requires_native_registration_at_the_exact_location() {
-    use axum::{extract::Query, http::StatusCode, response::IntoResponse, routing::get, Json, Router};
-    use std::sync::{Arc,Mutex};
-    let registered=Arc::new(Mutex::new(false));
-    let selected=registered.clone();
-    let app=Router::new().route("/api/agent/factory-project-engineer",get(move |Query(query):Query<std::collections::HashMap<String,String>>| {
-        assert_eq!(query.get("location[directory]").unwrap(),"/factory/project");
-        let active=*selected.lock().unwrap();
-        async move {
-            if !active {return StatusCode::NOT_FOUND.into_response();}
-            Json(serde_json::json!({"location":{"directory":"/factory/project"},"data":{
-                "id":factory_protocol::releases::ENGINEER_AGENT,"mode":"primary"
-            }})).into_response()
-        }
-    }));
-    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let client=OpenCodeClient::from_credentials(format!("http://{}",listener.local_addr().unwrap()),"test".into()).unwrap();
-    let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
-    let error=client.require_engineer_agent("/factory/project").await.unwrap_err();
-    assert!(error.to_string().contains("kein Prompt gesendet"));
-    *registered.lock().unwrap()=true;
-    client.require_engineer_agent("/factory/project").await.unwrap();
-    server.abort();
-}
-
-#[tokio::test]
 async fn unchanged_session_permissions_are_read_only() {
     use axum::{routing::get, Json, Router};
     let rules=serde_json::json!([{"action":"read","resource":"*","decision":"allow"}]);
@@ -400,13 +374,13 @@ async fn unchanged_session_permissions_are_read_only() {
 }
 
 #[tokio::test]
-async fn engineer_creation_selects_its_native_agent_and_keeps_rejection_details() {
+async fn session_creation_selects_build_and_keeps_rejection_details() {
     use axum::{http::StatusCode, routing::post, Json, Router};
     use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
     let attempts=Arc::new(AtomicUsize::new(0));
     let calls=attempts.clone();
     let app=Router::new().route("/api/session",post(move |Json(body):Json<serde_json::Value>| {
-        assert_eq!(body["agent"],factory_protocol::releases::ENGINEER_AGENT);
+        assert_eq!(body["agent"],"build");
         assert_eq!(body["location"]["directory"],"/factory/project");
         assert_eq!(body["metadata"]["factory_command"],"command");
         calls.fetch_add(1,Ordering::SeqCst);
@@ -419,54 +393,14 @@ async fn engineer_creation_selects_its_native_agent_and_keeps_rejection_details(
     let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client=OpenCodeClient::from_credentials(format!("http://{}",listener.local_addr().unwrap()),"test".into()).unwrap();
     let task=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
-    let error=client.create_engineer_session("ses_test","/factory/project","command","provider","model",
-        serde_json::json!([])).await.unwrap_err();
+    let error=client.create_session("ses_test","/factory/project","command","provider","model",
+        Some(serde_json::json!([])),false).await.unwrap_err();
     let failure=error.downcast_ref::<RequestFailure>().unwrap();
     assert!(failure.permanent());
     assert!(failure.to_string().contains("POST /api/session (model.id: invalid_type)"));
     assert!(!failure.to_string().contains("secret"));
     assert_eq!(attempts.load(Ordering::SeqCst),1,"A rejected request is not repeated by the adapter");
     task.abort();
-}
-
-#[tokio::test]
-async fn engineer_agent_switch_preserves_history_and_requires_confirmation() {
-    use axum::{http::StatusCode, routing::{get, post}, Json, Router};
-    use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicUsize, Ordering}};
-    let active=Arc::new(Mutex::new("build".to_owned()));
-    let read=active.clone();
-    let update=active.clone();
-    let ignored=Arc::new(AtomicBool::new(false));
-    let reject=ignored.clone();
-    let writes=Arc::new(AtomicUsize::new(0));
-    let count=writes.clone();
-    let session=Router::new().route("/api/session/ses_engineer",get(move || {
-        let agent=read.lock().unwrap().clone();
-        async move { Json(serde_json::json!({"data":{"id":"ses_engineer","agent":agent,
-            "metadata":{"factory_command":"original"},"title":"Existing conversation"}})) }
-    })).route("/api/session/ses_engineer/agent",post(move |Json(body):Json<serde_json::Value>| {
-        assert_eq!(body,serde_json::json!({"agent":factory_protocol::releases::ENGINEER_AGENT}));
-        count.fetch_add(1,Ordering::SeqCst);
-        if !reject.load(Ordering::SeqCst) {
-            *update.lock().unwrap()=body["agent"].as_str().unwrap().into();
-        }
-        async { StatusCode::NO_CONTENT }
-    }));
-    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url=format!("http://{}",listener.local_addr().unwrap());
-    let server=tokio::spawn(async move {axum::serve(listener,session).await.unwrap()});
-    let client=OpenCodeClient::from_credentials(url,"test".into()).unwrap();
-    client.set_engineer_agent("ses_engineer").await.unwrap();
-    client.set_engineer_agent("ses_engineer").await.unwrap();
-    assert_eq!(writes.load(Ordering::SeqCst),1,"already selected agents need no new switch");
-    let session=client.session("ses_engineer").await.unwrap().unwrap();
-    assert_eq!(session["metadata"]["factory_command"],"original");
-    assert_eq!(session["title"],"Existing conversation");
-    ignored.store(true,Ordering::SeqCst);
-    // A server acknowledging but not persisting a selection must not admit input.
-    *active.lock().unwrap()="build".into();
-    assert!(client.set_engineer_agent("ses_engineer").await.is_err());
-    server.abort();
 }
 
 impl OpenCodeClient {
@@ -1084,12 +1018,6 @@ impl OpenCodeClient {
         self.create_session_as(id,directory,command,provider,model,permissions,direct,"build").await
     }
 
-    pub async fn create_engineer_session(&self, id: &str, directory: &str, command: &str,
-        provider: &str, model: &str, permissions: serde_json::Value) -> Result<()> {
-        self.create_session_as(id,directory,command,provider,model,Some(permissions),false,
-            factory_protocol::releases::ENGINEER_AGENT).await
-    }
-
     async fn create_session_as(&self, id: &str, directory: &str, command: &str,
         provider: &str, model: &str, permissions: Option<serde_json::Value>, direct: bool, agent: &str) -> Result<()> {
         safe_id(id)?;
@@ -1124,17 +1052,6 @@ impl OpenCodeClient {
         self.location_get("/api/skill", directory).await
     }
 
-    /// Configuration hot reload can lag a file write. Never submit model input
-    /// until the native location has actually registered the Engineer.
-    pub async fn require_engineer_agent(&self, directory: &str) -> Result<()> {
-        let id=factory_protocol::releases::ENGINEER_AGENT;
-        let agent=self.location_get(&format!("/api/agent/{id}"),directory).await
-            .context("Factory-Engineer ist an diesem OpenCode-Workspace nicht registriert; kein Prompt gesendet")?;
-        ensure!(agent["id"]==id && agent["mode"]=="primary",
-            "OpenCode hat die Factory-Engineer-Registrierung nicht bestätigt; kein Prompt gesendet");
-        Ok(())
-    }
-
     /// Reconcile rules without rewriting an already matching session.
     pub async fn ensure_session_permissions(&self, id: &str, permissions: &serde_json::Value) -> Result<()> {
         safe_id(id)?;
@@ -1155,21 +1072,6 @@ impl OpenCodeClient {
         ensure!(updated.as_ref().is_some_and(|session|
             session["id"] == id && session.get("permissions") == Some(permissions)),
             "OpenCode did not confirm the session permissions");
-        Ok(())
-    }
-
-    /// Switch existing Engineer sessions too, without replacing their history.
-    pub async fn set_engineer_agent(&self, id: &str) -> Result<()> {
-        safe_id(id)?;
-        let session = self.session(id).await?.context("OpenCode Engineer session missing")?;
-        let agent = factory_protocol::releases::ENGINEER_AGENT;
-        if session["agent"] == agent { return Ok(()); }
-        self.request(Method::POST, &format!("/api/session/{id}/agent"),
-            Some(serde_json::json!({"agent":agent}))).await?
-            .context("OpenCode Engineer session missing while switching agent")?;
-        let updated = self.session(id).await?;
-        ensure!(updated.is_some_and(|session| session["id"] == id && session["agent"] == agent),
-            "OpenCode did not confirm the Engineer agent");
         Ok(())
     }
 
