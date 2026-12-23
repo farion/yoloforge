@@ -6,6 +6,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ProjectSyncTest {
+    @Test public void remoteRunnerIntegrationIsProjectScopedAndUsesStoredCheckoutState() throws Exception {
+        String project=java.util.UUID.randomUUID().toString(),runner=java.util.UUID.randomUUID().toString();
+        assertEquals("/v1/projects/"+project+"/runner-checkouts/"+runner+"/integrate",
+            ProjectSync.runnerCheckoutPath(project,runner));
+        JSONObject checkout=new JSONObject().put("runner",runner).put("phase","local_changes");
+        assertEquals(ProjectSync.Status.CHECKOUT_CHANGES,ProjectSync.runnerCheckoutStatus(checkout));
+        assertEquals(FactoryStyle.BLUE,ProjectSync.runnerCheckoutStatus(checkout).color());
+        checkout.put("phase","waiting").put("request",java.util.UUID.randomUUID().toString());
+        assertEquals(ProjectSync.Status.CHECKOUT_WAITING,ProjectSync.runnerCheckoutStatus(checkout));
+        assertEquals(R.drawable.ic_clock,ProjectSync.runnerCheckoutStatus(checkout).icon());
+        checkout.put("error","Git index is locked");
+        assertEquals(ProjectSync.Status.UNAVAILABLE,ProjectSync.runnerCheckoutStatus(checkout));
+    }
     @Test public void generalIntegratorWorkNeverAnimatesCurrentProjectOrFactory() throws Exception {
         String project="p",runner=java.util.UUID.randomUUID().toString(),head="a".repeat(40);
         JSONObject integration=new JSONObject();

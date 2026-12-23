@@ -875,6 +875,47 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
         }
         ui.add_space(design::SYNC_SECTION_GAP - design::SYNC_ITEM_GAP);
         sync_heading(ui, crate::tr!("Runner"));
+        let checkouts=current_view(app,project).map(|view|view.runner_checkouts.clone()).unwrap_or_default();
+        for checkout in checkouts {
+            let report=&checkout.report;
+            let connected=app.online && runner_rows(app,project).iter()
+                .any(|runner|runner.id==checkout.runner && runner.connection==ConnectionState::Online);
+            let (label,color,working)=if checkout.error.is_some() {
+                (crate::tr!("Sync fehlgeschlagen"),RED,false)
+            } else if !connected {
+                (crate::tr!("Wartet auf Runner-Verbindung"),BLUE,false)
+            } else { match report.phase {
+                wire::TargetPhase::LocalChanges=>(crate::tr!("Lokale Änderungen"),BLUE,false),
+                wire::TargetPhase::Syncing=>(crate::tr!("Synchronisiert"),BLUE,true),
+                wire::TargetPhase::Current=>(crate::tr!("Aktuell"),GREEN,false),
+                wire::TargetPhase::Waiting=>(crate::tr!("Wartet auf Factory"),BLUE,false),
+                wire::TargetPhase::Unavailable=>(crate::tr!("Nicht verfügbar"),RED,false),
+            }};
+            ui.push_id(("runner-checkout",checkout.runner),|ui| {
+                design::sync_status_tile(ui,design::SyncTile {title:&report.name,subtitle:Some(&report.path),
+                    status:label,color,working,clickable:false,commit:report.commit.as_deref(),distance:None,
+                    icon:if working {egui_phosphor::regular::ARROWS_CLOCKWISE} else {egui_phosphor::regular::CLOCK}},
+                    |ui| {
+                        if let Some(error)=&checkout.error {ui.colored_label(RED,error);}
+                        if checkout.request.is_some() {
+                            ui.label(crate::tr!("Integration gespeichert; wartet auf den Runner."));
+                        } else if let Some(due)=report.auto_submit_at_ms.filter(|_|connected) {
+                            ui.label(crate::tr!("Automatische Integration in {} s",due.saturating_sub(crate::overview::now_ms()).div_ceil(1000)));
+                            ui.ctx().request_repaint_after(Duration::from_secs(1));
+                        }
+                        let integrate=design::action_link(ui,crate::tr!("Jetzt integrieren"),design::offline(app.online)
+                            .or(checkout.request.is_some().then_some(crate::tr!("Integration bereits gespeichert."))));
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-runner-checkout-integrate",checkout.runner)),
+                            integrate.as_ref().map_or((egui::Rect::NOTHING,false),|link|(link.rect,link.enabled()))));
+                        if integrate.is_some_and(|link|link.clicked()) {
+                            app.write(crate::tr!("Jetzt integrieren"),"POST",
+                                format!("/v1/projects/{project}/runner-checkouts/{}/integrate",checkout.runner),
+                                serde_json::json!(wire::CheckoutRequest {request_id:RequestId::new()}));
+                        }
+                    });
+            });
+        }
         if rows.is_empty() {
             ui.label(crate::tr!("Noch kein Runner für dieses Projekt bekannt."));
         }
@@ -928,6 +969,34 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
+    fn remote_runner_checkout_action_does_not_depend_on_a_local_runner_or_connection() {
+        for size in [egui::vec2(820.0,720.0),egui::vec2(1440.0,1000.0)] {
+            let mut app=fixture();
+            let project=app.settings.project.unwrap();
+            let runner=RunnerId::new();
+            let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.server_capabilities.push(wire::STATUS_CAPABILITY.into());
+            let view=wire::StatusView {boot_id:snapshot.boot_id,state:snapshot.project_sync.get(&project).cloned(),
+                runners:vec![],requires_input:false,comparison:None,runner_checkouts:vec![wire::RunnerCheckout {
+                    project,runner,seen_ms:0,request:None,error:None,
+                    report:wire::TargetReport {name:"Remote Runner".into(),path:"/runner/project".into(),commit:Some("b".repeat(40)),
+                        phase:wire::TargetPhase::LocalChanges,auto_submit_at_ms:Some(crate::overview::now_ms()+300_000)},
+                }]};
+            app.sync_status.scope=scope(&app);
+            receive_status(&mut app,project,0,Some(view));
+            frame(&mut app,size,vec![]);
+            let (button,enabled)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,bool)>(
+                egui::Id::new(("test-runner-checkout-integrate",runner)))).unwrap();
+            assert!(enabled);
+            frame(&mut app,size,crate::tests::click_events(button.center()));
+            let pending=app.settings.pending.last().unwrap();
+            assert_eq!(pending.path,format!("/v1/projects/{project}/runner-checkouts/{runner}/integrate"));
+            assert_eq!(pending.method,"POST");
+            assert!(pending.body.get("request_id").is_some());
+        }
+    }
+
+    #[test]
     fn integrator_header_distinguishes_automatic_repair_from_user_input() {
         let mut activity = wire::IntegrationActivity { working: true, blocked: true, ..Default::default() };
         assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Sync-Reparatur läuft"), BLUE));
@@ -960,7 +1029,7 @@ mod tests {
         let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.server_capabilities.push(wire::STATUS_CAPABILITY.into());
         let view=wire::StatusView {boot_id:snapshot.boot_id,state:snapshot.project_sync.get(&project).cloned(),
-            runners:vec![],requires_input:false,comparison:None};
+            runners:vec![],runner_checkouts:vec![],requires_input:false,comparison:None};
         app.sync_status.scope=scope(&app);
         receive_status(&mut app,project,0,None);
         assert!(app.sync_status.failed);
@@ -985,7 +1054,7 @@ mod tests {
         state.integration.working = true;
         state.integration.blocked = true;
         let mut view = wire::StatusView { boot_id: snapshot.boot_id, state: Some(state),
-            runners: vec![], requires_input: false, comparison: None };
+            runners: vec![], runner_checkouts:vec![], requires_input: false, comparison: None };
         app.sync_status.scope = scope(&app);
         receive_status(&mut app, project, 0, Some(view.clone()));
         assert_eq!(integrator_status(&app, project), Some((crate::tr!("Sync-Reparatur läuft"), BLUE)));
@@ -1414,7 +1483,7 @@ mod tests {
         let mut state=snapshot.project_sync.remove(&project).unwrap();
         state.integration=wire::IntegrationActivity {waiting:1,working:true,blocked:true,..Default::default()};
         let mut view=wire::StatusView {boot_id:snapshot.boot_id,state:Some(state),
-            runners:snapshot.runners.clone(),requires_input:true,comparison:None};
+            runners:snapshot.runners.clone(),runner_checkouts:vec![],requires_input:true,comparison:None};
         app.sync_status.scope=scope(&app);
         receive_status(&mut app,project,0,Some(view.clone()));
         assert_eq!(summary(&app),Status::Current);
@@ -1916,7 +1985,7 @@ mod tests {
         let mut state = snapshot.project_sync.remove(&project).unwrap();
         state.blocked.insert(offline.to_string(), "Earlier Git attempt".into());
         state.repairs.insert(offline.to_string(), RequestId::new());
-        let mut view = wire::StatusView { boot_id: snapshot.boot_id, state: Some(state), runners: snapshot.runners.clone(), requires_input: false, comparison: None };
+        let mut view = wire::StatusView { boot_id: snapshot.boot_id, state: Some(state), runners: snapshot.runners.clone(), runner_checkouts:vec![], requires_input: false, comparison: None };
         for runner in &mut snapshot.runners { runner.project_sync_status.clear(); }
         app.sync_status.scope = scope(&app);
         receive_status(&mut app, project, 0, Some(view.clone()));
@@ -2028,7 +2097,7 @@ mod tests {
         state.integration.blocked = true;
         let mut view = wire::StatusView {
             boot_id: snapshot.boot_id, state: Some(state), runners: snapshot.runners.clone(),
-            requires_input: false, comparison: None,
+            runner_checkouts:vec![], requires_input: false, comparison: None,
         };
         app.sync_status.scope = scope(&app);
         receive_status(&mut app, project, 0, Some(view.clone()));

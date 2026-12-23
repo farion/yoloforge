@@ -1,0 +1,124 @@
+//! Database-free integration of the shared checkout pipeline with wire mocks.
+use super::*;
+use factory_platform::checkout as checkout;
+use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
+
+#[tokio::test(flavor="multi_thread")]
+async fn runner_spec_manual_upload_restart_dedup_and_later_edits() {
+    use axum::{routing::put,Json,Router};
+    let temp=tempfile::tempdir().unwrap();
+    let root=temp.path().canonicalize().unwrap();
+    let path=root.to_str().unwrap();
+    checkout::prepare(path,"main").unwrap();
+    checkout::git(&root,&["-c","user.name=Test","-c","user.email=test@example.invalid",
+        "commit","--allow-empty","-m","base"]).unwrap();
+    let base=checkout::current(path).unwrap().unwrap();
+    checkout::git(&root,&["checkout","--detach"]).unwrap();
+    fs::write(root.join("SPEC.md"),"first specification").unwrap();
+    let runner=RunnerId::new();let reg=RegistrationId::new();let project=ProjectId::new();
+    let uploads=Arc::new(AtomicUsize::new(0));
+    let app=Router::new()
+        .route(&format!("/v1/runners/{runner}/sync/{project}/checkout"),put(
+            move |headers:axum::http::HeaderMap|async move {
+                assert_eq!(headers.get(factory_protocol::RUNNER_HEADER).unwrap(),reg.to_string().as_str());
+                Json(())
+            }))
+        .route(&format!("/v1/runners/{runner}/sync/{project}/checkout/integrate"),put({
+            let uploads=uploads.clone();
+            move |headers:axum::http::HeaderMap,axum::extract::Query(input):axum::extract::Query<wire::PersonalSubmission>,
+                bytes:axum::body::Bytes| {
+                let uploads=uploads.clone();
+                async move {
+                    assert_eq!(input.runner,Some(runner));assert!(input.desktop.is_none());
+                    assert_eq!(headers.get(factory_protocol::RUNNER_HEADER).unwrap(),reg.to_string().as_str());
+                    assert!(bytes.starts_with(b"# v2 git bundle\n") || bytes.starts_with(b"# v3 git bundle\n"));
+                    uploads.fetch_add(1,Ordering::SeqCst);
+                    Json(serde_json::json!({"sequence":1,"source":format!("personal/{runner}"),"oid":input.oid,
+                        "command":null,"status":"queued","base":null,"resolution":null,"result":null}))
+                }
+            }
+        }));
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url=format!("http://{}",listener.local_addr().unwrap());
+    let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap();});
+    let client=FactoryClient::new(&url,"checkout-test-token-at-least-thirty-two-bytes").unwrap();
+    let owner=wire::QuietOwner::Runner(runner,reg);
+    let state=||wire::CheckoutState {head:Some(base.clone()),branch:"main".into(),conflicted:false};
+    let mut report=wire::TargetReport {name:"Runner".into(),path:path.into(),commit:None,
+        phase:wire::TargetPhase::Waiting,auto_submit_at_ms:None};
+    let mut quiet=checkout::QuietPeriod::default();
+    client.synchronize_checkout(project,path,false,state(),owner,&mut report,&mut quiet,false,|_|{}).await.unwrap();
+    let due=report.auto_submit_at_ms.unwrap();
+    assert_eq!(uploads.load(Ordering::SeqCst),0);
+    let mut quiet=checkout::QuietPeriod::default(); // process/connection restart
+    client.synchronize_checkout(project,path,false,state(),owner,&mut report,&mut quiet,false,|_|{}).await.unwrap();
+    assert_eq!(report.auto_submit_at_ms,Some(due));
+    client.synchronize_checkout(project,path,false,state(),owner,&mut report,&mut quiet,true,|_|{}).await.unwrap();
+    assert_eq!(uploads.load(Ordering::SeqCst),1);
+    assert_eq!(checkout::git(&root,&["show","HEAD:SPEC.md"]).unwrap(),"first specification");
+    let uploaded=checkout::current(path).unwrap().unwrap();
+    let mut quiet=checkout::QuietPeriod::default();
+    client.synchronize_checkout(project,path,false,state(),owner,&mut report,&mut quiet,true,|_|{}).await.unwrap();
+    assert_eq!(uploads.load(Ordering::SeqCst),1,"restarted/manual duplicate cannot resubmit a receipt");
+    fs::write(root.join("SPEC.md"),"later specification").unwrap();
+    client.synchronize_checkout(project,path,false,state(),owner,&mut report,&mut quiet,true,|_|{}).await.unwrap();
+    assert_eq!(uploads.load(Ordering::SeqCst),2,"new dirty contents must not be hidden by the old upload receipt");
+    assert_eq!(checkout::git(&root,&["show","HEAD:SPEC.md"]).unwrap(),"later specification");
+    assert_ne!(checkout::current(path).unwrap(),Some(uploaded));
+    fs::write(root.join("SPEC.md"),"automatic specification").unwrap();
+    let scope=format!("{project}/runner/{runner}");
+    let now_ms=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    quiet.observe_saved(path,&scope,checkout::pending_contents(path,&base,&scope).unwrap(),
+        std::time::Instant::now(),now_ms-300_001).unwrap();
+    client.synchronize_checkout(project,path,false,state(),owner,&mut report,&mut quiet,false,|_|{}).await.unwrap();
+    assert_eq!(uploads.load(Ordering::SeqCst),3,"a targeted quiet deadline submits without a GUI or manual request");
+    assert_eq!(checkout::git(&root,&["show","HEAD:SPEC.md"]).unwrap(),"automatic specification");
+    assert!(checkout::git(&root,&["symbolic-ref","--quiet","HEAD"]).is_err(),"no automatic branch switching");
+    server.abort();
+}
+
+#[test]
+fn background_checkout_sync_is_event_driven_and_independent_of_intent_admission() {
+    let source=include_str!("project_sync.rs");
+    let worker=source.split("async fn run(").nth(1).unwrap().split("fn sync_event_error").next().unwrap();
+    assert!(worker.contains("FileChanges::new"));
+    assert!(worker.contains("wait_sync_event"));
+    assert!(worker.contains("sleep_until"));
+    assert!(!worker.contains("interval("));
+    assert!(!worker.contains("no_intents"));
+    let source=include_str!("main.rs");
+    let worker=source.split("let _project_sync = connected_sync::spawn").nth(1).unwrap().split("loop {").next().unwrap();
+    assert!(!worker.contains("no_intents"));
+}
+
+#[test]
+fn cache_delivery_never_moves_attached_chat_main_or_overwrites_local_work() {
+    let temp=tempfile::tempdir().unwrap();
+    let root=temp.path().canonicalize().unwrap();
+    let source=root.join("source");
+    fs::create_dir(&source).unwrap();
+    checkout::prepare(source.to_str().unwrap(),"main").unwrap();
+    checkout::git(&source,&["-c","user.name=Test","-c","user.email=test@example.invalid",
+        "commit","--allow-empty","-m","base"]).unwrap();
+    let base=checkout::current(source.to_str().unwrap()).unwrap().unwrap();
+    let cache=root.join("cache");
+    init(&cache,&base).unwrap();
+    fetch(&cache,&source,&format!("{base}:refs/heads/main")).unwrap();
+    let main=root.join("main");
+    git(&cache,&["worktree","add",main.to_str().unwrap(),"main"]).unwrap();
+    fs::write(main.join("SPEC.md"),"uncommitted chat work").unwrap();
+    fs::write(source.join("incoming"),"Factory content").unwrap();
+    checkout::git(&source,&["add","."]).unwrap();
+    checkout::git(&source,&["-c","user.name=Test","-c","user.email=test@example.invalid",
+        "commit","-m","incoming"]).unwrap();
+    let incoming=checkout::current(source.to_str().unwrap()).unwrap().unwrap();
+    fetch(&cache,&source,&incoming).unwrap();
+    align_cache(&cache,"main",&incoming,Some(&base),None,Some(&base)).unwrap();
+    assert_eq!(tip(&main,"HEAD"),Some(base.clone()));
+    assert_eq!(tip(&cache,APPLIED),Some(incoming.clone()));
+    assert_eq!(fs::read_to_string(main.join("SPEC.md")).unwrap(),"uncommitted chat work");
+    assert!(!main.join("incoming").exists());
+    // The shared pipeline preserves dirty work rather than forcing delivery.
+    assert_eq!(checkout::advance_runner(main.to_str().unwrap(),&incoming).unwrap().1,wire::TargetPhase::LocalChanges);
+    assert_eq!(tip(&main,"HEAD"),Some(base));
+}

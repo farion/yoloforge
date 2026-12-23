@@ -108,6 +108,41 @@ pub(super) async fn local_sync_state(State(app): State<App>, Path(project): Path
     db_call(RequestId::new(),move ||app.store.local_sync_state(project)).await
 }
 
+pub(super) async fn runner_checkouts(State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap) -> Response {
+    if let Err(e)=runner_access(&app,runner,&headers).await {return *e;}
+    db_call(RequestId::new(),move ||app.store.runner_checkouts(None,Some(runner))).await
+}
+
+pub(super) async fn runner_checkout_report(State(app): State<App>, Path((runner,project)): Path<(RunnerId,ProjectId)>,
+    headers: HeaderMap, Json(input): Json<wire::RunnerCheckoutReport>) -> Response {
+    if let Err(e)=runner_access(&app,runner,&headers).await {return *e;}
+    db_call(RequestId::new(),move ||app.store.report_runner_checkout(project,runner,input)).await
+}
+
+pub(super) async fn request_runner_checkout(State(app): State<App>, Path((project,runner)): Path<(ProjectId,RunnerId)>,
+    Json(input): Json<wire::CheckoutRequest>) -> Response {
+    let request=input.request_id;
+    db_call(request,move ||app.store.request_runner_checkout(project,runner,request)).await
+}
+
+pub(super) async fn complete_runner_checkout(State(app): State<App>, Path((runner,project,request)): Path<(RunnerId,ProjectId,RequestId)>,
+    headers: HeaderMap) -> Response {
+    if let Err(e)=runner_access(&app,runner,&headers).await {return *e;}
+    db_call(request,move ||app.store.complete_runner_checkout(project,runner,request)).await
+}
+
+pub(super) async fn runner_checkout_submission(State(app): State<App>, Path((runner,project)): Path<(RunnerId,ProjectId)>,
+    headers: HeaderMap, Query(input): Query<wire::PersonalSubmission>, body: Body) -> Response {
+    if let Err(e)=runner_access(&app,runner,&headers).await {return *e;}
+    let request=RequestId::new();
+    if input.runner!=Some(runner) || input.desktop.is_some() {
+        return db_error(StoreError::Invalid("Einreichung gehört zu einem anderen Runner"),request);
+    }
+    let bundle=match integration_bundle(body).await {Ok(bundle)=>bundle,Err(e)=>return db_error(e,request)};
+    if let Err(e)=runner_access(&app,runner,&headers).await {return *e;}
+    db_call(request,move ||app.store.submit_personal(project,input,&bundle)).await
+}
+
 #[derive(serde::Deserialize)]
 pub(super) struct StatusQuery {
     #[serde(default)]
@@ -118,13 +153,15 @@ pub(super) async fn status(State(app): State<App>, Path(project): Path<ProjectId
     Query(query): Query<StatusQuery>) -> Response {
     db_call(RequestId::new(), move || {
         let (state, overview, requires_input) = app.store.project_sync_status(project)?;
+        let runner_checkouts=app.store.runner_checkouts(Some(project),None)?;
         let runners: Vec<_> = app.registry.blocking_read().entries.iter()
             .map(|(id, entry)| entry.view(*id, Some(&overview))).collect();
         let comparison = state.as_ref().filter(|state| query.compare && state.conflict.is_empty())
             .and_then(|state| state.head.as_deref())
             .map(|head| app.store.sync_comparison(project, head, runners.iter()
-                .filter_map(|runner| runner.project_sync_status.get(&project)?.applied.as_deref())));
-        Ok(wire::StatusView { boot_id: app.boot_id, state, runners, requires_input, comparison })
+                .filter_map(|runner| runner.project_sync_status.get(&project)?.applied.as_deref())
+                .chain(runner_checkouts.iter().filter_map(|row|row.report.commit.as_deref()))));
+        Ok(wire::StatusView { boot_id: app.boot_id, state, runners, runner_checkouts, requires_input, comparison })
     }).await
 }
 

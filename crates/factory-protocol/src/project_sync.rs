@@ -157,10 +157,38 @@ mod main_delivery_tests {
 }
 pub const MERGER_WORKER_CAPABILITY: &str = "factory-merger-worker-v1";
 pub const STATUS_CAPABILITY: &str = "project-sync-status-v1";
+pub const RUNNER_CHECKOUT_CAPABILITY: &str = "runner-checkout-sync-v1";
+
+#[derive(Clone, Copy)]
+pub enum QuietOwner { Desktop(RequestId), UnidentifiedDesktop, Runner(RunnerId, RegistrationId) }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RunnerCheckout {
+    pub project: ProjectId,
+    pub runner: RunnerId,
+    #[serde(flatten)]
+    pub report: TargetReport,
+    pub seen_ms: u64,
+    pub request: Option<RequestId>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RunnerCheckoutReport {
+    #[serde(flatten)]
+    pub report: TargetReport,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CheckoutRequest { pub request_id: RequestId }
 
 /// A project-scoped read, independent of the current list or session view.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StatusView {
+    #[serde(default)]
+    pub runner_checkouts: Vec<RunnerCheckout>,
     pub boot_id: factory_core::BootId,
     pub state: Option<State>,
     pub runners: Vec<crate::RunnerView>,
@@ -240,9 +268,7 @@ impl LocalTargetActivity {
     fn is_empty(&self) -> bool {self.waiting==0 && !self.working && !self.blocked && !self.local_changes}
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TargetPhase { Waiting, Syncing, Current, LocalChanges, Unavailable }
+pub type TargetPhase = factory_core::CheckoutPhase;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LocalTarget {

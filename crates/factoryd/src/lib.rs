@@ -281,6 +281,11 @@ pub fn router_with_shutdown(
         .route("/v1/projects/{id}/local-targets", get(project_sync_routes::local_targets)
             .put(project_sync_routes::report_local_target).delete(project_sync_routes::remove_local_target))
         .route("/v1/projects/{id}/local-targets/{desktop}", delete(project_sync_routes::remove_registered_local_target))
+        .route("/v1/projects/{project}/runner-checkouts/{runner}/integrate", post(project_sync_routes::request_runner_checkout))
+        .route("/v1/runners/{runner}/checkouts", get(project_sync_routes::runner_checkouts))
+        .route("/v1/runners/{runner}/sync/{project}/checkout", axum::routing::put(project_sync_routes::runner_checkout_report))
+        .route("/v1/runners/{runner}/sync/{project}/checkout/{request}", post(project_sync_routes::complete_runner_checkout))
+        .route("/v1/runners/{runner}/sync/{project}/checkout/integrate", axum::routing::put(project_sync_routes::runner_checkout_submission))
         .route("/v1/projects/{id}/git-tags", get(git_tag_routes::list).put(git_tag_routes::upload).post(git_tag_routes::download).patch(git_tag_routes::publish))
         .route("/v1/runners/{runner}/sync/{project}/git-tags", get(git_tag_routes::runner_list).put(git_tag_routes::runner_upload).post(git_tag_routes::runner_download).patch(git_tag_routes::runner_publish))
         .route("/v1/projects/{id}/local-sync", get(project_sync_routes::local_sync_state))
@@ -1481,6 +1486,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
     snapshot.server_capabilities.push(SESSION_PROMPT_DELIVERY_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::project_sync::MERGER_TIMELINE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_protocol::project_sync::RUNNER_CHECKOUT_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_core::INTENT_STATE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_core::PREVIOUS_INTENT_STATE_CAPABILITY.into());
     snapshot.server_capabilities.push(INTENT_RUNNER_CAPABILITY.into());

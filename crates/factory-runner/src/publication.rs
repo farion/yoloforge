@@ -1072,6 +1072,8 @@ fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: &str, prepa
 }
 
 fn promote_reviewed_checkout(j: &Journal, id: CommandId, plan: &mut Plan, reference: &str, explicit_git: bool, reviewed: bool) -> Result<()> {
+    let _sync_lock=factory_platform::checkout::lock(plan.target.to_str()
+        .context("Checkout path is not UTF-8")?)?;
     #[cfg(unix)]
     if cfg!(test) && reviewed && !explicit_git && plan.checkout_preview.is_some() {
         let index = PathBuf::from(git(&plan.target, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?);

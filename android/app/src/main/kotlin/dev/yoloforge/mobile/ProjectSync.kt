@@ -27,18 +27,24 @@ internal class ProjectSync private constructor(
         QUEUED("Warte auf Runner-Start"), UNKNOWN("Kein Sync-Status vorhanden"),
         LOCAL_CHANGES("Lokale Änderungen vorhanden"), LOCAL_BEHIND("Lokale Kopie nicht synchron"),
         CHECK_FAILED("Integrationsprüfung fehlgeschlagen"), INTEGRATION_WAITING("Warte auf Integration"),
-        UNAVAILABLE("Lokale Kopie nicht verfügbar");
+        UNAVAILABLE("Lokale Kopie nicht verfügbar"),
+        CHECKOUT_WAITING("Wartet auf Factory"), CHECKOUT_CHANGES("Lokale Änderungen"),
+        CHECKOUT_OFFLINE("Wartet auf Runner-Verbindung");
 
         fun runnerLabel() = if (this == OFFLINE) "Synchronisation wartet auf Runner-Verbindung" else label
         fun color(): Int = when (this) {
             CURRENT -> GREEN
-            RUNNING -> BLUE
+            RUNNING, CHECKOUT_WAITING, CHECKOUT_CHANGES, CHECKOUT_OFFLINE -> BLUE
             RETRYING, UNAVAILABLE, CHECK_FAILED -> RED
             QUEUED, LOCAL_BEHIND, LOCAL_CHANGES, INTEGRATION_WAITING -> AMBER
             NEEDS_INPUT -> PURPLE
             UNKNOWN, COPY_OFFLINE, OFFLINE -> MUTED
         }
-        fun icon() = if (this == LOCAL_CHANGES) R.drawable.ic_box_arrow_up else statusIcon(color())
+        fun icon() = when (this) {
+            LOCAL_CHANGES, CHECKOUT_CHANGES -> R.drawable.ic_box_arrow_up
+            CHECKOUT_WAITING, CHECKOUT_OFFLINE -> R.drawable.ic_clock
+            else -> statusIcon(color())
+        }
     }
 
     data class Row(
@@ -196,6 +202,17 @@ internal class ProjectSync private constructor(
         const val STATUS_CAPABILITY = "project-sync-status-v1"
         const val TARGETS_CAPABILITY = "project-sync-targets-v1"
         const val REMOVE_TARGET_CAPABILITY = "project-sync-remove-target-v1"
+
+        @JvmStatic fun runnerCheckoutPath(project: String, runner: String) =
+            "/v1/projects/${UUID.fromString(project)}/runner-checkouts/${UUID.fromString(runner)}/integrate"
+
+        @JvmStatic fun runnerCheckoutStatus(checkout: JSONObject): Status = when {
+            field(checkout, "error").isNotEmpty() -> Status.UNAVAILABLE
+            field(checkout, "phase") == "local_changes" -> Status.CHECKOUT_CHANGES
+            field(checkout, "phase") == "current" -> Status.CURRENT
+            field(checkout, "phase") == "syncing" -> Status.RUNNING
+            else -> Status.CHECKOUT_WAITING
+        }
 
         @JvmStatic fun targetRemovalPath(project: String, desktop: String) =
             "/v1/projects/${UUID.fromString(project)}/local-targets/${UUID.fromString(desktop)}"

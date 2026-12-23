@@ -2431,3 +2431,4 @@ pub(crate) fn validate_intent_state_envelope(body:&[u8])->Result<(),ClientError>
     }
     Ok(())
 }
+mod checkout_sync;

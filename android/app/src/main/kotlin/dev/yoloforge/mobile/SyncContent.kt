@@ -86,8 +86,8 @@ internal fun SyncTileScreen(tile: SyncTile) {
             }
         }
         for (message in tile.messages) Text(message, color = Color(tile.messageColor), fontSize = 14.sp)
-        if (tile.status == ProjectSync.Status.LOCAL_CHANGES) tile.autoSubmitAtMs?.let { due ->
-            LocalCopyCountdown(due)
+        if (tile.status == ProjectSync.Status.LOCAL_CHANGES || tile.status == ProjectSync.Status.CHECKOUT_CHANGES) tile.autoSubmitAtMs?.let { due ->
+            LocalCopyCountdown(due, tile.status.color())
         }
         tile.action?.let { TextButton(onClick = it.run) { Text(it.title, color = Color(FactoryStyle.BLUE)) } }
     }
@@ -99,7 +99,7 @@ internal fun localCopyCountdown(due: Long, now: Long): String {
 }
 
 @Composable
-private fun LocalCopyCountdown(due: Long) {
+private fun LocalCopyCountdown(due: Long, color: Int) {
     var now by remember(due) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(due) {
         while (now < due) {
@@ -108,5 +108,5 @@ private fun LocalCopyCountdown(due: Long) {
         }
     }
     Text(stringResource(R.string.local_copy_countdown, localCopyCountdown(due, now)),
-        color = Color(FactoryStyle.AMBER), fontSize = 14.sp)
+        color = Color(color), fontSize = 14.sp)
 }

@@ -2,6 +2,9 @@
 use serde::{Deserialize, Serialize};
 use std::{fmt, time::Duration};
 use uuid::Uuid;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckoutPhase { Waiting, Syncing, Current, LocalChanges, Unavailable }
 pub fn default_session_limit() -> u8 {
     2
 }

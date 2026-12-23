@@ -5,6 +5,10 @@ use factory_protocol::{client::FactoryClient, project_sync as wire};
 use sha2::{Digest, Sha256};
 use std::{fs, path::{Path, PathBuf}};
 
+#[cfg(test)]
+#[path = "runner_checkout_tests.rs"]
+mod runner_checkout_tests;
+
 // Only the legacy checkout-repair fixtures exercise this backup implementation.
 #[cfg(test)]
 #[path = "sync_checkout.rs"]
@@ -256,6 +260,10 @@ fn align_cache(cache: &Path, branch: &str, head: &str, current: Option<&str>, ap
     replaced: Option<&str>,
 ) -> Result<()> {
     let reference = format!("refs/heads/{branch}");
+    // A user may attach a durable Chat checkout to main after provisioning.
+    // Advancing its shared ref would silently change HEAD without its index or
+    // files. Only the checkout pipeline may fast-forward that working copy.
+    let checked_out=cache_branch_checked_out(cache,&reference)?;
     if let Some(before) = current.filter(|before| *before != head) {
         ensure!(git(cache, &["merge-base", "--is-ancestor", before, head]).is_ok() || replaced == Some(before),
             "Runner-main ist noch nicht im gemeinsamen Projektstand enthalten. Git-Konflikte zusammenführen und committen; der Sync wird automatisch wiederholt");
@@ -267,12 +275,18 @@ fn align_cache(cache: &Path, branch: &str, head: &str, current: Option<&str>, ap
     if current != Some(head) || applied != Some(head) {
         let old = current.map(str::to_owned).unwrap_or_else(|| "0".repeat(head.len()));
         let parent = applied.map(str::to_owned).unwrap_or_else(|| "0".repeat(head.len()));
-        let txn = format!("update {reference} {head} {old}\nupdate {APPLIED} {head} {parent}\n");
+        let txn = if checked_out {format!("update {APPLIED} {head} {parent}\n")}
+            else {format!("update {reference} {head} {old}\nupdate {APPLIED} {head} {parent}\n")};
         crate::workspace::git_input(cache, &["update-ref", "--stdin"], txn.as_bytes())
             .with_context(|| format!("Basisbranch {branch} im Runner-Git-Cache {} konnte nicht aktualisiert werden. Laufende Git-Operationen und Schreibrechte prüfen; der Abgleich wird automatisch wiederholt", cache.display()))?;
     }
-    ensure!(tip(cache, &reference).as_deref() == Some(head), "Runner-main wurde gleichzeitig geändert; automatische Wiederholung folgt");
+    ensure!(checked_out || tip(cache, &reference).as_deref() == Some(head), "Runner-main wurde gleichzeitig geändert; automatische Wiederholung folgt");
     Ok(())
+}
+
+fn cache_branch_checked_out(cache: &Path, reference: &str) -> Result<bool> {
+    Ok(git(cache,&["worktree","list","--porcelain","-z"])?.split('\0')
+        .any(|field|field.strip_prefix("branch ")==Some(reference)))
 }
 
 async fn report_failure(client: &FactoryClient, runner: RunnerId, reg: RegistrationId,
@@ -469,7 +483,8 @@ async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, re
         let head = p.state.head.clone().context("Bestätigter Factory-Stand fehlt")?;
         tokio::task::block_in_place(||init(&cache,&head))?;
         let apply = apply_base(client, runner, reg, &p, &cache, &head, current.as_deref(), applied.as_deref());
-        if current.as_deref() != Some(&head) || applied.as_deref() != Some(&head) {
+        let inactive=!tokio::task::block_in_place(||cache_branch_checked_out(&cache,&reference))?;
+        if (inactive && current.as_deref() != Some(&head)) || applied.as_deref() != Some(&head) {
             with_activity(client, runner, reg, p.id, &head, apply).await?;
         } else { apply.await?; }
         // Personal checkouts receive a tracking ref only. Never change HEAD,
@@ -1512,10 +1527,14 @@ async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: 
     let changed = std::sync::Arc::new(tokio::sync::Notify::new());
     let wake = changed.clone();
     let mut watcher = factory_platform::file_changes::FileChanges::new(move ||wake.notify_one())?;
+    let mut quiet = std::collections::BTreeMap::<ProjectId, factory_platform::checkout::QuietPeriod>::new();
+    let mut retries = std::collections::BTreeMap::<ProjectId,std::time::Instant>::new();
     loop {
         let projects = client.sync_projects(args.id, reg).await?;
+        let requests = client.runner_checkouts(args.id, reg).await?;
         let mut paths = Vec::new();
         for project in &projects {
+            paths.push(root.join(".project-main").join(project.id.to_string()));
             paths.extend(project.local.iter().chain(&project.personal).map(PathBuf::from));
             if project.legacy.is_some() {
                 if let Some(path) = tokio::task::block_in_place(||legacy(&root, project, args.id, journal, client.base_url()))? {
@@ -1525,15 +1544,85 @@ async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: 
         }
         watcher.update(paths)?;
         watcher.check()?;
+        let mut next_wake = None;
         for p in projects {
             let id = p.id;
+            let checkout_state = wire::CheckoutState { head:p.state.head.clone(),branch:p.branch.clone(),
+                conflicted:!p.state.conflict.is_empty() };
+            let can_complete=checkout_state.head.is_some() && !checkout_state.conflicted;
             if let Err(error) = project(client, args.id, &root, reg, p, journal).await { eprintln!("Projekt-Sync {id}: {error:#}"); }
+            let path=root.join(".project-main").join(id.to_string());
+            let previous=requests.iter().find(|row|row.project==id);
+            if !path.try_exists()? {
+                if let Some(previous)=previous {
+                    let mut report=previous.report.clone();
+                    report.phase=wire::TargetPhase::Unavailable;
+                    report.auto_submit_at_ms=None;
+                    client.runner_checkout_failure(args.id,reg,id,report,
+                        "Runner-Projekt-Checkout fehlt; wartet auf Wiederherstellung des Projektordners.".into()).await?;
+                }
+                continue;
+            }
+            if let Some(due)=retries.get(&id).copied().filter(|due|*due>std::time::Instant::now()) {
+                next_wake=Some(next_wake.map_or(due,|old:std::time::Instant|old.min(due)));
+                continue;
+            }
+            retries.remove(&id);
+            let path=path.to_str().context("Runner checkout path is not UTF-8")?;
+            let request=previous.and_then(|row|row.request);
+            let gate=quiet.entry(id).or_default();
+            let mut report=wire::TargetReport {name:args.name.clone(),path:path.into(),commit:None,
+                phase:wire::TargetPhase::Waiting,auto_submit_at_ms:None};
+            let validated=tokio::task::block_in_place(|| -> Result<()> {
+                let path=Path::new(path);
+                let parent=path.parent().context("Runner main parent missing")?;
+                ensure!(path.canonicalize()?==path && parent.canonicalize()?==parent,
+                    "Runner-Projekt-Checkout wurde durch einen Link ersetzt; ursprünglichen Projektordner wiederherstellen");
+                local_path(report.path.as_str())?;
+                Ok(())
+            });
+            let result=match validated {
+                Ok(())=>client.synchronize_checkout(id,path,false,checkout_state,wire::QuietOwner::Runner(args.id,reg),
+                    &mut report,gate,request.is_some(), |_|{}).await,
+                Err(error)=>Err(error),
+            };
+            match result {
+                Ok(true)=>{
+                    client.checkout_report(id,wire::QuietOwner::Runner(args.id,reg),&report).await?;
+                    if let Some(request)=request.filter(|_|can_complete) {
+                        client.finish_runner_checkout(args.id,reg,id,request).await?;
+                    }
+                    if let Some(due)=gate.wake_at().filter(|due|*due>std::time::Instant::now()) {
+                        next_wake=Some(next_wake.map_or(due,|old:std::time::Instant|old.min(due)));
+                    }
+                },
+                Ok(false)=>{
+                    // A specific operation owns the checkout; retry only this
+                    // outstanding attempt, never poll idle checkouts.
+                    let due=std::time::Instant::now()+std::time::Duration::from_secs(3);
+                    retries.insert(id,due);
+                    next_wake=Some(next_wake.map_or(due,|old:std::time::Instant|old.min(due)));
+                },
+                Err(error)=>{
+                    report.phase=wire::TargetPhase::Unavailable;
+                    report.auto_submit_at_ms=None;
+                    client.runner_checkout_failure(args.id,reg,id,report,format!("{error:#}")).await?;
+                    eprintln!("Runner-Arbeitsstand {id}: {error:#}");
+                    let due=std::time::Instant::now()+std::time::Duration::from_secs(3);
+                    retries.insert(id,due);
+                    next_wake=Some(next_wake.map_or(due,|old:std::time::Instant|old.min(due)));
+                },
+            }
         }
         step_external(client, args, reg).await?;
         check_personal_path(client, args, reg).await;
         tokio::select! {
             _ = changed.notified() => {},
             next = client.wait_sync_event(cursor, Some((args.id,reg))) => { cursor = next.map_err(sync_event_error)?; },
+            _ = async {
+                if let Some(due)=next_wake {tokio::time::sleep_until(due.into()).await;}
+                else {std::future::pending::<()>().await;}
+            } => {},
         }
     }
 }

@@ -31,6 +31,19 @@ impl Principal {
 
 #[cfg(test)]
 mod scoped_read_tests {
+    #[test]
+    fn stateless_runner_checkout_submission_and_remote_manual_admission_are_separately_scoped() {
+        let runner=RunnerId::new();let project=ProjectId::new();
+        let remote=format!("/v1/projects/{project}/runner-checkouts/{runner}/integrate");
+        let upload=format!("/v1/runners/{runner}/sync/{project}/checkout/integrate");
+        for role in [DeviceRole::Admin,DeviceRole::Operator,DeviceRole::Runner] {
+            let principal=Principal {role,runner_id:Some(runner),device_id:None};
+            assert_eq!(principal.allows(&remote),role!=DeviceRole::Runner);
+            assert_eq!(principal.allows(&upload),role!=DeviceRole::Operator);
+        }
+        let other=Principal {role:DeviceRole::Runner,runner_id:Some(RunnerId::new()),device_id:None};
+        assert!(!other.allows(&upload));
+    }
     use super::*;
 
     #[test]

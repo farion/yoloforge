@@ -174,6 +174,21 @@ internal fun MainActivity.renderProjectSync() {
             if (online && next.isNotEmpty()) CollectionAction("Weitere lokale Kopien") { showSyncCopiesAfter(next) }
         }
         SyncHeading("Runner")
+        for (checkout in records(syncStatus.status(project)?.optJSONArray("runner_checkouts"))) {
+            val error = IntentFlow.field(checkout, "error")
+            val pending = IntentFlow.field(checkout, "request").isNotEmpty()
+            val connected = sync.rows.any { it.id() == checkout.optString("runner") && it.connected() }
+            val status = if (!connected && error.isEmpty()) ProjectSync.Status.CHECKOUT_OFFLINE
+                else ProjectSync.runnerCheckoutStatus(checkout)
+            SyncTileScreen(SyncTile(checkout.optString("name", "Runner"), IntentFlow.field(checkout, "path"),
+                status, IntentFlow.field(checkout, "commit"), "",
+                messages = if (error.isNotEmpty()) listOf(error) else if (pending)
+                    listOf("Integration gespeichert; wartet auf den Runner.") else emptyList(),
+                autoSubmitAtMs = if (!connected || checkout.isNull("auto_submit_at_ms")) null else checkout.optLong("auto_submit_at_ms"),
+                action = if (online && !pending) SyncAction("Jetzt integrieren") {
+                    write(ProjectSync.runnerCheckoutPath(project, checkout.getString("runner")), newRequest())
+                } else null))
+        }
         if (runners.isEmpty()) CollectionMessage("Noch kein Runner für dieses Projekt bekannt.")
         for (runner in runners) SyncTileScreen(runner)
     }

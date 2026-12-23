@@ -1175,6 +1175,7 @@ fn runner_registration_capabilities(managed: bool, contained: bool, no_intents: 
         capabilities.extend([DRAFT_RESET_CAPABILITY, MERGER_DRAFT_RESET_CAPABILITY].map(str::to_owned));
     }
     capabilities.push(factory_protocol::project_sync::CHECKOUT_VERIFICATION_CAPABILITY.into());
+    capabilities.push(factory_protocol::project_sync::RUNNER_CHECKOUT_CAPABILITY.into());
     if no_intents { capabilities.push(factory_protocol::NO_INTENTS_CAPABILITY.into()); }
     capabilities
 }

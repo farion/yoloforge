@@ -1137,6 +1137,7 @@ dependencies = [
  "serde",
  "sysinfo",
  "tempfile",
+ "url",
  "windows-sys 0.61.2",
 ]
 

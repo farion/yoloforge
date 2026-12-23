@@ -8,6 +8,7 @@ publish.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 factory-core.workspace = true
+url = "2"
 fs2 = "0.4"
 tempfile = "3"
 notify = "8.2"

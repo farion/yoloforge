@@ -18,6 +18,90 @@ fn parse_revision(value: &str) -> pg::Result<u64> {
 }
 
 impl Store {
+    pub(crate) fn runner_checkouts(&self, project: Option<ProjectId>, runner: Option<RunnerId>) -> Result<Vec<wire::RunnerCheckout>> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let rows=db.prepare("SELECT project_id,runner_id,name,path,commit_oid,phase,seen_ms,auto_submit_at_ms,
+            (SELECT request_id FROM runner_checkout_requests q WHERE q.project_id=t.project_id AND q.runner_id=t.runner_id
+                AND NOT q.completed ORDER BY sequence LIMIT 1),error
+            FROM project_runner_checkouts t WHERE ($1::text IS NULL OR project_id=$1) AND ($2::text IS NULL OR runner_id=$2)
+            ORDER BY project_id,runner_id")?.query_map(params![project.map(|id|id.to_string()),runner.map(|id|id.to_string())], |r| {
+            let phase=match r.get::<_,String>(5)?.as_str() {
+                "waiting"=>wire::TargetPhase::Waiting,"syncing"=>wire::TargetPhase::Syncing,
+                "current"=>wire::TargetPhase::Current,"local_changes"=>wire::TargetPhase::LocalChanges,
+                "unavailable"=>wire::TargetPhase::Unavailable,_=>return Err(pg::Error::Conversion),
+            };
+            Ok(wire::RunnerCheckout {
+                project:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
+                runner:r.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
+                report:wire::TargetReport {name:r.get(2)?,path:r.get(3)?,commit:r.get(4)?,phase,auto_submit_at_ms:r.get(7)?},
+                seen_ms:r.get(6)?,request:r.get::<_,Option<String>>(8)?.map(|s|s.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
+                error:r.get(9)?,
+            })
+        })?.collect::<pg::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub(crate) fn report_runner_checkout(&self, project: ProjectId, runner: RunnerId, input: wire::RunnerCheckoutReport) -> Result<()> {
+        let report=input.report;
+        if report.name.is_empty() || report.name.len()>240 || report.path.is_empty() || report.path.len()>4096
+            || report.name.chars().chain(report.path.chars()).any(char::is_control)
+            || report.commit.as_deref().is_some_and(|oid|!valid_git_oid(oid))
+            || report.auto_submit_at_ms.is_some_and(|due|due>i64::MAX as u64 || report.phase!=wire::TargetPhase::LocalChanges)
+            || input.error.as_ref().is_some_and(|e|e.len()>16384) {
+            return Err(StoreError::Invalid("Ungültiger Runner-Arbeitsstand"));
+        }
+        let phase=match report.phase {
+            wire::TargetPhase::Waiting=>"waiting",wire::TargetPhase::Syncing=>"syncing",
+            wire::TargetPhase::Current=>"current",wire::TargetPhase::LocalChanges=>"local_changes",
+            wire::TargetPhase::Unavailable=>"unavailable",
+        };
+        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+        let db=connection.transaction()?;
+        super::relational::load_project(&db,project)?;
+        let changed=db.execute("INSERT INTO project_runner_checkouts(project_id,runner_id,name,path,commit_oid,phase,seen_ms,auto_submit_at_ms,error)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(project_id,runner_id) DO UPDATE SET
+            name=excluded.name,path=excluded.path,commit_oid=excluded.commit_oid,phase=excluded.phase,
+            seen_ms=excluded.seen_ms,auto_submit_at_ms=excluded.auto_submit_at_ms,error=excluded.error
+            WHERE (project_runner_checkouts.name,project_runner_checkouts.path,project_runner_checkouts.commit_oid,
+                project_runner_checkouts.phase,project_runner_checkouts.auto_submit_at_ms,project_runner_checkouts.error)
+                IS DISTINCT FROM (excluded.name,excluded.path,excluded.commit_oid,excluded.phase,excluded.auto_submit_at_ms,excluded.error)",
+            params![project.to_string(),runner.to_string(),report.name,report.path,report.commit,phase,
+                crate::unix_ms(),report.auto_submit_at_ms,input.error])?;
+        if changed>0 {super::sync_targets::changed(&db,project)?;}
+        db.commit()?;
+        Ok(())
+    }
+
+    /// Durable level-triggered request; a repeated click never cancels prior work.
+    pub(crate) fn request_runner_checkout(&self, project: ProjectId, runner: RunnerId, request: RequestId) -> Result<()> {
+        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+        let db=connection.transaction()?;
+        super::relational::load_project(&db,project)?;
+        let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_runner_checkouts WHERE project_id=$1 AND runner_id=$2)",
+            params![project.to_string(),runner.to_string()],|r|r.get(0))?;
+        if !exists {return Err(StoreError::NotFound);}
+        let count=db.execute("INSERT INTO runner_checkout_requests(request_id,project_id,runner_id) VALUES($1,$2,$3)
+            ON CONFLICT(request_id) DO NOTHING",params![request.to_string(),project.to_string(),runner.to_string()])?;
+        let matches:bool=db.query_row("SELECT project_id=$2 AND runner_id=$3 FROM runner_checkout_requests WHERE request_id=$1",
+            params![request.to_string(),project.to_string(),runner.to_string()],|r|r.get(0))?;
+        if !matches {return Err(StoreError::RequestConflict);}
+        if count>0 {super::sync_targets::changed(&db,project)?;}
+        db.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn complete_runner_checkout(&self, project: ProjectId, runner: RunnerId, request: RequestId) -> Result<()> {
+        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+        let db=connection.transaction()?;
+        if db.execute("UPDATE runner_checkout_requests SET completed=true
+            WHERE project_id=$1 AND runner_id=$2 AND request_id=$3 AND NOT completed",
+            params![project.to_string(),runner.to_string(),request.to_string()])?>0 {
+            super::sync_targets::changed(&db,project)?;
+        }
+        db.commit()?;
+        Ok(())
+    }
+
     pub(crate) fn observe_merger_worker(&self, runner: RunnerId, ready: bool) -> Result<()> {
         let db=self.0.get().map_err(|_|StoreError::Internal)?;
         if ready {
@@ -104,6 +188,21 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stateless_runner_requests_survive_offline_restarts_and_deduplicate_completed_delivery() {
+        let schema=include_str!("../../postgres/166_runner_checkout_sync.sql");
+        assert!(schema.contains("request_id text PRIMARY KEY"));
+        assert!(schema.contains("FOREIGN KEY(project_id,runner_id)"));
+        assert!(schema.contains("WHERE NOT completed"));
+        for forbidden in ["json","lease_until","expires","online","integration_request"] {
+            assert!(!schema.contains(forbidden));
+        }
+        let source=include_str!("sync_targets.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(source.contains("ON CONFLICT(request_id) DO NOTHING"));
+        assert!(source.contains("request_id=$3 AND NOT completed"));
+        assert!(source.contains("ORDER BY sequence LIMIT 1"));
+        assert!(source.contains("if count>0"));
+    }
     #[test]
     fn sync_revision_decodes_full_unsigned_numeric_range() {
         assert_eq!(super::parse_revision("0").unwrap(),0);
