@@ -139,6 +139,21 @@ fn window_event_target(event: &Event) -> WindowEventTarget {
     }
 }
 
+fn profile_event_kind(event: &Event) -> &'static str {
+    match event {
+        Event::Window { win_event: WindowEvent::Exposed, .. } => "window.exposed",
+        Event::Window { win_event: WindowEvent::Resized(..) | WindowEvent::PixelSizeChanged(..), .. } => "window.resized",
+        Event::Window { win_event: WindowEvent::FocusGained | WindowEvent::FocusLost, .. } => "window.focus",
+        Event::Window { .. } => "window.other",
+        Event::MouseMotion { .. } => "mouse.motion",
+        Event::MouseButtonDown { .. } | Event::MouseButtonUp { .. } => "mouse.button",
+        Event::MouseWheel { .. } => "mouse.wheel",
+        Event::KeyDown { .. } | Event::KeyUp { .. } => "key",
+        Event::TextInput { .. } | Event::TextEditing { .. } => "text",
+        _ => "other",
+    }
+}
+
 fn project_selection(
     current: Option<factory_core::ProjectId>,
     selected: factory_core::ProjectId,
@@ -230,6 +245,7 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
         |ctx| App::new(ctx, server, screenshot, exit_after_ms))?;
     let mut data = DesktopData::new(&first.app, first.window.id());
     let mut windows = std::collections::BTreeMap::from([(first.window.id(), first)]);
+    let mut profiler = crate::render_profile::Profiler::requested();
     let mut pump = sdl
         .event_pump()
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -240,9 +256,22 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
     let text_input = video.text_input();
     while !windows.is_empty() {
         let mut closing = std::collections::BTreeSet::new();
-        for event in pending.take().into_iter().chain(pump.poll_iter()) {
+        let mut events = pump.poll_iter();
+        loop {
+            let event = if pending.is_some() {
+                pending.take()
+            } else {
+                let poll_profile = profiler.as_ref().and_then(|profiler| profiler.begin());
+                let event = events.next();
+                if let Some(poll_profile) = poll_profile {
+                    profiler.as_mut().unwrap().record_input(0, poll_profile.finish_as("event.poll"));
+                }
+                event
+            };
+            let Some(event) = event else { break; };
             if let Some(wake) = event.as_user_event_type::<Wake>() {
                 if let Some(state) = windows.get_mut(&wake.window) {
+                    if let Some(profiler) = &mut profiler { profiler.event(wake.window, "wake"); }
                     state.repaint.wake(wake.at, wake.pass, state.ctx.cumulative_pass_nr());
                 }
                 continue;
@@ -255,8 +284,13 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
             };
             let Some(state) = windows.get_mut(&id) else { continue; };
             if closing.contains(&id) { continue; }
+            if let Some(profiler) = &mut profiler { profiler.event(id, profile_event_kind(&event)); }
+            let input_profile = profiler.as_ref().and_then(|profiler| profiler.begin());
             state.repaint.request(Instant::now());
-            data.enter(&mut state.app);
+            {
+                let _span = crate::render_profile::Span::new("input.shared.enter");
+                data.enter(&mut state.app);
+            }
             let factor = state.factor();
             let ProjectWindow { app, window, input, .. } = state;
             if let Some(text_only) = paste_shortcut(&event, window.id()) {
@@ -271,18 +305,46 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                     deliver_clipboard_image(app, target, image);
                 }
             }
-            input.event(&event, window.id(), factor);
-            data.leave(app, id);
+            {
+                let _span = crate::render_profile::Span::new("input.translate");
+                input.event(&event, window.id(), factor);
+            }
+            {
+                let _span = crate::render_profile::Span::new("input.shared.leave");
+                data.leave(app, id);
+            }
+            if let Some(input_profile) = input_profile {
+                profiler.as_mut().unwrap().record_input(id, input_profile.finish_as("input.total"));
+            }
         }
         let mut selections = Vec::new();
         for (&id, state) in &mut windows {
             if closing.contains(&id) || !state.repaint.due(Instant::now()) { continue; }
-            data.enter(&mut state.app);
+            let profile = profiler.as_ref().and_then(|profiler| profiler.begin());
+            {
+                let _span = crate::render_profile::Span::new("native.shared.enter");
+                data.enter(&mut state.app);
+            }
             let factor = state.factor();
             let ProjectWindow { app, ctx, window, input, gl, painter, gl_context, repaint } = state;
-            window.gl_make_current(gl_context).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            {
+                let _span = crate::render_profile::Span::new("gl.make_current");
+                window.gl_make_current(gl_context).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            }
             let scale = window.display_scale().max(0.1);
             let (w, h) = window.size_in_pixels();
+            if profile.is_some() && !profiler.as_ref().unwrap().has_device(id) {
+                // SAFETY: this window's OpenGL context was made current above.
+                let device = unsafe { serde_json::json!({
+                    "renderer": gl.get_parameter_string(glow::RENDERER),
+                    "vendor": gl.get_parameter_string(glow::VENDOR),
+                    "version": gl.get_parameter_string(glow::VERSION),
+                    "sdl_driver": video.current_video_driver(),
+                    "swap_interval": format!("{:?}", video.gl_get_swap_interval()),
+                    "pixel_size": [w, h],
+                }) };
+                profiler.as_mut().unwrap().device(id, device);
+            }
             let ppp = scale * ctx.zoom_factor();
             input.raw.screen_rect = Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO, egui::vec2(w as f32, h as f32) / ppp,
@@ -291,7 +353,11 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
             input.raw.viewports.entry(egui::ViewportId::ROOT).or_default()
                 .native_pixels_per_point = Some(scale);
             let frame_started = Instant::now();
-            let output = ctx.run(input.raw.take(), |ctx| app.update(ctx));
+            let output = {
+                let _span = crate::render_profile::Span::new("egui.total");
+                ctx.run(input.raw.take(), |ctx| app.update(ctx))
+            };
+            let platform_profile = crate::render_profile::Span::new("native.platform");
             let mut repaint_delay = Duration::MAX;
             let title = app.window_title();
             if window.title() != title.as_ref() {
@@ -339,15 +405,23 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
             } else if text_input.is_active(&window) {
                 text_input.stop(&window);
             }
-            let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
-            // SAFETY: this window's context is current until its swap completes.
-            unsafe {
-                gl.clear_color(0.06, 0.07, 0.09, 1.0);
-                gl.clear(glow::COLOR_BUFFER_BIT);
+            drop(platform_profile);
+            let shape_count = output.shapes.len();
+            let primitives = {
+                let _span = crate::render_profile::Span::new("egui.tessellate");
+                ctx.tessellate(output.shapes, output.pixels_per_point)
+            };
+            {
+                let _span = crate::render_profile::Span::new("gl.paint");
+                // SAFETY: this window's context is current until its swap completes.
+                unsafe {
+                    gl.clear_color(0.06, 0.07, 0.09, 1.0);
+                    gl.clear(glow::COLOR_BUFFER_BIT);
+                }
+                painter.paint_and_update_textures(
+                    [w, h], output.pixels_per_point, &primitives, &output.textures_delta,
+                );
             }
-            painter.paint_and_update_textures(
-                [w, h], output.pixels_per_point, &primitives, &output.textures_delta,
-            );
             if let Some(viewport) = output.viewport_output.get(&egui::ViewportId::ROOT) {
                 repaint_delay = viewport.repaint_delay;
                 for command in &viewport.commands {
@@ -365,12 +439,23 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                     }
                 }
             }
-            window.gl_swap_window();
+            {
+                let _span = crate::render_profile::Span::new("gl.swap");
+                window.gl_swap_window();
+            }
             repaint.painted(frame_started, repaint_delay);
             if let Some(project) = app.project_window_request.take() {
                 selections.push((id, project));
             }
-            data.leave(app, id);
+            {
+                let _span = crate::render_profile::Span::new("native.shared.leave");
+                data.leave(app, id);
+            }
+            if let Some(profile) = profile {
+                let view = if app.active_tab != 0 { "session".into() } else { format!("{:?}", app.page()) };
+                profiler.as_mut().unwrap().record(id, &view, profile.finish(),
+                    shape_count, repaint_delay.is_zero(), ctx.repaint_causes());
+            }
         }
         // Resolve requests against the live registry after rendering. A second
         // request in the same frame sees any window just created by the first.
@@ -407,10 +492,15 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
             }
         }
         let now = Instant::now();
+        if let Some(profiler) = &mut profiler { profiler.flush(now); }
         let delay = windows.values().map(|state| state.repaint.delay(now))
             .min().unwrap_or_default();
         if !windows.is_empty() && !delay.is_zero() {
+            let wait_profile = profiler.as_ref().and_then(|profiler| profiler.begin());
             pending = pump.wait_event_timeout(delay);
+            if let Some(wait_profile) = wait_profile {
+                profiler.as_mut().unwrap().record_input(0, wait_profile.finish_as("event.wait"));
+            }
         }
     }
     drop(cursor);

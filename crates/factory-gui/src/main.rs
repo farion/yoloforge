@@ -5,6 +5,7 @@ mod connection_info;
 mod conversation;
 mod design;
 mod diagnostics;
+mod render_profile;
 mod dialogs;
 mod session_interrupt;
 mod directs;

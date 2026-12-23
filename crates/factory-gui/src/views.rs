@@ -435,6 +435,7 @@ impl App {
         handled
     }
     pub fn draw_shell(&mut self, ctx: &egui::Context) {
+        let chrome = crate::render_profile::Span::new("shell.chrome");
         self.session_attachment_target = None;
         self.question_attachment_target = None;
         crate::project_sync_view::poll_status(self, ctx);
@@ -957,6 +958,7 @@ impl App {
             }
             self.backend.set_desktop_scope(query);
         }
+        drop(chrome);
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -965,6 +967,7 @@ impl App {
                         || (!session_visible && self.page() == Page::Overview) { 0 } else { 24 }),
             )
             .show(ctx, |ui| {
+                let _span = crate::render_profile::Span::new("shell.body");
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-page-content"), ui.max_rect()));
                 #[cfg(test)]

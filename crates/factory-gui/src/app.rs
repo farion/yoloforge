@@ -5185,6 +5185,7 @@ impl App {
     }
 
     pub fn update(&mut self, ctx: &egui::Context) {
+        let preparation = crate::render_profile::Span::new("app.prepare");
         crate::directs::leave_unused_chat(self);
         self.poll_language_save();
         crate::i18n::set_language(self.settings.language);
@@ -5204,7 +5205,10 @@ impl App {
                 self.clear_local_copy_error(project);
             }
         }
-        self.receive();
+        {
+            let _span = crate::render_profile::Span::new("app.receive");
+            self.receive();
+        }
         crate::session_interrupt::input(ctx, self);
         crate::mcp_settings::tick(self);
         crate::project_merger_view::tick(self);
@@ -5257,7 +5261,12 @@ impl App {
                 self.backend.events(self.event_cursor);
             }
         }
-        self.draw_shell(ctx);
+        drop(preparation);
+        {
+            let _span = crate::render_profile::Span::new("app.shell");
+            self.draw_shell(ctx);
+        }
+        let _overlays = crate::render_profile::Span::new("app.overlays");
         self.handle_file_drop(ctx);
         self.draw_dialog(ctx);
         crate::statistics::show(ctx,self);
