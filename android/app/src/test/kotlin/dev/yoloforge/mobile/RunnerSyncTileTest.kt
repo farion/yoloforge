@@ -28,6 +28,61 @@ class RunnerSyncTileTest {
     }
 
     @Test
+    fun synchronousRunnerHasNoTakeoverAndMissingComparisonDoesNotInventChanges() {
+        val checkout = JSONObject().put("phase", "current").put("commit", "a")
+        val base = SyncTile("Runner", "ip", ProjectSync.Status.CURRENT, "a", "")
+        val tile = runnerCheckoutTile(base, checkout, true, "Aktuell", SyncAction("Integrate") {})
+        assertEquals(ProjectSync.Status.CURRENT, tile.status)
+        assertNull(tile.secondaryAction)
+        assertNull(tile.autoSubmitAtMs)
+        val sync = ProjectSync(JSONObject().put("project_sync", JSONObject()
+            .put("p", JSONObject().put("head", "head"))), "p", true)
+        assertEquals("Kein Git-Abstand vorhanden", sync.distance("other", null))
+        assertEquals("Aktuell", sync.distance("head", null))
+    }
+
+    @Test
+    fun localChangesUseReportedDeadlineAndSameTakeoverAction() {
+        val checkout = JSONObject().put("phase", "local_changes").put("auto_submit_at_ms", 301000L)
+        val action = SyncAction(runnerCheckoutTakeoverLabel(checkout)) {}
+        val tile = runnerCheckoutTile(null, checkout, true, "Kein Git-Abstand vorhanden", action)
+        assertEquals(ProjectSync.Status.CHECKOUT_CHANGES, tile.status)
+        assertEquals(FactoryStyle.AMBER, tile.status.color())
+        assertEquals(301000L, tile.autoSubmitAtMs)
+        assertEquals("Jetzt direkt übernehmen", tile.secondaryAction?.title)
+        checkout.put("request", "queued")
+        val queued = runnerCheckoutTile(null, checkout, true, "", action)
+        assertEquals(ProjectSync.Status.QUEUED, queued.status)
+        assertNull(queued.secondaryAction)
+        assertNull(queued.autoSubmitAtMs)
+        assertEquals(listOf("Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners."), queued.messages)
+        checkout.put("phase", "syncing")
+        val running = runnerCheckoutTile(null, checkout, true, "", action)
+        assertEquals(ProjectSync.Status.RUNNING, running.status)
+        assertTrue(running.messages.isEmpty())
+    }
+
+    @Test
+    fun waitingOfflineAndErrorsNameTheActualBlocker() {
+        val checkout = JSONObject().put("phase", "waiting")
+        val action = SyncAction("Integrate") {}
+        val waiting = runnerCheckoutTile(null, checkout, true, "", action)
+        assertEquals(listOf("Lokaler Stand eingereicht; wartet auf Integration in den Factory-Stand."), waiting.messages)
+        assertNull(waiting.secondaryAction)
+        assertEquals(listOf("Wartet auf den ersten Factory-Referenzstand."),
+            runnerCheckoutTile(null, checkout, true, "", action, false).messages)
+        checkout.put("request", "queued")
+        val offline = runnerCheckoutTile(null, checkout, false, "", action)
+        assertEquals(ProjectSync.Status.CHECKOUT_OFFLINE, offline.status)
+        assertEquals(listOf("Übernahme eingereiht; startet nach Wiederverbindung des Runners."), offline.messages)
+        checkout.remove("request")
+        checkout.put("phase", "unavailable").put("error", "fatal: index.lock")
+        assertEquals(ProjectSync.Status.RETRYING, runnerCheckoutTile(null, checkout, true, "", action).status)
+        assertEquals(listOf("fatal: index.lock"), runnerCheckoutTile(null, checkout, true, "", action).messages)
+        assertEquals("Übernahme erneut versuchen", runnerCheckoutTakeoverLabel(checkout))
+    }
+
+    @Test
     fun currentCheckoutCannotHideRunnerWorkAndPendingRequestDisablesOnlyIntegration() {
         val repair = SyncAction("Repair") {}
         val checkout = JSONObject().put("phase", "current").put("request", "pending")

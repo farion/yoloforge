@@ -17,12 +17,19 @@ async fn runner_spec_manual_upload_restart_dedup_and_later_edits() {
     fs::write(root.join("SPEC.md"),"first specification").unwrap();
     let runner=RunnerId::new();let reg=RegistrationId::new();let project=ProjectId::new();
     let uploads=Arc::new(AtomicUsize::new(0));
+    let reports=Arc::new(std::sync::Mutex::new(Vec::<wire::RunnerCheckoutReport>::new()));
     let app=Router::new()
-        .route(&format!("/v1/runners/{runner}/sync/{project}/checkout"),put(
-            move |headers:axum::http::HeaderMap|async move {
+        .route(&format!("/v1/runners/{runner}/sync/{project}/checkout"),put({
+            let reports=reports.clone();
+            move |headers:axum::http::HeaderMap,Json(report):Json<wire::RunnerCheckoutReport>| {
+                let reports=reports.clone();
+                async move {
                 assert_eq!(headers.get(factory_protocol::RUNNER_HEADER).unwrap(),reg.to_string().as_str());
+                reports.lock().unwrap().push(report);
                 Json(())
-            }))
+                }
+            }
+        }))
         .route(&format!("/v1/runners/{runner}/sync/{project}/checkout/integrate"),put({
             let uploads=uploads.clone();
             move |headers:axum::http::HeaderMap,axum::extract::Query(input):axum::extract::Query<wire::PersonalSubmission>,
@@ -49,12 +56,33 @@ async fn runner_spec_manual_upload_restart_dedup_and_later_edits() {
     let mut quiet=checkout::QuietPeriod::default();
     client.synchronize_checkout(project,path,false,state(),owner,&mut report,&mut quiet,false,|_|{}).await.unwrap();
     let due=report.auto_submit_at_ms.unwrap();
+    assert_eq!(report.phase,wire::TargetPhase::LocalChanges);
+    client.checkout_report(project,owner,&report).await.unwrap();
+    assert_eq!(reports.lock().unwrap().last().unwrap().report.auto_submit_at_ms,Some(due));
+    assert!((now_ms() + 295_000..=now_ms() + 300_000).contains(&due));
     assert_eq!(uploads.load(Ordering::SeqCst),0);
     let mut quiet=checkout::QuietPeriod::default(); // process/connection restart
     client.synchronize_checkout(project,path,false,state(),owner,&mut report,&mut quiet,false,|_|{}).await.unwrap();
     assert_eq!(report.auto_submit_at_ms,Some(due));
+    // Busy ownership must not perform an upload or create another quiet deadline.
+    let held=checkout::try_lock(path).unwrap().unwrap();
+    assert!(!client.synchronize_checkout(project,path,false,state(),owner,&mut report,&mut quiet,false,|_|{}).await.unwrap());
+    assert_eq!(report.auto_submit_at_ms,Some(due));
+    report_busy_checkout(&client,runner,reg,project,report.clone()).await.unwrap();
+    {
+        let reports=reports.lock().unwrap();
+        let busy=reports.last().unwrap();
+        assert_eq!(busy.report.phase,wire::TargetPhase::Unavailable);
+        assert!(busy.report.auto_submit_at_ms.is_none(),"a held sync lock cannot promise a quiet-period takeover");
+        assert!(busy.error.as_deref().unwrap().contains("Checkout-Sperre belegt"));
+    }
+    drop(held);
+    client.synchronize_checkout(project,path,false,state(),owner,&mut report,&mut quiet,false,|_|{}).await.unwrap();
+    assert_eq!(report.auto_submit_at_ms,Some(due),"releasing a busy lock does not restart the content deadline");
     client.synchronize_checkout(project,path,false,state(),owner,&mut report,&mut quiet,true,|_|{}).await.unwrap();
     assert_eq!(uploads.load(Ordering::SeqCst),1);
+    assert_eq!(report.phase,wire::TargetPhase::Waiting);
+    assert!(report.auto_submit_at_ms.is_none(),"submitted work waits for integration, not another quiet period");
     assert_eq!(checkout::git(&root,&["show","HEAD:SPEC.md"]).unwrap(),"first specification");
     let uploaded=checkout::current(path).unwrap().unwrap();
     let mut quiet=checkout::QuietPeriod::default();
@@ -75,6 +103,10 @@ async fn runner_spec_manual_upload_restart_dedup_and_later_edits() {
     assert_eq!(checkout::git(&root,&["show","HEAD:SPEC.md"]).unwrap(),"automatic specification");
     assert!(checkout::git(&root,&["symbolic-ref","--quiet","HEAD"]).is_err(),"no automatic branch switching");
     server.abort();
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
 }
 
 #[test]
