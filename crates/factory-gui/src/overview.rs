@@ -39,6 +39,14 @@ pub(crate) enum FactoryAttention {
 }
 
 impl FactoryAttention {
+    pub(crate) fn rail_indicator(self) -> design::RowIndicator {
+        match self {
+            Self::Waiting | Self::WaitingNormal => design::RowIndicator::Status(
+                icons::CLOCK, if self == Self::Waiting { AMBER } else { BLUE }, crate::tr!("Wartende Intents")),
+            _ => self.indicator(),
+        }
+    }
+
     pub(crate) fn from_indexed(attention: factory_protocol::desktop_reads::OverviewAttention, acceptance: bool, yellow_at: Option<u64>, now: u64) -> Self {
         use factory_protocol::desktop_reads::OverviewAttention as A;
         match attention {

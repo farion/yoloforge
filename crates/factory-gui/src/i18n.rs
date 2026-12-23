@@ -151,6 +151,19 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_rail_actions_are_localized_in_both_languages() {
+        for (language, collapse, expand, switch) in [
+            (Language::German, "Menü einklappen", "Menü ausklappen", "Projekt wechseln: Test"),
+            (Language::English, "Collapse menu", "Expand menu", "Switch project: Test"),
+        ] {
+            set_language(language);
+            assert_eq!(crate::tr!("Menü einklappen"), collapse);
+            assert_eq!(crate::tr!("Menü ausklappen"), expand);
+            assert_eq!(crate::tr!("Projekt wechseln: {}", "Test"), switch);
+        }
+    }
+
+    #[test]
     fn release_catalog_supports_labels_and_formatting_in_both_languages() {
         set_language(Language::German);
         assert_eq!(label("New release"), "Neues Release");

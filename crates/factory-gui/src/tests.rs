@@ -4,6 +4,8 @@ use factory_protocol::*;
 use serde_json::json;
 use std::sync::Arc;
 
+mod sidebar_rail;
+
 pub(crate) fn click_events(pos: egui::Pos2) -> Vec<egui::Event> {
     let button = |pressed| egui::Event::PointerButton {
         pos,
@@ -11545,7 +11547,9 @@ fn sidebar_scrollbar_fills_panel_edges_without_moving_menu_content() {
             let viewport = rect("test-sidebar-viewport");
             assert!((panel.width() - 300.0).abs() < 1.0);
             assert!((viewport.left() - panel.left()).abs() < 1.0);
-            assert!((viewport.top() - panel.top()).abs() < 1.0);
+            let toggle = rect("test-sidebar-toggle");
+            assert!(toggle.top() >= panel.top());
+            assert!(viewport.top() > toggle.bottom());
             assert!((viewport.bottom() - panel.bottom()).abs() < 1.0);
             let (selector, menu) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(
                 egui::Id::new("test-project-controls"))).unwrap();
@@ -11564,7 +11568,7 @@ fn sidebar_scrollbar_fills_panel_edges_without_moving_menu_content() {
                 assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
                     egui::Shape::Rect(bar)
                     if (bar.rect.right() - panel.right()).abs() < 1.0
-                        && (bar.rect.top() - panel.top()).abs() < 1.0
+                        && (bar.rect.top() - viewport.top()).abs() < 1.0
                         && (bar.rect.bottom() - panel.bottom()).abs() < 1.0
                         && (bar.rect.width() - scroll.bar_width).abs() < 1.0
                         && shape.clip_rect.contains_rect(bar.rect)

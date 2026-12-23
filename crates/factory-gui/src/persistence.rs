@@ -21,6 +21,8 @@ pub struct Settings {
     pub task_keep_open: bool,
     pub task_as_draft: bool,
     pub hide_overview_session_activity: bool,
+    /// Local device presentation only; never part of a Factory request.
+    pub sidebar_collapsed: bool,
     /// Explicit consent for this desktop's Factory; only a path, never a token.
     pub local_factory_claude_login: Option<PathBuf>,
     pub cached_projects: Vec<CachedProjects>,

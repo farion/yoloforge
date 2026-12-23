@@ -45,9 +45,14 @@ class DrawerSectionsTest(unittest.TestCase):
 
     def test_desktop_reference_separates_factory_and_provider_groups(self):
         desktop = ROOT / "crates/factory-gui/src"
-        for filename, label in [("views.rs", "FACTORY"), ("ai_providers.rs", "AI PROVIDER")]:
+        for filename, label, collapsed in [
+            ("views.rs", "FACTORY", "collapsed"),
+            ("ai_providers.rs", "AI PROVIDER", "app.settings.sidebar_collapsed"),
+        ]:
             source = (desktop / filename).read_text(encoding="utf-8")
+            # Desktop's icon rail keeps group separators but hides headings.
             self.assertRegex(source, rf'ui\.separator\(\);\s*ui\.add_space\(10\.0\);\s*'
+                             rf'if !{re.escape(collapsed)}\s*\{{\s*'
                              rf'ui\.colored_label\(MUTED,\s*"{label}"\)')
 
 

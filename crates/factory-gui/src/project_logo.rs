@@ -226,6 +226,77 @@ pub(crate) fn show_image(ui: &mut Ui, image: &ProjectLogo, side: f32) -> Option<
     Some(ui.add(image).rect)
 }
 
+pub(crate) fn paint_tile(ui: &Ui, rect: Rect, project: Option<&Project>) {
+    if let Some(image) = project.and_then(|p| p.logo.as_ref())
+        .and_then(|logo| image_widget(ui.ctx(), logo, rect.width())) {
+        image.paint_at(ui, rect);
+    } else {
+        ui.painter().rect_filled(rect, 4, design::SEPARATOR_COLOR);
+        let initial = project.and_then(|p| p.name.trim().chars().next())
+            .map(|c| c.to_uppercase().collect::<String>()).unwrap_or_else(|| "?".into());
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, initial,
+            egui::FontId::proportional(18.0), egui::Color32::WHITE);
+    }
+}
+
+pub(crate) fn rail_picker(
+    ui: &mut Ui, projects: &[Project], selected: &mut Option<ProjectId>,
+    attention: impl Fn(ProjectId) -> Option<crate::overview::FactoryAttention>, motion: bool,
+) -> Response {
+    let project = projects.iter().find(|p| Some(p.id) == *selected);
+    let title = crate::tr!("Projekt wechseln: {}", project.map_or(crate::tr!("Projekt auswählen"), |p| p.name.as_str()));
+    let (rect, trigger) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::click());
+    if trigger.hovered() || trigger.has_focus() {
+        ui.painter().rect_filled(rect, 5, design::HOVER_FILL);
+    }
+    paint_tile(ui, Rect::from_center_size(rect.center(), egui::vec2(28.0, 28.0)), project);
+    trigger.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &title));
+    let trigger = trigger.on_hover_text(title).on_hover_cursor(egui::CursorIcon::PointingHand);
+    design::rail_popup(&trigger).show(|ui| {
+        egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 32.0).max(0.0))
+            .show(ui, |ui| {
+                for project in projects {
+                    let option = rail_project_row(ui, project, Some(project.id) == *selected,
+                        attention(project.id).map(crate::overview::FactoryAttention::rail_indicator), motion);
+                    #[cfg(test)]
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-project-picker-option", project.id)), (option.rect, ui.clip_rect())));
+                    if option.clicked() { *selected = Some(project.id); ui.close(); }
+                }
+            });
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-rail-project-popup"), ui.min_rect()));
+    });
+    trigger
+}
+
+fn rail_project_row(ui: &mut Ui, project: &Project, selected: bool,
+    indicator: Option<design::RowIndicator>, motion: bool) -> Response {
+    let text = ui.painter().layout(project.name.clone(), egui::FontId::proportional(16.0),
+        ui.visuals().text_color(), (ui.available_width() - 88.0).max(1.0));
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), design::PICKER_ROW_HEIGHT.max(text.size().y + 16.0)), egui::Sense::click());
+    if selected || response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(rect, 5, if selected { design::SELECTED_FILL } else { design::HOVER_FILL });
+    }
+    paint_tile(ui, Rect::from_center_size(egui::pos2(rect.left() + 26.0, rect.center().y), egui::vec2(24.0, 24.0)), Some(project));
+    ui.painter().galley(egui::pos2(rect.left() + 46.0, rect.center().y - text.size().y / 2.0), text, ui.visuals().text_color());
+    let hint = match indicator {
+        Some(design::RowIndicator::Activity(color, hint)) => {
+            design::paint_gear(ui, egui::pos2(rect.right() - 16.0, rect.center().y), 18.0, color, design::gear_angle(ui, motion));
+            Some(hint)
+        }
+        Some(design::RowIndicator::Status(icon, color, hint)) => {
+            ui.painter().text(egui::pos2(rect.right() - 16.0, rect.center().y), egui::Align2::CENTER_CENTER,
+                icon, egui::FontId::proportional(18.0), color);
+            Some(hint)
+        }
+        None => None,
+    };
+    let title = hint.map_or_else(|| project.name.clone(), |hint| format!("{}\n{hint}", project.name));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, &title));
+    response.on_hover_text(title).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 pub(crate) fn project_picker(
     ui: &mut Ui, width: f32, projects: &[Project], selected: &mut Option<ProjectId>,
     attention: impl Fn(ProjectId) -> Option<crate::overview::FactoryAttention>, motion: bool,

@@ -234,10 +234,14 @@ pub(crate) fn menu(ui: &mut egui::Ui, app: &App) {
     ui.add_space(16.0);
     ui.separator();
     ui.add_space(10.0);
-    ui.colored_label(MUTED,"AI PROVIDER");
+    if !app.settings.sidebar_collapsed { ui.colored_label(MUTED,"AI PROVIDER"); }
     let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
     let rows=menu_rows(app);
-    for value in &rows {row(ui,value,app.online,now,app.ai_providers.error.as_deref());}
+    for (index, value) in rows.iter().enumerate() {
+        if app.settings.sidebar_collapsed {
+            compact_row(ui, value, app.online, now, app.ai_providers.error.as_deref(), index);
+        } else { row(ui,value,app.online,now,app.ai_providers.error.as_deref()); }
+    }
     if rows.is_empty() {
         let label=if !app.online {crate::tr!("Keine Verbindung zur Factory.")}
         else if app.ai_providers.polled.is_none() {
@@ -245,16 +249,138 @@ pub(crate) fn menu(ui: &mut egui::Ui, app: &App) {
         } else if app.ai_providers.error.is_some() {
             crate::tr!("Provider konnten nicht geladen werden. Wird automatisch erneut versucht.")
         } else {crate::tr!("Keine aktiven Provider")};
-        egui::Frame::NONE.inner_margin(egui::Margin {left:14,right:14,top:0,bottom:0}).show(ui,|ui| {
+        if app.settings.sidebar_collapsed {
+            design::navigation_icon(ui, egui_phosphor::regular::CLOUD, "AI Provider", false, &[], None, label);
+        } else { egui::Frame::NONE.inner_margin(egui::Margin {left:14,right:14,top:0,bottom:0}).show(ui,|ui| {
             let response=ui.label(egui::RichText::new(label).color(MUTED).small());
             if let Some(error)=&app.ai_providers.error {response.on_hover_text(error);}
-        });
+        }); }
     }
+}
+
+fn compact_row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: Option<&str>, index: usize) {
+    // Unlike the historical account-summary row, the rail covers every known
+    // limit window, including model-specific ones. Expired windows are unknown.
+    let binding = online.then_some(value).filter(|value| value.issue.is_none())
+        .and_then(|value| value.windows.iter().filter(|window|
+            window.remaining_percent.is_finite()
+                && window.resets_unix_ms.is_none_or(|reset| reset > now))
+            .min_by(|a, b| a.remaining_percent.total_cmp(&b.remaining_percent)));
+    let remaining = binding.map(|window| window.remaining_percent.clamp(0.0, 100.0));
+    let usage = remaining.map(|percent| (100.0 - percent).clamp(0.0, 100.0));
+    let provider_name = provider(value).unwrap_or(&value.provider_id);
+    let abbreviation = match provider_name {
+        name if name.contains("Claude") || name.contains("Anthropic") => "CL".to_owned(),
+        name if name.contains("OpenAI") => "OA".to_owned(),
+        name if name.contains("Google") || name.contains("Gemini") => "GE".to_owned(),
+        name if name.contains("GitHub") => "GH".to_owned(),
+        name => name.chars().filter(|c| c.is_alphanumeric()).take(2).collect::<String>().to_uppercase(),
+    };
+    // The catalog index also distinguishes multiple accounts of one provider.
+    let label = format!("{abbreviation}{number}", number = index + 1);
+    let details = tooltip(value, online, now).section(crate::tr!("Fehler"), error.unwrap_or_default());
+    let description = details.plain_text();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::click());
+    if response.hovered() || response.has_focus() { ui.painter().rect_filled(rect, 5, design::HOVER_FILL); }
+    ui.painter().text(rect.center() - egui::vec2(0.0, 5.0), egui::Align2::CENTER_CENTER,
+        label, egui::FontId::proportional(12.0), ui.visuals().text_color());
+    let bar = egui::Rect::from_min_size(rect.left_bottom() + egui::vec2(5.0, -9.0), egui::vec2(34.0, 3.0));
+    ui.painter().rect_filled(bar, 1, design::SEPARATOR_COLOR);
+    if let Some(percent) = usage {
+        ui.painter().rect_filled(egui::Rect::from_min_size(bar.min,
+            egui::vec2(bar.width() * percent as f32 / 100.0, bar.height())), 1,
+            bar_color(remaining, binding.and_then(|window| window.resets_unix_ms
+                .filter(|_| window.duration_seconds > 0).map(|reset|
+                    (reset.saturating_sub(now) as f64 / (window.duration_seconds as f64 * 1000.0)).clamp(0.0, 1.0)))));
+    } else {
+        // Missing data is an explicitly marked unknown, not a zero-filled meter.
+        ui.painter().text(bar.center(), egui::Align2::CENTER_CENTER, "—",
+            egui::FontId::proportional(10.0), MUTED);
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &description));
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let response = if usage.is_none() {
+        response.on_hover_text(crate::tr!("Auslastung nicht verfügbar"))
+    } else { response };
+    let response = details.show(response);
+    design::rail_popup(&response).show(|ui| {
+        egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 32.0).max(0.0)).show(ui, |ui| {
+            row(ui, value, online, now, error);
+            ui.label(&description);
+        });
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-rail-provider-panel", &value.access_id)), ui.min_rect()));
+    });
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-rail-provider", &value.access_id)), (rect, bar, usage, description)));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sidebar_rail_provider_uses_highest_known_usage_and_opens_cached_details() {
+        use factory_protocol::provider_usage::UsageWindow;
+        let ctx = egui::Context::default();
+        let mut value = ProviderUsage { access_id: "account".into(), provider_id: "openai".into(),
+            name: "Work account".into(), windows: vec![
+                UsageWindow { scope: None, duration_seconds: 18_000, remaining_percent: 70.0, resets_unix_ms: Some(999_999) },
+                UsageWindow { scope: Some("model".into()), duration_seconds: 604_800, remaining_percent: 12.0, resets_unix_ms: Some(888_888) },
+                UsageWindow { scope: None, duration_seconds: 60, remaining_percent: 0.0, resets_unix_ms: Some(50) },
+            ], ..Default::default() };
+        let draw = |value: &ProviderUsage, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(760.0, 360.0))),
+            events, ..Default::default()
+        }, |ctx| {
+            egui::SidePanel::left("rail").exact_width(56.0).show(ctx, |ui| compact_row(ui, value, true, 100, None, 0));
+        });
+        let data = || ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect, Option<f64>, String)>(
+            egui::Id::new(("test-rail-provider", "account")))).unwrap();
+        let _ = draw(&value, vec![]);
+        let (target, bar, usage, tooltip) = data();
+        assert_eq!(usage, Some(88.0));
+        assert!(target.contains_rect(bar));
+        assert!(tooltip.contains("model"));
+        assert!(tooltip.contains("12 %"));
+        assert!(tooltip.contains(&timestamp(888_888)));
+        assert!(tooltip.contains(&timestamp(999_999)));
+        let _ = draw(&value, crate::tests::click_events(target.center()));
+        let _ = draw(&value, vec![]);
+        let panel = ctx.data(|d| d.get_temp::<egui::Rect>(
+            egui::Id::new(("test-rail-provider-panel", "account")))).unwrap();
+        assert!(panel.left() >= 56.0);
+        assert!(ctx.content_rect().contains_rect(panel));
+        let (_, remaining, _) = ctx.data(|d| d.get_temp::<(egui::Rect, Option<f64>, egui::Color32)>(
+            egui::Id::new(("test-provider-bar", "account")))).unwrap();
+        assert_eq!(remaining, None, "Historical details retain expired-window semantics");
+        value.windows.clear();
+        let _ = draw(&value, vec![]);
+        assert_eq!(data().2, None);
+        value.issue = Some(UsageIssue::RequestFailed);
+        let _ = draw(&value, vec![]);
+        assert_eq!(data().2, None);
+    }
+
+    #[test]
+    fn sidebar_rail_details_and_width_changes_never_invalidate_the_shared_poll() {
+        let mut app = crate::tests::fixture();
+        app.ai_providers.loading = false;
+        app.ai_providers.polled = Some(Instant::now());
+        app.ai_providers.request = 71;
+        app.ai_providers.rows = vec![ProviderUsage { access_id: "account".into(),
+            provider_id: "openai".into(), name: "Work".into(), ..Default::default() }];
+        let ctx = egui::Context::default();
+        for collapsed in [true, false, true] {
+            app.settings.sidebar_collapsed = collapsed;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| menu(ui, &app));
+            });
+            assert_eq!(app.ai_providers.request, 71);
+            assert!(!app.ai_providers.loading);
+            assert!(app.ai_providers.polled.is_some());
+            assert_eq!(app.ai_providers.rows.len(), 1);
+        }
+    }
     #[test]
     fn refreshing_an_empty_catalog_does_not_alternate_loading_and_empty_labels() {
         let mut app=crate::tests::fixture();

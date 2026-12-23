@@ -1,4 +1,9 @@
 {
+  "Anzahl": ["Anzahl", "Count"],
+  "Menü einklappen": ["Menü einklappen", "Collapse menu"],
+  "Menü ausklappen": ["Menü ausklappen", "Expand menu"],
+  "Projekt wechseln: {}": ["Projekt wechseln: {}", "Switch project: {}"],
+  "Auslastung nicht verfügbar": ["Auslastung nicht verfügbar", "Usage unavailable"],
   "Übernahme erneut versuchen": ["Übernahme erneut versuchen", "Retry takeover"],
   "Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners.": ["Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners.", "Takeover queued; waiting for the Runner's background sync."],
   "Übernahme eingereiht; startet nach Wiederverbindung des Runners.": ["Übernahme eingereiht; startet nach Wiederverbindung des Runners.", "Takeover queued; starts when the Runner reconnects."],

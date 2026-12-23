@@ -1790,6 +1790,86 @@ pub(crate) enum RowIndicator {
     Status(&'static str, Color32, &'static str),
 }
 
+/// Fixed rail target. The central glyph and the two corner slots never overlap.
+pub(crate) fn navigation_icon(
+    ui: &mut egui::Ui, icon: &str, title: &str, selected: bool,
+    counts: &[(usize, Color32)], indicator: Option<RowIndicator>, hint: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(44.0, 48.0), egui::Sense::click());
+    if selected || response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(rect, 5, if selected { SELECTED_FILL } else { HOVER_FILL });
+    }
+    if selected {
+        ui.painter().rect_filled(egui::Rect::from_min_size(
+            rect.left_top() + egui::vec2(0.0, 10.0), egui::vec2(2.0, 28.0)), 1, crate::app::BLUE);
+    }
+    let glyph = egui::Rect::from_center_size(rect.center() - egui::vec2(5.0, 0.0), egui::vec2(20.0, 20.0));
+    ui.painter().text(glyph.center(), egui::Align2::CENTER_CENTER, icon,
+        egui::FontId::proportional(20.0), if selected { Color32::WHITE } else { crate::app::MUTED });
+    let total = counts.iter().fold(0usize, |total, (n, _)| total.saturating_add(*n));
+    let badge = (total > 0).then(|| if total > 99 { "99+".into() } else { total.to_string() });
+    if let Some(text) = &badge {
+        ui.painter().text(rect.right_top() + egui::vec2(-1.0, 1.0), egui::Align2::RIGHT_TOP,
+            text, egui::FontId::proportional(10.0), Color32::WHITE);
+    }
+    // Error > input > prolonged wait > work > ready. Color is accompanied by a glyph.
+    let priority = |color| if color == crate::app::RED { 5 } else if color == crate::app::PURPLE { 4 }
+        else if color == crate::app::AMBER { 3 } else if color == crate::app::BLUE { 2 }
+        else if color == crate::app::GREEN { 1 } else { 0 };
+    let count_status = counts.iter().filter(|(n, _)| *n > 0)
+        .max_by_key(|(_, color)| priority(*color)).filter(|(_, color)| priority(*color) > 0)
+        .map(|(_, color)| (labeled_status_icon("", *color), *color, ""));
+    let status = indicator.map(|indicator| match indicator {
+        RowIndicator::Status(icon, color, label) => (icon, color, label),
+        RowIndicator::Activity(color, label) => (
+            if color == crate::app::PURPLE { egui_phosphor::regular::QUESTION }
+            else { egui_phosphor::regular::GEAR_SIX }, color, label),
+    });
+    let shown = match (count_status, status) {
+        (Some(count), Some(status)) if priority(count.1) > priority(status.1) => Some(count),
+        (_, Some(status)) => Some(status),
+        (count, None) => count,
+    };
+    if let Some((icon, color, _)) = shown {
+        ui.painter().text(rect.right_bottom() - egui::vec2(1.0, 2.0), egui::Align2::RIGHT_BOTTOM,
+            icon, egui::FontId::proportional(13.0), color);
+    }
+    let mut details = title.to_owned();
+    if !hint.is_empty() { details.push_str(&format!("\n{hint}")); }
+    if let Some((_, _, label)) = status.filter(|(_, _, label)| !label.is_empty()) {
+        details.push_str(&format!("\n{label}"));
+    }
+    if hint.is_empty() {
+        for (count, color) in counts.iter().filter(|(n, _)| *n > 0) {
+            details.push_str(&format!("\n{count}: {}", rail_count_label(*color)));
+        }
+    }
+    response.widget_info(|| egui::WidgetInfo::selected(
+        egui::WidgetType::SelectableLabel, ui.is_enabled(), selected, &details));
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-rail-icon", title)),
+        (rect, glyph, selected, badge, shown.map(|(icon, color, _)| (icon.to_owned(), color)), details.clone())));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(details)
+}
+
+fn rail_count_label(color: Color32) -> &'static str {
+    if color == crate::app::RED { crate::tr!("Fehler") }
+    else if color == crate::app::PURPLE { crate::tr!("Antwort oder Entscheidung erforderlich") }
+    else if color == crate::app::AMBER { crate::tr!("Wartende Intents") }
+    else if color == crate::app::BLUE { crate::tr!("Arbeitende Sessions") }
+    else if color == crate::app::GREEN { crate::tr!("Erledigt") }
+    else { crate::tr!("Anzahl") }
+}
+
+/// Side-anchored cached-data panels; egui constrains the Area to the viewport.
+pub(crate) fn rail_popup(response: &egui::Response) -> egui::Popup<'_> {
+    let width = (response.ctx.content_rect().right() - response.rect.right() - 24.0)
+        .clamp(1.0, 320.0);
+    egui::Popup::menu(response).align(egui::RectAlign::RIGHT_START)
+        .align_alternatives(&[egui::RectAlign::RIGHT_END])
+        .width(width)
+}
+
 pub(crate) fn picker_row_with_logo(
     ui: &mut egui::Ui, title: &str, selected: bool, logo: Option<&factory_core::ProjectLogo>,
     indicator: Option<RowIndicator>, motion: bool,

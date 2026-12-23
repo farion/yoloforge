@@ -752,6 +752,11 @@ pub(crate) fn navigation(ui: &mut egui::Ui, app: &App, selected: bool) -> egui::
         selected, status.icon(), status.color(), &hint)
 }
 
+pub(crate) fn rail_indicator(app: &App) -> design::RowIndicator {
+    let status = summary(app);
+    design::RowIndicator::Status(status.icon(), status.color(), status.label())
+}
+
 fn short_commit(oid: Option<&str>) -> String {
     oid.map_or_else(|| crate::tr!("Nicht bestätigt").into(), |oid| {
         if oid.len() > 12 { format!("{}…", &oid[..12]) } else { oid.into() }

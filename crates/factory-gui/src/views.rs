@@ -473,7 +473,7 @@ impl App {
                 if !self.tabs.is_empty() {
                     ui.add_space(design::ICON_BUTTON_SIZE + HEADER_ROW_GAP);
                     ui.horizontal(|ui| {
-                        ui.add_space(SIDEBAR_WIDTH);
+                        ui.add_space(if self.settings.sidebar_collapsed { 56.0 } else { SIDEBAR_WIDTH });
                         self.header_tabs(ui);
                     });
                 }
@@ -482,7 +482,7 @@ impl App {
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-global-header"), _global_header.response.rect));
         let _sidebar =
             egui::SidePanel::left("sidebar")
-                .exact_width(SIDEBAR_WIDTH)
+                .exact_width(if self.settings.sidebar_collapsed { 56.0 } else { SIDEBAR_WIDTH })
                 .resizable(false)
                 .frame(
                     egui::Frame::new()
@@ -490,33 +490,70 @@ impl App {
                         .inner_margin(0),
                 )
                 .show(ctx, |ui| {
+                    let collapsed = self.settings.sidebar_collapsed;
+                    egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 4)).show(ui, |ui| {
+                        let toggle = design::flat_icon_button(ui,
+                            if collapsed { egui_phosphor::regular::SIDEBAR_SIMPLE } else { egui_phosphor::regular::CARET_DOUBLE_LEFT },
+                            if collapsed { crate::tr!("Menü ausklappen") } else { crate::tr!("Menü einklappen") }, None);
+                        #[cfg(test)]
+                        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-sidebar-toggle"), toggle.rect));
+                        if toggle.clicked() {
+                            self.settings.sidebar_collapsed = !collapsed;
+                            self.settings_dirty = true;
+                        }
+                    });
                     // Keep the content inset, but let scrolling and the scrollbar
                     // cover the entire panel. Moving the bar's outer gap inward
                     // preserves the width reserved for it and thus the menu layout.
                     let scroll = &mut ui.spacing_mut().scroll;
                     scroll.bar_inner_margin += scroll.bar_outer_margin;
                     scroll.bar_outer_margin = 0.0;
-                    let viewport_height = ui.available_height() - 36.0;
+                    let viewport_height = ui.available_height() - if collapsed { 12.0 } else { 36.0 };
                     let _menu = egui::ScrollArea::vertical()
-                        .id_salt("sidebar-scroll")
+                        .id_salt(("sidebar-scroll", collapsed))
+                        .scroll_bar_visibility(if collapsed {
+                            egui::scroll_area::ScrollBarVisibility::AlwaysHidden
+                        } else { egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded })
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            egui::Frame::new().inner_margin(18).show(ui, |ui| {
+                            egui::Frame::new().inner_margin(if collapsed { 6 } else { 18 }).show(ui, |ui| {
+                            if collapsed { ui.spacing_mut().button_padding = egui::vec2(6.0, 6.0); }
                             ui.spacing_mut().item_spacing.y = design::MAIN_MENU_ITEM_GAP;
-                            ui.colored_label(MUTED, crate::tr!("PROJEKT"));
+                            if !collapsed { ui.colored_label(MUTED, crate::tr!("PROJEKT")); }
                             let mut selected_project = self.settings.project;
                             if self.available_projects().is_empty() {
                                 let width = ui.available_width();
-                                let create = design::accent_button(ui, egui::Button::new(crate::tr!("Projekt anlegen"))
+                                let create = design::accent_button(ui, egui::Button::new(if collapsed { egui_phosphor::regular::FOLDER_PLUS } else { crate::tr!("Projekt anlegen") })
                                     .min_size(egui::vec2(width, 36.0)),
                                     design::offline(self.online).or(self.models.configuration_pending()
-                                        .then_some(crate::tr!("Verbindung und OpenCode-Einrichtung werden geprüft …"))), BLUE.gamma_multiply(0.7));
+                                         .then_some(crate::tr!("Verbindung und OpenCode-Einrichtung werden geprüft …"))), BLUE.gamma_multiply(0.7))
+                                     .on_hover_text(crate::tr!("Projekt anlegen"));
+                                 create.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, create.enabled(), crate::tr!("Projekt anlegen")));
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|data| {
                                     data.remove::<(egui::Rect, egui::Rect)>(egui::Id::new("test-project-controls"));
                                     data.insert_temp(egui::Id::new("test-create-first-project"), (create.rect, create.enabled()));
                                 });
                                 if create.clicked() { self.begin_project_creation(); }
+                            } else if collapsed {
+                                let selector = crate::project_logo::rail_picker(ui, self.available_projects(), &mut selected_project,
+                                    |project| self.project_overview_attention(snapshot.as_deref(), project),
+                                    self.factory_flow.animations_enabled());
+                                if selected_project != self.settings.project { self.select_project(selected_project); }
+                                let menu = ui.add_enabled_ui(self.online, |ui| {
+                                    let button = egui::Button::new(RichText::new(egui_phosphor::regular::DOTS_THREE_VERTICAL).size(20.0))
+                                        .min_size(egui::vec2(44.0, 36.0));
+                                    let response = ui.add(button);
+                                    design::rail_popup(&response).show(|ui| {
+                                        egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 32.0).max(0.0))
+                                            .show(ui, |ui| self.project_menu(ui));
+                                    });
+                                    response
+                                }).inner;
+                                menu.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, self.online, crate::tr!("Projektmenü")));
+                                #[cfg(test)]
+                                ui.data_mut(|d| d.insert_temp(egui::Id::new("test-project-controls"), (selector.rect, menu.rect)));
+                                design::disabled_tooltip(menu, design::offline(self.online)).on_hover_text(crate::tr!("Projektmenü"));
                             } else {
                             ui.horizontal(|ui| {
                                 let width =
@@ -612,7 +649,35 @@ impl App {
                                         .or_else(|| design::no_project(self.project().is_none()));
                                     let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
                                         let selected = selected_page == Some(page) && self.project().is_some();
-                                       if page == Page::Overview {
+                                       if collapsed {
+                                           let indicator = if page == Page::Overview { attention.map(crate::overview::FactoryAttention::rail_indicator) }
+                                               else if page == Page::Sessions { snapshot.as_deref().zip(self.settings.project)
+                                                   .and_then(|(s, project)| crate::directs::navigation_indicator(s, project, self.online, self.navigation_counts.as_ref())) }
+                                               else if page == Page::Synchronization && blocked.is_none() {
+                                                   Some(crate::project_sync_view::rail_indicator(self))
+                                               } else if release_running {
+                                                   Some(design::RowIndicator::Activity(BLUE, crate::tr!("Release läuft")))
+                                               } else { None };
+                                           let row = design::navigation_icon(ui, page.icon(), page.title(), selected, &badges, indicator, &hint);
+                                           if matches!(page, Page::Tasks | Page::Sessions) {
+                                               let action_blocked = if page == Page::Sessions {
+                                                   snapshot.as_deref().and_then(|s| crate::directs::create_blocked(self, s))
+                                               } else { None };
+                                               let label = if page == Page::Tasks { crate::tr!("+ Intent") } else { crate::tr!("+ Chat") };
+                                               let add = design::accent_button(ui,
+                                                   egui::Button::new(RichText::new(egui_phosphor::regular::PLUS).size(20.0))
+                                                       .min_size(egui::vec2(44.0, 30.0)),
+                                                   blocked.or(action_blocked).or(design::no_project(self.settings.project.is_none())), design::primary_action_fill());
+                                               add.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, add.enabled(), label));
+                                               #[cfg(test)]
+                                               ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-rail-add", page)), (add.rect, add.enabled())));
+                                               if add.on_hover_text(label).clicked() {
+                                                   if page == Page::Tasks { self.new_task(); }
+                                                   else if let Some(project) = self.settings.project { crate::directs::create(self, project); }
+                                               }
+                                           }
+                                           row
+                                       } else if page == Page::Overview {
                                             crate::overview::navigation(ui, selected, attention, self.factory_flow.animations_enabled())
                                         } else if matches!(page, Page::Tasks | Page::Sessions) {
                                              let (indicator, label, action_blocked) = if page == Page::Tasks {
@@ -653,7 +718,7 @@ impl App {
                                        }
                                    }).inner;
                                   let row = design::disabled_tooltip(row, blocked);
-                                  let row = if hint.is_empty() { row } else {
+                                   let row = if hint.is_empty() || collapsed { row } else {
                                       design::InfoTooltip::new(page.title(), "")
                                           .section(crate::tr!("Status"), hint).show(row)
                                   };
@@ -673,14 +738,15 @@ impl App {
                             ui.add_space(16.0);
                             ui.separator();
                               ui.add_space(10.0);
-                               ui.colored_label(MUTED, "FACTORY");
+                               if !collapsed { ui.colored_label(MUTED, "FACTORY"); }
                                for page in [
                                   Page::Infrastructure,
                                   Page::Diagnostics,
                               ] {
                                   let blocked = design::offline(self.online || page.available_offline());
                                   let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
-                                     design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), selected_page == Some(page), None)
+                                     if collapsed { design::navigation_icon(ui, page.icon(), page.title(), selected_page == Some(page), &[], None, "") }
+                                     else { design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), selected_page == Some(page), None) }
                                  }).inner;
                                  let row = design::disabled_tooltip(row, blocked);
                                 #[cfg(test)]
@@ -697,7 +763,18 @@ impl App {
                                     self.set_page(page);
                                 }
                             }
-                             crate::ai_providers::menu(ui, self);
+                              crate::ai_providers::menu(ui, self);
+                              if collapsed {
+                                  if design::navigation_icon(ui, Page::Settings.icon(), Page::Settings.title(), false, &[], None, "").clicked() {
+                                      self.set_page(Page::Settings);
+                                  }
+                                  let about = design::navigation_icon(ui, egui_phosphor::regular::INFO, crate::tr!("About"), false, &[], None,
+                                      concat!("YoloForge GUI ", env!("CARGO_PKG_VERSION")));
+                                  #[cfg(test)]
+                                  ui.data_mut(|d| d.insert_temp(egui::Id::new("test-sidebar-version"), about.rect));
+                                  if about.clicked() { self.dialog = Some(Dialog::About); }
+                                  return;
+                              }
                              let version = egui::WidgetText::from(RichText::new(
                                 concat!("YoloForge GUI ", env!("CARGO_PKG_VERSION")),
                              ).color(ui.visuals().hyperlink_color))
@@ -1344,7 +1421,7 @@ impl App {
         self.dialog = Some(dialog);
     }
     fn project_menu(&mut self, ui: &mut egui::Ui) {
-        ui.set_width(310.0);
+        ui.set_width(ui.available_width().min(310.0));
         let create = design::navigation_row(ui, crate::tr!("Neues Projekt …"), false, None);
         if create.clicked() {
             self.begin_project_creation();
