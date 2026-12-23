@@ -68,6 +68,14 @@ fn sidebar_rail_navigation_and_creation_have_separate_targets() {
     frame(&mut app, size, vec![]);
     let ctx = app.backend.context().clone();
     let action = |page| ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new(("test-rail-add", page)))).unwrap();
+    let (_, menu) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(
+        egui::Id::new("test-project-controls"))).unwrap();
+    let chat_add = action(Page::Sessions).0;
+    let intent_add = action(Page::Tasks).0;
+    let chats = rect(&app, ("test-project-navigation", Page::Sessions));
+    assert!(menu.bottom() <= chat_add.top());
+    assert!(chat_add.bottom() <= intent_add.top());
+    assert!(intent_add.bottom() <= chats.top());
     for page in [Page::Sessions, Page::Tasks] {
         let nav = rect(&app, ("test-project-navigation", page));
         let (add, enabled) = action(page);
@@ -76,7 +84,7 @@ fn sidebar_rail_navigation_and_creation_have_separate_targets() {
         assert_eq!(nav.height(), 44.0);
         assert_eq!(nav.size(), add.size());
         assert_eq!(nav.center().x, add.center().x);
-        assert!(add.top() >= nav.bottom());
+        assert!(add.bottom() <= nav.top());
         assert!(!nav.intersects(add));
         frame(&mut app, size, click_events(nav.center()));
         assert_eq!(app.settings.page, page);
@@ -94,6 +102,13 @@ fn sidebar_rail_navigation_and_creation_have_separate_targets() {
     app.online = false;
     frame(&mut app, size, vec![]);
     assert!(!action(Page::Sessions).1, "Offline chat creation keeps its permission");
+    assert!(action(Page::Tasks).1, "Offline Intent drafts remain available");
+    app.online = true;
+    app.settings.project = None;
+    frame(&mut app, size, vec![]);
+    for page in [Page::Sessions, Page::Tasks] {
+        assert!(!action(page).1, "Creation requires a selected project");
+    }
 }
 
 #[test]
