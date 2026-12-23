@@ -547,8 +547,7 @@ impl App {
                                     self.factory_flow.animations_enabled());
                                 if selected_project != self.settings.project { self.select_project(selected_project); }
                                 let menu = ui.add_enabled_ui(self.online, |ui| {
-                                    let response = design::navigation_icon(ui, egui_phosphor::regular::DOTS_THREE_VERTICAL,
-                                        crate::tr!("Projektmenü"), false, &[], None, "");
+                                     let response = design::project_menu_button(ui);
                                     design::rail_popup(&response).show(|ui| {
                                         egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 32.0).max(0.0))
                                             .show(ui, |ui| self.project_menu(ui));
@@ -574,8 +573,7 @@ impl App {
                                 }
                                 let menu = ui
                                     .add_enabled_ui(self.online, |ui| {
-                                        let response = design::navigation_icon(ui, egui_phosphor::regular::DOTS_THREE_VERTICAL,
-                                            crate::tr!("Projektmenü"), false, &[], None, "");
+                                         let response = design::project_menu_button(ui);
                                         egui::Popup::menu(&response).show(|ui| self.project_menu(ui));
                                         response
                                     })
@@ -609,7 +607,7 @@ impl App {
                                          .or(action_blocked)
                                          .or(design::no_project(self.settings.project.is_none()));
                                      let label = if page == Page::Tasks { crate::tr!("+ Intent") } else { crate::tr!("+ Chat") };
-                                     let icon = if page == Page::Sessions { egui_phosphor::regular::CHAT_CIRCLE } else { egui_phosphor::regular::LIST_CHECKS };
+                                      let icon = if page == Page::Sessions { egui_phosphor::regular::CHAT_CIRCLE } else { egui_phosphor::regular::PLUS };
                                      let add = design::navigation_action_button(ui, icon, label, blocked, true);
                                      add.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, add.enabled(), label));
                                      #[cfg(test)]
@@ -697,7 +695,7 @@ impl App {
                                                  self.factory_flow.animations_enabled());
                                              let reason = blocked.or(action_blocked)
                                                  .or(design::no_project(self.settings.project.is_none()));
-                                              let icon = if page == Page::Sessions { egui_phosphor::regular::CHAT_CIRCLE } else { egui_phosphor::regular::LIST_CHECKS };
+                                               let icon = if page == Page::Sessions { egui_phosphor::regular::CHAT_CIRCLE } else { egui_phosphor::regular::PLUS };
                                               let add = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui|
                                                    design::navigation_action_button(ui, icon, label, reason, false)).inner;
                                              if add.clicked() {

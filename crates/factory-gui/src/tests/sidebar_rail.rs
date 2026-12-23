@@ -14,6 +14,61 @@ fn rect(app: &App, key: impl std::hash::Hash) -> egui::Rect {
 }
 
 #[test]
+fn sidebar_creation_icons_and_project_menu_surface_match_their_actions() {
+    fn fills(shape: &egui::Shape, rect: egui::Rect, colors: &mut Vec<egui::Color32>) {
+        match shape {
+            egui::Shape::Rect(shape) if shape.rect == rect => colors.push(shape.fill),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes { fills(shape, rect, colors); }
+            }
+            _ => {}
+        }
+    }
+    fn texts_in(shape: &egui::Shape, rect: egui::Rect, texts: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(shape) if rect.contains(shape.pos) => texts.push(shape.galley.text().to_owned()),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes { texts_in(shape, rect, texts); }
+            }
+            _ => {}
+        }
+    }
+    let mut app = fixture();
+    for collapsed in [false, true] {
+        app.settings.sidebar_collapsed = collapsed;
+        frame(&mut app, egui::vec2(1360.0, 1100.0), vec![]);
+        let output = frame(&mut app, egui::vec2(1360.0, 1100.0), vec![]);
+        let (selector, menu) = app.backend.context().data(|d|
+            d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-project-controls"))).unwrap();
+        let mut menu_fills = vec![];
+        let mut selector_fills = vec![];
+        for shape in &output.shapes {
+            fills(&shape.shape, menu, &mut menu_fills);
+            fills(&shape.shape, selector, &mut selector_fills);
+        }
+        assert!(menu_fills.iter().any(|color| *color != egui::Color32::TRANSPARENT));
+        if !collapsed {
+            assert_eq!(menu_fills, selector_fills, "Project controls share the neutral button surface");
+            assert_eq!(menu.height(), selector.height());
+        }
+        for (page, label, icon) in [
+            (Page::Tasks, crate::tr!("+ Intent"), egui_phosphor::regular::PLUS),
+            (Page::Sessions, crate::tr!("+ Chat"), egui_phosphor::regular::CHAT_CIRCLE),
+        ] {
+            let action = if collapsed {
+                app.backend.context().data(|d| d.get_temp::<(egui::Rect, bool)>(
+                    egui::Id::new(("test-rail-add", page)))).unwrap().0
+            } else {
+                rect(&app, ("test-navigation-action", label))
+            };
+            let mut texts = vec![];
+            for shape in &output.shapes { texts_in(&shape.shape, action, &mut texts); }
+            assert!(texts.iter().any(|text| text == icon), "{page:?}: {texts:?}");
+        }
+    }
+}
+
+#[test]
 fn sidebar_rail_uses_existing_square_logo_only_when_collapsed() {
     let mut app = fixture();
     for collapsed in [false, true, false] {
@@ -289,7 +344,7 @@ fn sidebar_icons_and_creation_actions_have_centered_visible_glyphs() {
         }
         for (page, icon, label) in [
             (Page::Sessions, egui_phosphor::regular::CHAT_CIRCLE, crate::tr!("+ Chat")),
-            (Page::Tasks, egui_phosphor::regular::LIST_CHECKS, crate::tr!("+ Intent")),
+            (Page::Tasks, egui_phosphor::regular::PLUS, crate::tr!("+ Intent")),
         ] {
             let button = rect(&app, ("test-navigation-action", label));
             let text = output.shapes.iter().find_map(|s| match &s.shape {
