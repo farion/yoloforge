@@ -63,8 +63,8 @@ impl FactoryAttention {
     pub(crate) fn indicator(self) -> design::RowIndicator {
         let (icon, color, hint) = match self {
             Self::Working => return design::RowIndicator::Activity(BLUE, crate::tr!("Factory arbeitet")),
-            Self::Waiting => return design::RowIndicator::Activity(AMBER, crate::tr!("Wartende Intents")),
-            Self::WaitingNormal => return design::RowIndicator::Activity(BLUE, crate::tr!("Wartende Intents")),
+            Self::Waiting => (icons::CLOCK, AMBER, crate::tr!("Wartende Intents")),
+            Self::WaitingNormal => (icons::CLOCK, BLUE, crate::tr!("Wartende Intents")),
             Self::Blocked => (icons::WARNING_CIRCLE, RED, crate::tr!("Blockierte oder fehlgeschlagene Intents")),
             Self::Questions => (icons::QUESTION, PURPLE, crate::tr!("Antwort oder Entscheidung erforderlich")),
             Self::WaitingAcceptance => (design::ACCEPTANCE_ICON, PURPLE, crate::tr!("Warten auf Abnahme")),
@@ -240,6 +240,13 @@ impl FlowState {
         self.dismissal_clock += wall.saturating_sub(self.last_wall.unwrap_or(wall));
         self.last_wall = Some(wall);
         self.was_online = online;
+    }
+
+    fn moving(&self) -> bool {
+        self.positions.values().any(|position| {
+            let clock = if position.realtime { self.dismissal_clock } else { self.clock };
+            position.at(clock) != position.to
+        })
     }
 
     pub(crate) fn reset_card_positions(&mut self) {
@@ -493,6 +500,11 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
 }
 
 impl Card<'_> {
+    fn has_continuous_animation(&self) -> bool {
+        self.active || self.waiting
+            || self.runner_wait.is_none() && self.ticket.status.pill_status() == "working"
+    }
+
     fn attention(&self) -> FactoryAttention {
         self.attention_at(now_ms())
     }
@@ -1124,24 +1136,15 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             app.view_intent(ticket.id);
         }
     }
-    // A heartbeat while moving.
-    if app.online {
+    // Animate observed work and transitions, not the mere existence of cards.
+    // Static/acceptance views wake through backend events and App housekeeping.
+    if app.online && app.factory_flow.animations_enabled()
+        && (orchestrating || lanes.iter().any(|lane|
+            lane.cards.iter().take(lane.shown_count(&app.factory_flow)).any(Card::has_continuous_animation))
+            || app.factory_flow.moving())
+    {
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(
-                if app.factory_flow.animations_enabled()
-                    && (lanes.iter().any(|lane| !lane.cards.is_empty())
-                        || orchestrating
-                        || app
-                            .factory_flow
-                            .positions
-                            .values()
-                            .any(|p| p.at(app.factory_flow.clock) != p.to))
-                {
-                    33
-                } else {
-                    250
-                },
-            ));
+            .request_repaint_after(std::time::Duration::from_millis(33));
     }
 }
 
@@ -1519,6 +1522,82 @@ mod tests {
     use super::*;
     use crate::{app::{AMBER, RED}, model::{Page, task_bucket, TaskBucket}};
     use std::sync::Arc;
+
+    #[test]
+    fn finished_realtime_motion_does_not_keep_repainting_after_an_offline_pause() {
+        let mut flow = FlowState::default();
+        flow.clock = 100;
+        flow.dismissal_clock = 10_000;
+        flow.positions.insert(TicketId::new(), Motion {
+            stage: Stage::Result, from: Vec2::ZERO, to: Vec2::splat(10.0),
+            since: 9_000, realtime: true,
+        });
+        assert!(!flow.moving(), "settled user-action motion uses the non-paused clock");
+        flow.dismissal_clock = 9_001;
+        assert!(flow.moving(), "an unfinished dismissal must still animate");
+        flow.positions.values_mut().next().unwrap().realtime = false;
+        flow.positions.values_mut().next().unwrap().since = 0;
+        assert!(flow.moving(), "normal transitions use the paused workflow clock");
+        flow.clock = 10_000;
+        assert!(!flow.moving());
+    }
+
+    #[test]
+    fn resting_overview_cards_do_not_request_continuous_animation_frames() {
+        for count in [0, 1, 25] {
+            let mut app = crate::tests::fixture();
+            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.server_capabilities.clear();
+            snapshot.questions.clear();
+            snapshot.commands[0].state = CommandState::Succeeded;
+            let mut ticket = snapshot.tickets[0].clone();
+            ticket.status = TicketState::TargetMainConfirmed;
+            snapshot.tickets = (0..count).map(|index| {
+                let mut ticket = ticket.clone();
+                ticket.id = TicketId::new();
+                ticket.key = format!("IDLE-{index}");
+                ticket
+            }).collect();
+            let ctx = app.backend.context().clone();
+            let mut delay = Duration::ZERO;
+            for frame in 0..8 {
+                if let Some(snapshot) = &app.snapshot {
+                    app.factory_flow.observe(&app.server, snapshot, true, frame * 1_000);
+                }
+                let output = ctx.run(egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 1232.0))),
+                    time: Some(frame as f64), ..Default::default()
+                }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| show(ui, &mut app));
+                });
+                delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            }
+            assert!(delay >= Duration::from_millis(200),
+                "{count} resting cards must not create an animation loop: {delay:?}, {:?}",
+                ctx.repaint_causes());
+        }
+    }
+
+    #[test]
+    fn working_overview_still_requests_animation_frames() {
+        let mut app = crate::tests::fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.clear();
+        snapshot.questions.clear();
+        snapshot.tickets[0].status = TicketState::InProgress;
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        let ctx = app.backend.context().clone();
+        for frame in 0..8 {
+            app.factory_flow.observe(&app.server, app.snapshot.as_deref().unwrap(), true, frame * 1_000);
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 1232.0))),
+                time: Some(frame as f64), ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show(ui, &mut app));
+            });
+            assert!(output.viewport_output[&egui::ViewportId::ROOT].repaint_delay <= Duration::from_millis(33));
+        }
+    }
 
     #[test]
     fn fixed_runner_is_shown_during_orchestration_without_overriding_actual_execution() {
@@ -3619,21 +3698,21 @@ mod tests {
                 assert_eq!(tile.attention_at(now), expected, "{status:?}/{now}");
                 assert_eq!(FactoryAttention::from_indexed(OverviewAttention::Waiting, false, deadline, now),
                     expected, "{status:?}/{now}");
-                assert!(matches!(expected.indicator(), design::RowIndicator::Activity(color, _)
-                    if color == if expected == FactoryAttention::Waiting { AMBER } else { BLUE }));
+                assert!(matches!(expected.indicator(), design::RowIndicator::Status(icon, color, _)
+                    if icon == icons::CLOCK && color == if expected == FactoryAttention::Waiting { AMBER } else { BLUE }));
             }
         }
     }
 
     #[test]
-    fn overview_waiting_uses_a_yellow_gear_unless_work_or_attention_takes_priority() {
+    fn overview_waiting_uses_a_quiet_yellow_clock_unless_work_or_attention_takes_priority() {
         let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
         let project = Some(s.tickets[0].project_id);
         let flow = FlowState::default();
         s.tickets[0].status = TicketState::WaitingRunner;
         assert_eq!(factory_attention(&s, &flow, project), Some(FactoryAttention::Waiting));
         assert!(matches!(FactoryAttention::Waiting.indicator(),
-            design::RowIndicator::Activity(color, _) if color == AMBER));
+            design::RowIndicator::Status(icon, color, _) if icon == icons::CLOCK && color == AMBER));
 
         let mut other = s.tickets[0].clone();
         other.id = TicketId::new();

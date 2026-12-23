@@ -357,7 +357,7 @@ internal class IntentFlow(snapshot: JSONObject?) {
         BLOCKED(FactoryStyle.RED, "Fehler beheben");
 
         fun icon(): Int {
-            return if (this == WAITING || this == WAITING_NORMAL) R.drawable.ic_gear_six else if (this == WAITING_ACCEPTANCE) R.drawable.ic_check_circle else FactoryStyle.statusIcon(
+            return if (this == WAITING || this == WAITING_NORMAL) R.drawable.ic_clock else if (this == WAITING_ACCEPTANCE) R.drawable.ic_check_circle else FactoryStyle.statusIcon(
                 color
             )
         }

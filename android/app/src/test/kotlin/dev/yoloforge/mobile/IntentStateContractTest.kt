@@ -117,7 +117,7 @@ class IntentStateContractTest {
                 val ticket = org.json.JSONObject().put("status", state.code).put("state_changed_unix_ms", since)
                 val attention = IntentFlow.indexedOverviewAttention(entry, now)!!
                 assertEquals(state.code, IntentFlow.intentColorAt(ticket, now), attention.color)
-                assertEquals(state.code, R.drawable.ic_gear_six, attention.icon())
+                assertEquals(state.code, R.drawable.ic_clock, attention.icon())
             }
         }
     }

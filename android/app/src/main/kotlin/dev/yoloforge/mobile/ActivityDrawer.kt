@@ -107,8 +107,7 @@ internal fun MainActivity.openFlyout() {
             val attention = if (online) IntentFlow(snapshot).overviewAttention(projectId) else null
             item = item.copy(blocked = projectBlocker, indicator = attention?.icon() ?: 0,
                 indicatorColor = attention?.color ?: FactoryStyle.MUTED, hint = attention?.hint.orEmpty(),
-                working = attention == IntentFlow.OverviewAttention.WORKING || attention == IntentFlow.OverviewAttention.WAITING ||
-                    attention == IntentFlow.OverviewAttention.WAITING_NORMAL)
+                working = attention == IntentFlow.OverviewAttention.WORKING)
         }
         updateWaitColor()
         post(object : Runnable {

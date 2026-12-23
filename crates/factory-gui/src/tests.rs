@@ -94,6 +94,56 @@ pub(crate) fn fixture() -> App {
 }
 
 #[test]
+#[ignore = "manual replay of a bounded desktop view; no server or database access"]
+fn replay_desktop_view_frame_profile() {
+    #[derive(serde::Deserialize)]
+    struct Replay {
+        query: factory_protocol::desktop_reads::ViewQuery,
+        response: factory_protocol::desktop_reads::ViewResponse,
+    }
+    let path = std::env::var("YOLOFORGE_RENDER_VIEW_FIXTURE").expect("path to captured desktop views");
+    let views: Vec<Replay> = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    for mut view in views {
+        let project = view.query.project;
+        view.query.overview_project = project;
+        let mut app = fixture();
+        app.settings.project = project;
+        app.settings.page = Page::Overview;
+        app.backend.set_desktop_scope(view.query.clone());
+        app.backend.emit_for_test(crate::backend::Event::DesktopView(view.query, view.response, vec![]));
+        app.receive();
+        let ctx = app.backend.context().clone();
+        let mut layout = std::time::Duration::ZERO;
+        let mut tessellation = std::time::Duration::ZERO;
+        let mut last_delay = std::time::Duration::MAX;
+        for frame in 0..40 {
+            let started = std::time::Instant::now();
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 1232.0))),
+                time: Some(10.0 + frame as f64 / 60.0),
+                ..Default::default()
+            }, |ctx| {
+                app.factory_flow.observe(&app.server, app.snapshot.as_deref().unwrap(), true, frame * 1_000);
+                egui::CentralPanel::default().show(ctx, |ui| crate::overview::show(ui, &mut app));
+            });
+            let layout_time = started.elapsed();
+            last_delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            let started = std::time::Instant::now();
+            let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
+            if frame >= 8 {
+                layout += layout_time;
+                tessellation += started.elapsed();
+            }
+        }
+        assert!(app.backend.desktop_query_is_current(&app.desktop_window.as_ref().unwrap().0),
+            "replay must render the loaded view rather than a loading placeholder");
+        eprintln!("overview replay {project:?}: layout {:.3} ms, tessellation {:.3} ms, requested repaint {last_delay:?}; causes {:?}",
+            layout.as_secs_f64() * 1000.0 / 32.0, tessellation.as_secs_f64() * 1000.0 / 32.0,
+            ctx.repaint_causes());
+    }
+}
+
+#[test]
 fn image_preview_stays_above_the_opencode_tab_and_new_intent_dialog() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
         for opencode in [false, true] {
@@ -4709,7 +4759,7 @@ fn overview_navigation_requires_a_project_and_sits_below_intents() {
 }
 
 #[test]
-fn overview_navigation_gear_rotates_blue_during_work_and_yellow_while_waiting() {
+fn overview_navigation_gear_rotates_only_during_work_and_waiting_clock_stays_quiet() {
     let mut app = fixture();
     // The canonical Intent state, not a stale native progress phase, drives the menu.
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ImplementationNeedsReply;
@@ -4731,6 +4781,8 @@ fn overview_navigation_gear_rotates_blue_during_work_and_yellow_while_waiting() 
                 assert!((center.y - row.center().y).abs() < 0.1);
                 Some((t.angle, t.fallback_color))
             }
+            egui::epaint::Shape::Text(t) if t.galley.job.text == egui_phosphor::regular::CLOCK
+                && row.contains(t.pos) => Some((t.angle, t.galley.job.sections[0].format.color)),
             _ => None,
         });
         (row, gear)
@@ -4769,7 +4821,8 @@ fn overview_navigation_gear_rotates_blue_during_work_and_yellow_while_waiting() 
     assert_eq!(waiting_row, idle_row);
     assert_eq!(waiting.unwrap().1, crate::app::AMBER);
     assert_eq!(waiting_later.unwrap().1, crate::app::AMBER);
-    assert!(waiting_later.unwrap().0 > waiting.unwrap().0);
+    assert_eq!(waiting.unwrap().0, 0.0);
+    assert_eq!(waiting_later.unwrap().0, 0.0);
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::TargetMainConfirmed;
     assert_eq!(draw(&mut app, 1.2).1, None);
@@ -4778,7 +4831,7 @@ fn overview_navigation_gear_rotates_blue_during_work_and_yellow_while_waiting() 
 #[test]
 fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents() {
     use crate::app::{AMBER, PURPLE, RED};
-    use egui_phosphor::regular::{GEAR_SIX, QUESTION, WARNING_CIRCLE};
+    use egui_phosphor::regular::{GEAR_SIX, CLOCK, QUESTION, WARNING_CIRCLE};
 
     let mut app = fixture();
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ImplementationNeedsReply;
@@ -4802,7 +4855,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
         let row = overview_row();
         output.shapes.iter().filter_map(|shape| match &shape.shape {
             egui::epaint::Shape::Text(text)
-                if matches!(text.galley.job.text.as_str(), GEAR_SIX | QUESTION | WARNING_CIRCLE)
+                if matches!(text.galley.job.text.as_str(), GEAR_SIX | CLOCK | QUESTION | WARNING_CIRCLE)
                     && row.contains(text.pos) =>
             {
                 let color = if text.galley.job.text == GEAR_SIX { text.fallback_color }
@@ -4833,7 +4886,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     }
     s.tickets[0].status = TicketState::ImplementationQueued;
     s.commands[0].state = CommandState::Pending;
-    assert_eq!(status_icons(draw(&mut app, vec![])), [(GEAR_SIX.to_owned(), AMBER)]);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(CLOCK.to_owned(), AMBER)]);
 
     // A finished proposal still awaits the user's explicit decision.
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -4877,7 +4930,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     command.state = CommandState::Pending;
     command.agent_progress = None;
     s.tickets[0].status = TicketState::DiscussionQueued;
-    assert_eq!(status_icons(draw(&mut app, vec![])), [(GEAR_SIX.to_owned(), AMBER)]);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(CLOCK.to_owned(), AMBER)]);
 }
 
 #[test]

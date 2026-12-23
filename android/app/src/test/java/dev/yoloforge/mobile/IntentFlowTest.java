@@ -1407,7 +1407,7 @@ public final class IntentFlowTest {
         JSONObject snapshot=new JSONObject().put("tickets",new JSONArray().put(ticket).put(other).put(blockedElsewhere));
         IntentFlow flow=new IntentFlow(snapshot);
         assertNull(flow.overviewAttention(null));
-        assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
+        assertEquals(R.drawable.ic_clock,flow.overviewAttention("demo").icon());
         assertEquals(AMBER,flow.overviewAttention("demo").color);
         ticket.put("status","waiting_acceptance");
         for(String status:new String[]{"waiting_runner","recovery_queued","integration_queued"}){
@@ -1438,7 +1438,7 @@ public final class IntentFlowTest {
         navigation.put("overview_attention","working");
         assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
         navigation.put("overview_attention","waiting");
-        assertEquals(R.drawable.ic_gear_six,flow.overviewAttention("demo").icon());
+        assertEquals(R.drawable.ic_clock,flow.overviewAttention("demo").icon());
         assertEquals(BLUE,flow.overviewAttention("demo").color);
         navigation.put("overview_wait_yellow_at_ms",1);
         assertEquals(AMBER,flow.overviewAttention("demo").color);
