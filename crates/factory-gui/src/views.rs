@@ -597,8 +597,29 @@ impl App {
                                     .on_hover_text(crate::tr!("Projektmenü"));
                             });
                             }
-                             ui.add_space(8.0);
-                            let selected_page = (self.active_tab == 0).then(|| self.page());
+                              ui.add_space(8.0);
+                             if collapsed {
+                                 for page in [Page::Sessions, Page::Tasks] {
+                                     let action_blocked = if page == Page::Sessions {
+                                         snapshot.as_deref().and_then(|s| crate::directs::create_blocked(self, s))
+                                     } else { None };
+                                     let blocked = design::offline(self.online || page.available_offline())
+                                         .or_else(|| design::no_project(self.project().is_none()))
+                                         .or(action_blocked)
+                                         .or(design::no_project(self.settings.project.is_none()));
+                                     let label = if page == Page::Tasks { crate::tr!("+ Intent") } else { crate::tr!("+ Chat") };
+                                     let icon = if page == Page::Sessions { egui_phosphor::regular::CHAT_CIRCLE } else { egui_phosphor::regular::LIST_CHECKS };
+                                     let add = design::navigation_action_button(ui, icon, label, blocked, true);
+                                     add.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, add.enabled(), label));
+                                     #[cfg(test)]
+                                     ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-rail-add", page)), (add.rect, add.enabled())));
+                                     if add.on_hover_text(label).clicked() {
+                                         if page == Page::Tasks { self.new_task(); }
+                                         else if let Some(project) = self.settings.project { crate::directs::create(self, project); }
+                                     }
+                                 }
+                             }
+                             let selected_page = (self.active_tab == 0).then(|| self.page());
                             let reveal_selected = selected_page.is_some_and(|page| {
                                 ui.ctx().data_mut(|data| {
                                     let id = egui::Id::new("sidebar-last-page");
@@ -657,24 +678,7 @@ impl App {
                                                } else if release_running {
                                                    Some(design::RowIndicator::Activity(BLUE, crate::tr!("Release läuft")))
                                                } else { None };
-                                           let row = design::navigation_icon(ui, page.icon(), page.title(), selected, &badges, indicator, &hint);
-                                           if matches!(page, Page::Tasks | Page::Sessions) {
-                                               let action_blocked = if page == Page::Sessions {
-                                                   snapshot.as_deref().and_then(|s| crate::directs::create_blocked(self, s))
-                                               } else { None };
-                                               let label = if page == Page::Tasks { crate::tr!("+ Intent") } else { crate::tr!("+ Chat") };
-                                                let icon = if page == Page::Sessions { egui_phosphor::regular::CHAT_CIRCLE } else { egui_phosphor::regular::LIST_CHECKS };
-                                                let add = design::navigation_action_button(ui, icon, label,
-                                                    blocked.or(action_blocked).or(design::no_project(self.settings.project.is_none())), true);
-                                               add.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, add.enabled(), label));
-                                               #[cfg(test)]
-                                               ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-rail-add", page)), (add.rect, add.enabled())));
-                                               if add.on_hover_text(label).clicked() {
-                                                   if page == Page::Tasks { self.new_task(); }
-                                                   else if let Some(project) = self.settings.project { crate::directs::create(self, project); }
-                                               }
-                                           }
-                                           row
+                                            design::navigation_icon(ui, page.icon(), page.title(), selected, &badges, indicator, &hint)
                                        } else if page == Page::Overview {
                                             crate::overview::navigation(ui, selected, attention, self.factory_flow.animations_enabled())
                                         } else if matches!(page, Page::Tasks | Page::Sessions) {

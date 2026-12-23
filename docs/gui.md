@@ -226,7 +226,10 @@ bleiben bestehen.
 Im ersten Tab liegt die Verwaltung. Im Projektmenü steht **Overview** direkt
 über **Intents**. **Infrastructure** und **Log** bleiben im globalen Factory-Bereich.
 Das Hauptmenü ist 300 pt breit, seine gleich breiten Zeilen haben passende
-Phosphor-Icons und kompakte 4-pt-Abstände. Die Tabs im Gesamtheader zeigen ein
+Phosphor-Icons und kompakte 4-pt-Abstände.
+Im eingeklappten Hauptmenü stehen **+ Chat** und **+ Intent** unter dem
+Projektmenü und vor **Chats**; ausgeklappt bleiben sie an ihren Navigationszeilen.
+Die Tabs im Gesamtheader zeigen ein
 Fabrik-Icon für die Factory und das OpenCode-Terminal-Icon für Sessions.
 Der Factory-Tab bleibt fest stehen. Session-Tabs nutzen die gesamte restliche
 Breite und scrollen bei Überlauf weich und pixelweise über Pfeile, Mausrad oder
