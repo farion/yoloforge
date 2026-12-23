@@ -2,6 +2,14 @@ use super::*;
 use crate::chat_tools::Tool;
 use serde_json::{json,Value};
 
+const SESSION_LIST_SQL: &str = "SELECT c.rowid,c.id,COALESCE(a.role,''),c.state,
+    c.created_ms::text AS created_ms
+    FROM commands c JOIN streams s ON s.id=c.stream_id
+    LEFT JOIN command_agents a ON a.command_id=c.id
+    WHERE s.project_id=$1 AND c.kind='run_agent'
+      AND (a.continuation_root IS NULL OR a.continuation_root=c.id) AND c.rowid<$2
+    ORDER BY c.rowid DESC LIMIT 26";
+
 fn output(value: impl serde::Serialize)->Result<Value> {
     let value=serde_json::to_value(value).map_err(|_|StoreError::Internal)?;
     if serde_json::to_vec(&value).map_err(|_|StoreError::Internal)?.len()>1024*1024 {
@@ -61,16 +69,11 @@ impl Store {
             Tool::ListIntents {query}=>output(self.intent_list(project,query)?),
             Tool::ListSessions {before}=> {
                 let db=self.0.read().map_err(|_|StoreError::Internal)?;
-                let rows=db.prepare("SELECT c.rowid,c.id,COALESCE(a.role,''),c.state,c.created_ms
-                    FROM commands c JOIN streams s ON s.id=c.stream_id
-                    LEFT JOIN command_agents a ON a.command_id=c.id
-                    WHERE s.project_id=$1 AND c.kind='run_agent'
-                      AND (a.continuation_root IS NULL OR a.continuation_root=c.id) AND c.rowid<$2
-                    ORDER BY c.rowid DESC LIMIT 26")?
+                let rows=db.prepare(SESSION_LIST_SQL)?
                     .query_map(params![project.to_string(),before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64)],|r|
                         Ok((r.get::<_,u64>(0)?,json!({"root":r.get::<_,String>(1)?,
                             "role":r.get::<_,String>(2)?,"initial_state":r.get::<_,String>(3)?,
-                            "created_ms":r.get::<_,u64>(4)?}))))?
+                            "created_ms":command_storage::integer(r,"created_ms")?}))))?
                     .collect::<pg::Result<Vec<_>>>()?;
                 output(page(rows,25,"sessions"))
             },
@@ -117,6 +120,20 @@ impl Store {
         }
     }
 
+}
+
+#[test]
+fn stateless_chat_session_list_reads_numeric_timestamps_through_the_unsigned_text_decoder() {
+    // commands.created_ms is NUMERIC(20,0), not BIGINT. A direct integer
+    // Row::get fails even for ordinary timestamps; casting to BIGINT would
+    // instead reject the upper half of the stored unsigned range.
+    let schema=include_str!("../../postgres/071_relational_commands.sql");
+    assert!(schema.contains("ADD COLUMN created_ms numeric(20,0)"));
+    assert!(SESSION_LIST_SQL.contains("c.created_ms::text AS created_ms"));
+    assert!(!SESSION_LIST_SQL.contains("created_ms::bigint"));
+    assert!(SESSION_LIST_SQL.contains("s.project_id=$1"));
+    assert!(SESSION_LIST_SQL.contains("c.rowid<$2"));
+    assert!(SESSION_LIST_SQL.contains("ORDER BY c.rowid DESC LIMIT 26"));
 }
 
 #[test]
