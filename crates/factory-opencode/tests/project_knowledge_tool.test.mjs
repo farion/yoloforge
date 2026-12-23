@@ -28,13 +28,40 @@ async function fixture({ enabled = true, status = 200, content = "[]" } = {}) {
       return new Response(content, { status })
     },
   })
-  return { requests, async visible(sessionID) {
+  return { requests, input: tool.input, async visible(sessionID) {
     const tools = { [name]: tool, other: {} }
     await hook({ tools, sessionID })
     assert.ok(tools.other)
     return name in tools
   }, execute: (sessionID, input = { query: "tests" }) => tool.execute(input, { sessionID }) }
 }
+
+test("project knowledge uses a provider-compatible object schema without top-level unions", async () => {
+  const f = await fixture()
+  assert.equal(f.input.type, "object")
+  for (const keyword of ["oneOf", "anyOf", "allOf", "enum", "const", "not"]) {
+    assert.equal(Object.hasOwn(f.input, keyword), false, `Tool schema must not contain top-level ${keyword}`)
+  }
+  assert.equal(f.input.additionalProperties, false)
+  assert.deepEqual(Object.keys(f.input.properties).sort(), ["id", "query"])
+  assert.equal(f.input.properties.query.maxLength, 512)
+  assert.equal(f.input.properties.id.format, "uuid")
+  for (const input of [{ query: "tests" }, { id: command }]) {
+    assert.match((await f.execute(root, input)).content, /No matching/)
+    assert.deepEqual(JSON.parse(f.requests.at(-1).options.body), input)
+  }
+})
+
+test("project knowledge enforces exactly one selector before making a request", async () => {
+  const f = await fixture()
+  for (const sessionID of [root, "child", "grandchild"]) {
+    for (const input of [{}, { query: "tests", id: command }]) {
+      assert.match((await f.execute(sessionID, input)).content, /Supply either a query.*or a valid note ID/)
+    }
+  }
+  assert.equal(f.requests.length, 0)
+  assert.match((await f.execute("foreign", {})).content, /not available/)
+})
 
 test("only managed root sessions and their descendants can use the tool", async () => {
   const f = await fixture()

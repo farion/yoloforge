@@ -344,6 +344,16 @@ fn orchestrator_result(messages: &[serde_json::Value], success: bool) -> String 
     }
 }
 
+async fn orchestrator_turn(client: &OpenCodeClient, session: &str, message: &str)
+    -> Result<factory_opencode::InteractiveTurn> {
+    // Admission transfers custody to the durable inbox; it does not guarantee
+    // execution. Recover idle accepted input just like the other Factory roles.
+    // The shared helper preserves its ID and checks activity and native questions
+    // before waking it; delivered prompts are never submitted again.
+    client.resume_interactive_inbox(session,0,|id|id==message).await?;
+    client.observe_interactive_turn(session,message).await
+}
+
 async fn run_orchestrator(store: &Store, client: &OpenCodeClient, execution: &Execution,
     api: &str, claude: Option<&Path>, gateway: &factoryd::model_gateway::Gateway,
     config_directory: &Path) -> Result<()> {
@@ -397,7 +407,7 @@ async fn run_orchestrator(store: &Store, client: &OpenCodeClient, execution: &Ex
         return Ok(());
     }
     use factory_opencode::InteractiveTurn;
-    let turn = client.observe_interactive_turn(&session,&message).await?;
+    let turn = orchestrator_turn(client,&session,&message).await?;
     if turn==InteractiveTurn::Stopped && !execution.settlement_ready {
         archive_execution(store,client,execution,false,Some("execution_idle")).await?;
         store.factory_merger_progress(command.id,AgentPhase::Finalizing,
@@ -902,6 +912,121 @@ mod tests {
         std::fs::write(grants.join("retained.json"),"original grant").unwrap();
         assert_eq!(super::orchestrator_directories(&directory).unwrap(),(plugin,grants.clone()));
         assert_eq!(std::fs::read_to_string(grants.join("retained.json")).unwrap(),"original grant");
+    }
+
+    #[tokio::test]
+    async fn orchestrator_resumes_accepted_input_without_replaying_or_interrupting_work() {
+        use axum::{extract::State,http::{Method,StatusCode,Uri},response::IntoResponse,Json,Router};
+        use factory_opencode::InteractiveTurn;
+        use serde_json::{json,Value};
+        use std::sync::Mutex;
+        struct Native {
+            inbox: Option<Value>, active: bool, delivered: bool,
+            question: Option<&'static str>, failed_read: Option<&'static str>,
+            lose_receipt: bool, wakes: usize,
+        }
+        async fn native(State(state): State<Arc<Mutex<Native>>>, method: Method, uri: Uri,
+            body: axum::body::Bytes) -> axum::response::Response {
+            let mut state=state.lock().unwrap();
+            let path=uri.path();
+            if method==Method::GET {
+                if state.failed_read.is_some_and(|suffix|path.ends_with(suffix)) {
+                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                }
+                let data=match path {
+                    "/api/session/ses_orchestrator/inbox"=>json!(state.inbox.iter().collect::<Vec<_>>()),
+                    "/api/session/active"=>if state.active {json!({"ses_orchestrator":{}})} else {json!({})},
+                    "/api/session/ses_orchestrator/form"|"/api/session/ses_orchestrator/permission"=>{
+                        if state.question.is_some_and(|kind|path.ends_with(kind)) {json!([{"id":"waiting"}])}
+                        else {json!([])}
+                    },
+                    "/api/session/ses_orchestrator/message/msg_orchestrator"=>{
+                        if !state.delivered {return StatusCode::NOT_FOUND.into_response();}
+                        json!({"id":"msg_orchestrator","type":"user","text":"evaluate intent","time":{"created":100}})
+                    },
+                    "/api/session/ses_orchestrator/message"=>json!([]),
+                    "/api/session/ses_orchestrator"=>json!({"id":"ses_orchestrator",
+                        "time":{"busy":110,"idle":if state.active {0} else {200}},
+                        "outcome":if state.delivered && !state.active {Some("succeeded")} else {None}}),
+                    _=>panic!("Unexpected native read: {path}"),
+                };
+                return Json(json!({"data":data})).into_response();
+            }
+            assert!(!state.active && state.question.is_none(),"Never interrupt active work or skip user input");
+            let body:Value=serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["delivery"],"steer");
+            let item=state.inbox.take().expect("Wake only an existing native input");
+            assert_eq!(item["id"],"msg_orchestrator");
+            if method==Method::POST {
+                assert_eq!(path,"/api/session/ses_orchestrator/prompt");
+                assert_eq!(body["id"],item["id"]);
+                assert_eq!(body["text"],item["payload"]["text"]);
+                assert_eq!(body["resume"],true);
+                assert_eq!(item["delivery"],"steer","Same-mode recovery uses native ID deduplication");
+            } else {
+                assert_eq!(method,Method::PATCH);
+                assert_eq!(path,"/api/session/ses_orchestrator/inbox/msg_orchestrator");
+                assert_eq!(item["delivery"],"queue");
+            }
+            state.wakes+=1;
+            state.delivered=true;
+            state.active=true;
+            if state.lose_receipt {return StatusCode::SERVICE_UNAVAILABLE.into_response();}
+            if method==Method::PATCH {return StatusCode::NO_CONTENT.into_response();}
+            Json(json!({"data":item})).into_response()
+        }
+        for delivery in ["steer","queue"] {
+            for scenario in ["idle","active","form","permission","foreign","inbox_failed","active_failed","lost_receipt"] {
+                let state=Arc::new(Mutex::new(Native {
+                    inbox:Some(json!({"id":if scenario=="foreign" {"msg_other"} else {"msg_orchestrator"},
+                        "type":"user","delivery":delivery,"payload":{"text":"evaluate intent"}})),
+                    active:scenario=="active",delivered:false,
+                    question:match scenario {"form"=>Some("form"),"permission"=>Some("permission"),_=>None},
+                    failed_read:match scenario {"inbox_failed"=>Some("/inbox"),"active_failed"=>Some("/active"),_=>None},
+                    lose_receipt:scenario=="lost_receipt",wakes:0,
+                }));
+                let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let url=format!("http://{}",listener.local_addr().unwrap());
+                let client=OpenCodeClient::from_credentials(url.clone(),"test".into()).unwrap();
+                let app=Router::new().fallback(native).with_state(state.clone());
+                let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
+                let result=super::orchestrator_turn(&client,"ses_orchestrator","msg_orchestrator").await;
+                let blocked=matches!(scenario,"active"|"form"|"permission"|"foreign"|"inbox_failed"|"active_failed");
+                assert_eq!(state.lock().unwrap().wakes,usize::from(!blocked),"{delivery}: {scenario}");
+                match scenario {
+                    "inbox_failed"|"active_failed"|"lost_receipt"=>assert!(result.is_err(),"{scenario}"),
+                    "active"=>assert_eq!(result.unwrap(),InteractiveTurn::Delivering),
+                    "form"|"permission"=>assert_eq!(result.unwrap(),InteractiveTurn::NeedsInput),
+                    "foreign"=>assert_eq!(result.unwrap(),InteractiveTurn::Recovering),
+                    _=>assert_eq!(result.unwrap(),InteractiveTurn::Working),
+                }
+                if scenario!="foreign" {
+                    {
+                        let mut state=state.lock().unwrap();
+                        if blocked {state.active=false;}
+                        state.question=None;
+                        state.failed_read=None;
+                        state.lose_receipt=false;
+                    }
+                    // A fresh worker/client retains the exact accepted input.
+                    let client=OpenCodeClient::from_credentials(url,"test".into()).unwrap();
+                    for _ in 0..2 {
+                        assert_eq!(super::orchestrator_turn(&client,"ses_orchestrator","msg_orchestrator")
+                            .await.unwrap(),InteractiveTurn::Working,"{delivery}: {scenario}");
+                        assert_eq!(state.lock().unwrap().wakes,1,"Only one turn may start");
+                    }
+                    state.lock().unwrap().active=false;
+                    assert_eq!(super::orchestrator_turn(&client,"ses_orchestrator","msg_orchestrator")
+                        .await.unwrap(),InteractiveTurn::Succeeded);
+                    assert_eq!(state.lock().unwrap().wakes,1,"Completed input is never replayed");
+                }
+                server.abort();
+            }
+        }
+        let source=include_str!("factory_sessions.rs");
+        let runtime=source.split("async fn run_orchestrator(").nth(1).unwrap()
+            .split("#[derive(Default)]").next().unwrap();
+        assert!(runtime.contains("orchestrator_turn(client,&session,&message)"));
     }
 
     #[test]
