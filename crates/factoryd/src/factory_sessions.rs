@@ -1014,19 +1014,19 @@ mod tests {
     #[test]
     fn factory_agents_and_tools_are_published_as_explicit_private_location_configuration() {
         let temp=tempfile::tempdir().unwrap();
-        let workspace=temp.path().join("factory-engineer/project/repository");
+        let workspace=temp.path().join("factory-merger/project/repository");
         let private=temp.path().join("runtime/config");
         std::fs::create_dir_all(&workspace).unwrap();
         std::fs::create_dir(private.parent().unwrap()).unwrap();
         factory_platform::private_dir(&private).unwrap();
         std::fs::write(workspace.join("opencode.json"),"user configuration").unwrap();
-        let mut config=serde_json::json!({"plugins":["/private/factory-tools"]});
-        factory_protocol::releases::configure_engineer_agent(&mut config);
+        let config=serde_json::json!({"plugins":["/private/factory-tools"],
+            "agents":{"build":{"mode":"primary","system":"test build configuration"}}});
         super::write_location_config(&private,&workspace,&config).unwrap();
         let file=factory_opencode::isolated_runtime::location_config_file(&private,&workspace).unwrap();
         let loaded:serde_json::Value=serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(loaded,config);
-        assert_eq!(loaded["agents"][factory_protocol::releases::ENGINEER_AGENT]["mode"],"primary");
+        assert_eq!(loaded["agents"]["build"]["mode"],"primary");
         assert_eq!(loaded["plugins"][0],"/private/factory-tools");
         assert_eq!(std::fs::read_to_string(workspace.join("opencode.json")).unwrap(),"user configuration");
         assert!(!workspace.parent().unwrap().join("opencode.json").exists());

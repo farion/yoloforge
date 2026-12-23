@@ -163,46 +163,6 @@ mod tests {
     }
 
     #[test]
-    fn engineer_system_prompt_is_short_and_preserves_its_responsibilities() {
-        let instructions=crate::releases::ENGINEER_SYSTEM_PROMPT;
-        assert!(instructions.split_whitespace().count() <= 500);
-        for rule in ["Factory-Tools", ".factory/validate.sh", ".factory/release.sh",
-            ".factory/release.json", "Nutzeränderungen", "Prüfabdeckung", "ausdrücklichen Nutzerauftrag"] {
-            assert!(instructions.contains(rule),"missing Engineer responsibility: {rule}");
-        }
-        assert!(!instructions.contains("Factory context"));
-        assert!(!instructions.contains("FACTORY_RELEASE_REQUEST"));
-    }
-
-    #[test]
-    fn engineer_agent_configuration_does_not_change_other_agents() {
-        let mut config=serde_json::json!({"agents":{"build":{"system":"original"}},"plugins":["existing"]});
-        crate::releases::configure_engineer_agent(&mut config);
-        assert_eq!(config["agents"]["build"]["system"],"original");
-        assert_eq!(config["plugins"],serde_json::json!(["existing"]));
-        assert_eq!(config["agents"][crate::releases::ENGINEER_AGENT]["system"],
-             crate::releases::ENGINEER_SYSTEM_PROMPT);
-    }
-    #[test]
-    fn engineer_chat_allows_small_edits_without_feature_work_or_expensive_execution() {
-        let instructions = crate::releases::ENGINEER_SYSTEM_PROMPT;
-        for rule in [
-            "kleine Dateiänderungen erlaubt",
-            "Specs, Dokumentation, Validate-/Release-Skripten",
-            "Implementiere keine Features",
-            "Starte lokal keine Builds, umfangreichen Tests, Benchmarks",
-            "auch nicht zur Prüfung kleiner Änderungen",
-            "ressourcenschonende Checks ohne Build",
-            "Verwende nur vorhandene Werkzeuge",
-            "lade, installiere oder kompiliere keine Dependencies",
-            "Auch `cargo check` ist nicht erlaubt",
-            "Prüfe Änderungen innerhalb dieser Chat-Grenzen",
-        ] {
-            assert!(instructions.contains(rule), "missing chat boundary: {rule}");
-        }
-        assert!(!instructions.contains("Teste Änderungen passend"));
-    }
-    #[test]
     fn chat_release_requests_require_an_explicit_typed_control_line() {
         assert!(release_request("Please create a release").is_none());
         assert!(release_request("`FACTORY_RELEASE_REQUEST:{}`").is_none());

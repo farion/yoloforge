@@ -1261,9 +1261,6 @@ async fn advance(
         }
     }
     if !execution.prompt_attempted {
-        if spec.role == factory_protocol::releases::AGENT_ROLE {
-            client.set_engineer_agent(&session_id).await?;
-        }
         let observed = session.get("permissions").filter(|value| !value.is_null());
         let scope = managed_mcp_denials();
         let guarded = observed.and_then(|rules| rules.as_array()).is_some_and(|rules| rules.starts_with(&scope));

@@ -7,7 +7,6 @@ const source = await readFile(new URL("../src/direct_intent_tool.js", import.met
 const handoffDescription = await readFile(new URL("../../../prompts/shared/factory-handoff-tool.md", import.meta.url), "utf8")
 const directSystem = await readFile(new URL("../../../prompts/shared/direct-system.md", import.meta.url), "utf8")
 const buildGuidance = await readFile(new URL("../../../prompts/shared/no-intents-chat.md", import.meta.url), "utf8")
-const engineerSystem = await readFile(new URL("../../../prompts/release/system.md", import.meta.url), "utf8")
 const root = "00000000-0000-4000-8000-000000000001"
 const sessionID = `ses_factory_${root.replaceAll("-", "")}`
 
@@ -123,16 +122,13 @@ test("requested Git and PR merges stay in Chats on every Runner with required ch
   assert.match(buildGuidance, /Git request authorizes these necessary checks without a separate build\/test request/u)
 })
 
-test("Engineer handles requested Git and PR merges without Factory redirection", () => {
-  assert.match(engineerSystem, /Git-\/Pull-Request-Arbeiten erledigst du direkt in diesem Chat/u)
-  assert.match(engineerSystem, /Commits, Pushes, PR-Integration und Merges/u)
-  assert.match(engineerSystem, /Schlage dafür keinen Intent vor und verlange keinen Factory-Auftrag/u)
-  assert.match(engineerSystem, /Integration und Konfliktbehebung, zugehörige Code-\/Testkorrekturen/u)
-  assert.match(engineerSystem, /Vorrang vor den allgemeinen Implementierungs- und Build-\/Testbeschränkungen, auch auf --no-intents-Runnern/u)
-  assert.match(engineerSystem, /Commit-Preflight vor jedem Push/u)
-  assert.match(engineerSystem, /Führe Git-Schritte nur aus, wenn der Nutzer sie beauftragt hat/u)
-  assert.match(engineerSystem, /kein Reset, Clean oder Überschreiben/u)
-  assert.match(engineerSystem, /Keine auftragsfremden Änderungen, Force-Pushes, Releases oder Deployments/u)
+test("the removed Engineer cannot register a prompt or switch native Chat agents", async () => {
+  const protocol = await readFile(new URL("../../factory-protocol/src/releases.rs", import.meta.url), "utf8")
+  const native = await readFile(new URL("../../factory-opencode/src/lib.rs", import.meta.url), "utf8")
+  const runner = await readFile(new URL("../src/agent.rs", import.meta.url), "utf8")
+  assert.doesNotMatch(protocol, /ENGINEER_SYSTEM_PROMPT|configure_engineer_agent|factory-project-engineer|release\/system\.md/u)
+  assert.doesNotMatch(native, /create_engineer_session|require_engineer_agent|set_engineer_agent/u)
+  assert.doesNotMatch(runner, /set_engineer_agent/u)
 })
 
 test("the tool sends only its own call identity, without credentials or arbitrary targets", async () => {
