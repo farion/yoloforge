@@ -33,6 +33,14 @@ internal class LogExportState(private val queue: SerialOperations) : ViewModel()
         }) completed.trySend(DocumentExportCompletion(DocumentExportResult.FAILED))
     }
 
+    fun saveBinary(open: () -> OutputStream?, write: (OutputStream) -> Unit) {
+        if (!queue.submit({ completed.trySend(DocumentExportCompletion(DocumentExportResult.FAILED)) }) {
+            val stream = open() ?: throw IOException("Missing output stream")
+            stream.use(write)
+            completed.trySend(DocumentExportCompletion(DocumentExportResult.SAVED))
+        }) completed.trySend(DocumentExportCompletion(DocumentExportResult.FAILED))
+    }
+
     fun saveArchive(repository: ArchiveExportRepository) {
         synchronized(startedArchives) {
             if (!startedArchives.add(repository.requestId)) return

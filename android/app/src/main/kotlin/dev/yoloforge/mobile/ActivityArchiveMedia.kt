@@ -2,17 +2,13 @@ package dev.yoloforge.mobile
 
 import android.content.DialogInterface
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.LinearLayout
-import dev.yoloforge.mobile.ImageAttachments.thumbnail
 import dev.yoloforge.mobile.IntentSessionContext.read
 import dev.yoloforge.mobile.MainActivity.Work
 import dev.yoloforge.mobile.ProjectUsage.read
 import dev.yoloforge.mobile.PromptDelivery.target
 import java.io.File
-import java.io.FileInputStream
-import java.io.IOException
 import java.util.concurrent.Callable
 import org.json.JSONObject
 import androidx.lifecycle.lifecycleScope
@@ -25,25 +21,12 @@ internal fun MainActivity.previewArchiveImage(descriptor: JSONObject) {
 }
 
 internal fun MainActivity.archiveThumbnail(target: LinearLayout, descriptor: JSONObject) {
-    val image = thumbnail(this, descriptor, Callable thumbnail@{
-        if ("stored_blob" != descriptor.optString("status")) return@thumbnail ArchiveContent.bytes(
-            descriptor
-        )
-        if (descriptor.getJSONObject("blob")
-                .getLong("bytes") > 16L * 1024 * 1024
-        ) throw IOException("Image exceeds preview limit")
-        val file = ArchiveBlobs.download(api(), descriptor, getCacheDir())
-        try {
-            FileInputStream(file).use thumbnail@{ `in` ->
-                return@thumbnail Api.Companion.read(
-                    `in`,
-                    16 * 1024 * 1024
-                )
-            }
-        } finally {
-            file.delete()
-        }
-    }, Runnable { previewArchiveImage(descriptor) })
+    val image = ImageThumbnailView(this, descriptor.optString("name", "Bild"),
+        Runnable { previewArchiveImage(descriptor) }, Callable {
+            if (descriptor.optString("status") == "stored_blob")
+                PreviewBitmapSource.Stored(ArchiveBlobs.download(api(), descriptor, cacheDir))
+            else PreviewBitmapSource.Inline(ArchiveContent.bytes(descriptor))
+        })
     target.addView(image, LinearLayout.LayoutParams(dp(80), dp(80)))
 }
 
@@ -54,7 +37,17 @@ internal fun MainActivity.previewImage(
 ) {
     if (archiveImageDialog != null) return
     val started = generation
-    val dialog = ImagePreviewDialog(this, descriptor.optString("name", "Bild"), remove)
+    val action: (Boolean) -> Unit = { share ->
+        exportPreview(descriptor.optString("name", "Bild"), descriptor.optString("mime", "application/octet-stream"), share) { output ->
+            if (promptAttachment) output.write(promptImageBytes(descriptor))
+            else if (descriptor.optString("status") == "stored_blob") {
+                val file = ArchiveBlobs.download(api(), descriptor, cacheDir)
+                try { file.inputStream().use { it.copyTo(output) } } finally { file.delete() }
+            } else output.write(ArchiveContent.bytes(descriptor))
+        }
+    }
+    val dialog = ImagePreviewDialog(this, descriptor.optString("name", "Bild"), remove,
+        { action(false) }, { action(true) })
     var read: Job? = null
     archiveImageDialog = dialog
     dialog.setOnDismissListener(DialogInterface.OnDismissListener setOnDismissListener@{ d ->
@@ -72,8 +65,6 @@ internal fun MainActivity.previewImage(
             ImagePreviewRepository {
                 if (promptAttachment) PreviewBitmapSource.Inline(promptImageBytes(descriptor))
                 else if (client != null) {
-                    if (descriptor.getJSONObject("blob").getLong("bytes") > 16L * 1024 * 1024)
-                        throw IOException("Image exceeds preview limit")
                     PreviewBitmapSource.Stored(ArchiveBlobs.download(client, descriptor, cache))
                 } else PreviewBitmapSource.Inline(ArchiveContent.bytes(descriptor))
             }.load { bitmap ->
@@ -115,6 +106,17 @@ internal fun MainActivity.exportArchiveFile(uri: Uri) {
     try {
         val pending = vault.get("archive-export")
         if (pending == null) throw Exception("Kein Anhang zum Export gespeichert")
+        if (pending.has("preview_path")) {
+            val file = File(pending.getString("preview_path")).canonicalFile
+            require(file.toPath().startsWith(File(cacheDir, "preview-exports").canonicalFile.toPath()))
+            val resolver = applicationContext.contentResolver
+            androidx.lifecycle.ViewModelProvider(this)[LogExportState::class.java].saveBinary(
+                { resolver.openOutputStream(uri, "wt") }) { output ->
+                try { file.inputStream().use { it.copyTo(output) } } finally { file.delete() }
+            }
+            vault.put("archive-export", null)
+            return
+        }
         if (pending.optString("export_id").isEmpty()) {
             pending.put("export_id", java.util.UUID.randomUUID().toString())
             vault.put("archive-export", pending)

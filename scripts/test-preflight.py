@@ -165,7 +165,8 @@ class PreflightTests(unittest.TestCase):
                      *args], cwd=checkout, env=env, stderr=subprocess.STDOUT)
 
             git("init", "--quiet")
-            scripts = (".factory/validate.sh", ".factory/release.sh", "scripts/fixture.sh")
+            scripts = (".factory/validate.sh", ".factory/release.sh", "scripts/fixture.sh",
+                       ".githooks/pre-push")
             for name in (".gitattributes", *scripts):
                 path = checkout / name
                 path.parent.mkdir(parents=True, exist_ok=True)

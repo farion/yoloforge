@@ -31,6 +31,32 @@ class OutputDialogComposeTest {
         return compose.runOnIdle { context }
     }
 
+    @Test fun unknownFilesUseACompactActionDialogWithoutATextOrSizeError() {
+        val context = context()
+        var saved = 0
+        var shared = 0
+        lateinit var dialog: FilePreviewDialog
+        compose.runOnIdle {
+            dialog = FilePreviewDialog(context, "assets/model.glb", { true },
+                Runnable { fail("Unexpected failure") }, { saved++ }, { shared++ })
+            dialog.show()
+            dialog.load { JSONObject().put("status", "file").put("name", "model.glb").put("bytes", 8_000_000) }
+        }
+        try {
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText(context.getString(R.string.preview_save)).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(context.getString(R.string.preview_save)).performClick()
+            compose.onNodeWithText(context.getString(R.string.preview_share)).performClick()
+            compose.onAllNodesWithText("256 KiB", substring = true).fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
+            compose.runOnIdle {
+                assertEquals(1, saved)
+                assertEquals(1, shared)
+                assertTrue(dialog.window!!.decorView.height < context.resources.displayMetrics.heightPixels / 2)
+            }
+        } finally { compose.runOnIdle { dialog.dismiss() } }
+    }
+
     @Test fun confirmationClaimsItsCallbackBeforeAnySecondClick() {
         val context = context()
         var calls = 0
@@ -69,7 +95,7 @@ class OutputDialogComposeTest {
         val reads = AtomicInteger()
         lateinit var dialog: FilePreviewDialog
         compose.runOnIdle {
-            dialog = FilePreviewDialog(context, "src/test.kt", { true }) { fail("Unexpected failure") }
+            dialog = FilePreviewDialog(context, "src/test.kt", { true }, Runnable { fail("Unexpected failure") })
             dialog.show()
         }
         try {
@@ -93,7 +119,7 @@ class OutputDialogComposeTest {
         var failures = 0
         lateinit var dialog: FilePreviewDialog
         compose.runOnIdle {
-            dialog = FilePreviewDialog(context, "large.txt", { true }) { failures++ }
+            dialog = FilePreviewDialog(context, "large.txt", { true }, Runnable { failures++ })
             dialog.show()
             dialog.load {
                 started.countDown()

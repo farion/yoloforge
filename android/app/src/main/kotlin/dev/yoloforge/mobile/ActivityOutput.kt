@@ -20,6 +20,8 @@ import java.util.function.BiConsumer
 import java.util.function.BooleanSupplier
 import java.util.function.Consumer
 import org.json.JSONObject
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 internal fun MainActivity.toolLinks(source: String): BiConsumer<ToolKey, OpenCodeTranscript.Activity> {
     return BiConsumer { key, activity ->
@@ -35,9 +37,45 @@ internal fun MainActivity.toolLinks(source: String): BiConsumer<ToolKey, OpenCod
 
 internal fun MainActivity.fileLinks(source: String?): Consumer<String> {
     return Consumer { target ->
+        val started = generation
+        val name = target.substringBefore('#').substringBefore('?').substringAfterLast('/').substringAfterLast('\\')
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+            name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)) ?: "application/octet-stream"
+        val export: (Boolean) -> Unit = { share ->
+            try {
+                val client = api()
+                exportPreview(name, mime, share) { output ->
+                    downloadWorkspaceFile(client, source, target, output)
+                }
+            } catch (_: Exception) { toast(getString(R.string.open_code_file_failed)) }
+        }
         val dialog = FilePreviewDialog(
-            this, target, BooleanSupplier { !isFinishing() && !isDestroyed() },
-            Runnable { toast(getString(R.string.open_code_file_failed)) })
+            this, target, BooleanSupplier { !isFinishing() && !isDestroyed() && generation == started },
+            Runnable { toast(getString(R.string.open_code_file_failed)) },
+            { export(false) }, { export(true) }, { reply ->
+                val descriptor = JSONObject().put("name", name).put("mime", reply.getString("mime"))
+                    .put("data", reply.getString("data"))
+                val opened = ImagePreviewDialog(this, name, null, { export(false) }, { export(true) })
+                archiveImageDialog?.dismiss()
+                archiveImageDialog = opened
+                var loading: kotlinx.coroutines.Job? = null
+                opened.setOnDismissListener {
+                    if (archiveImageDialog === opened) archiveImageDialog = null
+                    loading?.cancel()
+                }
+                opened.show()
+                loading = lifecycleScope.launch {
+                    try {
+                        ImagePreviewRepository {
+                            PreviewBitmapSource.Inline(android.util.Base64.decode(
+                                descriptor.getString("data"), android.util.Base64.DEFAULT))
+                        }.load { bitmap ->
+                            if (!opened.isShowing || generation != started) false else { opened.showBitmap(bitmap); true }
+                        }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { opened.dismiss(); toast(getString(R.string.open_code_file_failed)) }
+                }
+            })
         dialog.show()
         val client: Api
         try {

@@ -121,9 +121,10 @@ class ImageThumbnailComposeTest {
     }
 
     @Test
-    fun decoderRejectsMalformedDataAndOverlargeBoundsAndKeepsTheAspectRatio() {
+    fun decoderRejectsMalformedDataButSamplesLargeBoundsAndKeepsTheAspectRatio() {
         assertNull(ThumbnailDecoder.decode(byteArrayOf(1, 2, 3), 80))
-        assertNull(ThumbnailDecoder.decode(png(8193, 1), 80))
+        val large = requireNotNull(ThumbnailDecoder.decode(png(16384, 1), 80))
+        try { assertTrue(large.width <= 160) } finally { large.recycle() }
         val decoded = requireNotNull(ThumbnailDecoder.decode(png(640, 320), 80))
         try {
             assertEquals(160, decoded.width)

@@ -1,6 +1,8 @@
 /prompts/**/*.md text eol=lf
 # Bash must not receive CRLF options or heredoc delimiters on Windows runners.
 *.sh text eol=lf
+# Git hooks have no .sh suffix but are POSIX shell entrypoints too.
+/.githooks/* text eol=lf
 # Keep pinned Swagger distribution bytes unchanged for checksum verification.
 /docs/api/vendor/** -text
 /docs/api/vendor/checksums.json !text

@@ -61,8 +61,10 @@ class OutputDialogPolicyTest {
             "runner_unavailable" to R.string.open_code_file_runner_unavailable,
             "workspace_unavailable" to R.string.open_code_file_workspace_unavailable,
             "file_unavailable" to R.string.open_code_file_unavailable,
-            "too_large" to R.string.open_code_file_too_large,
-            "not_text" to R.string.open_code_file_not_text,
+            "too_large" to 0,
+            "not_text" to 0,
+            "file" to 0,
+            "image" to 0,
         )
         statuses.forEach { (status, label) ->
             assertEquals(FilePreviewResult(null, label), FilePreviewResult.project(JSONObject().put("status", status)))

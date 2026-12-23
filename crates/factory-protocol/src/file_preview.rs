@@ -1,11 +1,16 @@
 use factory_core::{CommandId, RequestId};
 use serde::{Deserialize, Serialize};
 
-pub const LIMIT: usize = 256 * 1024;
+pub const LIMIT: usize = 2 * 1024 * 1024;
+pub const CHUNK_SIZE: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Request {
     pub target: String,
+    #[serde(default)]
+    pub offset: Option<u64>,
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -19,6 +24,9 @@ pub struct Job {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Preview {
     Text { content: String },
+    Image { name: String, mime: String, data: String },
+    File { name: String, bytes: u64 },
+    Download { data: String, bytes: u64, version: String },
     RunnerUnavailable,
     WorkspaceUnavailable,
     FileUnavailable,

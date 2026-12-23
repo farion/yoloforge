@@ -347,7 +347,6 @@
   "Der Runner hat auf die Vorschau nicht geantwortet.": ["Der Runner hat auf die Vorschau nicht geantwortet.", "The Runner did not respond to the preview request."],
   "Der Worktree dieser Session ist nicht mehr verfügbar.": ["Der Worktree dieser Session ist nicht mehr verfügbar.", "This session’s worktree is no longer available."],
   "Die Datei ist im Worktree nicht verfügbar.": ["Die Datei ist im Worktree nicht verfügbar.", "The file is not available in the worktree."],
-  "Die Datei ist für die Vorschau zu groß (maximal 256 KiB).": ["Die Datei ist für die Vorschau zu groß (maximal 256 KiB).", "The file is too large to preview (256 KiB maximum)."],
   "Die Vorschau unterstützt nur UTF-8-Textdateien.": ["Die Vorschau unterstützt nur UTF-8-Textdateien.", "Preview supports UTF-8 text files only."],
   "Dateivorschau konnte nicht von der Factory geladen werden.": ["Dateivorschau konnte nicht von der Factory geladen werden.", "Could not load the file preview from the Factory."],
   "Log exportieren": ["Log exportieren", "Export log"],

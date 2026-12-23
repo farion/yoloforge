@@ -2948,28 +2948,28 @@ impl App {
             self.backend
                 .preview(key.clone(), image.clone(), full, max_texture_side);
         }
-        match self.previews.get(&key).and_then(Option::as_ref) {
+        let sense = if full { egui::Sense::hover() } else { egui::Sense::click() };
+        let response = match self.previews.get(&key).and_then(Option::as_ref) {
             Some(Ok(texture)) => {
-                let sense = if full { egui::Sense::hover() } else { egui::Sense::click() };
-                let response = ui.add(egui::Image::new(texture).max_size(size).sense(sense));
-                #[cfg(test)]
-                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-image-surface", &key)), response.rect));
-                if !full {
-                    response.widget_info(|| egui::WidgetInfo::labeled(
-                        egui::WidgetType::Button, ui.is_enabled(),
-                        crate::tr!("Bild {name} vergrößern", name = image.name),
-                    ));
-                }
-                response
+                ui.add(egui::Image::new(texture).max_size(size).sense(sense))
             }
             Some(Err(error)) => ui
                 .add_sized(
                     size,
-                    egui::Label::new(crate::tr!("Bildvorschau nicht verfügbar")).wrap(),
+                    egui::Label::new(crate::tr!("Bildvorschau nicht verfügbar")).wrap().sense(sense),
                 )
                 .on_hover_text(error),
-            None => ui.add_sized(size, egui::Label::new(crate::tr!("Bild lädt …"))),
+            None => ui.add_sized(size, egui::Label::new(crate::tr!("Bild lädt …")).sense(sense)),
+        };
+        #[cfg(test)]
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-image-surface", &key)), response.rect));
+        if !full {
+            response.widget_info(|| egui::WidgetInfo::labeled(
+                egui::WidgetType::Button, ui.is_enabled(),
+                crate::tr!("Bild {name} vergrößern", name = image.name),
+            ));
         }
+        response
     }
     pub fn read(&mut self, title: &str, path: String) {
         self.read_with_method(title, "GET", path);

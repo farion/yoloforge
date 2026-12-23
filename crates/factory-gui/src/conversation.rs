@@ -3612,6 +3612,7 @@ pub(crate) type FilePreviewResult = std::sync::Arc<std::sync::Mutex<Option<Resul
 #[derive(Clone)]
 struct FilePreviewDialog {
     target: String,
+    command: CommandId,
     request: RequestId,
     generation: u64,
     result: FilePreviewResult,
@@ -3620,19 +3621,23 @@ struct FilePreviewDialog {
 fn open_file_preview(ctx: &egui::Context, app: &App, command: CommandId, target: String) {
     let result = FilePreviewResult::default();
     app.backend.file_preview(ctx.clone(), command, target.clone(), result.clone());
-    let dialog = FilePreviewDialog { target, request: RequestId::new(), generation: app.backend.generation, result };
+    let dialog = FilePreviewDialog { target, command, request: RequestId::new(), generation: app.backend.generation, result };
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("opencode-file-preview"), dialog));
 }
 
-pub(crate) fn show_file_preview(ctx: &egui::Context, app: &App) {
+pub(crate) fn show_file_preview(ctx: &egui::Context, app: &mut App) {
     use factory_protocol::file_preview::Preview;
     let id = egui::Id::new("opencode-file-preview");
     let Some(dialog) = ctx.data(|d| d.get_temp::<FilePreviewDialog>(id)) else { return; };
+    let image_id = id.with(dialog.request).with("image");
     if dialog.generation != app.backend.generation {
-        ctx.data_mut(|d| d.remove::<FilePreviewDialog>(id));
+        ctx.data_mut(|d| { d.remove::<FilePreviewDialog>(id); d.remove::<Arc<PromptImage>>(image_id); });
         return;
     }
-    let size = design::wide_dialog_content_size(ctx.content_rect().size());
+    let compact = matches!(dialog.result.lock().unwrap().as_ref(), Some(Ok(Preview::File { .. } | Preview::NotText | Preview::TooLarge)));
+    let actions = matches!(dialog.result.lock().unwrap().as_ref(), Some(Ok(Preview::Text { .. } | Preview::Image { .. } | Preview::File { .. } | Preview::TooLarge | Preview::NotText)));
+    let mut size = design::wide_dialog_content_size(ctx.content_rect().size());
+    if compact { size.x = size.x.min(440.0); }
     let modal = egui::Modal::new(id)
         .frame(egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING))
         .show(ctx, |ui| {
@@ -3640,8 +3645,11 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &App) {
             ui.set_max_height(size.y);
             let close = design::dialog_header(ui, crate::tr!("Dateivorschau")).clicked();
             ui.separator();
-            egui::ScrollArea::vertical().id_salt(dialog.request).max_height(ui.available_height())
-                .auto_shrink([false, false]).show(ui, |ui| {
+            let separator_space = 6.0;
+            let footer_height = design::SETTINGS_FOOTER_HEIGHT + separator_space + 2.0 * ui.spacing().item_spacing.y;
+            let body_height = (ui.available_height() - if actions { footer_height } else { 0.0 }).max(0.0);
+            egui::ScrollArea::vertical().id_salt(dialog.request).max_height(body_height)
+                .auto_shrink([false, true]).show(ui, |ui| {
                     transcript_style(ui);
                     read_text(ui, &dialog.target, true);
                     let gap = line_height(ui);
@@ -3651,19 +3659,44 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &App) {
                         None => { crate::skeleton::show(ui, crate::skeleton::Kind::History); return; }
                         Some(Ok(Preview::Text { content })) if !content.is_empty() => { read_text(ui, content, true); return; }
                         Some(Ok(Preview::Text { .. })) => crate::tr!("Die Datei ist leer."),
+                        Some(Ok(Preview::Image { name, mime, data })) => {
+                            let image = ctx.data_mut(|d| {
+                                d.get_temp::<Arc<PromptImage>>(image_id).unwrap_or_else(|| {
+                                    let image = Arc::new(PromptImage { name: name.clone(), mime: mime.clone(), data: data.clone() });
+                                    d.insert_temp(image_id, image.clone());
+                                    image
+                                })
+                            });
+                            app.preview_image_surface(ui, format!("file-preview/{}", dialog.request), &image,
+                                egui::vec2(size.x, (size.y - 150.0).max(80.0)), true);
+                            return;
+                        }
+                        Some(Ok(Preview::File { .. } | Preview::TooLarge | Preview::NotText)) => return,
+                        Some(Ok(Preview::Download { .. })) => return,
                         Some(Ok(Preview::RunnerUnavailable)) => crate::tr!("Der Runner hat auf die Vorschau nicht geantwortet."),
                         Some(Ok(Preview::WorkspaceUnavailable)) => crate::tr!("Der Worktree dieser Session ist nicht mehr verfügbar."),
                         Some(Ok(Preview::FileUnavailable)) => crate::tr!("Die Datei ist im Worktree nicht verfügbar."),
-                        Some(Ok(Preview::TooLarge)) => crate::tr!("Die Datei ist für die Vorschau zu groß (maximal 256 KiB)."),
-                        Some(Ok(Preview::NotText)) => crate::tr!("Die Vorschau unterstützt nur UTF-8-Textdateien."),
                         Some(Err(())) => crate::tr!("Dateivorschau konnte nicht von der Factory geladen werden."),
                     };
                     read_text(ui, error, true);
                 });
+            if actions {
+                ui.add(egui::Separator::default().spacing(separator_space));
+                design::dialog_footer(ui, |ui| {
+                    let save = ui.button(crate::tr!("Speichern …"));
+                    #[cfg(test)]
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-file-preview-save"), save.rect));
+                    if save.clicked() {
+                        app.backend.save_workspace_file(dialog.command, dialog.target.clone());
+                    }
+                });
+            }
             close
         });
+    #[cfg(test)]
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-file-preview-bounds"), modal.response.rect));
     if modal.inner || modal.should_close() {
-        ctx.data_mut(|d| d.remove::<FilePreviewDialog>(id));
+        ctx.data_mut(|d| { d.remove::<FilePreviewDialog>(id); d.remove::<Arc<PromptImage>>(image_id); });
     }
 }
 
@@ -3721,6 +3754,7 @@ fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &Arc
                 if let Some(data) = &file.data {
                     if let Some(image) = prepared.images[index].as_ref().filter(|_| !preview) {
                         transcript_thumbnail(ui, app, format!("archive/{command}/{}/{index}", entry.sequence), image);
+                        return;
                     }
                     if ui.link(crate::tr!("{} speichern …", file.name)).clicked() {
                         match file.bytes() {
@@ -3750,6 +3784,104 @@ fn transcript_thumbnail(ui: &mut egui::Ui, app: &mut App, key: String, image: &P
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn file_preview_loading_or_failed_thumbnail_still_opens_the_original_save_dialog() {
+        for preview in [None, Some(Err("decode failed".to_string()))] {
+            let mut app = crate::tests::fixture();
+            let ctx = app.backend.context().clone();
+            let image = PromptImage { name: "original.png".into(), mime: "image/png".into(), data: "AA==".into() };
+            app.previews.insert("fallback".into(), preview);
+            let draw = |app: &mut App, events| ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    app.image_thumbnail(ui, "fallback".into(), &image, egui::vec2(240.0, 180.0));
+                });
+            });
+            let _ = draw(&mut app, vec![]);
+            let _ = draw(&mut app, vec![]);
+            let bounds = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-image-surface", "fallback")))).unwrap();
+            let _ = draw(&mut app, crate::tests::click_events(bounds.center()));
+            assert!(app.image_preview.is_some(), "Original save must remain accessible without an inline link");
+        }
+    }
+
+    #[test]
+    fn file_preview_image_attachment_has_no_download_link_below_the_thumbnail() {
+        let mut app = crate::tests::fixture();
+        let command = CommandId::new();
+        let entry = Arc::new(ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 0,
+            message: json!({"id":"image","type":"assistant","content":[
+                {"mime":"image/png","name":"image.png","data":"AA=="}]}) });
+        let ctx = app.backend.context().clone();
+        let prepared = prepared_archive_attachments(&ctx, &entry);
+        assert_eq!(prepared.files.len(), 1);
+        let texture = ctx.load_texture("attachment", egui::ColorImage::filled([40, 30], Color32::BLUE), Default::default());
+        app.previews.insert(format!("archive/{command}/1/0"), Some(Ok(texture)));
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| attachments(ui, app, command, &entry, false, 0));
+        });
+        let _ = draw(&mut app, vec![]);
+        let output = draw(&mut app, vec![]);
+        let mut text = vec![];
+        for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+        assert!(!text.iter().any(|text| text.contains("speichern") || text.contains("save")), "{text:?}");
+        let image = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(
+            ("test-image-surface", format!("archive/{command}/1/0"))))).unwrap();
+        let _ = draw(&mut app, crate::tests::click_events(image.center()));
+        assert!(app.image_preview.is_some(), "The image itself must open the dialog with the save action");
+    }
+
+    #[test]
+    fn file_preview_unsupported_file_dialog_stays_compact_and_offers_save_without_preview_error() {
+        use factory_protocol::file_preview::Preview;
+        for viewport in [egui::vec2(640.0, 480.0), egui::vec2(1400.0, 1000.0)] {
+            let mut app = crate::tests::fixture();
+            let ctx = app.backend.context().clone();
+            let result = super::FilePreviewResult::default();
+            *result.lock().unwrap() = Some(Ok(Preview::File { name: "model.glb".into(), bytes: 8_000_000 }));
+            ctx.data_mut(|data| data.insert_temp(egui::Id::new("opencode-file-preview"),
+                super::FilePreviewDialog { target: "assets/model.glb".into(), command: CommandId::new(),
+                    request: RequestId::new(), generation: app.backend.generation, result }));
+            let mut visible_frames = 0;
+            for _ in 0..3 {
+                let output = ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, viewport)), ..Default::default()
+                }, |ctx| super::show_file_preview(ctx, &mut app));
+                let mut text = vec![];
+                for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+                if text.is_empty() { continue; } // egui's initial invisible sizing pass
+                visible_frames += 1;
+                assert!(text.iter().any(|text| text == crate::tr!("Speichern …")), "{text:?}");
+                assert!(!text.iter().any(|text| text.contains("256 KiB") || text.contains("UTF-8")));
+                let bounds = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-file-preview-bounds"))).unwrap();
+                assert!(bounds.height() < 260.0 && bounds.width() <= 490.0, "{bounds:?}");
+            }
+            assert!(visible_frames > 0);
+        }
+    }
+
+    #[test]
+    fn file_preview_large_text_keeps_save_visible_outside_the_scroll_area() {
+        let mut app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let result = super::FilePreviewResult::default();
+        *result.lock().unwrap() = Some(Ok(factory_protocol::file_preview::Preview::Text {
+            content: "long text preview\n".repeat(100),
+        }));
+        ctx.data_mut(|data| data.insert_temp(egui::Id::new("opencode-file-preview"),
+            super::FilePreviewDialog { target: "large.txt".into(), command: CommandId::new(),
+                request: RequestId::new(), generation: app.backend.generation, result }));
+        for _ in 0..3 {
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0))),
+                ..Default::default()
+            }, |ctx| super::show_file_preview(ctx, &mut app));
+            let save = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-file-preview-save"))).unwrap();
+            let bounds = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-file-preview-bounds"))).unwrap();
+            assert!(bounds.height() <= 418.0, "{bounds:?}");
+            assert!(bounds.contains_rect(save), "{bounds:?} {save:?}");
+        }
+    }
+
     #[test]
     fn expanded_tool_group_render_timing() {
         let command = CommandId::new();
@@ -4029,18 +4161,18 @@ mod tests {
 
     #[test]
     fn file_preview_initial_read_uses_history_skeleton_and_completion_removes_it() {
-        let app = crate::tests::fixture();
+        let mut app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
         let result = super::FilePreviewResult::default();
         ctx.data_mut(|data| data.insert_temp(egui::Id::new("opencode-file-preview"),
             super::FilePreviewDialog {
-                target: "src/main.rs".into(), request: factory_core::RequestId::new(),
+                target: "src/main.rs".into(), command: CommandId::new(), request: factory_core::RequestId::new(),
                 generation: app.backend.generation, result: result.clone(),
             }));
-        let draw = || ctx.run(egui::RawInput {
+        let mut draw = || ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 720.0))),
             ..Default::default()
-        }, |ctx| super::show_file_preview(ctx, &app));
+        }, |ctx| super::show_file_preview(ctx, &mut app));
         let bars = |output: &egui::FullOutput| output.shapes.iter().filter(|shape| matches!(
             &shape.shape, egui::Shape::Rect(rect) if rect.rect.height() == 10.0)).count();
         draw();

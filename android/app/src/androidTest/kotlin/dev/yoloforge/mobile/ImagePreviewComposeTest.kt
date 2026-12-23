@@ -10,6 +10,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -35,6 +41,8 @@ class ImagePreviewComposeTest {
             dialog.setOnDismissListener { events.add("dismiss") }
             dialog.show()
             dialog.showBitmap(Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888))
+            assertEquals(-1, dialog.window!!.attributes.width)
+            assertEquals(-1, dialog.window!!.attributes.height)
         }
         try {
             compose.onNodeWithContentDescription("Bildvorschau: Attachment").assertIsDisplayed()
@@ -47,11 +55,35 @@ class ImagePreviewComposeTest {
     }
 
     @Test
+    fun originalActionsRemainAvailableAndPinchingZoomsTheImage() {
+        lateinit var context: Context
+        var saved = 0
+        var shared = 0
+        var closed = 0
+        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        compose.setContent {
+            context = LocalContext.current
+            YoloTheme { ImagePreviewScreen("Original", bitmap, { closed++ }, null, { saved++ }, { shared++ }) }
+        }
+        compose.onNodeWithText(context.getString(R.string.preview_save)).performClick()
+        compose.onNodeWithText(context.getString(R.string.preview_share)).performClick()
+        val image = compose.onNodeWithContentDescription("Bildvorschau: Original")
+        image.performTouchInput {
+            pinch(center - Offset(20f, 0f), center + Offset(20f, 0f),
+                center - Offset(80f, 0f), center + Offset(80f, 0f))
+        }
+        image.assert(SemanticsMatcher("Image is zoomed") {
+            it.config[SemanticsProperties.StateDescription] != "Zoom 100%"
+        })
+        compose.runOnIdle { assertEquals(1, saved); assertEquals(1, shared); assertEquals(0, closed) }
+    }
+
+    @Test
     fun archivePreviewLoadsWithoutCreatingADeleteActionOrInvokingClose() {
         val bitmap = mutableStateOf<Bitmap?>(null)
         var closed = 0
         compose.setContent {
-            YoloTheme { ImagePreviewScreen("Archive", bitmap.value, 200.dp, { closed++ }, null) }
+            YoloTheme { ImagePreviewScreen("Archive", bitmap.value, { closed++ }, null) }
         }
         compose.onNodeWithContentDescription("Bildvorschau schließen").assertIsDisplayed()
         compose.onNodeWithContentDescription("Bildvorschau: Archive").assertDoesNotExist()
@@ -71,7 +103,7 @@ class ImagePreviewComposeTest {
         var removed = 0
         var closed = 0
         compose.setContent {
-            YoloTheme { ImagePreviewScreen("Draft", bitmap.value, 200.dp, { closed++ }, { removed++ }) }
+            YoloTheme { ImagePreviewScreen("Draft", bitmap.value, { closed++ }, { removed++ }) }
         }
         compose.onNodeWithContentDescription("Bild entfernen: Draft").assertIsDisplayed()
         compose.runOnIdle { bitmap.value = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888) }

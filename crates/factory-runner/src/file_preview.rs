@@ -1,11 +1,11 @@
 use factory_core::{RegistrationId, RunnerId};
 use factory_protocol::{
     client::FactoryClient,
-    file_preview::{is_local, Job, Preview, LIMIT},
+    file_preview::{is_local, Job, Preview, Request, CHUNK_SIZE, LIMIT},
 };
 use percent_encoding::percent_decode_str;
 use std::{
-    io::Read,
+    io::{Read, Seek, SeekFrom},
     path::{Component, Path, PathBuf},
     time::Duration,
 };
@@ -40,7 +40,7 @@ fn resolve(journal: &Path, runner: RunnerId, job: Job) -> Preview {
     else {
         return Preview::WorkspaceUnavailable;
     };
-    read(Path::new(&workspace), &job.request.target)
+    read_request(Path::new(&workspace), &job.request)
 }
 
 fn path(target: &str) -> Option<PathBuf> {
@@ -85,7 +85,13 @@ fn allowed_components(path: &Path) -> bool {
     })
 }
 
+#[cfg(test)]
 fn read(workspace: &Path, target: &str) -> Preview {
+    read_request(workspace, &Request { target: target.into(), offset: None, version: None })
+}
+
+fn read_request(workspace: &Path, request: &Request) -> Preview {
+    let target = &request.target;
     let Ok(root) = workspace.canonicalize() else {
         return Preview::WorkspaceUnavailable;
     };
@@ -110,18 +116,69 @@ fn read(workspace: &Path, target: &str) -> Preview {
         }
         factory_platform::open_rooted(&path, &[&root]).ok()
     };
-    let Some(file) = open() else {
+    let Some(mut file) = open() else {
         return Preview::FileUnavailable;
     };
-    if file.metadata().is_ok_and(|m| m.len() > LIMIT as u64) {
-        return Preview::TooLarge;
+    let Ok(metadata) = file.metadata() else { return Preview::FileUnavailable; };
+    let name = path(target).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "attachment.bin".into());
+    let version = format!("{}:{:?}", metadata.len(), metadata.modified().ok());
+    if let Some(offset) = request.offset {
+        if offset > metadata.len() || request.version.as_ref().is_some_and(|v| v != &version) {
+            return Preview::FileUnavailable;
+        }
+        let mut bytes = Vec::new();
+        if file.seek(SeekFrom::Start(offset)).is_err()
+            || (&mut file).take(CHUNK_SIZE as u64).read_to_end(&mut bytes).is_err()
+            || file.metadata().ok().is_none_or(|m| m.len() != metadata.len() || m.modified().ok() != metadata.modified().ok())
+        { return Preview::FileUnavailable; }
+        use base64::Engine;
+        return Preview::Download { data: base64::engine::general_purpose::STANDARD.encode(bytes),
+            bytes: metadata.len(), version };
     }
+    // Decode by signature, not suffix. Only the preview is resized; downloads
+    // always read the original, rooted file in bounded chunks.
+    if let Ok(copy) = file.try_clone() {
+        if let Ok(mut reader) = image::ImageReader::new(std::io::BufReader::new(copy)).with_guessed_format() {
+            if reader.format().is_some() {
+                let mut limits = image::Limits::default();
+                limits.max_alloc = Some(128 * 1024 * 1024);
+                reader.limits(limits);
+                if let Ok(image) = reader.decode() {
+                    let mut preview = image.thumbnail(1280, 1280);
+                    let alpha = preview.color().has_alpha();
+                    loop {
+                        let mut data = std::io::Cursor::new(Vec::new());
+                        let encoded = if alpha {
+                            preview.write_to(&mut data, image::ImageFormat::Png)
+                        } else {
+                            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, 85).encode_image(&preview.to_rgb8())
+                        };
+                        if encoded.is_err() { break; }
+                        use base64::Engine;
+                        let data = base64::engine::general_purpose::STANDARD.encode(data.into_inner());
+                        if data.len() <= LIMIT {
+                            return Preview::Image { name, mime: if alpha { "image/png" } else { "image/jpeg" }.into(), data };
+                        }
+                        preview = preview.thumbnail((preview.width() / 2).max(1), (preview.height() / 2).max(1));
+                    }
+                }
+                return Preview::File { name, bytes: metadata.len() };
+            }
+        }
+    }
+    if file.seek(SeekFrom::Start(0)).is_err() { return Preview::FileUnavailable; }
     let mut bytes = Vec::new();
     if file.take(LIMIT as u64 + 1).read_to_end(&mut bytes).is_err() {
         return Preview::FileUnavailable;
     }
-    if bytes.len() > LIMIT {
-        return Preview::TooLarge;
+    let truncated = bytes.len() > LIMIT;
+    if truncated {
+        bytes.truncate(LIMIT);
+        // A bounded text preview may end in the middle of a UTF-8 code point.
+        if let Err(error) = std::str::from_utf8(&bytes) {
+            if error.error_len().is_none() { bytes.truncate(error.valid_up_to()); }
+        }
     }
     match String::from_utf8(bytes) {
         Ok(content)
@@ -129,10 +186,67 @@ fn read(workspace: &Path, target: &str) -> Preview {
                 .chars()
                 .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n')) =>
         {
-            Preview::Text { content }
+            Preview::Text { content: if truncated { format!("{content}\n…") } else { content } }
         }
-        _ => Preview::NotText,
+        _ => Preview::File { name, bytes: metadata.len() },
     }
+}
+
+#[test]
+fn large_images_are_resized_and_binary_files_remain_downloadable_without_previewing() {
+    use base64::Engine;
+    let work = tempfile::tempdir().unwrap();
+    let image = image::RgbImage::from_fn(1600, 1400, |x, y|
+        image::Rgb([(x.wrapping_mul(37) + y) as u8, (y.wrapping_mul(43) + x) as u8, (x ^ y) as u8]));
+    image.save(work.path().join("large.png")).unwrap();
+    assert!(std::fs::metadata(work.path().join("large.png")).unwrap().len() > 256 * 1024);
+    let Preview::Image { data, .. } = read(work.path(), "large.png") else { panic!("image preview"); };
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
+    let decoded = image::load_from_memory(&bytes).unwrap();
+    assert!(decoded.width() <= 1280 && decoded.height() <= 1280);
+
+    let original = vec![0u8; LIMIT + 123];
+    std::fs::write(work.path().join("model.glb"), &original).unwrap();
+    assert!(matches!(read(work.path(), "model.glb"), Preview::File { name, bytes }
+        if name == "model.glb" && bytes == original.len() as u64));
+    let mut downloaded = Vec::new();
+    let mut version = None;
+    while downloaded.len() < original.len() {
+        let reply = read_request(work.path(), &Request {
+            target: "model.glb".into(), offset: Some(downloaded.len() as u64), version: version.clone(),
+        });
+        let Preview::Download { data, bytes, version: received } = reply else { panic!("download chunk"); };
+        assert_eq!(bytes, original.len() as u64);
+        let chunk = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
+        assert!(!chunk.is_empty() && chunk.len() <= CHUNK_SIZE);
+        downloaded.extend(chunk);
+        version = Some(received);
+    }
+    assert_eq!(downloaded, original);
+    std::fs::write(work.path().join("model.glb"), b"changed").unwrap();
+    assert!(matches!(read_request(work.path(), &Request {
+        target: "model.glb".into(), offset: Some(0), version,
+    }), Preview::FileUnavailable));
+    assert!(matches!(read_request(work.path(), &Request {
+        target: "../private".into(), offset: Some(0), version: None,
+    }), Preview::FileUnavailable));
+}
+
+#[test]
+fn transparent_previews_keep_alpha_and_downloads_keep_the_original_encoding() {
+    use base64::Engine;
+    let work = tempfile::tempdir().unwrap();
+    image::RgbaImage::from_pixel(32, 24, image::Rgba([255, 0, 0, 64]))
+        .save(work.path().join("alpha.png")).unwrap();
+    let Preview::Image { mime, data, .. } = read(work.path(), "alpha.png") else { panic!("image preview"); };
+    assert_eq!(mime, "image/png");
+    let decoded = image::load_from_memory(&base64::engine::general_purpose::STANDARD.decode(data).unwrap()).unwrap().to_rgba8();
+    assert_eq!(decoded.get_pixel(0, 0).0[3], 64);
+    let Preview::Download { data, .. } = read_request(work.path(), &Request {
+        target: "alpha.png".into(), offset: Some(0), version: None,
+    }) else { panic!("original download"); };
+    assert_eq!(base64::engine::general_purpose::STANDARD.decode(data).unwrap(),
+        std::fs::read(work.path().join("alpha.png")).unwrap());
 }
 
 #[test]
@@ -163,11 +277,11 @@ fn reads_uncommitted_worktree_text_and_rejects_escape_and_binary() {
     std::fs::write(&doc, [0, 159]).unwrap();
     assert!(matches!(
         read(work.path(), "new%20report.md"),
-        Preview::NotText
+        Preview::File { .. }
     ));
     std::fs::write(&doc, vec![b'x'; LIMIT + 1]).unwrap();
     assert!(matches!(
         read(work.path(), "new%20report.md"),
-        Preview::TooLarge
+        Preview::Text { content } if content.ends_with("\n…")
     ));
 }

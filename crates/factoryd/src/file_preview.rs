@@ -155,7 +155,9 @@ pub(super) async fn report(
         Ok(r) => r,
         Err(e) => return *e,
     };
-    if matches!(&preview, Preview::Text { content } if content.len() > LIMIT) {
+    if matches!(&preview, Preview::Text { content } if content.len() > LIMIT + 4)
+        || matches!(&preview, Preview::Image { data, .. } if data.len() > LIMIT)
+        || matches!(&preview, Preview::Download { data, .. } if data.len() > factory_protocol::file_preview::CHUNK_SIZE.div_ceil(3) * 4) {
         return Json(false).into_response();
     }
     Json(
@@ -183,6 +185,8 @@ fn stateless_file_preview_only_accepts_the_dispatched_runner_registration() {
                 command,
                 request: factory_protocol::file_preview::Request {
                     target: "docs/report.md".into(),
+                    offset: None,
+                    version: None,
                 },
             }),
             response,

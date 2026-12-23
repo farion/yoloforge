@@ -43,9 +43,11 @@ import kotlinx.coroutines.runInterruptible
 internal class ImageThumbnailView(
     context: Context,
     private val name: String,
-    private val bytes: Callable<ByteArray>,
     private val open: Runnable,
+    private val source: Callable<PreviewBitmapSource>,
 ) : AbstractComposeView(context) {
+    constructor(context: Context, name: String, bytes: Callable<ByteArray>, open: Runnable) :
+        this(context, name, open, Callable { PreviewBitmapSource.Inline(bytes.call()) })
     constructor(context: Context) : this(context, "Bild", Callable { ByteArray(0) }, Runnable {})
 
     private val request = ThumbnailLoadOnce()
@@ -63,7 +65,9 @@ internal class ImageThumbnailView(
             var decoded: Bitmap? = null
             try {
                 runInterruptible(FactoryOperations.previews) {
-                    decoded = ThumbnailDecoder.decode(bytes.call(), target)
+                    val input = source.call()
+                    try { decoded = ThumbnailDecoder.decode(input, target) }
+                    finally { (input as? PreviewBitmapSource.Stored)?.file?.delete() }
                 }
                 bitmap = decoded
                 decoded = null

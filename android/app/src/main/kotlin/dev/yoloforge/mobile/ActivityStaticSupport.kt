@@ -203,7 +203,7 @@ internal fun decodePreviewBitmap(source: PreviewBitmapSource, maxSide: Int): Bit
     val options = Options()
     options.inJustDecodeBounds = true
     decodeBitmap(source, options)
-    if (options.outWidth <= 0 || options.outHeight <= 0 || options.outWidth > 8192 || options.outHeight > 8192) throw IOException(
+    if (options.outWidth <= 0 || options.outHeight <= 0 || maxSide <= 0) throw IOException(
         "Invalid image dimensions"
     )
     options.inJustDecodeBounds = false

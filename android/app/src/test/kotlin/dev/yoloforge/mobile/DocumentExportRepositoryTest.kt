@@ -23,6 +23,16 @@ class DocumentExportRepositoryTest {
         assertTrue(out.closed)
     }
 
+    @Test fun binaryExportPreservesOriginalBytesAndClosesItsStream() = runTest {
+        val model = LogExportState(SerialOperations(backgroundScope))
+        val out = Stream()
+        val bytes = byteArrayOf(0, -1, -128, 13, 10, 42)
+        model.saveBinary({ out }) { it.write(bytes) }
+        runCurrent()
+        assertArrayEquals(bytes, out.toByteArray())
+        assertTrue(out.closed)
+    }
+
     @Test fun failedWritingAlsoClosesTheStreamAndMissingProvidersFailExplicitly() {
         val out = Stream()
         assertThrows(IOException::class.java) {
