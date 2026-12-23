@@ -54,6 +54,9 @@ jobs:
       PACKAGE_ARCH: ${{ matrix.arch }}
       BUILD_TARGET: ${{ matrix.target }}
       RELEASE_TAG: ${{ inputs.release_tag }}
+      # Pull requests test every platform but package only one: the optimized
+      # builds take half of the job and the macOS runners are scarce.
+      PACKAGE: ${{ github.event_name != 'pull_request' || matrix.target == 'x86_64-unknown-linux-gnu' }}
       # Use the current hosted image without raising the application's minimum OS.
       MACOSX_DEPLOYMENT_TARGET: '11.0'
     steps:
@@ -83,18 +86,22 @@ jobs:
       - name: Shared native preflight without PostgreSQL
         run: python scripts/preflight.py --scope native --target "$BUILD_TARGET"
       - name: Build server and runner
+        if: env.PACKAGE == 'true'
         env:
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
         run: cargo +stable build --locked --release --target "$BUILD_TARGET" -p factory-runner -p factoryd
       - name: Stage the verified OpenCode runtime
+        if: env.PACKAGE == 'true'
         run: cargo +stable run --locked --target "$BUILD_TARGET" -p factory-opencode --example package_distribution -- "target/$BUILD_TARGET/release"
       - name: Build self-contained GUI
+        if: env.PACKAGE == 'true'
         env:
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
         run: |
           export YOLOFORGE_BUNDLE_DIR="target/$BUILD_TARGET/release"
           cargo +stable build --locked --release --target "$BUILD_TARGET" -p factory-gui
       - name: Package native binaries
+        if: env.PACKAGE == 'true'
         run: |
           set -euo pipefail
           version="$(python -c 'import tomllib; print("v"+tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')"
@@ -106,8 +113,10 @@ jobs:
             python scripts/package-release.py --kind server --os linux --arch "$PACKAGE_ARCH" --version "$version" --binaries "target/$BUILD_TARGET/release"
           fi
       - name: Test extracted packages without services or GUI windows
+        if: env.PACKAGE == 'true'
         run: python scripts/test-native-packages.py --directory dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PACKAGE == 'true'
         with:
           name: packages-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/*

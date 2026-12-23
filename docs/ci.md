@@ -32,6 +32,9 @@ Kein Paket enthält Laufzeitdaten, Tokens oder Journale.
   außerhalb des Build-Verzeichnisses geprüft, ohne Dienste oder GUI-Fenster.
   Pakete stehen als `packages-OS-ARCH` sieben Tage
   als Actions-Artefakte bereit.
+  Pull Requests testen alle Plattformen, bauen und prüfen die Pakete aber nur
+  für Linux x86_64. Paketfehler der anderen Plattformen zeigt erst `main` oder
+  vorab ein manueller Start mit dem PR-Commit als `ref`.
 - `.github/workflows/release.yml`: Tag-Push `v*` oder manueller Start mit einem
   vorhandenen Tag. Tag und Workspace-Version müssen übereinstimmen. Der
   Release-Workflow führt die native Build- und Testmatrix selbst aus; ein
