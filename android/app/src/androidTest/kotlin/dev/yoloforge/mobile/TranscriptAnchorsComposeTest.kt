@@ -3,6 +3,7 @@ package dev.yoloforge.mobile
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -13,14 +14,17 @@ import androidx.compose.ui.viewinterop.AndroidView
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicBoolean
 
 class TranscriptAnchorsComposeTest {
     @get:Rule val compose = createComposeRule()
 
     @Test fun growingInputAboveOutputRestoresTheSameOutputPositionInTheNativeScrollHost() {
+        val restored = AtomicBoolean(false)
         lateinit var scroll: ScrollView
         lateinit var sections: LinearLayout
         lateinit var input: TextView
+        lateinit var hidden: TextView
         compose.setContent {
             Box(Modifier.width(320.dp).height(250.dp)) {
                 AndroidView(factory = { context ->
@@ -28,6 +32,8 @@ class TranscriptAnchorsComposeTest {
                         scroll = viewport
                         sections = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
                         input = TextView(context).apply { tag = "input"; text = "input" }
+                        hidden = TextView(context).apply { visibility = View.GONE }
+                        sections.addView(hidden)
                         sections.addView(input, LinearLayout.LayoutParams(-1, 150))
                         sections.addView(TextView(context).apply { tag = "output"; text = "Full output" },
                             LinearLayout.LayoutParams(-1, 2000))
@@ -41,13 +47,18 @@ class TranscriptAnchorsComposeTest {
             val anchor = TranscriptAnchors.capture(sections, scroll)!!
             assertEquals("output", anchor.key())
             input.layoutParams = input.layoutParams.apply { height += 100 }
-            TranscriptAnchors.restore(sections, scroll, anchor, { true }, {})
+            hidden.requestLayout()
+            TranscriptAnchors.restore(sections, scroll, anchor, { true }, {
+                assertEquals("Anchor must wait for the requested native layout", 250, input.height)
+                restored.set(it)
+            })
         }
-        compose.waitForIdle()
+        compose.waitUntil(5_000) { restored.get() }
         compose.runOnIdle { assertEquals(320, scroll.scrollY) }
     }
 
     @Test fun expandedToolGroupsUseTheVisibleCallRatherThanTheGrowingGroupBoundary() {
+        val restored = AtomicBoolean(false)
         lateinit var scroll: ScrollView
         lateinit var rows: LinearLayout
         lateinit var calls: LinearLayout
@@ -72,9 +83,12 @@ class TranscriptAnchorsComposeTest {
             assertEquals("call/2", anchor.key())
             calls.addView(TextView(scroll.context).apply { text = "new call"; tag = "new" },
                 0, LinearLayout.LayoutParams(-1, 80))
-            TranscriptAnchors.restore(rows, scroll, anchor, { true }, {})
+            TranscriptAnchors.restore(rows, scroll, anchor, { true }, {
+                assertEquals("Anchor must wait for the inserted call layout", 12 * 80, calls.height)
+                restored.set(it)
+            })
         }
-        compose.waitForIdle()
+        compose.waitUntil(5_000) { restored.get() }
         compose.runOnIdle { assertEquals(280, scroll.scrollY) }
     }
 }

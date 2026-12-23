@@ -2691,6 +2691,10 @@ impl App {
             return;
         }
         let intent=self.tabs[index].intent;
+        if crate::intent_history_view::enabled(self,index) {
+            crate::intent_history_view::show(self,ui,index);
+            return;
+        }
         let show_details = self.session_shows_intent_details(index);
         if self.tabs[index].showing_intent_integrator(self.snapshot.as_deref()) {
             crate::project_merger_view::prepare_intent(self,index);
@@ -2971,7 +2975,7 @@ impl App {
             ui.add(egui::Label::new(RichText::new(error).color(RED)).wrap());
         }
         let tab = &self.tabs[index];
-        if let Some((s, ticket)) = intent {
+        if let Some((s, ticket)) = intent.filter(|(s,_)|!server_supports(s,factory_protocol::intent_history::CAPABILITY)) {
             let mut runs = intent_runs(s, ticket);
             for command in tab.phase_commands.values() {
                 if !runs.iter().any(|c|c.id==command.id) {runs.push(command);}
@@ -3496,15 +3500,9 @@ impl App {
         }
         let manual = self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root));
         let discussion = manual.then(|| self.discussion_ticket(root)).flatten();
-        let legacy = !self.snapshot.as_ref().is_some_and(|s| server_supports(s, SESSION_CHAT_CAPABILITY));
-        let takeover = legacy && !manual && self.snapshot.as_ref().is_some_and(|s| can_take_over_session(s, project, root));
-        let handoff = self.snapshot.as_ref().is_some_and(|s| can_offer_handoff(s, root));
         if let Some(ticket) = discussion {
             if intent.is_some() { ui.separator(); }
             self.discussion_menu_actions(ui, root, ticket);
-        } else if takeover || manual || handoff {
-            if intent.is_some() { ui.separator(); }
-            self.manual_session_action(ui, root, manual || handoff);
         }
         false
     }
@@ -3783,10 +3781,6 @@ impl App {
             && input.smooth_scroll_delta == egui::Vec2::ZERO
             && input.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))));
         let merger_tab=self.tabs[index].merger;
-        let show_handoff = !merger_tab && integrator.is_none() && discussion_decision.is_none()
-            && !self.session_prompt_pending(index)
-            && self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root))
-            && self.manual_session_idle(root) && self.manual_session_blocker(root, true).is_none();
         let factory_agent = if merger_tab || integrator.is_some() { Some("Integrator") } else {
             execution.or_else(|| self.tabs[index].phase_commands.get(&selected.unwrap_or(root)))
                 .and_then(|command| command.agent_spec.as_ref())
@@ -3843,9 +3837,6 @@ impl App {
                         submitted
                     } else { direct_prompt };
                       if !merger_tab {footer.ensure_visible(ui);}
-                      if show_handoff && submitted.is_none() {
-                          self.manual_session_link(ui, root);
-                      }
                     submitted
                 });
         let new_prompt = _panel.inner;
@@ -4257,46 +4248,6 @@ impl App {
             if response.clicked() {
                 self.set_discussion_exit(root, ticket, label, action);
             }
-        }
-    }
-
-    fn manual_session_blocker(&self, root: CommandId, manual: bool) -> Option<&'static str> {
-        let path = format!("/v1/commands/{root}/manual");
-        let supported = self.snapshot.as_ref().is_some_and(|s| server_supports(s, MANUAL_SESSION_CAPABILITY));
-        let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
-        let has_snapshot = self.snapshot.as_ref().and_then(|s| s.commands.iter().rev().find(|c| c.session_root() == root))
-            .is_some_and(review_handoff_ready);
-        let state_blocked = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t|
-            t.execution_command.is_some_and(|id| s.commands.iter().any(|c| c.id == id && c.session_root() == root))))
-            .filter(|t| !t.status.permits(if manual { "handoff" } else { "manual" }))
-            .map(|_| crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt."));
-        design::offline(self.online).or(design::incompatible(!supported)).or(design::pending(pending))
-            .or(state_blocked)
-            .or_else(|| self.session_chat_blocker(root))
-            .or((manual && !self.manual_session_idle(root)).then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
-            .or((manual && !has_snapshot).then_some(crate::tr!("Der Runner hat noch keinen abgeschlossenen Review-Snapshot gespeichert.")))
-    }
-
-    fn manual_session_link(&mut self, ui: &mut egui::Ui, root: CommandId) {
-        let button = ui.link(egui::RichText::new(crate::tr!("An Factory übergeben")).color(crate::app::PURPLE));
-        #[cfg(test)]
-        ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-manual-session-link", root)), button.rect));
-        if button.clicked() && self.manual_session_blocker(root, true).is_none() {
-            self.write(crate::tr!("An Factory übergeben"), "POST", format!("/v1/commands/{root}/manual"),
-                json!(SetSessionManual { request_id: RequestId::new(), manual: false }));
-        }
-    }
-
-    fn manual_session_action(&mut self, ui: &mut egui::Ui, root: CommandId, manual: bool) {
-        let path = format!("/v1/commands/{root}/manual");
-        let label = if manual { crate::tr!("An Factory übergeben") } else { crate::tr!("Session übernehmen") };
-        let blocked = self.manual_session_blocker(root, manual);
-        let button = session_menu_item(ui, label, blocked);
-        #[cfg(test)]
-        ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-manual-session-action", root)),
-            (button.rect, button.enabled())));
-        if button.clicked() {
-            self.write(label, "POST", path, json!(SetSessionManual { request_id: RequestId::new(), manual: !manual }));
         }
     }
 

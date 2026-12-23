@@ -177,7 +177,9 @@ impl SubmittedPrompt {
                         let label=match state.actual.as_str() {
                             "interrupting"=>crate::tr!("Unterbrechung angefordert"),
                             "steer"=>crate::tr!("Beim nächsten Schritt"),
-                            _=>crate::tr!("Nach Abschluss"),
+                             "preparing" if state.requested == factory_protocol::PromptDelivery::Steer =>
+                                 crate::tr!("Beim nächsten Schritt"),
+                             _=>crate::tr!("Nach Abschluss"),
                         };
                         ui.label(RichText::new(label).small().color(MUTED));
                         // Always keyboard reachable; pointer hover also highlights
@@ -187,7 +189,11 @@ impl SubmittedPrompt {
                             (factory_protocol::PromptDelivery::Interrupt,egui_phosphor::regular::STOP,crate::tr!("Unterbrechen und senden")),
                             (factory_protocol::PromptDelivery::Steer,egui_phosphor::regular::ARROW_BEND_UP_RIGHT,crate::tr!("Beim nächsten Schritt senden")),
                             (factory_protocol::PromptDelivery::Queue,egui_phosphor::regular::CLOCK,crate::tr!("Nach Abschluss senden")),
-                        ] {
+                         ] {
+                             if mode == factory_protocol::PromptDelivery::Queue && app.snapshot.as_ref().is_some_and(|s|
+                                 s.commands.iter().find(|c|c.id==state.command_id).is_some_and(implementer_needs_review_snapshot)) {
+                                 continue;
+                             }
                             if (mode==factory_protocol::PromptDelivery::Queue && matches!(state.actual.as_str(),"queue"|"preparing"))
                                 || (mode==factory_protocol::PromptDelivery::Steer && matches!(state.actual.as_str(),"steer"|"interrupting")) {continue;}
                             let id=ui.make_persistent_id((state.prompt_request_id,mode as u8,"prompt-action"));

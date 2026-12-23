@@ -84,4 +84,32 @@ class ConversationArchiveReaderTest {
             assertEquals(0, http.count("/v1/commands/run/archive"))
         }
     }
+
+    @Test
+    fun unifiedJumpLoadsOnlyTheTargetAndUpwardPagingContinuesBeforeThatSection() {
+        ArchiveHttpFixture().use { http ->
+            val sources = listOf("first", "target", "gap", "latest")
+            fun path(id: String) = "/v1/commands/$id/archive/window?conversation=true"
+            http.reply(path("latest"), json = page(40, 35, true, entry("latest-answer", 40, "latest")))
+            http.reply(path("target"), json = page(20, 15, true, entry("target-answer", 20, "target")))
+            http.reply("${path("target")}&before=15", json = page(20, 0, true, entry("target-start", 10, "start")))
+            http.reply(path("first"), json = page(5, 0, true, entry("first-answer", 5, "first")))
+            val reader = ConversationHistory.Reader(unified = true)
+            reader.read(http.client, sources, false, "")
+            assertEquals(setOf("latest"), reader.loadedSources())
+            val jumped = reader.openAt(http.client, sources, "target")
+            assertEquals(setOf("target", "latest"), reader.loadedSources())
+            assertEquals(0, http.count(path("first")))
+            assertEquals(0, http.count(path("gap")))
+            assertEquals(listOf("target-answer", "latest-answer"), jumped.messages().map { it.value().getString("id") })
+            reader.older(http.client)
+            assertEquals(1, http.count("${path("target")}&before=15"))
+            assertEquals(0, http.count("${path("latest")}&before=35"))
+            reader.older(http.client)
+            assertEquals(1, http.count(path("first")))
+            assertEquals(0, http.count(path("gap")))
+            reader.openAt(http.client, sources, "target")
+            assertEquals(1, http.count(path("target")))
+        }
+    }
 }

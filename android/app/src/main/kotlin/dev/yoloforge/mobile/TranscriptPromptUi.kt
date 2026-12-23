@@ -25,7 +25,8 @@ internal data class SubmittedPromptContent(
 ) {
     companion object {
         @JvmStatic
-        fun create(images: List<JSONObject>, files: List<String>, delivery: JSONObject?, blocker: String?): SubmittedPromptContent {
+        fun create(images: List<JSONObject>, files: List<String>, delivery: JSONObject?, blocker: String?,
+                   implementation: Boolean = false): SubmittedPromptContent {
             val status = delivery?.let {
                 val actual = it.optString("actual")
                 val canChange = PromptDelivery.canChange(
@@ -33,11 +34,15 @@ internal data class SubmittedPromptContent(
                 )
                 SubmittedDelivery(
                     when (actual) {
-                        "queue", "preparing" -> R.string.prompt_mode_queue
+                        "preparing" -> if (it.optString("requested") == "steer")
+                            R.string.prompt_mode_steer else R.string.prompt_mode_queue
+                        "queue" -> R.string.prompt_mode_queue
                         "interrupting" -> R.string.prompt_mode_interrupting
                         else -> R.string.prompt_mode_steer
                     },
-                    SubmittedDeliveryAction.entries.filter { action -> action.wire in PromptDelivery.actions(actual) },
+                    SubmittedDeliveryAction.entries.filter { action ->
+                        action.wire in PromptDelivery.actions(actual) && (!implementation || action != SubmittedDeliveryAction.QUEUE)
+                    },
                     blocker, !canChange,
                     if (it.isNull("error")) "" else it.optString("error"),
                 )

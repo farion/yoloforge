@@ -240,7 +240,7 @@ internal fun releaseMutationPath(path: String): Boolean {
 }
 
 internal fun sessionPromptPath(path: String): Boolean {
-    return path.endsWith(MANUAL_PROMPT) || path.endsWith(QUEUED_PROMPT) || path.endsWith(
+    return path.startsWith("/v1/tasks/") && path.endsWith("/inputs") || path.endsWith(MANUAL_PROMPT) || path.endsWith(QUEUED_PROMPT) || path.endsWith(
         DISCUSSION_PROMPT
     ) || path.endsWith(IMPLEMENTATION_PROMPT) || path.startsWith("/v1/directs/") && path.endsWith(
         "/prompt"

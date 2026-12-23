@@ -43,6 +43,39 @@ mod admission_tests {
         assert!(!dispatch.contains("StreamId::new()"));
         assert!(!dispatch.contains("CommandId::new()"));
     }
+
+    #[test]
+    fn stateless_followups_resume_automatically_independently_of_prompt_text() {
+        let source = include_str!("manual_sessions.rs");
+        let automatic = source.rsplit("pub(super) fn advance_recovered_implementations(").next().unwrap()
+            .split("pub(super) fn hold_for_followup(").next().unwrap();
+        assert!(automatic.contains("NOT a.discussion AND ar.final_scan_complete"));
+        assert!(automatic.contains("has_deferred(tx,root)?"));
+        assert!(automatic.contains("stopped_recovery_blocked(tx,&command)?"));
+        assert!(!automatic.contains("a.manual_turn"));
+        assert!(!automatic.contains("prompt_utf8"),
+            "Neither recovery keywords nor arbitrary prompt text decide automatic ownership");
+        assert!(automatic.contains("review_handoff_ready(&command)"));
+        for prompt in ["continue", "Bitte zusätzlich Barrierefreiheit berücksichtigen.", "Interview fortsetzen?"] {
+            let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
+                "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+                "ownership_epoch":1,"kind":"run_agent","state":"succeeded","created_unix_ms":1,
+                "agent_spec":{"role":"implementer","manual_turn":true,"prompt":prompt,"profile":ExecutionProfile::default()}
+            })).unwrap();
+            for (phase, summary, ready) in [
+                (AgentPhase::Succeeded, format!("{PUBLICATION_PREPARED_PREFIX}\nSnapshot saved"), true),
+                (AgentPhase::Running, format!("{PUBLICATION_PREPARED_PREFIX}\nSnapshot saved"), false),
+                (AgentPhase::Failed, format!("{PUBLICATION_PREPARED_PREFIX}\nSnapshot saved"), false),
+                (AgentPhase::Succeeded, "Implementation finished without snapshot".into(), false),
+                (AgentPhase::Succeeded, format!("{PUBLICATION_PREPARED_PREFIX}\n{SESSION_STOPPED_PREFIX}"), false),
+            ] {
+                command.result = Some(CommandOutput::Agent { agent: AgentProgress {
+                    session_id:command.session_id(),message_id:agent_message_id(command.id),phase,summary,
+                }});
+                assert_eq!(review_handoff_ready(&command), ready, "{prompt}");
+            }
+        }
+    }
 }
 
 pub(super) fn migrate_held_statuses(tx: &Transaction<'_>) -> Result<()> {
@@ -99,7 +132,9 @@ pub(super) fn list(db: &Connection) -> Result<Vec<CommandId>> {
     let mut query = db.prepare(
         "SELECT m.root_id FROM manual_sessions m
         JOIN streams s ON s.id=m.stream_id JOIN active_projects p ON p.id=s.project_id
-        JOIN tickets t ON t.id=m.ticket_id WHERE m.held=1
+         JOIN tickets t ON t.id=m.ticket_id WHERE m.held=1
+         AND EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
+             WHERE c.id=t.execution_command AND a.discussion)
         AND factory_intent_lifecycle(t.status) NOT IN ('cancelled','done')
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
     )?;
@@ -173,9 +208,8 @@ pub(super) fn idle(tx: &Connection, cmd: &RunnerCommand) -> Result<bool> {
     )
 }
 
-/// A recovery-only conversation must not strand a Factory implementation in
-/// manual ownership. Explicit conversational input (including interviews) keeps
-/// that ownership; only standalone recovery directions opt into this path.
+/// A follow-up is part of automatic implementation. Once its turn and snapshot
+/// have settled, release the scheduling fence without a user handoff.
 pub(super) fn advance_recovered_implementations(tx: &Transaction<'_>) -> Result<()> {
     let roots=tx.prepare("SELECT m.root_id FROM manual_sessions m
         JOIN tickets t ON t.id=m.ticket_id
@@ -188,20 +222,14 @@ pub(super) fn advance_recovered_implementations(tx: &Transaction<'_>) -> Result<
                OR (factory_intent_lifecycle(t.status)='validating'
                    AND EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=c.id AND e.kind='validation.snapshot_recovered')))
           AND NOT p.paused AND c.state IN ('succeeded','failed')
-          AND a.manual_turn AND NOT a.discussion AND ar.final_scan_complete
+           AND NOT a.discussion AND ar.final_scan_complete
           AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
           AND NOT EXISTS(SELECT 1 FROM deferred_manual_turns d WHERE d.root_id=m.root_id AND d.state='pending')
           AND NOT EXISTS(SELECT 1 FROM controls k WHERE k.stream_id=m.stream_id AND k.state!='released')
           AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','answer_queued','rejected'))
           AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=m.root_id)
-          AND EXISTS(SELECT 1 FROM manual_session_turns mt WHERE mt.command_id=c.id AND mt.root_id=m.root_id)
-          AND NOT EXISTS(SELECT 1 FROM commands mc
-              JOIN manual_session_turns mt ON mt.command_id=mc.id
-              JOIN command_agents ca ON ca.command_id=mt.command_id
-              WHERE mc.stream_id=m.stream_id AND mt.root_id=m.root_id AND
-              lower(btrim(convert_from(COALESCE(ca.user_prompt_utf8,ca.prompt_utf8),'UTF8'))) NOT IN ('continue',lower($1)))
-        ORDER BY c.rowid,c.id LIMIT 25")?
-        .query_map([INTENT_RECOVERY_PROMPT],|r|r.get::<_,String>(0))?
+         ORDER BY c.rowid,c.id LIMIT 25")?
+         .query_map([],|r|r.get::<_,String>(0))?
         .collect::<pg::Result<Vec<_>>>()?;
     for root in roots {
         let root=root.parse().map_err(|_|StoreError::Internal)?;
@@ -211,10 +239,12 @@ pub(super) fn advance_recovered_implementations(tx: &Transaction<'_>) -> Result<
             Err(error)=>return Err(error),
         };
         if has_deferred(tx,root)? || !idle(tx,&command)?
+            || !super::intent_inputs::review_ready(tx,command.id)?
+            || super::tasks::stopped_recovery_blocked(tx,&command)?
             || super::controls::load(tx,owner.id)?.is_some_and(|c|c.state!=PauseState::Released) {
             continue;
         }
-        if recovery_ready_for_review(&command) {
+        if review_handoff_ready(&command) {
             tx.execute("UPDATE manual_sessions SET held=0,review_source=$1 WHERE root_id=$2 AND held=1",
                 params![command.id.to_string(),root.to_string()])?;
             ticket.status=TicketState::Validating;
@@ -237,13 +267,9 @@ pub(super) fn advance_recovered_implementations(tx: &Transaction<'_>) -> Result<
     Ok(())
 }
 
-fn recovery_ready_for_review(command: &RunnerCommand) -> bool {
-    implementation_complete(command)
-        && matches!(&command.result,Some(CommandOutput::Agent{agent})
-            if agent.summary.lines().next()==Some(PUBLICATION_PREPARED_PREFIX))
-}
-
-pub(super) fn take_over(tx: &Transaction<'_>, latest: &RunnerCommand, owner: &Workstream, ticket: &mut Ticket) -> Result<()> {
+/// Serialize a continuation behind its predecessor. `held` is an internal
+/// scheduling fence, released automatically after the follow-up's snapshot.
+pub(super) fn hold_for_followup(tx: &Transaction<'_>, latest: &RunnerCommand, owner: &Workstream, ticket: &mut Ticket) -> Result<()> {
     if !ticket.status.permits("manual") {
         return Err(StoreError::WorkConflict);
     }
@@ -257,12 +283,11 @@ pub(super) fn take_over(tx: &Transaction<'_>, latest: &RunnerCommand, owner: &Wo
     if let Some(reviewer) = reviewer {
         super::questions::close(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
     }
-    ticket.status = TicketState::ManualHeld;
+    ticket.status = TicketState::InProgress;
     ticket.routing_note.clear();
-    // Admission below consults this same canonical row (including Review
-    // fences), so the explicit takeover must be visible inside this transaction.
+    // Admission below consults this same canonical row, including Review fences.
     super::scheduler::save_ticket(tx,ticket)?;
-    event(tx, "session.manual", root, &true)
+    event(tx, "session.followup_pending", root, &true)
 }
 
 pub(super) fn has_deferred(tx: &Connection, root: CommandId) -> Result<bool> {
@@ -290,7 +315,7 @@ fn assign_turn(tx: &Transaction<'_>, command: &RunnerCommand, ticket: &mut Ticke
     ticket.execution_command = Some(command.id);
     ticket.status = if command.agent_spec.as_ref().is_some_and(|s|s.discussion) {
         TicketState::DiscussionPreparing
-    } else { TicketState::ManualHeld };
+    } else { TicketState::ImplementationStarting };
     super::scheduler::save_ticket(tx, ticket)?;
     event(tx, "session.manual_prompt", root.to_string(), &command.id)
 }
@@ -339,6 +364,7 @@ pub(super) fn advance_deferred(tx: &Transaction<'_>) -> Result<()> {
             }
             continue;
         }
+        super::intent_inputs::bind_initial(tx,ticket.id,&mut command)?;
         Store::queue_command(tx, &mut owner, &command)?;
         assign_turn(tx, &command, &mut ticket)?;
         remove(tx)?;
@@ -457,40 +483,30 @@ impl Store {
     }
 
     pub fn set_session_manual(&self, root: CommandId, body: SetSessionManual) -> Result<bool> {
+        if body.manual {
+            return Err(StoreError::Invalid("Intents continue automatically; manual takeover is not supported"));
+        }
         let result = self.mutate(body.request_id, &format!("session.manual/{root}"), &body, |tx| {
             let (latest, owner, mut ticket) = context(tx, root)?;
-            if body.manual && (!ticket.status.permits("manual") || ticket.status.blocks_implementation_prompt())
-                || !body.manual && !ticket.status.permits("handoff") {
+            if !ticket.status.permits("handoff") || ticket.status.is_discussion() {
                 return Err(StoreError::WorkConflict);
             }
-            if ticket.status.is_discussion() {
-                return Err(StoreError::WorkConflict);
+            if has_deferred(tx, root)? || !idle(tx, &latest)? || !review_handoff_ready(&latest) {
+                return Err(StoreError::Invalid("Wait for a completed OpenCode turn with a review snapshot"));
             }
-            let manual = held(tx, owner.id)?;
-            if body.manual && manual {
-                return Ok(manual);
-            }
-            if body.manual {
-                take_over(tx, &latest, &owner, &mut ticket)?;
-            } else {
-                if has_deferred(tx, root)? || !idle(tx, &latest)? || !review_handoff_ready(&latest)
-                {
-                    return Err(StoreError::Invalid("Wait for a completed OpenCode turn with a review snapshot"));
-                }
-                // A failed native tool may never have taken manual ownership.
-                // The explicit handoff still reviews this exact saved turn.
-                tx.execute("INSERT INTO manual_sessions(root_id,stream_id,ticket_id,held,review_source)
-                    VALUES($1,$2,$3,0,$4) ON CONFLICT(root_id) DO UPDATE SET held=0,review_source=excluded.review_source",
-                    params![root.to_string(), owner.id.to_string(), ticket.id.to_string(), latest.id.to_string()])?;
-                tx.execute("UPDATE validations SET retired=1 WHERE source_id=$1 AND retired=0
-                    AND EXISTS(SELECT 1 FROM commands c WHERE c.id=validations.reviewer_id AND c.state IN ('succeeded','failed'))",
-                    [latest.id.to_string()])?;
-                super::delivery::clear(tx, ticket.id, "review")?;
-                super::delivery::clear(tx, ticket.id, "rework")?;
-                ticket.status = TicketState::Validating;
-                ticket.routing_note.clear();
-                event(tx, "session.manual", root.to_string(), &false)?;
-            }
+            // Retain the old release endpoint for existing clients. New
+            // follow-ups release this fence automatically in the scheduler.
+            tx.execute("INSERT INTO manual_sessions(root_id,stream_id,ticket_id,held,review_source)
+                VALUES($1,$2,$3,0,$4) ON CONFLICT(root_id) DO UPDATE SET held=0,review_source=excluded.review_source",
+                params![root.to_string(), owner.id.to_string(), ticket.id.to_string(), latest.id.to_string()])?;
+            tx.execute("UPDATE validations SET retired=1 WHERE source_id=$1 AND retired=0
+                AND EXISTS(SELECT 1 FROM commands c WHERE c.id=validations.reviewer_id AND c.state IN ('succeeded','failed'))",
+                [latest.id.to_string()])?;
+            super::delivery::clear(tx, ticket.id, "review")?;
+            super::delivery::clear(tx, ticket.id, "rework")?;
+            ticket.status = TicketState::Validating;
+            ticket.routing_note.clear();
+            event(tx, "session.manual", root.to_string(), &false)?;
             super::scheduler::save_ticket(tx, &mut ticket)?;
             Ok(body.manual)
         });
@@ -557,7 +573,7 @@ impl Store {
         owner = super::work::stream(tx, owner.id)?;
         super::agent_handoff::supersede(tx, root)?;
         if !held(tx, owner.id)? {
-            take_over(tx, &previous, &owner, &mut ticket)?;
+            hold_for_followup(tx, &previous, &owner, &mut ticket)?;
         }
         let spec = previous.agent_spec.as_ref().ok_or(StoreError::Internal)?;
         let model = super::session_options::continuation_model(tx, &previous)?;
@@ -596,7 +612,7 @@ impl Store {
         if discussion {
             discussion_spec(&mut command)?;
         } else {
-            ticket.status = TicketState::ManualHeld;
+            ticket.status = TicketState::InProgress;
             ticket.routing_note.clear();
         }
         if deferred {

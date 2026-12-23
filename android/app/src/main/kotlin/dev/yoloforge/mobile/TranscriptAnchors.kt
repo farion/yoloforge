@@ -35,13 +35,29 @@ internal object TranscriptAnchors {
         current: BooleanSupplier,
         complete: Consumer<Boolean>,
     ) {
-        OneShotPreDrawListener.add(scroll) {
-            val child = if (current.asBoolean) find(messages, anchor.key()) else null
-            if (child != null) scroll.scrollBy(0, relativeY(child, scroll) - anchor.y())
-            complete.accept(child != null)
+        fun afterLayout() {
+            OneShotPreDrawListener.add(scroll) {
+                if (!current.asBoolean) {
+                    complete.accept(false)
+                } else if (pendingLayout(messages) || scroll.isLayoutRequested) {
+                    // Compose can dispatch a native pre-draw before its AndroidView
+                    // has measured a requested child layout. Do not consume the
+                    // anchor against the previous layout.
+                    afterLayout()
+                } else {
+                    val child = find(messages, anchor.key())
+                    if (child != null) scroll.scrollBy(0, relativeY(child, scroll) - anchor.y())
+                    complete.accept(child != null)
+                }
+            }
+            scroll.postInvalidateOnAnimation()
         }
-        scroll.invalidate()
+        afterLayout()
     }
+
+    private fun pendingLayout(view: View): Boolean =
+        view.visibility != View.GONE && (view.isLayoutRequested ||
+            view is ViewGroup && (0 until view.childCount).any { pendingLayout(view.getChildAt(it)) })
 
     private fun find(parent: ViewGroup, key: Any): View? {
         parent.findViewWithTag<View>(key)?.let { return it }
@@ -62,10 +78,15 @@ internal object TranscriptAnchors {
     }
 
     private fun relativeY(view: View, scroll: ScrollView): Int {
-        val position = IntArray(2)
-        val viewport = IntArray(2)
-        view.getLocationInWindow(position)
-        scroll.getLocationInWindow(viewport)
-        return position[1] - viewport[1]
+        // Pre-draw anchoring needs this layout's coordinates. Window locations
+        // can still reflect the previous RenderNode positions after a relayout.
+        var y = 0f
+        var child = view
+        while (child !== scroll) {
+            val parent = child.parent as? View ?: break
+            y += child.top + child.translationY - parent.scrollY
+            child = parent
+        }
+        return kotlin.math.round(y).toInt()
     }
 }

@@ -39,6 +39,13 @@ internal fun MainActivity.session(
     integrator: Boolean = ticket != null && latest != null && RunPhase.of(latest) == RunPhase.MERGER,
     pane: IntentPane = IntentPane.SESSION
 ) {
+    if (ticket == null && latest != null && IntentFlow(snapshot).supports("intent-history-input-v1")) {
+        val linked = IntentFlow(snapshot).sessionIntent(IntentFlow.root(latest))
+        if (linked != null) {
+            session(latest, linked, back, implementationRevision, false, IntentPane.SESSION)
+            return
+        }
+    }
     val selectedTicket = if (ticket == null) null else ticket.optString("id")
     val selectedRun = if (latest == null) null else latest.optString("id")
     if (ticket == null && selectedRun != null && !selectedContext(
@@ -86,6 +93,10 @@ internal fun MainActivity.session(
         followsRun(flow, latest, ticket)
     )
     live.integrator = integrator
+    if (ticket != null && flow.supports("intent-history-input-v1")) {
+        live.unifiedHistory = IntentHistoryState()
+        live.integrator = false
+    }
     live.intentPane = pane
     live.titleStatus = PhaseStatusState()
     val statusIndex = header.indexOfChild(screenHeading) + 1
@@ -94,12 +105,10 @@ internal fun MainActivity.session(
     header.addView(live.titleAccept, statusIndex)
     live.implementationRevision = implementationRevision
     live.loadingIntentContext = ticket != null && latest == null && !integrator
-    live.phaseStrip = PhaseSelectorView(this, requireNotNull(live.titleStatus))
-    surface!!.addView(
-        live.phaseStrip,
-        surface!!.indexOfChild(pageBody),
-        LinearLayout.LayoutParams(-1, -2)
-    )
+    if (live.unifiedHistory == null) {
+        live.phaseStrip = PhaseSelectorView(this, requireNotNull(live.titleStatus))
+        surface!!.addView(live.phaseStrip, surface!!.indexOfChild(pageBody), LinearLayout.LayoutParams(-1, -2))
+    }
     live.info = info
     liveConversation = live
     live.bindState()
@@ -283,8 +292,8 @@ internal fun sessionControls(
         blocked,
         if (discussionOpen) ticket else null,
         discussionBlocked,
-        canTakeOver && !chat && flow.supports("manual-session-v1"),
-        !discussionOpen && (manual || canTakeOver && IntentFlow.field(latest, "state") == "succeeded"
+        ticket == null && canTakeOver && !chat && flow.supports("manual-session-v1"),
+        ticket == null && !discussionOpen && (manual || canTakeOver && IntentFlow.field(latest, "state") == "succeeded"
             && IntentFlow.permits(ticket, "handoff")),
         handoffBlocked
     )

@@ -1887,15 +1887,15 @@ impl Store {
                          if discussion {
                              if let Some(followup) = super::manual_sessions::queued_discussion_prompt(&tx, tid)? {
                                  spec.user_prompt = Some(followup.prompt);
-                                 spec.images = followup.images;
-                                 spec.files = followup.files;
+                                  spec.images.extend(followup.images);
+                                  spec.files.extend(followup.files);
                              }
                              super::manual_sessions::start_discussion(&tx, &mut c, tid)?;
                          } else {
                              if let Some(followup) = followup {
                                  spec.user_prompt = Some(followup.prompt);
-                                 spec.images = followup.images;
-                                 spec.files = followup.files;
+                                  spec.images.extend(followup.images);
+                                  spec.files.extend(followup.files);
                              }
                              super::validation::defer_publication(&tx, &mut c)?;
                              if has_routed_context || has_followup {

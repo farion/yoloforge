@@ -30,6 +30,7 @@ impl<T> Default for Load<T> {
 }
 
 impl<T: DeserializeOwned> Load<T> {
+    pub(crate) fn is_pending(&self)->bool {self.request.is_some()}
     pub fn fetch(&mut self, app: &mut App, path: &str) {
         self.request = Some(ephemeral(app, "GET", path.into(), Value::Null));
         self.error = None;

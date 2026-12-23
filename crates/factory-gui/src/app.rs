@@ -701,6 +701,7 @@ pub struct SessionTab {
     pub(crate) phase_log: Option<&'static str>,
     // A settled None inside the load means this Factory lacks the Settings route.
     pub(crate) intent_settings: crate::model_settings::Load<Option<factory_protocol::IntentSettings>>,
+    pub(crate) intent_history: crate::intent_history_view::State,
     pub(crate) sidebar_visible: bool,
     pub awaiting_session: bool,
     pub(crate) implementation_after: Option<Revision>,
@@ -755,8 +756,16 @@ impl SessionTab {
     }
 
     fn remember_phases(&mut self,commands: impl IntoIterator<Item=RunnerCommand>) {
-        for command in commands {
-            if command.kind==CommandKind::RunAgent {self.phase_commands.insert(command.id,command);}
+        for mut command in commands {
+            if let Some(current)=self.intent_history.commands.get(&command.id).filter(|c|
+                matches!(c.state,CommandState::Succeeded|CommandState::Failed)
+                    && matches!(command.state,CommandState::Pending|CommandState::Accepted)) {
+                command=current.clone();
+            }
+            self.intent_history.commands.insert(command.id,command.clone());
+            if command.kind==CommandKind::RunAgent {
+                self.phase_commands.insert(command.id,command);
+            }
         }
         while self.phase_commands.len()>50 {
             // Keep at least one run per phase, even when a long-lived Integrator
@@ -801,6 +810,9 @@ impl SessionTab {
     }
 
     pub(crate) fn archive_in_phase(&self,snapshot: Option<&Snapshot>,id: CommandId) -> bool {
+        if self.intent.is_some() && snapshot.is_some_and(|s|server_supports(s,factory_protocol::intent_history::CAPABILITY)) {
+            return self.intent_history.commands.contains_key(&id);
+        }
         if self.showing_intent_integrator(snapshot) {
             return self.intent_integrator_runs(snapshot).iter().any(|run| run.id == id);
         }
@@ -861,6 +873,11 @@ impl SessionTab {
     }
 
     fn archive_sources(&self, snapshot: &Snapshot) -> Vec<CommandId> {
+        if self.intent.is_some() && server_supports(snapshot,factory_protocol::intent_history::CAPABILITY) {
+            let mut commands=self.intent_history.commands.values().filter(|c|c.kind==CommandKind::RunAgent && c.state!=CommandState::Pending).collect::<Vec<_>>();
+            commands.sort_by_key(|c|std::cmp::Reverse((c.created_unix_ms,c.id)));
+            return commands.into_iter().map(|c|c.id).collect();
+        }
         if self.showing_intent_integrator(Some(snapshot)) {
             return self.intent_integrator_runs(Some(snapshot)).into_iter().rev()
                 .filter(|c| c.state != CommandState::Pending).map(|c| c.id).collect();
@@ -879,6 +896,11 @@ impl SessionTab {
 
     pub(crate) fn older_archive(&self, snapshot: &Snapshot) -> Option<(CommandId, Option<u64>)> {
         let sources = self.archive_sources(snapshot);
+        if self.intent.is_some() && server_supports(snapshot,factory_protocol::intent_history::CAPABILITY) {
+            let oldest=sources.iter().rposition(|id|self.initialized.contains(id))?;
+            if let Some(before)=self.older_cursors.get(&sources[oldest]) {return Some((sources[oldest],Some(*before)));}
+            return sources.get(oldest+1).map(|id|(*id,None));
+        }
         if !sources.first().is_some_and(|id| self.initialized.contains(id)) { return None; }
         sources.into_iter().find_map(|id| {
             if let Some(&cursor) = self.older_cursors.get(&id) { Some((id, Some(cursor))) }
@@ -909,6 +931,9 @@ impl SessionTab {
     }
 
     pub(crate) fn has_question(&self, snapshot: &Snapshot, question: &Question) -> bool {
+        if self.intent.is_some() && server_supports(snapshot,factory_protocol::intent_history::CAPABILITY) {
+            return self.intent_history.commands.contains_key(&question.command_id);
+        }
         if self.showing_intent_integrator(Some(snapshot)) {
             return self.archive_in_phase(Some(snapshot), question.command_id);
         }
@@ -921,6 +946,7 @@ impl SessionTab {
         if self.intent.is_some_and(|id| id != intent) {
             self.intent_caption = None;
             self.phase_commands.clear();
+            self.intent_history=Default::default();
         }
         if self.intent != Some(intent) || self.selected_execution != execution {
             self.intent = Some(intent);
@@ -1668,6 +1694,14 @@ impl App {
         }
     }
     pub fn open_session(&mut self, project: ProjectId, root: CommandId) {
+        let intent=self.snapshot.as_ref().filter(|s|server_supports(s,factory_protocol::intent_history::CAPABILITY))
+            .and_then(|s|s.commands.iter().filter(|c|c.session_root()==root)
+                .max_by_key(|c|(c.created_unix_ms,c.id))
+                .and_then(|c|session_last_task(s,c).map(|ticket|(ticket.id,c.id))));
+        if let Some((intent,execution))=intent {
+            self.view_intent_run(intent,Some(execution));
+            return;
+        }
         self.open_session_view(project, root, None);
     }
 
@@ -1933,6 +1967,7 @@ impl App {
             intent: None,
             phase_log: None,
             intent_settings: Default::default(),
+            intent_history: Default::default(),
             sidebar_visible: false,
             awaiting_session: false,
             implementation_after: None,
@@ -3551,6 +3586,28 @@ impl App {
                     self.next_events_poll = Instant::now();
                     self.in_flight.remove(&id);
                     let mut result = result;
+                    if let Some(request)=self.settings.pending.iter().find(|r|r.id==id && r.server==self.server
+                        && r.path.starts_with("/v1/tasks/") && r.path.ends_with("/inputs")) {
+                        if let Ok(value)=&result {
+                            let receipt=serde_json::from_value::<factory_protocol::intent_history::InputReceipt>(value.clone()).ok()
+                                .filter(|r|request.path==format!("/v1/tasks/{}/inputs",r.ticket_id)
+                                    && request.body["request_id"]==serde_json::json!(r.request_id));
+                            if let Some(receipt)=receipt {
+                                for tab in self.tabs.iter_mut().filter(|t|t.intent==Some(receipt.ticket_id)) {
+                                    tab.intent_history.inputs.entry(receipt.sequence).or_insert(factory_protocol::intent_history::Input {
+                                        sequence:receipt.sequence,request_id:receipt.request_id,command_id:None,
+                                        accepted_unix_ms:receipt.accepted_unix_ms,delivered_unix_ms:None,processed_unix_ms:None,
+                                        prompt:request.body["prompt"].as_str().unwrap_or_default().into(),
+                                        attachments:request.body["images"].as_array().into_iter().flatten()
+                                            .chain(request.body["files"].as_array().into_iter().flatten())
+                                            .filter_map(|v|v["name"].as_str().map(str::to_owned)).collect(),
+                                    });
+                                }
+                            } else {
+                                result=Err(Failure {message:crate::tr!("Die Factory-Antwort passt nicht zum gesendeten Prompt.").into(),uncertain:true});
+                            }
+                        }
+                    }
                     let mut retry_draft_admission = None;
                     if let Some(local) = self.settings.pending.iter().find(|r| r.id == id && r.server == self.server
                         && matches!(r.method.as_str(), "LOCAL_SSH_SAVE" | "RUNNER_HELPER")) {
@@ -4001,7 +4058,9 @@ impl App {
                                                 && !matches!(t.status.lifecycle(), TicketState::Done | TicketState::Cancelled))
                                                 && !s.manual_sessions.contains(&root) && !s.commands.iter().any(|c| c.id == cmd.id)
                                             {
-                                                s.manual_sessions.push(root);
+                                                if cmd.agent_spec.as_ref().is_some_and(|spec|spec.discussion) {
+                                                    s.manual_sessions.push(root);
+                                                }
                                                 s.session_closures.retain(|closure| closure.root_command_id != root);
                                             }
                                         }
@@ -4671,9 +4730,14 @@ impl App {
                                 let snapshot=std::sync::Arc::make_mut(snapshot);
                                 snapshot.intent_problems.retain(|problem| problem.ticket_id != id);
                                 snapshot.intent_problems.extend(context.problem);
-                                snapshot.tickets.retain(|t| t.id!=context.intent.id);
-                                snapshot.tickets.push(context.intent.list_ticket());
+                                if !snapshot.tickets.iter().any(|t|t.id==context.intent.id && t.revision.0>context.intent.revision.0) {
+                                    snapshot.tickets.retain(|t| t.id!=context.intent.id);
+                                    snapshot.tickets.push(context.intent.list_ticket());
+                                }
                                 for command in context.commands {
+                                    if snapshot.commands.iter().any(|c|c.id==command.id
+                                        && matches!(c.state,CommandState::Succeeded|CommandState::Failed)
+                                        && matches!(command.state,CommandState::Pending|CommandState::Accepted)) {continue;}
                                     snapshot.commands.retain(|c| c.id!=command.id);
                                     snapshot.commands.push(command);
                                 }

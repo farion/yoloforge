@@ -14,7 +14,7 @@ import dev.yoloforge.mobile.ConversationHistory.Message
 import dev.yoloforge.mobile.ConversationHistory.Page
 
 /** Mutable archive cursors are confined to the serial read lane, not the screen. */
-internal class ConversationArchiveReader(readPrompts: Boolean) {
+internal class ConversationArchiveReader(readPrompts: Boolean, private val unified: Boolean = false) {
     private val promptDetails = if (readPrompts) ConversationPromptDetails() else null
     // The serial reader writes windows; the UI also reads final-scan completion.
     private val cache = ConcurrentHashMap<String, Window>()
@@ -24,6 +24,13 @@ internal class ConversationArchiveReader(readPrompts: Boolean) {
     private var liveTail: List<Message> = emptyList()
 
     fun finalScanComplete(source: String): Boolean = cache[source]?.complete == true
+    fun loadedSources(): Set<String> = cache.keys.toSet()
+
+    fun openAt(client: Api, sources: List<String>, target: String): Page {
+        this.sources = sources.toList()
+        if (!cache.containsKey(target)) remember(client, target, latest(client, target))
+        return page(client, true)
+    }
 
     fun read(client: Api, sources: List<String>, force: Boolean, active: String, multiRun: Boolean): Page {
         this.sources = sources.toList()
@@ -116,6 +123,13 @@ internal class ConversationArchiveReader(readPrompts: Boolean) {
     }
 
     private fun olderTarget(): Pair<String, Long>? {
+        if (unified) {
+            val oldest = sources.indexOfFirst { cache.containsKey(it) }
+            if (oldest < 0) return null
+            val id = sources[oldest]
+            val before = requireNotNull(cache[id]).before
+            return if (before > 0) id to before else if (oldest > 0) sources[oldest - 1] to 0L else null
+        }
         for (i in sources.lastIndex downTo 0) {
             val id = sources[i]
             val window = cache[id] ?: return if (i == sources.lastIndex) null else id to 0L

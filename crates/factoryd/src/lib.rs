@@ -418,6 +418,8 @@ pub fn router_with_shutdown(
             .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
         .route("/v1/commands/{id}/manual", post(review_routes::set_session_manual))
         .route("/v1/tasks/{id}/discussion", post(review_routes::set_discussion))
+        .route("/v1/tasks/{id}/inputs", get(review_routes::intent_inputs).post(review_routes::submit_intent_input)
+            .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
         .route("/v1/tasks/{id}/discussion-prompt", post(review_routes::reopen_discussion_with_prompt)
             .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
         .route("/v1/tasks/{id}/implementation-prompt", post(review_routes::restart_implementation_with_prompt)
@@ -1484,6 +1486,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
     };
     snapshot.server_capabilities.push(factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY.into());
     snapshot.server_capabilities.push(SESSION_PROMPT_DELIVERY_CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_protocol::intent_history::CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::project_sync::MERGER_TIMELINE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::project_sync::RUNNER_CHECKOUT_CAPABILITY.into());

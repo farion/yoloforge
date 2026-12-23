@@ -111,7 +111,7 @@ impl Store {
             if direct.is_none() && super::workflow_storage::direct_by_root(tx, session_root)?.is_none() {
                 let (_, owner, mut ticket) = super::manual_sessions::context(tx, session_root)?;
                 if !super::manual_sessions::held(tx, owner.id)? {
-                    super::manual_sessions::take_over(tx, &command, &owner, &mut ticket)?;
+                    super::manual_sessions::hold_for_followup(tx, &command, &owner, &mut ticket)?;
                 }
             }
             super::agent_handoff::supersede(tx, session_root)?;
@@ -224,6 +224,8 @@ impl Store {
                 (command, owner, Some(ticket))
             };
             let spec = command.agent_spec.as_ref().ok_or(StoreError::WorkConflict)?;
+            let delivery = logic::effective_delivery(delivery,
+                ticket.as_ref().is_some_and(|ticket| !ticket.status.is_discussion()));
             if delivery != PromptDelivery::Queue && !delivery_runners.contains(&command.runner_id) {
                 return Err(StoreError::Invalid("Runner does not support prompt delivery actions"));
             }
@@ -267,14 +269,12 @@ impl Store {
                 return Ok(QueuedPromptReceipt { request_id: body.request_id, command_id: receipt.command.id,
                     root, continuation: true });
             }
-            if let Some(mut ticket) = ticket {
-                if !super::manual_sessions::held(tx,owner.id)? {
-                    super::manual_sessions::take_over(tx,&command,&owner,&mut ticket)?;
-                }
-            }
+            // Native input belongs to the running automatic implementation.
+            // Its durable inbox/seal fences completion; ownership must not be
+            // transferred to the user just because another requirement arrived.
             // Text never authorizes a handoff. The explicit typed discussion
             // action remains available after the current turn has settled.
-            super::agent_handoff::supersede(tx, root)?;
+            super::agent_handoff::supersede_for_native_input(tx, root)?;
             super::workflow_storage::insert_queued_prompt(tx, command.id, &body, None)?;
             if delivery_runners.contains(&command.runner_id) {
                 tx.execute("INSERT INTO session_prompt_deliveries(sequence,operation_id,requested)
@@ -301,6 +301,11 @@ impl Store {
     ) -> Result<bool> {
         self.mutate(body.request_id, &format!("session.prompt_delivery/{root}"), &body, |tx| {
             let command = super::command_storage::load(tx, body.command_id)?;
+            let intent = tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs
+                WHERE stream_id=$1)", [command.stream_id.to_string()], |r|r.get::<_,bool>(0))?;
+            if intent && body.delivery == PromptDelivery::Queue {
+                return Err(StoreError::Invalid("Intent prompts are delivered at the next model step"));
+            }
             check_poll(tx, command.runner_id, command.id, command.ownership_epoch, 0)?;
             if command.session_root() != root || !supported.contains(&command.runner_id)
                 || command.agent_spec.as_ref().is_some_and(|s| factory_agent_name(&s.role).is_some())
@@ -358,6 +363,10 @@ impl Store {
                     state.actual,state.pending,state.error,poll.after,state.interrupt_dispatched])? != 0;
             *existing=state;
         }
+        tx.execute("UPDATE intent_inputs i SET delivered_ms=COALESCE(delivered_ms,$2)
+            FROM session_prompt_deliveries d JOIN session_prompt_queue q ON q.sequence=d.sequence
+            WHERE i.sequence=q.sequence AND q.command_id=$1 AND d.actual='delivered'",
+            params![id.to_string(),super::super::unix_ms()])?;
         if changed {append_event(&tx,"command.updated",&id.to_string(),&super::command_storage::load(&tx,id)?)?;}
         let states=delivery_states(&tx,Some(&[id.to_string()]))?;
         tx.commit()?;
@@ -635,6 +644,15 @@ pub(super) fn require_drained(tx: &Connection, id: CommandId) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn require_delivered(tx: &Connection, id: CommandId) -> Result<()> {
+    if tx.query_row("SELECT EXISTS(SELECT 1 FROM intent_inputs i JOIN session_prompt_queue q ON q.sequence=i.sequence
+        JOIN session_prompt_deliveries d ON d.sequence=q.sequence WHERE q.command_id=$1
+        AND d.actual NOT IN ('delivered','cancelled'))",[id.to_string()],|r|r.get::<_,bool>(0))? {
+        return Err(StoreError::WorkConflict);
+    }
+    Ok(())
+}
+
 /// Fence admission to an absent native source, retaining every queued input and
 /// its delivery boundary for the replacement's reconciliation context. This is
 /// not a delivered receipt and does not change any requested delivery action.
@@ -645,26 +663,44 @@ pub(super) fn seal_lost_source(tx: &Transaction<'_>, id: CommandId) -> Result<()
 }
 
 pub(super) fn directions(tx: &Connection, id: &str) -> Result<Vec<String>> {
-    queued_directions(tx, id, false)
+    queued_directions(tx, id)
 }
 
 pub(super) fn recovery_directions(tx: &Connection, id: &str) -> Result<Vec<String>> {
-    queued_directions(tx, id, true)
+    queued_directions(tx, id)
 }
 
-fn queued_directions(tx: &Connection, id: &str, full: bool) -> Result<Vec<String>> {
-    let sql = format!("SELECT q.prompt_utf8
+fn queued_directions(tx: &Connection, id: &str) -> Result<Vec<String>> {
+    let sql = "SELECT q.prompt_utf8
         FROM session_prompt_queue q WHERE q.command_id=$1 AND q.deferred_direct_id IS NULL
         AND NOT EXISTS(SELECT 1 FROM session_prompt_deliveries d WHERE d.sequence=q.sequence
             AND d.requested='cancel' AND d.actual<>'delivered')
-        ORDER BY q.sequence DESC NULLS LAST{}", if full { "" } else { " LIMIT 6" });
-    let mut query = tx.prepare(&sql)?;
-    let mut prompts = query
+        ORDER BY q.sequence";
+    let mut query = tx.prepare(sql)?;
+    let prompts = query
         .query_map([id], |row| {
             let text = String::from_utf8(row.get::<_, Vec<u8>>(0)?).map_err(|_| pg::Error::Conversion)?;
-            Ok(if full { text } else { text.chars().take(3000).collect::<String>() })
+            Ok(text)
         })?
         .collect::<pg::Result<Vec<_>>>()?;
-    prompts.reverse();
     Ok(prompts)
+}
+
+#[test]
+fn stateless_native_intent_input_never_takes_manual_ownership() {
+    let source = include_str!("session_prompt_queue.rs");
+    let admission = source.split("pub(crate) fn admit_session_prompt_with_delivery(").nth(1).unwrap()
+        .split("pub fn change_prompt_delivery(").next().unwrap();
+    assert!(!admission.contains("take_over("));
+    assert!(!admission.contains("hold_for_followup("));
+    assert!(!admission.contains("TicketState::ManualHeld"));
+    assert!(admission.contains("supersede_for_native_input(tx, root)?"));
+    // Keep ownership changes and insertion in the same mutation transaction.
+    assert!(admission.contains("insert_queued_prompt(tx, command.id"));
+    let directions = source.split("fn queued_directions(").nth(1).unwrap()
+        .split("#[test]").next().unwrap();
+    assert!(directions.contains("ORDER BY q.sequence"));
+    assert!(!directions.contains("LIMIT"));
+    assert!(!directions.contains(".take("),
+        "Review and rework must receive every accepted requirement, without truncation");
 }

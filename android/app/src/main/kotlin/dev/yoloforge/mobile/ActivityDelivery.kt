@@ -45,7 +45,11 @@ internal fun MainActivity.showSentPrompt(
             delivery.optString("operation_id"), delivery.optString("prompt_request_id")
         )
     ) blocker = sessionWriteBlocker()
-    val content = SubmittedPromptContent.Companion.create(images, names, delivery, blocker)
+    val command = delivery?.let { find("commands", it.optString("command_id")) }
+    val implementation = command?.optJSONObject("agent_spec")?.let {
+        it.optString("role") in listOf("", "implementer") && !it.optBoolean("discussion")
+    } == true
+    val content = SubmittedPromptContent.Companion.create(images, names, delivery, blocker, implementation)
     renderer.submittedPrompt(
         body.optString("prompt"),
         marker,

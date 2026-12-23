@@ -76,6 +76,19 @@ class TranscriptPromptUiTest {
     }
 
     @Test
+    fun intentInputNeverOffersAfterCompletionAndPreparingShowsTheRequestedBoundary() {
+        val delivery = JSONObject().put("actual", "preparing").put("requested", "steer")
+            .put("prompt_request_id", "request").put("operation_id", "request")
+        val preparing = requireNotNull(SubmittedPromptContent.create(emptyList(), emptyList(), delivery, null, true).delivery)
+        assertEquals(R.string.prompt_mode_steer, preparing.mode)
+        delivery.put("actual", "steer")
+        val intent = requireNotNull(SubmittedPromptContent.create(emptyList(), emptyList(), delivery, null, true).delivery)
+        assertFalse(intent.actions.contains(SubmittedDeliveryAction.QUEUE))
+        val chat = requireNotNull(SubmittedPromptContent.create(emptyList(), emptyList(), delivery, null).delivery)
+        assertTrue(chat.actions.contains(SubmittedDeliveryAction.QUEUE))
+    }
+
+    @Test
     fun deliveryErrorsRemainVisibleEvenWhenNoFurtherActionsAreAllowed() {
         val delivery = JSONObject().put("actual", "delivered").put("error", "Original error\nDetails")
         val state = requireNotNull(SubmittedPromptContent.create(emptyList(), emptyList(), delivery, null).delivery)

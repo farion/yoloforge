@@ -80,6 +80,10 @@ fn user_directions_inner(tx: &Connection, source: &RunnerCommand, recovery: bool
         };
         directions.push(direction(prompt, followups, answers));
     }
+    let requirements=super::intent_inputs::requirements(tx,source.id)?;
+    if requirements.as_array().is_some_and(|r|!r.is_empty()) {
+        directions.push(serde_json::json!({"intent_requirements":requirements}));
+    }
     Ok(serde_json::Value::Array(directions))
 }
 
@@ -404,6 +408,7 @@ pub(super) fn recover_interrupted_snapshots(tx: &Transaction<'_>, project: Proje
 }
 
 pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
+    if !super::intent_inputs::review_ready(tx,command.id)? {return Ok(());}
     if !implementation_complete(command) || super::manual_sessions::held(tx, command.stream_id)? || command.kind != CommandKind::RunAgent
         || command.agent_spec.as_ref().is_none_or(|spec| spec.read_only
             || spec.role == MERGER_ROLE || spec.role == APPROVED_PUBLICATION_ROLE || factory_protocol::directs::is_manual_role(&spec.role))

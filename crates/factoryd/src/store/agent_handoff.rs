@@ -61,13 +61,36 @@ pub(super) fn supersede(tx: &Transaction<'_>, root: CommandId) -> Result<()> {
             [root.to_string()])?.pop();
         if let Some(mut ticket) = ticket {
             if ticket.status == TicketState::HandoffPending {
-                ticket.status = TicketState::ManualHeld;
+                ticket.status = TicketState::InProgress;
                 ticket.routing_note.clear();
                 super::scheduler::save_ticket(tx, &mut ticket)?;
             }
         }
         event(tx, "session.handoff_superseded", root.to_string(),
             &"Übergabewunsch ist nicht mehr aktuell. Aktuellen Sessionstand prüfen und gegebenenfalls erneut übergeben.")?;
+    }
+    Ok(())
+}
+
+/// A native follow-up invalidates the pending snapshot, not automatic ownership.
+/// The inbox seal prevents the current execution from completing before the
+/// newly accepted input has reached OpenCode.
+pub(super) fn supersede_for_native_input(tx: &Transaction<'_>, root: CommandId) -> Result<()> {
+    let changed = tx.execute("UPDATE manual_sessions SET review_source=NULL,held=0
+        WHERE root_id=$1 AND held=1 AND review_source IS NOT NULL", [root.to_string()])?;
+    if changed != 0 {
+        let ticket = super::relational::select_tickets(tx,
+            "SELECT t.id FROM manual_sessions m JOIN tickets t ON t.id=m.ticket_id WHERE m.root_id=$1",
+            [root.to_string()])?.pop();
+        if let Some(mut ticket) = ticket {
+            if ticket.status == TicketState::HandoffPending {
+                ticket.status = TicketState::InProgress;
+                ticket.routing_note.clear();
+                super::scheduler::save_ticket(tx, &mut ticket)?;
+            }
+        }
+        event(tx, "session.handoff_superseded", root.to_string(),
+            &"Der Implementer verarbeitet die zusätzliche Anforderung vor dem Review.")?;
     }
     Ok(())
 }
@@ -92,6 +115,7 @@ pub(super) fn advance(tx: &Transaction<'_>) -> Result<()> {
         // finishing. Acknowledge the control call and wait; the new turn will
         // request its own handoff after processing the user's actual input.
         if super::manual_sessions::has_deferred(tx, root)? { continue; }
+        if !super::intent_inputs::review_ready(tx,command.id)? {continue;}
         let snapshot = snapshot_state(&command);
         if snapshot == SnapshotState::TurnRunning { continue; }
         if snapshot == SnapshotState::Retry {

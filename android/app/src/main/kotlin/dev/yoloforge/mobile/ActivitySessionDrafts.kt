@@ -118,7 +118,7 @@ internal fun MainActivity.sessionComposer(
                 val body: JSONObject =
                     newRequest().put("prompt", value).put("images", JSONArray(attachments))
                         .put("files", JSONArray(files))
-                if (state.path!!.endsWith(QUEUED_PROMPT) && IntentFlow(snapshot).supports("session-prompt-delivery-v1")) body.put(
+                if ((state.intentInput || state.path!!.endsWith(QUEUED_PROMPT)) && IntentFlow(snapshot).supports("session-prompt-delivery-v1")) body.put(
                     "delivery",
                     delivery
                 )
@@ -138,7 +138,7 @@ internal fun MainActivity.sessionComposer(
                 write("POST", target, body, draftPath)
                 if (liveConversation != null) {
                     liveConversation!!.renderMessages()
-                    liveConversation!!.scrollToEnd()
+                    if (liveConversation!!.unifiedHistory == null || liveConversation!!.scroll.following()) liveConversation!!.scrollToEnd()
                 }
             } catch (failure: Exception) {
                 toast("Prompt konnte nicht gesendet werden.")

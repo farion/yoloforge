@@ -3,6 +3,10 @@ package dev.yoloforge.mobile
 /** Only the initial key-down submits; key-up never causes another delivery. */
 internal object PromptDelivery {
     @JvmStatic
+    fun effective(delivery: String, implementation: Boolean): String =
+        if (implementation && delivery == "queue") "steer" else delivery
+
+    @JvmStatic
     fun isTerminal(actual: String): Boolean = actual == "delivered" || actual == "cancelled"
 
     @JvmStatic
@@ -34,6 +38,7 @@ internal object PromptDelivery {
     @JvmStatic
     fun target(path: String?, delivery: String?): String? {
         if (path == null) return null
+        if (path.startsWith("/v1/tasks/") && path.endsWith("/inputs")) return path
         if (delivery == "queue" || path.endsWith("/queued-prompt")) return path
         if (path.startsWith("/v1/directs/") && path.endsWith("/prompt")) {
             return path.removeSuffix("/prompt") + "/idle/prompt"

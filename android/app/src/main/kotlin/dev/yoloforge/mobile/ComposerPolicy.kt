@@ -33,6 +33,8 @@ internal data class ComposerUiState(
     val attachLabel: String = "Bilder und Dateien hinzufügen",
     val attachBlocked: String? = null,
     val deliveryMenu: Boolean = false,
+    val intentImplementation: Boolean = false,
+    val defaultDelivery: String = "queue",
     val images: List<ComposerAttachment> = emptyList(),
     val files: List<ComposerAttachment> = emptyList(),
     val attachmentsEditable: Boolean = true,

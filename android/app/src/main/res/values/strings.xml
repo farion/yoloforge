@@ -12,6 +12,7 @@
     <string name="prompt_delivery_queue">Nach Abschluss senden</string>
     <string name="prompt_delivery_steer">Beim nächsten Schritt senden</string>
     <string name="prompt_delivery_interrupt">Unterbrechen und senden</string>
+    <string name="prompt_delivery_interrupt_now">Unterbrechen und sofort senden</string>
     <string name="prompt_delivery_cancel">Prompt zurückziehen</string>
     <string name="prompt_mode_queue">Nach Abschluss</string>
     <string name="prompt_mode_steer">Beim nächsten Schritt</string>
