@@ -2095,6 +2095,19 @@ fn render_markdown(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, c
 }
 
 fn render_markdown_links(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, copy: bool, local: &mut impl FnMut(&str)) {
+    let literals = markdown_prepare::literals(ui.ctx(), text);
+    if !literals.is_empty() {
+        let mut start = 0;
+        for range in literals.iter().cloned() {
+            render_markdown_links(ui, cache, &text[start..range.start], copy, local);
+            let source = &text[range.clone()];
+            let block = ui.scope(|ui| read_text(ui, source, true));
+            if copy { copy_block(ui, &block.response, || source.to_owned()); }
+            start = range.end;
+        }
+        render_markdown_links(ui, cache, &text[start..], copy, local);
+        return;
+    }
     if text.len() > MAX_MARKDOWN_BYTES {
         // Expensive Markdown can fall back to plain text, never to hidden sections.
         let block = ui.scope(|ui| read_text(ui, text, true));
@@ -5191,7 +5204,7 @@ mod tests {
     }
 
     #[test]
-    fn transcript_images_and_save_links_align_with_the_activity_marker() {
+    fn transcript_images_align_with_the_activity_marker_without_save_links() {
         for role in ["assistant", "user"] {
             let mut app = crate::tests::fixture();
             let ctx = app.backend.context().clone();
@@ -5225,7 +5238,9 @@ mod tests {
             let thumbnail = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-image-surface", &key)))).unwrap();
             let marker_x = text_x("+ ");
             assert!((thumbnail.left() - marker_x).abs() < 0.1, "{role} image");
-            assert_eq!(text_x("example.png"), thumbnail.left(), "{role} save link");
+            assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.text() == "example.png")),
+                "{role} image must not have a separate save link");
         }
     }
 
@@ -5784,6 +5799,36 @@ mod tests {
             std::borrow::Cow::Borrowed(_)
         ));
     }
+    #[test]
+    fn xml_envelopes_render_as_single_lossless_wrapped_blocks() {
+        let mut app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let xml = "<mcp_instructions><server name=\"mcp\">\n    Credit **budget**\n\n    [file](a.png)\n</server>\n</mcp_instructions>";
+        let shell = "<background-result kind=\"shell\" command=\"echo \">\"\">\n_a_ *b*\nExit code: 1\n</background-result>";
+        for width in [320.0, 1000.0] {
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1200.0))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    markdown(ui, &mut app, &format!("{xml}\n**After**\n{shell}"));
+                });
+            });
+            fn collect(shape: &egui::epaint::Shape, texts: &mut Vec<String>) {
+                match shape {
+                    egui::epaint::Shape::Text(text) => texts.push(text.galley.job.text.clone()),
+                    egui::epaint::Shape::Vec(shapes) => for shape in shapes { collect(shape, texts); },
+                    _ => {}
+                }
+            }
+            let mut texts = Vec::new();
+            for shape in &output.shapes { collect(&shape.shape, &mut texts); }
+            assert_eq!(texts.iter().filter(|text| text.as_str() == xml).count(), 1);
+            assert_eq!(texts.iter().filter(|text| text.as_str() == shell).count(), 1);
+            assert!(texts.iter().any(|text| text == "After"), "{texts:?}");
+        }
+    }
+
     #[test]
     fn markdown_and_real_tool_names_are_painted_instead_of_empty_archive_cards() {
         let mut app = crate::tests::fixture();

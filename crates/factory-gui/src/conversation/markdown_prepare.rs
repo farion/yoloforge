@@ -4,6 +4,61 @@ use std::{collections::BTreeSet, ops::Range, sync::Arc};
 
 use super::{has_markdown_formatting, markdown_code_blocks, markdown_table, markdown_without_images};
 
+/// Harness envelopes are literal source, not Markdown or executable HTML.
+pub(super) fn literal_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut offset = 0;
+    let mut covered = 0;
+    let mut fence: Option<(u8, usize)> = None;
+    for line in text.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        if start < covered { continue; }
+        let trimmed = line.trim_start();
+        let marker = trimmed.as_bytes().first().copied().unwrap_or_default();
+        let count = trimmed.bytes().take_while(|b| *b == marker).count();
+        if matches!(marker, b'`' | b'~') && count >= 3 {
+            match fence {
+                None => fence = Some((marker, count)),
+                Some((opening, length)) if opening == marker && count >= length
+                    && trimmed[count..].trim().is_empty() => fence = None,
+                _ => {}
+            }
+            continue;
+        }
+        if fence.is_some() { continue; }
+        let Some(element) = trimmed.strip_prefix('<') else { continue };
+        let length = element.bytes().take_while(|b| b.is_ascii_alphanumeric()
+            || matches!(b, b'_' | b'-' | b':')).count();
+        if length == 0 || !element.as_bytes()[0].is_ascii_alphabetic()
+            || !element[length..].starts_with(|c: char| c.is_whitespace() || c == '>') { continue; }
+        let name = &element[..length];
+        let closing = format!("</{name}>");
+        let end = text[start..].find(&closing).map(|end| start + end + closing.len());
+        // Streamed harness envelopes must not flicker into Markdown.
+        let harness = matches!(name, "mcp_instructions" | "background-result" | "system-update");
+        if let Some(end) = end.or_else(|| harness.then_some(text.len())) {
+            ranges.push(start..end);
+            covered = end;
+        }
+    }
+    ranges
+}
+
+#[derive(Default)]
+struct LiteralComputer;
+
+impl egui::cache::ComputerMut<&str, Arc<Vec<Range<usize>>>> for LiteralComputer {
+    fn compute(&mut self, text: &str) -> Arc<Vec<Range<usize>>> {
+        Arc::new(literal_ranges(text))
+    }
+}
+
+pub(super) fn literals(ctx: &egui::Context, text: &str) -> Arc<Vec<Range<usize>>> {
+    type LiteralCache = egui::cache::FrameCache<Arc<Vec<Range<usize>>>, LiteralComputer>;
+    ctx.memory_mut(|memory| memory.caches.cache::<LiteralCache>().get(text))
+}
+
 pub(super) struct Prose {
     pub range: Range<usize>,
     pub links: BTreeSet<String>,
@@ -95,6 +150,19 @@ pub(super) fn is_prompt(ctx: &egui::Context, text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xml_envelopes_stay_whole_and_fenced_examples_are_not_reparsed() {
+        let xml = "<mcp_instructions><server name=\"mcp\">\n    Credit **budget**\n\n    [file](a.png)\n</server>\n</mcp_instructions>";
+        let shell = "<background-result kind=\"shell\" command=\"echo \">\"\">\n_a_ *b*\nExit code: 1\n</background-result>";
+        let source = format!("Before\n{xml}\n**After**\n{shell}\nDone");
+        let ranges = literal_ranges(&source);
+        assert_eq!(ranges.iter().map(|r| &source[r.clone()]).collect::<Vec<_>>(), vec![xml, shell]);
+        assert!(literal_ranges(&format!("```xml\n{xml}\n```")).is_empty());
+        let partial = "<background-result kind=\"shell\">\npartial";
+        assert_eq!(literal_ranges(partial), vec![0..partial.len()]);
+        assert!(literal_ranges("Use <server> inline").is_empty());
+    }
 
     #[test]
     fn preparation_reuses_source_but_keeps_streamed_revisions_and_eviction_correct() {

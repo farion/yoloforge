@@ -28,6 +28,18 @@ internal object TranscriptMarkdown {
     private val newline = Regex("\\r\\n|\\n|\\r")
 
     fun parse(body: String): TranscriptDocument {
+        val literals = TranscriptLiteralXml.ranges(body)
+        if (literals.isNotEmpty()) {
+            val result = ArrayList<TranscriptDocument.Block>()
+            var start = 0
+            for (range in literals) {
+                result.addAll(parse(body.substring(start, range.first)).blocks)
+                result.add(TranscriptDocument.Prose(listOf(TranscriptDocument.Inline(body.substring(range)))))
+                start = range.last + 1
+            }
+            result.addAll(parse(body.substring(start)).blocks)
+            return TranscriptDocument(result)
+        }
         val blocks = ArrayList<TranscriptDocument.Block>()
         var opening: String? = null
         var language = ""
