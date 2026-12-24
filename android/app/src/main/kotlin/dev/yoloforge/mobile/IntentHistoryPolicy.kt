@@ -17,14 +17,15 @@ internal object IntentHistoryPolicy {
         state.lifecycle in listOf("backlog", "ready", "recovery_queued") -> Mode.SUPPLEMENT
         else -> Mode.LOCKED
     }
-    fun inputStatus(input: org.json.JSONObject): String = when {
-        !input.isNull("processed_unix_ms") -> "Verarbeitet"
-        !input.isNull("delivered_unix_ms") -> "Zugestellt"
-        else -> "Vorgemerkt"
+    enum class InputState { QUEUED, DELIVERED, PROCESSED }
+    fun inputState(input: org.json.JSONObject): InputState = when {
+        !input.isNull("processed_unix_ms") -> InputState.PROCESSED
+        !input.isNull("delivered_unix_ms") -> InputState.DELIVERED
+        else -> InputState.QUEUED
     }
 
-    fun composer(base: ComposerUiState, mode: Mode, blocked: String?): ComposerUiState = base.copy(
-        editable = true, sendLabel = mode.label, blocked = blocked,
+    fun composer(base: ComposerUiState, mode: Mode, blocked: String?, label: String = mode.label): ComposerUiState = base.copy(
+        editable = true, sendLabel = label, blocked = blocked,
         intentImplementation = mode == Mode.INTERJECT,
         deliveryMenu = mode == Mode.INTERJECT && blocked == null && base.deliveryMenu,
         defaultDelivery = if (mode in listOf(Mode.SUPPLEMENT, Mode.INTERJECT)) "steer" else "queue",

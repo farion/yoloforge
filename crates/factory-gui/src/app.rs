@@ -641,6 +641,7 @@ fn prompt_targets_root(request: &PendingWrite, tab: &SessionTab, root: CommandId
     session_prompt_target(request).is_some_and(|(target, direct)| {
         if direct { tab.direct_id == Some(target) } else { root == target }
     }) || completed_prompt_target(request).is_some_and(|(id, _)| tab.intent == Some(id))
+        || request.method=="POST" && tab.intent.is_some_and(|id|request.path==format!("/v1/tasks/{id}/inputs"))
 }
 pub const AMBER: Color32 = Color32::from_rgb(244, 190, 84);
 
@@ -1856,7 +1857,7 @@ impl App {
 
     pub(crate) fn session_prompt_pending(&self, index: usize) -> bool {
         let tab = &self.tabs[index];
-        tab.selected_execution.is_none() && self.tab_prompt_pending(index)
+        (tab.selected_execution.is_none() || crate::intent_history_view::enabled(self,index)) && self.tab_prompt_pending(index)
     }
 
     pub(crate) fn tab_prompt_pending(&self, index: usize) -> bool {
@@ -5133,11 +5134,16 @@ impl App {
         }
         if !self.online || self.dialog.is_some() || self.image_preview.is_some() { return None; }
         let (root, question) = self.question_attachment_target?;
-        let tab = self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index))?;
-        if root != tab.direct_id.unwrap_or(tab.root)
+        let index=self.active_tab.checked_sub(1)?;
+        let tab = self.tabs.get(index)?;
+        let current=self.snapshot.as_ref()?.questions.iter().find(|q|q.id==question && crate::model::needs_answer(q))?;
+        let visible=if crate::intent_history_view::enabled(self,index) {
+            tab.intent_history.commands.get(&current.command_id).map(RunnerCommand::session_root)
+                .or_else(||tab.intent.map(|intent|CommandId(intent.0)))?
+        } else {tab.direct_id.unwrap_or(tab.root)};
+        if root != visible
             || self.settings.pending.iter().any(|r| r.server == self.server
                 && r.path == format!("/v1/questions/{question}/answer"))
-            || !self.snapshot.as_ref()?.questions.iter().any(|q| q.id == question && crate::model::needs_answer(q))
         { return None; }
         Some(crate::backend::AttachmentTarget::Question(question))
     }
@@ -5177,7 +5183,10 @@ impl App {
         // The rendered composer already accounts for the current phase, questions,
         // session capabilities, and completed Intent follow-ups.
         let (root, target) = self.session_attachment_target?;
-        if !self.online || root != tab.direct_id.unwrap_or(tab.root) { return None; }
+        let visible = tab.intent.filter(|_| self.active_tab.checked_sub(1)
+            .is_some_and(|index| crate::intent_history_view::enabled(self, index)))
+            .map(|intent| CommandId(intent.0)).unwrap_or(tab.direct_id.unwrap_or(tab.root));
+        if !self.online || root != visible { return None; }
         self.session_prompts.get(&root)
             .filter(|composer| composer.id == target && composer.request.is_none())
             .map(|composer| composer.id)

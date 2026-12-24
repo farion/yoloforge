@@ -5,6 +5,54 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IntentHistoryProjectionTest {
+    private fun message(source: String, id: String, at: Long) = ConversationHistory.Message(source,
+        JSONObject().put("id", id).put("time", JSONObject().put("created", at)), at, at)
+
+    @Test fun externalFactsUseNumericSequencesAndNeverSortNativeClocks() {
+        val first = command("a").put("created_unix_ms", 0)
+        val second = command("b").put("created_unix_ms", 0)
+        val native = listOf(message("a", "a1", 100), message("a", "a2", 300),
+            message("b", "b1", 200), message("b", "b2", 500))
+        val facts = listOf(
+            IntentHistoryProjection.Fact(0, 0, 1, "header-a", command = first),
+            IntentHistoryProjection.Fact(0, 0, 2, "header-b", command = second),
+            IntentHistoryProjection.Fact(250, 1, 10, "event-10", source = "a"),
+            IntentHistoryProjection.Fact(250, 1, 2, "event-2", source = "a"))
+        val result = IntentHistoryProjection.merge(native, facts)
+        assertEquals(listOf("header-a", "a1", "event-2", "event-10", "a2", "header-b", "b1", "b2"),
+            result.map { it.native?.value()?.optString("id") ?: it.fact!!.key })
+        assertEquals(native, result.mapNotNull { it.native })
+        val prepended = listOf(message("a", "older", 50)) + native
+        assertEquals(native, IntentHistoryProjection.merge(prepended, facts).mapNotNull { it.native }.drop(1))
+    }
+
+    @Test fun acceptedInputOccupiesTheNativeReplacementGapBeforeItsAnswer() {
+        val native = listOf(message("run", "before", 100), message("run", "answer", 300))
+        val input = IntentHistoryProjection.Fact(200, 2, 1, "input", source = "run")
+        val projected = IntentHistoryProjection.merge(native, listOf(input))
+        assertEquals(listOf("before", "input", "answer"), projected.map { it.native?.value()?.optString("id") ?: it.fact!!.key })
+        val archived = listOf(native[0], message("run", "input", 200), native[1])
+        assertEquals(listOf("before", "input", "answer"),
+            IntentHistoryProjection.merge(archived, emptyList()).map { it.native!!.value().optString("id") })
+    }
+
+    @Test fun deterministicResultUsesTerminalEventNotDispatchOrLaterValidation() {
+        val run = command("run").put("created_unix_ms", 100)
+        fun event(sequence: Int, at: Int, level: String) = JSONObject().put("command_id", "run")
+            .put("sequence", sequence).put("created_unix_ms", at).put("level", level)
+        assertEquals(300L, IntentHistoryProjection.completionTime(listOf(event(1, 100, "info"),
+            event(3, 500, "success"), event(2, 300, "success")), run))
+    }
+
+    @Test fun nativeParentAnchorsInputEvenWhenAnswerClockPrecedesAcceptance() {
+        val request = "00000000-0000-0000-0000-000000000001"
+        val answer = message("run", "answer", 100)
+        answer.value().put("parentID", IntentHistoryProjection.inputMessageId(request))
+        val input = IntentHistoryProjection.Fact(200, 2, 1, "input",
+            entry = JSONObject().put("request_id", request), source = "run")
+        val rows = IntentHistoryProjection.merge(listOf(message("run", "before", 50), answer), listOf(input))
+        assertEquals(listOf("before", "input", "answer"), rows.map { it.native?.value()?.optString("id") ?: it.fact!!.key })
+    }
     private fun command(id: String, previous: String? = null, state: String = "succeeded") =
         JSONObject().put("id", id).put("state", state).put("kind", "run_agent")
             .put("agent_spec", JSONObject().put("role", "implementer").apply {
@@ -31,5 +79,13 @@ class IntentHistoryProjectionTest {
         val stale = command("run", state = "accepted")
         val merged = IntentHistoryProjection.mergeCommands(mapOf("run" to finished), listOf(stale))
         assertEquals("succeeded", merged.getValue("run").getString("state"))
+    }
+
+    @Test fun footerAndCurrentStepUseTheLatestContinuationNotTheOriginalAssignedCommand() {
+        val original = command("original").put("created_unix_ms", 100)
+        val continued = command("continued", "original", "accepted").put("created_unix_ms", 200)
+        val unrelated = command("unrelated").put("created_unix_ms", 300)
+        assertSame(continued, IntentHistoryProjection.currentCommand(
+            mapOf("original" to original, "continued" to continued, "unrelated" to unrelated), original))
     }
 }
