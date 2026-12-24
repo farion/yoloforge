@@ -2939,6 +2939,19 @@ impl App {
                         d.insert_temp(egui::Id::new("test-direct-trash"), trash.rect);
                     });
                     Some((more, None, trash.clicked(), false))
+                } else if is_intent && crate::intent_history_view::enabled(self,index) {
+                    let ([more, statistics, current, jump], accept) = design::intent_history_content_header(ui, &title, [
+                        (more_action.0, more_action.1, None),
+                        (egui_phosphor::regular::CHART_BAR, crate::tr!("Statistik"),
+                            (!self.online).then_some(crate::tr!("Offline"))),
+                        (egui_phosphor::regular::ARROW_DOWN, crate::tr!("Aktueller Schritt"), None),
+                        (egui_phosphor::regular::LIST, crate::tr!("Zu Abschnitt springen"), None),
+                    ], status, accept);
+                    crate::intent_history_view::navigation(self,ui,index,&jump,&current);
+                    open_statistics = statistics.clicked();
+                    #[cfg(test)]
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new("test-statistics-button"), statistics.rect));
+                    Some((more, accept, false, false))
                 } else if is_intent {
                     let ([more, statistics], accept) = design::intent_content_header(ui, &title, [
                         (more_action.0, more_action.1, None),
@@ -3579,9 +3592,15 @@ impl App {
     }
 
     fn session_working<'a>(&self, index: usize, active_questions: impl IntoIterator<Item = &'a Question>) -> bool {
+        self.session_working_for(index,active_questions,None)
+    }
+
+    pub(crate) fn session_working_for<'a>(&self, index: usize, active_questions: impl IntoIterator<Item = &'a Question>,
+        execution:Option<&RunnerCommand>) -> bool {
         let tab = &self.tabs[index];
         let Some(s) = self.snapshot.as_ref() else { return false; };
-        let selected = tab.selected_execution;
+        let unified=crate::intent_history_view::enabled(self,index);
+        let selected = if unified {None}else{tab.selected_execution};
         let mut answer_pending = false;
         for q in active_questions {
             if selected.is_some_and(|id| q.command_id != id) { continue; }
@@ -3594,9 +3613,14 @@ impl App {
             d.root_command_id.is_none() && d.current_command_id.is_some() && !d.preparation_failed) {
             return true;
         }
-        if s.session_closures.iter().any(|closure| closure.root_command_id == tab.root) { return false; }
-        let Some(command) = s.deferred_manual_turns.iter().rev().chain(s.commands.iter().rev()).find(|c|
-            c.kind == CommandKind::RunAgent && c.session_root() == tab.root && selected.is_none_or(|id| c.id == id))
+        let current=execution.map(|c|c.id).or_else(||unified.then(||tab.intent
+            .and_then(|id|self.ticket_for_view(s,id)).and_then(|t|t.execution_command)).flatten());
+        let context_root=execution.or_else(||current.and_then(|id|s.commands.iter().find(|c|c.id==id)))
+            .map_or(tab.root,RunnerCommand::session_root);
+        if s.session_closures.iter().any(|closure| closure.root_command_id == context_root) { return false; }
+        let Some(command) = execution.or_else(||s.deferred_manual_turns.iter().rev().chain(s.commands.iter().rev()).find(|c|
+            if let Some(current)=current {c.id==current}
+            else {c.kind == CommandKind::RunAgent && c.session_root() == tab.root && selected.is_none_or(|id| c.id == id)}))
         else {
             return selected.is_none() && tab.direct_id.and_then(|id| s.directs.iter().find(|d| d.id == id))
                 .is_some_and(|direct| self.direct_current_activity(s, direct, Some(index)).working);
@@ -3626,7 +3650,7 @@ impl App {
         !self.session_turn_has_ended(index, command, selected.is_none())
     }
 
-    fn session_turn_has_ended(&self, index: usize, command: &RunnerCommand, current: bool) -> bool {
+    pub(crate) fn session_turn_has_ended(&self, index: usize, command: &RunnerCommand, current: bool) -> bool {
         let tab = &self.tabs[index];
         if tab.statuses.get(&command.id).is_some_and(|status| status.final_scan_complete) { return true; }
         // A native follow-up may be accepted while the same command still shows

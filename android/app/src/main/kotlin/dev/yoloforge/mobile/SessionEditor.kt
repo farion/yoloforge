@@ -97,7 +97,7 @@ internal class SessionEditor(
     fun isShown(): Boolean = container.isShown
     fun isFocused(): Boolean = focused && container.hasWindowFocus()
     fun requestFocus() { focusRequests++ }
-    fun canAttach(): Boolean = path != null && answerAction == null && ui.editable && container.isVisible
+    fun canAttach(): Boolean = answerAction == null && ComposerPolicy.normalAttachmentTarget(path, ui, container.isVisible)
     fun text(): String = textState.text()
     fun normalText(): String = textState.normalText()
     fun sendEnabled(): Boolean = ui.blocked == null
@@ -158,7 +158,7 @@ internal class SessionEditor(
                 && PromptDelivery.target(path, "steer") != null && deliverySupported.asBoolean,
             intentImplementation = intentImplementation,
         )
-        if (!answering) intentMode?.let { ui = IntentHistoryPolicy.composer(ui, it, blocked) }
+        if (!answering) intentMode?.let { ui = IntentHistoryPolicy.composer(ui, it, blocked, container.context.intentHistoryPromptLabel(it)) }
         refreshAttachments()
     }
 
