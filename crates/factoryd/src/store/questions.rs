@@ -7,11 +7,53 @@ fn record_queued_answer(question: &mut Question, body: &AnswerQuestion) {
     question.state = QuestionState::AnswerQueued;
 }
 
+// Terminal maintenance only reconciles already persisted handoff decisions.
+// It must neither re-import an old snapshot nor create or grant new requests.
+fn terminal_handoff_replies(state: CommandState, questions: Vec<Question>) -> Option<Vec<RunnerQuestion>> {
+    matches!(state, CommandState::Succeeded | CommandState::Failed).then(|| questions.into_iter()
+        .filter(|q| super::agent_handoff::is_request(&q.external)
+            && matches!(q.state, QuestionState::AnswerQueued | QuestionState::Unknown)
+            && q.answer.is_some() && q.answer_request.is_some())
+        .map(|question| RunnerQuestion { question, answer_images: Vec::new() }).collect())
+}
+
 #[cfg(test)]
 mod encoding_tests {
     use super::*;
     use axum::{body::Body, extract::FromRequest, http::Request, Json};
     use serde_json::{json, Value};
+
+    #[test]
+    fn stateless_terminal_maintenance_reads_only_saved_handoff_replies() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../shared/question-answer-utf8.json")).unwrap();
+        let form: Question = serde_json::from_value(fixture["question"].clone()).unwrap();
+        let mut handoff = form.clone();
+        handoff.external.kind = QuestionKind::Permission;
+        handoff.external.payload = json!({"action":FACTORY_HANDOFF_ACTION});
+        handoff.state = QuestionState::AnswerQueued;
+        handoff.answer = Some(json!({"decision":"once"}));
+        for state in [CommandState::Succeeded, CommandState::Failed] {
+            for delivery in [QuestionState::AnswerQueued, QuestionState::Unknown] {
+                handoff.state = delivery;
+                let result = terminal_handoff_replies(state, vec![form.clone(), handoff.clone()]).unwrap();
+                assert_eq!(result.len(), 1);
+                assert_eq!(result[0].question, handoff);
+                assert!(result[0].answer_images.is_empty());
+            }
+            for settled in [QuestionState::Pending, QuestionState::Answered, QuestionState::Rejected] {
+                handoff.state = settled;
+                assert!(terminal_handoff_replies(state, vec![handoff.clone()]).unwrap().is_empty());
+            }
+            handoff.state = QuestionState::AnswerQueued;
+            let mut unsaved = handoff.clone();
+            unsaved.answer_request = None;
+            assert!(terminal_handoff_replies(state, vec![unsaved]).unwrap().is_empty());
+        }
+        for state in [CommandState::Pending, CommandState::Accepted] {
+            assert!(terminal_handoff_replies(state, vec![handoff.clone()]).is_none());
+        }
+    }
 
     #[tokio::test]
     async fn stateless_yolo720_http_value_reaches_queued_storage_without_recoding() {
@@ -208,7 +250,13 @@ impl Store {
         if super::tasks::deletion_stop_requested(&tx, id)? {
             return Ok(Vec::new());
         }
-        if command.kind != CommandKind::RunAgent || command.state != CommandState::Accepted {
+        if command.kind != CommandKind::RunAgent {
+            return Err(StoreError::WorkConflict);
+        }
+        if matches!(command.state, CommandState::Succeeded | CommandState::Failed) {
+            return Ok(terminal_handoff_replies(command.state, list(&tx, id)?).unwrap());
+        }
+        if command.state != CommandState::Accepted {
             return Err(StoreError::WorkConflict);
         }
         if body.questions.len() > 64 || serde_json::to_vec(&body.questions)?.len() > 131072 {

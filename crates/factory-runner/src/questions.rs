@@ -32,22 +32,23 @@ pub(crate) async fn retain_waiting_questions(
             || record.replies.values().any(|r| r.question.external == *question
                 && r.state == Some(QuestionState::Answered))
         { continue; }
-        // A form can also have been answered directly in OpenCode. Only an
-        // explicit matching detail settles it; missing forms survive restarts.
+        // A form can also have been answered or cancelled directly in OpenCode.
+        // Only matching terminal detail settles it; missing forms survive restarts.
         let detail = api.question_detail(&record.command.session_id(), question.kind, &question.external_id).await?;
         if question.kind == QuestionKind::Form && detail.as_ref().is_some_and(|detail| {
             let mut original = detail.clone();
             if let Some(object) = original.as_object_mut() { object.remove("state"); }
-            original == question.payload && detail["state"]["status"] == "answered"
+            original == question.payload
+                && matches!(detail["state"]["status"].as_str(), Some("answered" | "cancelled"))
         }) { continue; }
         // A missing form alone proves nothing after a process restart. Its
-        // exact originating tool can, however, explicitly confirm interruption.
+        // exact originating tool can, however, confirm that it already ended.
         // This releases only the stale waiter; it never grants a permission or
         // manufactures an answered receipt.
         if detail.is_none() && question.kind == QuestionKind::Form {
             if let Some(message_id) = question.payload.pointer("/metadata/tool/messageID").and_then(serde_json::Value::as_str) {
                 if let Some(message) = api.message(&record.command.session_id(), message_id).await? {
-                    if interrupted_form_tool(question, &message) { continue; }
+                    if settled_form_tool(question, &message) { continue; }
                 }
             }
         }
@@ -56,7 +57,7 @@ pub(crate) async fn retain_waiting_questions(
     Ok(())
 }
 
-fn interrupted_form_tool(question: &ExternalQuestion, message: &serde_json::Value) -> bool {
+fn settled_form_tool(question: &ExternalQuestion, message: &serde_json::Value) -> bool {
     let Some(tool_id) = question.payload.pointer("/metadata/tool/id").and_then(serde_json::Value::as_str) else { return false; };
     let Some(message_id) = question.payload.pointer("/metadata/tool/messageID").and_then(serde_json::Value::as_str) else { return false; };
     question.kind == QuestionKind::Form
@@ -64,8 +65,7 @@ fn interrupted_form_tool(question: &ExternalQuestion, message: &serde_json::Valu
         && message["type"] == "assistant"
         && message["content"].as_array().is_some_and(|parts| parts.iter().any(|part|
             part["type"] == "tool" && part["id"].as_str() == Some(tool_id)
-                && part["state"]["status"] == "error"
-                && part["state"]["error"]["type"] == "aborted"))
+                && matches!(part["state"]["status"].as_str(), Some("completed" | "error"))))
 }
 
 fn continuation_prompt(question: &Question) -> String {
@@ -322,27 +322,31 @@ pub async fn process(
             Err(_) => return Ok(()),
         };
         let valid = current.as_ref() == Some(&question.external.payload) && active;
-        let recover_form = !active && current.is_none() && question.external.kind == QuestionKind::Form
+        let confirmed = !valid && confirmed_answer(&api, question).await;
+        let recover_form = !confirmed && !active && current.is_none() && question.external.kind == QuestionKind::Form
             && record.question_snapshot.as_ref().is_some_and(|known| known.contains(&question.external))
             && api.question_detail(&question.session_id, question.external.kind, &question.external.external_id).await?.is_none();
+        // No write has happened. Keep the durable answer queued rather than
+        // recording an uncertain delivery which can only be reconciled, never
+        // retried. Activity and native waiter registration are separate reads.
+        if !valid && !recover_form && !confirmed {
+            return Ok(());
+        }
         if valid && !delivery.answer_images.is_empty() {
             // Steer schedules the images before the next model call, without
             // interrupting the tool that is waiting for its native form reply.
             let id = format!("{}_images", queued_prompt_message_id(answer_id));
             admit_form_images(&api, &question.session_id, &id, &delivery.answer_images).await?;
         }
-        let mut receipt = Receipt {
+        let receipt = Receipt {
             question: question.clone(),
             delivery_request: RequestId::new(),
-            state: None,
+            state: confirmed.then_some(QuestionState::Answered),
             reported: false,
-            answered_at_ms: None,
+            answered_at_ms: confirmed.then(now_ms),
             reply_started_at_ms: (valid || recover_form).then(now_ms),
             continuation_prompt: recover_form.then(|| continuation_prompt(question)),
         };
-        if !valid && !recover_form {
-            receipt.state = Some(QuestionState::Unknown);
-        }
         entry.insert(receipt);
         tokio::task::block_in_place(|| journal.save(record))?;
         if valid {
@@ -407,7 +411,7 @@ pub async fn process(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn interrupted_form_releases_only_its_exact_terminal_tool_without_answering_it() {
+    fn settled_form_releases_only_its_exact_terminal_tool_without_answering_it() {
         let question = factory_core::ExternalQuestion {
             external_id: "frm_old".into(),
             kind: factory_core::QuestionKind::Form,
@@ -416,25 +420,30 @@ mod tests {
         let message = serde_json::json!({"id":"msg_old","type":"assistant","content":[{
             "type":"tool","id":"call_old","state":{"status":"error","error":{"type":"aborted"}}
         }]});
-        assert!(super::interrupted_form_tool(&question, &message));
+        assert!(super::settled_form_tool(&question, &message));
         for pointer in ["/id", "/type", "/content/0/type", "/content/0/id",
-            "/content/0/state/status", "/content/0/state/error/type"] {
+             "/content/0/state/status"] {
             let mut other = message.clone();
             *other.pointer_mut(pointer).unwrap() = serde_json::json!("different");
-            assert!(!super::interrupted_form_tool(&question, &other), "{pointer}");
+            assert!(!super::settled_form_tool(&question, &other), "{pointer}");
         }
-        for status in ["pending", "running", "completed"] {
+        for status in ["pending", "running"] {
             let mut other = message.clone();
             other["content"][0]["state"]["status"] = serde_json::json!(status);
-            assert!(!super::interrupted_form_tool(&question, &other));
+            assert!(!super::settled_form_tool(&question, &other));
         }
-        assert!(!super::interrupted_form_tool(&question, &serde_json::Value::Null));
+        for status in ["completed", "error"] {
+            let mut settled = message.clone();
+            settled["content"][0]["state"] = serde_json::json!({"status":status});
+            assert!(super::settled_form_tool(&question, &settled));
+        }
+        assert!(!super::settled_form_tool(&question, &serde_json::Value::Null));
         let mut permission = question.clone();
         permission.kind = factory_core::QuestionKind::Permission;
-        assert!(!super::interrupted_form_tool(&permission, &message));
+        assert!(!super::settled_form_tool(&permission, &message));
         let mut no_source = question;
         no_source.payload = serde_json::json!({});
-        assert!(!super::interrupted_form_tool(&no_source, &message));
+        assert!(!super::settled_form_tool(&no_source, &message));
     }
 
     use super::*;
@@ -445,7 +454,7 @@ mod tests {
     };
     use serde_json::json;
     use std::sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     };
     #[derive(Clone)]
@@ -453,6 +462,7 @@ mod tests {
         question: Arc<Mutex<Question>>,
         posts: Arc<AtomicUsize>,
         lost_waiter: bool,
+        idle: Arc<AtomicBool>,
         inbox: Arc<Mutex<Option<serde_json::Value>>>,
         images: Vec<PromptImage>,
         completed_message: Arc<Mutex<Option<serde_json::Value>>>,
@@ -512,21 +522,25 @@ mod tests {
             return Json(json!({"data":fake.inbox.lock().unwrap().iter().cloned().collect::<Vec<_>>()})).into_response();
         }
         if path == "/api/session/active" {
-            return Json(if fake.lost_waiter { json!({"data":{}}) }
+            return Json(if fake.lost_waiter || fake.idle.load(Ordering::SeqCst) { json!({"data":{}}) }
                 else { json!({"data":{q.session_id:{"type":"running"}}}) }).into_response();
         }
         if path.ends_with("/form") || path.ends_with("/permission") {
             if fake.lost_waiter { return Json(json!({"data":[]})).into_response(); }
             return Json(json!({"data":[q.external.payload]})).into_response();
         }
-        if path.ends_with("/message/msg_handoff") {
+        if path.contains("/message/") {
             if let Some(message) = fake.completed_message.lock().unwrap().clone() {
-                return Json(json!({"data":message})).into_response();
+                if path.ends_with(&format!("/message/{}", message["id"].as_str().unwrap())) {
+                    return Json(json!({"data":message})).into_response();
+                }
             }
         }
         if fake.lost_waiter || path.contains("/message/") { return axum::http::StatusCode::NOT_FOUND.into_response(); }
         let mut detail = q.external.payload;
-        detail["state"] = json!({"status":"answered","answer":q.answer});
+        detail["state"] = if fake.posts.load(Ordering::SeqCst) > 0 || q.state == QuestionState::Unknown {
+            json!({"status":"answered","answer":q.answer})
+        } else { json!({"status":"pending"}) };
         Json(json!({"data":detail})).into_response()
     }
 
@@ -548,6 +562,11 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_vanished_permission_never_turns_into_a_queued_user_grant() {
         reply_recovery(true, QuestionKind::Permission, false, false, false).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_unsent_permission_retries_when_the_exact_native_waiter_becomes_active() {
+        reply_recovery(false, QuestionKind::Permission, false, false, false).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -593,10 +612,14 @@ mod tests {
                 "resources":["call_handoff"],"metadata":{"factory_handoff":{}}});
             question.answer = Some(json!({"decision":"once"}));
         }
+        if lost_waiter && kind == QuestionKind::Form {
+            question.external.payload["metadata"] = json!({"tool":{"id":"call_form","messageID":"msg_form"}});
+        }
         let fake = Fake {
             question: Arc::new(Mutex::new(question.clone())),
             posts: Arc::new(AtomicUsize::new(0)),
             lost_waiter,
+            idle: Arc::new(AtomicBool::new(false)),
             inbox: Arc::new(Mutex::new(None)),
             completed_message: Arc::new(Mutex::new(None)),
             images: if with_images { vec![PromptImage::from_bytes("sample.png".into(), b"\x89PNG\r\n\x1a\n").unwrap()] }
@@ -663,6 +686,23 @@ mod tests {
         let client =
             FactoryClient::new(&endpoint, "test-only-credential-0123456789abcdef").unwrap();
         let registration = RegistrationId::new();
+        if lost_waiter && kind == QuestionKind::Form {
+            journal.save(&record).unwrap();
+            let retained = journal.record(command_id).unwrap().unwrap();
+            let api = OpenCodeClient::from_registration(args.opencode_registration.as_ref().unwrap()).unwrap();
+            for status in [None, Some("running"), Some("completed"), Some("error")] {
+                *fake.completed_message.lock().unwrap() = status.map(|status|
+                    json!({"id":"msg_form","type":"assistant","content":[{
+                        "type":"tool","id":"call_form","state":{"status":status}}]}));
+                let mut waiting = Vec::new();
+                retain_waiting_questions(&retained, &api, &mut waiting).await.unwrap();
+                assert_eq!(waiting.len(), usize::from(!matches!(status, Some("completed" | "error"))),
+                    "Only the exact terminal tool releases a retained waiter: {status:?}");
+                assert!(retained.replies.is_empty(), "Settling a waiter must not manufacture a reply");
+                assert_eq!(fake.posts.load(Ordering::SeqCst), 0);
+            }
+            *fake.completed_message.lock().unwrap() = None;
+        }
         if handoff {
             let api = OpenCodeClient::from_registration(args.opencode_registration.as_ref().unwrap()).unwrap();
             crate::lifecycle::scope(async {
@@ -692,7 +732,8 @@ mod tests {
                 // its durable completion receipt; recovery must not replay it.
                 Ok(())
             }).await.unwrap();
-            assert_eq!(fake.question.lock().unwrap().state, QuestionState::Unknown);
+            assert_eq!(fake.question.lock().unwrap().state,
+                if without_receipt { QuestionState::Unknown } else { QuestionState::AnswerQueued });
             assert_eq!(fake.posts.load(Ordering::SeqCst), 0);
             // No pending native permission, no active turn: only this exact
             // completed source call can settle the persisted handoff receipt.
@@ -768,6 +809,16 @@ mod tests {
             }
             *fake.question.lock().unwrap() = question;
         }
+        if !lost_waiter && !without_receipt {
+            fake.idle.store(true, Ordering::SeqCst);
+            for _ in 0..2 {
+                process(&client, &journal, &mut record, &args, registration).await.unwrap();
+                assert!(record.replies.is_empty(), "An unsent answer must remain retryable");
+                assert_eq!(fake.posts.load(Ordering::SeqCst), 0);
+                assert_eq!(fake.question.lock().unwrap().state, QuestionState::AnswerQueued);
+            }
+            fake.idle.store(false, Ordering::SeqCst);
+        }
         if with_images && !lost_waiter {
             assert!(process(&client, &journal, &mut record, &args, registration).await.is_err());
             assert_eq!(fake.posts.load(Ordering::SeqCst), 1);
@@ -776,10 +827,15 @@ mod tests {
         process(&client, &journal, &mut record, &args, registration)
             .await
             .unwrap();
-        assert_eq!(fake.question.lock().unwrap().state, QuestionState::Unknown);
+        assert_eq!(fake.question.lock().unwrap().state,
+            if lost_waiter && kind == QuestionKind::Permission { QuestionState::AnswerQueued }
+            else { QuestionState::Unknown });
         assert!(!recently_answered(&record));
         if kind == QuestionKind::Permission {
-            assert_eq!(fake.posts.load(Ordering::SeqCst), 0);
+            for _ in 0..2 {
+                process(&client, &journal, &mut record, &args, registration).await.unwrap();
+            }
+            assert_eq!(fake.posts.load(Ordering::SeqCst), usize::from(!lost_waiter));
             assert!(last_form_reply_boundary(&record).is_none());
             server.abort();
             return;
