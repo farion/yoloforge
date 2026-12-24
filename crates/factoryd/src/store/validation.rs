@@ -824,7 +824,8 @@ fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCom
     // stream starves naming (and therefore Implementers) while reviews arrive.
     // Keep the source when eligible. A chat-only source can drain its existing
     // implementation, but new reviews belong on an execution runner.
-    let runner_id=if super::runner_identities::accepts_intents(tx,source.runner_id)? {
+    let runner_id=if super::runner_identities::accepts_intents(tx,source.runner_id)?
+        && super::controller_lifecycle::runner_online(tx,source.runner_id)? {
         source.runner_id
     } else {
         let Some(runner)=policy.runner_ids.first().copied() else { return Ok(None); };

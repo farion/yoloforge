@@ -1,5 +1,23 @@
 use super::*;
 
+#[test]
+fn stateless_runner_inbox_pages_only_new_work_not_already_accepted_commands() {
+    let source=include_str!("work.rs");
+    let inbox=source.split("pub(crate) fn pending_with_direct_support(").nth(1).unwrap()
+        .split("pub fn acknowledge(").next().unwrap();
+    assert!(inbox.contains("WHERE state='accepted' OR id IN ("));
+    let pending=inbox.split("OR id IN (").nth(1).unwrap().split("LIMIT 16)").next().unwrap();
+    assert!(pending.contains("WHERE state='pending'"));
+    assert_eq!(inbox.matches("LIMIT 16").count(),1,
+        "Sixteen historical accepted turns must not hide a new Review or Implementer");
+    assert!(!inbox.contains("c.id LIMIT 16"));
+    let validation=include_str!("validation.rs");
+    let controller=validation.split("fn controller(").nth(1).unwrap()
+        .split("pub(super) fn retry(").next().unwrap();
+    assert!(controller.contains("controller_lifecycle::runner_online(tx,source.runner_id)?"),
+        "An offline implementation owner must not pin fresh Reviews to an unavailable Runner");
+}
+
 const INDEPENDENT_SESSION_ROLES: [&str; 2] = [MERGER_ROLE, factory_protocol::directs::ROLE];
 
 fn scoped_merger_prompt(prompt: &str) -> bool {
@@ -1130,7 +1148,14 @@ impl Store {
 
     pub(crate) fn pending_with_direct_support(&self, runner: RunnerId, directs: bool) -> Result<Vec<RunnerCommand>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        super::command_storage::select(&db,"SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
+        // Reconcile the entire admitted working set. Only new admissions are
+        // paged: accepted commands must never fill a global page forever and
+        // make later reviews or Implementers invisible to the Runner.
+        super::command_storage::select(&db,"WITH eligible AS (
+             SELECT c.id,c.state,c.rowid,
+                 EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id) AS chat,
+                 EXISTS(SELECT 1 FROM validations v WHERE v.rework_id=c.id) AS rework
+             FROM commands c JOIN streams s ON s.id=c.stream_id
              JOIN active_projects p ON p.id=s.project_id WHERE c.runner_id=$1
              AND (c.state='accepted' OR (c.state='pending' AND NOT p.paused))
              AND ($2 OR NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id))
@@ -1141,10 +1166,12 @@ impl Store {
                      JOIN claude_runner_catalogs k ON k.runner_id=l.runner_id
                      JOIN claude_runner_models m ON m.runner_id=k.runner_id
                       WHERE f.id=1 AND f.claude_runner_id IS NOT NULL AND l.server_runner=0 AND l.seen_ms >= $4
-                         AND k.verified_ms >= $4 AND m.model_id=a.model_id)))
-             ORDER BY CASE WHEN EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
-                 THEN 0 WHEN c.state='accepted' THEN 1 WHEN EXISTS(SELECT 1 FROM validations v WHERE v.rework_id=c.id)
-                 THEN 2 ELSE 3 END NULLS FIRST,c.rowid NULLS FIRST,c.id LIMIT 16",
+                          AND k.verified_ms >= $4 AND m.model_id=a.model_id))))
+             SELECT id FROM eligible WHERE state='accepted' OR id IN (
+                 SELECT id FROM eligible WHERE state='pending'
+                 ORDER BY chat DESC,rework DESC,rowid NULLS FIRST,id LIMIT 16)
+             ORDER BY CASE WHEN chat THEN 0 WHEN state='accepted' THEN 1 WHEN rework THEN 2 ELSE 3 END,
+                 rowid NULLS FIRST,id",
              params![runner.to_string(), directs, factory_protocol::models::CLAUDE_AGENT_ACCESS, super::models::fresh_after()])
     }
 
