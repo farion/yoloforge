@@ -21,23 +21,40 @@ internal class IntentHistoryState {
     var older = false
     var jump: String? = null
     var page: ConversationHistory.Page? = null
-    var navigation: View? = null
     var restoring = false
     val loadedSources = mutableSetOf<String>()
 }
 
 internal fun ActivityConversation.updateUnifiedHistory(flow: IntentFlow, current: JSONObject?, intent: JSONObject?) {
-    run = current
-    selected = current?.optString("id")
+    val execution = IntentHistoryProjection.currentCommand(unifiedHistory?.commands.orEmpty(), current)
+    run = execution
+    selected = execution?.optString("id")
     ticket = intent
     if (intent == null) return
     with(owner) {
         bindIntentTitle(screenHeading!!, intent, true)
         bindIntentAcceptButton(titleAccept!!, flow, intent)
-        titleStatus?.showIntent(flow.conversationStatus(current, intent), intent)
+        titleStatus?.showIntent(flow.conversationStatus(execution, intent), intent)
         val phase = IntentFlow.state(intent)
-        activityRow.show(ConversationActivityState(phase.label(true), flow.conversationColor(current, intent), "",
-            true, true, phase.pillStatus == "working", phase, intent.optLong("state_changed_unix_ms")))
+        val model = intentModel(IntentFlow.child(IntentFlow.spec(execution), "profile"), "provider_id")
+        val runner = IntentFlow.field(flow.runner(execution), "name")
+        val details = listOf(model, runner).filter { it.isNotEmpty() }.joinToString(" · ")
+        val pending = vault.get("pending")
+        val sending = pending != null && editor?.key == sessionDraftKey(pending.optString("base"), pending.optString("draft_path")) ||
+            submittedAnswers.isNotEmpty()
+        val native = unifiedHistory?.page?.messages().orEmpty()
+        val ended = !sending && IntentFlow.phase(execution) != "finalizing" &&
+            ConversationHistory.currentTurnEnded(native, IntentFlow.field(execution, "id"))
+        val outcome = ConversationHistory.currentTurnOutcome(native, IntentFlow.field(execution, "id"))
+        val failed = ended && outcome in listOf("failed", "error")
+        val paused = ended && outcome == "interrupted"
+        val active = online && !ended && OpenCodeWorkingDots.isWorking(flow, execution, true, pending, submittedAnswers.keys, sending)
+        val label = if (ended) getString(if (failed) R.string.phase_failed else if (paused) R.string.phase_paused else R.string.phase_finished)
+            else flow.conversationStatus(execution, intent)
+        val color = if (ended) if (failed) FactoryStyle.RED else if (paused) FactoryStyle.AMBER else FactoryStyle.GREEN else flow.conversationColor(execution, intent)
+        activityRow.show(ConversationActivityState(label,
+            color, details, true, true, active,
+            if (execution == null) phase else null, intent.optLong("state_changed_unix_ms")))
         transcript.visibility = View.VISIBLE
         updateUnifiedComposer()
     }
@@ -50,7 +67,7 @@ internal fun ActivityConversation.updateUnifiedComposer() {
         val id = intent.optString("id")
         val phase = IntentFlow.state(intent)
         val mode = IntentHistoryPolicy.mode(phase)
-        val current = state.commands[intent.optString("execution_command")] ?: run
+        val current = IntentHistoryProjection.currentCommand(state.commands, state.commands[intent.optString("execution_command")] ?: run)
         val path = when (mode) {
             IntentHistoryPolicy.Mode.REWORK -> "/v1/tasks/$id/implementation-prompt"
             IntentHistoryPolicy.Mode.DISCUSSION -> if (phase.lifecycle == "done") "/v1/tasks/$id/discussion-prompt" else current?.takeIf {
@@ -71,10 +88,10 @@ internal fun ActivityConversation.updateUnifiedComposer() {
         editor?.let {
             it.intentSession = true
             it.intentImplementation = mode == IntentHistoryPolicy.Mode.INTERJECT
-            it.intentLabel = mode.label
+            it.intentLabel = intentHistoryPromptLabel(mode)
             it.intentMode = mode
             it.intentInput = path.endsWith("/inputs")
-            it.action(mode.label, blocked, false)
+            it.action(intentHistoryPromptLabel(mode), blocked, false)
         }
         val questions = IntentFlow(snapshot).intentClarifications(intent)
         // Native question identities remain the normal reply controller's input.
@@ -176,23 +193,6 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         state.restoring = true
         messages.removeAllViews()
         val owned = IntentHistoryProjection.ownedMessages(state.commands, page.messages())
-        state.navigation?.let { info?.removeView(it) }
-        val nav = android.widget.Button(this).apply {
-            text = "Zu Abschnitt springen"
-            setOnClickListener {
-                val ordered = state.commands.values.sortedBy { it.optLong("created_unix_ms") }
-                android.app.AlertDialog.Builder(this@with).setTitle("Zu Abschnitt springen")
-                    .setItems((listOf("Aktueller Schritt") + ordered.mapIndexed { n, c ->
-                        "${IntentHistoryProjection.phase(c)} · ${n + 1} · ${IntentHistoryProjection.time(c.optLong("created_unix_ms"))}"
-                    } + if (state.nextSection > 0) listOf("Ältere Abschnitte") else emptyList()).toTypedArray()) { _, which ->
-                        if (which == ordered.size + 1) state.older = true
-                        else state.jump = (if (which == 0) ordered.lastOrNull() else ordered[which - 1])?.optString("id")
-                        requestUnifiedHistory(false)
-                    }.show()
-            }
-        }
-        state.navigation = nav
-        info?.addView(nav)
         fun factory(key: String, text: String) {
             val panel = TranscriptPanelView.plain(this, text, FactoryStyle.TEXT, true)
             FactoryStyle.markFactoryOrder(panel)
@@ -203,7 +203,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         val visible = owned.map { it.source() }.toSet()
         if (!page.hasOlder() && state.nextSection == 0L) {
             val payload = requireNotNull(state.payload)
-            val header = TranscriptPanelView.plain(this, "Auftrag · ${IntentHistoryProjection.time(payload.optLong("created_unix_ms"))}", FactoryStyle.MUTED, true)
+            val header = TranscriptPanelView.plain(this, "${getString(R.string.intent_history_order)} · ${IntentHistoryProjection.time(payload.optLong("created_unix_ms"))}", FactoryStyle.MUTED, true)
             header.tag = "intent-order"
             messages.addView(header)
             val renderer = OpenCodeTranscript(messages)
@@ -213,57 +213,81 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
             renderer.finish()
         }
         val nativeIds = page.messages().map { it.value().optString("id") }.toSet()
-        data class Block(val time: Long, val order: Int, val key: String, val command: JSONObject? = null,
-                         val entry: JSONObject? = null, val native: List<ConversationHistory.Message>? = null, val gap: Boolean = false)
-        val blocks = mutableListOf<Block>()
+        val blocks = mutableListOf<IntentHistoryProjection.Fact>()
         commands.forEachIndexed { n, c ->
-            if (c.optString("id") in state.loadedSources || c.optString("id") in visible || c.optString("state") == "pending" || c.optString("kind") != "run_agent") blocks += Block(
-                c.optLong("created_unix_ms"), 0, "intent-section/${c.optString("id")}", command = c,
-                native = owned.filter { it.source() == c.optString("id") })
+            if (c.optString("id") in state.loadedSources || c.optString("id") in visible || c.optString("state") == "pending" || c.optString("kind") != "run_agent") blocks += IntentHistoryProjection.Fact(
+                c.optLong("created_unix_ms"), 0, n.toLong(), "intent-section/${c.optString("id")}", command = c)
+            if (c.optString("kind") != "run_agent" && !c.isNull("result")) {
+                val at = IntentHistoryProjection.completionTime(state.events.values, c)
+                    ?: commands.getOrNull(n + 1)?.optLong("created_unix_ms") ?: Long.MAX_VALUE
+                blocks += IntentHistoryProjection.Fact(at, 3, n.toLong(), "intent-result/${c.optString("id")}",
+                    entry = c.getJSONObject("result"), source = c.optString("id"))
+            }
         }
-        val oldest = blocks.minOfOrNull { it.time } ?: Long.MAX_VALUE
-        val newest = blocks.maxOfOrNull { it.time } ?: 0L
+        val oldest = blocks.filter { it.command != null }.minOfOrNull { it.time } ?: Long.MAX_VALUE
+        val newest = blocks.filter { it.command != null }.maxOfOrNull { it.time } ?: 0L
         commands.filter { it.optString("kind") == "run_agent" && it.optString("id") !in state.loadedSources &&
             it.optString("state") != "pending" && it.optLong("created_unix_ms") in oldest..newest }.forEach {
-            blocks += Block(it.optLong("created_unix_ms"), 0, "intent-section/${it.optString("id")}", command = it, gap = true)
+            blocks += IntentHistoryProjection.Fact(it.optLong("created_unix_ms"), 0, 0, "intent-section/${it.optString("id")}", command = it, gap = true)
         }
         val eventStart = if (commands.isEmpty() || (!page.hasOlder() && state.nextSection == 0L)) 0L else oldest
         state.events.values.filter { it.optLong("created_unix_ms") >= eventStart }.forEach {
-            blocks += Block(it.optLong("created_unix_ms"), 1, "intent-event/${it.optLong("sequence")}", entry = it)
+            blocks += IntentHistoryProjection.Fact(it.optLong("created_unix_ms"), 1, it.optLong("sequence"), "intent-event/${it.optLong("sequence")}", entry = it,
+                source = it.optString("command_id").takeIf(String::isNotEmpty))
         }
         state.inputs.values.filter { "msg_factory_queue_" + it.optString("request_id").replace("-", "") !in nativeIds }.forEach {
-            blocks += Block(it.optLong("accepted_unix_ms"), 2, "intent-input/${it.optString("request_id")}", entry = it)
+            blocks += IntentHistoryProjection.Fact(if (it.isNull("delivered_unix_ms")) it.optLong("accepted_unix_ms") else it.optLong("delivered_unix_ms"),
+                2, it.optLong("sequence"), "intent-input/${it.optString("request_id")}", entry = it,
+                source = it.optString("command_id").takeIf(String::isNotEmpty))
         }
-        blocks.sortWith(compareBy({ it.time }, { it.order }, { it.key }))
         val counts = mutableMapOf<String, Int>()
-        for (block in blocks) {
+        val questions = displayedQuestions.orEmpty().mapNotNull { OpenCodeQuestion.from(it) }
+        val placements = questions.map { it to it.placement(owned) }
+        val before = placements.filter { it.second.before() }.groupBy({ it.second.index() }, { it.first })
+        val after = placements.filter { !it.second.before() }.groupBy({ it.second.index() }, { it.first })
+        val indices = owned.withIndex().associate { it.value.value().optString("id") to it.index }
+        var renderer: OpenCodeTranscript? = null
+        var source: String? = null
+        for (row in IntentHistoryProjection.merge(owned, blocks)) {
+            val m = row.native
+            if (m != null) {
+                if (renderer == null || source != m.source()) {
+                    renderer?.finish(false)
+                    source = m.source()
+                    renderer = OpenCodeTranscript(messages, IntentFlow.spec(state.commands[source]), expandedTranscriptBlocks,
+                        Consumer { previewArchiveImage(it) }, false, toolLinks(source), fileLinks(source))
+                        .execution(state.commands[source])
+                }
+                val activeRenderer = requireNotNull(renderer)
+                val n = indices.getValue(m.value().optString("id"))
+                renderQuestions(activeRenderer, before[n])
+                activeRenderer.append(m.value(), m.value().optString("id"), after[n].orEmpty(), page.prompts()[m.value().optString("id")])
+                renderQuestions(activeRenderer, after[n])
+                state.inputs.values.find { "msg_factory_queue_" + it.optString("request_id").replace("-", "") == m.value().optString("id") }?.let {
+                    activeRenderer.finish(false)
+                    factory("intent-receipt/${it.optString("request_id")}", "${IntentHistoryProjection.time(it.optLong("accepted_unix_ms"))} · ${intentHistoryInputStatus(it)}")
+                }
+                continue
+            }
+            renderer?.finish(false)
+            val block = requireNotNull(row.fact)
             if (block.command != null) {
                 val c = block.command
-                val role = IntentHistoryProjection.phase(c)
+                val role = intentHistoryPhase(c)
                 val n = (counts[role] ?: 0) + 1; counts[role] = n
                 factory(block.key, "$role · $n · ${IntentFlow.runRole(c)} · ${IntentHistoryProjection.time(c.optLong("created_unix_ms"))} · ${c.optString("state")}")
                 if (block.gap) {
                     val open = android.widget.Button(this).apply {
-                        text = "Abschnitt öffnen"
+                        setText(R.string.intent_section_open)
                         setOnClickListener { state.jump = c.optString("id"); requestUnifiedHistory(false) }
                     }
                     messages.addView(open)
                     continue
                 }
-                val renderer = OpenCodeTranscript(messages)
-                for (m in block.native.orEmpty()) {
-                    renderer.append(m.value(), m.value().optString("id"), emptyList(), page.prompts()[m.value().optString("id")])
-                    state.inputs.values.find { "msg_factory_queue_" + it.optString("request_id").replace("-", "") == m.value().optString("id") }?.let {
-                        renderer.finish()
-                        factory("intent-receipt/${it.optString("request_id")}", "${IntentHistoryProjection.time(it.optLong("accepted_unix_ms"))} · ${IntentHistoryPolicy.inputStatus(it)}")
-                    }
-                }
-                renderer.finish()
-                if (c.optString("kind") != "run_agent" && !c.isNull("result")) {
-                    factory("intent-result/${c.optString("id")}", c.getJSONObject("result").toString(2))
-                }
             } else if (block.order == 1) {
                 factory(block.key, "Factory · ${IntentHistoryProjection.time(block.time)}\n${block.entry!!.optString("message")}\n${block.entry.optString("log", "")}")
+            } else if (block.order == 3) {
+                factory(block.key, requireNotNull(block.entry).toString(2))
             } else {
                 val input = requireNotNull(block.entry)
                 val renderer = OpenCodeTranscript(messages)
@@ -271,17 +295,21 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                     (0 until values.length()).map(values::optString)
                 }.orEmpty()
                 renderer.submittedPrompt(input.optString("prompt"), FactoryStyle.BLUE,
-                    SubmittedPromptContent.create(emptyList(), attachments, null, null), key = block.key)
+                    SubmittedPromptContent.create(emptyList(), attachments, null, null),
+                    key = IntentHistoryProjection.inputMessageId(input.optString("request_id")))
                 renderer.finish()
-                factory(block.key, "${IntentHistoryProjection.time(block.time)} · ${IntentHistoryPolicy.inputStatus(input)}")
+                factory("intent-receipt/${input.optString("request_id")}", "${IntentHistoryProjection.time(input.optLong("accepted_unix_ms"))} · ${intentHistoryInputStatus(input)}")
             }
         }
+        renderer?.let { renderQuestions(it, after[-1]); it.finish() }
         val pending = vault.get("pending")
         if (pending?.optString("path") == "/v1/tasks/${ticket?.optString("id")}/inputs") {
             val body = pending.optJSONObject("body")
-            if (body != null && state.inputs.values.none { it.optString("request_id") == body.optString("request_id") }) {
+            if (body != null && state.inputs.values.none { it.optString("request_id") == body.optString("request_id") } &&
+                IntentHistoryProjection.inputMessageId(body.optString("request_id")) !in nativeIds) {
                 val renderer = OpenCodeTranscript(messages)
-                renderer.submittedPrompt(body.optString("prompt"), FactoryStyle.MUTED, key = "intent-pending/${body.optString("request_id")}")
+                renderer.submittedPrompt(body.optString("prompt"), FactoryStyle.MUTED,
+                    key = IntentHistoryProjection.inputMessageId(body.optString("request_id")))
                 renderer.finish()
             }
         }

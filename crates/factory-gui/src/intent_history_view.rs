@@ -24,6 +24,7 @@ pub(crate) struct State {
     revision: u64,
     layout: Vec<egui::Id>,
     observed_revision: u64,
+    native_revision: u64,
 }
 
 pub(crate) fn enabled(app:&App,index:usize)->bool {
@@ -41,11 +42,12 @@ impl Row {
         match self {
             Self::Order(t)=>egui::Id::new(("intent-order",t.id)),
             Self::Section(c,_)=>egui::Id::new(("intent-section",c.id)),
-            Self::Native(conversation::TranscriptRow::Message(_,m))=>egui::Id::new(("intent-message",m.message["id"].as_str().map(str::to_owned).unwrap_or_else(||m.sequence.to_string()))),
+            Self::Native(conversation::TranscriptRow::Message(_,m))=>native_key(m),
             Self::Native(conversation::TranscriptRow::Question(q))=>egui::Id::new(("intent-question",q.id)),
             Self::Native(row)=>egui::Id::new(row.key()),
             Self::Event(e)=>egui::Id::new(("intent-event",e.sequence)),
-            Self::Input(i,_)=>egui::Id::new(("intent-input",i.request_id)),
+            Self::Input(i,false)=>egui::Id::new(("intent-receipt",i.request_id)),
+            Self::Input(i,true)=>egui::Id::new(("intent-input",i.request_id)),
             Self::Pending(id,_)=>egui::Id::new(("intent-input",id)),
             Self::Result(id,_,_)=>egui::Id::new(("intent-result",id)),
             Self::Gap(c)=>egui::Id::new(("intent-section",c.id)),
@@ -66,7 +68,7 @@ impl Row {
                 };
                 ui.strong(format!("{} · {} · {} · {} · {}",phase_label(c),n,agent_role(c),timestamp(c.created_unix_ms),status));
             });}
-            Self::Native(row)=>{conversation::show_display_row(ui,app,&conversation::DisplayRow::Original(row),false,false);}
+            Self::Native(_)=>unreachable!("native spans use the shared OpenCode display projection"),
             Self::Event(e)=>{conversation::factory_order_block(ui,|ui|{
                 ui.colored_label(PETROL,format!("Factory · {}",timestamp(e.created_unix_ms)));
                 ui.add(egui::Label::new(&e.message).wrap().selectable(true));
@@ -103,6 +105,122 @@ impl Row {
         });
     }
 }
+fn native_key(m:&ArchivedMessage)->egui::Id {
+    let id=m.message["id"].as_str().unwrap_or_default();
+    if let Some(request)=id.strip_prefix("msg_factory_queue_").and_then(|id|id.parse::<RequestId>().ok()) {
+        return egui::Id::new(("intent-input",request));
+    }
+    egui::Id::new(("intent-message",if id.is_empty(){m.sequence.to_string()}else{id.to_owned()}))
+}
+
+enum DocumentRow<'a> { Fact(&'a Row), Native(conversation::DisplayRow<'a>) }
+impl DocumentRow<'_> {
+    fn contains_anchor(&self,key:egui::Id)->bool {
+        self.key()==key || matches!(self,Self::Native(row) if row.contains_anchor(key,false))
+    }
+    fn anchor(&self,ui:&egui::Ui,top:f32,visible:egui::Rect)->(egui::Id,f32) {
+        match self {
+            Self::Native(row)=>conversation::history_row_anchor(ui,row,false,top,visible),
+            Self::Fact(_)=>(self.key(),top-visible.top()),
+        }
+    }
+    fn key(&self)->egui::Id {match self {
+        Self::Fact(row)=>row.key(),
+        Self::Native(conversation::DisplayRow::Original(conversation::TranscriptRow::Message(_,m)))=>native_key(m),
+        Self::Native(row)=>row.anchor_key(false),
+    }}
+    fn show(&self,ui:&mut egui::Ui,app:&mut App) {match self {
+        Self::Fact(row)=>row.show(ui,app),
+        Self::Native(row)=>{ui.push_id(self.key(),|ui|{
+            conversation::show_display_row(ui,app,row,false,false);
+            let height=conversation::line_height(ui);
+            ui.add_space(height);
+        });}
+    }}
+}
+
+/// Project the whole native history once. Explicit external boundaries flush
+/// groups but preserve shared turn lifetimes and background-shell resolution.
+fn document_rows<'a>(rows:&'a [Row],native:&'a [conversation::TranscriptRow],snapshot:&factory_protocol::Snapshot)->Vec<DocumentRow<'a>> {
+    let mut boundaries=std::collections::BTreeSet::new();
+    let mut positions=std::collections::HashMap::new();
+    let mut count=0;
+    let mut result=Vec::new();
+    for (index,row) in rows.iter().enumerate() {
+        if let Row::Native(row)=row {
+            positions.insert(conversation::DisplayRow::Original(row).anchor_key(false),index);
+            count+=1;
+        } else {
+            boundaries.insert(count);
+            result.push((index,DocumentRow::Fact(row)));
+        }
+    }
+    result.extend(conversation::display_rows_with_execution_boundaries(native,false,Some(snapshot),&boundaries).into_iter()
+        .map(|row|(positions[&row.source_key()],DocumentRow::Native(row))));
+    result.sort_by_key(|(index,_)|*index);
+    result.into_iter().map(|(_,row)|row).collect()
+}
+
+fn merge_rows(native:Vec<conversation::TranscriptRow>,facts:Vec<Row>)->Vec<Row> {
+    let times=native.iter().scan(0,|at,row|{
+        if let conversation::TranscriptRow::Message(_,m)=row {*at=conversation::automation_message_time(m);}
+        Some(*at)
+    }).collect::<Vec<_>>();
+    let bounds=|command:CommandId| {
+        let mut positions=native.iter().enumerate().filter_map(|(n,row)|
+            matches!(row,conversation::TranscriptRow::Message(id,_) if *id==command).then_some(n));
+        positions.next().map(|first|first..positions.last().unwrap_or(first)+1)
+    };
+    let ids=native.iter().enumerate().filter_map(|(n,row)|match row {
+        conversation::TranscriptRow::Message(_,m)=>Some((m.message["id"].as_str()?.to_owned(),n)),_=>None,
+    }).collect::<BTreeMap<_,_>>();
+    let mut gaps=BTreeMap::<usize,Vec<((u64,u8,u64),Row)>>::new();
+    for row in facts {
+        let (at,kind,sequence,command)=match &row {
+            Row::Order(t)=>(t.created_unix_ms,0,0,None),
+            Row::Section(c,n)=>(c.created_unix_ms,1,*n as u64,Some(c.id)),
+            Row::Gap(c)=>(c.created_unix_ms,1,0,Some(c.id)),
+            Row::Event(e)=>(e.created_unix_ms,2,e.sequence,e.command_id),
+            Row::Input(i,_)=>(i.delivered_unix_ms.unwrap_or(i.accepted_unix_ms),3,i.sequence,i.command_id),
+            Row::Result(id,_,at)=>(*at,4,0,Some(*id)),
+            Row::Pending(_,_) =>(u64::MAX,5,0,None),
+            Row::Native(_)=>unreachable!(),
+        };
+        let scope=command.and_then(bounds).unwrap_or(0..native.len());
+        let slot=match &row {
+            Row::Order(_)=>0,
+            Row::Section(c,_)=>bounds(c.id).map(|r|r.start).unwrap_or_else(||factory_protocol::intent_history::causal_slot(&times,scope,at)),
+            Row::Input(i,false)=>ids.get(&factory_protocol::queued_prompt_message_id(i.request_id)).map(|n|n+1)
+                .unwrap_or_else(||factory_protocol::intent_history::causal_slot(&times,scope,at)),
+            Row::Input(i,true)=>{
+                let id=factory_protocol::queued_prompt_message_id(i.request_id);
+                native.iter().position(|row|matches!(row,conversation::TranscriptRow::Message(_,m)
+                    if m.message["parentID"]==id || m.message["info"]["parentID"]==id))
+                    .unwrap_or_else(||factory_protocol::intent_history::causal_slot(&times,scope,at))
+            }
+            Row::Result(id,_,_)=>bounds(*id).map(|r|r.end).unwrap_or_else(||factory_protocol::intent_history::causal_slot(&times,scope,at)),
+            _=>factory_protocol::intent_history::causal_slot(&times,scope,at),
+        };
+        gaps.entry(slot).or_default().push(((at,kind,sequence),row));
+    }
+    let mut result=Vec::new();
+    for (n,row) in native.into_iter().map(Some).chain(std::iter::once(None)).enumerate() {
+        if let Some(mut facts)=gaps.remove(&n) {
+            facts.sort_by_key(|(key,_)|*key);
+            result.extend(facts.into_iter().map(|(_,row)|row));
+        }
+        if let Some(row)=row {result.push(Row::Native(row));}
+    }
+    let mut attempts=BTreeMap::new();
+    for row in &mut result {
+        if let Row::Section(command,number)=row {
+            let count=attempts.entry(intent_run_stage(command)).or_insert(0);
+            *count+=1;
+            *number=*count;
+        }
+    }
+    result
+}
 fn agent_role(c:&RunnerCommand)->&str { c.agent_spec.as_ref().map(|s|s.role.as_str()).filter(|s|!s.is_empty()).unwrap_or("Implementer") }
 fn phase_label(c:&RunnerCommand)->&'static str {
     match intent_run_stage(c) {
@@ -121,6 +239,40 @@ fn assign_owners(commands:&BTreeMap<CommandId,RunnerCommand>,entries:&mut [(Comm
         if let Some(boundary)=message.message["id"].as_str().and_then(|id|boundaries.get(id)) {*owner=*boundary;}
         *source=*owner;
     }
+}
+
+pub(crate) fn navigation(app:&mut App,ui:&mut egui::Ui,index:usize,menu:&egui::Response,current:&egui::Response) {
+    let Some(id)=app.tabs[index].intent else{return};
+    let mut commands=app.tabs[index].intent_history.commands.values().cloned().collect::<Vec<_>>();
+    for command in app.tabs[index].phase_commands.values() {
+        if !commands.iter().any(|c|c.id==command.id) {commands.push(command.clone());}
+    }
+    commands.sort_by_key(|c|(c.created_unix_ms,c.id));
+    let mut jump=None;
+    egui::Popup::menu(menu).show(|ui|{
+        for (i,c) in commands.iter().enumerate() {
+            let option=ui.selectable_label(false,format!("{} · {} · {}",phase_label(c),i+1,timestamp(c.created_unix_ms)));
+            #[cfg(test)]
+            ui.data_mut(|d|d.insert_temp(egui::Id::new(("test-intent-section-choice",c.id)),option.rect));
+            if option.clicked() {jump=Some(c.id);ui.close();}
+        }
+        if let Some(before)=app.intent_context_next.get(&id).copied() {
+            if ui.button(crate::tr!("Ältere Abschnitte")).clicked() && app.intent_context_pending.insert(id) {
+                app.backend.intent_context(id,Some(before));
+            }
+        }
+    });
+    #[cfg(test)]
+    ui.data_mut(|d|{
+        d.insert_temp(egui::Id::new("test-intent-jump-menu"),menu.rect);
+        d.insert_temp(egui::Id::new("test-intent-current-step"),current.rect);
+    });
+    if current.clicked() {
+        jump=app.snapshot.as_deref().and_then(|s|app.ticket_for_view(s,id)
+            .and_then(|ticket|crate::tab_activity::current_run(s,ticket))).map(|c|c.id)
+            .or_else(||commands.last().map(|c|c.id));
+    }
+    if let Some(jump)=jump {app.tabs[index].intent_history.jump=Some(jump);}
 }
 
 pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
@@ -151,31 +303,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     let mut commands=state.commands.values().cloned().collect::<Vec<_>>();
     if !commands.is_empty() {app.tabs[index].awaiting_session=false;}
     commands.sort_by_key(|c|(c.created_unix_ms,c.id));
-    let mut jump=None;
-    ui.horizontal(|ui|{
-        let menu=egui::ComboBox::from_id_salt(("intent-jump",id)).selected_text(crate::tr!("Zu Abschnitt springen"))
-            .show_ui(ui,|ui|{
-                for (i,c) in commands.iter().enumerate() {
-                    let option=ui.selectable_label(false,format!("{} · {} · {}",phase_label(c),i+1,timestamp(c.created_unix_ms)));
-                    #[cfg(test)]
-                    ui.data_mut(|d|d.insert_temp(egui::Id::new(("test-intent-section-choice",c.id)),option.rect));
-                    if option.clicked() {jump=Some(c.id);}
-                }
-                if let Some(before)=app.intent_context_next.get(&id).copied() {
-                    if ui.button(crate::tr!("Ältere Abschnitte")).clicked() && app.intent_context_pending.insert(id) {
-                        app.backend.intent_context(id,Some(before));
-                    }
-                }
-            });
-        #[cfg(test)]
-        ui.data_mut(|d|d.insert_temp(egui::Id::new("test-intent-jump-menu"),menu.response.rect));
-        let _=menu;
-        if ui.button(crate::tr!("Aktueller Schritt")).clicked() {
-            jump=commands.last().map(|c|c.id);
-        }
-    });
-    if let Some(target)=jump {
-        state.jump=Some(target);
+    if let Some(target)=state.jump {
         if !app.tabs[index].initialized.contains(&target) && !app.tabs[index].loading.contains_key(&target) {
             let request=app.next_request;app.next_request+=1;
             app.tabs[index].loading.insert(target,(request,ArchiveRead::Latest));
@@ -200,7 +328,26 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     let blocked=design::offline(app.online).or((mode==ComposerMode::Locked).then_some(crate::tr!("Senden ist während Review und Integration gesperrt.")))
         .or((mode==ComposerMode::Answer && question.is_none()).then_some(crate::tr!("Antwort benötigt")));
     let panel=egui::TopBottomPanel::bottom(egui::Id::new(("intent-composer",id))).show_inside(ui,|ui|{
+        let current=crate::tab_activity::current_run(&snapshot,&ticket).or_else(||
+            ticket.execution_command.and_then(|id|snapshot.commands.iter().find(|c|c.id==id)
+                .or_else(||state.commands.get(&id))));
         let mut footer=crate::dialogs::SessionPromptFooter::default();
+        footer.details=app.session_execution_details(current,None,ticket.project_id);
+        footer.status=Some(current.map(|c|(session_status(&snapshot,c).into(),crate::views::pill_status_color(session_status(&snapshot,c))))
+            .unwrap_or_else(||(task_display_status(&snapshot,&ticket).into(),crate::views::intent_wait_color(ticket.status,ticket.state_changed_unix_ms))));
+        if let Some(command)=current.filter(|c|c.state==CommandState::Accepted
+            && !app.session_prompt_pending(index) && app.session_turn_has_ended(index,c,true)
+            && c.agent_progress.as_ref().is_none_or(|p|p.phase!=AgentPhase::Finalizing)
+            && !snapshot.questions.iter().any(|q|q.command_id==c.id && question_blocks_prompt(q))) {
+            use factory_protocol::desktop_reads::TabSessionStatus;
+            let outcome=app.tabs[index].archives.get(&command.id).and_then(|entries|
+                conversation::current_turn_outcome(entries,Some(&app.tabs[index].message_positions)));
+            let status=crate::tab_activity::session_status(match outcome {
+                Some("failed"|"error")=>TabSessionStatus::Failed,
+                Some("interrupted")=>TabSessionStatus::Paused,_=>TabSessionStatus::Done,
+            },app.online);
+            footer.status=status.label.map(|label|(label,status.color));
+        }
         if let Some(q)=question.as_ref() {
             let full=app.tabs[index].question_details.get(&q.id).unwrap_or(q).clone();
             if crate::dialogs::session_question_fields(&full).is_some() {
@@ -216,7 +363,11 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
             app.session_prompts.insert(stable,composer);
         }
         footer.ensure_visible(ui);
-        footer.paint(ticket.status.pill_status()=="working");
+        let active=app.online && app.session_working_for(index,snapshot.questions.iter()
+            .filter(|q|question_blocks_prompt(q) && current.is_some_and(|c|q.command_id==c.id)),current);
+        #[cfg(test)]
+        ui.data_mut(|d|d.insert_temp(egui::Id::new("test-intent-footer-active"),active));
+        footer.paint(active);
     });
     let _=panel;
     let tab=&app.tabs[index];
@@ -234,17 +385,14 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     }
     // Archive identity/position is authoritative within a native execution.
     // Only the execution envelopes and Factory events are ordered by time.
-    let mut attempts=BTreeMap::new();
     for c in commands.iter().filter(|c|tab.initialized.contains(&c.id)||c.state==CommandState::Pending||c.kind!=CommandKind::RunAgent) {
-        let n=attempts.entry(intent_run_stage(c)).or_insert(0);
-        *n+=1;
-        rows.push(Row::Section(c.clone(),*n));
-        for (cmd,m) in entries.iter().filter(|(cmd,_)|*cmd==c.id) {
-            rows.push(Row::Native(conversation::TranscriptRow::Message(*cmd,Arc::clone(m))));
-        }
+        rows.push(Row::Section(c.clone(),0));
         if c.kind!=CommandKind::RunAgent {
             if let Some(result)=tab.execution_details.get(&c.id).and_then(|c|c.result.clone()) {
-                rows.push(Row::Result(c.id,result,c.created_unix_ms));
+                let at=factory_protocol::intent_history::completion_time(state.events.values(),c.id,c.state)
+                    .or_else(||commands.iter().skip_while(|next|next.id!=c.id).nth(1).map(|next|next.created_unix_ms))
+                    .unwrap_or(u64::MAX);
+                rows.push(Row::Result(c.id,result,at));
             }
         }
     }
@@ -261,41 +409,42 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     }
     for request in app.settings.pending.iter().filter(|r|r.server==app.server && r.path==format!("/v1/tasks/{id}/inputs")) {
         if let Ok(request_id)=serde_json::from_value::<RequestId>(request.body["request_id"].clone()) {
-            if !state.inputs.values().any(|i|i.request_id==request_id) {
+            if !state.inputs.values().any(|i|i.request_id==request_id)
+                && !native_positions.contains_key(&factory_protocol::queued_prompt_message_id(request_id)) {
                 if let Some(prompt)=conversation::SubmittedPrompt::from_request(&request.body) {rows.push(Row::Pending(request_id,prompt));}
             }
         }
     }
-    // Stable sort leaves native order untouched within its execution.
-    let envelope=|row:&Row|match row {
-        Row::Order(t)=>(t.created_unix_ms,0,0),
-        Row::Section(c,n)=>(c.created_unix_ms,1,*n as u64),
-        Row::Native(conversation::TranscriptRow::Message(cmd,m))=>(state.commands.get(cmd).map_or(0,|c|c.created_unix_ms),2,
-            native_positions.get(m.message["id"].as_str().unwrap_or_default()).map_or(m.sequence,|(_,n)|*n)*2),
-        Row::Native(_)=>(u64::MAX,0,0),Row::Event(e)=>(e.created_unix_ms,3,e.sequence),
-        Row::Input(i,false)=>native_positions.get(&factory_protocol::queued_prompt_message_id(i.request_id))
-            .map(|(cmd,n)|(state.commands.get(cmd).map_or(0,|c|c.created_unix_ms),2,*n*2+1)).unwrap_or((i.accepted_unix_ms,4,i.sequence)),
-        Row::Input(i,true)=>(i.accepted_unix_ms,4,i.sequence),
-        Row::Pending(_,_) => (u64::MAX,5,0),
-        Row::Result(_,_,at)=>(*at,3,0),
-        Row::Gap(c)=>(c.created_unix_ms,1,0),
-    };
-    rows.sort_by_key(envelope);
+    let sources=state.commands.keys().copied().collect();
+    let native=conversation::transcript_rows_for_sources(entries,Some(&snapshot),app.tabs[index].root,None,
+        &app.tabs[index].question_details,Some(&sources));
+    let rows=merge_rows(native,rows);
+    let native=rows.iter().filter_map(|row|if let Row::Native(row)=row {Some(row.clone())}else{None}).collect::<Vec<_>>();
+    // Archive identity anchors the reader; revisions invalidate measured row
+    // heights independently. A streaming revision must not create a new row.
+    let native_revision=egui::util::hash(&native.iter().map(|row|match row {
+        conversation::TranscriptRow::Message(_,message)=>(0,message.sequence,message.sample_revision),
+        conversation::TranscriptRow::Question(question)=>(1,question.update_seq.0,0),
+        conversation::TranscriptRow::Factory(_)=>(2,0,0),
+    }).collect::<Vec<_>>());
+    let rows=document_rows(&rows,&native,&snapshot);
     let follow=app.tabs[index].follow && state.jump.is_none();
     let history_changed=app.tabs[index].history_prepended;
     app.tabs[index].history_prepended=false;
-    let layout=rows.iter().map(Row::key).collect::<Vec<_>>();
+    let layout=rows.iter().map(DocumentRow::key).collect::<Vec<_>>();
     let passive=ui.input(|i|i.smooth_scroll_delta==egui::Vec2::ZERO && i.raw_scroll_delta==egui::Vec2::ZERO && !i.pointer.any_down());
-    let prior=if !follow && passive && (history_changed || layout!=state.layout || state.revision!=state.observed_revision) {state.anchor}else{None};
+    let prior=if !follow && passive && (history_changed || layout!=state.layout || state.revision!=state.observed_revision
+        || native_revision!=state.native_revision) {state.anchor}else{None};
     state.layout=layout;
     state.observed_revision=state.revision;
+    state.native_revision=native_revision;
     let target=state.jump.filter(|id|state.commands.get(id).is_some_and(|c|
         c.kind!=CommandKind::RunAgent || app.tabs[index].initialized.contains(id)))
         .map(|c|egui::Id::new(("intent-section",c)));
     let mut next_anchor=None;
     let mut jumped=false;
     let list_key=format!("intent-history/{id}");
-    let mut list=app.take_list(&list_key,egui::util::hash(&state.layout));
+    let mut list=app.take_list(&list_key,egui::util::hash(&(&state.layout,state.revision,state.native_revision)));
     let selection_id=ui.make_persistent_id(("intent-selection",id));
     let mut selection=conversation::TranscriptSelection::load(ui,selection_id);
     let mut selection_delta=0.;
@@ -308,13 +457,22 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
             conversation::transcript_surface(ui,visible,retained,|ui|{
             let restoration=prior.or_else(||target.map(|key|(key,0.)));
             if let Some((key,y))=restoration {
-                if let Some(position)=rows.iter().position(|row|row.key()==key) {
+                if let Some(position)=rows.iter().position(|row|row.contains_anchor(key)) {
                     let start=ui.next_widget_position().y;
                     let mut measure=ui.new_child(egui::UiBuilder::new().id_salt("intent-measure"));
                     measure.set_invisible();
                     let origin=measure.next_widget_position().y;
                     for row in &rows[..position] {row.show(&mut measure,app);}
-                    let delta=visible.top()+y-(start+measure.next_widget_position().y-origin);
+                    let mut anchor_top=start+measure.next_widget_position().y-origin;
+                    if let DocumentRow::Native(row)=&rows[position] {
+                        if row.anchor_key(false)!=key {
+                            rows[position].show(&mut measure,app);
+                            if let Some(rect)=row.expanded_anchor_rect(&measure,key) {
+                                anchor_top=start+rect.top()-origin;
+                            }
+                        }
+                    }
+                    let delta=visible.top()+y-anchor_top;
                     if delta.abs()>0.5 {
                         ui.scroll_with_delta_animation(egui::vec2(0.,delta),egui::style::ScrollAnimation::none());
                         ui.ctx().request_discard("preserve Intent history anchor");
@@ -325,10 +483,9 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
             list.list.ui_custom_layout(ui,rows.len(),|ui,index|{
                 let row=&rows[index];
                 let top=ui.next_widget_position().y;
-                let key=row.key();
                 row.show(ui,app);
                 let bottom=ui.next_widget_position().y;
-                if next_anchor.is_none() && bottom>visible.top() && top<visible.bottom() {next_anchor=Some((key,top-visible.top()));}
+                if next_anchor.is_none() && bottom>visible.top() && top<visible.bottom() {next_anchor=Some(row.anchor(ui,top,visible));}
                 1
             });
             if selection_delta!=0. {ui.scroll_with_delta(egui::vec2(0.,-selection_delta));}
@@ -398,6 +555,228 @@ mod tests {
     fn message(id:&str,sequence:u64,text:&str)->Arc<ArchivedMessage> {
         Arc::new(ArchivedMessage {sequence,sample_revision:1,captured_unix_ms:sequence,
             message:json!({"id":id,"type":"assistant","text":text,"time":{"created":1000-sequence.min(999)}})})
+    }
+
+    fn native(command:CommandId,id:&str,time:u64)->conversation::TranscriptRow {
+        let mut m=message(id,time,id);
+        Arc::make_mut(&mut m).message["time"]["created"]=json!(time);
+        conversation::TranscriptRow::Message(command,m)
+    }
+    fn event(sequence:u64,time:u64,command:CommandId)->Row {
+        Row::Event(TaskHistoryEntry {sequence,created_unix_ms:time,message:sequence.to_string(),
+            level:factory_protocol::TaskHistoryLevel::Info,log:None,command_id:Some(command),factory_order:None})
+    }
+    fn labels(rows:&[Row])->Vec<String> {rows.iter().map(|row|match row {
+        Row::Native(conversation::TranscriptRow::Message(_,m))=>m.message["id"].as_str().unwrap().into(),
+        Row::Section(c,_)=>format!("section/{}",c.id),
+        Row::Event(e)=>format!("event/{}",e.sequence),
+        Row::Input(_,true)=>"input".into(),Row::Input(_,false)=>"receipt".into(),
+        Row::Result(_,_,_)=>"result".into(),_=>"other".into(),
+    }).collect()}
+
+    #[test]
+    fn causal_facts_split_executions_not_their_authoritative_native_order() {
+        let (app,_,root)=setup();
+        let first=app.tabs[0].intent_history.commands[&root].clone();
+        let mut second=first.clone();second.id=CommandId::new();
+        let native=vec![native(root,"a",100),native(root,"b",300),
+            native(second.id,"c",200),native(second.id,"d",500)];
+        let rows=merge_rows(native,vec![Row::Section(first,1),Row::Section(second.clone(),2),
+            event(10,250,root),event(2,250,root)]);
+        assert_eq!(labels(&rows),vec![format!("section/{root}"),"a".into(),"event/2".into(),"event/10".into(),
+            "b".into(),format!("section/{}",second.id),"c".into(),"d".into()]);
+    }
+
+    #[test]
+    fn accepted_input_is_replaced_in_the_same_gap_and_keeps_its_anchor() {
+        let (_,_,root)=setup();
+        let input=Input {sequence:1,request_id:RequestId::new(),command_id:Some(root),accepted_unix_ms:150,
+            delivered_unix_ms:Some(200),processed_unix_ms:None,prompt:"followup".into(),attachments:vec![]};
+        let request_id=factory_protocol::queued_prompt_message_id(input.request_id);
+        let pending=merge_rows(vec![native(root,"before",100),native(root,"answer",300)],vec![Row::Input(input.clone(),true)]);
+        let archived=merge_rows(vec![native(root,"before",100),native(root,&request_id,200),native(root,"answer",300)],
+            vec![Row::Input(input.clone(),false)]);
+        assert_eq!(labels(&pending),["before","input","answer"]);
+        assert_eq!(labels(&archived),["before",request_id.as_str(),"receipt","answer"]);
+        assert_eq!(pending[1].key(),archived[1].key());
+        assert_ne!(archived[1].key(),archived[2].key());
+    }
+
+    #[test]
+    fn native_parent_identity_anchors_an_input_even_when_the_answer_clock_is_older() {
+        let (_,_,root)=setup();
+        let input=Input {sequence:1,request_id:RequestId::new(),command_id:Some(root),accepted_unix_ms:200,
+            delivered_unix_ms:None,processed_unix_ms:None,prompt:"followup".into(),attachments:vec![]};
+        let conversation::TranscriptRow::Message(_,mut answer)=native(root,"answer",100) else {unreachable!()};
+        Arc::make_mut(&mut answer).message["parentID"]=json!(factory_protocol::queued_prompt_message_id(input.request_id));
+        let rows=merge_rows(vec![native(root,"before",50),conversation::TranscriptRow::Message(root,answer)],vec![Row::Input(input,true)]);
+        assert_eq!(labels(&rows),["before","input","answer"]);
+    }
+
+    #[test]
+    fn an_archive_arriving_before_the_input_receipt_already_replaces_the_pending_prompt() {
+        let (mut app,intent,root)=setup();
+        let request=RequestId::new();
+        app.write("input","POST",format!("/v1/tasks/{intent}/inputs"),
+            json!({"request_id":request,"prompt":"Unique followup","images":[],"files":[],"delivery":"steer"}));
+        let mut archived=message(&factory_protocol::queued_prompt_message_id(request),1,"");
+        Arc::make_mut(&mut archived).message=json!({"id":factory_protocol::queued_prompt_message_id(request),
+            "type":"user","text":"Unique followup"});
+        app.tabs[0].archives.get_mut(&root).unwrap().push(archived);
+        for _ in 0..3 {draw(&mut app,vec![]);}
+        let text=draw(&mut app,vec![]);
+        assert_eq!(text.iter().filter(|text|text.as_str()=="Unique followup").count(),1,"{text:?}");
+        let keys=&app.tabs[0].intent_history.layout;
+        assert_eq!(keys.len(),keys.iter().collect::<std::collections::HashSet<_>>().len());
+    }
+
+    #[test]
+    fn shared_projection_groups_tools_and_keeps_the_handoff_after_the_answer() {
+        let (mut app,_,root)=setup();
+        let mut question=crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
+        question.command_id=root;
+        question.external.kind=QuestionKind::Permission;
+        question.external.payload=json!({"action":"factory_handoff",
+            "source":{"type":"tool","id":"handoff-call","messageID":"handoff-message"}});
+        question.state=QuestionState::Answered;
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).questions=vec![question];
+        let mut tool=message("handoff-message",1,"");
+        Arc::make_mut(&mut tool).message=json!({"id":"handoff-message","type":"assistant","content":[
+            {"type":"tool","id":"read-call","name":"read","state":{"status":"completed","input":{"path":"README.md"},"output":"read output"}},
+            {"type":"tool","id":"handoff-call","name":"factory_handoff","state":{"status":"completed","input":{},"output":"Requested"}}]});
+        let snapshot=app.snapshot.as_deref().unwrap();
+        let sources=std::collections::BTreeSet::from([root]);
+        let native=conversation::transcript_rows_for_sources(vec![(root,tool),(root,message("final",2,"Final answer"))],
+            Some(snapshot),root,None,&BTreeMap::new(),Some(&sources));
+        assert!(matches!(native.as_slice(),[conversation::TranscriptRow::Message(..),
+            conversation::TranscriptRow::Message(..),conversation::TranscriptRow::Question(_)]));
+        let rows=merge_rows(native,vec![]);
+        let span=rows.iter().filter_map(|row|if let Row::Native(row)=row {Some(row.clone())}else{None}).collect::<Vec<_>>();
+        let projected=document_rows(&rows,&span,snapshot);
+        assert!(matches!(&projected[0],DocumentRow::Native(conversation::DisplayRow::Activity(items)) if items.len()==2));
+        assert!(matches!(projected.last(),Some(DocumentRow::Native(conversation::DisplayRow::Original(conversation::TranscriptRow::Question(_))))));
+    }
+
+    #[test]
+    fn deterministic_result_follows_its_completion_event_not_its_dispatch_clock() {
+        let (_,_,root)=setup();
+        let rows=merge_rows(vec![native(root,"before",100),native(root,"after",400)],vec![
+            event(1,300,root),Row::Result(CommandId::new(),CommandOutput::TargetGit {git_summary:"done".into(),git_succeeded:true},300)]);
+        assert_eq!(labels(&rows),["before","event/1","result","after"]);
+    }
+
+    #[test]
+    fn visible_intent_composer_receives_clipboard_across_phase_changes() {
+        let (mut app,intent,_)=setup();
+        for _ in 0..3 {draw(&mut app,vec![]);}
+        let stable=CommandId(intent.0);
+        let target=app.session_prompts[&stable].id;
+        assert_eq!(app.clipboard_image_target(),Some(target));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status=TicketState::Validating;
+        draw(&mut app,vec![]);
+        assert_eq!(app.clipboard_image_target(),None);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status=TicketState::InProgress;
+        draw(&mut app,vec![]);
+        assert_eq!(app.clipboard_image_target(),Some(target));
+        app.active_tab=0;
+        assert_eq!(app.clipboard_image_target(),None);
+    }
+
+    #[test]
+    fn a_visible_question_composer_uses_its_current_execution_root_for_native_images() {
+        let (mut app,_,root)=setup();
+        let mut question=crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
+        let mut command=app.tabs[0].intent_history.commands[&root].clone();
+        command.id=CommandId::new();
+        question.command_id=command.id;
+        app.tabs[0].intent_history.commands.insert(command.id,command.clone());
+        app.question_attachment_target=Some((command.session_root(),question.id));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).questions=vec![question.clone()];
+        assert!(matches!(app.native_attachment_target(),Some(crate::backend::AttachmentTarget::Question(id)) if id==question.id));
+        app.question_attachment_target=Some((root,question.id));
+        assert!(app.native_attachment_target().is_none(),"a previous phase is not the visible question composer");
+    }
+
+    #[test]
+    fn navigation_actions_are_beside_the_header_status_not_above_the_history() {
+        let (mut app,_,_)=setup();
+        for _ in 0..3 {draw(&mut app,vec![]);}
+        let ctx=app.backend.context();
+        let rect=|name|ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(name))).unwrap();
+        let pill=rect("test-intent-title-pill");
+        let jump=rect("test-intent-jump-menu");
+        let current=rect("test-intent-current-step");
+        assert!(jump.left()>=pill.right());
+        assert!(current.left()>=jump.right());
+        assert!((jump.center().y-pill.center().y).abs()<4.);
+    }
+
+    #[test]
+    fn footer_uses_the_current_execution_model_runner_and_native_completion() {
+        let (mut app,_,root)=setup();
+        let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let mut next=s.commands[0].clone();
+        next.id=CommandId::new();
+        let profile=&mut next.agent_spec.as_mut().unwrap().profile;
+        profile.model_id="Current-model".into();
+        profile.provider_id="Current-provider".into();
+        s.commands.push(next.clone());
+        s.tickets[0].execution_command=Some(next.id);
+        app.tabs[0].phase_commands.insert(next.id,next.clone());
+        app.tabs[0].initialized.insert(next.id);
+        app.tabs[0].archives.insert(next.id,vec![]);
+        for _ in 0..3 {draw(&mut app,vec![]);}
+        let text=draw(&mut app,vec![]);
+        assert!(text.iter().any(|t|t.contains("Current-model / Current-provider · Test-Runner")),"{text:?}");
+        let active=||app.backend.context().data(|d|d.get_temp::<bool>(egui::Id::new("test-intent-footer-active"))).unwrap();
+        assert!(active(),"the current execution, not the original session {root}, is running");
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.retain(|command|command.id!=next.id);
+        draw(&mut app,vec![]);
+        assert!(app.backend.context().data(|d|d.get_temp::<bool>(egui::Id::new("test-intent-footer-active"))).unwrap(),
+            "a compact snapshot does not discard the loaded current execution context");
+        let mut ended=message("idle",5,"");
+        Arc::make_mut(&mut ended).message=json!({"id":"idle","type":"idle","outcome":"succeeded"});
+        app.tabs[0].archives.get_mut(&next.id).unwrap().push(ended);
+        let text=draw(&mut app,vec![]);
+        assert!(text.iter().any(|t|t.starts_with(crate::tr!("Abgeschlossen")) && t.contains("Current-model / Current-provider")));
+        assert!(!app.backend.context().data(|d|d.get_temp::<bool>(egui::Id::new("test-intent-footer-active"))).unwrap());
+        app.tabs[0].selected_execution=Some(root);
+        let intent=app.tabs[0].intent.unwrap();
+        app.write("input","POST",format!("/v1/tasks/{intent}/inputs"),
+            json!({"request_id":RequestId::new(),"prompt":"Followup","images":[],"files":[],"delivery":"steer"}));
+        draw(&mut app,vec![]);
+        assert!(app.backend.context().data(|d|d.get_temp::<bool>(egui::Id::new("test-intent-footer-active"))).unwrap(),
+            "submission starts the dots immediately, independently of a historical section selection");
+    }
+
+    #[test]
+    fn compact_header_keeps_navigation_before_acceptance_in_both_languages() {
+        for language in [crate::i18n::Language::German,crate::i18n::Language::English] {
+            crate::i18n::set_language(language);
+            for width in [320.,550.,1000.] {
+                let ctx=egui::Context::default();
+                crate::app::configure_style(&ctx);
+                let _=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(width,180.))),..Default::default()},|ctx|{
+                    egui::CentralPanel::default().show(ctx,|ui|{
+                        let ([more,current,jump],accept)=design::intent_history_content_header(ui,"Long Intent title that must elide",[
+                            (egui_phosphor::regular::DOTS_THREE,crate::tr!("Statistik"),None),
+                            (egui_phosphor::regular::ARROW_DOWN,crate::tr!("Aktueller Schritt"),None),
+                            (egui_phosphor::regular::LIST,crate::tr!("Zu Abschnitt springen"),None)],
+                            Some((crate::tr!("Warten auf Abnahme"),crate::app::PURPLE)),
+                            Some((egui_phosphor::regular::CHECK,crate::tr!("Abgeschlossen"),None)));
+                        let pill=ui.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title-pill"))).unwrap();
+                        let accept=accept.unwrap();
+                        assert!(pill.right()<=jump.rect.left());
+                        assert!(jump.rect.right()<=current.rect.left());
+                        assert!(current.rect.right()<=accept.rect.left());
+                        assert!(accept.rect.right()<=more.rect.left());
+                        assert!(more.rect.right()<=width);
+                        assert!((pill.center().y-jump.rect.center().y).abs()<4.);
+                    });
+                });
+            }
+        }
+        crate::i18n::set_language(crate::i18n::Language::German);
     }
 
     #[test]
@@ -514,6 +893,76 @@ mod tests {
         assert_eq!(tail.0,prior.0);
         assert!((tail.1-prior.1).abs()<2.);
         assert!(!app.tabs[0].follow);
+    }
+
+    #[test]
+    fn prepending_tools_preserves_the_visible_call_inside_an_expanded_shared_group() {
+        let (mut app,_,root)=setup();
+        let tool=|id:&str,sequence|Arc::new(ArchivedMessage {sequence,sample_revision:1,captured_unix_ms:sequence,
+            message:json!({"id":id,"type":"assistant","content":[{"type":"tool","id":format!("call-{id}"),"name":"read",
+                "state":{"status":"completed","input":{"path":id},"output":"Full native tool output"}}]})});
+        for n in 1..=30 {
+            let id=format!("tool-{n}");
+            app.tabs[0].message_positions.insert(id.clone(),100+n);
+            app.tabs[0].archives.get_mut(&root).unwrap().push(tool(&id,n));
+        }
+        for _ in 0..3 {draw(&mut app,vec![]);}
+        let ctx=app.backend.context().clone();
+        let frame=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1360.,900.))),..Default::default()},|ctx|app.draw_shell(ctx));
+        let group=frame.shapes.iter().find_map(|shape|match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text().starts_with("+ ")=>
+                Some(egui::Rect::from_min_size(text.pos,text.galley.size())),_=>None,
+        }).expect("shared collapsed tool group");
+        draw(&mut app,crate::tests::click_events(group.center()));
+        for _ in 0..4 {draw(&mut app,vec![]);}
+        let (scroll,_,_)=ctx.data(|d|d.get_temp::<(egui::Id,egui::Rect,f32)>(egui::Id::new("test-intent-history-scroll"))).unwrap();
+        let mut saved=egui::scroll_area::State::load(&ctx,scroll).unwrap();
+        saved.offset.y=800.;
+        saved.store(&ctx,scroll);
+        app.tabs[0].follow=false;
+        for _ in 0..5 {draw(&mut app,vec![]);}
+        let prior=app.tabs[0].intent_history.anchor.unwrap();
+        for n in 1..=5 {
+            let id=format!("older-tool-{n}");
+            app.tabs[0].message_positions.insert(id.clone(),n);
+            app.tabs[0].archives.get_mut(&root).unwrap().push(tool(&id,100+n));
+        }
+        app.tabs[0].history_prepended=true;
+        for _ in 0..8 {draw(&mut app,vec![]);}
+        let after=app.tabs[0].intent_history.anchor.unwrap();
+        assert_eq!(prior.0,after.0);
+        assert!((prior.1-after.1).abs()<2.,"before={prior:?} after={after:?}");
+    }
+
+    #[test]
+    fn a_revised_message_above_the_viewport_preserves_native_identity_order_and_scroll() {
+        let (mut app,_,root)=setup();
+        for n in 1..=80 {
+            let id=format!("native-{n}");
+            app.tabs[0].message_positions.insert(id.clone(),n);
+            app.tabs[0].archives.get_mut(&root).unwrap().push(message(&id,n,&format!("Original {n}")));
+        }
+        for _ in 0..4 {draw(&mut app,vec![]);}
+        let ctx=app.backend.context().clone();
+        let (scroll,_,_)=ctx.data(|d|d.get_temp::<(egui::Id,egui::Rect,f32)>(egui::Id::new("test-intent-history-scroll"))).unwrap();
+        let mut saved=egui::scroll_area::State::load(&ctx,scroll).unwrap();
+        saved.offset.y=800.;
+        saved.store(&ctx,scroll);
+        app.tabs[0].follow=false;
+        for _ in 0..5 {draw(&mut app,vec![]);}
+        let prior=app.tabs[0].intent_history.anchor.unwrap();
+        let order=app.tabs[0].intent_history.layout.clone();
+        let entry=&mut app.tabs[0].archives.get_mut(&root).unwrap()[0];
+        let revision=Arc::make_mut(entry);
+        revision.sample_revision+=1;
+        revision.message["text"]=json!("Revised native output\n\n".repeat(25));
+        for _ in 0..8 {draw(&mut app,vec![]);}
+        let after=app.tabs[0].intent_history.anchor.unwrap();
+        assert_eq!(app.tabs[0].intent_history.layout,order);
+        assert_eq!(prior.0,after.0);
+        assert!((prior.1-after.1).abs()<2.,"before={prior:?} after={after:?}");
+        let (_,_,offset)=ctx.data(|d|d.get_temp::<(egui::Id,egui::Rect,f32)>(egui::Id::new("test-intent-history-scroll"))).unwrap();
+        assert!(offset>900.,"the revised prefix changed height, rather than only its text");
     }
 
     #[test]

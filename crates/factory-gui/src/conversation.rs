@@ -309,7 +309,16 @@ fn message_identity(entry: &ArchivedMessage) -> (Option<&str>,u64) {
 }
 
 impl DisplayRow<'_> {
-    fn contains_anchor(&self, key: egui::Id, versions: bool) -> bool {
+    /// Original native row containing this projected slice/group. External
+    /// document facts can separate groups without resetting turn processing.
+    pub(crate) fn source_key(&self) -> egui::Id {
+        match self {
+            Self::Original(_) => self.anchor_key(false),
+            Self::MessageSlice(_, entry, _, _) => egui::Id::new(("message",message_identity(entry))),
+            Self::Activity(items) => egui::Id::new(("message",message_identity(items[0].entry))),
+        }
+    }
+    pub(crate) fn contains_anchor(&self, key: egui::Id, versions: bool) -> bool {
         self.anchor_key(versions) == key || matches!(self, Self::Activity(items) if items.iter().any(|item|
             item.expansion_key() == key || egui::Id::new(("activity", message_identity(item.entry), item.part)) == key))
     }
@@ -327,6 +336,12 @@ impl DisplayRow<'_> {
                 egui::Id::new(("activity", message_identity(last.entry), last.part))
             }
         }
+    }
+
+    pub(crate) fn expanded_anchor_rect(&self, ui:&egui::Ui, key:egui::Id)->Option<egui::Rect> {
+        if matches!(self,Self::Activity(items) if items.iter().any(|item|item.expansion_key()==key)) {
+            ui.data(|data|data.get_temp::<egui::Rect>(key.with("rect")))
+        } else {None}
     }
 }
 
@@ -460,6 +475,10 @@ impl ActivityKind {
 /// Coalesce consecutive activity even across native messages, without moving it
 /// across prose, answers, or execution boundaries.
 pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_>> {
+    display_rows_at_boundaries(rows,versions,&BTreeSet::new())
+}
+
+fn display_rows_at_boundaries<'a>(rows: &'a [TranscriptRow], versions: bool, boundaries: &BTreeSet<usize>) -> Vec<DisplayRow<'a>> {
     let completed = completed_activity_turns(rows);
     let mut display = Vec::new();
     let projected_scripts=rows.iter().filter_map(|row| match row {
@@ -474,6 +493,7 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
         }
     }
     for (row_index, row) in rows.iter().enumerate() {
+        if boundaries.contains(&row_index) { flush(&mut display,&mut pending); }
         if let TranscriptRow::Message(command, entry) = row {
             let message = &entry.message;
             if !versions {
@@ -625,7 +645,13 @@ fn background_shell_attribute<'a>(value: &'a Value, name: &str) -> Option<&'a st
 pub fn display_rows_with_execution<'a>(
     rows: &'a [TranscriptRow], versions: bool, snapshot: Option<&factory_protocol::Snapshot>,
 ) -> Vec<DisplayRow<'a>> {
-    let mut display = display_rows(rows, versions);
+    display_rows_with_execution_boundaries(rows,versions,snapshot,&BTreeSet::new())
+}
+
+pub(crate) fn display_rows_with_execution_boundaries<'a>(
+    rows: &'a [TranscriptRow], versions: bool, snapshot: Option<&factory_protocol::Snapshot>, boundaries: &BTreeSet<usize>,
+) -> Vec<DisplayRow<'a>> {
+    let mut display = display_rows_at_boundaries(rows, versions, boundaries);
     let finished: BTreeSet<_> = snapshot.into_iter().flat_map(|snapshot| &snapshot.commands)
         .filter(|command| agent_execution_finished(command)).map(|command| command.id).collect();
     for row in &mut display {
@@ -2341,7 +2367,7 @@ pub(crate) fn restore_history_anchor(ui: &mut egui::Ui, app: &mut App, rows: &[D
     let mut target = rows_top + measure.next_widget_position().y - start;
     if matches!(&rows[index], DisplayRow::Activity(items) if items.iter().any(|item| item.expansion_key() == key)) {
         show_display_row(&mut measure, app, &rows[index], show_versions, false);
-        if let Some(rect) = measure.data(|data| data.get_temp::<egui::Rect>(key.with("rect"))) {
+        if let Some(rect) = rows[index].expanded_anchor_rect(&measure,key) {
             target = rows_top + rect.top() - start;
         }
     }
@@ -6402,6 +6428,12 @@ mod tests {
         assert_eq!(activity_summary(items), crate::tr!("1 Befehl"));
         let TranscriptRow::Message(_, entry) = &rows[0] else { unreachable!() };
         assert_eq!(entry.message, original, "projection preserves all native data");
+        let boundaries=BTreeSet::from([1,2,3]);
+        let separated=display_rows_with_execution_boundaries(&rows,false,None,&boundaries);
+        let DisplayRow::Activity(items)=&separated[0] else {panic!("launch survives external document facts")};
+        assert!(!items[0].running());
+        assert_eq!(tool_status(items[0].background_result.unwrap()),"failed",
+            "Factory boundaries must not reset shared background-shell matching");
     }
 
     #[test]

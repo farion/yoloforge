@@ -1,4 +1,20 @@
 <resources>
+    <string name="intent_jump_section">Jump to section</string>
+    <string name="intent_current_step">Current step</string>
+    <string name="intent_older_sections">Older sections</string>
+    <string name="intent_section_open">Open section</string>
+    <string name="intent_history_order">Order</string>
+    <string name="intent_phase_discussion">Discussion</string>
+    <string name="intent_phase_implementation">Implementation</string>
+    <string name="intent_phase_review">Review</string>
+    <string name="intent_input_queued">Queued</string>
+    <string name="intent_input_delivered">Delivered</string>
+    <string name="intent_input_processed">Processed</string>
+    <string name="intent_prompt_supplement">Add</string>
+    <string name="intent_prompt_interject">Interject</string>
+    <string name="intent_prompt_answer">Answer</string>
+    <string name="intent_prompt_rework">Request rework</string>
+    <string name="intent_prompt_send">Send</string>
     <string name="local_copy_countdown">Local changes – automatic takeover in %1$s, provided no further changes occur.</string>
     <string name="statistics_details_expanded">− Details</string>
     <string name="statistics_details_collapsed">+ Details</string>
@@ -12,6 +28,7 @@
     <string name="prompt_delivery_queue">Send after completion</string>
     <string name="prompt_delivery_steer">Send at next step</string>
     <string name="prompt_delivery_interrupt">Interrupt and send</string>
+    <string name="prompt_delivery_interrupt_now">Interrupt and send immediately</string>
     <string name="prompt_delivery_cancel">Withdraw prompt</string>
     <string name="prompt_mode_queue">After completion</string>
     <string name="prompt_mode_steer">At next step</string>
