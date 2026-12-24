@@ -41839,6 +41839,12 @@
       "protocol.Snapshot": {
         "type": "object",
         "properties": {
+          "runner_names": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
           "project_capacity": {
             "type": "object",
             "additionalProperties": {

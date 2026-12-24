@@ -1,6 +1,14 @@
 use super::*;
 use factory_protocol::RunnerDetails;
 
+pub(super) fn names(db: &Connection) -> Result<std::collections::BTreeMap<RunnerId, String>> {
+    let mut statement = db.prepare("SELECT id,name FROM runner_identities ORDER BY id")?;
+    statement.query_map([], |row| Ok((
+        row.get::<_, String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
+        row.get::<_, String>(1)?,
+    )))?.collect::<pg::Result<_>>().map_err(Into::into)
+}
+
 fn name_taken(tx: &Transaction<'_>, id: RunnerId, name: &str) -> Result<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM runner_identities WHERE NOT removed AND lower(name)=lower($1) AND id<>$2)",

@@ -571,6 +571,9 @@ pub const INTENT_ATTENTION_EVENT: &str = "intent.attention_required";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// Durable display identities, independent of the current heartbeat registry.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub runner_names: std::collections::BTreeMap<RunnerId, String>,
     /// Background scheduler projection; independent of pagination and filters.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub project_capacity: std::collections::BTreeMap<ProjectId, ProjectCapacity>,

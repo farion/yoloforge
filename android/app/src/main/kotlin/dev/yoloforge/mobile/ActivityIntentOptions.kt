@@ -114,8 +114,7 @@ internal fun MainActivity.watchMcps(
 
 internal fun MainActivity.intentRunnerLabel(id: String): String {
     if (id.isEmpty()) return "Auto Runner"
-    val runner = find("runners", id)
-    return if (runner == null) "Nicht verfügbar" else runner.optString("name", "Runner")
+    return IntentFlow(snapshot).runnerName(id) ?: "Nicht verfügbar"
 }
 
 internal fun MainActivity.chooseIntentRunner() {

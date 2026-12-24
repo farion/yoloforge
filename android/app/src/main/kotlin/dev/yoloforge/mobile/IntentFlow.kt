@@ -231,6 +231,10 @@ internal class IntentFlow(snapshot: JSONObject?) {
 
     fun runner(command: JSONObject?): JSONObject? = projectRunner(command)
 
+    fun runnerName(id: String): String? =
+        snapshot.optJSONObject("runner_names")?.optString(id)?.takeIf { it.isNotBlank() }
+            ?: find("runners", id)?.optString("name")?.takeIf { it.isNotBlank() }
+
     fun cardRunnerId(ticket: JSONObject?, assigned: JSONObject?): String =
         projectCardRunnerId(ticket, assigned)
 

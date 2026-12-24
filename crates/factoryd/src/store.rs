@@ -52,6 +52,7 @@ pub struct Store(Arc<pg::Pool>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf
 
 #[derive(Default)]
 pub struct DurableSnapshot {
+    pub runner_names: std::collections::BTreeMap<RunnerId, String>,
     pub intent_archive: Option<std::collections::BTreeMap<ProjectId, IntentArchiveSummary>>,
     pub intent_archive_context: Vec<Ticket>,
     pub project_sync: std::collections::BTreeMap<ProjectId, factory_protocol::project_sync::State>,
@@ -1303,8 +1304,10 @@ impl Store {
         let deferred_manual_turns = manual_sessions::deferred_turns(&tx)?;
         let release_failures = releases::failure_notices(&tx)?;
         let project_sync = project_sync::states(&tx)?;
+        let runner_names = runner_identities::names(&tx)?;
         tx.commit()?;
         Ok(DurableSnapshot {
+            runner_names,
             intent_archive,
             intent_archive_context,
             project_sync,
