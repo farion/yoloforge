@@ -5,6 +5,10 @@ import org.json.JSONObject
 /** Revisions keep their original native turn envelope, even when a later
  * archive repeats the message. Native positions, never message clocks, order it. */
 internal object IntentHistoryProjection {
+    fun replyQuestions(commands: Set<String>, questions: List<JSONObject>): List<JSONObject> =
+        questions.filter { it.optString("command_id") in commands &&
+            (OpenCodeQuestion.isOpen(it) || IntentFlow.answerQueued(it)) }
+
     fun inputContent(input: JSONObject): SubmittedPromptContent {
         val attachments = input.optJSONArray("attachments")?.let { values ->
             (0 until values.length()).map(values::optString)

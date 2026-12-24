@@ -1,0 +1,37 @@
+"""The unified Intent document must use the existing native interaction paths."""
+from pathlib import Path
+import unittest
+
+SOURCES = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yoloforge/mobile"
+
+
+class IntentHistoryInteractionsTest(unittest.TestCase):
+    def test_native_tool_rows_have_dialog_file_and_live_output_bindings(self):
+        source = (SOURCES / "IntentHistoryController.kt").read_text(encoding="utf-8")
+        render = source.split("internal fun ActivityConversation.renderUnifiedHistory(", 1)[1]
+        native = render.split("val source = c.optString", 1)[1].split("renderer.finish()", 1)[0]
+        for binding in ("expandedTranscriptBlocks", "toolLinks(source)", "fileLinks(source)", ".execution(c)"):
+            self.assertIn(binding, native)
+        self.assertIn("toolOutput?.refresh(owned)", render)
+
+    def test_native_and_generic_forms_use_shared_reply_controls_not_phase_locks(self):
+        source = (SOURCES / "IntentHistoryController.kt").read_text(encoding="utf-8")
+        composer = source.split("internal fun ActivityConversation.updateUnifiedComposer()", 1)[1]
+        composer = composer.split("internal fun ", 1)[0]
+        for binding in ("IntentHistoryProjection.replyQuestions", "resolvedQuestions(flow)",
+                        "updateQuestionTool(flow, openQuestions)", "updateInlineQuestions("):
+            self.assertIn(binding, composer)
+        self.assertNotIn("if (mode == IntentHistoryPolicy.Mode.ANSWER", composer)
+        self.assertIn('else if (openQuestions.isNotEmpty()) "Antwort benötigt"', composer)
+        self.assertIn("if (reply == null) it.action(mode.label, blocked, false)", composer)
+        self.assertLess(composer.index("updateQuestionTool(flow, openQuestions)"),
+                        composer.index("if (reply == null) it.action"))
+        generic = (SOURCES / "ActivityConversationProjection.kt").read_text(encoding="utf-8")
+        helper = generic.split("internal fun ActivityConversation.updateInlineQuestions(", 1)[1]
+        helper = helper.split("internal fun ", 1)[0]
+        for action in ("questionDrafts.forEach", "questions.removeAllViews()", "inlineQuestion(q, questions)"):
+            self.assertIn(action, helper)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -61,29 +61,31 @@ internal fun ActivityConversation.updateUnifiedComposer() {
             } ?: "/v1/tasks/$id/inputs"
             else -> "/v1/tasks/$id/inputs"
         }
-        val blocked = if (!online) "Keine Verbindung zur Factory." else when (mode) {
+        val flow = IntentFlow(snapshot)
+        val openQuestions = IntentHistoryProjection.replyQuestions(state.commands.keys, resolvedQuestions(flow))
+            .toMutableList()
+        val blocked = if (!online) "Keine Verbindung zur Factory."
+        else if (openQuestions.isNotEmpty()) "Antwort benötigt" else when (mode) {
             IntentHistoryPolicy.Mode.LOCKED -> "Senden ist während Review und Integration gesperrt."
             IntentHistoryPolicy.Mode.ANSWER -> "Antwort benötigt"
             else -> sessionWriteBlocker()
         }
         // The draft key belongs to the Intent, not the current native session.
         updateEditor("/v1/tasks/$id/inputs", path, blocked)
+        // Native question identities remain the normal reply controller's input.
+        val clarifications = flow.intentClarifications(intent)
+        if (openQuestions.any { OpenCodeQuestion.from(it) != null } || reply != null) {
+            updateQuestionTool(flow, openQuestions)
+        }
+        updateInlineQuestions((openQuestions.filter { OpenCodeQuestion.from(it) == null } + clarifications)
+            .distinctBy { it.optString("id") })
         editor?.let {
             it.intentSession = true
             it.intentImplementation = mode == IntentHistoryPolicy.Mode.INTERJECT
             it.intentLabel = mode.label
             it.intentMode = mode
             it.intentInput = path.endsWith("/inputs")
-            it.action(mode.label, blocked, false)
-        }
-        val questions = IntentFlow(snapshot).intentClarifications(intent)
-        // Native question identities remain the normal reply controller's input.
-        if (mode == IntentHistoryPolicy.Mode.ANSWER || reply != null) {
-            updateQuestionTool(IntentFlow(snapshot), displayedQuestions.orEmpty().filter {
-                MainActivity.questionOpen(it) || IntentFlow.answerQueued(it)
-            }.toMutableList())
-        } else if (questions.isNotEmpty()) {
-            for (question in questions) inlineQuestion(question, replyControls)
+            if (reply == null) it.action(mode.label, blocked, false)
         }
         updateActivityFooter()
     }
@@ -176,6 +178,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         state.restoring = true
         messages.removeAllViews()
         val owned = IntentHistoryProjection.ownedMessages(state.commands, page.messages())
+        toolOutput?.refresh(owned)
         state.navigation?.let { info?.removeView(it) }
         val nav = android.widget.Button(this).apply {
             text = "Zu Abschnitt springen"
@@ -249,7 +252,9 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                     messages.addView(open)
                     continue
                 }
-                val renderer = OpenCodeTranscript(messages)
+                val source = c.optString("id")
+                val renderer = OpenCodeTranscript(messages, IntentFlow.spec(c), expandedTranscriptBlocks,
+                    Consumer { previewArchiveImage(it) }, false, toolLinks(source), fileLinks(source)).execution(c)
                 for (m in block.native.orEmpty()) {
                     renderer.append(m.value(), m.value().optString("id"), emptyList(), page.prompts()[m.value().optString("id")])
                     state.inputs.values.find { "msg_factory_queue_" + it.optString("request_id").replace("-", "") == m.value().optString("id") }?.let {

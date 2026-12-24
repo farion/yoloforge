@@ -14517,6 +14517,49 @@ fn opencode_selects_past_both_viewport_edges_without_drag_scrolling_inside() {
 }
 
 #[test]
+fn opencode_tool_calls_open_details_from_the_expanded_transcript() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let root = snapshot.commands[0].id;
+    snapshot.commands[0].state = CommandState::Succeeded;
+    app.open_session(app.settings.project.unwrap(), root);
+    app.tabs[0].archives.insert(root, vec![Arc::new(ArchivedMessage {
+        sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+        message: json!({"id":"tools","type":"assistant","content":(1..=30).map(|i| json!({
+            "type":"tool","callId":format!("call-{i}"),"name":"bash","state":{"status":"completed",
+                "input":{"command":format!("command-{i}")},"output":format!("detailed output {i}")}
+        })).collect::<Vec<_>>()}),
+    })]);
+    let ctx = app.backend.context().clone();
+    let render = |app: &mut App, events| ctx.run(egui::RawInput {
+        events,
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 720.0))),
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let text_rect = |output: &egui::FullOutput, suffix: &str| output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.text().ends_with(suffix) =>
+            Some(text.galley.rect.translate(text.pos.to_vec2())),
+        _ => None,
+    });
+    render(&mut app, vec![]);
+    let collapsed = render(&mut app, vec![]);
+    let header = text_rect(&collapsed, "+ 30 Befehle").expect("collapsed group").center();
+    render(&mut app, click_events(header));
+    render(&mut app, vec![]);
+    let expanded = render(&mut app, vec![]);
+    let call = text_rect(&expanded, "bash command-30").expect("last tool row").center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: call, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+    };
+    render(&mut app, vec![egui::Event::PointerMoved(call)]);
+    render(&mut app, vec![press(true)]);
+    render(&mut app, vec![press(false)]);
+    let details = render(&mut app, vec![]);
+    assert!(text_rect(&details, "detailed output 30").is_some(), "click must open the selected call's detail dialog");
+}
+
+#[test]
 fn opening_opencode_activity_reveals_its_end_without_jumping_to_the_latest_message() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
