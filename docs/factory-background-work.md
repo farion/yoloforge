@@ -43,6 +43,32 @@ Warnungen werden nicht nur ausgeblendet.
 6. Runner-Löschbestätigungen speichern nur ihre Bestätigung. Sie führen keine
    historische Suche oder anschließende Bereinigung im HTTP-Request aus.
 
+## Weitere entfernte Arbeit
+
+- Token-Zähler rekonstruieren nicht mehr bei reinen Command-/Frage-Statusmeldungen
+  oder Statistik-Veröffentlichungen sämtliche historischen Zuordnungen.
+  Eigentümer, Prompt-Identitäten und Command-Zuordnungen werden im vorhandenen
+  flüchtigen Cache wiederverwendet; unbekannte Ereignisarten bleiben vorsichtshalber
+  invalidierend. Archivkorrekturen behalten ihre dauerhafte Dirty-Queue.
+- Eine leere Statistik-Outbox fordert nicht mehr jede Sekunde die globale
+  Workflow-Schreibsperre an. Nur vorhandene Benachrichtigungen gehen in den
+  unveränderten transaktionalen Zustellpfad.
+- Ein Runner-Löschauftrag führt keinen vollständigen `VACUUM` mehr aus.
+  Alle Journal-Verbindungen löschen freigegebene Zellen mit `secure_delete=ON`.
+  Danach wird das WAL ohne Wartezeit zurückgesetzt. Solange ein aktiver Leser
+  alte WAL-Seiten festhält, bleibt die Löschbestätigung ausstehend; der Runner
+  wartet dafür weder auf seine gemeinsame Schreibsperre noch auf den Leser.
+- Runner-Löschung läuft auf der bereits getrennten historischen Wartungsspur,
+  nicht vor Antwortzustellung, Presence und Befehls-Recovery.
+- Meldet ein Runner für einen Löschauftrag ein konkretes Speicher-/Zuordnungsproblem,
+  bleibt der Auftrag sichtbar und wird automatisch alle fünf Minuten erneut
+  geprüft statt unverändert alle fünfzehn Sekunden. Neue und noch nicht
+  fehlgeschlagene Aufträge behalten den bisherigen kurzen Zustellabstand.
+
+Die Übertragung kompakter Statistikmessungen ohne Dateiinhalte wird in
+YOLO-735 bearbeitet. Diese Änderungen sind nicht automatisch im aktuellen
+Main-Arbeitsverzeichnis enthalten und werden hier nicht parallel neu erfunden.
+
 ## Prüfung und Betriebsgrenze
 
 Datenbankfreie Regressionstests sichern die Trennung von Lese-/Schreibphase,

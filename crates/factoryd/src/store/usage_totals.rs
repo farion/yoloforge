@@ -20,7 +20,9 @@ struct Assignments {
 
 // These change execution/interaction status, never immutable command identity
 // or Intent assignment. Unknown/new event kinds conservatively invalidate.
-const STATUS_ONLY_EVENTS: &[&str] = &["command.updated","question.created","question.updated"];
+const STATUS_ONLY_EVENTS: &[&str] = &[
+    "command.updated","question.created","question.updated","statistics.updated",
+];
 
 fn assignment_refresh_required(initialized: bool, changed: bool) -> bool {
     !initialized || changed
@@ -344,6 +346,8 @@ mod tests {
         assert!(!assignment_refresh_required(true,false));
         assert!(assignment_refresh_required(true,true));
         assert!(STATUS_ONLY_EVENTS.contains(&"command.updated"));
+        assert!(STATUS_ONLY_EVENTS.contains(&"statistics.updated"),
+            "Publishing statistics must not trigger a global token ownership rebuild");
         for relevant in ["command.created","ticket.updated","discussion.implement",
             "task.retried","integration.started","a.future.assignment.event"] {
             assert!(!STATUS_ONLY_EVENTS.contains(&relevant),"Do not lose assignment changes: {relevant}");

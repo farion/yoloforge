@@ -76,6 +76,22 @@ class ReadBoundaries(unittest.TestCase):
         self.assertNotIn("archive::backfill(", maintenance)
         self.assertIn("command_maintenance(", maintenance)
         self.assertIn("presence::sync(", maintenance)
+        critical = function("crates/factory-runner/src/main.rs", "command_maintenance")
+        self.assertNotIn("input_purges::step(", critical)
+        cleanup = function("crates/factory-runner/src/input_purges.rs", "compact")
+        self.assertNotIn("VACUUM", cleanup)
+        self.assertNotIn("write_guard", cleanup)
+        self.assertIn("Duration::ZERO", cleanup)
+        self.assertIn("wal_checkpoint(TRUNCATE)", cleanup)
+
+    def test_token_projection_skips_global_work_for_status_only_updates(self):
+        body = function("crates/factoryd/src/store/usage_totals.rs", "refresh_token_totals")
+        skip = body.split("if !reload && dirty.is_empty() {", 1)[1].split("let assignments=if reload", 1)[0]
+        self.assertIn("return Ok(())", skip)
+        self.assertNotIn("samples.clone()", skip)
+        self.assertLess(body.index("if !reload && dirty.is_empty()"),
+                        body.index("tx.prepare(ASSIGNMENTS)"))
+        self.assertIn("sequence>$1 AND sequence<=$2", body)
 
     def test_sync_exports_release_database_before_filesystem_and_coalesce_duplicate_work(self):
         path = "crates/factoryd/src/store/project_sync.rs"

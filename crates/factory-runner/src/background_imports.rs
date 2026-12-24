@@ -1,7 +1,7 @@
 //! Historical imports are optional observation work, not runner maintenance.
 //! They retain their durable cursors but never precede presence, answer delivery
 //! or command recovery. One lane and a retry delay bound their request pressure.
-use crate::{Args, archive, health::Health, journal::Journal, statistics_source};
+use crate::{Args, archive, health::Health, input_purges, journal::Journal, statistics_source};
 use factory_protocol::client::FactoryClient;
 use factory_core::RegistrationId;
 use std::{future::Future, time::Duration};
@@ -33,12 +33,17 @@ pub(crate) fn start(client: FactoryClient, journal: Journal, args: Args,
     let (stop,stopped)=oneshot::channel();
     crate::spawn_maintenance(move || {
         tokio::runtime::Handle::current().block_on(run(stopped, || async {
+            let purge=input_purges::step(&client,&journal,&args,registration).await;
+            let purge_ok=purge.is_ok();
+            if let Err(error)=health.deferred("Original input cleanup",purge) {
+                eprintln!("Original input cleanup deferred: {error:#}");
+            }
             let statistics=statistics_source::step(&client,&journal,&args,registration).await;
             if let Err(error)=&statistics {
                 eprintln!("Statistics source import deferred: {error:#}");
             }
             let archive=archive::backfill(&client,&journal,&args,registration).await;
-            let success=statistics.is_ok() && archive.is_ok();
+            let success=purge_ok && statistics.is_ok() && archive.is_ok();
             if let Err(error)=health.deferred("Session archive import",archive) {
                 // Lease recovery belongs to the heartbeat/command owner. An
                 // optional historical read never tears down the live runner.

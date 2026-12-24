@@ -237,7 +237,7 @@ impl Journal {
         let mut db = Connection::open(path)?;
         predicates::register(&db)?;
         db.busy_timeout(Duration::from_secs(3))?;
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
         let tx = db.transaction()?;
         let version: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         ensure!(version <= SCHEMA_VERSION, "runner journal schema is too new");
@@ -346,7 +346,7 @@ impl Journal {
         let db = Connection::open(&self.path)?;
         predicates::register(&db)?;
         db.busy_timeout(Duration::from_secs(3))?;
-        db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
+        db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
         Ok(Self { db, path: self.path.clone(), lock: self.lock.clone(), work_claims: self.work_claims.clone(), writes: self.writes.clone() })
     }
 

@@ -9,6 +9,19 @@ const NEXT_PURGE_SQL: &str = "SELECT ticket_id,prepared FROM input_purges p WHER
         AND NOT EXISTS(SELECT 1 FROM input_purge_jobs j WHERE j.ticket_id=p.ticket_id AND j.complete=0)))
     ORDER BY checked_ms,rowid LIMIT 1";
 
+// A concrete, already reported storage/identity failure does not improve by
+// repeating the same destructive preflight every fifteen seconds. Keep the job
+// visible and durable, but recheck failed prerequisites at a lower rate.
+const PENDING_RUNNER_JOBS_SQL: &str = "WITH pending AS (
+    SELECT request_id,ticket_id,checked_ms,rowid FROM input_purge_jobs
+    WHERE runner_id=$1 AND complete=0
+      AND checked_ms<=CASE WHEN blocker IS NULL THEN $2::bigint ELSE $3::bigint END
+    ORDER BY checked_ms,rowid LIMIT 10)
+    SELECT p.request_id,p.ticket_id,c.command_id,c.root_command_id,
+        c.ownership_epoch,c.may_have_session
+    FROM pending p LEFT JOIN input_purge_job_commands c ON c.request_id=p.request_id
+    ORDER BY p.checked_ms,p.rowid,c.position";
+
 const NEXT_SCOPED_RECEIPT_SQL: &str = "WITH scoped AS MATERIALIZED (
     SELECT request_id FROM request_scopes WHERE scope_id=ANY($1::text[]))
     SELECT r.rowid,r.id FROM scoped s JOIN requests r ON r.id=s.request_id
@@ -588,6 +601,16 @@ mod tests {
         assert!(EXPAND_SCOPE_SQL.contains("target_command_id=ANY($2::text[])"));
     }
 
+    #[test]
+    fn stateless_blocked_runner_deletions_keep_their_job_and_use_a_slower_recheck() {
+        assert!(PENDING_RUNNER_JOBS_SQL.contains("runner_id=$1 AND complete=0"));
+        assert!(PENDING_RUNNER_JOBS_SQL.contains("CASE WHEN blocker IS NULL THEN $2::bigint ELSE $3::bigint END"));
+        assert!(PENDING_RUNNER_JOBS_SQL.contains("ORDER BY checked_ms,rowid LIMIT 10"));
+        assert!(PENDING_RUNNER_JOBS_SQL.contains("LEFT JOIN input_purge_job_commands"));
+        assert!(!PENDING_RUNNER_JOBS_SQL.contains("UPDATE"));
+        assert!(!PENDING_RUNNER_JOBS_SQL.contains("DELETE"));
+    }
+
     // Compile-only without explicit database test permission.
     #[test]
     fn scoped_shared_session_query_keeps_historical_owners_and_project_boundaries() {
@@ -756,15 +779,9 @@ impl Store {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         // Select the job page first, then fetch its relationships in the same
         // query. No per-job lookups, no JSON, and empty jobs remain visible.
-        let mut stmt = db.prepare("WITH pending AS (
-            SELECT request_id,ticket_id,checked_ms,rowid FROM input_purge_jobs
-            WHERE runner_id=$1 AND complete=0 AND checked_ms<=$2
-            ORDER BY checked_ms,rowid LIMIT 10)
-            SELECT p.request_id,p.ticket_id,c.command_id,c.root_command_id,
-                c.ownership_epoch,c.may_have_session
-            FROM pending p LEFT JOIN input_purge_job_commands c ON c.request_id=p.request_id
-            ORDER BY p.checked_ms,p.rowid,c.position")?;
-        let rows=stmt.query_map(params![runner.to_string(),super::super::unix_ms().saturating_sub(15_000)],
+        let mut stmt = db.prepare(PENDING_RUNNER_JOBS_SQL)?;
+        let now=super::super::unix_ms();
+        let rows=stmt.query_map(params![runner.to_string(),now.saturating_sub(15_000),now.saturating_sub(300_000)],
             |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,
                 r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?,
                 r.get::<_,Option<u64>>(4)?,r.get::<_,Option<bool>>(5)?)))?;

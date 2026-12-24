@@ -147,15 +147,19 @@ async fn discard(journal: &Journal, args: &Args, job: InputPurgeJob) -> Result<(
             save(journal, &receipt)
         })?;
     }
-    // Rewrite free pages and remove the WAL only after durable logical redaction. An
-    // interrupted compaction is retried before acknowledging the server.
+    // Secure deletion overwrites the released cells during the actual scoped
+    // mutation. Only retire its WAL afterwards; never rebuild the entire journal
+    // under the process-wide writer mutex for every deleted Intent.
     tokio::task::block_in_place(|| compact(journal))
 }
 
 fn compact(journal: &Journal) -> Result<()> {
-    let _writer = journal.write_guard()?;
-    journal.db.execute_batch("VACUUM;")?;
-    let busy: u32 = journal.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+    // Do not wait for readers or another lane's writer. An incomplete checkpoint
+    // keeps the deletion receipt pending and is retried on its existing schedule.
+    journal.db.busy_timeout(std::time::Duration::ZERO)?;
+    let result=journal.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get::<_,u32>(0));
+    journal.db.busy_timeout(std::time::Duration::from_secs(3))?;
+    let busy=result?;
     ensure!(busy == 0, "Runner-Journal wird noch gelesen; Leser schließen und Löschung erneut bestätigen lassen");
     Ok(())
 }
@@ -192,8 +196,34 @@ mod tests {
     use serde_json::json;
     use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
 
+    #[test]
+    fn deletion_checkpoint_yields_to_live_readers_without_locking_runner_writes() {
+        let state=tempfile::tempdir().unwrap();
+        let journal=Journal::open(&state.path().join("journal"),"http://factory",RunnerId::new()).unwrap();
+        let maintenance=journal.maintenance_lane().unwrap();
+        assert_eq!(journal.db.query_row("PRAGMA secure_delete",[],|row|row.get::<_,u32>(0)).unwrap(),1);
+        assert_eq!(maintenance.db.query_row("PRAGMA secure_delete",[],|row|row.get::<_,u32>(0)).unwrap(),1);
+        journal.db.execute_batch("CREATE TABLE deletion_probe(value TEXT);
+            INSERT INTO deletion_probe VALUES('keep the live reader');").unwrap();
+        let reader=rusqlite::Connection::open(journal.path()).unwrap();
+        reader.execute_batch("BEGIN").unwrap();
+        let _:String=reader.query_row("SELECT value FROM deletion_probe",[],|row|row.get(0)).unwrap();
+        journal.db.execute("UPDATE deletion_probe SET value=?1",["new committed value"]).unwrap();
+        let foreground=journal.write_guard().unwrap();
+        let started=std::time::Instant::now();
+        assert!(compact(&maintenance).is_err(),"Do not acknowledge deletion while old WAL frames remain pinned");
+        assert!(started.elapsed()<std::time::Duration::from_secs(1),
+            "Cleanup must not wait behind the foreground writer or live reader");
+        drop(foreground);
+        reader.execute_batch("ROLLBACK").unwrap();
+        compact(&maintenance).unwrap();
+        assert_eq!(journal.db.query_row("SELECT value FROM deletion_probe",[],|row|row.get::<_,String>(0)).unwrap(),
+            "new committed value");
+        assert_eq!(maintenance.db.query_row("PRAGMA busy_timeout",[],|row|row.get::<_,u32>(0)).unwrap(),3000);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn original_purge_is_fenced_restart_safe_and_compacts_the_journal() {
+    async fn original_purge_is_fenced_restart_safe_and_erases_inputs_without_rebuilding_the_journal() {
         let state = tempfile::tempdir().unwrap();
         // Cleanup requires the canonical workspace path used in production.
         let work = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();

@@ -245,6 +245,14 @@ impl Store {
     }
 
     pub fn publish_statistics_updates(&self)->Result<usize> {
+        // An empty outbox is the common case. Do not acquire the global workflow
+        // writer every statistics tick just to discover there is nothing to send.
+        {
+            let Some(db)=self.0.try_projection() else {return Ok(0);};
+            let pending:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM statistics_notifications)",
+                [],|row|row.get(0))?;
+            if !pending {return Ok(0);}
+        }
         let Some(mut db)=self.0.try_write().map_err(|_|StoreError::Internal)? else {return Ok(0);};
         let tx=db.transaction()?;
         let notifications=tx.prepare("SELECT scope_kind,scope_id,updated_ms FROM statistics_notifications
@@ -615,6 +623,19 @@ mod tests {
         assert!(publisher.contains("SKIP LOCKED"));
         assert!(!publisher.contains("archive_messages"));
         assert!(!source.contains("SUM(v.amount)"));
+    }
+
+    #[test]
+    fn stateless_empty_statistics_outbox_never_acquires_workflow_writer() {
+        let body=include_str!("statistics.rs").split("pub fn publish_statistics_updates(").nth(1).unwrap()
+            .split("/// Read only").next().unwrap();
+        let (probe,write)=body.split_once("self.0.try_write()").unwrap();
+        assert!(probe.contains("self.0.try_projection()"));
+        assert!(probe.contains("SELECT EXISTS(SELECT 1 FROM statistics_notifications)"));
+        assert!(probe.contains("if !pending {return Ok(0);}"));
+        assert!(!probe.contains("event("));
+        assert!(write.contains("FOR UPDATE SKIP LOCKED"));
+        assert!(write.contains("event(&tx,\"statistics.updated\""));
     }
     #[test]
     fn stateless_statistics_outbox_generations_do_not_reuse_deleted_work_identifiers() {

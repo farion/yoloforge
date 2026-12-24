@@ -421,7 +421,6 @@ async fn command_maintenance(client: &FactoryClient, journal: &Journal, args: &A
             }
         }
     }
-    health.deferred("Original input cleanup", input_purges::step(client, journal, args, registration).await)?;
     health.deferred("Agent session deletion", agent_session_cleanup::step(client, journal, args, registration).await)?;
     let outbox = tokio::task::block_in_place(|| journal.unreported())?;
     // A full page cannot prove that a later failed delivery disappeared.
