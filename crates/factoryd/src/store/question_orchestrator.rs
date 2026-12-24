@@ -544,6 +544,25 @@ fn valid_answer(q: &Question, answer: &serde_json::Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn stateless_yolo720_automation_does_not_queue_the_corrupted_option() {
+        let fixture:serde_json::Value=serde_json::from_str(include_str!(
+            "../../../../shared/question-answer-utf8.json")).unwrap();
+        let question:Question=serde_json::from_value(fixture["question"].clone()).unwrap();
+        let intact=json!({"q0":question.external.payload["fields"][0]["options"][0]["value"]});
+        let summary=json!({"action":"answer","answer":intact,"reason":"Test fixture"}).to_string();
+        let Decision::Answer {answer,..}=serde_json::from_str::<Decision>(&summary).unwrap()
+            else {panic!("Expected answer decision");};
+        assert!(valid_answer(&question,&answer));
+        assert_eq!(answer,intact);
+        assert!(!valid_answer(&question,question.answer.as_ref().unwrap()));
+        // Documented FAQ automation also cannot choose a value for this
+        // custom-enabled question, and thus cannot recode its option.
+        let schema=form_schema(&question).unwrap();
+        let note=json!({"form":schema,"answer":intact}).to_string();
+        assert!(approved_form_answer(&schema,&note).is_none());
+    }
+
     fn question(kind: QuestionKind, payload: serde_json::Value) -> Question {
         Question {
             observed_unix_ms: None,
