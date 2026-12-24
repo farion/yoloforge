@@ -3,19 +3,31 @@ use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 use std::{
     sync::{Arc, Mutex, Weak, atomic::{AtomicU64, Ordering}},
-    time::Duration,
+    time::{Duration,Instant},
 };
 use tokio::{sync::{oneshot, Notify}, task::JoinHandle};
 
 #[derive(Default)]
 struct Changes {
     revision: AtomicU64,
+    published: AtomicU64,
+    delta_due: Mutex<Option<Instant>>,
     wakeup: Mutex<Option<Weak<Notify>>>,
 }
 
 impl Changes {
-    fn changed(&self) {
+    fn changed(&self,urgent:bool) {
         self.revision.fetch_add(1,Ordering::Release);
+        if !urgent {
+            self.delta_due.lock().unwrap().get_or_insert_with(||Instant::now()+Duration::from_secs(1));
+            return;
+        }
+        self.delta_due.lock().unwrap().take();
+        self.publish();
+    }
+
+    fn publish(&self) {
+        self.published.store(self.revision.load(Ordering::Acquire),Ordering::Release);
         if let Some(wakeup)=self.wakeup.lock().unwrap().as_ref().and_then(Weak::upgrade) {
             wakeup.notify_one();
         }
@@ -72,7 +84,7 @@ impl OpenCodeClient {
 
 impl LiveOutput {
     pub fn revision(&self)->u64 {
-        self.state.lock().unwrap().changes.revision.load(Ordering::Acquire)
+        self.state.lock().unwrap().changes.published.load(Ordering::Acquire)
     }
 
     pub fn wake_on_change(&self,wakeup:&Arc<Notify>) {
@@ -123,7 +135,7 @@ async fn observe(
             state.connected = false;
             state.text.ordinal = None;
             state.reasoning.ordinal = None;
-            state.changes.changed();
+            state.changes.changed(true);
         }
         drop(ready.take());
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -148,7 +160,24 @@ async fn read_feed(
     );
     let mut line = Vec::new();
     let mut data = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
+    let changes=state.lock().unwrap().changes.clone();
+    loop {
+        // Text fragments are coalesced only while a real update is pending.
+        // Execution/form/permission boundaries publish immediately. The feed
+        // owns this deadline; no detached timer or idle sampling loop is needed.
+        let due=*changes.delta_due.lock().unwrap();
+        let chunk=tokio::select! {
+            chunk=response.chunk()=>chunk?,
+            _=async {
+                if let Some(due)=due {tokio::time::sleep_until(due.into()).await;}
+                else {std::future::pending::<()>().await;}
+            }=>{
+                changes.delta_due.lock().unwrap().take();
+                changes.publish();
+                continue;
+            },
+        };
+        let Some(chunk)=chunk else {break;};
         // Work in bytes so a split UTF-8 character is decoded only once the
         // complete SSE frame (possibly with several data lines) is available.
         for bytes in chunk.split_inclusive(|&byte| byte == b'\n') {
@@ -172,7 +201,7 @@ async fn read_feed(
                         let family=session_family(native,session).await?;
                         state.lock().unwrap().family=family;
                     }
-                    state.lock().unwrap().changes.changed();
+                    state.lock().unwrap().changes.changed(true);
                     if let Some(ready) = ready.take() {
                         let _ = ready.send(());
                     }
@@ -246,7 +275,8 @@ impl Fragments {
         let global=matches!(kind,"location.shutdown"|"config.updated"|"model.updated"|"provider.updated"|
             "credential.updated"|"credential.switched"|"integration.updated"|"mcp.status.changed");
         if global || (kind!="session.viewed" && target.is_some_and(|id|id==session || self.family.contains(id))) {
-            self.changes.changed();
+            self.changes.changed(!matches!(kind,"session.text.delta"|"session.reasoning.delta"|
+                "session.tool.input.delta"|"session.tool.progress"|"session.compaction.delta"));
         }
         if data["sessionID"] != session {
             return;
@@ -347,6 +377,24 @@ mod tests {
     use super::*;
     use axum::{body::Body, response::Response, routing::get, Json, Router};
     use serde_json::json;
+
+    #[test]
+    fn text_updates_share_one_deadline_and_execution_boundaries_publish_immediately() {
+        let changes=Changes::default();
+        changes.changed(false);
+        let due=*changes.delta_due.lock().unwrap();
+        assert!(due.is_some());
+        assert_eq!(changes.published.load(Ordering::Acquire),0);
+        for _ in 0..100 {changes.changed(false);}
+        assert_eq!(*changes.delta_due.lock().unwrap(),due);
+        changes.changed(true);
+        assert!(changes.delta_due.lock().unwrap().is_none());
+        assert_eq!(changes.published.load(Ordering::Acquire),102);
+        changes.changed(false);
+        changes.delta_due.lock().unwrap().take();
+        changes.publish();
+        assert_eq!(changes.published.load(Ordering::Acquire),103);
+    }
 
     #[tokio::test]
     async fn native_changes_are_session_scoped_include_children_and_preserve_processing_revisions() {

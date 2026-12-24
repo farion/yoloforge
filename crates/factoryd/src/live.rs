@@ -71,6 +71,8 @@ async fn stream_response(
             loop {
                 let store = feed.app.store.clone();
                 let changed = store.events_changed().notified();
+                tokio::pin!(changed);
+                changed.as_mut().enable();
                 if feed.app.stopping.load(std::sync::atomic::Ordering::Relaxed) {
                     return None;
                 }
@@ -113,7 +115,6 @@ async fn stream_response(
                     // reconnects wake this stream through PostgreSQL NOTIFY.
                     // Only the transport-presence lease needs a timer; renewing
                     // it must not query event history or device authorization.
-                    tokio::pin!(changed);
                     loop {
                         if feed.app.stopping.load(std::sync::atomic::Ordering::Relaxed) {
                             return None;

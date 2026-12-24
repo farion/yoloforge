@@ -196,6 +196,7 @@ impl Lanes {
                 if matches!(error.downcast_ref::<ClientError>(),Some(ClientError::Http {
                     code:Some(ErrorCode::WorkTransitionRejected|ErrorCode::WorkOwnershipChanged),..
                 })) {
+                    self.publication_retry_after.remove(&id);
                     let command=&lane.scope.command;
                     self.rejected_state.insert(id,(command.state,command.ownership_epoch,command.agent_progress.clone()));
                     eprintln!("Command {id}: waiting for changed assignment or command state; journal and results retained: {error:#}");

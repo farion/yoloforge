@@ -814,6 +814,8 @@ async fn run_lane(store: &Store, client: &OpenCodeClient, api: &str, stopping: &
     let mut after=None;
     while !stopping.load(Ordering::Relaxed) {
         let changed=store.events_changed().notified();
+        tokio::pin!(changed);
+        changed.as_mut().enable();
         let runner = factoryd::store::factory_merger::actor();
         let mut deletion_processed=false;
         if !orchestrator {
