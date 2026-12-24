@@ -36,6 +36,8 @@ pub struct Input {
     pub processed_unix_ms: Option<u64>,
     pub prompt: String,
     pub attachments: Vec<String>,
+    #[serde(default)]
+    pub images: Vec<PromptImage>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -110,6 +112,19 @@ mod tests {
         assert_eq!(composer_mode(ImplementationNeedsReply), ComposerMode::Answer);
         assert_eq!(composer_mode(Validating), ComposerMode::Locked);
         assert_eq!(composer_mode(DiscussionRunning), ComposerMode::Discussion);
+    }
+
+    #[test]
+    fn input_history_preserves_images_and_accepts_older_name_only_responses() {
+        let legacy=serde_json::json!({"sequence":1,"request_id":RequestId::new(),
+            "command_id":null,"accepted_unix_ms":1,"delivered_unix_ms":null,
+            "processed_unix_ms":null,"prompt":"More images","attachments":["notes.txt"]});
+        let mut input:Input=serde_json::from_value(legacy).unwrap();
+        assert!(input.images.is_empty());
+        input.images.push(PromptImage {name:"clipboard.png".into(),mime:"image/png".into(),data:"aW1hZ2U=".into()});
+        let restored:Input=serde_json::from_value(serde_json::to_value(&input).unwrap()).unwrap();
+        assert_eq!(restored.images,input.images);
+        assert_eq!(restored.attachments,vec!["notes.txt"]);
     }
 
     #[test]

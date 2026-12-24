@@ -95,6 +95,18 @@ fn paint_factory_background(ui: &egui::Ui, background: egui::layers::ShapeIdx, r
     ]));
 }
 pub(crate) const PENDING_PROMPT_MARKER: Color32 = Color32::from_gray(128);
+/// Factory activity is not a prompt: no provenance panel or timestamp heading.
+pub(crate) fn factory_action(ui:&mut egui::Ui,message:&str,log:Option<&str>) {
+    ui.horizontal_top(|ui|{
+        ui.colored_label(MUTED,egui_phosphor::regular::FACTORY).on_hover_text("Factory");
+        ui.vertical(|ui|{
+            ui.add(egui::Label::new(RichText::new(message).monospace().color(MUTED)).wrap().selectable(true));
+            if let Some(log)=log {
+                ui.add(egui::Label::new(RichText::new(log).monospace().color(MUTED)).wrap().selectable(true));
+            }
+        });
+    });
+}
 const QUESTION_BACKGROUND: Color32 = Color32::from_rgb(17, 20, 25);
 const QUESTION_MARKER: Color32 = Color32::from_gray(47);
 const QUESTION_MARKER_WIDTH: f32 = 3.0;
@@ -130,6 +142,12 @@ impl SubmittedPrompt {
     pub(crate) fn from_agent(spec: &AgentSpec) -> Self {
         Self::from_inputs(spec.user_prompt.as_ref().filter(|text| !text.trim().is_empty()).unwrap_or(&spec.prompt),
             &spec.images, &spec.files)
+    }
+
+    pub(crate) fn from_intent_input(input: &factory_protocol::intent_history::Input) -> Self {
+        let mut prompt = Self::from_inputs(&input.prompt, &input.images, &[]);
+        prompt.attachments.extend(input.attachments.iter().cloned());
+        prompt
     }
 
     pub(crate) fn from_request(body: &Value) -> Option<Self> {
@@ -2925,10 +2943,6 @@ fn publication_notice(ui: &mut egui::Ui, app: &App, command: CommandId, value: &
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
             ui.label(RichText::new(icon).size(15.0).color(color));
             ui.label(RichText::new(label).monospace().color(color));
-            // The original timestamp records the Implementer, not the Merger.
-            if merge.is_none() {
-                ui.label(RichText::new(timestamp(notice.unix_ms)).monospace().size(12.0).color(MUTED));
-            }
         });
     }).response
 }
@@ -3027,16 +3041,13 @@ fn native_activity_with_execution(ui: &mut egui::Ui, value: &Value, source: Opti
 }
 
 pub(crate) fn intent_log_step(ui: &mut egui::Ui, entry: &factory_protocol::TaskHistoryEntry) -> bool {
-    let title = format!("{} · {}", crate::model::timestamp(entry.created_unix_ms), entry.message);
+    let title = entry.message.clone();
     if let Some(details) = entry.log.as_deref().filter(|log| {
         !log.trim().is_empty() && log.trim() != entry.message.trim()
     }) {
         return factory_step(ui, ("intent-log", entry.sequence), &title, details);
     }
-    let block = factory_order_block(ui, |ui| {
-        ui.label(RichText::new(&title).monospace().color(Color32::from_rgb(218,190,250)));
-    });
-    copy_block(ui, &block.response, || title);
+    factory_action(ui,&title,None);
     false
 }
 
@@ -3050,7 +3061,10 @@ pub(crate) fn factory_step_log(ui: &mut egui::Ui, key: impl std::hash::Hash, tit
     let block=egui::Frame::new().fill(TOOL_BACKGROUND).inner_margin(egui::Margin::symmetric(12,4)).show(ui,|ui| {
             let id=egui::Id::new(("factory-step",&key));
             let mut open=ui.data(|d|d.get_temp::<bool>(id)).unwrap_or_default();
-            let response=task_header(ui,title,"",Color32::from_rgb(218,190,250),open);
+            let response=ui.horizontal_top(|ui|{
+                ui.colored_label(MUTED,egui_phosphor::regular::FACTORY).on_hover_text("Factory");
+                task_header(ui,title,"",MUTED,open)
+            }).inner;
             if response.clicked() {open=!open;ui.data_mut(|d|d.insert_temp(id,open));}
             if open {task_body(ui,false,|ui| {
                      let mut preview = ToolPreview::new(true);
@@ -6957,7 +6971,7 @@ mod tests {
     }
 
     #[test]
-    fn publication_result_is_a_separate_timestamped_notice() {
+    fn publication_result_is_a_separate_notice_without_a_date() {
         let mut app = crate::tests::fixture();
         let command = app.snapshot.as_ref().unwrap().commands[0].id;
         let at = 1_760_000_000_000;
@@ -6980,7 +6994,7 @@ mod tests {
             let mut text = vec![];
             for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
             assert!(text.iter().any(|line| line == expected), "{text:?}");
-            assert!(text.contains(&timestamp(at)), "{text:?}");
+            assert!(!text.contains(&timestamp(at)), "{text:?}");
             assert!(!text.iter().any(|line| line == "Not assistant text"));
         }
     }

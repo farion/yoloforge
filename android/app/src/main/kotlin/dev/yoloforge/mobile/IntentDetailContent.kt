@@ -2,10 +2,13 @@ package dev.yoloforge.mobile
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -21,6 +24,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 
 internal data class IntentPromptContent(val original: String, val blocks: List<RichTranscriptBlock>?) {
     companion object {
@@ -66,7 +70,7 @@ internal fun FactoryAgentNoticeScreen(text: String) {
         .padding(horizontal = 13.dp, vertical = 11.dp), color = Color(FactoryStyle.MUTED), fontSize = 14.sp)
 }
 
-internal data class IntentHistoryRow(val entry: IntentHistoryEntry, val date: String,
+internal data class IntentHistoryRow(val entry: IntentHistoryEntry,
     val factoryLabel: String?, val open: (() -> Unit)?)
 
 @Composable
@@ -79,12 +83,16 @@ internal fun IntentHistoryScreen(state: IntentDetailReads, rows: List<IntentHist
                 "success" -> FactoryStyle.GREEN
                 else -> FactoryStyle.TEXT
             }
-            val marker = if (row.factoryLabel == null) Modifier else Modifier.background(Color(FactoryStyle.FACTORY_BACKGROUND))
+            val prompt = row.entry.factoryOrder == "prompt"
+            val marker = if (!prompt) Modifier else Modifier.background(Color(FactoryStyle.FACTORY_BACKGROUND))
                 .drawBehind { drawRect(Color(FactoryStyle.PETROL), size = Size(5.dp.toPx(), size.height)) }
-            Column(marker.fillMaxWidth().testTag("intent-history-row").padding(start = if (row.factoryLabel == null) 0.dp else 12.dp, bottom = 8.dp)) {
-                row.factoryLabel?.let { Text(it, color = Color(FactoryStyle.PETROL), fontSize = 14.sp) }
-                Text(row.date, color = Color(FactoryStyle.MUTED), fontSize = 12.sp)
-                SelectionContainer { Text(row.entry.message, color = Color(color), fontSize = 15.sp) }
+            Column(marker.fillMaxWidth().testTag("intent-history-row").padding(start = if (prompt) 12.dp else 0.dp, bottom = 8.dp)) {
+                if (prompt) row.factoryLabel?.let { Text(it, color = Color(FactoryStyle.PETROL), fontSize = 14.sp) }
+                Row {
+                    if (!prompt) Icon(painterResource(R.drawable.ic_factory), "Factory",
+                        Modifier.padding(end = 8.dp).size(14.dp), tint = Color(FactoryStyle.MUTED))
+                    SelectionContainer { Text(row.entry.message, color = Color(color), fontSize = 15.sp) }
+                }
                 row.open?.let { CollectionAction("OpenCode anzeigen", it) }
             }
         }

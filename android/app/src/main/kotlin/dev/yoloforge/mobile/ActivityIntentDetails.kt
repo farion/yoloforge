@@ -126,7 +126,7 @@ internal fun MainActivity.intentDetails(ticket: JSONObject?) {
                 val command = find("commands", entry.command)
                 val open: (() -> Unit)? = if (isAgentRun(command) && linked.add(command!!.optString("id")))
                     { { session(command, ticket, Runnable { intentDetails(ticket) }) } } else null
-                IntentHistoryRow(entry, date(entry.time), label, open)
+                IntentHistoryRow(entry, label, open)
             }
             IntentHistoryScreen(reads, rows, intentDetailsModel::loadHistory)
         }

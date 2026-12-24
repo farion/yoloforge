@@ -809,12 +809,12 @@ fn orchestrator_log_uses_collapsible_factory_rows_and_centers_only_initial_loadi
         assert_eq!(log.page.as_ref().unwrap().entries.len(), 1);
         let (output, bounds) = render(&log, vec![]);
         assert!(ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner)).is_none());
-        let title = format!("{} · {message}", crate::model::timestamp(0));
+        let title = message.to_owned();
         let collapsed_title = format!("+ {title}");
         let text = output.shapes.iter().find_map(|shape| match &shape.shape {
             egui::Shape::Text(text) if text.galley.text() == collapsed_title => Some(text),
             _ => None,
-        }).expect("collapsed row shows timestamp and message inline");
+        }).expect("collapsed row shows the action without a date");
         assert!(text.pos.x >= bounds.left() + f32::from(conversation::SURFACE_INSET.left));
         assert!(text.galley.job.sections.iter().all(|section|
             section.format.font_id == egui::FontId::monospace(conversation::CLI_FONT_SIZE)));

@@ -1,0 +1,44 @@
+package dev.yoloforge.mobile
+
+import android.content.Context
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.AbstractComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** Actions are tool activity, not Factory prompts; receipts are quiet trailing metadata. */
+internal class IntentHistoryActivityView(context: Context, private val text: String, private val receipt: Boolean = false) :
+    AbstractComposeView(context) {
+    init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
+
+    @Composable
+    override fun Content() {
+        YoloTheme {
+            Row(Modifier.fillMaxWidth()) {
+                if (!receipt) Icon(painterResource(R.drawable.ic_factory), "Factory",
+                    Modifier.padding(end = 8.dp).size(14.dp), tint = Color(FactoryStyle.MUTED))
+                SelectionContainer(Modifier.weight(1f)) {
+                    Text(text, Modifier.fillMaxWidth(), color = Color(FactoryStyle.MUTED),
+                        textAlign = if (receipt) TextAlign.End else TextAlign.Start,
+                        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)))
+                }
+            }
+        }
+    }
+}

@@ -3607,8 +3607,8 @@ impl App {
                                         sequence:receipt.sequence,request_id:receipt.request_id,command_id:None,
                                         accepted_unix_ms:receipt.accepted_unix_ms,delivered_unix_ms:None,processed_unix_ms:None,
                                         prompt:request.body["prompt"].as_str().unwrap_or_default().into(),
-                                        attachments:request.body["images"].as_array().into_iter().flatten()
-                                            .chain(request.body["files"].as_array().into_iter().flatten())
+                                        images:serde_json::from_value(request.body["images"].clone()).unwrap_or_default(),
+                                        attachments:request.body["files"].as_array().into_iter().flatten()
                                             .filter_map(|v|v["name"].as_str().map(str::to_owned)).collect(),
                                     });
                                 }

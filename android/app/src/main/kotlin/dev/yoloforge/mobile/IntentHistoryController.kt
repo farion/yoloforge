@@ -183,7 +183,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                 val ordered = state.commands.values.sortedBy { it.optLong("created_unix_ms") }
                 android.app.AlertDialog.Builder(this@with).setTitle("Zu Abschnitt springen")
                     .setItems((listOf("Aktueller Schritt") + ordered.mapIndexed { n, c ->
-                        "${IntentHistoryProjection.phase(c)} · ${n + 1} · ${IntentHistoryProjection.time(c.optLong("created_unix_ms"))}"
+                        "${IntentHistoryProjection.phase(c)} · ${n + 1}"
                     } + if (state.nextSection > 0) listOf("Ältere Abschnitte") else emptyList()).toTypedArray()) { _, which ->
                         if (which == ordered.size + 1) state.older = true
                         else state.jump = (if (which == 0) ordered.lastOrNull() else ordered[which - 1])?.optString("id")
@@ -193,9 +193,8 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         }
         state.navigation = nav
         info?.addView(nav)
-        fun factory(key: String, text: String) {
-            val panel = TranscriptPanelView.plain(this, text, FactoryStyle.TEXT, true)
-            FactoryStyle.markFactoryOrder(panel)
+        fun factory(key: String, text: String, receipt: Boolean = false) {
+            val panel = IntentHistoryActivityView(this, text, receipt)
             panel.tag = key
             messages.addView(panel, LinearLayout.LayoutParams(-1, -2))
         }
@@ -203,7 +202,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         val visible = owned.map { it.source() }.toSet()
         if (!page.hasOlder() && state.nextSection == 0L) {
             val payload = requireNotNull(state.payload)
-            val header = TranscriptPanelView.plain(this, "Auftrag · ${IntentHistoryProjection.time(payload.optLong("created_unix_ms"))}", FactoryStyle.MUTED, true)
+            val header = TranscriptPanelView.plain(this, "Auftrag", FactoryStyle.MUTED, true)
             header.tag = "intent-order"
             messages.addView(header)
             val renderer = OpenCodeTranscript(messages)
@@ -241,7 +240,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                 val c = block.command
                 val role = IntentHistoryProjection.phase(c)
                 val n = (counts[role] ?: 0) + 1; counts[role] = n
-                factory(block.key, "$role · $n · ${IntentFlow.runRole(c)} · ${IntentHistoryProjection.time(c.optLong("created_unix_ms"))} · ${c.optString("state")}")
+                factory(block.key, "$role · $n · ${IntentFlow.runRole(c)} · ${c.optString("state")}")
                 if (block.gap) {
                     val open = android.widget.Button(this).apply {
                         text = "Abschnitt öffnen"
@@ -255,7 +254,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                     renderer.append(m.value(), m.value().optString("id"), emptyList(), page.prompts()[m.value().optString("id")])
                     state.inputs.values.find { "msg_factory_queue_" + it.optString("request_id").replace("-", "") == m.value().optString("id") }?.let {
                         renderer.finish()
-                        factory("intent-receipt/${it.optString("request_id")}", "${IntentHistoryProjection.time(it.optLong("accepted_unix_ms"))} · ${IntentHistoryPolicy.inputStatus(it)}")
+                        factory("intent-receipt/${it.optString("request_id")}", IntentHistoryPolicy.inputStatus(it), true)
                     }
                 }
                 renderer.finish()
@@ -263,17 +262,15 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                     factory("intent-result/${c.optString("id")}", c.getJSONObject("result").toString(2))
                 }
             } else if (block.order == 1) {
-                factory(block.key, "Factory · ${IntentHistoryProjection.time(block.time)}\n${block.entry!!.optString("message")}\n${block.entry.optString("log", "")}")
+                factory(block.key, listOf(block.entry!!.optString("message"), block.entry.optString("log", ""))
+                    .filter(String::isNotBlank).joinToString("\n"))
             } else {
                 val input = requireNotNull(block.entry)
                 val renderer = OpenCodeTranscript(messages)
-                val attachments = input.optJSONArray("attachments")?.let { values ->
-                    (0 until values.length()).map(values::optString)
-                }.orEmpty()
                 renderer.submittedPrompt(input.optString("prompt"), FactoryStyle.BLUE,
-                    SubmittedPromptContent.create(emptyList(), attachments, null, null), key = block.key)
+                    IntentHistoryProjection.inputContent(input), key = block.key)
                 renderer.finish()
-                factory(block.key, "${IntentHistoryProjection.time(block.time)} · ${IntentHistoryPolicy.inputStatus(input)}")
+                factory("${block.key}/receipt", IntentHistoryPolicy.inputStatus(input), true)
             }
         }
         val pending = vault.get("pending")
@@ -281,7 +278,10 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
             val body = pending.optJSONObject("body")
             if (body != null && state.inputs.values.none { it.optString("request_id") == body.optString("request_id") }) {
                 val renderer = OpenCodeTranscript(messages)
-                renderer.submittedPrompt(body.optString("prompt"), FactoryStyle.MUTED, key = "intent-pending/${body.optString("request_id")}")
+                renderer.submittedPrompt(body.optString("prompt"), FactoryStyle.MUTED,
+                    SubmittedPromptContent.create(IntentFlow.records(body.optJSONArray("images")),
+                        IntentFlow.records(body.optJSONArray("files")).map { it.optString("name") }, null, null),
+                    key = "intent-pending/${body.optString("request_id")}")
                 renderer.finish()
             }
         }
