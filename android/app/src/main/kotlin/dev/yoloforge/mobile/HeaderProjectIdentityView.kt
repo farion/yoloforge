@@ -2,9 +2,6 @@ package dev.yoloforge.mobile
 
 import android.content.Context
 import android.graphics.Bitmap
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
@@ -16,16 +13,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
-/** Header slot is only a placement boundary; the image, abbreviation and tooltip are Compose. */
+/** Header slot is only a placement boundary; the project logo and tooltip are Compose. */
 internal class HeaderProjectIdentityView(context: Context) : AbstractComposeView(context) {
     private data class Identity(val bitmap: Bitmap?, val name: String?, val key: String, val tooltip: String)
     private var identity by mutableStateOf<Identity?>(null)
@@ -36,7 +28,7 @@ internal class HeaderProjectIdentityView(context: Context) : AbstractComposeView
     }
 
     fun textBlocks(): List<String> = identity?.let {
-        listOf(if (it.bitmap != null) "Projektlogo: ${it.name}" else it.key.ifEmpty { it.name.orEmpty() })
+        listOf("Projektlogo: ${it.name}")
     } ?: emptyList()
 
     @Composable override fun Content() {
@@ -54,9 +46,6 @@ internal fun HeaderProjectIdentityScreen(bitmap: Bitmap?, name: String?, key: St
         tooltip = { PlainTooltip { Text(tooltip) } },
         state = rememberTooltipState(),
     ) {
-        if (bitmap != null) Image(bitmap.asImageBitmap(), "Projektlogo: $name", Modifier.size(28.dp))
-        else Text(key.ifEmpty { name.orEmpty() }, Modifier.widthIn(max = 100.dp),
-            color = Color(FactoryStyle.TEXT), fontSize = 14.sp, lineHeight = 17.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ProjectLogoScreen(bitmap, name.orEmpty(), 28.dp)
     }
 }

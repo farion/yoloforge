@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,7 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -99,7 +97,7 @@ private fun ProjectChoiceLabel(choice: ProjectChoice?, modifier: Modifier) {
     }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.padding(end = 8.dp).size(24.dp)) {
-            logo?.let { bitmap -> Image(bitmap.asImageBitmap(), "Projektlogo: $name", Modifier.size(24.dp)) }
+            ProjectLogoScreen(logo, choice?.name.orEmpty(), 24.dp)
         }
         Text(name, Modifier.weight(1f).testTag("project-label-${choice?.id.orEmpty()}"),
             color = Color(FactoryStyle.TEXT), maxLines = 1, overflow = TextOverflow.Ellipsis)

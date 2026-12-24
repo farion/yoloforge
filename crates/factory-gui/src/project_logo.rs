@@ -46,9 +46,7 @@ impl Picker {
         let image = draft_image(body, editing);
         design::settings_field(ui, crate::tr!("Projektlogo (optional)"), |ui| {
             ui.horizontal(|ui| {
-                if let Some(image) = &image {
-                    show_image(ui, image, 64.0);
-                }
+                show_logo(ui, image.as_ref(), body["name"].as_str().unwrap_or_default(), 64.0);
                 let blocked = blocked.or(design::picking(self.busy()));
                 let choose = design::button(
                     ui,
@@ -221,21 +219,28 @@ pub(crate) fn image_widget(ctx: &egui::Context, image: &ProjectLogo, side: f32) 
         .alt_text(crate::tr!("Projektlogo")))
 }
 
-pub(crate) fn show_image(ui: &mut Ui, image: &ProjectLogo, side: f32) -> Option<Rect> {
-    let image = image_widget(ui.ctx(), image, side)?;
-    Some(ui.add(image).rect)
+pub(crate) fn paint_tile(ui: &Ui, rect: Rect, project: Option<&Project>) {
+    paint_logo(ui, rect, project.and_then(|p| p.logo.as_ref()), project.map_or("", |p| p.name.as_str()));
 }
 
-pub(crate) fn paint_tile(ui: &Ui, rect: Rect, project: Option<&Project>) {
-    if let Some(image) = project.and_then(|p| p.logo.as_ref())
+pub(crate) fn show_logo(ui: &mut Ui, logo: Option<&ProjectLogo>, name: &str, side: f32) -> Rect {
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::hover());
+    paint_logo(ui, rect, logo, name);
+    response.on_hover_text(name).widget_info(|| egui::WidgetInfo::labeled(
+        egui::WidgetType::Image, ui.is_enabled(), crate::tr!("Projektlogo")));
+    rect
+}
+
+pub(crate) fn paint_logo(ui: &Ui, rect: Rect, logo: Option<&ProjectLogo>, name: &str) {
+    if let Some(image) = logo
         .and_then(|logo| image_widget(ui.ctx(), logo, rect.width())) {
         image.paint_at(ui, rect);
     } else {
         ui.painter().rect_filled(rect, 4, design::SEPARATOR_COLOR);
-        let initial = project.and_then(|p| p.name.trim().chars().next())
+        let initial = name.trim().chars().next()
             .map(|c| c.to_uppercase().collect::<String>()).unwrap_or_else(|| "?".into());
         ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, initial,
-            egui::FontId::proportional(18.0), egui::Color32::WHITE);
+            egui::FontId::proportional(rect.width() * 0.75), egui::Color32::WHITE);
     }
 }
 
@@ -388,6 +393,28 @@ mod tests {
 
     fn logo() -> ProjectLogo {
         prepare_image(&source(240, 80)).unwrap()
+    }
+
+    #[test]
+    fn missing_logos_paint_initials_in_selected_and_unselected_rows_and_previews() {
+        let ctx = egui::Context::default();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                for selected in [false, true] {
+                    design::picker_row_with_logo(ui, "  No Cause For Alarm", selected, None, None, false);
+                }
+                for side in [24.0, 28.0, 64.0] {
+                    show_logo(ui, None, "  No Cause For Alarm", side);
+                }
+                show_logo(ui, None, "äpfel", 24.0);
+                show_logo(ui, None, " \t", 24.0);
+            });
+        });
+        let mut text = vec![];
+        for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+        assert_eq!(text.iter().filter(|value| *value == "N").count(), 5);
+        assert!(text.iter().any(|value| value == "Ä"));
+        assert!(text.iter().any(|value| value == "?"));
     }
 
     #[test]
@@ -565,7 +592,12 @@ mod tests {
         let output = render(&mut dialog, &mut app, vec![]);
         assert!(logo_rect(&output).is_none());
         let (plain_title, _) = title(&output);
-        assert!((plain_title.x - image.left()).abs() <= 1.0);
+        assert!((plain_title.x - heading.x).abs() <= 1.0);
+        let mut text = vec![];
+        for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+        let initial = app.available_projects().last().unwrap().name.trim().chars().next().unwrap()
+            .to_uppercase().collect::<String>();
+        assert!(text.contains(&initial));
         let (without_logo, _) = header_geometry(plain_title);
         for ((with, without), element) in with_logo.into_iter().zip(without_logo).zip(["title", "X", "prompt"]) {
             assert!((with - without).abs() <= 1.0, "The logo moved the {element}: {with} vs {without}");
@@ -573,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn session_tab_breadcrumb_prefers_the_project_logo_over_the_key() {
+    fn session_tab_breadcrumb_uses_uploaded_or_letter_logo_instead_of_the_key() {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let ticket = snapshot.tickets[0].id;
@@ -591,7 +623,12 @@ mod tests {
             for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
             text.iter().any(|value| value == "TABKEY")
         };
-        assert!(has_key(&draw(&mut app)));
+        let output = draw(&mut app);
+        assert!(!has_key(&output));
+        let mut text = vec![];
+        for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+        let initial = app.available_projects()[0].name.trim().chars().next().unwrap().to_uppercase().collect::<String>();
+        assert!(text.contains(&initial));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].logo = Some(logo());
         // The real egui image loader decodes PNGs on a background thread.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);

@@ -787,8 +787,7 @@ impl Dialog {
                  let header_top = ui.cursor().top();
                    let logo = match self {
                        Self::Task(task) if !task.read_only && task.draft.ticket.is_none() => app.available_projects()
-                           .iter().find(|project| project.id == task.draft.project)
-                           .and_then(|project| project.logo.as_ref()),
+                            .iter().find(|project| project.id == task.draft.project),
                        _ => None,
                    };
                     if matches!(self, Self::LocalFactory | Self::Connection { .. }) {
