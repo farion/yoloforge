@@ -433,10 +433,17 @@ mod tests {
         let copy = dir.path().join(ROOT).join(command.id.to_string()).join(files_digest(&files)).join("00.mkv");
         assert_eq!(fs::read(&copy).unwrap(), b"queued video");
         assert!(journal.input_cleanup_candidate(0).unwrap().is_some());
+        assert_eq!(journal.input_cleanup_deadline().unwrap(),Some(0));
+        record.agent.as_mut().unwrap().input_cleanup_after_ms=1_798_150_000_123;
+        journal.save(&record).unwrap();
+        assert_eq!(journal.input_cleanup_deadline().unwrap(),Some(1_798_150_000_123));
+        assert!(journal.input_cleanup_candidate(1_798_150_000_122).unwrap().is_none());
+        assert!(journal.input_cleanup_candidate(1_798_150_000_123).unwrap().is_some());
         cleanup(dir.path(), command.id).unwrap();
         record.agent.as_mut().unwrap().inputs_cleaned = true;
         journal.save(&record).unwrap();
         assert!(journal.input_cleanup_candidate(0).unwrap().is_none());
+        assert_eq!(journal.input_cleanup_deadline().unwrap(),None);
         drop(journal);
         assert!(!copy.exists());
         let journal = Journal::open(&path, "http://localhost", runner).unwrap();

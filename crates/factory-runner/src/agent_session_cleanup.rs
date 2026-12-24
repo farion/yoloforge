@@ -4,22 +4,26 @@ use factory_core::{agent_session_id, RegistrationId, RunnerCommand};
 use factory_opencode::OpenCodeClient;
 use factory_protocol::{client::{ClientError, FactoryClient}, project_agents::{DeletionReport, SessionDeletion}};
 
-pub(crate) async fn step(factory: &FactoryClient, journal: &Journal, args: &Args, registration: RegistrationId) -> Result<()> {
+pub(crate) async fn step(factory: &FactoryClient, journal: &Journal, args: &Args, registration: RegistrationId) -> Result<crate::maintenance_queues::Step> {
     let job = match factory.agent_session_deletion(args.id, registration).await {
         Ok(Some(job)) => job,
         // A Runner may be updated before the Factory. A plain 404 from an
         // older server is not a failed deletion job.
-        Ok(None) | Err(ClientError::Http { status: reqwest::StatusCode::NOT_FOUND, code: None, .. }) => return Ok(()),
+        Ok(None) => return Ok(crate::maintenance_queues::Step::Empty),
+        Err(ClientError::Http { status: reqwest::StatusCode::NOT_FOUND, code: None, .. }) => {
+            tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+            return Ok(crate::maintenance_queues::Step::Empty);
+        },
         Err(error) => return Err(error.into()),
     };
-    let Some(_claim) = journal.claim(None, job.root) else { return Ok(()); };
+    let Some(_claim) = journal.claim(None, job.root) else { return Ok(crate::maintenance_queues::Step::Busy); };
     let outcome = delete(journal, args, &job).await;
     factory.report_agent_session_deletion(args.id, registration, job.root, &DeletionReport {
         error: outcome.err().map(|e| format!(
             "Session {}: Löschung wartet. {e:#}. Runner-Zuordnung und OpenCode-Zugriff prüfen; offene Eingaben oder laufende Turns zuerst abschließen. Factory versucht es automatisch erneut.",
             agent_session_id(job.root))),
     }).await?;
-    Ok(())
+    Ok(crate::maintenance_queues::Step::Completed)
 }
 
 async fn delete(journal: &Journal, args: &Args, job: &SessionDeletion) -> Result<()> {

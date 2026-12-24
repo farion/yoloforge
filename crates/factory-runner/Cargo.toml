@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+futures-util = "0.3"
 base64 = "0.22"
 clap.workspace = true
 factory-core.workspace = true
@@ -31,7 +32,6 @@ libc = "0.2"
 [dev-dependencies]
 axum.workspace = true
 factoryd = { path = "../factoryd" }
-futures-util = "0.3"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

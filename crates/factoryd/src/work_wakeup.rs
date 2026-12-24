@@ -15,14 +15,25 @@ pub(crate) async fn receive<T, E, F>(
 where
     F: std::future::Future<Output = Result<T, E>>,
 {
+    receive_scheduled(channel,deadline,|| {
+        let read=read();
+        async move {read.await.map(|work|(work,None))}
+    },ready).await
+}
+
+pub(crate) async fn receive_scheduled<T,E,F>(
+    channel:&Notify,deadline:Instant,mut read:impl FnMut()->F,
+    ready:impl Fn(&T,bool)->bool,
+)->Result<T,E>
+where F:std::future::Future<Output=Result<(T,Option<Instant>),E>> {
     let mut woken = false;
     loop {
         let changed = channel.notified();
         tokio::pin!(changed);
         changed.as_mut().enable();
-        let work = read().await?;
+        let (work,due) = read().await?;
         if ready(&work, woken) || Instant::now() >= deadline { return Ok(work); }
-        woken = tokio::time::timeout_at(deadline, changed).await.is_ok();
+        woken = tokio::time::timeout_at(due.map_or(deadline,|due|due.min(deadline)), changed).await.is_ok();
     }
 }
 
@@ -56,6 +67,33 @@ fn stateless_runner_revision_survives_listener_turnover_and_only_changes_for_its
     assert_eq!(wakes.revision(runner),2);
 }
 
+#[tokio::test]
+async fn stateless_queue_uses_its_stored_deadline_and_does_not_read_while_idle() {
+    let channel=Notify::new();
+    let calls=std::cell::Cell::new(0);
+    let due=Instant::now()+std::time::Duration::from_millis(20);
+    let result=tokio::time::timeout(std::time::Duration::from_millis(200),
+        receive_scheduled(&channel,Instant::now()+std::time::Duration::from_secs(20),||async {
+            calls.set(calls.get()+1);
+            let ready=Instant::now()>=due;
+            Ok::<_,()>((ready,(!ready).then_some(due)))
+        },|ready,_|*ready)).await.unwrap().unwrap();
+    assert!(result);
+    assert_eq!(calls.get(),2,"Only the initial read and the actual job deadline may read the queue");
+}
+
+#[tokio::test]
+async fn stateless_unrelated_events_do_not_finish_an_empty_queue_receive() {
+    let channel=Notify::new();
+    let calls=std::cell::Cell::new(0);
+    let receive=receive(&channel,Instant::now()+std::time::Duration::from_secs(20),||async {
+        calls.set(calls.get()+1);
+        if calls.get()==1 {channel.notify_waiters();}
+        Ok::<_,()>(Vec::<u8>::new())
+    },|work,_|!work.is_empty());
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(20),receive).await.is_err());
+    assert_eq!(calls.get(),2);
+}
 /// A hint, not a second queue: commands and ownership live in the Store.
 #[derive(Default)]
 pub(crate) struct Wakeups {

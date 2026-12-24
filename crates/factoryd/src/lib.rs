@@ -170,6 +170,7 @@ struct App {
 }
 
 mod work_wakeup;
+mod runner_queue;
 
 pub fn router(token: &str, store: Store) -> Router {
     router_with_shutdown(

@@ -189,6 +189,14 @@ impl Store {
         Ok(job)
     }
 
+    pub(crate) fn agent_session_deletion_deadline(&self,runner:RunnerId,after:u64)->Result<Option<u64>> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        Ok(db.query_row("SELECT min(j.retry_after_ms) FROM project_agent_session_deletions j
+            JOIN commands c ON c.id=j.execution_id
+            WHERE c.runner_id=$1 AND NOT j.complete AND j.retry_after_ms>$2",
+            params![runner.to_string(),after],|r|r.get(0))?)
+    }
+
     pub fn report_project_agent_session_deletion(&self, runner: RunnerId, root: CommandId, report: DeletionReport) -> Result<()> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;

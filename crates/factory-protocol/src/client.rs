@@ -53,6 +53,7 @@ fn slow_merger_reads_do_not_change_runner_or_write_timeouts() {
 
 #[derive(Clone)]
 pub struct FactoryClient {
+    queue_wait_seconds:u8,
     http: Client,
     bundles: Client,
     base: String,
@@ -236,6 +237,29 @@ impl From<ClientError> for RequestFailure {
 }
 
 impl FactoryClient {
+    /// Dedicated background queue consumers may wait; interactive reads stay immediate.
+    pub fn waiting_for_work(&self,seconds:u8)->Self {
+        let mut client=self.clone();
+        client.queue_wait_seconds=seconds.min(20);
+        client
+    }
+
+    async fn queue<T:serde::de::DeserializeOwned>(
+        &self,path:String,registration:RegistrationId,ready:impl FnOnce(&T)->bool,
+    )->Result<T,ClientError> {
+        let started=tokio::time::Instant::now();
+        let response=self.http.get(format!("{}{path}",self.base))
+            .header(RUNNER_HEADER,registration.to_string())
+            .query(&[("wait_seconds",self.queue_wait_seconds)])
+            .timeout(Duration::from_secs(u64::from(self.queue_wait_seconds)+5)).send().await;
+        let legacy=response.as_ref().is_ok_and(|r|!r.headers().contains_key("x-factory-queue-wakeup"));
+        let value=Self::decode(response).await?;
+        if self.queue_wait_seconds>0 && legacy && !ready(&value) {
+            // Older factories do not understand queue long polls.
+            tokio::time::sleep_until(started+Duration::from_secs(1)).await;
+        }
+        Ok(value)
+    }
     pub async fn poll_runner_diagnostics(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<runner_diagnostics::Job>, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/diagnostics", self.base))
             .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(25)).send().await).await
@@ -261,8 +285,7 @@ impl FactoryClient {
             .header(RUNNER_HEADER, registration.to_string()).json(preview).send().await).await
     }
     pub async fn pending_direct_discard(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<crate::directs::DirectWorktreeDiscard>, ClientError> {
-        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/direct-discard",self.base))
-            .header(RUNNER_HEADER,registration.to_string()).send().await).await
+        self.queue(format!("/v1/runners/{runner}/direct-discard"),registration,Option::is_some).await
     }
     pub async fn report_direct_discard(&self, runner: RunnerId, registration: RegistrationId, request: RequestId, complete: bool) -> Result<bool, ClientError> {
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/direct-discard/{request}",self.base))
@@ -1116,8 +1139,7 @@ impl FactoryClient {
 
     pub async fn agent_session_deletion(&self, runner: RunnerId, registration: RegistrationId)
         -> Result<Option<project_agents::SessionDeletion>, ClientError> {
-        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/agent-session-deletions", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).send().await).await
+        self.queue(format!("/v1/runners/{runner}/agent-session-deletions"),registration,Option::is_some).await
     }
 
     pub async fn report_agent_session_deletion(&self, runner: RunnerId, registration: RegistrationId,
@@ -1145,17 +1167,8 @@ impl FactoryClient {
         runner: RunnerId,
         registration: RegistrationId,
     ) -> Result<Vec<RunnerCommand>, ClientError> {
-        Self::decode(
-            self.http
-                .get(format!(
-                    "{}/v1/runners/{runner}/runtime-cleanups",
-                    self.base
-                ))
-                .header(RUNNER_HEADER, registration.to_string())
-                .send()
-                .await,
-        )
-        .await
+        self.queue(format!("/v1/runners/{runner}/runtime-cleanups"),registration,
+            |commands:&Vec<RunnerCommand>|!commands.is_empty()).await
     }
 
     pub async fn worktree_cleanup_allowed(&self, runner: RunnerId, registration: RegistrationId,
@@ -2094,8 +2107,8 @@ impl FactoryClient {
     pub async fn pending_publication_recoveries(
         &self, runner: RunnerId, registration: RegistrationId,
     ) -> Result<Vec<CommandId>, ClientError> {
-        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/publication-recovery", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).send().await).await
+        self.queue(format!("/v1/runners/{runner}/publication-recovery"),registration,
+            |ids:&Vec<CommandId>|!ids.is_empty()).await
     }
 
     pub async fn publication_recovery(
@@ -2108,8 +2121,8 @@ impl FactoryClient {
     pub async fn pending_review_snapshot_recoveries(
         &self, runner: RunnerId, registration: RegistrationId,
     ) -> Result<Vec<CommandId>, ClientError> {
-        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/review-snapshot-recovery", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).send().await).await
+        self.queue(format!("/v1/runners/{runner}/review-snapshot-recovery"),registration,
+            |ids:&Vec<CommandId>|!ids.is_empty()).await
     }
 
     pub async fn review_snapshot_recovery(
@@ -2128,8 +2141,7 @@ impl FactoryClient {
     }
 
     pub async fn pending_draft_reset(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<DraftReset>, ClientError> {
-        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/draft-reset", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).send().await).await
+        self.queue(format!("/v1/runners/{runner}/draft-reset"),registration,Option::is_some).await
     }
 
     pub async fn confirm_draft_reset(&self, runner: RunnerId, registration: RegistrationId, request: RequestId) -> Result<(), ClientError> {
@@ -2242,6 +2254,7 @@ impl FactoryClient {
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none());
         Ok(Self {
+            queue_wait_seconds:0,
             http: builder().timeout(Duration::from_secs(5)).build()?,
             // No whole-request deadline: creating or uploading a full pack can take a while.
             bundles: builder().connect_timeout(Duration::from_secs(5)).build()?,

@@ -387,7 +387,7 @@ def document(gateway=False):
             parameters.append({"name": name, "in": "path", "required": True, "schema": value})
         if not gateway and not public and not relay and not knowledge_runtime and not values_runtime:
             parameters.append({"name": "x-factory-protocol", "in": "header", "required": True, "schema": {"type": "string", "enum": ["1"], "default": "1"}})
-        if "runner_access(" in body:
+        if "runner_access(" in body or "runner_queue::receive(" in body:
             parameters.append({"name": "x-factory-runner-registration", "in": "header", "required": True, "schema": {"type": "string", "format": "uuid"}, "description": "Current registration ID from runner registration; invalidated by re-registration."})
         for query in re.findall(r"Query<([^>]+)>", signature):
             key = resolve(query, file)
@@ -416,6 +416,8 @@ def document(gateway=False):
         if values_runtime:
             op["security"] = [{"SettingsValuesRunGrant": []}]
         returned = re.search(r"db_call\([^;]*?move\s*\|\|\s*(?:app\.)?store\s*\.\s*(\w+)\s*\(", body, re.S)
+        if not returned and "runner_queue::receive(" in body:
+            returned = re.search(r"runner_queue::receive\(.*?\bstore\.(\w+)\s*\(", body, re.S)
         if returned and returned[1] in STORE_RETURNS:
             typ, source = STORE_RETURNS[returned[1]]
             op["responses"]["200"] = response(schema(typ, source))

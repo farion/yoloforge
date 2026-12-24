@@ -4,12 +4,12 @@ use factory_core::*;
 use factory_opencode::OpenCodeClient;
 use factory_protocol::{client::FactoryClient, directs::{DirectWorktreeDiscard, ROLE}};
 
-pub(crate) async fn step(client: &FactoryClient, journal: &Journal, args: &Args, registration: RegistrationId) -> Result<()> {
-    let Some(job) = client.pending_direct_discard(args.id, registration).await? else { return Ok(()); };
-    let Some(_claim) = journal.claim_record(job.prepare_id)? else { return Ok(()); };
+pub(crate) async fn step(client: &FactoryClient, journal: &Journal, args: &Args, registration: RegistrationId) -> Result<crate::maintenance_queues::Step> {
+    let Some(job) = client.pending_direct_discard(args.id, registration).await? else { return Ok(crate::maintenance_queues::Step::Empty); };
+    let Some(_claim) = journal.claim_record(job.prepare_id)? else { return Ok(crate::maintenance_queues::Step::Busy); };
     let outcome=discard(client,journal,args,registration,&job).await;
     ensure!(client.report_direct_discard(args.id,registration,job.request_id,outcome.is_ok()).await?, "Missing Direct discard receipt");
-    outcome
+    outcome.map(|_|crate::maintenance_queues::Step::Completed)
 }
 
 async fn discard(client: &FactoryClient, journal: &Journal, args: &Args, registration: RegistrationId, job: &DirectWorktreeDiscard) -> Result<()> {

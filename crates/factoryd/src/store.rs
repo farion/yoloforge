@@ -36,7 +36,7 @@ pub enum StoreError {
     ReadProjectionPending,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 176;
+pub const SCHEMA_VERSION: u32 = 177;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -791,6 +791,11 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/176_event_notifications.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=176")?;
             version=176;
+        }
+        if version==176 {
+            tx.execute_batch(include_str!("../postgres/177_maintenance_notifications.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=177")?;
+            version=177;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         intent_state::ensure_contract(&tx)

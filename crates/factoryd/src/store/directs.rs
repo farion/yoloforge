@@ -331,6 +331,14 @@ impl Store {
         })).transpose()
     }
 
+    pub(crate) fn direct_discard_deadline(&self,runner:RunnerId,after:u64)->Result<Option<u64>> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        Ok(db.query_row("SELECT min(j.retry_after_ms) FROM direct_worktree_discards j JOIN directs d ON d.id=j.direct_id
+            WHERE j.runner_id=$1 AND NOT j.completed AND d.state='archived' AND j.retry_after_ms>$2
+            AND NOT EXISTS(SELECT 1 FROM commands c WHERE c.stream_id=d.stream_id AND c.state IN ('pending','accepted'))",
+            params![runner.to_string(),after],|r|r.get(0))?)
+    }
+
     pub fn report_direct_discard(&self, runner: RunnerId, request: RequestId, complete: bool) -> Result<bool> {
         let db=self.0.get().map_err(|_|StoreError::Internal)?;
         if db.execute("UPDATE direct_worktree_discards SET completed=(completed OR $3),retry_after_ms=$4

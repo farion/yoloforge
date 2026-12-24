@@ -24,6 +24,7 @@ pub(super) async fn pending(
     State(app): State<App>,
     Path(runner): Path<RunnerId>,
     headers: HeaderMap,
+    Query(wait):Query<crate::runner_queue::Wait>,
 ) -> Response {
     let guard = match work_routes::runner_access(&app, runner, &headers).await {
         Ok(g) => g,
@@ -41,12 +42,10 @@ pub(super) async fn pending(
             "Runner lacks runtime termination capability",
         );
     }
-    let store = app.store.clone();
     drop(guard);
-    db_call(RequestId::new(), move || {
-        store.terminal_cleanup_commands(runner)
-    })
-    .await
+    crate::runner_queue::receive(&app,runner,&headers,wait,
+        move |store|Ok((store.terminal_cleanup_commands(runner)?,None)),
+        |commands:&Vec<RunnerCommand>|!commands.is_empty()).await
 }
 pub(super) async fn bind(
     State(app): State<App>,

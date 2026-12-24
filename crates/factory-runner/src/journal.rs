@@ -61,6 +61,7 @@ pub struct Journal {
     lock: Arc<JournalLock>,
     work_claims: Arc<Mutex<std::collections::BTreeSet<WorkKey>>>,
     writes: Arc<Mutex<()>>,
+    changed: Arc<tokio::sync::Notify>,
 }
 
 struct JournalLock(File);
@@ -86,11 +87,15 @@ impl Journal {
     // SQLite returns BUSY/BUSY_SNAPSHOT on promotion even with busy_timeout.
     fn write<T>(&self, save: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         let _writer = self.write_guard()?;
+        let before=self.db.total_changes();
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         let value = save(&tx)?;
         tx.commit()?;
+        if self.db.total_changes()!=before {self.changed.notify_waiters();}
         Ok(value)
     }
+
+    pub(crate) fn changed(&self)->Arc<tokio::sync::Notify> {self.changed.clone()}
 
     pub(crate) fn write_guard(&self) -> Result<std::sync::MutexGuard<'_, ()>> {
         self.writes.lock().map_err(|_| anyhow::anyhow!("Runner journal writer panicked"))
@@ -341,7 +346,7 @@ impl Journal {
         );
         tx.commit()?;
         drop(hosting_locks);
-        Ok(Self { db, path: path.canonicalize()?, lock: Arc::new(JournalLock(lock)), work_claims: Default::default(), writes: Default::default() })
+        Ok(Self { db, path: path.canonicalize()?, lock: Arc::new(JournalLock(lock)), work_claims: Default::default(), writes: Default::default(),changed:Default::default() })
     }
 
     /// A separate SQLite connection on the maintenance thread; share the
@@ -351,7 +356,7 @@ impl Journal {
         predicates::register(&db)?;
         db.busy_timeout(Duration::from_secs(3))?;
         db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
-        Ok(Self { db, path: self.path.clone(), lock: self.lock.clone(), work_claims: self.work_claims.clone(), writes: self.writes.clone() })
+        Ok(Self { db, path: self.path.clone(), lock: self.lock.clone(), work_claims: self.work_claims.clone(), writes: self.writes.clone(),changed:self.changed.clone() })
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -522,6 +527,18 @@ impl Journal {
             Some(id) => storage::load_record_by_str(&self.db, &id),
             None => Ok(None),
         }
+    }
+
+    pub(crate) fn input_cleanup_deadline(&self)->Result<Option<u64>> {
+        Ok(self.db.query_row("SELECT min(e.input_cleanup_after_ms) FROM agent_executions e
+            JOIN commands c ON c.id=e.command_id
+            JOIN command_outcomes o ON o.command_id=c.id AND o.source='local'
+            JOIN archive_cursors a ON a.command_id=c.id
+            WHERE c.reported=1 AND (a.finished=1 OR e.prompt_attempted=0)
+              AND e.inputs_cleaned=0 AND e.input_prompt IS NOT NULL
+              AND (EXISTS(SELECT 1 FROM command_agent_attachments f WHERE f.command_id=c.id AND f.kind='file')
+                OR EXISTS(SELECT 1 FROM agent_input_batches b WHERE b.command_id=c.id))",
+            [],|r|r.get::<_,Option<String>>(0))?.map(|due|due.parse::<u64>()).transpose()?)
     }
 
     /// One metadata-only outbox page. The caller opens a command only when it
@@ -780,6 +797,40 @@ impl Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn journal_wakes_other_lanes_only_after_a_changed_transaction_commits() {
+        let temp=tempfile::tempdir().unwrap();
+        let runner=RunnerId::new();
+        let journal=Journal::open(&temp.path().join("journal"),"http://127.0.0.1:7432",runner).unwrap();
+        let command=RunnerCommand {
+            intent_key:None,id:CommandId::new(),stream_id:StreamId::new(),runner_id:runner,
+            ownership_epoch:1,kind:CommandKind::CheckOpenCode,state:CommandState::Pending,
+            result:None,created_unix_ms:1,workspace_spec:None,agent_spec:None,agent_progress:None,
+        };
+        journal.receive(command.clone()).unwrap();
+        let writer=journal.maintenance_lane().unwrap();
+        let channel=journal.changed();
+        let changed=channel.notified();
+        tokio::pin!(changed);
+        changed.as_mut().enable();
+        writer.write(|tx| {
+            tx.execute("UPDATE commands SET reported=1 WHERE id=?1",[command.id.to_string()])?;
+            Ok(())
+        }).unwrap();
+        tokio::time::timeout(Duration::from_millis(50),&mut changed).await.unwrap();
+        assert!(journal.record(command.id).unwrap().unwrap().reported);
+        let unchanged=channel.notified();
+        tokio::pin!(unchanged);
+        unchanged.as_mut().enable();
+        writer.write(|_|Ok(())).unwrap();
+        assert!(writer.write::<()>(|tx| {
+            tx.execute("UPDATE commands SET reported=0 WHERE id=?1",[command.id.to_string()])?;
+            anyhow::bail!("Rollback must not publish work");
+        }).is_err());
+        assert!(tokio::time::timeout(Duration::from_millis(20),&mut unchanged).await.is_err());
+        assert!(journal.record(command.id).unwrap().unwrap().reported);
+    }
     #[test]
     fn migrates_v1_journal_without_losing_legacy_results_and_eliminates_all_json_schema() {
         let dir = tempfile::tempdir().unwrap();

@@ -4,12 +4,12 @@ use factory_core::*;
 use factory_opencode::OpenCodeClient;
 use factory_protocol::{client::FactoryClient, DraftReset};
 
-pub(crate) async fn step(client: &FactoryClient, journal: &Journal, args: &Args, registration: RegistrationId) -> Result<()> {
-    let Some(reset) = client.pending_draft_reset(args.id, registration).await? else { return Ok(()); };
-    let Some(_claim) = journal.claim(Some(reset.stream_id), reset.root_id) else { return Ok(()); };
+pub(crate) async fn step(client: &FactoryClient, journal: &Journal, args: &Args, registration: RegistrationId) -> Result<crate::maintenance_queues::Step> {
+    let Some(reset) = client.pending_draft_reset(args.id, registration).await? else { return Ok(crate::maintenance_queues::Step::Empty); };
+    let Some(_claim) = journal.claim(Some(reset.stream_id), reset.root_id) else { return Ok(crate::maintenance_queues::Step::Busy); };
     discard(journal, args, &reset).await?;
     client.confirm_draft_reset(args.id, registration, reset.request_id).await?;
-    Ok(())
+    Ok(crate::maintenance_queues::Step::Completed)
 }
 
 async fn discard(journal: &Journal, args: &Args, reset: &DraftReset) -> Result<()> {
