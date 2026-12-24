@@ -4069,6 +4069,10 @@ impl App {
             if merger_tab || integrator.is_some() {
                 toggled_activity|=crate::project_merger_view::show_tasks(ui,self,index,&rows);
             } else {
+            // The virtual list reserves unpainted history through min_height,
+            // not by advancing the cursor. Give it its own layout so questions
+            // and other live tail rows start after the entire reserved history.
+            let _history = ui.scope(|ui| {
             list.list.ui_custom_layout(ui, display_rows.len(), |ui, index| {
                 let top = ui.next_widget_position().y;
                 #[cfg(test)]
@@ -4087,6 +4091,9 @@ impl App {
                 }
                 1
             });
+            });
+            #[cfg(test)]
+            ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-history-layout", root)), _history.response.rect));
             }
             let has_tail = outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
             // `execution_outcome` already requires a terminal execution. A
