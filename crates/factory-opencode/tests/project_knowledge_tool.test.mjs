@@ -109,7 +109,7 @@ async function valuesFixture({ publishAllowed = false, response = () => Response
   }, run: (tool, sessionID, input = {}) => tools[tool].execute(input, { sessionID }) }
 }
 
-test("Chat analysis tools are root-only, independently granted, read-only and whitelisted", async () => {
+test("Chat tools are root-only and explicitly listed; visibility does not grant administrative authority", async () => {
   const tools = {}, hooks = [], calls = []
   let enabled = false, status = 200
   await registerChatAnalysisTools({
@@ -129,12 +129,15 @@ test("Chat analysis tools are root-only, independently granted, read-only and wh
   }
   assert.deepEqual(await visible(root), ["unrelated"])
   enabled = true
-  assert.equal((await visible(root)).length, 13)
+  assert.equal((await visible(root)).length, 15)
   const { readFile } = await import("node:fs/promises")
   const protocol = await readFile(new URL("../../factory-protocol/src/settings_values.rs", import.meta.url), "utf8")
   const declared = [...protocol.match(/pub const ANALYSIS_TOOLS[^=]*= &\[([\s\S]*?)\];/u)[1]
     .matchAll(/"(factory_[^"]+)"/gu)].map(match => match[1]).sort()
-  assert.deepEqual(Object.keys(tools).sort(), declared, "Every registered analysis tool needs an explicit Chat permission")
+  const adminProtocol = await readFile(new URL("../../factory-protocol/src/chat_admin.rs", import.meta.url), "utf8")
+  declared.push(...[...adminProtocol.match(/pub const TOOLS[^=]*= &\[([\s\S]*?)\];/u)[1]
+    .matchAll(/"(factory_[^"]+)"/gu)].map(match => match[1]))
+  assert.deepEqual(Object.keys(tools).sort(), declared.sort(), "Every registered tool needs an explicit Chat tool rule; administrative authority is checked by the server")
   for (const name of ["factory_intent_action", "factory_create_intent", "factory_prompt_session",
     "factory_interrupt_session", "factory_start_release"]) assert.equal(tools[name], undefined)
   for (const sessionID of ["child", "foreign"]) {
@@ -165,6 +168,54 @@ test("Chat analysis tools are root-only, independently granted, read-only and wh
   await tools.factory_validation_runs.execute({ run: command }, { sessionID: root })
   assert.deepEqual(JSON.parse(calls.at(-1).options.body), { action: "validation_runs", run: command })
   assert.equal(tools.factory_validation_runs.input.properties.run.format, "uuid")
+})
+
+test("Chat administration uses native scoped transport, concrete errors and identical explicit retries", async () => {
+  const tools = {}, hooks = [], calls = []
+  let response = () => Response.json({ code: "unauthorized", message: "Explicit Chat administration permission for this resource is missing", request_id: command }, { status: 403 })
+  await registerChatAnalysisTools({
+    tool: { transform: callback => callback({ add: entry => { tools[entry.name] = entry } }) },
+    session: {
+      get: ({ sessionID }) => sessionID === "child" ? { id: "child", parentID: root } : { id: sessionID, metadata: { factory_command: command } },
+      hook: (_, callback) => hooks.push(callback),
+    },
+  }, {
+    grantFor: () => ({ analysis: true, token: "scoped-token", endpoint: "https://factory.example/values-runtime/runner/command" }),
+    request: (url, options) => { calls.push({ url, options }); return response() },
+  })
+  const input = { request: { reason: "Retry original transition", operation: {
+    action: "retry_transition", resource: command, body: {
+      request_id: command, expected_revision: 9, previous_request: command,
+      expected_proof: { container_id: "a".repeat(64), started_at: "original", frozen: true, observed_unix_ms: 10 },
+      reason: "Original Runner is online",
+    },
+  } } }
+  const run = sessionID => tools.factory_admin_manage.execute(input, { sessionID })
+  const denied = JSON.parse((await run(root)).content)
+  assert.equal(denied.status, 403)
+  assert.match(denied.message, /permission/)
+  assert.equal(calls.length, 1, "No automatic retry after denial")
+  assert.equal(calls[0].url, "https://factory.example/chat-runtime/runner/command")
+  assert.equal(calls[0].options.redirect, "error")
+  assert.deepEqual(JSON.parse(calls[0].options.body), { action: "admin_manage", ...input })
+  assert.match((await run("child")).content, /Not available/)
+  assert.equal(calls.length, 1, "Subagents cannot invoke administrative tools")
+  response = () => Response.json({ code: "revision_conflict", message: "Aggregate changed; reload before editing",
+    current_revision: 10, request_id: command }, { status: 409 })
+  assert.equal(JSON.parse((await run(root)).content).current_revision, 10)
+  response = () => { throw new Error("transport closed after commit") }
+  assert.match((await run(root)).content, /may have committed.*identical request_id/u)
+  response = () => Response.json({ request_id: command, result: { state: "resume_requested" } })
+  assert.equal(JSON.parse((await run(root)).content).result.state, "resume_requested")
+  assert.equal(calls[2].options.body, calls[3].options.body)
+  await tools.factory_admin_context.execute({ grant_root: command, project: "foreign" }, { sessionID: root })
+  assert.deepEqual(JSON.parse(calls.at(-1).options.body), { action: "admin_context", grant_root: command })
+  const event = { sessionID: root, tools: { ...tools }, system: [] }
+  for (const hook of hooks) await hook(event)
+  assert.match(event.system[0].text, /visibility is not permission/)
+  assert.match(event.system[0].text, /Optional MCP failures never block/)
+  assert.ok(!tools.factory_admin_manage.input.properties.request.properties.operation.properties.action.enum.includes("start_release"))
+  assert.ok(!tools.factory_admin_manage.input.properties.request.properties.operation.properties.action.enum.includes("answer_question"))
 })
 
 test("server logs enforce the response byte budget and never echo denied log bodies", async () => {

@@ -329,6 +329,7 @@ class ReadBoundaries(unittest.TestCase):
             (155, 156, "release_duration"),
             (156, 157, "factory_merger_internal_failure"),
             (157, 158, "local_checkout_quiet_period"),
+            (167, 168, "statistics_activity_lookup"),
         ):
             history = ('            tx.execute_batch(include_str!("../postgres/156_release_duration_history.sql"))?;\n'
                        if current == 156 else "")
@@ -340,7 +341,7 @@ class ReadBoundaries(unittest.TestCase):
                 f'            version={current};\n'
                 '        }', store)
             self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
-        self.assertIn("pub const SCHEMA_VERSION: u32 = 167;", store)
+        self.assertIn("pub const SCHEMA_VERSION: u32 = 169;", store)
         self.assertIn('if version == 161 {\n'
                       '            tx.execute_batch(include_str!("../postgres/162_conversation_order.sql"))?;', store)
         self.assertIn("if version == 158 {\n"
@@ -348,6 +349,20 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn('include_str!("../postgres/160_archive_root_sequence.sql")', store)
         for module in ("usage_totals", "statistics", "statistics_native"):
             self.assertIn(f"mod {module};", store)
+
+    def test_schema_169_reconciles_both_version_168_branches(self):
+        store = source("crates/factoryd/src/store.rs")
+        reconciliation = store.split("if version == 168 {", 1)[1].split(
+            "anyhow::ensure!(version == SCHEMA_VERSION", 1)[0]
+        self.assertIn('include_str!("../postgres/168_chat_admin.sql")', reconciliation)
+        self.assertIn('include_str!("../postgres/168_statistics_activity_lookup.sql")', reconciliation)
+        self.assertIn('UPDATE factory_schema SET version=169', reconciliation)
+        self.assertIn("version=169;", reconciliation)
+        admin = source("crates/factoryd/postgres/168_chat_admin.sql")
+        for table in ("chat_admin_grants", "chat_admin_permissions"):
+            self.assertIn(f"CREATE TABLE IF NOT EXISTS {table} (", admin)
+        self.assertIn("CREATE INDEX IF NOT EXISTS statistics_sources_source",
+                      source("crates/factoryd/postgres/168_statistics_activity_lookup.sql"))
 
     def test_google_quota_configuration_is_optional_relational_and_reads_no_secrets(self):
         migration = source("crates/factoryd/postgres/165_google_usage.sql")

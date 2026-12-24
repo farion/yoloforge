@@ -19,6 +19,7 @@ use std::{
 
 #[derive(Debug, Clone)]
 pub enum StoreError {
+    Forbidden(&'static str),
     Invalid(&'static str),
     ValueInput(String),
     NotFound,
@@ -29,7 +30,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 168;
+pub const SCHEMA_VERSION: u32 = 169;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -728,6 +729,14 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=168")?;
             version=168;
         }
+        if version == 168 {
+            // Both branches shipped version 168 with different migrations.
+            // Replay both idempotently so either upgrade path converges.
+            tx.execute_batch(include_str!("../postgres/168_chat_admin.sql"))?;
+            tx.execute_batch(include_str!("../postgres/168_statistics_activity_lookup.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=169")?;
+            version=169;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         intent_state::ensure_contract(&tx)
             .map_err(|error|anyhow::anyhow!("Current Intent state contract installation failed: {error:?}"))?;
@@ -796,27 +805,25 @@ impl Store {
         &self, id: RequestId, operation: &str, body: &B, legacy: Option<&B>,
         change: impl FnOnce(&Transaction<'_>) -> Result<T>,
     ) -> Result<T> {
-        let fingerprint_for = |body: &B| -> Result<String> {
-            let mut hash = Sha256::new();
-            hash.update(operation.as_bytes());
-            hash.update([0]);
-            hash.update(serde_json::to_vec(body)?);
-            Ok(format!("{:x}", hash.finalize()))
-        };
+        self.mutate_guarded(id,operation,body,legacy, |_| Ok(()),change)
+    }
+
+    fn mutate_guarded<T: Serialize + DeserializeOwned, B: Serialize>(
+        &self, id: RequestId, operation: &str, body: &B, legacy: Option<&B>,
+        authorize: impl FnOnce(&Transaction<'_>) -> Result<()>,
+        change: impl FnOnce(&Transaction<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let fingerprint_for = |body: &B| mutation::fingerprint(operation,body);
         let fingerprint = fingerprint_for(body)?;
         let legacy = legacy.map(fingerprint_for).transpose()?;
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Some(response) = structured_storage::load_request_receipt(&tx, id, &fingerprint, legacy.as_deref())? {
-            return Ok(serde_json::from_value(response)?);
-        }
-        let response = change(&tx)?;
-        structured_storage::insert_request_receipt(
-            &tx,
-            id,
-            &fingerprint,
-            &serde_json::to_value(&response)?,
-            Some(std::any::type_name::<T>()),
+        let response=mutation::apply(
+            ||authorize(&tx),
+            ||structured_storage::load_request_receipt(&tx,id,&fingerprint,legacy.as_deref()),
+            ||change(&tx),
+            |response|structured_storage::insert_request_receipt(&tx,id,&fingerprint,
+                &serde_json::to_value(response)?,Some(std::any::type_name::<T>())),
         )?;
         tx.commit()?;
         Ok(response)
@@ -1554,4 +1561,6 @@ fn ticket_fields(title: &str, description: &str, criteria: &str, priority: u8) -
 }
 mod project_agents;
 mod chat_tools;
+mod chat_admin;
+mod mutation;
 mod retired_engineer;

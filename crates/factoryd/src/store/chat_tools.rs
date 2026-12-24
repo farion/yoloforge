@@ -37,14 +37,7 @@ fn page(mut rows: Vec<(u64,Value)>, size: usize, key: &str)->Value {
 impl Store {
     pub(crate) fn chat_tool_project(&self, runner: RunnerId, registration: RegistrationId, command: CommandId, token: &str)->Result<ProjectId> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
-        let (project,role)=super::settings_values::authenticated_context(&db,runner,Some(registration),command,token)?;
-        let stopped:bool=db.query_row("SELECT
-            EXISTS(SELECT 1 FROM agent_policy_stops WHERE command_id=$1)
-            OR EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
-                JOIN session_closures closed ON closed.root_command_id=COALESCE(a.continuation_root,c.id)
-                WHERE c.id=$1)",[command.to_string()],|r|r.get(0))?;
-        if !chat_access(&role,stopped) {return Err(StoreError::NotFound);}
-        Ok(project)
+        chat_context(&db,runner,registration,command,token).map(|(project,_)|project)
     }
 
     fn chat_command_scope(&self, project: ProjectId, command: CommandId)->Result<RunnerCommand> {
@@ -62,6 +55,7 @@ impl Store {
 
     pub(crate) fn chat_tool(&self, project: ProjectId, tool: Tool)->Result<Value> {
         match tool {
+            Tool::AdminManage {..} | Tool::AdminContext {..} => Err(StoreError::Invalid("Administration requires live Chat authentication")),
             Tool::Project=>{
                 let p=self.desktop_project_detail(project)?;
                 output(json!({"id":p.id,"name":p.name,"repository":p.repository,"paused":p.paused,"revision":p.revision}))
@@ -120,6 +114,18 @@ impl Store {
         }
     }
 
+}
+
+pub(super) fn chat_context(db: &Connection, runner: RunnerId, registration: RegistrationId,
+    command: CommandId, token: &str) -> Result<(ProjectId,CommandId)> {
+        let (project,role)=super::settings_values::authenticated_context(db,runner,Some(registration),command,token)?;
+        let stopped:bool=db.query_row("SELECT
+            EXISTS(SELECT 1 FROM agent_policy_stops WHERE command_id=$1)
+            OR EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
+                JOIN session_closures closed ON closed.root_command_id=COALESCE(a.continuation_root,c.id)
+                WHERE c.id=$1)",[command.to_string()],|r|r.get(0))?;
+        if !chat_access(&role,stopped) {return Err(StoreError::NotFound);}
+        Ok((project,command_storage::load(db,command)?.session_root()))
 }
 
 #[test]

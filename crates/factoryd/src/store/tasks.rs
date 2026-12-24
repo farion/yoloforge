@@ -298,6 +298,43 @@ pub(super) fn editable(db: &Connection, t: &Ticket) -> Result<bool> {
     )?)
 }
 impl Store {
+    pub fn cancel_intent(&self, id: TicketId, body: factory_protocol::chat_admin::RevisionRequest) -> Result<Ticket> {
+        let result=self.mutate(body.request_id,&format!("intent.cancel/{id}"),&body,
+            |tx|Self::cancel_intent_in(tx,id,&body));
+        if result.is_ok() {self.wake_scheduler();}
+        result
+    }
+
+    pub(super) fn cancel_intent_in(tx: &Transaction<'_>, id: TicketId,
+        body: &factory_protocol::chat_admin::RevisionRequest) -> Result<Ticket> {
+        let mut ticket=super::relational::load_ticket(tx,id)?;
+        if ticket.revision!=body.expected_revision {return Err(StoreError::RevisionConflict(ticket.revision));}
+        super::draft_resets::require_not_resetting(tx,id)?;
+        require_no_publication_recovery(tx,ticket.project_id)?;
+        if ticket.status.lifecycle()==TicketState::Done {
+            return Err(StoreError::Invalid("Completed Intents cannot be cancelled"));
+        }
+        // Stop every exclusive current owner, including a queued review or
+        // preparation command, not only the last execution_command pointer.
+        let commands=super::command_storage::select(tx,"SELECT c.id FROM commands c
+            JOIN stream_tickets st ON st.stream_id=c.stream_id
+            WHERE st.ticket_id=$1 AND c.state IN ('pending','accepted')
+            AND NOT EXISTS(SELECT 1 FROM stream_tickets other JOIN tickets t ON t.id=other.ticket_id
+                WHERE other.stream_id=c.stream_id AND t.id<>$1
+                AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled'))",
+            [id.to_string()])?;
+        ticket.status=TicketState::Cancelled;
+        ticket.draft=false;
+        ticket.routing_note="Intent abgebrochen; laufende Arbeit wird am Runner beendet".into();
+        super::scheduler::save_ticket(tx,&mut ticket)?;
+        for command in commands {
+            event(tx,"task.delete_stop_requested",command.id.to_string(),&ticket)?;
+            stop_closed_command(tx,command)?;
+        }
+        event(tx,"intent.cancelled",id.to_string(),&ticket)?;
+        Ok(ticket)
+    }
+
     pub fn delete_task(&self, id: TicketId, body: DeleteTask) -> Result<Ticket> {
         let result = self.mutate(body.request_id, &format!("task.delete/{id}"), &body, |tx| {
             let mut ticket=super::relational::load_ticket(tx,id)?;
@@ -738,7 +775,10 @@ impl Store {
             b.request_id,
             &format!("project.session_limit/{id}"),
             &b,
-            |tx| {
+            |tx| Self::set_session_limit_in(tx,id,&b),
+        )
+    }
+    pub(super) fn set_session_limit_in(tx: &Transaction<'_>, id: ProjectId, b: &SetSessionLimit) -> Result<Project> {
                 if !(1..=16).contains(&b.max_sessions) {
                     return Err(StoreError::Invalid(
                         "Sessionlimit muss zwischen 1 und 16 liegen",
@@ -754,11 +794,12 @@ impl Store {
                 super::scheduler::set_limit(tx, id, b.max_sessions)?;
                 event(tx, "project.session_limit", id.to_string(), &p)?;
                 Ok(p)
-            },
-        )
     }
     pub fn pause_project(&self, id: ProjectId, b: PauseProject) -> Result<Project> {
-        self.mutate(b.request_id, &format!("project.pause/{id}"), &b, |tx| {
+        self.mutate(b.request_id, &format!("project.pause/{id}"), &b,
+            |tx| Self::pause_project_in(tx,id,&b))
+    }
+    pub(super) fn pause_project_in(tx: &Transaction<'_>, id: ProjectId, b: &PauseProject) -> Result<Project> {
             require_no_publication_recovery(tx, id)?;
             let mut p=super::relational::load_project(tx,id)?;
             if p.revision != b.expected_revision {
@@ -769,7 +810,6 @@ impl Store {
             super::relational::save_project(tx,&p)?;
             event(tx, "project.paused", id.to_string(), &p)?;
             Ok(p)
-        })
     }
     pub fn save_task(&self, b: SaveTask) -> Result<Ticket> {
         self.submit_task_in(

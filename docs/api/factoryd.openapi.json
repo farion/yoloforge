@@ -23766,6 +23766,313 @@
         }
       }
     },
+    "/v1/projects/{project}/chat-admin/{root}": {
+      "get": {
+        "operationId": "get_v1_projects_project_chat_admin_root",
+        "tags": [
+          "chat_tools"
+        ],
+        "summary": "Admin grant",
+        "description": "Implemented by `chat_tools::admin_grant` in `crates/factoryd/src/chat_tools.rs`.",
+        "x-rust-handler": "chat_tools::admin_grant",
+        "x-rust-source": "crates/factoryd/src/chat_tools.rs",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "root",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.chat_admin.ChatAdminGrant"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_v1_projects_project_chat_admin_root",
+        "tags": [
+          "chat_tools"
+        ],
+        "summary": "Set admin grant",
+        "description": "Implemented by `chat_tools::set_admin_grant` in `crates/factoryd/src/chat_tools.rs`.",
+        "x-rust-handler": "chat_tools::set_admin_grant",
+        "x-rust-source": "crates/factoryd/src/chat_tools.rs",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "root",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.chat_admin.ChatAdminGrant"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.chat_admin.SetGrant"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tickets/{id}/cancel": {
+      "post": {
+        "operationId": "post_v1_tickets_id_cancel",
+        "tags": [
+          "desktop"
+        ],
+        "summary": "Cancel intent",
+        "description": "Implemented by `desktop::cancel_intent` in `crates/factoryd/src/desktop.rs`.",
+        "x-rust-handler": "desktop::cancel_intent",
+        "x-rust-source": "crates/factoryd/src/desktop.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.TicketId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/core.Ticket"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.chat_admin.RevisionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/commands": {
       "get": {
         "operationId": "get_v1_commands",
@@ -38420,6 +38727,52 @@
             "type": "object",
             "properties": {
               "action": {
+                "const": "admin_context"
+              },
+              "stream": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/core.StreamId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "grant_root": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/core.CommandId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "admin_manage"
+              },
+              "request": {
+                "$ref": "#/components/schemas/protocol.chat_admin.Manage"
+              }
+            },
+            "required": [
+              "action",
+              "request"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
                 "const": "project"
               }
             },
@@ -42377,6 +42730,416 @@
         ],
         "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
+      "protocol.chat_admin.Capability": {
+        "type": "string",
+        "enum": [
+          "intents",
+          "transitions",
+          "sessions",
+          "project_settings",
+          "factory_models",
+          "grants"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/chat_admin.rs"
+      },
+      "protocol.chat_admin.ChatAdminGrant": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "$ref": "#/components/schemas/core.Revision"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.chat_admin.Permission"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "permissions"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/chat_admin.rs"
+      },
+      "protocol.chat_admin.Manage": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/protocol.chat_admin.Operation"
+          }
+        },
+        "required": [
+          "reason",
+          "operation"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/chat_admin.rs"
+      },
+      "protocol.chat_admin.Operation": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "intent_action"
+              },
+              "resource": {
+                "$ref": "#/components/schemas/core.TicketId"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.RunIntentAction"
+              }
+            },
+            "required": [
+              "action",
+              "resource",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "edit_intent"
+              },
+              "resource": {
+                "$ref": "#/components/schemas/core.TicketId"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.SubmitTask"
+              }
+            },
+            "required": [
+              "action",
+              "resource",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "retry_intent"
+              },
+              "resource": {
+                "$ref": "#/components/schemas/core.TicketId"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.RetryTask"
+              }
+            },
+            "required": [
+              "action",
+              "resource",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "cancel_intent"
+              },
+              "resource": {
+                "$ref": "#/components/schemas/core.TicketId"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.chat_admin.RevisionRequest"
+              }
+            },
+            "required": [
+              "action",
+              "resource",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "release_orphan"
+              },
+              "resource": {
+                "$ref": "#/components/schemas/core.TicketId"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.chat_admin.ReleaseOrphan"
+              }
+            },
+            "required": [
+              "action",
+              "resource",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "retry_transition"
+              },
+              "resource": {
+                "$ref": "#/components/schemas/core.StreamId"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.RetryControl"
+              }
+            },
+            "required": [
+              "action",
+              "resource",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "control_stream"
+              },
+              "resource": {
+                "$ref": "#/components/schemas/core.StreamId"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.SetControl"
+              }
+            },
+            "required": [
+              "action",
+              "resource",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "interrupt_session"
+              },
+              "resource": {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.InterruptSession"
+              }
+            },
+            "required": [
+              "action",
+              "resource",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "terminate_command"
+              },
+              "resource": {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.RequestTermination"
+              }
+            },
+            "required": [
+              "action",
+              "resource",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "prompt_session"
+              },
+              "resource": {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.PromptSession"
+              }
+            },
+            "required": [
+              "action",
+              "resource",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "pause_project"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.PauseProject"
+              }
+            },
+            "required": [
+              "action",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "session_limit"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.SetSessionLimit"
+              }
+            },
+            "required": [
+              "action",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "configure_scheduler"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.SetScheduler"
+              }
+            },
+            "required": [
+              "action",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "factory_models"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.models.SetFactoryModels"
+              }
+            },
+            "required": [
+              "action",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "set_grant"
+              },
+              "resource": {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              "body": {
+                "$ref": "#/components/schemas/protocol.chat_admin.SetGrant"
+              }
+            },
+            "required": [
+              "action",
+              "resource",
+              "body"
+            ]
+          }
+        ],
+        "x-rust-source": "crates/factory-protocol/src/chat_admin.rs"
+      },
+      "protocol.chat_admin.Permission": {
+        "type": "object",
+        "properties": {
+          "capability": {
+            "$ref": "#/components/schemas/protocol.chat_admin.Capability"
+          },
+          "resource": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "capability",
+          "resource"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/chat_admin.rs"
+      },
+      "protocol.chat_admin.ReleaseOrphan": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "expected_revision": {
+            "$ref": "#/components/schemas/core.Revision"
+          },
+          "stream": {
+            "$ref": "#/components/schemas/core.StreamId"
+          },
+          "expected_stream_revision": {
+            "$ref": "#/components/schemas/core.Revision"
+          }
+        },
+        "required": [
+          "request_id",
+          "expected_revision",
+          "stream",
+          "expected_stream_revision"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/chat_admin.rs"
+      },
+      "protocol.chat_admin.RevisionRequest": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "expected_revision": {
+            "$ref": "#/components/schemas/core.Revision"
+          }
+        },
+        "required": [
+          "request_id",
+          "expected_revision"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/chat_admin.rs"
+      },
+      "protocol.chat_admin.SetGrant": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "expected_revision": {
+            "$ref": "#/components/schemas/core.Revision"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.chat_admin.Permission"
+            }
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "expected_revision",
+          "permissions",
+          "reason"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/chat_admin.rs"
       },
       "protocol.desktop.AccessView": {
         "type": "object",

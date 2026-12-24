@@ -256,33 +256,44 @@ pub(super) fn release_manual_intent_pauses(tx:&Transaction<'_>)->Result<()> {
     Ok(())
 }
 
+fn retry_control_transition(mut control: StreamControl, body: &RetryControl) -> Result<StreamControl> {
+    if control.state!=PauseState::InterruptUnverified || control.request_id!=body.previous_request
+        || control.proof.as_ref()!=Some(&body.expected_proof) {
+        return Err(StoreError::WorkConflict);
+    }
+    control.retry=Some(ControlRetry {previous_request:control.request_id,reason:body.reason.clone()});
+    control.request_id=body.request_id;
+    control.state=match control.action {ControlAction::Pause=>PauseState::Requested,ControlAction::Resume=>PauseState::ResumeRequested};
+    control.summary="Operator requested a new attempt of the same container transition; awaiting runner verification".into();
+    Ok(control)
+}
+
 impl Store {
     /// Explicit operator retry of the same uncertain freezer transition. Never
     /// adopts a new runtime or releases the command's reservation by itself.
     pub fn retry_control(&self, id: StreamId, body: RetryControl) -> Result<StreamControl> {
-        self.mutate(body.request_id,&format!("stream.control.retry/{id}"),&body,|tx| {
+        self.mutate(body.request_id,&format!("stream.control.retry/{id}"),&body,
+            |tx| Self::retry_control_in(tx,id,&body))
+    }
+    pub(super) fn retry_control_in(tx: &Transaction<'_>, id: StreamId, body: &RetryControl) -> Result<StreamControl> {
             if super::termination::active(tx,id)? {return Err(StoreError::WorkConflict);}
             line(&body.reason,240)?;
             let mut owner=super::work::stream(tx,id)?;
             if owner.revision!=body.expected_revision {return Err(StoreError::RevisionConflict(owner.revision));}
-            let mut control=load(tx,id)?.ok_or(StoreError::WorkConflict)?;
-            if control.state!=PauseState::InterruptUnverified || control.request_id!=body.previous_request || control.proof.as_ref()!=Some(&body.expected_proof) {
-                return Err(StoreError::WorkConflict);
-            }
+            let control=load(tx,id)?.ok_or(StoreError::WorkConflict)?;
             let command=super::work::command(tx,control.command_id.ok_or(StoreError::WorkConflict)?,owner.runner_id,owner.ownership_epoch)?;
             if command.state!=CommandState::Accepted || command.kind!=CommandKind::RunAgent || command.stream_id!=id {return Err(StoreError::WorkConflict);}
-            control.retry=Some(ControlRetry {previous_request:control.request_id,reason:body.reason.clone()});
-            control.request_id=body.request_id;
-            control.state=match control.action {ControlAction::Pause=>PauseState::Requested,ControlAction::Resume=>PauseState::ResumeRequested};
-            control.summary="Operator requested a new attempt of the same container transition; awaiting runner verification".into();
+            let control=retry_control_transition(control,body)?;
             save(tx,&control)?;
             event(tx,"stream.control.retry",id.to_string(),&control)?;
             super::work::save_stream(tx,&mut owner,StreamState::Running)?;
             Ok(control)
-        })
     }
     pub fn set_control(&self, id: StreamId, body: SetControl) -> Result<StreamControl> {
-        self.mutate(body.request_id,&format!("stream.control/{id}"),&body,|tx| {
+        self.mutate(body.request_id,&format!("stream.control/{id}"),&body,
+            |tx| Self::set_control_in(tx,id,&body))
+    }
+    pub(super) fn set_control_in(tx: &Transaction<'_>, id: StreamId, body: &SetControl) -> Result<StreamControl> {
             if super::termination::active(tx,id)? {return Err(StoreError::WorkConflict);}
             if tx.query_row(INTENT_STREAM_SQL,[id.to_string()],|row|row.get::<_,bool>(0))? {
                 return Err(StoreError::Invalid("Manual Intent pause and resume are not supported"));
@@ -315,7 +326,6 @@ impl Store {
             let status=active.as_ref().map_or(control.previous_status,|c|if c.state==CommandState::Pending {StreamState::Queued} else {StreamState::Running});
             super::work::save_stream(tx,&mut owner,status)?;
             Ok(control)
-        })
     }
     pub fn runner_control(
         &self,
@@ -508,6 +518,38 @@ mod relational_tests {
             stream_id:StreamId::new(),request_id:RequestId::new(),command_id:Some(CommandId::new()),
             state:PauseState::ResumeRequested,summary:"Awaiting thaw verification — keep reservation".into(),
             previous_status:StreamState::WaitingInput,
+        }
+    }
+
+    #[test]
+    fn stateless_chat_admin_retry_restarts_the_same_real_transition_and_fences_stale_proofs() {
+        for action in [ControlAction::Pause,ControlAction::Resume] {
+            let mut initial=example();
+            initial.action=action;
+            initial.state=PauseState::InterruptUnverified;
+            let body=RetryControl {request_id:RequestId::new(),expected_revision:Revision(9),
+                previous_request:initial.request_id,expected_proof:initial.proof.clone().unwrap(),
+                reason:"Original Runner reconnected".into()};
+            let next=retry_control_transition(initial.clone(),&body).unwrap();
+            assert_eq!(next.state,if action==ControlAction::Pause {PauseState::Requested} else {PauseState::ResumeRequested});
+            assert_eq!(next.command_id,initial.command_id);
+            assert_eq!(next.stream_id,initial.stream_id);
+            assert_eq!(next.proof,initial.proof);
+            assert_eq!(next.request_id,body.request_id);
+            assert_eq!(next.retry.as_ref().unwrap().previous_request,initial.request_id);
+            assert!(retry_control_transition(next.clone(),&body).is_err(),
+                "Only the durable request receipt may replay; do not dispatch a second transition");
+            let mut concurrent=body.clone();
+            concurrent.request_id=RequestId::new();
+            assert!(retry_control_transition(next,&concurrent).is_err());
+            concurrent.previous_request=RequestId::new();
+            assert!(retry_control_transition(initial.clone(),&concurrent).is_err());
+            concurrent=body.clone();
+            concurrent.expected_proof.container_id="b".repeat(64);
+            assert!(retry_control_transition(initial.clone(),&concurrent).is_err());
+            concurrent=body.clone();
+            concurrent.expected_proof.started_at="another runtime".into();
+            assert!(retry_control_transition(initial,&concurrent).is_err());
         }
     }
 

@@ -918,7 +918,7 @@ pub(super) fn load_request_receipt(db: &Connection, id: RequestId, expected_fing
         .query_row("SELECT fingerprint,legacy_knowledge_wire FROM requests WHERE id=$1", [&key], |r| Ok((r.get(0)?,r.get(1)?)))
         .optional()?;
     let Some((fp, legacy_wire)) = fingerprint else { return Ok(None); };
-    if fp != expected_fingerprint && !(legacy_wire && legacy == Some(fp.as_str())) { return Err(StoreError::RequestConflict); }
+    super::mutation::receipt_matches(&fp,expected_fingerprint,legacy,legacy_wire)?;
     Ok(Some(event_replay::request_value(db, &key)?))
 }
 
