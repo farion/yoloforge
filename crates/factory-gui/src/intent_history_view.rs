@@ -193,8 +193,9 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         .filter(|q|commands.iter().any(|c|c.id==q.command_id)||intent_clarification(q,&ticket))
         .min_by_key(|q|q.id).cloned();
     if let Some(q)=question.as_ref().filter(|q|question_metadata_only(q)) {
-        if !app.tabs[index].question_details.contains_key(&q.id) && app.tabs[index].question_details_loading.insert(q.id) {
-            app.backend.session_questions(app.tabs[index].root,vec![q.id]);
+        if !app.tabs[index].question_details.get(&q.id).is_some_and(|cached|
+            cached.update_seq==q.update_seq && cached.state==q.state) {
+            app.load_question_details_for_tab(index,q,false);
         }
     }
     let blocked=design::offline(app.online).or((mode==ComposerMode::Locked).then_some(crate::tr!("Senden ist während Review und Integration gesperrt.")))
@@ -202,9 +203,20 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     let panel=egui::TopBottomPanel::bottom(egui::Id::new(("intent-composer",id))).show_inside(ui,|ui|{
         let mut footer=crate::dialogs::SessionPromptFooter::default();
         if let Some(q)=question.as_ref() {
-            let full=app.tabs[index].question_details.get(&q.id).unwrap_or(q).clone();
-            if crate::dialogs::session_question_fields(&full).is_some() {
+            let full=app.tabs[index].question_details.get(&q.id)
+                .filter(|cached|cached.update_seq==q.update_seq && cached.state==q.state).unwrap_or(q).clone();
+            if question_metadata_only(&full) {
+                if app.tabs[index].question_details_failed {
+                    if ui.button(crate::tr!("Erneut versuchen")).clicked() {
+                        app.load_question_details_for_tab(index,q,true);
+                    }
+                } else {
+                    ui.horizontal(|ui|{ui.spinner();ui.label(crate::tr!("Frage wird geladen …"));});
+                }
+            } else if crate::dialogs::session_question_fields(&full).is_some() {
                 let root=commands.iter().find(|c|c.id==q.command_id).map_or(stable,RunnerCommand::session_root);
+                let blocked=design::offline(app.online);
+                crate::dialogs::session_question_controls(ui,app,root,&full,blocked);
                 crate::dialogs::session_question_prompt(ui,app,root,&full,&mut footer);
             } else {
                 crate::dialogs::inline_question_answer(ui,app,&full);
@@ -398,6 +410,76 @@ mod tests {
     fn message(id:&str,sequence:u64,text:&str)->Arc<ArchivedMessage> {
         Arc::new(ArchivedMessage {sequence,sample_revision:1,captured_unix_ms:sequence,
             message:json!({"id":id,"type":"assistant","text":text,"time":{"created":1000-sequence.min(999)}})})
+    }
+
+    #[test]
+    fn pending_native_form_in_unified_intent_can_be_selected_and_submitted_after_detail_load() {
+        let (mut app,_,command) = setup();
+        let mut question = crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
+        question.command_id = command;
+        question.session_id = agent_session_id(command);
+        question.external.payload = json!({"title":"Questions","fields":[{
+            "key":"q0","type":"string","title":"Quelldaten für YOLO-720","custom":true,
+            "options":[{"label":"Quelldaten bereitstellen","value":"Quelldaten bereitstellen"},
+                {"label":"Nur Worktree verfügbar","value":"Nur Worktree verfügbar"}]
+        }]});
+        let mut metadata = question.clone();
+        metadata.external.payload = json!({"_factory_metadata_only":true});
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.tickets[0].status = TicketState::ImplementationNeedsReply;
+        snapshot.questions = vec![metadata];
+        app.tabs[0].intent_history.payload.value.as_mut().unwrap().status = TicketState::ImplementationNeedsReply;
+        draw(&mut app,vec![]);
+        let root = app.tabs[0].root;
+        app.backend.emit_for_test(crate::backend::Event::SessionQuestions(root,vec![question.id],Ok(vec![question.clone()])));
+        app.receive();
+        let mut text = vec![];
+        for _ in 0..3 { text = draw(&mut app,vec![]); }
+        assert!(text.iter().any(|text|text=="Quelldaten bereitstellen"),
+            "A native form must offer its choices, not just a disabled answer editor: {text:?}");
+        let option = app.backend.context().data(|data|data.get_temp::<egui::Rect>(
+            egui::Id::new(("test-question-option","Quelldaten bereitstellen")))).unwrap();
+        assert!(option.center().y < 900.0,"Choice must be on screen: {option:?}");
+        draw(&mut app,crate::tests::click_events(option.left_center()+egui::vec2(6.0,0.0)));
+        draw(&mut app,vec![]);
+        assert_eq!(app.settings.question_drafts.iter().find(|draft|draft.question==question.id)
+            .map(|draft|&draft.values["q0"]),Some(&json!("Quelldaten bereitstellen")),
+            "Selecting a visible choice must preserve the answer draft");
+        assert!(app.backend.context().data(|data|data.get_temp::<bool>(
+            egui::Id::new(("test-session-prompt-enabled",command)))).unwrap(),
+            "A valid selected answer must enable submit");
+        let submit = app.backend.context().data(|data|data.get_temp::<egui::Rect>(
+            egui::Id::new(("test-session-prompt-submit",command)))).unwrap();
+        draw(&mut app,crate::tests::click_events(submit.center()));
+        let request = app.settings.pending.iter().find(|request|
+            request.path==format!("/v1/questions/{}/answer",question.id)).expect("Answer must be queued");
+        assert_eq!(request.body["answer"],json!({"q0":"Quelldaten bereitstellen"}));
+    }
+
+    #[test]
+    fn stale_form_details_reload_once_and_failed_loads_do_not_loop_or_render_an_invalid_form() {
+        let (mut app,_,command) = setup();
+        let mut old = crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
+        old.command_id = command;
+        old.session_id = agent_session_id(command);
+        let mut current = old.clone();
+        current.update_seq = Revision(old.update_seq.0+1);
+        current.external.payload = json!({"_factory_metadata_only":true});
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).questions = vec![current.clone()];
+        app.tabs[0].question_details.insert(old.id,old);
+        draw(&mut app,vec![]);
+        assert!(app.tabs[0].question_details_loading.contains(&current.id),
+            "An old cached revision must not suppress the current form request");
+        let root = app.tabs[0].root;
+        app.backend.emit_for_test(crate::backend::Event::SessionQuestions(root,vec![current.id],Err("HTTP 503".into())));
+        app.receive();
+        for _ in 0..3 {
+            let text = draw(&mut app,vec![]);
+            assert!(app.tabs[0].question_details_loading.is_empty(),
+                "A failed read must not be re-enqueued on each render frame");
+            assert!(text.iter().any(|text|text==crate::tr!("Erneut versuchen")));
+            assert!(!text.iter().any(|text|text.contains("Frageformat")));
+        }
     }
 
     #[test]
