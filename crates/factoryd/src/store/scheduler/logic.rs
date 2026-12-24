@@ -25,8 +25,8 @@ impl Hardware {
     }
 }
 
-/// CPU is a bounded, continuous penalty, not an eligibility gate: up to +50%
-/// on proportional command occupancy at 100% host CPU. Keep full weight for
+/// CPU is a bounded, continuous secondary penalty, not an eligibility gate.
+/// Keep full weight for
 /// 10s, then fade linearly to zero at 30s to avoid a stale-sample cliff.
 /// Missing, invalid and future samples are neutral. No running work is moved.
 /// Units are 0.001 percentage points, making the comparison integer-only.
@@ -37,15 +37,45 @@ pub(super) fn cpu_pressure(percent: Option<f64>, captured_ms: Option<u64>, now: 
     ((percent * 1000.0).round() as u64) * weight / 20_000
 }
 
-/// PR #17: choose the lowest projected (active + 1) / hardware slots across
-/// all projects, including overload. CPU scales that score by 1..1.5.
-/// Equal scores prefer hardware power, then command count and stable ID.
-pub(super) fn strongest(runners: impl IntoIterator<Item = (RunnerId, Hardware, usize, u64)>) -> Option<RunnerId> {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Load {
+    pub intents: usize,
+    pub chats: usize,
+}
+
+/// Waiting questions and settled/idle turns are not executing chat load.
+/// Missing progress on a newly accepted command is still active, just as on
+/// the desktop's live-agent projection.
+pub(super) fn working_chat(accepted: bool, phase: Option<&str>, waiting: bool) -> bool {
+    accepted && !waiting && matches!(phase, None | Some("starting" | "running" | "finalizing"))
+}
+
+/// One execution slot per stream, regardless of project, preparation, agent
+/// command or continuation. Store supplies only reserved/running slots and
+/// chats with outstanding agent turns, not idle chat roots.
+pub(super) fn occupancy(slots: impl IntoIterator<Item = (RunnerId, StreamId, bool)>)
+    -> BTreeMap<RunnerId, Load>
+{
+    let mut loads = BTreeMap::<RunnerId, Load>::new();
+    for (runner, _, intent) in slots.into_iter().collect::<BTreeSet<_>>() {
+        let load = loads.entry(runner).or_default();
+        if intent { load.intents += 1; } else { load.chats += 1; }
+    }
+    loads
+}
+
+/// Projected Intent occupancy / hardware slots is authoritative. Only when
+/// equal, compare working chats / slots with a bounded CPU penalty (1..1.5),
+/// then hardware and stable ID. Neither external CPU nor chats can reverse
+/// a lower Intent occupancy. Existing assignments are never moved here.
+pub(super) fn strongest(runners: impl IntoIterator<Item = (RunnerId, Hardware, Load, u64)>) -> Option<RunnerId> {
     runners.into_iter().min_by(|(a_id, a_hardware, a_active, a_cpu), (b_id, b_hardware, b_active, b_cpu)| {
         let (a, b) = (a_hardware.power(), b_hardware.power());
-        ((*a_active as u128 + 1) * u128::from(b.0) * u128::from(200_000 + (*a_cpu).min(100_000)))
-            .cmp(&((*b_active as u128 + 1) * u128::from(a.0) * u128::from(200_000 + (*b_cpu).min(100_000))))
-            .then(b.cmp(&a)).then(a_active.cmp(b_active)).then(a_id.cmp(b_id))
+        ((a_active.intents as u128 + 1) * u128::from(b.0))
+            .cmp(&((b_active.intents as u128 + 1) * u128::from(a.0)))
+            .then_with(|| ((a_active.chats as u128 + 1) * u128::from(b.0) * u128::from(200_000 + (*a_cpu).min(100_000)))
+                .cmp(&((b_active.chats as u128 + 1) * u128::from(a.0) * u128::from(200_000 + (*b_cpu).min(100_000)))))
+            .then(b.cmp(&a)).then(a_active.intents.cmp(&b_active.intents)).then(a_id.cmp(b_id))
     }).map(|(id, _, _, _)| id)
 }
 
@@ -110,6 +140,11 @@ pub(super) fn repository_source_available(
 mod tests {
     use super::*;
 
+    fn strongest(runners: impl IntoIterator<Item = (RunnerId, Hardware, usize, u64)>) -> Option<RunnerId> {
+        super::strongest(runners.into_iter().map(|(id, hardware, intents, cpu)|
+            (id, hardware, Load { intents, chats: 0 }, cpu)))
+    }
+
     #[test]
     fn stateless_full_implementer_capacity_replaces_previous_transient_waits() {
         for status in [TicketState::Backlog, TicketState::Ready, TicketState::WaitingCapacity,
@@ -147,7 +182,7 @@ mod tests {
 
     // Independent decision tables, not copies of the implementation predicates.
     #[test]
-    fn stateless_runner_cpu_changes_proportional_selection_not_just_ties() {
+    fn stateless_runner_cpu_supplements_but_cannot_reverse_intent_occupancy() {
         let [busy, idle] = [RunnerId::new(), RunnerId::new()];
         let hardware = Hardware { cpus: 8, memory: 16 * 1024 * 1024 * 1024 };
         let pressure = |percent| cpu_pressure(Some(percent), Some(100_000), 100_000);
@@ -156,9 +191,9 @@ mod tests {
             assert_eq!(strongest(candidates), Some(idle));
             assert_eq!(strongest(candidates.into_iter().rev()), Some(idle));
         }
-        // Fewer commands alone would prefer busy; external CPU reverses it.
+        // Even maximum external CPU cannot reverse lower Intent occupancy.
         assert_eq!(strongest([(busy, hardware, 3, 0), (idle, hardware, 4, 0)]), Some(busy));
-        assert_eq!(strongest([(busy, hardware, 3, pressure(100.0)), (idle, hardware, 4, pressure(0.0))]), Some(idle));
+        assert_eq!(strongest([(busy, hardware, 3, pressure(100.0)), (idle, hardware, 4, pressure(0.0))]), Some(busy));
         // Hardware capacity still matters, even at full CPU.
         let small = Hardware { cpus: 2, memory: hardware.memory };
         assert_eq!(strongest([(busy, hardware, 0, pressure(100.0)), (idle, small, 0, 0)]), Some(busy));
@@ -196,14 +231,68 @@ mod tests {
         for _project in 0..3 {
             for _command in 0..30 {
                 let selected = strongest_runner(vec![large, small], &live, &counts).unwrap();
-                *counts.entry(selected).or_default() += 1;
+                counts.entry(selected).or_insert_with(Load::default).intents += 1;
             }
         }
-        assert_eq!(counts[&large], 80);
-        assert_eq!(counts[&small], 10);
+        assert_eq!(counts[&large].intents, 80);
+        assert_eq!(counts[&small].intents, 10);
         // Existing eligibility filters remain authoritative despite CPU/capacity.
         assert_eq!(strongest_runner(vec![small], &live, &counts), Some(small));
         assert_eq!(strongest_runner(vec![], &live, &counts), None);
+    }
+
+    #[test]
+    fn stateless_runner_slots_include_cross_project_starts_without_double_counting() {
+        let [laptop, windows] = [RunnerId::new(), RunnerId::new()];
+        let [preparing, running, other_project] = [StreamId::new(), StreamId::new(), StreamId::new()];
+        // All projects supply the same stream facts. Preparation, implementation
+        // and repeated continuation prompts still represent ONE execution slot.
+        let slots = [(windows, preparing, true), (windows, running, true),
+            (windows, other_project, true)];
+        let loads = occupancy(slots);
+        assert_eq!(loads[&windows], Load { intents: 3, chats: 0 });
+        assert_eq!(occupancy(slots.into_iter().chain([
+            (windows, preparing, true), (windows, running, true),
+            (windows, running, true)])), loads);
+        let gib = 1024 * 1024 * 1024;
+        let live = BTreeMap::from([
+            (laptop, (Hardware { cpus: 16, memory: 64 * gib }, true, 100_000)),
+            (windows, (Hardware { cpus: 8, memory: 32 * gib }, true, 0))]);
+        assert_eq!(strongest_runner(vec![windows, laptop], &live, &loads), Some(laptop));
+        assert_eq!(strongest_runner(vec![laptop, windows], &live, &loads), Some(laptop));
+        // Explicit/eligible candidates remain authoritative.
+        assert_eq!(strongest_runner(vec![windows], &live, &loads), Some(windows));
+    }
+
+    #[test]
+    fn stateless_runner_working_chats_are_secondary_and_idle_roots_add_no_load() {
+        let [first, second] = [RunnerId::new(), RunnerId::new()];
+        let hardware = Hardware { cpus: 8, memory: 32 * 1024 * 1024 * 1024 };
+        let turn = StreamId::new();
+        for phase in [None, Some("starting"), Some("running"), Some("finalizing")] {
+            assert!(working_chat(true, phase, false));
+            assert!(!working_chat(false, phase, false), "Queued is not executing");
+            assert!(!working_chat(true, phase, true), "A question waits for input");
+        }
+        for phase in ["idle", "completed", "failed", "interrupted", "waiting_input"] {
+            assert!(!working_chat(true, Some(phase), false), "{phase}");
+        }
+        let slots = [(first, turn, false), (first, turn, false)].into_iter()
+            .filter(|_|working_chat(true, Some("running"), false));
+        let working = occupancy(slots);
+        assert_eq!(working[&first], Load { intents: 0, chats: 1 });
+        let live = BTreeMap::from([(first, (hardware, true, 0)), (second, (hardware, true, 100_000))]);
+        // An executing turn counts once, and outweighs the bounded CPU penalty.
+        assert_eq!(strongest_runner(vec![first, second], &live, &working), Some(second));
+        // Once the turn settles, the stored chat root alone is not supplied as
+        // working load; CPU again decides equal Intent/chat occupancy.
+        let idle = occupancy([(first, turn, false)].into_iter()
+            .filter(|_|working_chat(true, Some("completed"), false)));
+        assert_eq!(strongest_runner(vec![first, second], &live, &idle), Some(first));
+        // Arbitrarily many chats must not displace primary Intent occupancy.
+        let loads = BTreeMap::from([(first, Load { intents: 0, chats: 100 }),
+            (second, Load { intents: 1, chats: 0 })]);
+        assert_eq!(strongest_runner(vec![first, second], &live, &loads), Some(first));
     }
 
     #[test]
