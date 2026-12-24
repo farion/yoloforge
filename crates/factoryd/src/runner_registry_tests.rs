@@ -3,6 +3,46 @@
 //! every heartbeat writer and invalidate healthy runners' active transfers.
 
 #[test]
+fn stateless_presence_and_check_leases_do_not_wait_for_workflow_writers() {
+    let hardware=include_str!("store/scheduler.rs").split("pub(crate) fn observe_runner_hardware(").nth(1).unwrap()
+        .split("pub fn recover_local_projects(").next().unwrap();
+    let mcp=include_str!("store/mcp.rs").split("pub(crate) fn observe_mcp_runner(").nth(1).unwrap()
+        .split("\n    }\n").next().unwrap();
+    let merger=include_str!("store/sync_targets.rs").split("pub(crate) fn observe_merger_worker(").nth(1).unwrap()
+        .split("pub(crate) fn local_sync_state(").next().unwrap();
+    let checks=include_str!("store/project_checks.rs");
+    let renewal=checks.split("fn renew_project_check(").nth(1).unwrap()
+        .split("pub(super) fn integrator_maintenance_tick(").next().unwrap();
+    for source in [hardware,mcp,merger,renewal] {
+        assert!(source.contains(".0.observation()"));
+        assert!(source.contains(".observation_transaction()"));
+        assert!(!source.contains(".0.get()"));
+        assert!(!source.contains("event("));
+    }
+    // Renewal remains fenced to the exact runner, registration, candidate and
+    // unexpired running attempt; no heartbeat can declare a validation success.
+    for guard in ["v.runner_id=$2","v.registration=$3","v.state='running'",
+        "v.lease_until>=$4","i.status='proposed'","i.resolution_oid=v.commit_oid",
+        "FOR UPDATE OF v","offset>length"] {
+        assert!(renewal.contains(guard), "Missing lease fence: {guard}");
+    }
+    assert!(!renewal.contains("SET state="));
+    let update=checks.split("pub(crate) fn update_project_check(").nth(1).unwrap()
+        .split("fn renew_project_check(").next().unwrap();
+    assert!(update.find("input.log.is_empty()").unwrap()<update.find(".0.get()").unwrap());
+    let heartbeat=include_str!("lib.rs").split("\nasync fn heartbeat(").nth(1).unwrap()
+        .split("\nasync fn snapshot(").next().unwrap();
+    let foreground=heartbeat.split("tokio::task::spawn_blocking(move ||").nth(1).unwrap();
+    for recovery in ["autostart_runner_at","recover_local_projects","observe_claude_catalog"] {
+        assert!(!foreground.contains(recovery));
+    }
+    assert!(heartbeat.contains("app.runner_background.submit"));
+    let pool=include_str!("database/pool.rs").split("pub(crate) fn observation(").nth(1).unwrap()
+        .split("\n}").next().unwrap();
+    assert!(!pool.contains("advisory"));
+}
+
+#[test]
 fn stateless_runner_registry_guards_never_span_async_work() {
     let sources = [
         ("archive_routes", include_str!("archive_routes.rs")),

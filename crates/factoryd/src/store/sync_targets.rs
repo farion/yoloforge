@@ -103,7 +103,8 @@ impl Store {
     }
 
     pub(crate) fn observe_merger_worker(&self, runner: RunnerId, ready: bool) -> Result<()> {
-        let db=self.0.get().map_err(|_|StoreError::Internal)?;
+        let mut connection=self.0.observation().map_err(|_|StoreError::Internal)?;
+        let db=connection.observation_transaction()?;
         if ready {
             db.execute("INSERT INTO factory_merger_workers(runner_id,seen_ms) VALUES($1,$2)
                 ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms",
@@ -111,6 +112,7 @@ impl Store {
         } else {
             db.execute("DELETE FROM factory_merger_workers WHERE runner_id=$1",[runner.to_string()])?;
         }
+        db.commit()?;
         Ok(())
     }
     pub(crate) fn local_sync_state(&self, project: ProjectId) -> Result<wire::CheckoutState> {

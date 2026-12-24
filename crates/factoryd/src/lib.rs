@@ -40,6 +40,7 @@ mod desktop;
 mod knowledge_routes;
 mod project_knowledge_tool;
 mod runner_diagnostics;
+mod runner_background;
 #[cfg(test)]
 mod runner_registry_tests;
 mod chat_tools;
@@ -145,6 +146,7 @@ struct Registry {
 #[derive(Clone)]
 struct App {
     registry: Arc<RwLock<Registry>>,
+    runner_background: runner_background::Queue,
     token_hash: Option<[u8; 32]>,
     boot_id: BootId,
     store: Store,
@@ -174,6 +176,7 @@ pub fn router_with_shutdown(
     stopping: Arc<std::sync::atomic::AtomicBool>,
 ) -> Router {
     let state = App {
+        runner_background: Default::default(),
         registry: Arc::default(),
         token_hash: (!token.is_empty()).then(|| Sha256::digest(token.as_bytes()).into()),
         boot_id: BootId::new(),
@@ -1220,20 +1223,30 @@ async fn heartbeat(
         let server_runner = input.location == RunnerLocation::Server;
         let merger_worker=input.capabilities.iter().any(|c|c==project_sync::MERGER_WORKER_CAPABILITY);
         let no_intents=input.capabilities.iter().any(|c|c==NO_INTENTS_CAPABILITY);
+        let local_runner=input.location==RunnerLocation::Local;
+        let recovery_store=store.clone();
+        let registry=app.registry.clone();
+        let expected_registration=body.registration_id;
+        let catalog=body.claude_catalog;
+        app.runner_background.submit(id,move || {
+            // Replaced registrations must not replay old catalog/recovery work.
+            let current=registry.blocking_read().entries.get(&id).is_some_and(|entry|
+                !entry.departed && entry.registration==expected_registration);
+            if !current {return Ok(());}
+            if !merger_worker && !no_intents {
+                recovery_store.autostart_runner_at(id,server_runner)?;
+            }
+            if local_runner && !merger_worker {
+                if let Some(catalog)=catalog {recovery_store.observe_claude_catalog(id,catalog)?;}
+            }
+            if local {recovery_store.recover_local_projects(id)?;}
+            Ok(())
+        });
         if !matches!(
             tokio::task::spawn_blocking(move || {
-                if !merger_worker && !no_intents {store.autostart_runner_at(id, server_runner)?;}
                 store.observe_mcp_runner(id, mcp_ready, remote)?;
                 store.observe_merger_worker(id,merger_worker && ready)?;
-                  store.observe_runner_hardware(id, ready && !merger_worker, local_source, checkpoint, server_runner, resources.as_ref())?;
-                 if input.location == RunnerLocation::Local && !merger_worker {
-                     if let Some(catalog) = body.claude_catalog {
-                         store.observe_claude_catalog(id, catalog)?;
-                     }
-                 }
-                if local {
-                    store.recover_local_projects(id)?;
-                }
+                store.observe_runner_hardware(id, ready && !merger_worker, local_source, checkpoint, server_runner, resources.as_ref())?;
                 Ok::<_, StoreError>(())
             })
             .await,

@@ -401,6 +401,9 @@ impl Store {
         if input.log.len()>64*1024 {
             return Err(StoreError::Invalid("Invalid validation output"));
         }
+        if state=="running" && input.log.is_empty() {
+            return self.renew_project_check(runner,registration,id,input.offset);
+        }
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
         // A terminal acknowledgement can be lost. Recognize an identical
@@ -437,6 +440,26 @@ impl Store {
         super::sync_targets::changed(&db,project)?;
         db.commit()?;
         self.wake_scheduler();
+        Ok(true)
+    }
+
+    fn renew_project_check(&self, runner:RunnerId, registration:RegistrationId,
+        id:RequestId, offset:u64) -> Result<bool> {
+        let mut connection=self.0.observation().map_err(|_|StoreError::Internal)?;
+        let db=connection.observation_transaction()?;
+        let now=crate::unix_ms();
+        let length=db.query_row("SELECT octet_length(v.log_utf8) FROM project_validation_runs v
+            JOIN project_integrations i ON i.sequence=v.integration
+            WHERE v.id=$1 AND v.runner_id=$2 AND v.registration=$3 AND v.state='running'
+              AND v.lease_until>=$4 AND i.status='proposed' AND i.resolution_oid=v.commit_oid
+            FOR UPDATE OF v",
+            params![id.to_string(),runner.to_string(),registration.to_string(),now],
+            |r|r.get::<_,u64>(0)).optional()?;
+        let Some(length)=length else {return Ok(false);};
+        if offset>length {return Err(StoreError::WorkConflict);}
+        db.execute("UPDATE project_validation_runs SET lease_until=$1 WHERE id=$2",
+            params![now+LEASE,id.to_string()])?;
+        db.commit()?;
         Ok(true)
     }
 

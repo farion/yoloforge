@@ -549,6 +549,12 @@ impl Connection {
         self.execute_batch("BEGIN ISOLATION LEVEL READ COMMITTED")?;
         self.projection_guard()
     }
+    /// Only row-scoped presence/lease metadata; never workflow transitions or
+    /// event insertion, whose commit ordering still uses the workflow writer.
+    pub(crate) fn observation_transaction(&mut self)->Result<Transaction<'_>> {
+        self.execute_batch("BEGIN ISOLATION LEVEL READ COMMITTED")?;
+        self.projection_guard()
+    }
     fn projection_guard(&mut self)->Result<Transaction<'_>> {
         self.in_transaction.set(true);
         Ok(Transaction {
