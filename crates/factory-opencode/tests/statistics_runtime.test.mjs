@@ -14,7 +14,7 @@ test("durable statistics remain readable after the native session projection is 
   const directory=await mkdtemp(path.join(os.tmpdir(),"factory-statistics-retained-"));
   try {
     await writeFile(path.join(directory,"package.json"),'{"type":"module"}');
-    await symlink(modules,path.join(directory,"node_modules"));
+    await symlink(modules,path.join(directory,"node_modules"),process.platform==="win32"?"junction":"dir");
     for (const file of ["statistics-runtime.js","statistics-capture.js"])
       await writeFile(path.join(directory,file),await readFile(new URL(`../runtime/${file}`,import.meta.url)));
     const {Effect,Stream}=await import(pathToFileURL(path.join(modules,"effect/dist/index.js")));
@@ -36,13 +36,23 @@ test("durable statistics remain readable after the native session projection is 
     assert.deepEqual(end.events,[]);
     assert.equal(end.after,1);
     assert.equal(projections,0,"The durable log must not depend on session existence");
+    const backlog=[
+      {type:"unrelated",created:10,durable:{seq:1},data:{sessionID:"ses_deleted",output:"界".repeat(1_100_000)}},
+      {type:"session.execution.started",created:11,durable:{seq:2},data:{sessionID:"ses_deleted"}},
+    ];
+    wrapBus({project:()=>Effect.void,log:({after})=>Stream.fromIterable(backlog.filter(event=>event.durable.seq>after))});
+    const bounded=await statisticsLog("ses_deleted",0);
+    assert.deepEqual(bounded.events,[]);
+    assert.equal(bounded.after,1);
+    assert.equal(bounded.more,true,"A UTF-8 byte boundary must not be reported as a caught-up source");
+    assert.equal((await statisticsLog("ses_deleted",bounded.after)).after,2);
   } finally {await rm(directory,{recursive:true,force:true});}
 });
 test("interaction statistics respect ephemeral publish and the durable-only batch contract", {skip:!modules}, async()=>{
   const directory=await mkdtemp(path.join(os.tmpdir(),"factory-statistics-bus-"));
   try {
     await writeFile(path.join(directory,"package.json"),'{"type":"module"}');
-    await symlink(modules,path.join(directory,"node_modules"));
+    await symlink(modules,path.join(directory,"node_modules"),process.platform==="win32"?"junction":"dir");
     for (const file of ["statistics-runtime.js","statistics-capture.js","event-publication.js"])
       await writeFile(path.join(directory,file),await readFile(new URL(`../runtime/${file}`,import.meta.url)));
     const {Effect,Schema}=await import(pathToFileURL(path.join(modules,"effect/dist/index.js")));
@@ -176,12 +186,13 @@ test("statistics host overrides load the pinned server graph without starting se
   const directory=await mkdtemp(path.join(os.tmpdir(),"factory-statistics-host-"));
   try {
     await writeFile(path.join(directory,"package.json"),'{"type":"module"}');
-    await symlink(modules,path.join(directory,"node_modules"));
+    await symlink(modules,path.join(directory,"node_modules"),process.platform==="win32"?"junction":"dir");
     for (const file of ["server.js","continuity.js","conversation-order.js","scope.js","plugin-runtime.js","statistics-runtime.js","statistics-capture.js","event-publication.js",
       "native-runtime.js","native-models.js","native-auth.js","native-scope.js","native-catalog.js","model-startup.js","mcp-elicitation.js"]) {
       await writeFile(path.join(directory,file),await readFile(new URL(`../runtime/${file}`,import.meta.url)));
     }
-    const result=await promisify(execFile)(process.execPath,[path.join(directory,"server.js"),"--check"],{timeout:10_000});
+    const result=await promisify(execFile)(process.env.FACTORY_TEST_OPENCODE_BINARY ?? process.execPath,
+      [path.join(directory,"server.js"),"--check"],{timeout:10_000,env:{...process.env,BUN_BE_BUN:"1"}});
     assert.ok(result.stdout.includes("Native OpenCode modules loaded; no server or database started."));
   } finally {await rm(directory,{recursive:true,force:true});}
 });
@@ -189,12 +200,14 @@ test("native wrappers preserve tool results/errors and record shell and revert f
   const directory = await mkdtemp(path.join(os.tmpdir(),"factory-statistics-native-"));
   try {
     await writeFile(path.join(directory,"package.json"),'{"type":"module"}');
-    await symlink(modules,path.join(directory,"node_modules"));
+    await symlink(modules,path.join(directory,"node_modules"),process.platform==="win32"?"junction":"dir");
     for (const file of ["statistics-runtime.js","statistics-capture.js","event-publication.js"])
       await writeFile(path.join(directory,file),await readFile(new URL(`../runtime/${file}`,import.meta.url)));
     const { Effect,Schema,Stream,Fiber,Scope,Exit } = await import(pathToFileURL(path.join(modules,"effect/dist/index.js")));
     const {wrapSession,wrapTool,wrapSnapshot,wrapBus,statisticsLog,wrapRipgrep,wrapEnvironment} =
       await import(pathToFileURL(path.join(directory,"statistics-runtime.js")));
+    const {fileState}=await import(pathToFileURL(path.join(directory,"statistics-capture.js")));
+    const state=text=>fileState(Buffer.from(text));
     const {mkdir} = await import("node:fs/promises");
     const checkout = path.join(directory,"checkout");
     await mkdir(checkout);
@@ -253,11 +266,10 @@ test("native wrappers preserve tool results/errors and record shell and revert f
     const facts=()=>published.filter(e=>e.type==="rpc.yoloforge.statistics").map(e=>e.data);
     const shell=facts()[0];
     assert.equal(shell.missing,false);
-    assert.equal(Buffer.from(shell.files[0].before,"hex").toString(),"user\n");
-    assert.equal(Buffer.from(shell.files[0].after,"hex").toString(),"user\nshell\n");
+    assert.deepEqual(shell.files[0].states,[state("user\n"),state("user\nshell\n")]);
     await Effect.runPromise(session.revert.stage({sessionID:"ses_child",messageID:"msg_original"}));
     const revert=facts()[1];
-    assert.equal(Buffer.from(revert.files[0].after,"hex").toString(),"user\n");
+    assert.deepEqual(revert.files[0].states[1],state("user\n"));
     const failure={_tag:"test_failure"};
     const failed=wrapTool({snapshot:()=>Effect.succeed({execute:()=>Effect.promise(async()=>{
       await writeFile(path.join(checkout,"a.rs"),"partial\n");
@@ -266,10 +278,10 @@ test("native wrappers preserve tool results/errors and record shell and revert f
     const exit=await Effect.runPromise(Effect.exit(failureTool.execute({sessionID:"ses_child",call:{id:"call_fail",name:"shell"}})));
     assert.equal(exit._tag,"Failure");
     await Effect.runPromise(bus.publish({type:"session.tool.failed"},{sessionID:"ses_child",id:"call_fail"}));
-    assert.equal(Buffer.from(facts()[2].files[0].after,"hex").toString(),"partial\n");
+    assert.deepEqual(facts()[2].files[0].states[1],state("partial\n"));
     const replay=await statisticsLog("ses_child",0);
     assert.equal(replay.events.length,3);
-    assert.equal(replay.events[0].metadata.factory_statistics.files[0].before,shell.files[0].before);
+    assert.deepEqual(replay.events[0].metadata.factory_statistics.files[0].states,shell.files[0].states);
     assert.equal(replay.after,published.filter(e=>e.durable).at(-1).durable.seq);
     assert.equal(replay.active,true);
     assert.ok(replay.sampled_at>0);
@@ -300,7 +312,7 @@ test("native wrappers preserve tool results/errors and record shell and revert f
     await wrote;
     await Effect.runPromise(Fiber.interrupt(fiber));
     await Effect.runPromise(bus.publish({type:"session.execution.interrupted"},{sessionID:"ses_child"}));
-    assert.equal(Buffer.from(facts().at(-1).files[0].after,"hex").toString(),"cancelled partial\n");
+    assert.deepEqual(facts().at(-1).files[0].states[1],state("cancelled partial\n"));
     const partialSnapshot=wrapSnapshot({restore:()=>Effect.promise(async()=>{
       await writeFile(path.join(checkout,"a.rs"),"failed revert partial\n");
     }).pipe(Effect.flatMap(()=>Effect.fail(failure)))});
@@ -310,7 +322,7 @@ test("native wrappers preserve tool results/errors and record shell and revert f
     const revertFailure=await Effect.runPromise(Effect.exit(partialSession.revert.stage({sessionID:"ses_child"})));
     assert.equal(revertFailure._tag,"Failure");
     assert.equal(facts().at(-1).kind,"session.revert.failed");
-    assert.equal(Buffer.from(facts().at(-1).files[0].after,"hex").toString(),"failed revert partial\n");
+    assert.deepEqual(facts().at(-1).files[0].states[1],state("failed revert partial\n"));
     // Code Mode invokes registered executors directly, not Snapshot.execute
     // for every nested tool. The registry adapter must cover that path too.
     await writeFile(path.join(checkout,"a.rs"),"user\n");
@@ -345,13 +357,13 @@ test("native wrappers preserve tool results/errors and record shell and revert f
       sessionID:"ses_child",call:{id:"outer_execute",name:"execute"},
     })),result);
     const changes=facts().slice(beforeNested).flatMap(f=>f.files)
-      .map(f=>[Buffer.from(f.before,"hex").toString(),Buffer.from(f.after,"hex").toString()]);
-    assert.deepEqual(changes,[["user\n","temporary\n"],["temporary\n","user\n"],["user\n","final\n"]]);
+      .map(f=>f.states);
+    assert.deepEqual(changes,[["user\n","temporary\n"],["temporary\n","user\n"],["user\n","final\n"]].map(pair=>pair.map(state)));
     const beforeDirect=facts().length;
     await Effect.runPromise(nestedSnapshot.execute({sessionID:"ses_child",call:{id:"direct_shell",name:"shell"}}));
     assert.equal(facts().length,beforeDirect+1);
     await Effect.runPromise(nestedSnapshot.execute({sessionID:"ses_child",call:{id:"custom",name:"custom_update"}}));
-    assert.equal(Buffer.from(facts().at(-1).files[0].after,"hex").toString(),"custom\n");
+    assert.deepEqual(facts().at(-1).files[0].states[1],state("custom\n"));
     wrapSession({get:id=>Effect.succeed({location:{directory:checkout},...id==="ses_nested"?{parentID:"ses_child"}:{}}),
       active:Effect.succeed(new Set(["ses_child","ses_nested"])),
       revert:{stage:()=>Effect.void,clear:()=>Effect.void,commit:()=>Effect.void}});

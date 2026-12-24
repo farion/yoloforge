@@ -197,30 +197,30 @@ fn statistics_queue_preserves_full_unsigned_values_and_ordering() {
 }
 
 #[test]
-fn statistics_v34_migration_preserves_existing_queue_and_progress() {
+fn statistics_v34_migration_replays_existing_measurements_without_losing_source_identity() {
     let dir=tempfile::tempdir().unwrap();
     let path=dir.path().join("journal.db");
     let runner=RunnerId::new();
     let journal=Journal::open(&path,"http://test",runner).unwrap();
     let record=journal.receive(command(runner)).unwrap();
-    journal.db.execute_batch("DROP TABLE statistics_sessions;").unwrap();
+    journal.db.execute_batch("DROP TABLE statistics_sessions; DROP TABLE statistics_local_files; DROP TABLE statistics_local_states; DROP TABLE statistics_discovery;").unwrap();
     journal.db.execute_batch(super::statistics::DDL).unwrap();
     journal.db.execute("INSERT INTO statistics_sessions VALUES(?1,?2,?3,?4,?4,?4,?5,?4,?6,?4,1)",
         params!["session",record.command.id.to_string(),"parent",i64::MAX,"cursor","path"]).unwrap();
     journal.db.execute_batch("PRAGMA user_version=34").unwrap();
     drop(journal);
     let journal=Journal::open(&path,"http://test",runner).unwrap();
-    assert!(journal.statistics_session(i64::MAX as u64-1).unwrap().is_none());
+    assert!(journal.statistics_session(0).unwrap().is_some());
     let session=journal.statistics_session(i64::MAX as u64).unwrap().unwrap();
     assert_eq!(session.id,"session");
     assert_eq!(session.command,record.command.id);
     assert_eq!(session.parent.as_deref(),Some("parent"));
-    assert_eq!(session.after,i64::MAX as u64);
+    assert_eq!(session.after,0);
     assert_eq!(session.children_cursor.as_deref(),Some("cursor"));
-    assert_eq!(session.final_after,"path");
-    assert_eq!(session.final_page,i64::MAX as u64);
-    assert!(session.final_done);
-    assert_eq!(journal.statistics_cursor("session").unwrap(),i64::MAX as u64);
+    assert_eq!(session.final_after,"");
+    assert_eq!(session.final_page,0);
+    assert!(!session.final_done);
+    assert_eq!(journal.statistics_cursor("session").unwrap(),0);
     let source:String=journal.db.query_row("SELECT source_order FROM statistics_sessions",
         [],|r|r.get(0)).unwrap();
     assert_eq!(source,super::executions::unsigned(i64::MAX as u64));

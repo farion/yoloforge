@@ -72,12 +72,19 @@ pub(super) struct Lanes {
     wait_reports: HashMap<CommandId, lifecycle::Task<Result<()>>>,
     reported_wait: HashMap<CommandId, AgentProgress>,
     publication_retry_after: HashMap<CommandId, std::time::Instant>,
+    rejected_state: HashMap<CommandId,(CommandState,u64,Option<AgentProgress>)>,
     output: Output,
     next: usize,
 }
 
 impl Lanes {
     pub fn is_empty(&self) -> bool { self.active.is_empty() }
+    fn awaits_reconciliation(&mut self,command:&RunnerCommand)->bool {
+        let current=(command.state,command.ownership_epoch,command.agent_progress.clone());
+        if self.rejected_state.get(&command.id)==Some(&current) {return true;}
+        self.rejected_state.remove(&command.id);
+        false
+    }
 
     pub fn order<'a>(&mut self, pending: &'a [RunnerCommand], known: &[CommandId]) -> Vec<&'a RunnerCommand> {
         if pending.is_empty() { return Vec::new(); }
@@ -95,10 +102,15 @@ impl Lanes {
             scope.blocker(&lane.scope))
     }
 
-    pub fn retain(&mut self, pending: &[RunnerCommand]) {
+    pub fn retain(&mut self, pending: &[RunnerCommand],health:&health::Health) {
         self.output.retain(|id, _| pending.iter().any(|c| c.id == *id));
         self.reported_wait.retain(|id,_|pending.iter().any(|c|c.id==*id));
         self.publication_retry_after.retain(|id,_|pending.iter().any(|c|c.id==*id));
+        self.rejected_state.retain(|id,_| {
+            let retained=pending.iter().any(|c|c.id==*id);
+            if !retained {health.command(&format!("Command {id}"),&Ok::<_,anyhow::Error>(()));}
+            retained
+        });
     }
 
     pub async fn collect(&mut self, health: &health::Health) -> Result<()> {
@@ -129,6 +141,14 @@ impl Lanes {
                 self.publication_retry_after.remove(&id);
             }
             if let Err(error) = result {
+                if matches!(error.downcast_ref::<ClientError>(),Some(ClientError::Http {
+                    code:Some(ErrorCode::WorkTransitionRejected|ErrorCode::WorkOwnershipChanged),..
+                })) {
+                    let command=&lane.scope.command;
+                    self.rejected_state.insert(id,(command.state,command.ownership_epoch,command.agent_progress.clone()));
+                    eprintln!("Command {id}: waiting for changed assignment or command state; journal and results retained: {error:#}");
+                    continue;
+                }
                 if error.downcast_ref().is_some_and(heartbeat::registration_lost) {
                     lease_error = Some(error);
                 } else {
@@ -150,6 +170,7 @@ impl Lanes {
         if self.active.contains_key(&command.id) || self.wait_reports.contains_key(&command.id) {
             return Ok(());
         }
+        if self.awaits_reconciliation(command) {return Ok(());}
         if self.publication_retry_after.get(&command.id).is_some_and(|until|*until>std::time::Instant::now()) {
             return Ok(());
         }
@@ -222,6 +243,19 @@ fn wait_report(command:&RunnerCommand, reason:policy::Blocker)->factory_protocol
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn permanent_conflicts_wait_for_changed_state_without_reserving_other_work() {
+        let mut command=scope(ProjectId::new(),"worktrees/rejected").command;
+        let other=scope(ProjectId::new(),"worktrees/other");
+        let mut lanes=Lanes::default();
+        lanes.rejected_state.insert(command.id,(command.state,command.ownership_epoch,command.agent_progress.clone()));
+        for _ in 0..100 {assert!(lanes.awaits_reconciliation(&command));}
+        assert!(lanes.is_empty());
+        assert!(lanes.blocker(&other).is_none());
+        command.ownership_epoch+=1;
+        assert!(!lanes.awaits_reconciliation(&command));
+        assert!(lanes.rejected_state.is_empty());
+    }
 
     #[test]
     fn publication_backoff_never_reserves_an_execution_lane_or_worktree() {
@@ -233,9 +267,9 @@ mod tests {
             std::time::Instant::now()+Duration::from_secs(15));
         assert!(lanes.is_empty());
         assert!(lanes.blocker(&next).is_none());
-        lanes.retain(&[upload.command]);
+        lanes.retain(&[upload.command],&health::Health::default());
         assert_eq!(lanes.publication_retry_after.len(),1);
-        lanes.retain(&[]);
+        lanes.retain(&[],&health::Health::default());
         assert!(lanes.publication_retry_after.is_empty());
     }
 

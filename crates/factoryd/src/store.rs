@@ -27,9 +27,17 @@ pub enum StoreError {
     Internal,
     UsageEvaluation(String),
     WorkConflict,
+    WorkState(&'static str),
+    WorkBusy(&'static str),
+    WorkOwnership(&'static str),
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 167;
+fn request_fingerprint(operation:&str,body:&impl Serialize)->Result<String> {
+    let mut hash=Sha256::new();
+    hash.update(operation.as_bytes());hash.update([0]);hash.update(serde_json::to_vec(body)?);
+    Ok(format!("{:x}",hash.finalize()))
+}
+pub const SCHEMA_VERSION: u32 = 168;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -723,6 +731,11 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=167")?;
             version=167;
         }
+        if version == 167 {
+            tx.execute_batch(include_str!("../postgres/168_statistics_measurements.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=168")?;
+            version=168;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         intent_state::ensure_contract(&tx)
             .map_err(|error|anyhow::anyhow!("Current Intent state contract installation failed: {error:?}"))?;
@@ -787,17 +800,28 @@ impl Store {
         self.mutate_with_legacy(id, operation, body, None, change)
     }
 
+    /// Receipt-backed admission with a current-state response. Replays validate
+    /// the request header but never reconstruct a historical response document.
+    fn mutate_current<T:Serialize>(&self,id:RequestId,operation:&str,body:&impl Serialize,
+        current:impl FnOnce(&Transaction<'_>,bool)->Result<T>)->Result<T> {
+        let fingerprint=request_fingerprint(operation,body)?;
+        let mut db=self.0.get().map_err(|_|StoreError::Internal)?;
+        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let applied=structured_storage::request_receipt_applied(&tx,id,&fingerprint,None)?;
+        let response=current(&tx,applied)?;
+        if !applied {
+            structured_storage::insert_request_receipt(&tx,id,&fingerprint,
+                &serde_json::to_value(&response)?,Some(std::any::type_name::<T>()))?;
+        }
+        tx.commit()?;
+        Ok(response)
+    }
+
     fn mutate_with_legacy<T: Serialize + DeserializeOwned, B: Serialize>(
         &self, id: RequestId, operation: &str, body: &B, legacy: Option<&B>,
         change: impl FnOnce(&Transaction<'_>) -> Result<T>,
     ) -> Result<T> {
-        let fingerprint_for = |body: &B| -> Result<String> {
-            let mut hash = Sha256::new();
-            hash.update(operation.as_bytes());
-            hash.update([0]);
-            hash.update(serde_json::to_vec(body)?);
-            Ok(format!("{:x}", hash.finalize()))
-        };
+        let fingerprint_for = |body:&B| request_fingerprint(operation,body);
         let fingerprint = fingerprint_for(body)?;
         let legacy = legacy.map(fingerprint_for).transpose()?;
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;

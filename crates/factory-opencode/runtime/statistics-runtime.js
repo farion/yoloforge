@@ -15,10 +15,13 @@ let initializeStatistics;
 let projectSearch;
 let localEnvironment;
 const owners = new Map();
+const FileState = Schema.Struct({hash:Schema.String,binary:Schema.Boolean,
+  dictionary:Schema.Array(Schema.String),order:Schema.Array(Schema.Number)});
 const Fact = Bus.durable({
   type:"rpc.yoloforge.statistics",durable:{version:1,aggregate:"sessionID"},
   schema:{sessionID:Schema.String,kind:Schema.String,id:Schema.optional(Schema.String),message_id:Schema.optional(Schema.String),
-    files:Schema.Array(Schema.Struct({path:Schema.String,before:Schema.String,after:Schema.String,
+    files:Schema.Array(Schema.Struct({path:Schema.String,before:Schema.optional(Schema.String),after:Schema.optional(Schema.String),
+      states:Schema.optional(Schema.Array(FileState)),
       before_exists:Schema.Boolean,after_exists:Schema.Boolean,complete:Schema.optional(Schema.Boolean)})),
     missing:Schema.Boolean,order:Schema.optional(Schema.Number)},
 });
@@ -229,9 +232,14 @@ export async function statisticsLog(sessionID, after) {
   // Historical/deleted sessions can retain events; a missing projection must
   // not turn a valid log read into a permanent HTTP 503 retry loop.
   await Effect.runPromise(initializeStatistics);
+  let readBytes = 0, byteBoundary = false;
   const raw = await Effect.runPromise(Stream.runCollect(statisticsBus.log({
     aggregateID:sessionID,after,follow:false,
-  }).pipe(Stream.filter(item => !Bus.isSynced(item)),Stream.take(64))));
+  }).pipe(Stream.filter(item => !Bus.isSynced(item)),Stream.takeUntil(item => {
+    readBytes += Buffer.byteLength(JSON.stringify(item),"utf8");
+    byteBoundary = readBytes >= 3 * 1024 * 1024;
+    return byteBoundary;
+  }),Stream.take(64))));
   const events = [];
   let sequence = after, size = 0, fileCount = 0, truncated = false;
   for (const event of raw) {
@@ -241,7 +249,7 @@ export async function statisticsLog(sessionID, after) {
       // Do not duplicate file contents in both the raw data and the transport
       // metadata. data retains only the original session/tool identity.
       if (event.type === Fact.type) value.data = {sessionID:event.data.sessionID,id:event.data.id};
-      const bytes = JSON.stringify(value).length;
+      const bytes = Buffer.byteLength(JSON.stringify(value),"utf8");
       const count = event.type === Fact.type ? event.data.files.length : 0;
       if ((size + bytes > 3 * 1024 * 1024 || fileCount + count > 256) && events.length) {truncated = true;break;}
       size += bytes;fileCount += count;events.push(value);
@@ -249,7 +257,7 @@ export async function statisticsLog(sessionID, after) {
     sequence = Math.max(sequence,event.durable?.seq ?? sequence);
   }
   const active = sessions.active ? (await Effect.runPromise(sessions.active)).has(sessionID) : false;
-  return {events,after:sequence,more:truncated || raw.length === 64,sampled_at:Date.now(),active};
+  return {events,after:sequence,more:truncated || byteBoundary || raw.length === 64,sampled_at:Date.now(),active};
 }
 export const statisticsOverrides = [
   decorate(Environment.node, Environment.Service, wrapEnvironment),

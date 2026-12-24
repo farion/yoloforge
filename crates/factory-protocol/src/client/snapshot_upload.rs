@@ -91,6 +91,7 @@ async fn decode<T: serde::de::DeserializeOwned>(
         .and_then(|value| value.to_str().ok()).and_then(|value| value.parse::<u64>().ok())
         .map(Duration::from_secs);
     if !status.is_success() {
+        let path = response.url().path().to_owned();
         let body = response.bytes().await?;
         let api = serde_json::from_slice::<ApiError>(&body).ok();
         let message = api.as_ref().map(|error| error.message.clone())
@@ -98,6 +99,7 @@ async fn decode<T: serde::de::DeserializeOwned>(
         return Err(anyhow::Error::new(ClientError::Http {
             status, code: api.as_ref().map(|error| error.code.clone()),
             current_revision: api.and_then(|error| error.current_revision),
+            detail: Some(path),
         }).context(message));
     }
     Ok(response.json::<T>().await?)

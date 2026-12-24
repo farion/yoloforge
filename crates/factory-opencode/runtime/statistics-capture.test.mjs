@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdtemp, writeFile, mkdir, rename, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { scanFiles, changedFiles, FileCapture, portablePath } from "./statistics-capture.js";
+import { scanFiles, changedFiles, FileCapture, portablePath, fileState } from "./statistics-capture.js";
 
 test("checkout aliases retain regular files without admitting external symlink targets", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "factory-statistics-alias-"));
@@ -29,8 +29,7 @@ test("checkout aliases retain regular files without admitting external symlink t
     const change = await finish();
     assert.equal(change.missing, false);
     assert.deepEqual(change.files.map(file => file.path), ["a.rs"]);
-    assert.equal(Buffer.from(change.files[0].before, "hex").toString(), "before\n");
-    assert.equal(Buffer.from(change.files[0].after, "hex").toString(), "after\n");
+    assert.deepEqual(change.files[0].states, [fileState(Buffer.from("before\n")),fileState(Buffer.from("after\n"))]);
     const external = await scanFiles(alias, new Map(), ["external/secret"]);
     assert.equal(external.missing, true);
     assert.equal(external.files.size, 0);
@@ -44,7 +43,7 @@ test("shell boundaries include rename, deletion, binary and revert without a VCS
     await mkdir(path.join(root, ".git"));
     await writeFile(path.join(root, ".git", "ignored"), "not project editing");
     await writeFile(path.join(root, "a.rs"), "user\n");
-    await symlink(os.tmpdir(), path.join(root, "outside"), "dir");
+    await symlink(os.tmpdir(), path.join(root, "outside"), process.platform === "win32" ? "junction" : "dir");
     const capture = new FileCapture();
     const finish = await capture.begin(root);
     await writeFile(path.join(root, "a.rs"), "user\nshell\n");
@@ -52,13 +51,13 @@ test("shell boundaries include rename, deletion, binary and revert without a VCS
     const first = await finish();
     assert.equal(first.missing, false);
     assert.deepEqual(first.files.map(f => f.path).sort(), ["a.rs","binary"]);
-    assert.equal(Buffer.from(first.files.find(f => f.path === "a.rs").before, "hex").toString(), "user\n");
+    assert.deepEqual(first.files.find(f => f.path === "a.rs").states[0],fileState(Buffer.from("user\n")));
     const before = await scanFiles(root);
     await writeFile(path.join(root, "a.rs"), "user\n");
     await rename(path.join(root, "binary"), path.join(root, "moved"));
     const reverted = changedFiles(before, await scanFiles(root));
     assert.deepEqual(reverted.files.map(f => f.path).sort(), ["a.rs","binary","moved"]);
-    assert.equal(Buffer.from(reverted.files.find(f => f.path === "a.rs").after, "hex").toString(), "user\n");
+    assert.deepEqual(reverted.files.find(f => f.path === "a.rs").states[1],fileState(Buffer.from("user\n")));
   } finally { await rm(root,{recursive:true,force:true}); }
 });
 
@@ -75,7 +74,7 @@ test("parallel and nested completions do not publish one physical edit twice", a
     await writeFile(path.join(root,"a"),"user again");
     const end = await capture.begin(root);
     await writeFile(path.join(root,"a"),"agent again");
-    assert.equal(Buffer.from((await end()).files[0].before,"hex").toString(),"user again");
+    assert.deepEqual((await end()).files[0].states[0],fileState(Buffer.from("user again")));
   } finally { await rm(root,{recursive:true,force:true}); }
 });
 
@@ -110,7 +109,25 @@ test("empty creation/deletion, discovery failures and distinct concurrent sessio
     }
     const done=await capture.begin(root);
     await writeFile(path.join(root,"a"),"next");
-    assert.equal(Buffer.from((await done()).files[0].before,"hex").toString(),"ambiguous");
+    assert.deepEqual((await done()).files[0].states[0],fileState(Buffer.from("ambiguous")));
     assert.equal(capture.roots.size,0);
   } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("durable captures use deduplicated local fingerprints, never contents or encoded copies",()=>{
+  const before=Buffer.from("private original line\n".repeat(1000));
+  const after=Buffer.from("private edited line\n".repeat(1000));
+  const files=changedFiles({files:new Map([["a",{content:before}]]),missing:false},
+    {files:new Map([["a",{content:after}]]),missing:false}).files;
+  assert.equal(files[0].states[0].dictionary.length,1);
+  assert.equal(files[0].states[0].order.length,1000);
+  const saved=JSON.stringify(files);
+  for (const value of [before,after]) {
+    assert.ok(!saved.includes(value.toString()));
+    assert.ok(!saved.includes(value.toString("hex")));
+    assert.ok(!saved.includes(value.toString("base64")));
+  }
+  assert.ok(!Object.hasOwn(files[0],"before"));
+  assert.ok(!Object.hasOwn(files[0],"after"));
+  assert.equal(fileState(Buffer.from([0,255])).binary,true);
 });

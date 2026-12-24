@@ -457,7 +457,6 @@ pub(crate) async fn delete_final_children(factory: &FactoryClient, client: &Open
         require_idle(client,&child).await?;
         client.ensure_no_session_children(&child).await?;
         client.delete_session(&child).await?;
-        journal.statistics_retired(&child)?;
     }
     client.ensure_no_session_children(&record.command.session_id()).await
 }
@@ -468,9 +467,7 @@ async fn archive_children(factory: &FactoryClient, client: &OpenCodeClient, reco
     let command=&record.command;
     let root=command.session_id();
     if let Some(journal)=journal {
-        let after=crate::statistics_source::flush(factory,client,command,registration,&root,None,
-            journal.statistics_cursor(&root)?).await?;
-        journal.statistics_flushed(command,&root,None,after)?;
+        journal.statistics_enqueue_source(command,&root,None)?;
     }
     // Depth-first pagination holds only the current page per parent. A retry
     // can restart the scan: complete children and identical messages are idempotent.
@@ -487,9 +484,7 @@ async fn archive_children(factory: &FactoryClient, client: &OpenCodeClient, reco
             else { ensure!(!client.active(&id).await?, "Subagent still active; final archive deferred"); }
             ordered.push(id.clone());
             if let Some(journal)=journal {
-                let after=crate::statistics_source::flush(factory,client,command,registration,&id,Some(&parent),
-                    journal.statistics_cursor(&id)?).await?;
-                journal.statistics_flushed(command,&id,Some(&parent),after)?;
+                journal.statistics_enqueue_source(command,&id,Some(&parent))?;
             }
             let title = child["title"].as_str().unwrap_or(&id).chars().take(400).collect::<String>();
             let child=Subagent {session_id:id.clone(), parent_session_id:parent, title, complete:false};

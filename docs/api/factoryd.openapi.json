@@ -38100,93 +38100,17 @@
         ],
         "x-rust-source": "crates/factory-core/src/statistics.rs"
       },
-      "core.statistics_native.NativeStatisticEvent": {
-        "type": "object",
-        "properties": {
-          "sequence": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "at_ms": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "kind": {
-            "type": "string"
-          },
-          "origin": {
-            "type": "string"
-          },
-          "tool_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "wait_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "file_order": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "message_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "files": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/core.statistics_native.NativeStatisticFile"
-            }
-          },
-          "missing_files": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "sequence",
-          "at_ms",
-          "kind"
-        ],
-        "x-rust-source": "crates/factory-core/src/statistics_native.rs"
-      },
-      "core.statistics_native.NativeStatisticFile": {
+      "core.statistics_measurements.FileMeasurement": {
         "type": "object",
         "properties": {
           "path": {
             "type": "string"
           },
-          "before": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "minimum": 0
-            }
+          "before_hash": {
+            "type": "string"
           },
-          "after": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "minimum": 0
-            }
+          "after_hash": {
+            "type": "string"
           },
           "before_exists": {
             "type": "boolean"
@@ -38196,14 +38120,72 @@
           },
           "complete": {
             "type": "boolean"
+          },
+          "binary": {
+            "type": "boolean"
+          },
+          "added": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "removed": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
           "path",
-          "before",
-          "after"
+          "before_hash",
+          "after_hash",
+          "before_exists",
+          "after_exists",
+          "complete",
+          "binary",
+          "added",
+          "removed"
         ],
-        "x-rust-source": "crates/factory-core/src/statistics_native.rs"
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-core/src/statistics_measurements.rs"
+      },
+      "core.statistics_measurements.FileSummary": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "before_hash": {
+            "type": "string"
+          },
+          "after_hash": {
+            "type": "string"
+          },
+          "binary": {
+            "type": "boolean"
+          },
+          "added": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "removed": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "path",
+          "revision",
+          "before_hash",
+          "after_hash",
+          "binary",
+          "added",
+          "removed"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-core/src/statistics_measurements.rs"
       },
       "core.usage.CacheUsage": {
         "type": "object",
@@ -39774,7 +39756,10 @@
           "revision_conflict",
           "request_conflict",
           "internal",
-          "work_conflict"
+          "work_conflict",
+          "work_busy",
+          "work_ownership_changed",
+          "work_transition_rejected"
         ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
@@ -48986,6 +48971,84 @@
         "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/skills.rs"
       },
+      "protocol.statistics.MeasuredEvent": {
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "part": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "at_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "tool_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "wait_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "file_order": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.statistics_measurements.FileMeasurement"
+            }
+          },
+          "missing_files": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sequence",
+          "part",
+          "at_ms",
+          "kind",
+          "origin",
+          "file_order",
+          "files",
+          "missing_files"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/statistics.rs"
+      },
       "protocol.statistics.NativeStatisticsPaths": {
         "type": "object",
         "properties": {
@@ -49028,7 +49091,13 @@
           "events": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/core.statistics_native.NativeStatisticEvent"
+              "$ref": "#/components/schemas/protocol.statistics.MeasuredEvent"
+            }
+          },
+          "summaries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.statistics_measurements.FileSummary"
             }
           },
           "observed_unix_ms": {
@@ -49045,6 +49114,7 @@
           "session_id",
           "events"
         ],
+        "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/statistics.rs"
       },
       "protocol.subagents.ReportSubagent": {

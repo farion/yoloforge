@@ -4,9 +4,10 @@
 # scripts/test-gui-windows.ps1 -TestFilter <filter> (policy applies only to that process).
 param(
     [Parameter(Mandatory = $true)]
-    [string]$TestFilter,
+    [string[]]$TestFilter,
     [string]$Package = 'factory-gui',
-    [switch]$Library
+    [switch]$Library,
+    [string]$Features
 )
 
 $ErrorActionPreference = 'Stop'
@@ -124,7 +125,6 @@ public static class GuiBuildDrives {
 
     $env:CARGO_TARGET_DIR = Mount-BuildPath $target
     $env:CARGO_HOME = Mount-BuildPath $cargoHome
-    $rustDrive = Mount-BuildPath $sysroot.Trim()
     # Git canonicalizes worktree paths, so drive aliases cannot shorten its
     # inherited GIT_DIR. Its helpers reject >MAX_PATH even with core.longpaths.
     # Use a private, physically short temp root for these native fixtures only.
@@ -132,7 +132,10 @@ public static class GuiBuildDrives {
     [IO.Directory]::CreateDirectory($fixtureTemp) | Out-Null
     $env:TEMP = $fixtureTemp
     $env:TMP = $fixtureTemp
-    $linker = Join-Path $rustDrive 'lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
+    # Keep rustflags independent of transient drive letters. A cancelled test
+    # process can leave an alias occupied; choosing another free letter must
+    # not invalidate every dependency's build fingerprint on the next run.
+    $linker = Join-Path (Native-Path $sysroot.Trim()) 'lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
     if (!(Test-Path $linker)) { throw "Rust's bundled x64 MSVC linker is missing: $linker" }
 
     # LLVM accepts canonical long paths embedded in existing Cargo artifacts.
@@ -146,6 +149,8 @@ public static class GuiBuildDrives {
     Set-Location $workspaceDrive
     $testArgs = @('test', '--locked', '-p', $Package)
     if ($Library) { $testArgs += '--lib' }
+    if ($Features) { $testArgs += @('--features', $Features) }
+    $testArgs += '--'
     $testArgs += $TestFilter
     & cargo @testArgs
     $exitCode = $LASTEXITCODE

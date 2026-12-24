@@ -67,7 +67,7 @@ Ein einzelner Shell-Aufruf, der intern A→B→A schreibt, hat daher keine
 Inhaltsdifferenz. Verschiedene Toolaufrufe und native Reverts werden dagegen
 einzeln gezählt, auch wenn ihre Änderungen später vollständig verschwinden.
 
-Der native Tool-Registry-Adapter erfasst Vorher-/Nachher-Inhalte für potenziell
+Der native Tool-Registry-Adapter liest Vorher-/Nachher-Inhalte im Arbeitsspeicher für potenziell
 schreibende Tools, insbesondere Write/Edit/Patch, Shell und eigene Tools.
 Bekannte reine Lese- und Steuerungswerkzeuge sind ausgenommen. Das gilt auch
 für registrierte Tools, die Code Mode
@@ -87,8 +87,8 @@ keine Statistikdateien oder Backups angelegt.
 
 Der erste tatsächliche Vorher-Inhalt ist die Netto-Basis, nicht HEAD.
 Vorhandene Nutzeränderungen werden dadurch nicht als Agentenarbeit gezählt.
-Existenz wird getrennt vom Inhalt gespeichert: Auch Anlegen/Löschen einer
-leeren Datei ist eine Dateiänderung. Binärdaten bleiben bytegenau erhalten und
+Existenz wird getrennt von Inhaltsidentitäten gespeichert: Auch Anlegen/Löschen einer
+leeren Datei ist eine Dateiänderung. Binärdaten erhalten eine Inhaltsidentität und
 liefern keine Textzeilen. Unterbrochene Änderungsfolgen bleiben als fehlende
 Messung sichtbar.
 
@@ -100,9 +100,11 @@ seinen dauerhaften Log; der authentifizierte Host-Endpunkt
 `/factory-statistics` liefert daraus begrenzte Quellseiten.
 
 Ein unabhängiger Runner-Hintergrundjob importiert diese Seiten mit einem
-dauerhaften Cursor im Journal (Schema 34). Er bestätigt den Cursor erst nach
-positivem Factory-Empfang. Die Factory speichert Ereignisse und Datei-Inhalte
-relational und prüft unveränderliche Ereignisidentitäten per Fingerprint.
+dauerhaften Cursor im Journal (Schema 37). Er bestätigt den Cursor erst nach
+positivem Factory-Empfang aller Teilseiten. Die Factory erhält ausschließlich
+Messwerte, Inhaltsidentitäten, Dateipfade und Zuordnungsdaten, **keine Inhalte,
+Diffs, Hex-/Base64-Kopien oder lokalen Zeilenfingerprints**.
+Sie prüft unveränderliche Ereignisidentitäten per Fingerprint.
 Der empfangende Command bleibt als Herkunft am Ereignis gespeichert;
 Fortsetzungen führen nicht zum erneuten Durchlaufen aller früheren Commands.
 Wiederholungen zählen nicht erneut. Ein erfasster Toolbeitrag ersetzt seine
@@ -110,20 +112,50 @@ entsprechenden alten FileDiff-Zähler, statt zusätzlich zu ihnen zu zählen.
 Dabei wird nur der neueste Archivbesitzer der konkreten Nachricht vorgemerkt,
 niemals erneut die gesamte Unterhaltung.
 
+Die dauerhafte lokale Erfassung enthält deduplizierte Zeilenfingerprints mit
+einer Indexfolge statt Dateiinhalten. Der Runner berechnet Operationsvolumen
+und Nettoänderungen daraus im Hintergrund. Sein Journal hält je logischer
+Session beziehungsweise Intent nur Anfangs-/Endzustand; gleiche Zustände
+werden über mehrere Pfade hinweg einmal gespeichert, ersetzte Zwischenstände
+werden entfernt. Nutzerarbeit ist bereits Teil der ersten tatsächlichen Basis.
+Hashing, Zeilenabgleich und Nettoauswertung halten dabei keinen Command-Journal-
+Writer. Eine kurze revisionsgeprüfte Transaktion übernimmt vorbereitete Werte;
+bei parallel geänderten Endpunkten wird die Seite erneut lokal ausgewertet.
+
 Quellseiten sind auf 64 Ereignisse und insgesamt 256 Dateibeiträge begrenzt.
-Eine Erfassungsgrenze hält höchstens 1 MiB Inhaltsdaten und 256 Beiträge fest;
+Ein begrenzter Stream-Leser misst auch lokale Seiten nach UTF-8-Bytegröße.
+Eine Erfassungsgrenze liest höchstens 1 MiB geänderte Inhalte und 256 Beiträge;
 Dateilesen ist zusätzlich auf 8 MiB je Datei und 64 MiB je Durchlauf begrenzt.
 Unlesbare, zu große oder nicht eindeutig einem Chat zuzuordnende Änderungen
 erhalten eine Messlücke, keine erfundenen Nullwerte oder Löschungen. Alte
 Archive ohne diese Laufzeitquelle behalten ihre vorhandenen Meldungen; eine
 historische vollständige Basis wird nicht erfunden.
 
+Factory-Requests sind gemeinsam auf **1 MiB tatsächlich serialisiertes JSON**,
+64 Ereignisteile und 64 Netto-Messwerte begrenzt. Ein Dateibeitrag besitzt einen
+stabilen Teilindex innerhalb seines ursprünglichen Ereignisses; kleinere
+Transportseiten ändern seine Identität nicht. Ein HTTP 413 teilt die Seite
+weiter, statt denselben Request unverändert zu wiederholen. Lehnt ein Ingress
+bereits einen einzelnen kompakten Messwert ab, bleiben Cursor und konkreter
+Fehler dauerhaft erhalten. Andere Quellen laufen weiter; eine erneuerte
+Factory-Registrierung löst automatisch eine neue Prüfung aus.
+
+Beim Journal-Upgrade werden bekannte Quellen erneut lokal ausgewertet.
+Ein eigener Hintergrundcursor entdeckt zusätzlich ältere Ausführungen in
+Schritten von 16 Command-Headern. Die Factory ersetzt alte Empfangsformate an
+derselben Quellidentität, prüft vorhandene Header und Messwerte und bewahrt
+bereits projizierte Aktivintervalle. Alte mehrteilige Dateiquellen bleiben bis
+zum atomaren Austausch ihrer Projektionsverweise lesbar. Wiederholungen und
+ältere Netto-Revisionen addieren keine Beiträge.
+
 ## Abschließende Intent-Nettoauswertung
 
-Der vollständige Schluss-Archivlauf sichert auch die nativen Statistikquellen.
-Vor dem Löschen nativer Unteragenten werden ihre noch fehlenden Quellseiten
-ebenfalls bestätigt. Das Zustellen von Prompts und die Veröffentlichung des
-aktuellen Antworttexts laufen davon unabhängig.
+Der Schluss-Archivlauf merkt native Statistikquellen dauerhaft im Journal vor,
+wartet aber nicht auf deren Auswertung oder Übertragung. Der dauerhafte Bus-Log
+bleibt nach dem Löschen einer nativen Session-Projektion lesbar. Erst der
+unabhängige Statistikjob bestätigt den letzten Quellcursor und beendet den
+Import einer entfernten Session. Prompts, Antworten und Archivbereinigung
+warten nicht auf Statistikrequests.
 
 Nach dem bereits vorhandenen Review-/Veröffentlichungsschritt liest ein
 Hintergrundjob dessen **unveränderlichen vorhandenen** Snapshot. Er erzeugt
@@ -135,6 +167,7 @@ Die betroffenen Pfade kommen seitenweise aus der vorbereiteten Intent-
 Projektion, einschließlich früherer Runden und Unteragenten. Vorher wartet der
 Job automatisch auf die Verarbeitung der angenommenen nativen Quellen.
 Je Schluss-Seite werden höchstens 64 Pfade und 1 MiB Inhalte verarbeitet.
+Auch diese Inhalte werden nur lokal ausgewertet und niemals als Statistik übertragen.
 Gelöschte Dateien sind von leeren Dateien und nicht lesbaren Objektarten
 unterscheidbar. Die abschließende Quelle korrigiert nur Nettoänderungen, nicht
 das bereits gemessene Bearbeitungsvolumen. Sie kann keine fehlende erste Basis

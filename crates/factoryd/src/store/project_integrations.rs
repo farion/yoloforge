@@ -894,20 +894,26 @@ const PERSONAL_RETRYABLE: &str = "i.status='conflict' AND (
 
 fn delivery_command(db: &Transaction<'_>, project: ProjectId, runner: RunnerId, input: &wire::IntentSubmission) -> Result<RunnerCommand> {
     let cmd = work::command(db, input.command, runner, input.epoch)?;
-    if cmd.state != CommandState::Accepted || work::stream(db, cmd.stream_id)?.project_id != project {
-        return Err(StoreError::WorkConflict);
+    if cmd.state != CommandState::Accepted {
+        return Err(StoreError::WorkState("Publication command is not accepted; reconcile its current result through ACK"));
+    }
+    if work::stream(db, cmd.stream_id)?.project_id != project {
+        return Err(StoreError::WorkOwnership("Publication command belongs to a different project assignment"));
+    }
+    if super::controls::holds_execution(super::controls::load(db,cmd.stream_id)?.map(|control|control.state)) {
+        return Err(StoreError::WorkBusy("Git publication is held by a stream control; reconcile the pause before resubmitting the retained snapshot"));
     }
     if let Some((sequence, base, _)) = personal_merger(&cmd) {
         let linked: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM project_integrations WHERE sequence=$1 AND project_id=$2 AND merger_command=$3)",
             params![sequence,project.to_string(),input.command.to_string()], |r| r.get(0))?;
-        if !linked || input.base.as_deref() != Some(base) { return Err(StoreError::WorkConflict); }
+        if !linked || input.base.as_deref() != Some(base) { return Err(StoreError::WorkState("Personal Merger submission does not match its saved integration and pinned base")); }
     } else if project_merger_base(&cmd).is_some() {
         let linked:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_mergers WHERE project_id=$1 AND command_id=$2)",
             params![project.to_string(),cmd.id.to_string()],|r|r.get(0))?;
-        if !linked || input.base.is_some() {return Err(StoreError::WorkConflict);}
+        if !linked || input.base.is_some() {return Err(StoreError::WorkState("Project Merger submission does not match its current command binding"));}
     } else if merger::reviewed_source(db, &cmd)?.is_none()
                 || input.base.as_deref() != reviewed_integration_base(&cmd) {
-        return Err(StoreError::WorkConflict);
+        return Err(StoreError::WorkState("Publication source approval or pinned integration base is no longer current; retain the snapshot for Factory reconciliation"));
     }
     Ok(cmd)
 }

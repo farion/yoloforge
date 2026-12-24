@@ -1,8 +1,25 @@
 // Operation-boundary measurements, not backups or VCS snapshots. Nothing is
-// written into the checkout. Contents survive only for changed files, in the
-// native durable event that already records the operation's outcome.
+// written into the checkout. Durable state contains only non-reversible line
+// fingerprints and content identities; project bytes remain in memory only.
 import { readdir, lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
+import { createHash } from "node:crypto";
+const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+export function fileState(bytes) {
+  const text = bytes.toString("utf8");
+  const binary = bytes.includes(0) || !Buffer.from(text).equals(bytes);
+  const dictionary = [], order = [], indexes = new Map();
+  if (!binary) {
+    let start = 0;
+    for (let end = 0; end < bytes.length; end++) {
+      if (bytes[end] !== 10 && end !== bytes.length - 1) continue;
+      const line = bytes.toString("utf8", start, end + 1);
+      if (!indexes.has(line)) { indexes.set(line, dictionary.length); dictionary.push(hash(bytes.subarray(start, end + 1))); }
+      order.push(indexes.get(line)); start = end + 1;
+    }
+  }
+  return { hash: hash(bytes), binary, dictionary, order };
+}
 
 const MAX_FILE = 8 * 1024 * 1024;
 const MAX_CONTENT = 64 * 1024 * 1024;
@@ -97,7 +114,7 @@ export function changedFiles(before, after) {
       continue;
     }
     size += a.length + b.length + Buffer.byteLength(name) + 128;
-    files.push({ path: name, before: a.toString("hex"), after: b.toString("hex"),
+    files.push({ path: name, states: [fileState(a), fileState(b)],
       before_exists:before.files.has(name),after_exists:after.files.has(name) });
   }
   return { files, missing, order:boundary() };

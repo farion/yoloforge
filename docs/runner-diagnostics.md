@@ -72,3 +72,30 @@ Internal transport:
 - `POST /v1/runners/{runner}/diagnostics/{id}`: bounded response from exactly
   the dispatched registration. Requests expire after eight seconds and are
   removed on client cancellation; at most 64 total / four per Runner.
+
+## Command conflicts and current-state reconciliation
+
+Runner HTTP errors retain the operation's URL **path** and the bounded Factory
+rejection message. Queries, authorization headers and request bodies are not
+included. Desktop Runner details show the cause directly; Android already
+includes the operation and cause in its work details.
+
+- `work_busy`: temporary admission, pause, termination or compaction dependency;
+  the owning protocol is reconciled before another work attempt.
+- `work_ownership_changed`: the old assignment/control cannot authorize work.
+  The journal and local result remain intact while the inbox is reconciled.
+- `work_transition_rejected`: the requested state transition is invalid.
+  That lane waits for changed authoritative state instead of resending the same
+  rejected operation indefinitely. Other commands keep running.
+- Legacy `work_conflict` remains accepted for older Factory versions.
+
+An ACK receipt deduplicates admission, not the command's subsequent lifecycle.
+ACK replays validate the immutable request fingerprint and current ownership,
+then return current command state in the same transaction. They do not decode a
+historical `RunnerCommand` document or repeat admission side effects.
+
+Both native execution and Git-only publication reconcile stream controls before
+requesting a start grant, submitting a snapshot or delivering a retained result.
+A Git-only job without a native runtime can be held before its next attempt;
+no freezer/process proof is fabricated. A terminal ACK ends delivery retries
+without deleting a separately produced local result or its retained snapshot.
