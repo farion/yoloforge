@@ -758,10 +758,14 @@ impl SessionTab {
 
     fn remember_phases(&mut self,commands: impl IntoIterator<Item=RunnerCommand>) {
         for mut command in commands {
-            if let Some(current)=self.intent_history.commands.get(&command.id).filter(|c|
-                matches!(c.state,CommandState::Succeeded|CommandState::Failed)
-                    && matches!(command.state,CommandState::Pending|CommandState::Accepted)) {
-                command=current.clone();
+            if let Some(current)=self.intent_history.commands.get(&command.id) {
+                if matches!(current.state,CommandState::Succeeded|CommandState::Failed)
+                    && matches!(command.state,CommandState::Pending|CommandState::Accepted) {
+                    command=current.clone();
+                } else if command.state==current.state && command.result.is_none() {
+                    // Phase pages contain headers, not the full execution output.
+                    command.result=current.result.clone();
+                }
             }
             self.intent_history.commands.insert(command.id,command.clone());
             if command.kind==CommandKind::RunAgent {
@@ -4851,7 +4855,11 @@ impl App {
                     if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.root == root) {
                         tab.execution_details_loading.remove(&id);
                         match result {
-                            Ok(command) if command.id == id && command.session_root() == root => {
+                            Ok(command) if command.id == id && (command.session_root() == root
+                                || tab.intent.is_some() && tab.intent_history.commands.contains_key(&id)) => {
+                                if tab.intent.is_some() && tab.intent_history.commands.contains_key(&id) {
+                                    tab.remember_phases([command.clone()]);
+                                }
                                 if tab.execution_details.len() >= 8 && !tab.execution_details.contains_key(&id) {
                                     if let Some(old) = tab.execution_details.keys().copied().find(|old| *old != id) {
                                         tab.execution_details.remove(&old);

@@ -1,6 +1,7 @@
 package dev.yoloforge.mobile
 
 import org.json.JSONObject
+import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -87,5 +88,41 @@ class IntentHistoryProjectionTest {
         val unrelated = command("unrelated").put("created_unix_ms", 300)
         assertSame(continued, IntentHistoryProjection.currentCommand(
             mapOf("original" to original, "continued" to continued, "unrelated" to unrelated), original))
+    }
+
+    @Test fun contextRefreshUpdatesRecoveryAndClearsResolvedProblems() {
+        val intent = JSONObject().put("id", "intent").put("revision", 2)
+        val problem = JSONObject().put("ticket_id", "intent").put("reason", "workspace fixture failed")
+        val snapshot = JSONObject().put("tickets", JSONArray().put(intent))
+            .put("intent_problems", JSONArray().put(problem))
+            .put("commands", JSONArray().put(command("run", state = "succeeded")))
+        val context = JSONObject().put("intent", JSONObject(intent.toString()).put("revision", 3))
+            .put("commands", JSONArray().put(command("run", state = "accepted")))
+        val resolved = IntentHistoryProjection.applyContext(snapshot, context)
+        assertEquals(0, resolved.getJSONArray("intent_problems").length())
+        assertEquals("succeeded", resolved.getJSONArray("commands").getJSONObject(0).getString("state"))
+        assertEquals(3L, resolved.getJSONArray("tickets").getJSONObject(0).getLong("revision"))
+        context.put("intent", JSONObject(intent.toString()).put("revision", 4)).put("problem", problem)
+        val failed = IntentHistoryProjection.applyContext(resolved, context)
+        assertEquals("workspace fixture failed", failed.getJSONArray("intent_problems").getJSONObject(0).getString("reason"))
+        assertEquals("The original snapshot remains immutable", 1, snapshot.getJSONArray("intent_problems").length())
+    }
+
+    @Test fun delayedContextCannotRestoreAProblemThatWasAlreadyResolved() {
+        val current = JSONObject().put("id", "intent").put("revision", 10)
+        val snapshot = JSONObject().put("tickets", JSONArray().put(current)).put("intent_problems", JSONArray())
+        val context = JSONObject().put("intent", JSONObject().put("id", "intent").put("revision", 9))
+            .put("problem", JSONObject().put("ticket_id", "intent").put("reason", "obsolete failure"))
+        val merged = IntentHistoryProjection.applyContext(snapshot, context)
+        assertEquals(10L, merged.getJSONArray("tickets").getJSONObject(0).getLong("revision"))
+        assertEquals(0, merged.getJSONArray("intent_problems").length())
+    }
+
+    @Test fun compactPhaseRefreshKeepsTheFullHistoricalExecutionOutput() {
+        val full = command("run").put("result", JSONObject().put("git_summary", "Complete Git output"))
+        val header = command("run")
+        val merged = IntentHistoryProjection.mergeCommands(mapOf("run" to full), listOf(header))
+        assertEquals("Complete Git output", merged.getValue("run").getJSONObject("result").getString("git_summary"))
+        assertFalse("Do not change the original metadata page", header.has("result"))
     }
 }

@@ -331,27 +331,9 @@ internal fun ActivityConversation.renderPassive() {
             val details = intentPane == IntentPane.INTENT
             viewport.showPromptHint(false)
             viewport.showLoading(!details && online && integrationLogReadAt == 0L && intentReadError.isEmpty())
-            var recovery: IntentRecovery? = null
-            var blockerDetail = ""
-            if (details) {
-                val flow = IntentFlow(snapshot)
-                recovery = IntentRecovery.Companion.resolve(
-                    flow,
-                    ticket,
-                    online,
-                    Predicate { problem -> flow.problemOpen(problem) })
-                if (IntentFlow.intentHasBlocker(ticket) && (recovery == null || IntentFlow.field(
-                        recovery.problem(),
-                        "reason"
-                    ).isBlank())
-                ) {
-                    blockerDetail = flow.intentBlockerDetail(ticket)
-                    if (blockerDetail.isEmpty() && IntentFlow.state(ticket) != IntentState.RecoveryQueued && flow.intentClarifications(
-                            ticket
-                        ).isEmpty() && !loadingIntentContext
-                    ) blockerDetail = getString(R.string.intent_blocked_without_error_details)
-                }
-            }
+            val support = if (details) ticket?.let { intentSupport(it) } else null
+            val recovery = support?.recovery
+            val blockerDetail = support?.blockerDetail.orEmpty()
             val key = details.toString() + "/" + online + "/" + IntentFlow.field(
                 ticket,
                 "revision"
@@ -404,55 +386,9 @@ internal fun ActivityConversation.renderPassive() {
                     FactoryStyle.MUTED
                 )
                 intentDetailBlankLine(messages)
-                intentIntegrationLabel(messages, "Settings", FactoryStyle.TEXT)
-                intentDetailBlankLine(messages)
-                intentIntegrationLabel(
-                    messages,
-                    "Runner: " + intentRunnerLabel(IntentFlow.field(ticket, "requested_runner")),
-                    FactoryStyle.MUTED
-                )
-                if (intentSettings != null && intentSettings!!.optLong("revision") >= ticket!!.optLong(
-                        "revision"
-                    )
-                ) {
-                    val models = IntentFlow.child(intentSettings, "models")
-                    val override =
-                        intentModel(IntentFlow.child(models, "implementer_override"), "access_id")
-                    val resolved = intentModel(IntentFlow.child(models, "implementer"), "access_id")
-                    intentIntegrationLabel(
-                        messages,
-                        "Modell: " + (if (!override.isEmpty()) override else if (resolved.isEmpty()) "Default" else "Default (" + resolved + ")"),
-                        FactoryStyle.MUTED
-                    )
-                    intentDetailToggle(
-                        messages,
-                        "Grill me",
-                        intentSettings!!.optBoolean("grill_me")
-                    )
-                    intentDetailToggle(
-                        messages,
-                        "Projektwissen",
-                        intentSettings!!.optBoolean("include_project_knowledge")
-                    )
-                    val mcps: List<String> = DirectOptions.Companion.mcpNames(
-                        intentSettings!!.optJSONArray("local_mcps"),
-                        intentMcpChoices
-                    )
-                    intentIntegrationLabel(
-                        messages,
-                        "MCPs: " + (if (mcps.isEmpty()) "Keine" else java.lang.String.join(
-                            ", ",
-                            mcps
-                        )),
-                        FactoryStyle.MUTED
-                    )
-                } else if (intentReadError.isEmpty()) {
-                    intentIntegrationLabel(
-                        messages,
-                        if (intentSettingsUnavailable) getString(R.string.intent_settings_update_factory) else if (online) "Settings werden geladen …" else "Offline",
-                        FactoryStyle.MUTED
-                    )
-                }
+                renderIntentSettings(messages, requireNotNull(ticket),
+                    intentSettings?.takeIf { it.optLong("revision") >= ticket!!.optLong("revision") },
+                    intentSettingsUnavailable, intentMcpChoices)
             } else {
                 integrationLog.entries.stream()
                     .sorted(compareBy { it.key })

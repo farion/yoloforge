@@ -12,6 +12,7 @@ mod directs;
 mod infrastructure;
 mod intent_archive;
 mod intent_history_view;
+mod intent_details_view;
 mod scroll_window;
 mod skeleton;
 mod list_scroll;
