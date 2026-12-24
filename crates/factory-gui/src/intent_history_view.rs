@@ -330,14 +330,15 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     }
     let mode=factory_protocol::intent_history::composer_mode(ticket.status);
     let stable=CommandId(id.0);
-    let question=question_for_composer(snapshot.questions.iter()
-        .filter(|q|commands.iter().any(|c|c.id==q.command_id)||intent_clarification(q,&ticket))).cloned();
-    if let Some(q)=question.as_ref().filter(|q|question_metadata_only(q)) {
-        let cached=app.tabs[index].question_details.get(&q.id)
-            .is_some_and(|full|full.update_seq==q.update_seq && full.state==q.state);
-        if !cached {
-            app.load_question_details_for_tab(index,q,false);
-        }
+    let questions=snapshot.questions.iter().filter(|q|question_blocks_prompt(q))
+        .filter(|q|commands.iter().any(|c|c.id==q.command_id)||intent_clarification(q,&ticket))
+        .map(|q|app.tabs[index].question_details.get(&q.id)
+            .filter(|full|full.update_seq==q.update_seq && full.state==q.state).unwrap_or(q).clone())
+        .collect::<Vec<_>>();
+    let question=question_for_composer(questions.iter().filter(|q|
+        question_metadata_only(q) || crate::dialogs::session_question_fields(q).is_some()));
+    for q in questions.iter().filter(|q|question_metadata_only(q)) {
+        app.load_question_details_for_tab(index,q,false);
     }
     let blocked=design::offline(app.online).or((mode==ComposerMode::Locked).then_some(crate::tr!("Senden ist während Review und Integration gesperrt.")))
         .or((mode==ComposerMode::Answer && question.is_none()).then_some(crate::tr!("Antwort benötigt")));
@@ -362,10 +363,8 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
             },app.online);
             footer.status=status.label.map(|label|(label,status.color));
         }
-        if let Some(q)=question.as_ref() {
-            let full=app.tabs[index].question_details.get(&q.id)
-                .filter(|full|full.update_seq==q.update_seq && full.state==q.state).unwrap_or(q).clone();
-            if question_metadata_only(&full) {
+        if let Some(q)=question {
+            if question_metadata_only(q) {
                 if app.tabs[index].question_details_failed {
                     ui.colored_label(RED,crate::tr!("Frage konnte nicht geladen werden. Bitte erneut versuchen."));
                     let retry=design::button(ui,egui::Button::new(crate::tr!("Erneut versuchen")),design::offline(app.online));
@@ -375,14 +374,13 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
                         app.load_question_details_for_tab(index,q,true);
                     }
                 } else {ui.spinner();}
-            } else if crate::dialogs::session_question_fields(&full).is_some() {
-                let root=commands.iter().find(|c|c.id==q.command_id).map_or(stable,RunnerCommand::session_root);
-                let blocked=design::offline(app.online);
-                crate::dialogs::session_question_controls(ui,app,root,&full,blocked);
-                crate::dialogs::session_question_prompt(ui,app,root,&full,&mut footer);
             } else {
-                crate::dialogs::inline_question_answer(ui,app,&full);
+                let root=commands.iter().find(|c|c.id==q.command_id).map_or(stable,RunnerCommand::session_root);
+                crate::dialogs::session_question_prompt(ui,app,root,q,&mut footer);
             }
+        } else if !questions.is_empty() {
+            // Metadata loading and generic forms use their transcript controls.
+            // Never replace a pending form with a normal prompt or a second editor.
         } else {
             let mut composer=app.session_prompts.remove(&stable).unwrap_or_else(||
                 crate::dialogs::TaskDialog::intent_session(app,ticket.project_id,id));
@@ -442,8 +440,12 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         }
     }
     let sources=state.commands.keys().copied().collect();
-    let native=conversation::transcript_rows_for_sources(entries,Some(&snapshot),app.tabs[index].root,None,
+    let mut native=conversation::transcript_rows_for_sources(entries,Some(&snapshot),app.tabs[index].root,None,
         &app.tabs[index].question_details,Some(&sources));
+    // Open questions use the shared controls below the history, not a second
+    // inline editor at their archived position. Keep the native tool call.
+    native.retain(|row|!matches!(row,conversation::TranscriptRow::Question(q)
+        if questions.iter().any(|open|open.id==q.id)));
     let rows=merge_rows(native,rows);
     let native=rows.iter().filter_map(|row|if let Row::Native(row)=row {Some(row.clone())}else{None}).collect::<Vec<_>>();
     // Archive identity anchors the reader; revisions invalidate measured row
@@ -543,6 +545,15 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
                 if next_anchor.is_none() && bottom>visible.top() && top<visible.bottom() {next_anchor=Some(row.anchor(ui,top,visible));}
                 1
             });
+            for q in &questions {
+                let root=commands.iter().find(|c|c.id==q.command_id).map_or(stable,RunnerCommand::session_root);
+                let composer=question.map(|active|(root,(active.id!=q.id)
+                    .then_some(crate::tr!("Beantworte zuerst die andere offene Rückfrage."))));
+                ui.push_id(("intent-answer",q.id),|ui|
+                    conversation::question_with_composer(ui,q,Some(app),composer));
+                let height=conversation::line_height(ui);
+                ui.add_space(height);
+            }
             if selection_delta!=0. {ui.scroll_with_delta(egui::vec2(0.,-selection_delta));}
             });
             viewport.top()
@@ -556,6 +567,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     }
     ui.data_mut(|d|d.insert_temp(selection_id,selection));
     app.put_list(list_key,list);
+    conversation::show_tool_dialog(ui.ctx(),&native,app.online);
     #[cfg(test)]
     ui.data_mut(|d|d.insert_temp(egui::Id::new("test-intent-history-scroll"),(scroll.id,scroll.inner_rect,scroll.state.offset.y)));
     app.tabs[index].intent_history.commands=state.commands.clone();
@@ -843,6 +855,106 @@ mod tests {
             }
         }
         crate::i18n::set_language(crate::i18n::Language::German);
+    }
+
+    #[test]
+    fn unified_tool_click_opens_details_and_keeps_live_output() {
+        let (mut app,_,command)=setup();
+        let ctx=app.backend.context().clone();
+        let tool=|revision,output|Arc::new(ArchivedMessage {sequence:revision,sample_revision:revision,captured_unix_ms:revision,
+            message:json!({"id":"tool-message","type":"assistant","content":[{
+                "type":"tool","callId":"call","name":"shell","state":{"status":"running",
+                    "input":{"command":"inspect-file"},"output":output}}]})});
+        app.tabs[0].archives.insert(command,vec![tool(1,"initial tool detail")]);
+        draw(&mut app,vec![]);
+        draw(&mut app,vec![]);
+        let mut group=None;
+        ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1360.,900.))),..Default::default()},|ctx|app.draw_shell(ctx))
+            .shapes.iter().for_each(|s|if let egui::Shape::Text(t)=&s.shape {
+                if t.galley.text()==format!("+ {}",crate::tr!("1 Befehl")) {group=Some(t.pos+t.galley.size()*0.5);}
+            });
+        draw(&mut app,crate::tests::click_events(group.expect("collapsed tool group")));
+        draw(&mut app,vec![]);
+        let mut point=None;
+        ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1360.,900.))),..Default::default()},|ctx|app.draw_shell(ctx))
+            .shapes.iter().for_each(|s|if let egui::Shape::Text(t)=&s.shape {
+                if t.galley.text().ends_with("shell inspect-file") {point=Some(t.pos+t.galley.size()*0.5);}
+            });
+        draw(&mut app,crate::tests::click_events(point.expect("tool call")));
+        assert!(draw(&mut app,vec![]).iter().any(|t|t.contains("initial tool detail")));
+        app.tabs[0].archives.insert(command,vec![tool(2,"updated tool detail")]);
+        let text=draw(&mut app,vec![]);
+        assert!(text.iter().any(|t|t.contains("updated tool detail")));
+        assert!(!text.iter().any(|t|t.contains("initial tool detail")));
+    }
+
+    #[test]
+    fn unified_saved_native_form_loads_selects_and_submits_through_the_answer_composer() {
+        let mut question=crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
+        let (mut app,_,command)=setup();
+        question.command_id=command;
+        question.session_id=agent_session_id(command);
+        question.external.payload=json!({"title":"Questions","metadata":{"kind":"question"},"fields":[{
+            "key":"q0","title":"Choose implementation","description":"Which approach?","type":"string","required":true,
+            "options":[{"value":"safe","label":"Use the safe approach"}]
+        }]});
+        let full=question.clone();
+        question.external.payload=json!({"_factory_metadata_only":true,"title":"Questions"});
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).questions=vec![question];
+        app.tabs[0].archives.insert(command,vec![Arc::new(ArchivedMessage {
+            sequence:1,sample_revision:1,captured_unix_ms:1,
+            message:json!({"id":"native-question","type":"assistant","content":[{
+                "type":"tool","callId":"question-call","name":"question","state":{"status":"running","input":{
+                    "questions":[{"header":"Choose implementation","question":"Which approach?",
+                        "options":[{"label":"Use the safe approach"}]}]}}}]}),
+        })]);
+        draw(&mut app,vec![]);
+        assert!(app.tabs[0].question_details_loading.contains(&full.id));
+        app.backend.emit_for_test(crate::backend::Event::SessionQuestions(app.tabs[0].root,vec![full.id],Ok(vec![full.clone()])));
+        app.receive();
+        let ctx=app.backend.context().clone();
+        let rect=|id|ctx.data(|d|d.get_temp::<egui::Rect>(id)).expect("answer control must be rendered");
+        for _ in 0..3 {draw(&mut app,vec![]);}
+        let option=rect(egui::Id::new(("test-question-option","Use the safe approach")));
+        draw(&mut app,crate::tests::click_events(option.left_center()+egui::vec2(6.,0.)));
+        assert_eq!(app.settings.question_drafts[0].values["q0"],"safe");
+        draw(&mut app,vec![]);
+        let submit=rect(egui::Id::new(("test-session-prompt-submit",command)));
+        draw(&mut app,crate::tests::click_events(submit.center()));
+        assert_eq!(app.settings.pending.len(),1);
+        assert_eq!(app.settings.pending[0].path,format!("/v1/questions/{}/answer",full.id));
+        assert_eq!(app.settings.pending[0].body["answer"],json!({"q0":"safe"}));
+        draw(&mut app,crate::tests::click_events(submit.center()));
+        assert_eq!(app.settings.pending.len(),1,"a pending answer must not be sent twice");
+    }
+
+    #[test]
+    fn unified_generic_form_uses_one_inline_submit_and_queued_answers_do_not_block_the_next_question() {
+        let template=crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
+        let (mut app,_,command)=setup();
+        let mut queued=template.clone();
+        queued.command_id=command;
+        queued.state=QuestionState::AnswerQueued;
+        queued.external.payload=json!({"fields":[{"key":"q0","title":"Previous choice","type":"string",
+            "options":[{"value":"old","label":"Previous option"}]}]});
+        let mut generic=template;
+        generic.id=QuestionId::new();
+        generic.command_id=command;
+        generic.external.payload=json!({"fields":[{
+            "key":"confirmed","title":"Confirm saved form","type":"boolean","required":true,"default":true
+        }]});
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).questions=vec![queued,generic.clone()];
+        let ctx=app.backend.context().clone();
+        for _ in 0..3 {draw(&mut app,vec![]);}
+        let submit=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("test-inline-question-submit",generic.id))))
+            .expect("generic forms need an inline answer action");
+        let text=draw(&mut app,vec![]);
+        assert_eq!(text.iter().filter(|text|text.as_str()=="Confirm saved form").count(),1,
+            "the archived question must not create a second form: {text:?}");
+        draw(&mut app,crate::tests::click_events(submit.center()));
+        assert_eq!(app.settings.pending.len(),1);
+        assert_eq!(app.settings.pending[0].path,format!("/v1/questions/{}/answer",generic.id));
+        assert_eq!(app.settings.pending[0].body["answer"],json!({"confirmed":true}));
     }
 
     #[test]

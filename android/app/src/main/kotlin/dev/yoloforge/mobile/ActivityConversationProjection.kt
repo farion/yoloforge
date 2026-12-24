@@ -298,19 +298,24 @@ internal fun ActivityConversation.update(
                 open.removeIf { row -> row!!.optString("id") == q.optString("id") }
                 open.add(q)
             }
-            val key = open.toString()
-            if (key != questionKey) {
-                questionKey = key
-                questionDrafts.forEach(Consumer { obj -> obj!!.run() })
-                inlineDrafts.removeAll(questionDrafts)
-                questionDrafts.clear()
-                questions.removeAllViews()
-                val start = inlineDrafts.size
-                for (q in open) inlineQuestion(q, questions)
-                questionDrafts.addAll(inlineDrafts.subList(start, inlineDrafts.size))
-            }
+            updateInlineQuestions(open)
 
         }
+    }
+}
+
+internal fun ActivityConversation.updateInlineQuestions(open: List<JSONObject>) {
+    with(owner) {
+        val key = open.toString()
+        if (key == questionKey) return
+        questionKey = key
+        questionDrafts.forEach { it.run() }
+        inlineDrafts.removeAll(questionDrafts)
+        questionDrafts.clear()
+        questions.removeAllViews()
+        val start = inlineDrafts.size
+        for (q in open) inlineQuestion(q, questions)
+        questionDrafts.addAll(inlineDrafts.subList(start, inlineDrafts.size))
     }
 }
 

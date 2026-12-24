@@ -125,4 +125,29 @@ class IntentHistoryProjectionTest {
         assertEquals("Complete Git output", merged.getValue("run").getJSONObject("result").getString("git_summary"))
         assertFalse("Do not change the original metadata page", header.has("result"))
     }
+
+    @Test fun savedNativeFormsStayAnswerableAcrossIntentPhasesAndKeepTheirIdentity() {
+        fun question(id: String, command: String, state: String = "pending") = JSONObject()
+            .put("id", id).put("command_id", command).put("state", state).put("revision", 7)
+            .put("external", JSONObject().put("kind", "form").put("external_id", "form-$id")
+                .put("payload", JSONObject("""{"title":"Questions","metadata":{"kind":"question"},"fields":[
+                    {"key":"q0","title":"Choose","type":"string","required":true,
+                    "options":[{"value":"safe","label":"Safe approach"}]}
+                ]}""")))
+        val saved = question("native-question", "review-run")
+        val queued = question("queued-question", "implementer-run", "answer_queued")
+        val closed = question("closed-question", "review-run", "answered")
+        val unrelated = question("other-intent", "other-run")
+        val selected = IntentHistoryProjection.replyQuestions(setOf("review-run", "implementer-run"),
+            listOf(saved, queued, closed, unrelated))
+        assertEquals(listOf("native-question", "queued-question"), selected.map { it.getString("id") })
+        val reply = OpenCodeQuestion.Reply(requireNotNull(OpenCodeQuestion.from(selected.first())), null)
+        assertFalse(reply.ready())
+        reply.choices.single().select("safe")
+        assertTrue(reply.ready())
+        assertEquals("""{"q0":"safe"}""", reply.answer().toString())
+        assertEquals("native-question", reply.question.id())
+        val restored = OpenCodeQuestion.Reply(requireNotNull(OpenCodeQuestion.from(saved)), reply.draft())
+        assertEquals(reply.answer().toString(), restored.answer().toString())
+    }
 }
