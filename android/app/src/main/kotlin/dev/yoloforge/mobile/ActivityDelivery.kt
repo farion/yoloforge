@@ -91,6 +91,10 @@ internal fun MainActivity.sessionWriteBlocker(): String? {
     return null
 }
 
+internal fun MainActivity.promptWriteBlocker(path: String?): String? =
+    if (path != null && Outbox.canEnqueue(vault.get("pending"), api().base, "POST", path)) null
+    else sessionWriteBlocker()
+
 internal fun MainActivity.rememberSentPrompt(
     command: String,
     draftKey: String?,

@@ -1552,6 +1552,7 @@ pub enum ErrorCode {
     WorkBusy,
     WorkOwnershipChanged,
     WorkTransitionRejected,
+    SessionPurging,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

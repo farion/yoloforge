@@ -748,6 +748,9 @@ pub(crate) struct Overview {
 }
 
 impl Overview {
+    pub(crate) fn state(&self, project: ProjectId) -> Option<&wire::State> {
+        self.states.get(&project)
+    }
     pub(crate) fn header_projects(&self) -> BTreeMap<ProjectId, wire::HeaderProject> {
         self.states.iter().map(|(&id, state)| (id, wire::HeaderProject {
             head: state.head.clone(),
@@ -1238,10 +1241,6 @@ impl Store {
         db.commit()?;
         self.wake_scheduler();
         Ok(())
-    }
-    pub(crate) fn project_sync_overview(&self) -> Result<Overview> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        Overview::load(&db, states(&db)?, super::super::unix_ms())
     }
     pub(crate) fn project_sync_status(&self, project: ProjectId) -> Result<(Option<wire::State>, Overview, bool)> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;

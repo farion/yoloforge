@@ -61,6 +61,16 @@ pub(super) async fn statistics_source(State(app):State<App>,Path((runner,id)):Pa
     let response=db_call(RequestId::new(),move||store.report_native_statistics(runner,id,body)).await;
     response
 }
+
+#[tokio::test]
+async fn stateless_prepared_deletion_returns_a_distinct_import_fence() {
+    let response=db_error(StoreError::SessionPurging,RequestId::new());
+    assert_eq!(response.status(),StatusCode::CONFLICT);
+    let body=axum::body::to_bytes(response.into_body(),4096).await.unwrap();
+    let error:ApiError=serde_json::from_slice(&body).unwrap();
+    assert_eq!(error.code,ErrorCode::SessionPurging);
+    assert!(error.message.contains("stop historical imports"));
+}
 #[derive(serde::Deserialize)]
 pub(super) struct StatisticsPaths { ownership_epoch:u64,#[serde(default)] after:String }
 pub(super) async fn statistics_paths(State(app):State<App>,Path((runner,id)):Path<(RunnerId,CommandId)>,
@@ -177,7 +187,7 @@ pub(super) async fn runner_read(
     let store = app.store.clone();
     drop(guard);
     let response = db_call(RequestId::new(), move || {
-        store.require_context_planning_support(runner, id, query.ownership_epoch, true)?;
+        store.require_archive_access(runner, id, query.ownership_epoch)?;
         store.archive(id, query.after, query.through_revision)
     })
     .await;

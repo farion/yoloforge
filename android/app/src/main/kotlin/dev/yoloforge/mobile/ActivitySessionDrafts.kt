@@ -88,7 +88,7 @@ internal fun MainActivity.sessionComposer(
         state.selection = selection
         state.action(
             "Prompt senden",
-            if (blocked == null) sessionWriteBlocker() else blocked,
+            if (blocked == null) promptWriteBlocker(path) else blocked,
             false
         )
         inlineDrafts.add(state.persist)
@@ -110,7 +110,7 @@ internal fun MainActivity.sessionComposer(
                 return@Consumer
             }
             try {
-                if (vault.get("pending") != null) {
+                if (!Outbox.canEnqueue(vault.get("pending"), api().base, "POST", state.path!!)) {
                     deliveryNotice()
                     return@Consumer
                 }
@@ -135,7 +135,9 @@ internal fun MainActivity.sessionComposer(
                     toast(getString(R.string.prompt_delivery_unsupported))
                     return@Consumer
                 }
-                write("POST", target, body, draftPath)
+                if (write("POST", target, body, draftPath) && draftPath.startsWith("/v1/directs/")) {
+                    state.delivered(state.key, body)
+                }
                 if (liveConversation != null) {
                     liveConversation!!.renderMessages()
                     if (liveConversation!!.unifiedHistory == null || liveConversation!!.scroll.following()) liveConversation!!.scrollToEnd()

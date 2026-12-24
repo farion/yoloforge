@@ -99,6 +99,32 @@ impl fmt::Display for ClientError {
 }
 impl std::error::Error for ClientError {}
 
+impl ClientError {
+    /// A prepared deletion is an irreversible import fence, not temporary
+    /// capacity contention. Retiring imports never acknowledges local deletion.
+    pub fn session_purging(&self) -> bool {
+        matches!(self, Self::Http { status: StatusCode::CONFLICT,
+            code: Some(ErrorCode::SessionPurging), .. })
+    }
+}
+
+#[test]
+fn session_deletion_is_a_typed_import_fence_not_a_generic_conflict() {
+    for code in [ErrorCode::SessionPurging,ErrorCode::WorkBusy,ErrorCode::WorkConflict,
+        ErrorCode::WorkOwnershipChanged,ErrorCode::WorkTransitionRejected,ErrorCode::RegistrationExpired] {
+        let expected=code==ErrorCode::SessionPurging;
+        let error=ClientError::Http {status:StatusCode::CONFLICT,code:Some(code),
+            current_revision:None,detail:None};
+        assert_eq!(error.session_purging(),expected);
+    }
+    let response:ApiError=serde_json::from_value(serde_json::json!({
+        "code":"session_purging","message":"Session deletion is prepared",
+        "request_id":factory_core::RequestId::new()
+    })).unwrap();
+    assert_eq!(response.code,ErrorCode::SessionPurging);
+    assert!(!ClientError::RequestTimeout.session_purging());
+}
+
 fn http_failure_detail(path: &str, error: Option<&ApiError>) -> String {
     // Never log a URL's query, userinfo, request body or authorization headers.
     // Keep diagnostics within a RunnerIssue even for a malformed peer reply.

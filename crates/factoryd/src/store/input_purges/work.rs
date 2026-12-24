@@ -108,15 +108,32 @@ pub(super) fn cursor(db: &Connection, ticket: TicketId) -> Result<CleanupCursor>
         [ticket.to_string()], |row| Ok(CleanupCursor {phase:row.get(0)?,item:row.get(1)?,after:row.get(2)?}))?)
 }
 
-/// Source history is append-only. A changed boundary invalidates a prepared
-/// deletion rather than applying stale ownership checks or overwriting history.
-/// Completed, prepared deletion scopes cannot admit new archive uploads.
+/// Only sources that can change this deletion's provenance invalidate its plan.
+/// An unrelated heartbeat, project event or archive upload must not restart a
+/// history walk. Prepared scopes also fence their own new uploads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Boundary(pub(super) u64, pub(super) u64);
 
-pub(super) fn boundary(db: &Connection) -> Result<Boundary> {
-    Ok(db.query_row("SELECT COALESCE((SELECT MAX(sequence) FROM events),0),
-        COALESCE((SELECT MAX(sequence) FROM archive_messages),0)", [],
+pub(super) fn boundary(db: &Connection, scope: &[String]) -> Result<Boundary> {
+    Ok(db.query_row("WITH ids AS MATERIALIZED (SELECT unnest($1::text[]) AS id),
+        relevant AS (
+            SELECT e.sequence FROM ids JOIN LATERAL (
+                SELECT sequence FROM events WHERE aggregate_id=ids.id ORDER BY sequence DESC LIMIT 1) e ON true
+            UNION ALL SELECT e.sequence FROM ids JOIN LATERAL (
+                SELECT sequence FROM events e WHERE e.command_id=ids.id AND e.ticket_id=e.aggregate_id
+                ORDER BY sequence DESC LIMIT 1) e ON true
+            UNION ALL SELECT e.sequence FROM ids JOIN LATERAL (
+                SELECT sequence FROM events e WHERE e.requested_session_id=ids.id AND e.ticket_id=e.aggregate_id
+                ORDER BY sequence DESC LIMIT 1) e ON true
+            UNION ALL SELECT e.sequence FROM ids JOIN LATERAL (
+                SELECT sequence FROM events e WHERE e.source_command_id=ids.id
+                    AND e.kind='supervisor.evaluation' AND e.source_command_id IS NOT NULL
+                ORDER BY sequence DESC LIMIT 1) e ON true),
+        archives AS (
+            SELECT a.sequence FROM ids JOIN LATERAL (
+                SELECT sequence FROM archive_messages WHERE command_id=ids.id ORDER BY sequence DESC LIMIT 1) a ON true)
+        SELECT COALESCE((SELECT MAX(sequence) FROM relevant),0),
+            COALESCE((SELECT MAX(sequence) FROM archives),0)", [scope.to_vec()],
         |row| Ok(Boundary(row.get(0)?, row.get(1)?)))?)
 }
 

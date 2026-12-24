@@ -1460,7 +1460,9 @@ impl TaskDialog {
             || result.as_ref().is_err_and(|error| error.uncertain) {
             return false;
         }
-        if result.is_ok() {
+        if result.is_ok() && request.body["prompt"].as_str() == Some(self.draft.prompt.as_str())
+            && request.body.get("images").unwrap_or(&json!([])) == &json!(self.draft.images)
+            && request.body.get("files").unwrap_or(&json!([])) == &json!(self.draft.files) {
             self.draft.prompt.clear();
             self.draft.images.clear();
             self.draft.files.clear();
@@ -1471,6 +1473,14 @@ impl TaskDialog {
         self.id = RequestId::new();
         self.dirty = true;
         true
+    }
+
+    pub(crate) fn restore_rejected_session_prompt(&mut self, request: &crate::persistence::PendingWrite) {
+        if !self.session_prompt || self.draft.server != request.server || self.has_prompt_content() { return; }
+        self.draft.prompt = request.body["prompt"].as_str().unwrap_or_default().into();
+        self.draft.images = serde_json::from_value(request.body["images"].clone()).unwrap_or_default();
+        self.draft.files = serde_json::from_value(request.body["files"].clone()).unwrap_or_default();
+        self.dirty = true;
     }
 
     pub(crate) fn show_session_prompt(&mut self, ui: &mut egui::Ui, app: &mut App, blocked: Option<&'static str>, footer: &mut SessionPromptFooter) -> Option<u64> {
@@ -1486,6 +1496,22 @@ impl TaskDialog {
         footer: &mut SessionPromptFooter,
     ) -> Option<u64> {
         let root = self.draft.requested_session.expect("Session composer target");
+        // A persisted submission owns its retry identity, not the next draft.
+        // Also release composers restored from versions that kept the submitted
+        // text locked until a receipt was rendered.
+        if direct.is_some() && self.request.is_some() {
+            let submitted = app.settings.pending.iter().any(|request| Some(request.id) == self.request
+                && request.server == self.draft.server
+                && request.body["prompt"].as_str() == Some(self.draft.prompt.as_str())
+                && request.body.get("images").unwrap_or(&json!([])) == &json!(self.draft.images)
+                && request.body.get("files").unwrap_or(&json!([])) == &json!(self.draft.files));
+            if submitted { self.release_submitted_prompt(); }
+            else {
+                self.request = None;
+                self.id = RequestId::new();
+                self.dirty = true;
+            }
+        }
         let intent_target=self.draft.ticket.filter(|_|direct.is_none() && app.snapshot.as_deref().is_some_and(|s|
             server_supports(s,factory_protocol::intent_history::CAPABILITY)));
         let intent_state=intent_target.and_then(|id|app.snapshot.as_ref()?.tickets.iter().find(|t|t.id==id)).map(|t|t.status);
@@ -1589,7 +1615,7 @@ impl TaskDialog {
                       } else { PromptDelivery::Queue }));
                  }
                  let path=if intent_path.is_none() && !native_queue && delivery.is_some_and(|mode|mode!=PromptDelivery::Queue) {idle_path.clone()}else{path.clone()};
-                  if body.pointer("/selection/optional_mcps").is_some_and(Value::is_array) {
+                  if direct.is_none() && body.pointer("/selection/optional_mcps").is_some_and(Value::is_array) {
                       let read = crate::model_settings::ephemeral(app, "GET",
                           format!("/v1/projects/{}/mcp/local", self.draft.project), Value::Null);
                       self.mcp_prompt_check = Some((read, path, body));
@@ -1605,11 +1631,25 @@ impl TaskDialog {
                 self.dirty = true;
             }
         }
+        if direct.is_some() && submitted.is_some() {
+            self.release_submitted_prompt();
+        }
         if self.dirty {
             self.persist(app);
             self.dirty = false;
         }
         submitted
+    }
+
+    fn release_submitted_prompt(&mut self) {
+        self.request = None;
+        self.id = RequestId::new();
+        self.draft.prompt.clear();
+        self.draft.images.clear();
+        self.draft.files.clear();
+        self.image_keys.clear();
+        self.focused = false;
+        self.dirty = true;
     }
 
     pub(crate) fn receive_history(&mut self, before: Option<u64>, result: Result<TaskHistoryPage, String>) {
@@ -2055,7 +2095,7 @@ impl TaskDialog {
         if self.read_only {
             return self.show_read_only_body(ui, app);
         }
-        let locked = self.request.is_some();
+        let locked = !self.session_prompt && self.request.is_some();
         if self.image_keys.len() != self.draft.images.len() {
             self.image_keys = self
                 .draft

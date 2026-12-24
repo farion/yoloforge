@@ -40213,7 +40213,8 @@
           "work_conflict",
           "work_busy",
           "work_ownership_changed",
-          "work_transition_rejected"
+          "work_transition_rejected",
+          "session_purging"
         ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },

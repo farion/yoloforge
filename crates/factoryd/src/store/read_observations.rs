@@ -6,6 +6,9 @@ use std::{collections::BTreeMap, time::{Duration, Instant}};
 
 #[derive(Default)]
 pub(super) struct Observations {
+    pub(super) desktop: Option<Arc<super::desktop_observations::Observation>>,
+    pub(super) desktop_generation: u64,
+    pub(super) desktop_published_generation: u64,
     pub(super) capacity: BTreeMap<ProjectId, factory_protocol::ProjectCapacity>,
     scripts: BTreeMap<(ProjectId, String), Sample<bool>>,
     distances: BTreeMap<(ProjectId, String, String), Sample<CommitDistance>>,

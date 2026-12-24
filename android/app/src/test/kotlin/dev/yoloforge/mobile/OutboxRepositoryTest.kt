@@ -73,7 +73,7 @@ class OutboxRepositoryTest {
     }
 
     @Test
-    fun wrongReceiptNeverClearsRequestAndBlocksReplacingIt() {
+    fun wrongReceiptNeverClearsRequestAndFurtherPromptsKeepTheirOwnIdentity() {
         val store = MemoryRecords()
         val outbox = Outbox(store)
         outbox.prepare(pending())
@@ -81,7 +81,70 @@ class OutboxRepositoryTest {
             outbox.send(transport { _, _, _ -> receipt("different") }, false)
         }
         assertEquals("once", PendingDelivery.fromJson(requireNotNull(store.get("pending"))).requestId)
-        assertThrows(Exception::class.java) { outbox.prepare(pending("new")) }
+        outbox.prepare(pending("new"))
+        assertEquals(listOf("once", "new"), Outbox.entries(store.get("pending")).map {
+            it.getJSONObject("body").getString("request_id")
+        })
+    }
+
+    @Test fun queuedPromptsSurviveRestartAndAdvanceInOrderWithoutWaitingForAgentCompletion() {
+        val store = MemoryRecords()
+        Outbox(store).prepare(pending("first"))
+        Outbox(store).prepare(pending("second"))
+        Outbox(store).prepare(pending("third"))
+        for (id in listOf("first", "second", "third")) {
+            Outbox(store).send(transport { _, _, body ->
+                assertEquals(id, (body as JSONObject).getString("request_id"))
+                receipt(id)
+            }, false)
+        }
+        assertNull(store.get("pending"))
+    }
+
+    @Test fun promptSubmittedDuringAnInFlightSendSurvivesItsLostResponseAndRetry() {
+        val store = MemoryRecords()
+        Outbox(store).prepare(pending("first"))
+        assertThrows(IOException::class.java) {
+            Outbox(store).send(transport { _, _, _ ->
+                Outbox(store).prepare(pending("interjection"))
+                throw IOException("response lost")
+            }, false)
+        }
+        assertEquals(listOf("first", "interjection"), Outbox.entries(store.get("pending")).map {
+            it.getJSONObject("body").getString("request_id")
+        })
+        Outbox(store).send(transport { _, _, _ -> receipt("first") }, true)
+        assertEquals("interjection", store.get("pending")!!.getJSONObject("body").getString("request_id"))
+        Outbox(store).send(transport { _, _, _ -> receipt("interjection") }, false)
+        assertNull(store.get("pending"))
+    }
+
+    @Test fun anotherFactoryAndNonPromptMutationsCannotJoinTheQueue() {
+        val store = MemoryRecords()
+        Outbox(store).prepare(pending())
+        assertThrows(IllegalStateException::class.java) {
+            Outbox(store).prepare(pending("other").copy(endpoint = "https://other.example"))
+        }
+        assertThrows(IllegalStateException::class.java) {
+            Outbox(store).prepare(pending("action", "/v1/tasks/task/action"))
+        }
+        assertEquals(1, Outbox.entries(store.get("pending")).size)
+    }
+
+    @Test fun rejectedChatPromptRestoresAnEmptyDraftAndStillAdvancesToTheNextPrompt() {
+        for (newer in listOf(false, true)) {
+            val store = MemoryRecords()
+            val path = "/v1/directs/chat/prompt"
+            val key = sessionDraftKey(endpoint, path)
+            Outbox(store).prepare(pending("rejected", path).copy(draftPath = path))
+            Outbox(store).prepare(pending("next", path).copy(draftPath = path))
+            if (newer) store.put(key, JSONObject().put("prompt", "new draft"))
+            assertThrows(Api.HttpFailure::class.java) {
+                Outbox(store).send(transport { _, _, _ -> throw Api.HttpFailure(409) }, false)
+            }
+            assertEquals("next", store.get("pending")!!.getJSONObject("body").getString("request_id"))
+            assertEquals(if (newer) "new draft" else "complete", store.get(key)!!.getString("prompt"))
+        }
     }
 
     @Test

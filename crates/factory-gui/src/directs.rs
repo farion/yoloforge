@@ -473,11 +473,6 @@ fn initial_choices(controls: Option<[egui::Ui; 3]>, app: &mut App, index: usize,
         selection
 }
 
-pub(crate) fn busy(s: &Snapshot, direct: &Direct) -> bool {
-    direct.current_command_id.is_some_and(|id| s.commands.iter().find(|c| c.id == id)
-        .is_none_or(|c| matches!(c.state, CommandState::Pending | CommandState::Accepted)))
-}
-
 pub(crate) fn durable_prompt_queue(s: &Snapshot, direct: &Direct) -> bool {
     direct.state != DirectState::Archived && server_supports(s, if direct.release_agent {
         factory_protocol::releases::ENGINEER_PROMPT_QUEUE_CAPABILITY
@@ -649,15 +644,11 @@ impl OptionsDialog {
 
 pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct, prompt_blocked: bool,
     footer: &mut crate::dialogs::SessionPromptFooter) -> Option<u64> {
-    let s = app.snapshot.clone()?;
+    app.snapshot.as_ref()?;
     if prompt_blocked || direct.state == DirectState::Archived { return None; }
-    let busy = busy(&s,direct);
     let selection = initial_choices(None, app, index, direct);
-    let blocked = design::pending(lifecycle_pending(app, direct))
-        .or((busy && !durable_prompt_queue(&s, direct)
-            && !direct.root_command_id.is_some_and(|root| app.native_prompt_queue(root)))
-            .then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
-        .or((direct.selection.is_none() && selection.is_none()).then_some(crate::tr!("Wähle einen verfügbaren Runner aus.")));
+    let blocked = (direct.selection.is_none() && selection.is_none())
+        .then_some(crate::tr!("Wähle einen verfügbaren Runner aus."));
     if direct.selection.is_none() {
         footer.details = app.session_execution_details(None, selection.as_ref(), direct.project_id);
     }

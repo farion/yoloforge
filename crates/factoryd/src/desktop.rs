@@ -224,22 +224,16 @@ pub(super) async fn clients(State(app): State<App>) -> Response {
 }
 
 pub(super) async fn presence(State(app): State<App>) -> Response {
-    let runner_ids = app.registry.read().await.entries.keys().map(ToString::to_string).collect::<Vec<_>>();
-    let store = app.store.clone();
-    let (overview, releasing, runner_activity) = tokio::task::spawn_blocking(move || (
-        store.project_sync_overview().ok(),
-        store.active_release_runners().unwrap_or_default(),
-        store.runner_activity(runner_ids).ok(),
-    )).await.unwrap_or_default();
+    let observed=app.store.observed_desktop();
     let registry = app.registry.read().await;
     let now = unix_ms();
-    let (runner_activity, runner_work) = runner_activity
-        .map(|activity| (Some(activity.counts), Some(activity.work))).unwrap_or_default();
+    let runner_activity=observed.as_ref().map(|value|value.activity.counts.clone());
+    let runner_work=observed.as_ref().map(|value|value.activity.work.clone());
     Json(DesktopPresence {
         server_resources: factory_platform::resources::latest(),
         runners: registry.entries.iter().map(|(id, entry)| {
-            let mut runner = entry.view(*id, overview.as_ref());
-            runner.release_running = releasing.contains(&(*id, entry.registration));
+            let mut runner = entry.view(*id, observed.as_ref().map(|value|&value.overview));
+            runner.release_running = observed.as_ref().is_some_and(|value|value.releasing.contains(&(*id, entry.registration)));
             runner
         }).collect(),
         runner_activity,
@@ -252,7 +246,7 @@ pub(super) async fn presence(State(app): State<App>) -> Response {
         clients: registry.clients.values().filter(|client|
             now.saturating_sub(client.observed_unix_ms) < 300_000)
             .cloned().collect(),
-        project_sync: overview.as_ref().map(store::project_sync::Overview::header_projects),
+        project_sync: observed.as_ref().map(|value|value.overview.header_projects()),
     }).into_response()
 }
 

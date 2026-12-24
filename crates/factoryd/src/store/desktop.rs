@@ -594,9 +594,8 @@ impl Store {
         } else {None};
         Ok(ResourceListPage {entries,next})
     }
-    pub(crate) fn runner_activity(&self, runner_ids: Vec<String>) -> Result<RunnerObservation> {
+    pub(super) fn runner_activity_in(&self, db: &Connection, runner_ids: Vec<String>) -> Result<RunnerObservation> {
         if runner_ids.is_empty() { return Ok(Default::default()); }
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let mut stmt = db.prepare(&format!("SELECT c.runner_id,c.state,progress.phase,
             EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected')
                 AND NOT (q.state='pending' AND q.orchestration_note IS NOT DISTINCT FROM $1)

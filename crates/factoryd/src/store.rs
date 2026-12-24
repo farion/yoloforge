@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 mod termination_storage;
 mod checkpoint_storage;
 mod intent_knowledge;
+mod desktop_observations;
 mod controller_lifecycle;
 mod agent_policy;
 pub(crate) mod settings_values;
@@ -31,9 +32,11 @@ pub enum StoreError {
     WorkState(&'static str),
     WorkBusy(&'static str),
     WorkOwnership(&'static str),
+    SessionPurging,
+    ReadProjectionPending,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 172;
+pub const SCHEMA_VERSION: u32 = 173;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -768,6 +771,11 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/168_statistics_measurements.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=172")?;
             version=172;
+        }
+        if version == 172 {
+            tx.execute_batch(include_str!("../postgres/173_scoped_scheduler_purge_lookup.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=173")?;
+            version=173;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         intent_state::ensure_contract(&tx)

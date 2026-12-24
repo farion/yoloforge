@@ -30,12 +30,14 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
     if (reason != null) loading(reason)
     val started = generation
     durableWork(MainActivity.Work background@{
+        var attempted: String? = null
         try {
             val pending = vault.get("pending")
             if (pending == null) {
                 ui(Runnable ui@{ message("") })
                 return@background
             }
+            attempted = pending.getJSONObject("body").getString("request_id")
             val client = api()
             if (client.base != pending.getString("base")) return@background
             val path = pending.getString("path")
@@ -69,7 +71,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                         return@ui
                     }
                     if (path.startsWith("/v1/tasks/") && path.endsWith("/action")
-                        && "accept" == pending.optJSONObject("body").optString("action")
+                        && "accept" == pending.optJSONObject("body")?.optString("action")
                     ) {
                         val key = client.base + ":" + path.split("/".toRegex())
                             .dropLastWhile { it.isEmpty() }.toTypedArray()[3]
@@ -140,7 +142,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                 return@background
             }
             if (path.startsWith("/v1/tasks/") && path.endsWith("/action")
-                && "accept" == pending.optJSONObject("body").optString("action")
+                && "accept" == pending.optJSONObject("body")?.optString("action")
             ) {
                 ui(Runnable ui@{
                     try {
@@ -358,7 +360,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                 val sent = pending.getJSONObject("body")
                 val key: String =
                     sessionDraftKey(client.base, pending.optString("draft_path", path))
-                clearSentDraft(key, sent, sent, "prompt")
+                if (!pending.optString("draft_path", path).startsWith("/v1/directs/")) clearSentDraft(key, sent, sent, "prompt")
                 ui(Runnable ui@{
                     if (reopen && liveConversation != null && liveConversation!!.editor != null && key == liveConversation!!.editor!!.key) {
                         val live = liveConversation
@@ -392,7 +394,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                         queued && !result.optBoolean("continuation")
                     )
                     if (liveConversation != null && liveConversation!!.editor != null) {
-                        liveConversation!!.editor!!.delivered(key, sent)
+                        if (!pending.optString("draft_path", path).startsWith("/v1/directs/")) liveConversation!!.editor!!.delivered(key, sent)
                         if (path.startsWith("/v1/directs/") && result.optString("id") == liveConversation!!.directId
                             && liveConversation!!.direct != null && liveConversation!!.direct!!.isNull(
                                 "selection"
@@ -611,8 +613,10 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
             ui(Runnable ui@{
                 deliveryInFlight = false
                 liveConversation?.refreshPromptAvailability()
-                if (nextDeliveryAttempt == 0L &&
-                    vault.get("pending")?.optJSONObject("body")?.optBoolean("only_if_empty") == true) retry(null)
+                val next = vault.get("pending")
+                if (next != null && (nextDeliveryAttempt == 0L &&
+                    next.optJSONObject("body")?.optBoolean("only_if_empty") == true ||
+                    attempted != null && next.optJSONObject("body")?.optString("request_id") != attempted)) retry(null)
                 if (connectionView != null) renderConnectionState()
             })
         }

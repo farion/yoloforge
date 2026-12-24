@@ -24,6 +24,37 @@ Archivcursor und paginierte Rohhistorien lesen jede Quell-Session getrennt mit
 einem indexgestützten Limit und führen erst danach die Ergebnisse zusammen.
 Leere oder ältere Sessions verursachen dadurch keinen globalen Archivscan.
 
+### Scheduler, Löschplanung und Desktop-Leseprojektionen
+
+Schema 173 ergänzt indexgestützte Zugriffe auf aktuelle Scheduler-Zuordnungen
+und die letzten Events einer betroffenen Lösch-Scope. Die Kapazitätsberechnung
+beginnt bei offenen Commands und aktiven Intent-Zuordnungen, nicht bei allen
+historischen Streams. Der Scheduler gibt die Schreibsperre zwischen Projekten
+frei und lädt die jeweilige Policy vor der Zulassung erneut unter der Sperre.
+
+Die Löschplanung liest Historie und Anhänge vor dem schreibenden Abschnitt.
+Nur Änderungen an den betroffenen Intents, Commands, Session-Referenzen und
+Archiven verwerfen ihren Plan; fremde Projekt-Events starten ihn nicht neu.
+Die Suche nach einer fremden Anhangkopie verwendet Digest-Indizes und endet
+beim ersten Treffer. Eigentums- und Shared-Session-Prüfungen bleiben wirksam.
+
+Ein eigenständiger Worker berechnet Präsenzdaten, Navigationszähler und
+ungefilterte Overview-Zähler auf einer reservierten Leseverbindung. Requests
+lesen atomar veröffentlichte In-Memory-Projektionen, ohne deren Berechnung
+auszulösen oder darauf zu warten. Eine geänderte Projektion veröffentlicht
+`desktop.aggregates`, damit verbundene Clients auch nach dem letzten
+Quell-Event die aktualisierten Zähler laden. Ansichten liefern ihre verfügbaren
+Inhalte auch vor der ersten Projektion; optionale Aggregate werden nach der
+Hintergrundaktualisierung ergänzt. Nur ein expliziter Zähler-Endpunkt ohne
+fertige Projektion antwortet mit HTTP 503 und wird automatisch erneut gelesen.
+
+Factory und Runner gemeinsam aktualisieren: `session_purging` beendet
+historische Archiv- und Statistikimporte einer vorbereiteten Löschung.
+Importcursor und lokale Session-Daten bleiben bis zum regulären Löschauftrag
+erhalten. Eine Import-Sperre bestätigt niemals eine erfolgte lokale Löschung.
+Historische Archivabfragen prüfen den ursprünglichen Ausführungsbesitzer,
+nicht einen späteren Besitzer des Streams.
+
 ### Release-Builds
 
 Release-Builds verwenden persistente Cargo-/Build-Caches unter
@@ -529,7 +560,7 @@ neu erstellt werden; ein bloßer Prozessneustart verschiebt ihre cgroup nicht.
 
 Das konfigurierte Budget beträgt zusammen **5120 MiB**, mit `MemoryHigh=4608M`
 und höchstens zwei CPU-Kernen. Die Einzelgrenzen sind 3072 MiB für die Factory,
-512 MiB für PostgreSQL und 3584 MiB für den Runner (`MemoryHigh=3072M`).
+2048 MiB für PostgreSQL und 3584 MiB für den Runner (`MemoryHigh=3072M`).
 Die Spitzenbudgets der Kinder überlappen; die gemeinsame cgroup begrenzt
 weiterhin den tatsächlichen Gesamtverbrauch. Der Runner bekommt höchstens
 einen CPU-Kern, `CARGO_BUILD_JOBS=1`, niedrigere Priorität und keine Debugsymbole

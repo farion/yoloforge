@@ -211,19 +211,21 @@ fn prepare(tx: &Connection, ticket: TicketId) -> Result<Preparation> {
     let roots=commands.iter().map(PurgeCommand::session_root).collect::<BTreeSet<_>>();
     // Older routing retries could drop their ownership link. An exact payload match
     // identifies a possible surviving copy, never permission to delete somebody else's session.
-    let mut statement = tx.prepare("WITH hashes AS (
+    let mut statement = tx.prepare("WITH hashes AS MATERIALIZED (
           SELECT encoded_sha256 AS digest FROM ticket_attachments WHERE ticket_id=$1
           UNION SELECT ih.digest FROM events e JOIN event_input_hashes ih ON ih.sequence=e.sequence WHERE e.aggregate_id=$1)
-        SELECT DISTINCT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
-        JOIN command_attachments a ON a.command_id=c.id
-        WHERE s.project_id=$2 AND a.encoded_sha256 IN (SELECT digest FROM hashes)
-          AND NOT EXISTS(SELECT 1 FROM intent_input_commands known WHERE known.command_id=c.id)")?;
-    for raw in statement.query_map(params![ticket.to_string(), current.project_id.to_string()], |row| row.get::<_, String>(0))? {
-        let id = raw?;
-        if !selected.contains(&id) {
-            return preparation_blocker(format!("Eine historische Dateikopie im Auftrag {id} ist nicht eindeutig zugeordnet."),
-                format!("Die Zuordnung im Archiv prüfen und nur bei bestätigter Herkunft über PUT /v1/tasks/{ticket}/input-purge/scope ausdrücklich freigeben. Fremde Kopien nicht zuordnen oder löschen."));
-        }
+        SELECT c.id FROM hashes h JOIN LATERAL (
+            SELECT command_id FROM command_attachments WHERE encoded_sha256=h.digest) a ON true
+        JOIN commands c ON c.id=a.command_id JOIN streams s ON s.id=c.stream_id
+        WHERE s.project_id=$2 AND NOT(c.id=ANY($3::text[]))
+          AND NOT EXISTS(SELECT 1 FROM intent_input_commands known WHERE known.command_id=c.id)
+        LIMIT 1")?;
+    let foreign:Option<String>=statement.query_row(
+        params![ticket.to_string(),current.project_id.to_string(),selected.iter().cloned().collect::<Vec<_>>()],
+        |row|row.get(0)).optional()?;
+    if let Some(id)=foreign {
+        return preparation_blocker(format!("Eine historische Dateikopie im Auftrag {id} ist nicht eindeutig zugeordnet."),
+            format!("Die Zuordnung im Archiv prüfen und nur bei bestätigter Herkunft über PUT /v1/tasks/{ticket}/input-purge/scope ausdrücklich freigeben. Fremde Kopien nicht zuordnen oder löschen."));
     }
     let command_ids=commands.iter().map(|command|command.id.to_string()).collect::<Vec<_>>();
     let shared: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM intent_input_commands p
@@ -719,17 +721,40 @@ impl Store {
             let next:Option<(String,bool)>=tx.query_row(NEXT_PURGE_SQL,[cutoff],
                 |row|Ok((row.get(0)?,row.get(1)?))).optional()?;
             let Some((id,prepared))=next else {return Ok(false);};
-            let _timing=DbTiming::new("input_purge_plan");
+            let mut timing=DbTiming::new("input_purge_plan");
+            timing.acquired();
             let ticket=id.parse().map_err(|_|StoreError::Internal)?;
-            let boundary=work::boundary(&tx)?;
             let plan=if prepared {
                 let Some(plan)=finish(&tx,ticket)? else {return Ok(false);};
                 PurgePlan::Cleanup(plan)
             } else {PurgePlan::Prepare(prepare(&tx,ticket)?)};
+            let mut scope=BTreeSet::from([ticket.to_string()]);
+            match &plan {
+                PurgePlan::Prepare(Preparation::Ready {commands,..}) => {
+                    for command in commands {
+                        scope.insert(command.id.to_string());
+                        scope.insert(command.root.to_string());
+                    }
+                },
+                PurgePlan::Cleanup(_) => {
+                    let mut statement=tx.prepare("SELECT c.id,COALESCE(a.continuation_root,c.id)
+                        FROM input_purge_commands p JOIN commands c ON c.id=p.command_id
+                        LEFT JOIN command_agents a ON a.command_id=c.id WHERE p.ticket_id=$1")?;
+                    for row in statement.query_map([ticket.to_string()],|r|
+                        Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))? {
+                        let (id,root)=row?;
+                        scope.insert(id);
+                        scope.insert(root);
+                    }
+                },
+                _ => {},
+            }
+            let scope=scope.into_iter().collect::<Vec<_>>();
+            let boundary=work::boundary(&tx,&scope)?;
             tx.commit()?;
-            (ticket,prepared,boundary,plan)
+            (ticket,prepared,boundary,scope,plan)
         };
-        let (ticket,prepared,boundary,plan)=planned;
+        let (ticket,prepared,boundary,scope,plan)=planned;
         // A busy writer or changed source defers maintenance, not user work.
         let mut timing = DbTiming::new("input_purge_apply");
         let Some(mut db) = self.0.try_write()? else { return Ok(false); };
@@ -741,7 +766,7 @@ impl Store {
         let current:Option<(bool,bool)>=tx.query_row(
             "SELECT prepared,complete FROM input_purges WHERE ticket_id=$1",
             [ticket.to_string()],|row|Ok((row.get(0)?,row.get(1)?))).optional()?;
-        if current!=Some((prepared,false)) || work::boundary(&tx)?!=boundary {
+        if current!=Some((prepared,false)) || work::boundary(&tx,&scope)?!=boundary {
             return Ok(false);
         }
         if prepared && tx.query_row("SELECT EXISTS(SELECT 1 FROM input_purge_jobs

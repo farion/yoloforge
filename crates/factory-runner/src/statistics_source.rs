@@ -37,7 +37,7 @@ pub(crate) async fn step(factory:&FactoryClient,journal:&Journal,args:&Args,regi
     }
     let record=journal.record(session.command)?.context("Statistics command missing")?;
     if record.inputs_purged {
-        journal.statistics_progress(&session,&record,session.after,now+60_000,&[],None,0)?;
+        journal.statistics_retire_command(session.command)?;
         return Ok(());
     }
     let attempt=async {
@@ -73,6 +73,11 @@ pub(crate) async fn step(factory:&FactoryClient,journal:&Journal,args:&Args,regi
         Ok::<_,anyhow::Error>(())
     }.await;
     if let Err(error)=&attempt {
+        if error.downcast_ref::<factory_protocol::client::ClientError>()
+            .is_some_and(factory_protocol::client::ClientError::session_purging) {
+            journal.statistics_retire_command(session.command)?;
+            return Ok(());
+        }
         if matches!(error.downcast_ref::<factory_protocol::client::ClientError>(),
             Some(factory_protocol::client::ClientError::Http {status,code,..})
                 if matches!(status.as_u16(),400|403|413) || matches!(code,

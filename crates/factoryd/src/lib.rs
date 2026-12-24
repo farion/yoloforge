@@ -4,6 +4,7 @@ pub mod database;
 pub mod orchestration;
 mod sync_work;
 mod read_diagnostics;
+mod desktop_observations;
 #[cfg(test)]
 #[path = "../postgres/bundle_target.rs"]
 mod bundle_target_tests;
@@ -194,6 +195,7 @@ pub fn router_with_shutdown(
         file_previews: Default::default(),
         runner_diagnostics: Default::default(),
     };
+    desktop_observations::start(state.clone());
     Router::new()
         .route("/v1/desktop/projects/{id}/intents", get(indexed_intents))
         .route("/v1/desktop/projects/{id}/intent-counts", get(indexed_intent_counts))
@@ -1416,14 +1418,12 @@ async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_read
         if !query.independent_sync_status && !query.overview_page_only {
             if let Some(project) = query.navigation_project.or(query.project)
                 .or_else(|| snapshot.projects.first().map(|project| project.id)) {
-                let (state, overview, _) = match app.store.project_sync_status(project) {
-                    Ok(value) => value, Err(error) => return db_error(error,RequestId::new()),
-                };
-                if let Some(state) = state {
-                    snapshot.project_sync.insert(project, state);
+                let observed=app.store.observed_desktop();
+                if let Some(state) = observed.as_ref().and_then(|value|value.overview.state(project)) {
+                    snapshot.project_sync.insert(project, state.clone());
                 }
                 snapshot.runners = app.registry.blocking_read().entries.iter()
-                    .map(|(id, entry)| entry.view(*id, Some(&overview))).collect();
+                    .map(|(id, entry)| entry.view(*id, observed.as_ref().map(|value|&value.overview))).collect();
             }
         }
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
@@ -1599,6 +1599,10 @@ fn db_error(error: StoreError, request_id: RequestId) -> Response {
         ),
         StoreError::WorkBusy(reason) => (StatusCode::CONFLICT,ErrorCode::WorkBusy,reason,None),
         StoreError::WorkOwnership(reason) => (StatusCode::CONFLICT,ErrorCode::WorkOwnershipChanged,reason,None),
+        StoreError::SessionPurging => (StatusCode::CONFLICT,ErrorCode::SessionPurging,
+            "Session deletion is prepared; stop historical imports and continue the input-purge protocol",None),
+        StoreError::ReadProjectionPending => (StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,
+            "Desktop aggregate refresh is running; retry after the background update",None),
     };
     (
         status,

@@ -200,8 +200,13 @@ fn stateless_engineer_cleanup_trims_only_old_factory_timeline_rows() {
 }
 
 impl Store {
+    #[cfg(test)]
     pub(crate) fn active_release_runners(&self) -> Result<std::collections::BTreeSet<(RunnerId, RegistrationId)>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        self.active_release_runners_in(&db)
+    }
+
+    pub(super) fn active_release_runners_in(&self, db: &Connection) -> Result<std::collections::BTreeSet<(RunnerId, RegistrationId)>> {
         let mut stmt = db.prepare("SELECT DISTINCT runner_id, registration FROM project_releases
             WHERE active=1 AND lease_until>$1")?;
         let rows = stmt.query_map([crate::unix_ms()], |row| {

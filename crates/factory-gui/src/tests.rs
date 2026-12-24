@@ -3067,7 +3067,7 @@ fn restored_chat_drafts_only_reuse_the_identity_of_their_exact_pending_submissio
 }
 
 #[test]
-fn direct_composer_accepts_another_prompt_after_receipt_while_agent_is_working() {
+fn direct_composer_accepts_interjections_before_receipts_and_preserves_the_next_draft() {
     use crate::backend::Event;
     use factory_protocol::directs::{Direct, DirectSelection, DirectState, CAPABILITY, PROMPT_QUEUE_CAPABILITY};
     let mut app = fixture();
@@ -3098,18 +3098,56 @@ fn direct_composer_accepts_another_prompt_after_receipt_while_agent_is_working()
         assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", direct.id)))), Some(true));
         let button = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", direct.id)))).unwrap();
         draw(&mut app, click_events(button.center()));
-        let [request] = app.settings.pending.as_slice() else { panic!("Expected one queued prompt"); };
+        let request = app.settings.pending.last().expect("Expected a queued prompt");
         assert_eq!(request.body["prompt"], prompt);
-        let request = request.id;
-        app.backend.emit_for_test(Event::Request(request, Ok(json!(direct))));
-        app.receive();
         assert!(app.session_prompts[&direct.id].request.is_none(),
-            "The receipt must settle the composer without waiting for another render");
-        app.responses.remove(&request);
+            "The durable request must not lock the next draft while waiting for its receipt");
         draw(&mut app, vec![]);
         assert!(app.session_prompts[&direct.id].draft.prompt.is_empty());
-        assert!(app.settings.pending.is_empty());
+        assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", direct.id)))), Some(true));
     }
+    assert_eq!(app.settings.pending.len(), 2);
+    assert_ne!(app.settings.pending[0].body["request_id"], app.settings.pending[1].body["request_id"]);
+    let editor = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
+    ctx.memory_mut(|mem| mem.request_focus(editor));
+    draw(&mut app, vec![egui::Event::Text("Second follow-up".into())]);
+    let requests = app.settings.pending.clone();
+    for request in requests.into_iter().rev() {
+        app.backend.emit_for_test(Event::Request(request.id, Ok(json!(direct))));
+        app.receive();
+        draw(&mut app, vec![]);
+        assert_eq!(app.session_prompts[&direct.id].draft.prompt, "Second follow-up",
+            "A late receipt must not erase a new draft, even if its text equals the submitted prompt");
+    }
+    assert!(app.settings.pending.is_empty());
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
+    app.session_prompts.get_mut(&direct.id).unwrap().request = Some(u64::MAX);
+    draw(&mut app, vec![]);
+    assert!(app.session_prompts[&direct.id].request.is_none(),
+        "A stale composer request must not lock a ready chat after its journal entry has settled");
+    assert_eq!(app.session_prompts[&direct.id].draft.prompt, "Second follow-up");
+    assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", direct.id)))), Some(true));
+}
+
+#[test]
+fn session_prompt_receipts_and_rejections_preserve_newer_draft_edits() {
+    let mut app = fixture();
+    let project = app.snapshot.as_ref().unwrap().projects[0].id;
+    let root = CommandId::new();
+    let mut composer = crate::dialogs::TaskDialog::session(&app, project, root);
+    composer.draft.prompt = "Submitted prompt".into();
+    let id = app.write("prompt", "POST", format!("/v1/directs/{root}/prompt"),
+        json!({"request_id":composer.id,"prompt":composer.draft.prompt,"images":[],"files":[]}));
+    let request = app.settings.pending.iter().find(|r| r.id == id).unwrap().clone();
+    composer.request = Some(id);
+    composer.draft.prompt = "New draft typed before the receipt".into();
+    assert!(composer.complete_session_prompt(&request, &Ok(json!({}))));
+    assert_eq!(composer.draft.prompt, "New draft typed before the receipt");
+    composer.restore_rejected_session_prompt(&request);
+    assert_eq!(composer.draft.prompt, "New draft typed before the receipt");
+    composer.draft.prompt.clear();
+    composer.restore_rejected_session_prompt(&request);
+    assert_eq!(composer.draft.prompt, "Submitted prompt");
 }
 
 #[test]

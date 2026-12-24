@@ -448,7 +448,7 @@ fn event_schema(kind: &str, value: &V) -> Result<&'static Schema> {
         "validation.snapshot_recovered" => &["ReportRecoveredReviewSnapshot"],
         "publication.reconciled" => &["ReconcilePublication"],
         "task.session_recovered"|"task.retried" => &["TaskRetryEvidence"],
-        "mcp.catalog"|"project.sync"|"statistics.updated" => &["Revision"],
+        "mcp.catalog"|"project.sync"|"statistics.updated"|"desktop.aggregates" => &["Revision"],
         "project.mcp.local" => &["ProjectLocalMcps"],
         "intent.draft_reset_requested" => &["DraftReset"],
         "memory.evaluation" => &["MemoryEvaluation"],
@@ -686,6 +686,13 @@ pub(super) fn save_event(db: &Connection, sequence: u64, kind: &str, value: &V) 
 
 pub(super) fn event_variant(kind: &str, value: &V) -> Result<&'static str> {
     Ok(event_schema(kind,value)?.name)
+}
+
+#[test]
+fn stateless_desktop_aggregate_publication_has_a_closed_revision_contract() {
+    let value=serde_json::to_value(factory_core::Revision(7)).unwrap();
+    assert_eq!(event_variant("desktop.aggregates",&value).unwrap(),"Revision");
+    validate_event_identity("desktop.aggregates","desktop",&value).unwrap();
 }
 
 fn identity_field(kind: &str) -> Option<&'static str> {

@@ -39,7 +39,7 @@ impl Store {
             return Err(StoreError::WorkOwnership("Statistics command ownership changed; reconcile the original execution assignment"));
         }
         if super::input_purges::requested(&tx,command.session_root())? {
-            return Err(StoreError::WorkBusy("Statistics source is being purged with its session"));
+            return Err(StoreError::SessionPurging);
         }
         if command.kind!=CommandKind::RunAgent {return Err(StoreError::WorkConflict);}
         let root=command.session_id();

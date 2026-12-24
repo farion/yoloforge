@@ -146,7 +146,7 @@ internal class SessionEditor(
         if (!answering) attach = Runnable { attachAction.accept(this) }
         ui = ui.copy(
             answering = answering,
-            editable = if (answering) ui.editable else intentSession || intentImplementation || blocked == null,
+            editable = if (answering) ui.editable else true,
             blocked = blocked,
             sendLabel = if (answering) label else intentLabel ?: if (path?.endsWith("/implementation-prompt") == true) "Nacharbeit anfordern"
                 else if (intentImplementation) "Reinrufen" else "Senden",

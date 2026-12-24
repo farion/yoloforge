@@ -4456,6 +4456,18 @@ impl App {
                         }
                     }
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id).cloned() {
+                        if result.as_ref().is_err_and(|error| !error.uncertain) {
+                            let roots: Vec<_> = self.tabs.iter()
+                                .filter(|tab| tab.direct_id.is_some() && prompt_targets_root(&request, tab, tab.root))
+                                .filter_map(|tab| tab.direct_id).collect();
+                            for root in roots {
+                                if let Some(mut composer) = self.session_prompts.remove(&root) {
+                                    composer.restore_rejected_session_prompt(&request);
+                                    composer.persist(self);
+                                    self.session_prompts.insert(root, composer);
+                                }
+                            }
+                        }
                         let composers: Vec<_> = self.session_prompts.iter()
                             .filter(|(_, composer)| composer.draft.server == request.server
                                 && serde_json::json!(composer.id) == request.body["request_id"])

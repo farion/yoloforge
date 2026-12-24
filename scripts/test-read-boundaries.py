@@ -31,6 +31,77 @@ def function(path, name):
 
 
 class ReadBoundaries(unittest.TestCase):
+    def test_presence_and_navigation_only_consume_independent_background_observations(self):
+        presence = function("crates/factoryd/src/desktop.rs", "presence")
+        for forbidden in ("spawn_blocking", "project_sync_overview(", "runner_activity(", "active_release_runners("):
+            self.assertNotIn(forbidden, presence)
+        self.assertIn("observed_desktop()", presence)
+        path = "crates/factoryd/src/store/desktop_reads.rs"
+        view = function(path, "desktop_view_with_online")
+        self.assertNotIn("navigation_counts(", view)
+        self.assertNotIn("intent_counts(&db", view)
+        self.assertNotIn("project_picker_sql()", view)
+        self.assertNotIn("ReadProjectionPending", view,
+                         "Cold aggregate caches must not block chat/Intent content")
+        self.assertIn("value.aggregates.navigation(", view)
+        worker = function(path, "aggregate_observations")
+        self.assertIn("navigation_counts(db,", worker)
+        self.assertIn("intent_counts(db,", worker)
+        publication = function("crates/factoryd/src/store/desktop_observations.rs", "publish_desktop_observations")
+        self.assertIn('"desktop.aggregates"', publication)
+        self.assertIn("try_write()", publication)
+        pool = source("crates/factoryd/src/database/pool.rs")
+        self.assertIn("desktop_observations.try_get()", pool)
+
+    def test_scheduler_uses_live_candidates_and_releases_writer_between_projects(self):
+        path = "crates/factoryd/src/store/scheduler.rs"
+        capacity = source(path).split('const CAPACITY_SQL: &str = "', 1)[1].split('";', 1)[0]
+        self.assertIn("live_commands AS MATERIALIZED", capacity)
+        self.assertIn("c.state IN ('pending','accepted')", capacity)
+        self.assertIn("FROM candidates candidate JOIN streams", capacity)
+        self.assertIn("UNION SELECT stream_id FROM reservations", capacity)
+        worker = function(path, "scheduler_tick")
+        before, projects = worker.split("for policy in policies", 1)
+        self.assertIn("tx.commit()", before)
+        self.assertIn("try_write()", projects)
+        self.assertIn("scheduler_policy::load(&tx,policy.project_id)", projects)
+        self.assertIn("Read-only projection work", projects)
+        self.assertIn("db.read_transaction()", projects)
+
+    def test_purge_plan_invalidation_is_scoped_and_digest_matching_is_bounded(self):
+        boundary = function("crates/factoryd/src/store/input_purges/work.rs", "boundary")
+        self.assertIn("scope: &[String]", boundary)
+        self.assertIn("WHERE aggregate_id=ids.id", boundary)
+        self.assertIn("WHERE command_id=ids.id", boundary)
+        self.assertIn("e.command_id=ids.id", boundary)
+        self.assertIn("e.requested_session_id=ids.id", boundary)
+        self.assertGreaterEqual(boundary.count("ORDER BY sequence DESC LIMIT 1"), 5)
+        self.assertNotIn("MAX(sequence) FROM events)", boundary)
+        self.assertNotIn("MAX(sequence) FROM archive_messages)", boundary)
+        prepare = function("crates/factoryd/src/store/input_purges.rs", "prepare")
+        self.assertIn("hashes AS MATERIALIZED", prepare)
+        self.assertIn("WHERE encoded_sha256=h.digest", prepare)
+        self.assertIn("NOT(c.id=ANY($3::text[]))", prepare)
+        self.assertIn("LIMIT 1", prepare)
+        indexes = source("crates/factoryd/postgres/173_scoped_scheduler_purge_lookup.sql")
+        for key in ("events(aggregate_id,sequence DESC)", "events(command_id,sequence DESC)",
+                    "events(requested_session_id,sequence DESC)", "scheduler_runs(stream_id)"):
+            self.assertIn(key, indexes)
+
+    def test_historical_archive_access_keeps_execution_ownership_and_the_purge_fence(self):
+        body = function("crates/factoryd/src/store/work.rs", "require_archive_access")
+        self.assertIn("value.runner_id!=runner", body)
+        self.assertIn("value.ownership_epoch!=epoch", body)
+        self.assertIn("input_purges::requested(&db,value.session_root())", body)
+        self.assertIn("StoreError::SessionPurging", body)
+        self.assertNotIn("stream(", body)
+        route = function("crates/factoryd/src/archive_routes.rs", "runner_read")
+        self.assertIn("require_archive_access", route)
+        retirement = function("crates/factory-runner/src/archive.rs", "deferred_backfill")
+        self.assertIn("ClientError::session_purging", retirement)
+        self.assertIn("statistics_retire_command(id)", retirement)
+        self.assertNotIn("inputs_purged =", retirement)
+
     def test_deletion_discovery_and_payload_work_never_own_the_workflow_writer(self):
         path = "crates/factoryd/src/store/input_purges.rs"
         worker = function(path, "advance_input_purges_step")
@@ -40,7 +111,7 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("prepare(&tx,ticket)", planned)
         self.assertIn("finish(&tx,ticket)", planned)
         self.assertIn("tx.commit()", planned)
-        self.assertIn("work::boundary(&tx)?!=boundary", apply)
+        self.assertIn("work::boundary(&tx,&scope)?!=boundary", apply)
         for forbidden in ("finish(&tx", "prepare(&tx", "archive_messages_by_sequences",
                           "redact_input_attachments", "Sha256", "self.0.read()"):
             self.assertNotIn(forbidden, apply)
@@ -405,7 +476,10 @@ class ReadBoundaries(unittest.TestCase):
                 f'            version={current};\n'
                 '        }', store)
             self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
-        self.assertIn("pub const SCHEMA_VERSION: u32 = 172;", store)
+        version = int(re.search(r"pub const SCHEMA_VERSION: u32 = (\d+);", store)[1])
+        self.assertGreaterEqual(version, 173)
+        self.assertIn('if version == 172 {\n'
+                      '            tx.execute_batch(include_str!("../postgres/173_scoped_scheduler_purge_lookup.sql"))?;', store)
         self.assertIn('if version == 161 {\n'
                       '            tx.execute_batch(include_str!("../postgres/162_conversation_order.sql"))?;', store)
         self.assertIn("if version == 158 {\n"

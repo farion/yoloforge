@@ -169,11 +169,13 @@ impl Journal {
         ->Result<(Vec<MeasuredEvent>,Vec<FileSummary>)> {
         reduction::measure(self,command,events)
     }
+    #[cfg(test)]
     pub(crate) fn statistics_cursor(&self,session:&str)->Result<u64> {
         let value:Option<String>=self.db.query_row("SELECT after_sequence FROM statistics_sessions WHERE session_id=?1",
             [session],|r|r.get(0)).optional()?;
         value.map(|value|value.parse().map_err(Into::into)).unwrap_or(Ok(0))
     }
+    #[cfg(test)]
     pub(crate) fn statistics_flushed(&self,command:&RunnerCommand,session:&str,parent:Option<&str>,after:u64)->Result<()> {
         let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
         self.write(|tx|{
@@ -188,6 +190,13 @@ impl Journal {
     pub(crate) fn statistics_retired(&self,session:&str)->Result<()> {
         self.write(|tx|{
             tx.execute("UPDATE statistics_sessions SET next_read_ms=?2 WHERE session_id=?1",params![session,unsigned(u64::MAX)])?;
+            Ok(())
+        })
+    }
+    pub(crate) fn statistics_retire_command(&self,command:CommandId)->Result<()> {
+        self.write(|tx| {
+            tx.execute("UPDATE statistics_sessions SET next_read_ms=?2,import_error='',import_registration=''
+                WHERE command_id=?1",params![command.to_string(),unsigned(u64::MAX)])?;
             Ok(())
         })
     }

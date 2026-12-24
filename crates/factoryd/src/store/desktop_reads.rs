@@ -228,7 +228,7 @@ impl Store {
         self.desktop_view_with_online(query, &[])
     }
 
-    pub fn desktop_view_with_online(&self, query: &ViewQuery, online: &[String]) -> Result<DesktopRead> {
+    pub fn desktop_view_with_online(&self, query: &ViewQuery, _online: &[String]) -> Result<DesktopRead> {
         let mut timing = DbTiming::new("desktop_view");
         if query.q.chars().count()>1024 || query.q.contains('\0')
             || query.page_size.is_some_and(|size|size==0 || size>PAGE_SIZE)
@@ -248,7 +248,12 @@ impl Store {
         let mut counts = Vec::new();
         let mut list_rows=Vec::new();
         let mut runner_offline = false;
-        let mut overview_counts = (query.view == "overview" && !query.overview_page_only).then(OverviewCounts::default);
+        let observed=self.observed_desktop();
+        let mut overview_counts = if query.view=="overview" && !query.overview_page_only {
+            if query.q.trim().is_empty() && query.bucket==Bucket::Active {
+                observed.as_ref().and_then(|value|value.aggregates.overview_counts.get(&query.project)).copied()
+            } else {Some(OverviewCounts::default())}
+        } else {None};
         let mut activity_counts = None;
         let mut direct_counts = None;
         let mut snapshot = DurableSnapshot::default();
@@ -262,7 +267,10 @@ impl Store {
             snapshot.runner_names = super::runner_identities::names(&db)?;
             // Project selection metadata. Original project settings are fetched
             // only for the selected project, not for every project in the list.
-            let mut statement=db.prepare(&project_picker_sql())?;
+            let mut statement=db.prepare("SELECT id,revision,name,key,created_ms,paused,max_sessions,
+                logo_digest IS NOT NULL FROM projects WHERE NOT deleted AND (id=$1 OR id=$2 OR id IN
+                    (SELECT id FROM projects WHERE NOT deleted ORDER BY rowid,id LIMIT 49))
+                ORDER BY rowid,id")?;
             snapshot.projects=statement.query_map([
                 query.navigation_project.or(query.project).map(|id|id.to_string()),
                 query.direct.and(query.project).map(|id|id.to_string()),
@@ -273,20 +281,18 @@ impl Store {
                 repository:String::new(),base_branch:String::new(),profile:Default::default(),
                 deleted:false,logo:None,runner_mapping:None,setup:None,
                 runner_bindings:Default::default(),mirrors:Default::default(),
-             }, r.get::<_, bool>(7)?, r.get::<_, Option<i32>>(8)?, r.get::<_, Option<u64>>(9)?)))?
+              }, r.get::<_, bool>(7)?)))?
                 .map(|row| {
-                    let (project, has_logo, rank, overview_wait_yellow_at_ms) = row?;
-                    let (overview_attention, overview_waiting_acceptance) = overview_attention_from_rank(rank);
-                    project_picker.insert(project.id, ProjectPickerEntry { has_logo, overview_attention, overview_waiting_acceptance, overview_wait_yellow_at_ms, ..Default::default() });
+                    let (project, has_logo) = row?;
+                    let mut entry=observed.as_ref().and_then(|value|value.aggregates.picker.get(&project.id))
+                        .copied().unwrap_or_default();
+                    entry.has_logo=has_logo;
+                    project_picker.insert(project.id,entry);
                     Ok(project)
                 }).collect::<pg::Result<Vec<_>>>()?;
             if let Some(project)=query.navigation_project.or(query.project) {
-                let intent_counts=intent_counts(&db,project)?;
-                navigation=Some(navigation_counts(&db,&intent_counts,query.overview_project,
-                    query.overview_project.and_then(|id| project_picker.get(&id)),online)?);
-                if project_picker.contains_key(&project) {
-                    navigation_intent_counts=Some(intent_counts);
-                }
+                navigation=observed.as_ref().and_then(|value|value.aggregates.navigation(project,query.overview_project));
+                navigation_intent_counts=observed.as_ref().and_then(|value|value.aggregates.counts.get(&project)).cloned();
             }
         }
         let project = query.project.or_else(|| (!matches!(query.view.as_str(),"overview"|"infrastructure"))
@@ -335,10 +341,10 @@ impl Store {
                 snapshot.tickets = page.rows.iter().map(IntentRow::list_ticket).collect();
                 list_rows=page.rows;
                 if let Some(project)=project.filter(|_|!query.overview_page_only) {
-                    counts.push(match navigation_intent_counts.take().filter(|value|value.project_id==project) {
-                        Some(value)=>value,
-                        None=>self.intent_list_counts(project)?,
-                    });
+                    if let Some(value)=navigation_intent_counts.take().filter(|value|value.project_id==project)
+                        .or_else(||observed.as_ref().and_then(|value|value.aggregates.counts.get(&project)).cloned()) {
+                        counts.push(value);
+                    }
                 }
             }
         }
@@ -546,10 +552,10 @@ impl Store {
         }
         if counts.is_empty() && !query.overview_page_only {
             if let Some(project)=project {
-                counts.push(match navigation_intent_counts.filter(|value|value.project_id==project) {
-                    Some(value)=>value,
-                    None=>self.intent_list_counts(project)?,
-                });
+                if let Some(value)=navigation_intent_counts.filter(|value|value.project_id==project)
+                    .or_else(||observed.as_ref().and_then(|value|value.aggregates.counts.get(&project)).cloned()) {
+                    counts.push(value);
+                }
             }
         }
         snapshot.tickets.clear();
@@ -692,7 +698,7 @@ impl Store {
         // no-search case; there is no OFFSET and no optional-filter OR.
         use crate::database::ToValue;
         let (filter,mut values)=intent_list_membership(project,&query,overview);
-        if let Some(counts) = overview_counts {
+        if let Some(counts) = overview_counts.filter(|_|!query.q.trim().is_empty() || query.bucket!=Bucket::Active) {
             use factory_core::IntentOverviewColumn::*;
             // Use the same membership predicate for the page and its totals.
             let mut statement = tx.prepare(&format!("SELECT t.status,count(*) {filter} GROUP BY t.status"))?;
@@ -723,12 +729,66 @@ impl Store {
     }
 
     pub fn intent_list_counts(&self, project: ProjectId) -> Result<IntentCounts> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
-            [project.to_string()], |row| row.get(0))?;
-        if !exists { return Err(StoreError::NotFound); }
-        intent_counts(&db,project)
+        if let Some(counts)=self.observed_desktop().and_then(|value|value.aggregates.counts.get(&project).cloned()) {
+            return Ok(counts);
+        }
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
+            [project.to_string()],|r|r.get(0))?;
+        Err(if exists {StoreError::ReadProjectionPending} else {StoreError::NotFound})
     }
+}
+
+pub(super) fn aggregate_observations(db: &Connection, online: &[String])
+    -> Result<super::desktop_observations::Aggregates> {
+    let mut result=super::desktop_observations::Aggregates::default();
+    let mut statement=db.prepare(&project_picker_sql())?;
+    let projects=statement.query_map([],|r|Ok((
+        r.get::<_,String>(0)?,r.get::<_,bool>(7)?,r.get::<_,Option<i32>>(8)?,r.get::<_,Option<u64>>(9)?
+    )))?.collect::<pg::Result<Vec<_>>>()?;
+    let mut all_rank=None;
+    let mut all_deadline=None;
+    result.overview_counts.insert(None,OverviewCounts::default());
+    for (id,has_logo,rank,deadline) in projects {
+        let project=id.parse().map_err(|_|StoreError::Internal)?;
+        all_rank=all_rank.into_iter().chain(rank).max();
+        all_deadline=all_deadline.into_iter().chain(deadline).min();
+        let (overview_attention,overview_waiting_acceptance)=overview_attention_from_rank(rank);
+        let entry=ProjectPickerEntry {has_logo,overview_attention,overview_waiting_acceptance,
+            overview_wait_yellow_at_ms:deadline,..Default::default()};
+        let counts=intent_counts(db,project)?;
+        let navigation=navigation_counts(db,&counts,Some(project),Some(&entry),online)?;
+        result.navigation.insert(project,navigation);
+        result.counts.insert(project,counts);
+        result.picker.insert(project,entry);
+        result.overview_counts.insert(Some(project),OverviewCounts::default());
+    }
+    let (overview_attention,overview_waiting_acceptance)=overview_attention_from_rank(all_rank);
+    result.all_attention=ProjectPickerEntry {overview_attention,overview_waiting_acceptance,
+        overview_wait_yellow_at_ms:all_deadline,..Default::default()};
+    // Exactly the same canonical membership as an unfiltered Overview page.
+    let query=IntentQuery {bucket:Bucket::Active,q:String::new(),before_time:None,before_id:None};
+    let (filter,values)=intent_list_membership(None,&query,true);
+    let mut statement=db.prepare(&format!("SELECT t.project_id,t.status,count(*) {filter}
+        GROUP BY t.project_id,t.status"))?;
+    for row in statement.query_map(values,|r|Ok((
+        r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,usize>(2)?
+    )))? {
+        let (project,status,count)=row?;
+        let project=project.parse().map_err(|_|StoreError::Internal)?;
+        for key in [None,Some(project)] {
+            let counts=result.overview_counts.entry(key).or_default();
+            use factory_core::IntentOverviewColumn::*;
+            match super::relational::read_status(&status)?.visible_overview_column() {
+                Some(Orchestrator)=>counts.orchestrator+=count,
+                Some(Implementer)=>counts.implementer+=count,
+                Some(Validation)=>counts.validation+=count,
+                Some(Completed)=>counts.acceptance+=count,
+                _=>return Err(StoreError::Internal),
+            }
+        }
+    }
+    Ok(result)
 }
 
 fn intent_counts(db: &Connection, project: ProjectId) -> Result<IntentCounts> {
@@ -954,13 +1014,11 @@ fn project_picker_sql() -> String {
     let ranks=overview_pill_rank_sql();
     let deadlines=overview_wait_deadline_sql();
     let visible=overview_visible_states_sql();
-    // Bound projects before touching tickets, then compute both facts in one
-    // set-based pass. Hidden historical states contribute NULL to both CASEs
-    // and must not be revisited for every project and every desktop request.
+    // Background-only, one set-based pass for the active project catalogue.
+    // Requests select their bounded metadata page without touching tickets.
     format!("WITH selected_projects AS MATERIALIZED (
         SELECT id,rowid,revision,name,key,created_ms,paused,max_sessions,logo_digest
-        FROM projects WHERE NOT deleted AND (id=$1 OR id=$2 OR id IN
-            (SELECT id FROM projects WHERE NOT deleted ORDER BY rowid,id LIMIT 49))
+        FROM projects WHERE NOT deleted
         ), attention AS MATERIALIZED (
         SELECT t.project_id,max(CASE t.status {ranks} END) AS rank,
             min(CASE t.status {deadlines} END) AS deadline
@@ -1019,10 +1077,10 @@ fn stateless_overview_menu_deadlines_follow_the_shared_contract() {
 }
 
 #[test]
-fn stateless_project_picker_aggregates_visible_states_once_for_selected_projects() {
+fn stateless_background_project_picker_aggregates_visible_states_once() {
     let sql=project_picker_sql();
     assert!(sql.contains("selected_projects AS MATERIALIZED"));
-    assert!(sql.contains("LIMIT 49"));
+    assert!(!sql.contains("$1"),"The background catalogue is independent of request selections");
     assert!(sql.contains("FROM selected_projects selected JOIN tickets t ON t.project_id=selected.id"));
     assert_eq!(sql.matches("JOIN tickets").count(),1);
     assert!(sql.contains("LEFT JOIN attention"));
@@ -1038,11 +1096,9 @@ fn stateless_project_picker_aggregates_visible_states_once_for_selected_projects
 #[test]
 fn stateless_navigation_and_page_reuse_the_same_intent_counts() {
     let source=include_str!("desktop_reads.rs").split("fn intent_counts(").next().unwrap();
-    assert!(source.contains("let intent_counts=intent_counts(&db,project)?"));
-    assert!(source.contains("navigation_counts(&db,&intent_counts,"));
-    assert!(source.contains("navigation_intent_counts=Some(intent_counts)"));
-    assert!(source.contains("if project_picker.contains_key(&project)"),
-        "A missing/deleted navigation project must not bypass list-project validation");
+    assert!(source.contains("let counts=intent_counts(db,project)?"));
+    assert!(source.contains("navigation_counts(db,&counts,"));
+    assert!(source.contains("value.aggregates.counts.get(&project)"));
     assert_eq!(source.matches("value.project_id==project").count(),2,
         "Reuse counts only for their own project on both list and context paths");
     let navigation=include_str!("desktop_reads.rs").split("fn navigation_counts(").nth(1).unwrap()

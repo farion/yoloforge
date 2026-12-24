@@ -21,7 +21,7 @@ struct Assignments {
 // These change execution/interaction status, never immutable command identity
 // or Intent assignment. Unknown/new event kinds conservatively invalidate.
 const STATUS_ONLY_EVENTS: &[&str] = &[
-    "command.updated","question.created","question.updated","statistics.updated",
+    "command.updated","question.created","question.updated","statistics.updated","desktop.aggregates",
 ];
 
 fn assignment_refresh_required(initialized: bool, changed: bool) -> bool {

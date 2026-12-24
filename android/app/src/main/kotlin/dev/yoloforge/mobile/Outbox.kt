@@ -1,6 +1,7 @@
 package dev.yoloforge.mobile
 
 import org.json.JSONObject
+import org.json.JSONArray
 
 /** Durable immutable request, stable retry identity and receipt-checked clearing. */
 internal class Outbox(private val store: RecordStore) {
@@ -24,11 +25,17 @@ internal class Outbox(private val store: RecordStore) {
     @Throws(Exception::class)
     fun prepare(request: PendingDelivery) {
         synchronized(Vault::class.java) {
-            if (store.get("pending") != null) {
-                throw Exception("Ein gespeicherter Auftrag muss zuerst zugestellt werden")
-            }
             request.requestId // Validate before persisting, retaining the existing local key.
-            store.put("pending", request.toJson())
+            val current = store.get("pending")
+            if (current == null) store.put("pending", request.toJson())
+            else {
+                check(canEnqueue(current, request.endpoint, request.method, request.path)) {
+                    "Ein gespeicherter Auftrag muss zuerst zugestellt werden"
+                }
+                val following = current.optJSONArray("following") ?: JSONArray()
+                following.put(request.toJson())
+                store.put("pending", current.put("following", following))
+            }
         }
     }
 
@@ -90,18 +97,42 @@ internal class Outbox(private val store: RecordStore) {
 
     private fun clear(sent: PendingDelivery, restoreDraft: Boolean) {
         synchronized(Vault::class.java) {
-            val current = store.get("pending")?.let(PendingDelivery::fromJson) ?: return
+            val record = store.get("pending") ?: return
+            val current = PendingDelivery.fromJson(record)
             if (current.endpoint != sent.endpoint || current.requestId != sent.requestId) return
             if (restoreDraft && sent.path == "/v1/tasks") {
                 val body = sent.body()
                 val key = "draft:${sent.endpoint}:${body.getString("project_id")}"
                 if (store.get(key) == null) store.put(key, body)
             }
-            store.put("pending", null)
+            if (restoreDraft && sent.draftPath?.startsWith("/v1/directs/") == true) {
+                val key = sessionDraftKey(sent.endpoint, sent.draftPath)
+                if (store.get(key) == null) store.put(key, sent.body())
+            }
+            val following = record.optJSONArray("following") ?: JSONArray()
+            val next = following.optJSONObject(0)
+            if (next != null) {
+                val remaining = JSONArray()
+                for (i in 1 until following.length()) remaining.put(following.getJSONObject(i))
+                if (remaining.length() > 0) next.put("following", remaining)
+            }
+            store.put("pending", next)
         }
     }
 
     companion object {
+        fun entries(current: JSONObject?): List<JSONObject> = buildList {
+            if (current != null) {
+                add(current)
+                val following = current.optJSONArray("following")
+                if (following != null) for (i in 0 until following.length()) add(following.getJSONObject(i))
+            }
+        }
+
+        fun canEnqueue(current: JSONObject?, endpoint: String, method: String, path: String): Boolean =
+            current == null || current.optString("base") == endpoint && method == "POST" &&
+                (path.startsWith("/v1/directs/") && path.endsWith("/prompt") || path.endsWith("/queued-prompt"))
+
         @JvmStatic
         fun rejected(status: Int): Boolean = status in 400..499 && status !in listOf(401, 408, 429)
 

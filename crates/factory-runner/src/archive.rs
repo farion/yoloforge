@@ -89,10 +89,11 @@ pub(crate) async fn backfill_record(
             // cursor, not by saving that same rejected page a second time.
             record = tokio::task::block_in_place(||
                 deferred_backfill(journal, record.command.id, now, &error))?;
-            eprintln!(
-                "Archive backfill deferred for {}: {}",
-                record.command.id, record.archive.backfill_error
-            );
+            if record.archive.retry_after_ms==u64::MAX {
+                println!("Archive imports stopped for {}: session deletion is prepared",record.command.id);
+            } else {
+                eprintln!("Archive backfill deferred for {}: {}",record.command.id,record.archive.backfill_error);
+            }
         }
     }
     tokio::task::block_in_place(|| journal.save(&record))?;
@@ -122,6 +123,13 @@ async fn backfill_step(factory: &FactoryClient, journal: &Journal, record: &mut 
 
 fn deferred_backfill(journal: &Journal, id: CommandId, now: u64, error: &anyhow::Error) -> Result<Record> {
     let mut record = journal.record(id)?.context("Archive backfill command missing")?;
+    if error.downcast_ref::<factory_protocol::client::ClientError>()
+        .is_some_and(factory_protocol::client::ClientError::session_purging) {
+        record.archive.retry_after_ms=u64::MAX;
+        record.archive.backfill_error="Historical imports stopped: session deletion is prepared".into();
+        journal.statistics_retire_command(id)?;
+        return Ok(record);
+    }
     record.archive.backfill_failures = record.archive.backfill_failures.saturating_add(1);
     record.archive.retry_after_ms =
         now.saturating_add(60_000u64 << record.archive.backfill_failures.min(5));
@@ -572,6 +580,40 @@ mod tests {
         Json, Router,
     };
     use std::sync::{Arc, Mutex};
+    #[test]
+    fn prepared_session_deletion_retires_imports_durably_without_acknowledging_deletion() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("journal");
+        let runner=RunnerId::new();
+        let journal=Journal::open(&path,"http://test",runner).unwrap();
+        let command:RunnerCommand=serde_json::from_value(serde_json::json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+            "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1
+        })).unwrap();
+        journal.receive(command.clone()).unwrap();
+        let root=command.session_id();
+        journal.statistics_flushed(&command,&root,None,17).unwrap();
+        journal.statistics_flushed(&command,"child-session",Some(&root),9).unwrap();
+        journal.statistics_import_blocked("child-session",RegistrationId::new(),"older rejection").unwrap();
+        let error:anyhow::Error=factory_protocol::client::ClientError::Http {
+            status:StatusCode::CONFLICT,code:Some(factory_protocol::ErrorCode::SessionPurging),
+            current_revision:None,detail:None,
+        }.into();
+        let retired=deferred_backfill(&journal,command.id,100,&error).unwrap();
+        assert_eq!(retired.archive.retry_after_ms,u64::MAX);
+        assert!(!retired.archive.finished);
+        assert!(!retired.inputs_purged,"An import fence is not a local deletion receipt");
+        journal.save(&retired).unwrap();
+        assert!(journal.statistics_session(u64::MAX-1).unwrap().is_none());
+        drop(journal);
+        let journal=Journal::open(&path,"http://test",runner).unwrap();
+        let saved=journal.record(command.id).unwrap().unwrap();
+        assert_eq!(saved.archive.retry_after_ms,u64::MAX);
+        assert!(!saved.inputs_purged);
+        assert!(journal.statistics_session(u64::MAX-1).unwrap().is_none());
+        assert_eq!(journal.statistics_cursor(&root).unwrap(),17);
+        assert_eq!(journal.statistics_cursor("child-session").unwrap(),9);
+    }
     #[tokio::test(flavor = "multi_thread")]
     async fn decision_cleanup_requires_receipts_idle_identity_and_survives_restart() {
         use axum::{extract::Path, routing::get};

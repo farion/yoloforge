@@ -51,8 +51,7 @@ internal fun ActivityConversation.updateDirect(flow: IntentFlow) {
                 else
                     if (!directQueue && flow.promptQuestionBlocker(run) != null)
                         flow.promptQuestionBlocker(run)
-                    else
-                        if (!directQueue && !queued && IntentFlow.live(run)) "In dieser Session läuft noch ein Auftrag." else null
+                    else null
             )
 
         }
@@ -137,7 +136,7 @@ internal fun ActivityConversation.showNormalPrompt() {
             editor!!.container.setVisibility(if (showNormalEditor) View.VISIBLE else View.GONE)
             editor!!.action(
                 "Prompt senden",
-                if (normalEditorBlocker == null) sessionWriteBlocker() else normalEditorBlocker,
+                if (normalEditorBlocker == null) promptWriteBlocker(editor!!.path) else normalEditorBlocker,
                 false
             )
 

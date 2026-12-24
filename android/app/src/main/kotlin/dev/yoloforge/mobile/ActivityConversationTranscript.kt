@@ -81,7 +81,8 @@ internal fun ActivityConversation.renderMessages() {
                     )
                     var body = JSONObject().put("request_id", state.optString("prompt_request_id"))
                         .put("prompt", state.optString("prompt")).put("files", names)
-                    val transmitting = if (pending == null) null else pending.optJSONObject("body")
+                    val transmitting = Outbox.entries(pending).mapNotNull { it.optJSONObject("body") }
+                        .firstOrNull { it.optString("request_id") == state.optString("prompt_request_id") }
                     if (transmitting != null && state.optString("prompt_request_id") == transmitting.optString(
                             "request_id"
                         )
@@ -160,11 +161,12 @@ internal fun ActivityConversation.renderMessages() {
             }
             if (preparing != null && direct != null && direct!!.optBoolean("preparation_failed")) preparing =
                 null
-            val sending = pending != null && editor != null && editor!!.key == sessionDraftKey(
-                pending.optString("base"), pending.optString("draft_path")
-            )
-            if (sending) {
-                val body = pending.optJSONObject("body")
+            val sendingPrompts = Outbox.entries(pending).filter { request ->
+                editor != null && editor!!.key == sessionDraftKey(request.optString("base"), request.optString("draft_path"))
+            }
+            val sending = sendingPrompts.isNotEmpty()
+            for (request in sendingPrompts) {
+                val body = request.optJSONObject("body")
                 val delivery = body?.let { promptDelivery(it.optString("request_id")) }
                 if (body != null && (delivery == null || !PromptDelivery.isTerminal(delivery.optString("actual"))) && !archived.contains(
                         "msg_factory_queue_" + body.optString("request_id").replace("-", "")

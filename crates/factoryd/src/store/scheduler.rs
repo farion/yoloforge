@@ -61,8 +61,30 @@ const DEPENDENCY_CHECK_SQL: &str = "WITH RECURSIVE reachable(id) AS (
 // Controller mappings only identify the current Orchestrator. Replaced
 // controllers may still have uncertain commands: their role must also fence
 // them out, without retiring, replaying or changing those executions.
-const CAPACITY_SQL: &str = "WITH eligible AS (
-    SELECT s.id,s.runner_id FROM streams s WHERE ($1::text IS NULL OR s.project_id=$1)
+const CAPACITY_SQL: &str = "WITH live_commands AS MATERIALIZED (
+    SELECT c.stream_id,
+        bool_or(COALESCE(a.role,'') NOT IN ($2,'orchestrator')) AS execution,
+        bool_or(COALESCE(a.role IN ($2,'orchestrator'),false)) AS controller
+    FROM commands c JOIN streams s ON s.id=c.stream_id
+    LEFT JOIN command_agents a ON a.command_id=c.id
+    WHERE c.state IN ('pending','accepted') AND ($1::text IS NULL OR s.project_id=$1)
+    GROUP BY c.stream_id
+    ), reservations AS MATERIALIZED (
+    SELECT DISTINCT st.stream_id FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
+    LEFT JOIN live_commands live ON live.stream_id=st.stream_id
+    WHERE ($1::text IS NULL OR t.project_id=$1)
+        AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled')
+        AND NOT COALESCE(live.controller,false)
+        AND NOT EXISTS(SELECT 1 FROM scheduler_runs r
+            JOIN commands c ON c.id=COALESCE(r.agent_id,r.prepare_id)
+            WHERE r.stream_id=st.stream_id AND (c.state IN ('failed','cancelled')
+                OR (r.agent_id IS NOT NULL AND c.state='succeeded')))
+    ), candidates AS (
+    SELECT stream_id FROM live_commands WHERE execution
+    UNION SELECT stream_id FROM reservations
+    ), eligible AS (
+    SELECT s.id,s.runner_id FROM candidates candidate JOIN streams s ON s.id=candidate.stream_id
+    WHERE ($1::text IS NULL OR s.project_id=$1)
         AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=s.id)
         AND NOT EXISTS(SELECT 1 FROM orchestrators o WHERE o.stream_id=s.id)
         AND NOT EXISTS(SELECT 1 FROM supervisor_policies p WHERE p.stream_id=s.id)
@@ -71,20 +93,7 @@ const CAPACITY_SQL: &str = "WITH eligible AS (
              OR EXISTS(SELECT 1 FROM stream_tickets linked WHERE linked.stream_id=s.id
                  AND NOT EXISTS(SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=linked.ticket_id)))
     ), active AS (
-    SELECT s.id,s.runner_id FROM eligible s WHERE
-        EXISTS(SELECT 1 FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
-            WHERE c.stream_id=s.id AND c.state IN ('pending','accepted')
-                AND COALESCE(a.role,'') NOT IN ($2,'orchestrator'))
-        OR (
-            NOT EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
-                WHERE c.stream_id=s.id AND c.state IN ('pending','accepted') AND a.role IN ($2,'orchestrator'))
-            AND NOT EXISTS(SELECT 1 FROM scheduler_runs r
-                JOIN commands c ON c.id=COALESCE(r.agent_id,r.prepare_id)
-                WHERE r.stream_id=s.id AND (c.state IN ('failed','cancelled')
-                    OR (r.agent_id IS NOT NULL AND c.state='succeeded')))
-            AND EXISTS(SELECT 1 FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
-                WHERE st.stream_id=s.id AND ($1::text IS NULL OR t.project_id=$1) AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled'))
-        )
+    SELECT s.id,s.runner_id FROM eligible s
     ) SELECT runner_id,count(*) AS active,string_agg(id,',') AS streams FROM active GROUP BY runner_id";
 
 /// All callers hold the Immediate transaction's schema-wide writer lock.
@@ -336,7 +345,8 @@ mod relational_scheduler_query_tests {
             deleted_intents(ticket_id) AS (SELECT NULL::text WHERE false),
             scheduler_runs(stream_id,agent_id,prepare_id) AS
                 (SELECT NULL::text,NULL::text,NULL::text WHERE false), eligible AS (";
-        let sql=CAPACITY_SQL.replacen("WITH eligible AS (",fixtures,1);
+        let fixtures=fixtures.strip_suffix("eligible AS (").unwrap();
+        let sql=format!("{fixtures}{}",CAPACITY_SQL.strip_prefix("WITH ").unwrap());
         let counts=db.prepare(&sql).unwrap().query_map(params!["p",MERGER_ROLE],|row| {
             Ok((row.get::<_,String>("runner_id")?,row.get::<_,usize>("active")?))
         }).unwrap().collect::<pg::Result<BTreeMap<_,_>>>().unwrap();
@@ -378,7 +388,8 @@ mod relational_scheduler_query_tests {
             command_agents AS (SELECT 'merger'||n AS command_id,$2::text AS role FROM cases WHERE n&2<>0),
             scheduler_runs AS (SELECT 's'||n AS stream_id,'finished'||n AS agent_id,NULL::text AS prepare_id
                 FROM cases WHERE n&4<>0), eligible AS (";
-        let sql=CAPACITY_SQL.replacen("WITH eligible AS (",fixtures,1);
+        let fixtures=fixtures.strip_suffix("eligible AS (").unwrap();
+        let sql=format!("{fixtures}{}",CAPACITY_SQL.strip_prefix("WITH ").unwrap());
         let mut statement=db.prepare(&sql).unwrap();
         let actual=statement.query_map(params!["p",MERGER_ROLE],|row| {
             Ok((row.get::<_,String>("runner_id")?.parse::<u16>().unwrap(),row.get::<_,usize>("active")?))
@@ -1706,7 +1717,7 @@ impl Store {
     pub fn scheduler_tick(&self) -> Result<()> {
         // Inspect immutable Git objects outside the scheduler's write transaction.
         let memory_inputs = super::memory::inputs(self)?;
-        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let Some(mut db) = self.0.try_write()? else { return Ok(()); };
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         super::controls::release_manual_intent_pauses(&tx)?;
         super::controller_lifecycle::retire_superseded(&tx)?;
@@ -1717,7 +1728,14 @@ impl Store {
         super::agent_handoff::advance(&tx)?;
         super::manual_sessions::advance_recovered_implementations(&tx)?;
         let policies=super::scheduler_policy::query(&tx,"WHERE p.enabled ORDER BY p.rowid NULLS FIRST",[])?;
-        for mut p in policies {
+        tx.commit()?;
+        drop(db);
+        // A project is one admission boundary, not the entire Factory. Release
+        // the writer between projects and reload configuration under that lock.
+        for policy in policies {
+            let Some(mut db) = self.0.try_write()? else { continue; };
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let Some(mut p) = super::scheduler_policy::load(&tx,policy.project_id)? else { continue; };
             let since = super::super::unix_ms().saturating_sub(30_000);
             if !p.enabled {
                 continue;
@@ -1989,11 +2007,12 @@ impl Store {
                         let Some(last)=ids.last() else {break;};
                         cursor=Some(last.clone());
                         let ids=ids.into_iter().map(|id|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
-                        for mut ticket in super::relational::tickets_for_ids(&tx,&ids)? {
+                         for mut ticket in super::relational::tickets_for_ids(&tx,&ids)? {
                             ticket.status=state;
                             super::routing::note(&tx,&mut ticket,&note)?;
                         }
                     }
+                tx.commit()?;
                 continue;
             }
             active += super::validation::dispatch(&tx, p.project_id, (p.max_parallel as usize).saturating_sub(active))?;
@@ -2326,8 +2345,11 @@ impl Store {
                 Err(error) => return Err(error),
             }
             tx.execute_batch("RELEASE memory_extraction")?;
+            tx.commit()?;
         }
-        // Compute once in the background, never in an Overview request.
+        // Read-only projection work must not hold the admission writer.
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         let mut projection = BTreeMap::new();
         let projects = tx.prepare("SELECT p.id,p.max_sessions,
             (SELECT count(*) FROM tickets t WHERE t.project_id=p.id

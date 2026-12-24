@@ -184,7 +184,7 @@ pub(super) fn command(
 ) -> Result<RunnerCommand> {
     let value=super::command_storage::load(tx,id)?;
     if super::input_purges::requested(tx, value.session_root())? {
-        return Err(StoreError::WorkBusy("Command inputs are being purged; reconcile the session before publishing work"));
+        return Err(StoreError::SessionPurging);
     }
     let owner = stream(tx, value.stream_id)?;
     if value.runner_id != runner
@@ -308,6 +308,19 @@ impl Store {
             return Err(StoreError::Invalid(
                 "Runner lacks context-planning-v1 capability",
             ));
+        }
+        Ok(())
+    }
+    /// Historical archive reads follow the immutable execution assignment, not
+    /// a stream's later scheduling owner. The purge fence remains authoritative.
+    pub(crate) fn require_archive_access(&self, runner: RunnerId, id: CommandId, epoch: u64) -> Result<()> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let value=super::command_storage::load(&db,id)?;
+        if value.runner_id!=runner || value.ownership_epoch!=epoch {
+            return Err(StoreError::WorkOwnership("Archive belongs to a different execution assignment"));
+        }
+        if super::input_purges::requested(&db,value.session_root())? {
+            return Err(StoreError::SessionPurging);
         }
         Ok(())
     }

@@ -313,8 +313,11 @@ pub fn import(path: &str, head: &str, bundle: &Path) -> Result<()> {
     ensure!(valid_git_oid(head),"Ungültiger Factory-Stand");
     let root=Path::new(path);
     current(path)?;
+    // Canonical Windows paths use \\?\C:\...; Git fetch would interpret the
+    // drive colon as a remote separator without Git-compatible path syntax.
+    let bundle=super::git_path(bundle)?;
     git(root,&["-c","protocol.file.allow=always","fetch","--no-tags","--",
-        bundle.to_str().context("Ungültiger Bundle-Pfad")?,
+        bundle.as_ref(),
         &format!("refs/factory/commits/{head}:refs/factory/confirmed")])?;
     Ok(())
 }
@@ -687,6 +690,31 @@ mod tests {
         let bundle=path.join(".git").join(name);
         git(path,&["bundle","create",bundle.to_str().unwrap(),&reference]).unwrap();
         bundle
+    }
+
+    #[test]
+    fn canonical_bundle_import_uses_local_transport_without_changing_checkout() {
+        let source=tempfile::tempdir().unwrap();
+        git(source.path(),&["init","-b","main"]).unwrap();
+        std::fs::write(source.path().join("file"),"Factory content").unwrap();
+        let head=commit(source.path(),"Factory initial");
+        let bundle=factory_bundle(source.path(),&head,"Factory stand.bundle").canonicalize().unwrap();
+        #[cfg(windows)]
+        assert!(bundle.to_str().unwrap().starts_with(r"\\?\"));
+        let local=tempfile::tempdir().unwrap();
+        let path=local.path().to_str().unwrap();
+        prepare(path,"main").unwrap();
+        std::fs::write(local.path().join("draft"),"local edits").unwrap();
+
+        for _ in 0..2 {
+            import(path,&head,&bundle).unwrap();
+            assert_eq!(git(local.path(),&["rev-parse","refs/factory/confirmed"]).unwrap(),head);
+            assert!(contains(path,&head));
+            assert_eq!(current(path).unwrap(),None);
+            assert_eq!(std::fs::read_to_string(local.path().join("draft")).unwrap(),"local edits");
+            assert!(!local.path().join("file").exists());
+            assert!(git(local.path(),&["remote"]).unwrap().is_empty());
+        }
     }
 
     #[test]

@@ -179,14 +179,14 @@ internal fun MainActivity.write(
     body: JSONObject,
     draftPath: String? = null,
     initialChatPrompt: String? = null
-) {
+): Boolean {
     if (!compatibleIntentSnapshot(false)) {
         toast(IncompatibleServer().message)
-        return
+        return false
     }
-    if (vault.get("pending") != null) {
+    if (!Outbox.canEnqueue(vault.get("pending"), api().base, method, path)) {
         deliveryNotice()
-        return
+        return false
     }
     if ("POST" == method && path.startsWith("/v1/directs/") && path.endsWith("/prompt")) Log.i(
         "YoloForge",
@@ -225,6 +225,7 @@ internal fun MainActivity.write(
         else
             "Der gespeicherte Auftrag wird gerade übermittelt."
     )
+    return true
 }
 
 internal fun MainActivity.deliveryNotice() {
