@@ -154,11 +154,14 @@ unit="yoloforge-release-$1"
 sudo -n systemd-run --quiet --collect --unit="$unit" \
     --on-active=30s --timer-property=AccuracySec=1s \
     --uid="$(id -u)" --gid="$(id -g)" --working-directory="$PWD" \
+    --setenv=ANSIBLE_GATHER_SUBSET='!all,min' \
     "$ansible" -i inventory.ini playbook.yml -t yoloforge
 printf 'Ansible auf rs9tm eingeplant. Rollout-Log: journalctl -u %s.service\n' "$unit"
 REMOTE
     mv -f -- "$queued_marker" "$common/yoloforge-queued-source"
 else
-    "${ssh[@]}" 'cd /opt/install/ansible && ansible-playbook -i inventory.ini playbook.yml -t yoloforge'
+    # This application rollout needs platform/user facts, not host-wide LVM and
+    # mount discovery, which may block on unrelated remote storage.
+    "${ssh[@]}" 'cd /opt/install/ansible && ANSIBLE_GATHER_SUBSET="!all,min" ansible-playbook -i inventory.ini playbook.yml -t yoloforge'
     git rev-parse "refs/tags/$tag^{commit}" > "$common/yoloforge-deployed-source"
 fi

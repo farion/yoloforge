@@ -33,11 +33,11 @@ pub(super) async fn write(
         );
     };
     let store = app.store.clone();
+    drop(guard);
     let response = db_call(RequestId::new(), move || {
         store.report_archive(runner, id, body)
     })
     .await;
-    drop(guard);
     response
 }
 pub(super) async fn pending_order(State(app):State<App>,Path(runner):Path<RunnerId>,headers:HeaderMap)->Response {
@@ -57,8 +57,8 @@ pub(super) async fn statistics_source(State(app):State<App>,Path((runner,id)):Pa
     headers:HeaderMap,Json(body):Json<factory_protocol::statistics::ReportNativeStatistics>)->Response {
     let guard=match work_routes::runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
     let store=app.store.clone();
-    let response=db_call(RequestId::new(),move||store.report_native_statistics(runner,id,body)).await;
     drop(guard);
+    let response=db_call(RequestId::new(),move||store.report_native_statistics(runner,id,body)).await;
     response
 }
 #[derive(serde::Deserialize)]
@@ -67,8 +67,8 @@ pub(super) async fn statistics_paths(State(app):State<App>,Path((runner,id)):Pat
     headers:HeaderMap,Query(query):Query<StatisticsPaths>)->Response {
     let guard=match work_routes::runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
     let store=app.store.clone();
-    let response=db_call(RequestId::new(),move||store.native_statistics_paths(runner,id,query.ownership_epoch,&query.after)).await;
     drop(guard);
+    let response=db_call(RequestId::new(),move||store.native_statistics_paths(runner,id,query.ownership_epoch,&query.after)).await;
     response
 }
 
@@ -88,8 +88,8 @@ pub(super) async fn write_subagent(State(app): State<App>, Path((runner,id)): Pa
     Json(body): Json<factory_protocol::subagents::ReportSubagent>) -> Response {
     let guard = match work_routes::runner_access(&app, runner, &headers).await { Ok(g) => g, Err(e) => return *e };
     let store = app.store.clone();
-    let response = db_call(RequestId::new(), move || store.report_subagent(runner,id,body)).await;
     drop(guard);
+    let response = db_call(RequestId::new(), move || store.report_subagent(runner,id,body)).await;
     response
 }
 
@@ -97,6 +97,7 @@ pub(super) async fn scan_subagent(State(app): State<App>, Path((runner,id)): Pat
     Json(body): Json<factory_protocol::subagents::SubagentScanPage>) -> Response {
     let _guard = match work_routes::runner_access(&app, runner, &headers).await { Ok(g) => g, Err(e) => return *e };
     let store = app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(), move || store.scan_subagent(runner,id,body)).await
 }
 
@@ -104,6 +105,7 @@ pub(super) async fn write_subagent_asset(State(app): State<App>, Path((runner,id
     Json(body): Json<factory_protocol::subagents::SubagentAssetChunk>) -> Response {
     let _guard = match work_routes::runner_access(&app, runner, &headers).await { Ok(g) => g, Err(e) => return *e };
     let store = app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(), move || store.report_subagent_asset(runner,id,body)).await
 }
 
@@ -148,11 +150,11 @@ pub(super) async fn write_file(
         );
     };
     let store = app.store.clone();
+    drop(guard);
     let response = db_call(RequestId::new(), move || {
         store.report_archive_blob(runner, id, body)
     })
     .await;
-    drop(guard);
     response
 }
 #[derive(serde::Deserialize)]
@@ -173,11 +175,11 @@ pub(super) async fn runner_read(
         Err(e) => return *e,
     };
     let store = app.store.clone();
+    drop(guard);
     let response = db_call(RequestId::new(), move || {
         store.require_context_planning_support(runner, id, query.ownership_epoch, true)?;
         store.archive(id, query.after, query.through_revision)
     })
     .await;
-    drop(guard);
     response
 }

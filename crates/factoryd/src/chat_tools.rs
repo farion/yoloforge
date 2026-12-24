@@ -40,6 +40,7 @@ pub(super) async fn agent(State(app): State<App>,
         return db_error(StoreError::NotFound, RequestId::new());
     };
     let registration = entry.registration;
+    drop(guard);
     let store=app.store.clone();
     let scope=tokio::task::spawn_blocking(move ||store.chat_tool_project(runner,registration,command,&token)).await;
     let project=match scope {
@@ -47,7 +48,6 @@ pub(super) async fn agent(State(app): State<App>,
         Ok(Err(e))=>return db_error(e,RequestId::new()),
         Err(_)=>return db_error(StoreError::Internal,RequestId::new()),
     };
-    drop(guard);
     let response=match tool {
         Tool::ServerLogs {cursor,since_ms,until_ms,lines}=>{
             Json(factory_protocol::process_logs::page(&factory_protocol::runner_diagnostics::Query {

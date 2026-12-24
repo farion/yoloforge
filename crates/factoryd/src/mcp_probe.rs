@@ -167,6 +167,7 @@ pub(super) async fn take(
         Err(error) => return *error,
     };
     let registration = guard.entries[&runner].registration;
+    drop(guard);
     let candidate = {
         let mut entries = app.mcp_probes.lock().await;
         entries
@@ -182,7 +183,6 @@ pub(super) async fn take(
                 (*id, entry.mcp.clone(), entry.revision, entry.operator)
             })
     };
-    drop(guard);
     let Some((id, mcp, revision, operator)) = candidate else {
         return Json(None::<LocalMcpProbe>).into_response();
     };
@@ -219,10 +219,12 @@ pub(super) async fn finish(
         Ok(guard) => guard,
         Err(error) => return *error,
     };
+    let registration = guard.entries[&runner].registration;
+    drop(guard);
     let mut entries = app.mcp_probes.lock().await;
     let Some(entry) = entries.get_mut(&body.id).filter(|entry| {
         entry.runner == runner
-            && entry.registration == guard.entries[&runner].registration
+            && entry.registration == registration
             && entry.claimed
             && status_of(entry) == ProbeStatus::Pending
             && body.status != ProbeStatus::Pending
