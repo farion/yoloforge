@@ -14,7 +14,7 @@ internal class IntentHistoryState {
     val events = sortedMapOf<Long, JSONObject>()
     val inputPages = IntentHistoryCursors()
     val eventPages = IntentHistoryCursors()
-    var payload: JSONObject? = null
+    var details = IntentHistoryDetails()
     var nextSection = 0L
     var nextInput = 0L
     var nextEvent = 0L
@@ -101,7 +101,7 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
         snapshotNext = false
         val id = intent.optString("id")
         val oldCommands = state.commands.toMap()
-        val oldPayload = state.payload
+        val oldDetails = state.details
         val older = state.older
         val jump = state.jump
         val sectionBefore = if (older && state.page?.hasOlder() != true) state.nextSection else 0L
@@ -124,7 +124,10 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                     else state.reader.read(client, sources, force, context.getJSONObject("intent").optString("execution_command"))
                 if (older && page.hasOlder()) page = state.reader.older(client)
                 val loadedSources = state.reader.loadedSources()
-                val payload = oldPayload ?: client.request("GET", "/v1/tasks/$id", null)
+                val details = oldDetails.refresh(context.getJSONObject("intent").optLong("revision"), force,
+                    { client.request("GET", "/v1/tasks/$id", null) },
+                    { client.optionalObject("/v1/tasks/$id/settings") },
+                    { client.array("/v1/mcp/local/choices") })
                 val inputs = client.request("GET", "/v1/tasks/$id/inputs" + if (inputBefore > 0) "?before=$inputBefore" else "", null)
                 val events = client.request("GET", "/v1/tasks/$id/history" + if (eventBefore > 0) "?before=$eventBefore" else "", null)
                 val fullQuestions = questionDetails.read(client, IntentFlow.records(context.optJSONArray("questions")),
@@ -133,7 +136,7 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                     if (liveConversation !== this@requestUnifiedHistory || !foreground) { inFlight = false; return@Runnable }
                     val anchor = if (scroll.following() || jump != null) null else TranscriptAnchors.capture(messages, scroll)
                     state.commands.clear(); state.commands.putAll(commands)
-                    state.payload = payload
+                    state.details = details
                     state.page = page
                     state.loadedSources.addAll(loadedSources)
                     if (older || oldCommands.isEmpty()) state.nextSection = context.optLong("next_before")
@@ -147,11 +150,13 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                     IntentFlow.records(events.optJSONArray("entries")).forEach { state.events[it.optLong("sequence")] = it }
                     state.older = false
                     val fresh = context.getJSONObject("intent")
+                    setSnapshot(IntentHistoryProjection.applyContext(snapshot, context))
                     ticket = if ((ticket?.optLong("revision") ?: 0L) > fresh.optLong("revision")) ticket else fresh
                     val shownTicket = requireNotNull(ticket)
                     run = commands[shownTicket.optString("execution_command")]
                     // Question details are read through the established identity API.
                     displayedQuestions = fullQuestions
+                    intentReadError = ""
                     renderUnifiedHistory(anchor)
                     updateUnifiedHistory(IntentFlow(snapshot), run, shownTicket)
                     historyReady = true
@@ -175,6 +180,13 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
     with(owner) {
         state.restoring = true
         messages.removeAllViews()
+        ticket?.let { renderIntentSupport(messages, it) }
+        for (error in state.details.errors.values) intentIntegrationLabel(messages, error, FactoryStyle.RED)
+        if (state.details.errors.isNotEmpty()) {
+            val retry = ConversationActionView(this)
+            retry.show("Erneut versuchen", if (online) null else "Keine Verbindung zur Factory.", Runnable { requestUnifiedHistory(true) })
+            messages.addView(retry)
+        }
         val owned = IntentHistoryProjection.ownedMessages(state.commands, page.messages())
         state.navigation?.let { info?.removeView(it) }
         val nav = android.widget.Button(this).apply {
@@ -201,8 +213,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         }
         val commands = state.commands.values.sortedWith(compareBy({ it.optLong("created_unix_ms") }, { it.optString("id") }))
         val visible = owned.map { it.source() }.toSet()
-        if (!page.hasOlder() && state.nextSection == 0L) {
-            val payload = requireNotNull(state.payload)
+        state.details.payload?.let { payload ->
             val header = TranscriptPanelView.plain(this, "Auftrag · ${IntentHistoryProjection.time(payload.optLong("created_unix_ms"))}", FactoryStyle.MUTED, true)
             header.tag = "intent-order"
             messages.addView(header)
@@ -212,6 +223,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                     IntentFlow.records(payload.optJSONArray("files")).map { it.optString("name") }, null, null), key = "intent-order-body")
             renderer.finish()
         }
+        ticket?.let { renderIntentSettings(messages, it, state.details.settings, state.details.settingsUnavailable, state.details.mcps) }
         val nativeIds = page.messages().map { it.value().optString("id") }.toSet()
         data class Block(val time: Long, val order: Int, val key: String, val command: JSONObject? = null,
                          val entry: JSONObject? = null, val native: List<ConversationHistory.Message>? = null, val gap: Boolean = false)
