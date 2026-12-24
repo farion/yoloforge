@@ -212,7 +212,9 @@ internal fun MainActivity.write(
                         if (ProjectSync.targetRemoval(method, path))
                             "Die Registrierung der lokalen Kopie wird gerade entfernt."
                         else
-                            if ("DELETE" == method) "Das Projekt wird gerade gelöscht." else "Die Projekteinstellungen werden gerade gespeichert."
+                            if (path.contains("/runner-checkouts/") && path.endsWith("/integrate"))
+                                "Die Übernahme wird an die Factory übermittelt."
+                            else if ("DELETE" == method) "Das Projekt wird gerade gelöscht." else "Die Projekteinstellungen werden gerade gespeichert."
         retry(reason)
     } else retry(
         if ("accept" == body.optString("action") || sessionPromptPath(path) || liveConversation != null && path.startsWith(
