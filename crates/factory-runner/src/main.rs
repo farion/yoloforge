@@ -1650,6 +1650,10 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
             Err(ClientError::Http { status, .. }) if status.is_server_error() => {
                 delay = Duration::from_secs(3);
             }
+            Err(error) if heartbeat::deployment_route_unavailable(&error) => {
+                eprintln!("Factory registration endpoint returned HTTP 404 without a Factory error code; retaining runner state and retrying: {error}");
+                delay = Duration::from_secs(3);
+            }
             Err(error @ ClientError::Http { .. }) | Err(error @ ClientError::InvalidResponse)
                 | Err(error @ ClientError::DesktopReadTooLarge)
                 | Err(error @ ClientError::UnsupportedIntentState) => {

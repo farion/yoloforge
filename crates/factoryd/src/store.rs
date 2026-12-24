@@ -30,7 +30,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 170;
+pub const SCHEMA_VERSION: u32 = 171;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -53,6 +53,7 @@ pub struct Store(Arc<pg::Pool>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf
 
 #[derive(Default)]
 pub struct DurableSnapshot {
+    pub runner_names: std::collections::BTreeMap<RunnerId, String>,
     pub intent_archive: Option<std::collections::BTreeMap<ProjectId, IntentArchiveSummary>>,
     pub intent_archive_context: Vec<Ticket>,
     pub project_sync: std::collections::BTreeMap<ProjectId, factory_protocol::project_sync::State>,
@@ -744,8 +745,19 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/168_chat_admin.sql"))?;
             tx.execute_batch(include_str!("../postgres/168_statistics_activity_lookup.sql"))?;
             tx.execute_batch(include_str!("../postgres/169_token_assignment_event_lookup.sql"))?;
+            tx.execute_batch(include_str!("../postgres/170_purge_history_lookup.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=170")?;
             version=170;
+        }
+        if version == 170 {
+            // Either branch may already have installed its own version 170.
+            // Replay all idempotent migrations to converge both upgrade paths.
+            tx.execute_batch(include_str!("../postgres/168_chat_admin.sql"))?;
+            tx.execute_batch(include_str!("../postgres/168_statistics_activity_lookup.sql"))?;
+            tx.execute_batch(include_str!("../postgres/169_token_assignment_event_lookup.sql"))?;
+            tx.execute_batch(include_str!("../postgres/170_purge_history_lookup.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=171")?;
+            version=171;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         intent_state::ensure_contract(&tx)
@@ -1310,8 +1322,10 @@ impl Store {
         let deferred_manual_turns = manual_sessions::deferred_turns(&tx)?;
         let release_failures = releases::failure_notices(&tx)?;
         let project_sync = project_sync::states(&tx)?;
+        let runner_names = runner_identities::names(&tx)?;
         tx.commit()?;
         Ok(DurableSnapshot {
+            runner_names,
             intent_archive,
             intent_archive_context,
             project_sync,

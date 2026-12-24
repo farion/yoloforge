@@ -1504,6 +1504,7 @@ fn card_actor(s: &Snapshot, card: &Card<'_>) -> String {
                 Some(*id)
             }));
     if let Some(id) = runner_id {
+        if let Some(name) = s.runner_names.get(&id) { return name.clone(); }
         return s.runners.iter()
             .find(|runner| runner.id == id)
             .map_or_else(|| crate::tr!("Unbekannter Runner").into(), |runner| runner.name.clone());
@@ -1522,6 +1523,29 @@ mod tests {
     use super::*;
     use crate::{app::{AMBER, RED}, model::{Page, task_bucket, TaskBucket}};
     use std::sync::Arc;
+
+    #[test]
+    fn preview_metadata_receipts_never_replace_native_text_with_a_permanent_loader() {
+        let mut app = crate::tests::fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let root = snapshot.commands[0].id;
+        snapshot.questions.truncate(1);
+        let question = &mut snapshot.questions[0];
+        question.state = QuestionState::Unknown;
+        question.external.payload = serde_json::json!({"_factory_metadata_only":true});
+        let entry = ArchivedMessage {
+            sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+            message: serde_json::json!({"id":"msg_final","type":"assistant",
+                "content":[{"type":"text","text":"Erste Zeile\n\nZweite Zeile\n\nAbschlussantwort"}]}),
+        };
+        let before = app.tabs.len();
+        let lines = crate::conversation::preview_lines(&mut app, root, vec![(root,Arc::new(entry))], 3);
+        assert_eq!(lines.iter().map(|line|line.job.text.as_str()).collect::<Vec<_>>(),
+            ["Erste Zeile","Zweite Zeile","Abschlussantwort"]);
+        assert_eq!(app.tabs.len(),before,"A passive preview must not open a question tab");
+        assert!(app.tabs.iter().all(|tab|tab.question_details_loading.is_empty()),
+            "Overview rendering must not start question detail requests");
+    }
 
     #[test]
     fn finished_realtime_motion_does_not_keep_repainting_after_an_offline_pause() {
@@ -1597,6 +1621,20 @@ mod tests {
             });
             assert!(output.viewport_output[&egui::ViewportId::ROOT].repaint_delay <= Duration::from_millis(33));
         }
+    }
+
+    #[test]
+    fn durable_runner_name_survives_absence_from_presence_without_fabricating_a_connection() {
+        let app = crate::tests::fixture();
+        let mut snapshot = app.snapshot.as_deref().unwrap().clone();
+        let runner = snapshot.commands[0].runner_id;
+        snapshot.runner_names.insert(runner, "Windows".into());
+        snapshot.runners.clear();
+        let mut ticket = snapshot.tickets[0].clone();
+        ticket.status = TicketState::InProgress;
+        ticket.execution_command = Some(snapshot.commands[0].id);
+        assert_eq!(card_actor(&snapshot, &card(&snapshot, &ticket)), "Windows");
+        assert!(snapshot.runners.is_empty(),"A durable name is not an online Runner");
     }
 
     #[test]

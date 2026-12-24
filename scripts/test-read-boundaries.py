@@ -341,7 +341,7 @@ class ReadBoundaries(unittest.TestCase):
                 f'            version={current};\n'
                 '        }', store)
             self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
-        self.assertIn("pub const SCHEMA_VERSION: u32 = 170;", store)
+        self.assertIn("pub const SCHEMA_VERSION: u32 = 171;", store)
         self.assertIn('if version == 161 {\n'
                       '            tx.execute_batch(include_str!("../postgres/162_conversation_order.sql"))?;', store)
         self.assertIn("if version == 158 {\n"
@@ -375,6 +375,17 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("version=170;", reconciliation)
         token = source("crates/factoryd/postgres/169_token_assignment_event_lookup.sql")
         self.assertIn("CREATE INDEX IF NOT EXISTS events_token_assignments", token)
+
+    def test_schema_171_reconciles_both_version_170_branches(self):
+        store = source("crates/factoryd/src/store.rs")
+        reconciliation = store.split("if version == 170 {", 1)[1].split(
+            "anyhow::ensure!(version == SCHEMA_VERSION", 1)[0]
+        for migration in ("168_chat_admin", "168_statistics_activity_lookup",
+                          "169_token_assignment_event_lookup", "170_purge_history_lookup"):
+            self.assertIn(f'include_str!("../postgres/{migration}.sql")', reconciliation)
+            self.assertIn("IF NOT EXISTS", source(f"crates/factoryd/postgres/{migration}.sql"))
+        self.assertIn("UPDATE factory_schema SET version=171", reconciliation)
+        self.assertIn("version=171;", reconciliation)
 
     def test_google_quota_configuration_is_optional_relational_and_reads_no_secrets(self):
         migration = source("crates/factoryd/postgres/165_google_usage.sql")

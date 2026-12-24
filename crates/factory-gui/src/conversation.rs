@@ -2489,8 +2489,16 @@ fn preview_activity_id() -> egui::Id { egui::Id::new("preview-activity-rows") }
 pub(crate) fn preview_lines(app: &mut App, root: CommandId, mut entries: Vec<(CommandId, Arc<ArchivedMessage>)>, count: usize) -> Vec<PreviewLine> {
     fold_turn_outcomes(&mut entries);
     fold_publication_into_footer(&mut entries, app.snapshot.as_deref());
-    let mut rows = transcript_rows(entries, app.snapshot.as_deref(), root, None);
-    rows.retain(|row| !matches!(row, TranscriptRow::Question(q) if crate::model::question_blocks_prompt(q)));
+    let history = app.tabs.iter().filter(|tab| tab.root == root)
+        .flat_map(|tab| tab.question_details.iter().map(|(id, question)| (*id, question.clone())))
+        .collect();
+    let mut rows = transcript_rows_with_history(entries, app.snapshot.as_deref(), root, None, &history);
+    // The card is a passive projection of available transcript content, not a
+    // question detail view. A metadata receipt has no text to render and no
+    // detail-loading lifecycle here. Keep the original native message/tool rows;
+    // render a Factory answer only when its actual details are already available.
+    rows.retain(|row| !matches!(row, TranscriptRow::Question(q)
+        if crate::model::question_blocks_prompt(q) || crate::model::question_metadata_only(q)));
     let rows = display_rows_with_execution(&rows, false, app.snapshot.as_deref());
     let ctx = egui::Context::default();
     crate::app::configure_style(&ctx);

@@ -40,9 +40,32 @@ pub(crate) async fn retain_waiting_questions(
             if let Some(object) = original.as_object_mut() { object.remove("state"); }
             original == question.payload && detail["state"]["status"] == "answered"
         }) { continue; }
+        // A missing form alone proves nothing after a process restart. Its
+        // exact originating tool can, however, explicitly confirm interruption.
+        // This releases only the stale waiter; it never grants a permission or
+        // manufactures an answered receipt.
+        if detail.is_none() && question.kind == QuestionKind::Form {
+            if let Some(message_id) = question.payload.pointer("/metadata/tool/messageID").and_then(serde_json::Value::as_str) {
+                if let Some(message) = api.message(&record.command.session_id(), message_id).await? {
+                    if interrupted_form_tool(question, &message) { continue; }
+                }
+            }
+        }
         observed.push(question.clone());
     }
     Ok(())
+}
+
+fn interrupted_form_tool(question: &ExternalQuestion, message: &serde_json::Value) -> bool {
+    let Some(tool_id) = question.payload.pointer("/metadata/tool/id").and_then(serde_json::Value::as_str) else { return false; };
+    let Some(message_id) = question.payload.pointer("/metadata/tool/messageID").and_then(serde_json::Value::as_str) else { return false; };
+    question.kind == QuestionKind::Form
+        && message["id"].as_str() == Some(message_id)
+        && message["type"] == "assistant"
+        && message["content"].as_array().is_some_and(|parts| parts.iter().any(|part|
+            part["type"] == "tool" && part["id"].as_str() == Some(tool_id)
+                && part["state"]["status"] == "error"
+                && part["state"]["error"]["type"] == "aborted"))
 }
 
 fn continuation_prompt(question: &Question) -> String {
@@ -383,6 +406,37 @@ pub async fn process(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn interrupted_form_releases_only_its_exact_terminal_tool_without_answering_it() {
+        let question = factory_core::ExternalQuestion {
+            external_id: "frm_old".into(),
+            kind: factory_core::QuestionKind::Form,
+            payload: serde_json::json!({"metadata":{"tool":{"id":"call_old","messageID":"msg_old"}}}),
+        };
+        let message = serde_json::json!({"id":"msg_old","type":"assistant","content":[{
+            "type":"tool","id":"call_old","state":{"status":"error","error":{"type":"aborted"}}
+        }]});
+        assert!(super::interrupted_form_tool(&question, &message));
+        for pointer in ["/id", "/type", "/content/0/type", "/content/0/id",
+            "/content/0/state/status", "/content/0/state/error/type"] {
+            let mut other = message.clone();
+            *other.pointer_mut(pointer).unwrap() = serde_json::json!("different");
+            assert!(!super::interrupted_form_tool(&question, &other), "{pointer}");
+        }
+        for status in ["pending", "running", "completed"] {
+            let mut other = message.clone();
+            other["content"][0]["state"]["status"] = serde_json::json!(status);
+            assert!(!super::interrupted_form_tool(&question, &other));
+        }
+        assert!(!super::interrupted_form_tool(&question, &serde_json::Value::Null));
+        let mut permission = question.clone();
+        permission.kind = factory_core::QuestionKind::Permission;
+        assert!(!super::interrupted_form_tool(&permission, &message));
+        let mut no_source = question;
+        no_source.payload = serde_json::json!({});
+        assert!(!super::interrupted_form_tool(&no_source, &message));
+    }
+
     use super::*;
     use axum::{
         extract::{Request, State},

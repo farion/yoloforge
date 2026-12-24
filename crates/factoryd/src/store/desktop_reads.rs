@@ -246,6 +246,7 @@ impl Store {
             let db = self.0.read().map_err(|_| StoreError::Internal)?;
             timing.acquired();
             snapshot.cursor = db.query_row("SELECT COALESCE(MAX(sequence),0) FROM events",[],|row| row.get(0))?;
+            snapshot.runner_names = super::runner_identities::names(&db)?;
             // Project selection metadata. Original project settings are fetched
             // only for the selected project, not for every project in the list.
             let ranks = overview_pill_rank_sql();

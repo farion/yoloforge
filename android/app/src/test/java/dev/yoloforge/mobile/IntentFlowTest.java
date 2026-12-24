@@ -10,6 +10,17 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 
 /** Stateless tests of the real mobile projection, without services or an emulator. */
 public final class IntentFlowTest {
+    @Test public void durableRunnerNameDoesNotDependOnPresenceOrInventConnectionState() throws Exception {
+        var snapshot=new JSONObject().put("runner_names",new JSONObject().put("windows","Windows"))
+            .put("runners",new JSONArray());
+        var flow=new IntentFlow(snapshot);
+        assertEquals("Windows",flow.runnerName("windows"));
+        assertNull(flow.runnerName("missing"));
+        assertEquals(0,snapshot.getJSONArray("runners").length());
+        snapshot.getJSONArray("runners").put(new JSONObject().put("id","laptop").put("name","Laptop"));
+        assertEquals("Laptop",new IntentFlow(snapshot).runnerName("laptop"));
+    }
+
     @Test public void unreachablePublicationRunnerHasShortPillAndFullBlocker() throws Exception {
         var source=new JSONObject().put("id","source").put("stream_id","stream")
             .put("kind","run_agent").put("state","succeeded").put("runner_id","old")
