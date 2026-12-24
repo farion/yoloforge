@@ -752,6 +752,7 @@ mod tests {
                     2 => Err(ClientError::Http {
                         status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
                         code: None, current_revision: None,
+                        detail: None,
                     }),
                     _ => Ok(directive),
                 })
@@ -782,7 +783,7 @@ mod tests {
                 *calls.lock().unwrap() += 1;
                 std::future::ready(Err(if transient { ClientError::Transport } else {
                     ClientError::Http { status: reqwest::StatusCode::FORBIDDEN,
-                        code: None, current_revision: None }
+                        code: None, current_revision: None, detail: None }
                 }))
             };
             assert!(report_reliably(&report, Update::default(), Duration::ZERO).await.is_err());

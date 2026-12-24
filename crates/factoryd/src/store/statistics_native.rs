@@ -1,19 +1,46 @@
 use super::*;
 use factory_core::{statistics::*,statistics_native::*};
 use super::archive::valid_child_session_id;
+use factory_core::statistics_measurements::*;
+use factory_protocol::statistics::{IMPORT_BYTES,IMPORT_EVENTS};
+
+fn fingerprint_valid(hash:&str)->bool {
+    matches!(hash.as_bytes().first(),Some(b'0'|b'1')) && hash.as_bytes().get(1)==Some(&b':')
+        && hash.len()==66 && hash.as_bytes()[2..].iter().all(u8::is_ascii_hexdigit)
+        && (!hash.starts_with("0:") || hash==format!("0:{:x}",Sha256::digest([])))
+}
+fn path_valid(path:&str)->bool {
+    !path.is_empty() && path.len()<=4096 && !path.contains('\0') && !path.starts_with('/')
+        && !path.split(['/', '\\']).any(|s|s==".."||s==".git")
+}
+fn measurement_valid(file:&FileMeasurement)->bool {
+    path_valid(&file.path)&&fingerprint_valid(&file.before_hash)&&fingerprint_valid(&file.after_hash)
+        && file.before_hash.starts_with("1:")==file.before_exists && file.after_hash.starts_with("1:")==file.after_exists
+        && file.added<=i64::MAX as u64 && file.removed<=i64::MAX as u64
+        && (!(file.binary||!file.complete||file.before_hash==file.after_hash)||(file.added==0&&file.removed==0))
+}
 
 impl Store {
     pub fn report_native_statistics(&self,runner:RunnerId,id:CommandId,
         body:factory_protocol::statistics::ReportNativeStatistics)->Result<bool> {
         if !valid_child_session_id(&body.session_id)
             || body.parent_session_id.as_ref().is_some_and(|s|!valid_child_session_id(s)||*s==body.session_id)
-            || body.events.len()>64 || body.events.iter().map(|event|event.files.len()).sum::<usize>()>256
-            || serde_json::to_vec(&body)?.len()>8*1024*1024 {
+            || body.events.len()>IMPORT_EVENTS || body.events.iter().map(|event|event.files.len()).sum::<usize>()>256
+            || body.summaries.len()>64 || serde_json::to_vec(&body)?.len()>IMPORT_BYTES {
             return Err(StoreError::Invalid("Invalid native statistics page"));
         }
         let mut db=self.0.get().map_err(|_|StoreError::Internal)?;
         let tx=db.transaction()?;
-        let command=super::work::command(&tx,id,runner,body.ownership_epoch)?;
+        // Historical measurements belong to the immutable execution owner, not
+        // the stream's current scheduling owner. A handoff must not strand its
+        // already recorded statistics, and grants still fence the original command.
+        let command=super::command_storage::load(&tx,id)?;
+        if command.runner_id!=runner || command.ownership_epoch!=body.ownership_epoch {
+            return Err(StoreError::WorkOwnership("Statistics command ownership changed; reconcile the original execution assignment"));
+        }
+        if super::input_purges::requested(&tx,command.session_root())? {
+            return Err(StoreError::WorkBusy("Statistics source is being purged with its session"));
+        }
         if command.kind!=CommandKind::RunAgent {return Err(StoreError::WorkConflict);}
         let root=command.session_id();
         if body.session_id==root {
@@ -48,30 +75,92 @@ impl Store {
                     "session.tool.failed"|"session.file.boundary"|"session.revert.staged"|"session.revert.cleared"|"session.revert.failed"|
                     "session.wait.started"|"session.wait.ended"|"intent.final")
                 || event.message_id.as_ref().is_some_and(|id|id.len()>1024||id.contains('\0'))
-                || event.files.iter().any(|f| f.path.is_empty()||f.path.len()>4096||f.path.contains('\0')
-                    || !f.before_exists&&!f.before.is_empty() || !f.after_exists&&!f.after.is_empty()
-                    || f.path.starts_with('/') || f.path.split(['/', '\\']).any(|s|s==".."||s==".git")) {
+                || event.part>255 || event.files.len()>1
+                || event.files.iter().any(|file|!measurement_valid(file)) {
                 return Err(StoreError::Invalid("Invalid native statistics fact"));
             }
             let fingerprint=format!("{:x}",Sha256::digest(serde_json::to_vec(event)?));
-            let inserted=tx.execute("INSERT INTO statistics_native_events(session_id,sequence,at_ms,kind,missing_files,tool_id,origin,wait_id,file_order,fingerprint,message_id,command_id)
-                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(session_id,sequence,kind,origin) DO NOTHING",
+            let inserted=tx.execute("INSERT INTO statistics_native_events(session_id,sequence,at_ms,kind,missing_files,tool_id,origin,wait_id,file_order,fingerprint,message_id,command_id,part,metric_version)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1) ON CONFLICT(session_id,sequence,kind,origin,part) DO NOTHING",
                 params![body.session_id,event.sequence,event.at_ms,event.kind,event.missing_files,event.tool_id,event.origin,event.wait_id,
-                    event.file_order,fingerprint,event.message_id,id.to_string()])?;
+                    event.file_order,fingerprint,event.message_id,id.to_string(),event.part])?;
             if inserted==0 {
-                let previous:String=tx.query_row("SELECT fingerprint FROM statistics_native_events
-                    WHERE session_id=$1 AND sequence=$2 AND kind=$3 AND origin=$4",
+                let (previous,version):(String,u64)=tx.query_row("SELECT fingerprint,metric_version FROM statistics_native_events
+                    WHERE session_id=$1 AND sequence=$2 AND kind=$3 AND origin=$4 AND part=$5",
+                    params![body.session_id,event.sequence,event.kind,event.origin,event.part],|r|Ok((r.get(0)?,r.get(1)?)))?;
+                if version==1 {
+                    if previous!=fingerprint {return Err(StoreError::Invalid("Native statistics fact changed after publication"));}
+                    continue;
+                }
+                let old_key:u64=tx.query_row("SELECT id FROM statistics_native_events
+                    WHERE session_id=$1 AND sequence=$2 AND kind=$3 AND origin=$4 AND part=0",
                     params![body.session_id,event.sequence,event.kind,event.origin],|r|r.get(0))?;
-                if previous!=fingerprint {return Err(StoreError::Invalid("Native statistics fact changed after publication"));}
-                continue;
+                let same_header:bool=tx.query_row("SELECT at_ms=$2 AND missing_files=$3
+                    AND tool_id IS NOT DISTINCT FROM $4 AND wait_id IS NOT DISTINCT FROM $5
+                    AND file_order=$6 AND message_id IS NOT DISTINCT FROM $7 FROM statistics_native_events WHERE id=$1",
+                    params![old_key,event.at_ms,event.missing_files,event.tool_id,event.wait_id,event.file_order,event.message_id],|r|r.get(0))?;
+                let count:u64=tx.query_row("SELECT COUNT(*) FROM statistics_native_files WHERE event_id=$1",[old_key],|r|r.get(0))?;
+                if !same_header || (count==0)!=event.files.is_empty() {
+                    return Err(StoreError::Invalid("Legacy statistics identity changed during measurement migration"));
+                }
+                if let Some(incoming)=event.files.first() {
+                    let old=file(&tx,old_key,0)?;
+                    let before=FileState::from_bytes(&old.before);
+                    let after=FileState::from_bytes(&old.after);
+                    let (added,removed)=if old.complete {before.delta(&after)} else {(0,0)};
+                    let expected=FileMeasurement {path:old.path,before_hash:before.identity(old.before_exists),
+                        after_hash:after.identity(old.after_exists),before_exists:old.before_exists,after_exists:old.after_exists,
+                        complete:old.complete,binary:before.binary||after.binary,added,removed};
+                    if incoming!=&expected {
+                        return Err(StoreError::Invalid("Legacy statistics measurement changed during migration"));
+                    }
+                }
+                // Upgrade the old retained capture in place. The original source
+                // is replayed locally, not uploaded again in a different encoding.
+                tx.execute("UPDATE statistics_native_events SET fingerprint=$6,metric_version=1
+                    WHERE session_id=$1 AND sequence=$2 AND kind=$3 AND origin=$4 AND part=$5",
+                    params![body.session_id,event.sequence,event.kind,event.origin,event.part,fingerprint])?;
             }
-            let key:u64=tx.query_row("SELECT id FROM statistics_native_events WHERE session_id=$1 AND sequence=$2 AND kind=$3 AND origin=$4",
-                params![body.session_id,event.sequence,event.kind,event.origin],|r|r.get(0))?;
+            let key:u64=tx.query_row("SELECT id FROM statistics_native_events WHERE session_id=$1 AND sequence=$2 AND kind=$3 AND origin=$4 AND part=$5",
+                params![body.session_id,event.sequence,event.kind,event.origin,event.part],|r|r.get(0))?;
+            if inserted==0 {
+                if !event.files.is_empty() {tx.execute("INSERT INTO statistics_native_replay VALUES($1) ON CONFLICT DO NOTHING",[key])?;}
+            }
             for (position,file) in event.files.iter().enumerate() {
-                tx.execute("INSERT INTO statistics_native_files VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
-                    params![key,position,file.path,file.before.as_slice(),file.after.as_slice(),file.before_exists,file.after_exists,file.complete])?;
+                tx.execute("INSERT INTO statistics_native_files(event_id,position,path,before_content,after_content,before_exists,after_exists,complete,
+                    before_hash,after_hash,added,removed,\"binary\") VALUES($1,$2,$3,''::bytea,''::bytea,$4,$5,$6,$7,$8,$9,$10,$11)
+                    ON CONFLICT(event_id,position) DO UPDATE SET before_content=excluded.before_content,after_content=excluded.after_content,
+                        before_hash=excluded.before_hash,after_hash=excluded.after_hash,added=excluded.added,removed=excluded.removed,\"binary\"=excluded.\"binary\"",
+                    params![key,position,file.path,file.before_exists,file.after_exists,file.complete,
+                        file.before_hash,file.after_hash,file.added,file.removed,file.binary])?;
             }
             if event.tool_id.is_some() {if let Some(message)=&event.message_id {messages.insert(message);}}
+        }
+        for summary in &body.summaries {
+            if !path_valid(&summary.path)||!fingerprint_valid(&summary.before_hash)||!fingerprint_valid(&summary.after_hash)
+                || summary.added>i64::MAX as u64||summary.removed>i64::MAX as u64
+                || (summary.binary||summary.before_hash==summary.after_hash)&&(summary.added!=0||summary.removed!=0) {
+                return Err(StoreError::Invalid("Invalid local file summary"));
+            }
+            for scope in super::statistics::scopes(&tx,id)? {
+                let saved:Option<FileSummary>=tx.query_row("SELECT revision::text,before_hash,after_hash,\"binary\",added,removed
+                    FROM statistics_local_file_summaries WHERE scope_kind=$1 AND scope_id=$2 AND runner_id=$3 AND path=$4 FOR UPDATE",
+                    params![scope.0,scope.1,runner.to_string(),summary.path],|row|Ok(FileSummary {
+                        path:summary.path.clone(),revision:row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
+                        before_hash:row.get(1)?,after_hash:row.get(2)?,binary:row.get(3)?,added:row.get(4)?,removed:row.get(5)?,
+                    })).optional()?;
+                if saved.as_ref().is_some_and(|saved|saved.revision==summary.revision&&saved!=summary) {
+                    return Err(StoreError::Invalid("Local file summary changed at the same revision"));
+                }
+                tx.execute("INSERT INTO statistics_local_file_summaries VALUES($1,$2,$3,$4,$5::numeric,$6,$7,$8,$9,$10)
+                    ON CONFLICT(scope_kind,scope_id,runner_id,path) DO UPDATE SET revision=excluded.revision,
+                    before_hash=excluded.before_hash,after_hash=excluded.after_hash,\"binary\"=excluded.\"binary\",
+                    added=excluded.added,removed=excluded.removed WHERE statistics_local_file_summaries.revision<excluded.revision",
+                    params![scope.0,scope.1,runner.to_string(),summary.path,summary.revision.to_string(),
+                        summary.before_hash,summary.after_hash,summary.binary,summary.added,summary.removed])?;
+                tx.execute("INSERT INTO statistics_file_work VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+                    params![scope.0,scope.1,summary.path])?;
+            }
         }
         for message in messages {
             // Only the latest archive owner of this exact native message can
@@ -100,7 +189,9 @@ impl Store {
             JOIN statistics_native_sessions s ON s.session_id=e.session_id WHERE s.command_id=$1",
             [id.to_string()],|r|r.get(0))?;
         let projected:u64=db.query_row("SELECT native_after FROM statistics_projection WHERE singleton",[],|r|r.get(0))?;
-        if projected<through {return Ok(NativeStatisticsPaths {ready:false,paths:vec![]});}
+        let replay:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM statistics_native_replay r
+            JOIN statistics_native_events e ON e.id=r.event_id WHERE e.command_id=$1)",[id.to_string()],|r|r.get(0))?;
+        if projected<through || replay {return Ok(NativeStatisticsPaths {ready:false,paths:vec![]});}
         let intents=super::statistics::scopes(&db,id)?.into_iter().filter(|(kind,_)|kind=="intent")
             .map(|(_,id)|id).collect::<Vec<_>>();
         let paths=db.prepare("SELECT DISTINCT f.path FROM statistics_files f
@@ -120,19 +211,27 @@ pub(super) fn file(tx:&Transaction<'_>,event:u64,position:usize)->Result<FileObs
             f.before_exists,f.after_exists,f.complete FROM statistics_native_files f
          JOIN statistics_native_events e ON e.id=f.event_id WHERE f.event_id=$1 AND f.position=$2",
         params![event,position],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)))?;
-    Ok(FileObservation {source_position:position,tool_id:format!("native/{event}"),path,before,after,at_ms:at,before_exists,after_exists,
+    let measurement=tx.query_row("SELECT before_hash,after_hash,added,removed,\"binary\" FROM statistics_native_files
+        WHERE event_id=$1 AND position=$2",params![event,position],|r| {
+            Ok(if let Some(before_hash)=r.get::<_,Option<String>>(0)? {Some(FileMeasurement {
+                path:path.clone(),before_hash,after_hash:r.get(1)?,
+                added:r.get(2)?,removed:r.get(3)?,binary:r.get(4)?,
+                before_exists,after_exists,complete,
+            })} else {None})
+        })?;
+    Ok(FileObservation {measurement,source_position:position,tool_id:format!("native/{event}"),path,before,after,at_ms:at,before_exists,after_exists,
         complete,reported_delta:None,reported_binary:false})
 }
 
 pub(super) fn consume(tx:&Transaction<'_>,changed:&mut std::collections::BTreeSet<(String,String)>)->Result<()> {
     let after:u64=tx.query_row("SELECT native_after FROM statistics_projection WHERE singleton",[],|r|r.get(0))?;
-    let events=tx.prepare("SELECT id,session_id,sequence,at_ms,kind,missing_files,tool_id,origin,wait_id,file_order,message_id,command_id FROM statistics_native_events
-        WHERE id>$1 ORDER BY id LIMIT 64")?
+    let events=tx.prepare("SELECT id,session_id,sequence,at_ms,kind,missing_files,tool_id,origin,wait_id,file_order,message_id,command_id,part FROM statistics_native_events
+        WHERE id>$1 OR id IN (SELECT event_id FROM statistics_native_replay) ORDER BY id LIMIT 64")?
         .query_map([after],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,NativeStatisticEvent {
             sequence:r.get(2)?,at_ms:r.get(3)?,kind:r.get(4)?,missing_files:r.get(5)?,tool_id:r.get(6)?,origin:r.get(7)?,wait_id:r.get(8)?,
             file_order:r.get(9)?,message_id:r.get(10)?,files:vec![],
-        },r.get::<_,String>(11)?)))?.collect::<pg::Result<Vec<_>>>()?;
-    for (id,session,event,owner) in events {
+        },r.get::<_,String>(11)?,r.get::<_,u64>(12)?)))?.collect::<pg::Result<Vec<_>>>()?;
+    for (id,session,event,owner,part) in events {
         let commands=tx.prepare("SELECT command_id,parent_session_id FROM statistics_native_sessions
             WHERE session_id=$1 AND command_id=$2")?
             .query_map(params![session,owner],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?)))?
@@ -148,7 +247,8 @@ pub(super) fn consume(tx:&Transaction<'_>,changed:&mut std::collections::BTreeSe
         if event.missing_files && event.kind!="intent.final" && commands.iter().all(|(_,parent)|parent.is_none()) {
             observation.count("coverage","tools_without_file_measurements","",1);
         }
-        let positions=tx.prepare("SELECT position FROM statistics_native_files WHERE event_id=$1 ORDER BY position")?
+        let positions=tx.prepare("SELECT f.position FROM statistics_native_files f JOIN statistics_native_events e ON e.id=f.event_id
+            WHERE f.event_id=$1 AND (e.metric_version=0 OR f.position=0) ORDER BY f.position")?
             .query_map([id],|r|r.get::<_,u64>(0))?.collect::<pg::Result<Vec<_>>>()?;
         let files=positions.into_iter().map(|position|file(tx,id,position as usize)).collect::<Result<Vec<_>>>()?;
         if matches!(event.kind.as_str(),"session.file.boundary"|"session.tool.success"|"session.tool.failed"|
@@ -171,12 +271,26 @@ pub(super) fn consume(tx:&Transaction<'_>,changed:&mut std::collections::BTreeSe
             scopes.extend(super::statistics::scopes(tx,command.parse().map_err(|_|StoreError::Internal)?)?);
         }
         for scope in scopes {
-            let source=format!("native/{session}/{}/{}/{}",event.kind,event.sequence,event.origin);
+            let mut source=format!("native/{session}/{}/{}/{}",event.kind,event.sequence,event.origin);
+            if part>0 {source.push_str(&format!("/part/{part}"));}
+            let mut observation=observation.clone();
+            if id<=after && part==0 {
+                observation.intervals=tx.prepare("SELECT i.kind,i.start_ms,i.end_ms FROM statistics_intervals i
+                    JOIN statistics_sources s ON s.id=i.source_id WHERE s.scope_kind=$1 AND s.scope_id=$2 AND s.source=$3 ORDER BY i.position")?
+                    .query_map(params![scope.0,scope.1,source],|r|Ok(Interval {kind:r.get(0)?,start:r.get(1)?,end:r.get(2)?}))?
+                    .collect::<pg::Result<Vec<_>>>()?;
+            }
             if super::statistics::replace(tx,&scope,&source,event.file_order.max(id),0,&observation)? {
                 super::statistics::replace_files(tx,&scope,&source,None,Some(id),&files)?;
                 changed.insert(scope);
             }
         }
+        // Old multi-file captures remain readable until their projection links
+        // have been replaced in this same transaction. Never leave a window
+        // where a queued net calculation references already deleted content.
+        tx.execute("DELETE FROM statistics_native_files f WHERE f.event_id=$1 AND f.position>0
+            AND EXISTS(SELECT 1 FROM statistics_native_events e WHERE e.id=f.event_id AND e.metric_version=1)
+            AND NOT EXISTS(SELECT 1 FROM statistics_files p WHERE p.native_event_id=f.event_id AND p.position=f.position)",[id])?;
         tx.execute("INSERT INTO statistics_native_activity(session_id,sequence,kind,since_ms,executing,command_id,observed_through)
             VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(session_id)
             DO UPDATE SET sequence=excluded.sequence,kind=excluded.kind,since_ms=excluded.since_ms,
@@ -186,7 +300,8 @@ pub(super) fn consume(tx:&Transaction<'_>,changed:&mut std::collections::BTreeSe
         for wait in state.waits {
             tx.execute("INSERT INTO statistics_native_waits VALUES($1,$2)",params![session,wait])?;
         }
-        tx.execute("UPDATE statistics_projection SET native_after=$1 WHERE singleton",[id])?;
+        tx.execute("UPDATE statistics_projection SET native_after=GREATEST(native_after,$1) WHERE singleton",[id])?;
+        tx.execute("DELETE FROM statistics_native_replay WHERE event_id=$1",[id])?;
     }
     let active=tx.prepare("SELECT a.session_id,a.kind,a.since_ms,a.command_id,a.observed_through FROM statistics_native_activity a
         WHERE (a.kind IS NOT NULL OR EXISTS(SELECT 1 FROM statistics_sources s WHERE s.source='native/open/'||a.session_id))
@@ -218,6 +333,26 @@ pub(super) fn consume(tx:&Transaction<'_>,changed:&mut std::collections::BTreeSe
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    #[test]
+    fn stateless_statistics_measurements_validate_presence_binary_counts_and_compact_identities() {
+        let before=FileState::from_bytes(b"");
+        let after=FileState::from_bytes(b"added\n");
+        let valid=FileMeasurement {path:"src/a.rs".into(),before_hash:before.identity(false),after_hash:after.identity(true),
+            before_exists:false,after_exists:true,complete:true,binary:false,added:1,removed:0};
+        assert!(measurement_valid(&valid));
+        let mut invalid=valid.clone();
+        invalid.before_exists=true;
+        assert!(!measurement_valid(&invalid));
+        invalid=valid.clone();invalid.binary=true;
+        assert!(!measurement_valid(&invalid));
+        invalid=valid.clone();invalid.complete=false;
+        assert!(!measurement_valid(&invalid));
+        invalid=valid.clone();invalid.path="../outside".into();
+        assert!(!measurement_valid(&invalid));
+        invalid=valid.clone();invalid.before_hash=format!("0:{}","1".repeat(64));
+        assert!(!measurement_valid(&invalid));
+    }
     #[test]
     fn stateless_statistics_native_sources_have_relational_ownership_and_bounded_archive_invalidation() {
         let schema=include_str!("../../postgres/153_statistics.sql");

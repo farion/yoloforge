@@ -9,6 +9,8 @@ pub struct NativeStatisticFile {
     pub path: String,
     pub before: Vec<u8>,
     pub after: Vec<u8>,
+    #[serde(default)]
+    pub states:Option<(crate::statistics_measurements::FileState,crate::statistics_measurements::FileState)>,
     #[serde(default="present")]
     pub before_exists:bool,
     #[serde(default="present")]
@@ -53,15 +55,21 @@ impl NativeStatisticEvent {
         let mut missing_files=capture["missing"].as_bool().unwrap_or(false);
         if let Some(entries)=capture["files"].as_array() {
             for entry in entries {
-                let file=(||Some(NativeStatisticFile {
+                let file=(|| {
+                    let states=if entry["states"].is_null() {None} else {Some(serde_json::from_value(entry["states"].clone()).ok()?)};
+                    let (before,after)=if states.is_some() {(vec![],vec![])} else {
+                        (decode_hex(entry["before"].as_str()?)?,decode_hex(entry["after"].as_str()?)?)
+                    };
+                    Some(NativeStatisticFile {
                     path:entry["path"].as_str()?.to_owned(),
-                    before:decode_hex(entry["before"].as_str()?)?,
-                    after:decode_hex(entry["after"].as_str()?)?,
+                    before,after,states,
                     before_exists:entry["before_exists"].as_bool().unwrap_or(true),
                     after_exists:entry["after_exists"].as_bool().unwrap_or(true),
                     complete:entry["complete"].as_bool().unwrap_or(true),
-                }))();
-                if let Some(file)=file {files.push(file);} else {missing_files=true;}
+                })})();
+                if let Some(file)=file {
+                    files.push(file);
+                } else {missing_files=true;}
             }
         }
         Some(Self {sequence,at_ms:at as u64,kind:kind.into(),origin:String::new(),
@@ -75,6 +83,13 @@ impl NativeStatisticEvent {
 
     pub fn observations(&self)->Vec<FileObservation> {
         self.files.iter().enumerate().map(|(position,file)|FileObservation {
+            measurement:file.states.as_ref().map(|(before,after)| {
+                let (added,removed)=if file.complete {before.delta(after)} else {(0,0)};
+                crate::statistics_measurements::FileMeasurement {path:file.path.clone(),
+                    before_hash:before.identity(file.before_exists),after_hash:after.identity(file.after_exists),
+                    before_exists:file.before_exists,after_exists:file.after_exists,complete:file.complete,
+                    binary:before.binary||after.binary,added,removed}
+            }),
             source_position:position,tool_id:format!("native/{}",self.sequence),path:file.path.clone(),
             before:file.before.clone(),after:file.after.clone(),at_ms:self.at_ms,
             before_exists:file.before_exists,after_exists:file.after_exists,
@@ -207,7 +222,7 @@ mod tests {
             (3,"intent.final",b"user\n".as_slice(),b"user\nfinal\n".as_slice()),
         ] {
             let mut fact=event(sequence,sequence,kind);
-            fact.files.push(NativeStatisticFile {path:"src/lib.rs".into(),before:before.into(),after:after.into(),
+            fact.files.push(NativeStatisticFile {states:None,path:"src/lib.rs".into(),before:before.into(),after:after.into(),
                 before_exists:true,after_exists:true,complete:true});
             for file in fact.observations() {ledger.record(&file.path,&file.before,&file.after);}
         }

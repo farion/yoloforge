@@ -184,7 +184,7 @@ pub(super) fn command(
 ) -> Result<RunnerCommand> {
     let value=super::command_storage::load(tx,id)?;
     if super::input_purges::requested(tx, value.session_root())? {
-        return Err(StoreError::WorkConflict);
+        return Err(StoreError::WorkBusy("Command inputs are being purged; reconcile the session before publishing work"));
     }
     let owner = stream(tx, value.stream_id)?;
     if value.runner_id != runner
@@ -192,9 +192,66 @@ pub(super) fn command(
         || value.ownership_epoch != epoch
         || owner.ownership_epoch != epoch
     {
-        return Err(StoreError::WorkConflict);
+        return Err(StoreError::WorkOwnership("Command or stream ownership changed; wait for the current runner assignment and epoch"));
     }
     Ok(value)
+}
+
+// An ACK receipt deduplicates admission; it is not a permanent state snapshot.
+// In particular, returning its old Accepted state after completion makes a
+// recovering Runner publish start/progress forever against a terminal command.
+fn acknowledgement_needs_admission(applied:bool,state:CommandState)->Result<bool> {
+    if applied&&state==CommandState::Pending {
+        return Err(StoreError::WorkState("An admitted command returned to pending; Factory lifecycle reconciliation is required"));
+    }
+    Ok(!applied&&state==CommandState::Pending)
+}
+
+fn require_agent_observation(kind: CommandKind, state: CommandState, phase: AgentPhase) -> Result<()> {
+    if kind != CommandKind::RunAgent {
+        return Err(StoreError::WorkState("Agent progress was sent for a non-agent command; do not retry this transition"));
+    }
+    match state {
+        CommandState::Pending => return Err(StoreError::WorkState("Agent command is pending; acknowledge admission before publishing progress")),
+        CommandState::Succeeded => return Err(StoreError::WorkState("Agent command already succeeded; reconcile its completed result through ACK")),
+        CommandState::Failed => return Err(StoreError::WorkState("Agent command already failed; reconcile its completed result through ACK")),
+        CommandState::Accepted => {},
+    }
+    if matches!(phase, AgentPhase::Succeeded | AgentPhase::Failed | AgentPhase::Interrupted) {
+        return Err(StoreError::WorkState("Terminal agent phases must use result delivery, not progress observation"));
+    }
+    Ok(())
+}
+
+#[test]
+fn stateless_agent_observation_conflicts_name_the_rejected_transition() {
+    assert!(require_agent_observation(CommandKind::RunAgent, CommandState::Accepted, AgentPhase::Running).is_ok());
+    for (state, expected) in [(CommandState::Pending,"pending"),
+        (CommandState::Succeeded,"already succeeded"),(CommandState::Failed,"already failed")] {
+        assert!(matches!(require_agent_observation(CommandKind::RunAgent,state,AgentPhase::Starting),
+            Err(StoreError::WorkState(reason)) if reason.contains(expected)));
+    }
+    for phase in [AgentPhase::Succeeded, AgentPhase::Failed, AgentPhase::Interrupted] {
+        assert!(matches!(require_agent_observation(CommandKind::RunAgent,CommandState::Accepted,phase),
+            Err(StoreError::WorkState(reason)) if reason.contains("result delivery")));
+    }
+    assert!(matches!(require_agent_observation(CommandKind::PrepareWorkspace,CommandState::Accepted,AgentPhase::Starting),
+        Err(StoreError::WorkState(reason)) if reason.contains("non-agent")));
+}
+
+#[test]
+fn stateless_ack_replay_returns_current_completion_and_never_resurrects_cached_progress() {
+    for state in [CommandState::Accepted, CommandState::Succeeded, CommandState::Failed] {
+        assert!(!acknowledgement_needs_admission(true,state).unwrap());
+        assert!(!acknowledgement_needs_admission(false,state).unwrap());
+    }
+    assert!(acknowledgement_needs_admission(false,CommandState::Pending).unwrap());
+    assert!(acknowledgement_needs_admission(true,CommandState::Pending).is_err());
+    let body=AckCommand {request_id:RequestId::new(),ownership_epoch:1};
+    let fingerprint=super::mutation::fingerprint("command.ack/runner/command",&body).unwrap();
+    assert_ne!(fingerprint,super::mutation::fingerprint("command.ack/runner/other",&body).unwrap());
+    assert_ne!(fingerprint,super::mutation::fingerprint("command.ack/runner/command",
+        &AckCommand {ownership_epoch:2,..body}).unwrap());
 }
 pub(super) fn save_command(tx: &Transaction<'_>, value: &RunnerCommand, state: &str) -> Result<()> {
     if super::command_storage::state_name(value.state)!=state {return Err(StoreError::WorkConflict);}
@@ -321,15 +378,13 @@ impl Store {
             tx.commit()?;
             return Ok(value);
         }
-        if value.kind != CommandKind::RunAgent
-            || value.state != CommandState::Accepted
-            || matches!(
-                body.progress.phase,
-                AgentPhase::Succeeded | AgentPhase::Failed | AgentPhase::Interrupted
-            )
-        {
-            return Err(StoreError::WorkConflict);
+        if matches!(value.state, CommandState::Succeeded | CommandState::Failed)
+            && value.agent_progress.as_ref() == Some(&body.progress) && body.recovery.is_none() {
+            // A response lost after an accepted observation is not new work.
+            tx.commit()?;
+            return Ok(value);
         }
+        require_agent_observation(value.kind, value.state, body.progress.phase)?;
         let recovery=body.recovery.map(|a|serde_json::to_value(a).expect("unit action enum")
             .as_str().expect("action string").to_owned());
         let old:Option<String>=tx.query_row("SELECT action FROM command_recovery_actions WHERE command_id=$1",
@@ -343,13 +398,16 @@ impl Store {
         }
         if body.progress.phase == AgentPhase::Starting && body.progress.summary == AGENT_START_GRANT
         {
+            if super::controls::holds_execution(super::controls::load(&tx,value.stream_id)?.map(|control|control.state)) {
+                return Err(StoreError::WorkBusy("Agent start is held by a stream control; reconcile the pause before requesting a start grant"));
+            }
             if !super::agent_policy::permitted(&tx,&value)? {
                 super::agent_policy::stop(&tx,&value)?;
                 tx.commit()?;
                 return Err(StoreError::Invalid("Agentenstart ohne freigegebenen auftragsbezogenen Auslöser gesperrt"));
             }
             if super::tasks::deletion_stop_requested(&tx, id)? {
-                return Err(StoreError::WorkConflict);
+                return Err(StoreError::WorkBusy("Intent deletion is stopping this command; wait for its stop reconciliation"));
             }
             if value.agent_progress.is_none() || factory_protocol::directs::startup_step(value.agent_progress.as_ref()).is_some() {
                 super::checkpoints::pin_native_start(&tx, &value)?;
@@ -1181,13 +1239,13 @@ impl Store {
         id: CommandId,
         body: AckCommand,
     ) -> Result<RunnerCommand> {
-        self.mutate(
+        self.mutate_current(
             body.request_id,
             &format!("command.ack/{runner}/{id}"),
             &body,
-            |tx| {
+            |tx,applied| {
                 let mut value = command(tx, id, runner, body.ownership_epoch)?;
-                if value.state == CommandState::Pending {
+                if acknowledgement_needs_admission(applied,value.state)? {
                     if let Some(spec) = value.agent_spec.as_ref().filter(|spec|
                         spec.profile.provider_id == factory_protocol::models::CLAUDE_AGENT_ACCESS) {
                         if !super::models::claude_model_ready(tx, runner, &spec.profile.model_id)? {
@@ -1231,7 +1289,7 @@ impl Store {
                     if is_implementer(&value) || uses_factory_session_slot(value.kind, value.agent_spec.as_ref().map(|a| (a.role.as_str(), a.read_only))) {
                         let owner=stream(tx,value.stream_id)?;
                         if !super::scheduler::capacity_available(tx, owner.project_id, Some(owner.id))? {
-                            return Err(StoreError::WorkConflict);
+                            return Err(StoreError::WorkBusy("Factory session capacity is occupied; admission will be retried after a slot is released"));
                         }
                     }
                     value.state = CommandState::Accepted;
@@ -1316,16 +1374,16 @@ impl Store {
                     return Ok(value);
                 }
                 if value.state != CommandState::Accepted {
-                    return Err(StoreError::WorkConflict);
+                    return Err(StoreError::WorkState("Result delivery requires an accepted command; reconcile current command state through ACK"));
                 }
                 if super::termination::active(tx, value.stream_id)? {
-                    return Err(StoreError::WorkConflict);
+                    return Err(StoreError::WorkBusy("Result delivery waits for runtime termination reconciliation"));
                 }
                 if super::controls::load(tx, value.stream_id)?.is_some_and(|c| {
                     c.state != PauseState::Released
                         && (c.proof.is_some() || c.state == PauseState::ResumeRequested)
                 }) {
-                    return Err(StoreError::WorkConflict);
+                    return Err(StoreError::WorkBusy("Result delivery waits for the current pause or resume observation"));
                 }
                 let lost_session = worker_session_lost(&Some(result.clone()));
                 if lost_session {
@@ -1337,7 +1395,7 @@ impl Store {
                     super::session_prompt_queue::seal_lost_source(tx, id)?;
                 }
                 if super::compaction::latest(tx, id)?.is_some_and(|v| !v.state.terminal()) {
-                    return Err(StoreError::WorkConflict);
+                    return Err(StoreError::WorkBusy("Result delivery waits for the active compaction to finish"));
                 }
                 super::session_prompt_queue::require_drained(tx, id)?;
                 let ok = match (&value.kind, &result) {

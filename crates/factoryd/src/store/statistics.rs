@@ -368,8 +368,10 @@ pub(super) fn replace_files(tx:&Transaction<'_>,scope:&(String,String),source:&s
         let binary=file.binary();
         tx.execute("INSERT INTO statistics_files VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
             params![id,file.source_position,sequence,file.path,file_type(&file.path,binary),binary,
-                file.complete.then(||format!("{}:{:x}",u8::from(file.before_exists),Sha256::digest(&file.before))),
-                file.complete.then(||format!("{}:{:x}",u8::from(file.after_exists),Sha256::digest(&file.after))),
+                file.complete.then(||file.measurement.as_ref().map_or_else(
+                    ||format!("{}:{:x}",u8::from(file.before_exists),Sha256::digest(&file.before)),|m|m.before_hash.clone())),
+                file.complete.then(||file.measurement.as_ref().map_or_else(
+                    ||format!("{}:{:x}",u8::from(file.after_exists),Sha256::digest(&file.after)),|m|m.after_hash.clone())),
                 file.at_ms,native,file.changed()])?;
     }
     for path in paths {
@@ -386,7 +388,7 @@ fn summarize_file(tx:&Transaction<'_>,scope:&(String,String),path:&str)->Result<
             COALESCE(e.kind='intent.final',false),f.change_observed
          FROM statistics_files f JOIN statistics_sources s ON s.id=f.source_id
          LEFT JOIN statistics_native_events e ON e.id=f.native_event_id
-        WHERE s.scope_kind=$1 AND s.scope_id=$2 AND f.path=$3 ORDER BY f.at_ms,s.source_order,f.position")?
+        WHERE s.scope_kind=$1 AND s.scope_id=$2 AND f.path=$3 ORDER BY f.at_ms,s.source_order,e.sequence,e.part,f.position")?
         .query_map(params![scope.0,scope.1,path],|r|Ok(File {sequence:r.get(0)?,position:r.get::<_,u64>(1)? as usize,
              path:r.get(2)?,ty:r.get(3)?,binary:r.get(4)?,before:r.get(5)?,after:r.get(6)?,native:r.get(7)?,
              final_boundary:r.get(8)?,change_observed:r.get(9)?}))?
@@ -417,7 +419,11 @@ fn summarize_file(tx:&Transaction<'_>,scope:&(String,String),path:&str)->Result<
             replace(tx,scope,&format!("file/{path}"),0,0,&observation)?;
             return Ok(());
         }
-        let binary=first.binary||last.binary;
+        let local_summary:Option<(bool,u64,u64)>=tx.query_row("SELECT \"binary\",added,removed FROM statistics_local_file_summaries
+            WHERE scope_kind=$1 AND scope_id=$2 AND path=$3 AND before_hash=$4 AND after_hash=$5
+            ORDER BY revision DESC,runner_id LIMIT 1",params![scope.0,scope.1,path,first.before,last.after],
+            |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+        let binary=local_summary.as_ref().map_or(first.binary||last.binary,|summary|summary.0);
         let ty=file_type(&first.path,binary);
         let changed=first.before!=last.after;
         for dimension in ["",ty.as_str()] {observation.count("files","net_files",dimension,u64::from(changed));}
@@ -432,9 +438,21 @@ fn summarize_file(tx:&Transaction<'_>,scope:&(String,String),path:&str)->Result<
             let message=messages.remove(&sequence).ok_or(StoreError::Internal)?;
             file_observations(&message,None).get(file.position).cloned().ok_or(StoreError::Internal)
         };
-        let initial=load(first)?;
-        let final_file=load(last)?;
-        let net=FileObservation {source_position:0,tool_id:String::new(),path:first.path.clone(),before:initial.before,after:final_file.after,at_ms:0,
+         let initial=load(first)?;
+         let final_file=load(last)?;
+         if initial.measurement.is_some() || final_file.measurement.is_some() {
+             if let Some((_,added,removed))=local_summary {
+                 for dimension in ["",ty.as_str()] {
+                     observation.count("files","net_added",dimension,added);
+                     observation.count("files","net_removed",dimension,removed);
+                 }
+             } else {
+                 observation.count("coverage","files_without_contiguous_baseline","",1);
+             }
+             replace(tx,scope,&format!("file/{path}"),0,0,&observation)?;
+             return Ok(());
+         }
+         let net=FileObservation {measurement:None,source_position:0,tool_id:String::new(),path:first.path.clone(),before:initial.before,after:final_file.after,at_ms:0,
             before_exists:initial.before_exists,after_exists:final_file.after_exists,
             complete:true,reported_delta:None,reported_binary:false};
         let (added,removed)=net.delta();

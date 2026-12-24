@@ -28,9 +28,12 @@ pub enum StoreError {
     Internal,
     UsageEvaluation(String),
     WorkConflict,
+    WorkState(&'static str),
+    WorkBusy(&'static str),
+    WorkOwnership(&'static str),
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 171;
+pub const SCHEMA_VERSION: u32 = 172;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -759,6 +762,13 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=171")?;
             version=171;
         }
+        if version == 171 {
+            // Version 168 also shipped statistics measurements on another branch.
+            // Install them idempotently after preserving all existing migrations.
+            tx.execute_batch(include_str!("../postgres/168_statistics_measurements.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=172")?;
+            version=172;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         intent_state::ensure_contract(&tx)
             .map_err(|error|anyhow::anyhow!("Current Intent state contract installation failed: {error:?}"))?;
@@ -821,6 +831,23 @@ impl Store {
         change: impl FnOnce(&Transaction<'_>) -> Result<T>,
     ) -> Result<T> {
         self.mutate_with_legacy(id, operation, body, None, change)
+    }
+
+    /// Receipt-backed admission with a current-state response. Replays validate
+    /// the request header but never reconstruct a historical response document.
+    fn mutate_current<T:Serialize>(&self,id:RequestId,operation:&str,body:&impl Serialize,
+        current:impl FnOnce(&Transaction<'_>,bool)->Result<T>)->Result<T> {
+        let fingerprint=mutation::fingerprint(operation,body)?;
+        let mut db=self.0.get().map_err(|_|StoreError::Internal)?;
+        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let applied=structured_storage::request_receipt_applied(&tx,id,&fingerprint,None)?;
+        let response=current(&tx,applied)?;
+        if !applied {
+            structured_storage::insert_request_receipt(&tx,id,&fingerprint,
+                &serde_json::to_value(&response)?,Some(std::any::type_name::<T>()))?;
+        }
+        tx.commit()?;
+        Ok(response)
     }
 
     fn mutate_with_legacy<T: Serialize + DeserializeOwned, B: Serialize>(

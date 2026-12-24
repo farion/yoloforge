@@ -77,6 +77,19 @@ pub(super) fn query(db: &Connection,suffix: &str,values: impl pg::Params) -> Res
 pub(super) fn load(tx: &Transaction<'_>, id: StreamId) -> Result<Option<StreamControl>> {
     Ok(query(tx,"WHERE stream_id=$1",[id.to_string()])?.pop())
 }
+pub(super) fn holds_execution(state:Option<PauseState>)->bool {
+    state.is_some_and(|state|state!=PauseState::Released)
+}
+
+#[test]
+fn stateless_pause_fences_native_start_and_git_only_publication_without_releasing_ownership() {
+    assert!(!holds_execution(None));
+    assert!(!holds_execution(Some(PauseState::Released)));
+    for state in [PauseState::Requested,PauseState::HeldBeforeExecution,PauseState::InterruptUnverified,
+        PauseState::SessionInterrupted,PauseState::Frozen,PauseState::ResumeRequested] {
+        assert!(holds_execution(Some(state)));
+    }
+}
 
 fn write(tx: &Transaction<'_>,control: &StreamControl) -> Result<()> {
     tx.execute("INSERT INTO controls(stream_id,request_id,command_id,action,state,summary,previous_status,
@@ -348,14 +361,14 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let command = super::work::command(&tx, id, runner, body.ownership_epoch)?;
         if super::termination::active(&tx, command.stream_id)? {
-            return Err(StoreError::WorkConflict);
+            return Err(StoreError::WorkBusy("Runtime termination supersedes this pause observation; reconcile termination first"));
         }
         let mut control = load(&tx, command.stream_id)?.ok_or(StoreError::WorkConflict)?;
         if control.request_id != body.control_request
             || control.command_id != Some(id)
             || command.state != CommandState::Accepted
         {
-            return Err(StoreError::WorkConflict);
+            return Err(StoreError::WorkOwnership("Control observation was superseded or its command assignment changed; reload the current control"));
         }
         // A lost thaw response is replayable, but cannot reopen a released control.
         if control.state == PauseState::Released {

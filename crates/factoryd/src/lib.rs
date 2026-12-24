@@ -487,7 +487,8 @@ pub fn router_with_shutdown(
         .route("/v1/runners/{runner}/commands/{id}/archive-order",post(archive_routes::report_order))
         .route("/v1/commands/{id}/subagent-assets/{hash}/{offset}", get(archive_routes::subagent_asset_chunk))
         .route("/v1/runners/{runner}/commands/{id}/statistics-source", axum::routing::put(archive_routes::statistics_source)
-            .get(archive_routes::statistics_paths))
+            .get(archive_routes::statistics_paths)
+            .layer(axum::extract::DefaultBodyLimit::max(factory_protocol::statistics::IMPORT_BYTES)))
         .route("/v1/runners/{runner}/commands/{id}/subagent-scan", axum::routing::put(archive_routes::scan_subagent)
             .layer(axum::extract::DefaultBodyLimit::max(9 * 1024 * 1024)))
         .route("/v1/runners/{runner}/commands/{id}/subagent-assets", axum::routing::put(archive_routes::write_subagent_asset)
@@ -1590,6 +1591,14 @@ fn db_error(error: StoreError, request_id: RequestId) -> Response {
             "Stream assignment or command state conflict",
             None,
         ),
+        StoreError::WorkState(reason) => (
+            StatusCode::CONFLICT,
+            ErrorCode::WorkTransitionRejected,
+            reason,
+            None,
+        ),
+        StoreError::WorkBusy(reason) => (StatusCode::CONFLICT,ErrorCode::WorkBusy,reason,None),
+        StoreError::WorkOwnership(reason) => (StatusCode::CONFLICT,ErrorCode::WorkOwnershipChanged,reason,None),
     };
     (
         status,

@@ -70,6 +70,7 @@ pub enum ClientError {
         status: StatusCode,
         code: Option<ErrorCode>,
         current_revision: Option<Revision>,
+        detail: Option<String>,
     },
     InvalidResponse,
 }
@@ -86,15 +87,66 @@ impl fmt::Display for ClientError {
                 status,
                 code,
                 current_revision,
-            } => write!(
-                f,
-                "Factory HTTP {status} ({code:?}); aktuelle Revision: {current_revision:?}"
-            ),
+                detail,
+            } => {
+                write!(f, "Factory HTTP {status} ({code:?}); aktuelle Revision: {current_revision:?}")?;
+                if let Some(detail) = detail { write!(f, "; {detail}")?; }
+                Ok(())
+            },
             Self::InvalidResponse => write!(f, "Ungueltige Factory-Antwort"),
         }
     }
 }
 impl std::error::Error for ClientError {}
+
+fn http_failure_detail(path: &str, error: Option<&ApiError>) -> String {
+    // Never log a URL's query, userinfo, request body or authorization headers.
+    // Keep diagnostics within a RunnerIssue even for a malformed peer reply.
+    let detail = match error {
+        Some(error) => format!("{path}: {}", error.message),
+        None => format!("{path}: HTTP response contains no structured Factory error"),
+    };
+    if detail.len() <= 3072 { return detail; }
+    let mut end = 3069;
+    while !detail.is_char_boundary(end) { end -= 1; }
+    format!("{}…", &detail[..end])
+}
+
+#[tokio::test]
+async fn http_rejection_preserves_the_operation_and_server_reason_without_request_secrets() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/runners/runner/commands/command/observe?private=not-for-logs",
+        listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut request = [0; 4096];
+        stream.read(&mut request).unwrap();
+        let body = serde_json::to_string(&ApiError {
+            code: ErrorCode::WorkConflict,
+            message: "Command is already succeeded; reconcile current command state".into(),
+            request_id: RequestId::new(), current_revision: None,
+        }).unwrap();
+        write!(stream, "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    });
+    let response = reqwest::Client::new().post(url).bearer_auth("private-token")
+        .body("private-request-body").send().await;
+    let error = FactoryClient::decode::<serde_json::Value>(response).await.unwrap_err();
+    assert!(matches!(error, ClientError::Http { code: Some(ErrorCode::WorkConflict), .. }));
+    let text = error.to_string();
+    assert!(text.contains("/commands/command/observe"));
+    assert!(text.contains("Command is already succeeded"));
+    for secret in ["not-for-logs", "private-token", "private-request-body", "?private="] {
+        assert!(!text.contains(secret));
+    }
+    let large = ApiError { code: ErrorCode::WorkConflict, message: "界".repeat(4096),
+        request_id: RequestId::new(), current_revision: None };
+    let bounded = http_failure_detail("/operation", Some(&large));
+    assert!(bounded.len() <= 3072);
+    assert!(bounded.ends_with('…'));
+    server.join().unwrap();
+}
 
 fn runner_error_code(path: &str, error: ApiError) -> ErrorCode {
     // Older factories used the resource-not-found code for an absent runner
@@ -762,6 +814,7 @@ impl FactoryClient {
                     status,
                     code: api.as_ref().map(|e| e.code.clone()),
                     current_revision: api.as_ref().and_then(|e| e.current_revision),
+                    detail: api.as_ref().map(|e| e.message.clone()),
                 },
                 message: api.map(|e| e.message),
             });
@@ -1527,8 +1580,24 @@ impl FactoryClient {
     pub async fn report_native_statistics(&self, command:&RunnerCommand, registration:RegistrationId,
         body:&crate::statistics::ReportNativeStatistics)->Result<bool,ClientError> {
         let (runner,id)=(command.runner_id,command.id);
-        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/statistics-source",self.base))
-            .header(RUNNER_HEADER,registration.to_string()).json(body).send().await).await
+        let mut pending=body.pages().map_err(|_|ClientError::InvalidResponse)?;
+        pending.reverse();
+        while let Some(page)=pending.pop() {
+            let bytes=serde_json::to_vec(&page).map_err(|_|ClientError::InvalidResponse)?;
+            let result=Self::decode::<bool>(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/statistics-source",self.base))
+                .header(RUNNER_HEADER,registration.to_string()).header(header::CONTENT_TYPE,"application/json")
+                .body(bytes).send().await).await;
+            match result {
+                Ok(true)=>{},
+                Ok(false)=>return Ok(false),
+                Err(error @ ClientError::Http {status:StatusCode::PAYLOAD_TOO_LARGE,..})=>{
+                    if let Some((left,right))=page.split() {pending.push(right);pending.push(left);}
+                    else {return Err(error);}
+                },
+                Err(error)=>return Err(error),
+            }
+        }
+        Ok(true)
     }
     pub async fn native_statistics_paths(&self,command:&RunnerCommand,registration:RegistrationId,after:&str)
         ->Result<crate::statistics::NativeStatisticsPaths,ClientError> {
@@ -2220,11 +2289,13 @@ impl FactoryClient {
             let path = response.url().path().to_owned();
             let error = response.json::<ApiError>().await.ok();
             let current_revision = error.as_ref().and_then(|e| e.current_revision);
+            let detail = Some(http_failure_detail(&path, error.as_ref()));
             let code = error.map(|e| runner_error_code(&path, e));
             return Err(ClientError::Http {
                 status,
                 code,
                 current_revision,
+                detail,
             });
         }
         // A lost response body is still a transport failure, even after the
@@ -2369,7 +2440,7 @@ impl FactoryClient {
         let response = self.http.delete(format!("{}/v1/runners/{id}/registrations/{registration}", self.base))
             .timeout(Duration::from_secs(2)).send().await.map_err(|_| ClientError::Transport)?;
         let status = response.status();
-        if status.is_success() { Ok(()) } else { Err(ClientError::Http { status, code: None, current_revision: None }) }
+        if status.is_success() { Ok(()) } else { Err(ClientError::Http { status, code: None, current_revision: None, detail: None }) }
     }
     pub async fn heartbeat(
         &self,
@@ -2389,9 +2460,9 @@ impl FactoryClient {
             // Legacy heartbeat endpoints may omit the structured lease error.
             // Keep this compatibility local: a bare 404 from a command, bundle
             // or event route must never restart registration and cancel sync.
-            ClientError::Http { status: StatusCode::NOT_FOUND, code: None, current_revision } =>
+            ClientError::Http { status: StatusCode::NOT_FOUND, code: None, current_revision, detail } =>
                 ClientError::Http { status: StatusCode::NOT_FOUND,
-                    code: Some(ErrorCode::RegistrationExpired), current_revision },
+                    code: Some(ErrorCode::RegistrationExpired), current_revision, detail },
             error => error,
         });
         if result.is_ok() { self.record_ping(started); }

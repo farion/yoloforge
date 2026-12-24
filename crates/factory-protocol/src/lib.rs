@@ -1549,6 +1549,9 @@ pub enum ErrorCode {
     RequestConflict,
     Internal,
     WorkConflict,
+    WorkBusy,
+    WorkOwnershipChanged,
+    WorkTransitionRejected,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

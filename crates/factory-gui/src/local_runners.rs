@@ -1272,7 +1272,7 @@ mod tests {
     #[test]
     fn runner_confirmation_distinguishes_factory_retries_from_real_failures() {
         fn response(code: u16) -> anyhow::Error {
-            ClientError::Http { status: code.try_into().unwrap(), code: None, current_revision: None }.into()
+            ClientError::Http { status: code.try_into().unwrap(), code: None, current_revision: None, detail: None }.into()
         }
 
         for error in [ClientError::Transport.into(), ClientError::RequestTimeout.into(),

@@ -309,6 +309,7 @@ pub fn file_type(path: &str, binary: bool) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileObservation {
+    pub measurement:Option<crate::statistics_measurements::FileMeasurement>,
     pub source_position:usize,
     pub tool_id: String,
     pub path: String,
@@ -322,13 +323,16 @@ pub struct FileObservation {
     pub reported_binary: bool,
 }
 impl FileObservation {
-    pub fn binary(&self)->bool {self.reported_binary||binary(&self.before)||binary(&self.after)}
+    pub fn binary(&self)->bool {self.measurement.as_ref().map_or_else(
+        ||self.reported_binary||binary(&self.before)||binary(&self.after),|file|file.binary)}
     pub fn changed(&self)->Option<bool> {
+        if let Some(file)=&self.measurement {return file.changed();}
         if self.complete {return Some(self.before!=self.after || self.before_exists!=self.after_exists);}
         (self.before_exists!=self.after_exists || self.reported_binary ||
             self.reported_delta.is_some_and(|(added,removed)|added>0||removed>0)).then_some(true)
     }
     pub fn delta(&self)->(u64,u64) {
+        if let Some(file)=&self.measurement {return (file.added,file.removed);}
         if self.binary() {(0,0)} else if self.complete {text_delta(&self.before,&self.after)}
         else {self.reported_delta.unwrap_or((0,0))}
     }
@@ -356,7 +360,7 @@ pub fn file_observations(message:&Value, root:Option<&str>)->Vec<FileObservation
             let root=root.map(|r|r.replace('\\',"/"));
             let path=root.as_ref().and_then(|r|path.strip_prefix(&format!("{}/",r.trim_end_matches('/'))))
                 .unwrap_or(&path).to_owned();
-            out.push(FileObservation {source_position:out.len(),tool_id:id.into(),path,
+            out.push(FileObservation {measurement:None,source_position:out.len(),tool_id:id.into(),path,
                 before:contents.map_or_else(Vec::new,|(before,_)|before.as_bytes().into()),
                 after:contents.map_or_else(Vec::new,|(_,after)|after.as_bytes().into()),
                 before_exists:diff["status"]!="added",after_exists:diff["status"]!="deleted",
@@ -422,13 +426,17 @@ fn text_delta(before: &[u8], after: &[u8]) -> (u64, u64) {
     if binary(before) || binary(after) { return (0, 0); }
     let before: Vec<_> = before.split_inclusive(|c| *c == b'\n').collect();
     let after: Vec<_> = after.split_inclusive(|c| *c == b'\n').collect();
+    sequence_delta(&before,&after)
+}
+
+pub fn sequence_delta<T:Eq+std::hash::Hash>(before:&[T],after:&[T])->(u64,u64) {
     // Lines absent from the other side cannot belong to any common
     // subsequence. Remove them before Myers, keeping their exact forced cost;
     // a large complete rewrite is then linear rather than quadratic.
-    let before_set:std::collections::HashSet<_>=before.iter().copied().collect();
-    let after_set:std::collections::HashSet<_>=after.iter().copied().collect();
-    let common_before:Vec<_>=before.iter().copied().filter(|line|after_set.contains(line)).collect();
-    let common_after:Vec<_>=after.iter().copied().filter(|line|before_set.contains(line)).collect();
+    let before_set:std::collections::HashSet<_>=before.iter().collect();
+    let after_set:std::collections::HashSet<_>=after.iter().collect();
+    let common_before:Vec<_>=before.iter().filter(|line|after_set.contains(*line)).collect();
+    let common_after:Vec<_>=after.iter().filter(|line|before_set.contains(*line)).collect();
     let forced_removed=before.len()-common_before.len();
     let forced_added=after.len()-common_after.len();
     let (before,after)=(common_before,common_after);

@@ -905,13 +905,18 @@ pub(super) fn problem_from_event_row(row: &pg::Row) -> pg::Result<IntentProblem>
 // ============================================================================
 
 pub(super) fn load_request_receipt(db: &Connection, id: RequestId, expected_fingerprint: &str, legacy: Option<&str>) -> Result<Option<serde_json::Value>> {
+    if !request_receipt_applied(db,id,expected_fingerprint,legacy)? {return Ok(None);}
+    Ok(Some(event_replay::request_value(db, &id.to_string())?))
+}
+
+pub(super) fn request_receipt_applied(db:&Connection,id:RequestId,expected_fingerprint:&str,legacy:Option<&str>)->Result<bool> {
     let key = id.to_string();
     let fingerprint: Option<(String, bool)> = db
         .query_row("SELECT fingerprint,legacy_knowledge_wire FROM requests WHERE id=$1", [&key], |r| Ok((r.get(0)?,r.get(1)?)))
         .optional()?;
-    let Some((fp, legacy_wire)) = fingerprint else { return Ok(None); };
+    let Some((fp, legacy_wire)) = fingerprint else { return Ok(false); };
     super::mutation::receipt_matches(&fp,expected_fingerprint,legacy,legacy_wire)?;
-    Ok(Some(event_replay::request_value(db, &key)?))
+    Ok(true)
 }
 
 pub(super) fn insert_request_receipt(

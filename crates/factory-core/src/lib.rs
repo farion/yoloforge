@@ -22,6 +22,7 @@ mod archive_files;
 pub use archive_files::*;
 pub mod statistics;
 pub mod statistics_native;
+pub mod statistics_measurements;
 mod input_purge;
 pub use input_purge::*;
 pub const TASK_IMAGES_CAPABILITY: &str = "task-images-v1";

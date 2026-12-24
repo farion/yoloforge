@@ -257,12 +257,10 @@ impl RunnerEditor {
                 let (retries, other): (Vec<_>, Vec<_>) = other.into_iter()
                     .partition(|issue| issue.automatically_retried());
                 if !retries.is_empty() {
-                    ui.colored_label(AMBER, crate::tr!("Automatischer Wiederholungsversuch folgt."));
-                    ui.collapsing(crate::tr!("Technische Details"), |ui| {
-                        for issue in retries {
-                            ui.label(format!("{}: {}", issue.operation, issue.message));
-                        }
-                    });
+                    for issue in retries {
+                        ui.label(egui::RichText::new(&issue.operation).strong());
+                        ui.add(egui::Label::new(egui::RichText::new(&issue.message).color(AMBER)).wrap());
+                    }
                 }
                 if !other.is_empty() {
                     ui.colored_label(RED, crate::tr!("Fehlerhaft"));

@@ -38,6 +38,7 @@ mod archive_files;
 mod attach;
 mod checkpoint;
 mod compaction;
+mod command_control;
 mod containment;
 mod control;
 mod hosting;
@@ -210,6 +211,14 @@ async fn report_inner(
     let conversational = factory_protocol::interactive::background_archive(&record.command);
     let chat = factory_protocol::directs::is_chat(&record.command);
     let lost_session = worker_session_lost(&record.result);
+    if termination::process(client, journal, &mut record, args, registration).await
+        .with_context(|| format!("Checking termination before reporting command {}", record.command.id))? {
+        return Ok(());
+    }
+    if command_control::reconcile(client,journal,&mut record,args,registration,&Default::default()).await
+        .context("Reconciling command control before result delivery")? {
+        return Ok(());
+    }
     if lost_session {
         // The failure receipt must reach recovery even when the native archive
         // source has disappeared. Do not mark the missing history complete.
@@ -226,14 +235,6 @@ async fn report_inner(
         }
     } else if !chat {
         upload_result_bundle(client, registration, &record).await?;
-    }
-    if termination::process(client, journal, &mut record, args, registration).await
-        .with_context(|| format!("Checking termination before reporting command {}", record.command.id))? {
-        return Ok(());
-    }
-    if containment::control(client, journal, &mut record, args, registration).await
-        .with_context(|| format!("Checking runtime control before reporting command {}", record.command.id))? {
-        return Ok(());
     }
     if containment::ready(&record, args).await.is_err() {
         client.observe_agent(record.command.runner_id,registration,record.command.id,&ObserveAgent {ownership_epoch:record.command.ownership_epoch,progress:AgentProgress {session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),phase:AgentPhase::Unknown,summary:"Contained runtime identity/state unavailable; local result retained and stream reserved".into()}}).await?;
@@ -394,7 +395,7 @@ async fn commands(
         lanes.admit(client, journal, args, registration, health, startup_readiness, command)?;
     }
     *known = pending.iter().map(|command| command.id).collect();
-    lanes.retain(&pending);
+    lanes.retain(&pending,health);
     Ok(())
 }
 
@@ -433,7 +434,7 @@ async fn command_maintenance(client: &FactoryClient, journal: &Journal, args: &A
         if let Some(_claim) = journal.claim_record(id)? {
           if let Some(record) = tokio::task::block_in_place(|| journal.record(id))?.filter(|record| !record.reported) {
             health.deferred(&format!("Result delivery {id}"),
-                report(client, journal, registration, record, args).await)?;
+                 command_control::deliver_retained(client,journal,record,args,registration).await)?;
           }
         }
     }
@@ -604,9 +605,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 },
             )
             .await?;
-        if matches!(ack.state, CommandState::Succeeded | CommandState::Failed) {
-            record.result = ack.result;
-            record.reported = true;
+        if command_control::terminal_ack(&mut record,&ack) {
             tokio::task::block_in_place(|| journal.save(&record))?;
             return Ok(true);
         }
@@ -621,6 +620,9 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
         }
         tokio::task::block_in_place(|| journal.save(&record))?;
         if termination::process(client, journal, &mut record, args, registration).await? {
+            return Ok(true);
+        }
+        if command_control::reconcile(client, journal, &mut record, args, registration, live_output).await? {
             return Ok(true);
         }
         if publication::is_approved_publication(&record.command) && record.result.is_none() {
@@ -646,75 +648,8 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
             return Ok(true);
         }
         if record.command.kind == CommandKind::RunAgent && record.result.is_none() {
-            containment::publish_binding(client, journal, &mut record, registration).await?;
-            if containment::control(client, journal, &mut record, args, registration).await? {
-                return Ok(true);
-            }
             if containment::ready(&record, args).await.is_err() {
                 client.observe_agent(args.id,registration,record.command.id,&ObserveAgent {ownership_epoch:record.command.ownership_epoch,progress:AgentProgress {session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),phase:AgentPhase::Unknown,summary:"Contained runtime unavailable, changed or frozen; no external write attempted".into()}}).await?;
-                return Ok(true);
-            }
-            if let Some(control) = client
-                .runner_control(
-                    args.id,
-                    registration,
-                    record.command.id,
-                    record.command.ownership_epoch,
-                )
-                .await?
-                .filter(|c| c.state != PauseState::Released)
-            {
-                // A control can arrive between the freezer check above and this read.
-                // Contained executions must never fall back to native interrupt.
-                if record
-                    .agent
-                    .as_ref()
-                    .is_some_and(|a| a.prompt_attempted && a.runtime.is_some())
-                {
-                    containment::control(client, journal, &mut record, args, registration).await?;
-                    return Ok(true);
-                }
-                let (state, summary, native_session) = match agent::pause(journal, &mut record, args).await {
-                    Ok(result)=>result,
-                    Err(error)=>{
-                        client.observe_agent_report(args.id,registration,record.command.id,&ObserveAgentReport {
-                            ownership_epoch:record.command.ownership_epoch,
-                            recovery:Some(AgentRecoveryAction::ControlFailure),
-                            progress:AgentProgress {session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),
-                                phase:AgentPhase::Unknown,summary:format!("Der angeforderte Session-Stopp konnte nicht verarbeitet werden: {error:#}")},
-                        }).await?;
-                        return Err(error);
-                    }
-                };
-                // A normal native pause retains its workspace reservation.
-                // For an explicitly closed owner, the server can finish a
-                // confirmed absent session using the typed observation below;
-                // neither a read failure nor an existing session permits that.
-                if native_session {
-                compaction::process(client, journal, &mut record, args, registration, false)
-                    .await?;
-                if agent::capture(&mut record, args).await.is_ok() {
-                    tokio::task::block_in_place(|| journal.save(&record))?;
-                }
-                sync_excerpt(client, registration, &record).await?;
-                let live = live_output.get(&record.command.id);
-                archive::step_with_live_output(client, journal, &mut record, args, registration, live).await?;
-                }
-                client
-                    .report_control(
-                        args.id,
-                        registration,
-                        record.command.id,
-                        &factory_protocol::ReportControl {
-                            native_session_present: (state == PauseState::SessionInterrupted).then_some(native_session),
-                            proof: None,
-                            control_request: control.request_id,
-                            ownership_epoch: record.command.ownership_epoch,
-                            state,
-                            summary,
-                        },
-                    )
-                    .await?;
                 return Ok(true);
             }
             if archive::streams_live_output(&record.command)

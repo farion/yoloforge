@@ -706,7 +706,7 @@ pub async fn control(
     if matches!(
         &reported,
         Err(ClientError::Http {
-            code: Some(ErrorCode::WorkConflict),
+            code: Some(ErrorCode::WorkConflict | ErrorCode::WorkOwnershipChanged),
             ..
         })
     ) {

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Database/service-free architecture contracts for Factory UI read paths."""
 from pathlib import Path
+import json
 import re
 import subprocess
 import sys
@@ -16,7 +17,7 @@ def source(path):
 
 def function(path, name):
     text = source(path)
-    start = re.search(r"\bfn " + re.escape(name) + r"\b", text).start()
+    start = re.search(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn " + re.escape(name) + r"\b", text, re.M).start()
     # Erase strings/comments before balancing Rust bodies, retaining offsets.
     masked = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/',
                     lambda match: " " * len(match[0]), text, flags=re.S)
@@ -404,7 +405,7 @@ class ReadBoundaries(unittest.TestCase):
                 f'            version={current};\n'
                 '        }', store)
             self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
-        self.assertIn("pub const SCHEMA_VERSION: u32 = 171;", store)
+        self.assertIn("pub const SCHEMA_VERSION: u32 = 172;", store)
         self.assertIn('if version == 161 {\n'
                       '            tx.execute_batch(include_str!("../postgres/162_conversation_order.sql"))?;', store)
         self.assertIn("if version == 158 {\n"
@@ -450,6 +451,19 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("UPDATE factory_schema SET version=171", reconciliation)
         self.assertIn("version=171;", reconciliation)
 
+    def test_schema_172_installs_measurements_after_all_branch_migrations(self):
+        store = source("crates/factoryd/src/store.rs")
+        reconciliation = store.split("if version == 171 {", 1)[1].split(
+            "anyhow::ensure!(version == SCHEMA_VERSION", 1)[0]
+        self.assertIn('include_str!("../postgres/168_statistics_measurements.sql")', reconciliation)
+        self.assertIn("UPDATE factory_schema SET version=172", reconciliation)
+        self.assertIn("version=172;", reconciliation)
+        migration = source("crates/factoryd/postgres/168_statistics_measurements.sql")
+        self.assertEqual(migration.count("ADD COLUMN IF NOT EXISTS"), 7)
+        self.assertIn("DROP CONSTRAINT IF EXISTS", migration)
+        self.assertIn("CREATE UNIQUE INDEX IF NOT EXISTS", migration)
+        self.assertEqual(migration.count("CREATE TABLE IF NOT EXISTS"), 2)
+
     def test_google_quota_configuration_is_optional_relational_and_reads_no_secrets(self):
         migration = source("crates/factoryd/postgres/165_google_usage.sql")
         self.assertIn("PRIMARY KEY REFERENCES model_access_bindings(access_id) ON DELETE CASCADE", migration)
@@ -471,6 +485,51 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn('if version == 164 {\n'
                       '            tx.execute_batch(include_str!("../postgres/165_google_usage.sql"))?;',
                       source("crates/factoryd/src/store.rs"))
+
+    def test_statistics_wire_schema_contains_only_measurements_and_shared_byte_limits(self):
+        schemas = json.loads(source("docs/api/factoryd.openapi.json"))["components"]["schemas"]
+        report = schemas["protocol.statistics.ReportNativeStatistics"]["properties"]
+        self.assertEqual(report["events"]["items"]["$ref"], "#/components/schemas/protocol.statistics.MeasuredEvent")
+        event = schemas["protocol.statistics.MeasuredEvent"]["properties"]
+        self.assertEqual(event["files"]["items"]["$ref"], "#/components/schemas/core.statistics_measurements.FileMeasurement")
+        fields = schemas["core.statistics_measurements.FileMeasurement"]["properties"]
+        self.assertEqual(set(fields), {"path", "before_hash", "after_hash", "before_exists", "after_exists",
+                                     "complete", "binary", "added", "removed"})
+        self.assertTrue(all(field["type"] in ("string", "boolean", "integer") for field in fields.values()))
+        self.assertNotIn("core.statistics_native.NativeStatisticFile", schemas)
+        self.assertIn("pub const IMPORT_BYTES:usize=1024*1024", source("crates/factory-protocol/src/statistics.rs"))
+        self.assertIn("DefaultBodyLimit::max(factory_protocol::statistics::IMPORT_BYTES)",
+                      source("crates/factoryd/src/lib.rs"))
+
+    def test_statistics_reduction_does_not_hold_the_command_journal_writer(self):
+        path = "crates/factory-runner/src/journal/statistics_reduction.rs"
+        preparation = function(path, "prepare")
+        self.assertIn("before.delta(&after)", preparation)
+        self.assertIn(".summary(&path)", preparation)
+        self.assertNotIn(".write(", preparation)
+        commit = function(path, "apply")
+        self.assertIn("journal.write(", commit)
+        for expensive in (".delta(", ".summary(", "FileState::from_bytes(", "packed("):
+            self.assertNotIn(expensive, commit)
+        self.assertIn("revision==file.expected", commit)
+
+    def test_ack_replay_uses_current_state_without_loading_historic_commands(self):
+        ack = function("crates/factoryd/src/store/work.rs", "acknowledge")
+        self.assertIn("self.mutate_current(", ack)
+        self.assertNotIn("self.mutate(", ack)
+        current = function("crates/factoryd/src/store.rs", "mutate_current")
+        self.assertIn("request_receipt_applied(", current)
+        self.assertNotIn("load_request_receipt(", current)
+        self.assertIn("current(&tx,applied)", current)
+        self.assertIn("mutation::fingerprint(operation,body)", current)
+        receipt = function("crates/factoryd/src/store/structured_storage.rs", "request_receipt_applied")
+        self.assertIn("mutation::receipt_matches(", receipt)
+        self.assertIn("return Ok(false)", receipt)
+        self.assertIn("Ok(true)", receipt)
+        self.assertNotIn("event_replay::request_value(", receipt)
+        guarded = function("crates/factoryd/src/store.rs", "mutate_guarded")
+        self.assertIn("mutation::apply(", guarded)
+        self.assertLess(guarded.index("authorize(&tx)"), guarded.index("load_request_receipt("))
 
     def test_native_conversation_order_is_captured_without_repair_work(self):
         order = source("crates/factoryd/src/store/conversation_order.rs")

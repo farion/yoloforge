@@ -234,7 +234,7 @@ mod tests {
     use super::*;
     #[test]
     fn deployment_route_404_retries_without_weakening_typed_or_authentication_errors() {
-        let error = |status, code| ClientError::Http { status, code, current_revision: None };
+        let error = |status, code| ClientError::Http { status, code, current_revision: None, detail: None };
         assert!(deployment_route_unavailable(&error(reqwest::StatusCode::NOT_FOUND, None)));
         assert!(!registration_lost(&error(reqwest::StatusCode::NOT_FOUND, None)));
         for status in [reqwest::StatusCode::UNAUTHORIZED, reqwest::StatusCode::FORBIDDEN,

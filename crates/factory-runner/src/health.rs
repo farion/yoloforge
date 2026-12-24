@@ -21,19 +21,21 @@ impl std::error::Error for ResultDelivery {}
 impl Health {
     pub(crate) fn command<T>(&self, operation: &str, result: &anyhow::Result<T>) {
         if let Err(error) = result {
+            if matches!(error.downcast_ref::<factory_protocol::client::ClientError>(),
+                Some(factory_protocol::client::ClientError::Http {
+                    code:Some(factory_protocol::ErrorCode::WorkTransitionRejected),..
+                })) {
+                self.record_state(operation,result,false);
+                return;
+            }
             if let Some(delivery) = error.downcast_ref::<ResultDelivery>() {
                 self.record_state(&delivery.to_string(), result, true);
                 self.record(&format!("Command {}", delivery.0), &Ok::<_, anyhow::Error>(()));
                 return;
             }
         }
-        // Contention for a session slot is normal scheduling, not a fault.
-        if matches!(result, Err(error) if matches!(error.downcast_ref::<factory_protocol::client::ClientError>(),
-            Some(factory_protocol::client::ClientError::Http {
-                code: Some(factory_protocol::ErrorCode::WorkConflict), ..
-            }))) {
-            return;
-        }
+        // A 409 is not necessarily capacity contention: it can also fence an
+        // obsolete owner or an invalid transition. Preserve its actual reason.
         // All callers retain journaled work and schedule the next attempt.
         // Command execution failures returned as completed outputs are separate.
         self.record_state(operation, result, true);
@@ -92,6 +94,21 @@ impl Health {
 mod tests {
     use super::*;
     use anyhow::Context;
+    #[test]
+    fn rejected_transitions_are_concrete_errors_while_capacity_waits_retry_automatically() {
+        use factory_protocol::{client::ClientError,ErrorCode};
+        let health=Health::default();
+        for (code,retrying) in [(ErrorCode::WorkBusy,true),(ErrorCode::WorkOwnershipChanged,true),
+            (ErrorCode::WorkTransitionRejected,false)] {
+            health.command("Command", &Err::<(),_>(ClientError::Http {
+                status:reqwest::StatusCode::CONFLICT,code:Some(code),current_revision:None,
+                detail:Some("/commands/id/observe: reconcile the current command state".into()),
+            }.into()));
+            let issue=health.issues().pop().unwrap();
+            assert_eq!(issue.retrying,Some(retrying));
+            assert!(issue.message.contains("/commands/id/observe"));
+        }
+    }
 
     #[test]
     fn failed_delivery_does_not_block_dispatch_or_disappear_after_other_success() {
@@ -134,7 +151,7 @@ mod tests {
     }
 
     #[test]
-    fn another_command_cannot_clear_a_failed_command_and_slot_contention_is_not_a_fault() {
+    fn another_command_cannot_clear_a_failed_command_and_conflicts_keep_their_reason() {
         let health = Health::default();
         health.command("Command first", &Err::<(), _>(anyhow::anyhow!("Snapshot context is empty")));
         health.command("Command second", &Ok::<_, anyhow::Error>(()));
@@ -142,9 +159,12 @@ mod tests {
         let contention = factory_protocol::client::ClientError::Http {
             status: reqwest::StatusCode::CONFLICT,
             code: Some(factory_protocol::ErrorCode::WorkConflict), current_revision: None,
+            detail: Some("/commands/second/observe: command is already succeeded".into()),
         };
         health.command("Command second", &Err::<(), _>(contention.into()));
-        assert_eq!(health.issues().len(), 1);
+        assert_eq!(health.issues().len(), 2);
+        assert!(health.issues().iter().any(|issue| issue.message.contains("command is already succeeded")));
+        health.command("Command second", &Ok::<_, anyhow::Error>(()));
         health.command("Command first", &Ok::<_, anyhow::Error>(()));
         assert!(health.issues().is_empty());
     }
@@ -155,6 +175,7 @@ mod tests {
         let error = factory_protocol::client::ClientError::Http {
             status: reqwest::StatusCode::CONFLICT,
             code: Some(factory_protocol::ErrorCode::RegistrationExpired), current_revision: None,
+            detail: None,
         };
         assert!(health.deferred("Result upload", Err(error.into())).is_err());
     }
@@ -165,6 +186,7 @@ mod tests {
         let error = factory_protocol::client::ClientError::Http {
             status: reqwest::StatusCode::NOT_FOUND,
             code: Some(factory_protocol::ErrorCode::NotFound), current_revision: None,
+            detail: None,
         };
         health.deferred("Result delivery", Err(error.into())).unwrap();
         assert_eq!(health.issues().len(), 1);
@@ -209,6 +231,7 @@ mod tests {
         let health = Health::default();
         let error = factory_protocol::client::ClientError::Http {
             status: reqwest::StatusCode::NOT_FOUND, code: None, current_revision: None,
+            detail: None,
         };
         assert!(!super::super::heartbeat::registration_lost(&error));
         health.deferred("Result delivery", Err(error.into())).unwrap();

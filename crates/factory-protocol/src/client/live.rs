@@ -23,10 +23,12 @@ impl FactoryClient {
         if !response.status().is_success() {
             let status = response.status();
             let error = response.json::<ApiError>().await.ok();
+            let detail = Some(http_failure_detail(path, error.as_ref()));
             return Err(ClientError::Http {
                 status,
                 code: error.as_ref().map(|e| e.code.clone()),
                 current_revision: error.and_then(|e| e.current_revision),
+                detail,
             });
         }
         Ok(EventFeed {

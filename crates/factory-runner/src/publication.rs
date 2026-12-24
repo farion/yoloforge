@@ -1705,6 +1705,7 @@ mod tests {
                 3=>factory_protocol::client::ClientError::Http {
                     status:"400".parse().unwrap(),code:Some(factory_protocol::ErrorCode::InvalidRequest),
                     current_revision:None,
+                    detail:None,
                 }.into(),
                 _=>anyhow::anyhow!("{PUBLICATION_CONFLICT_PREFIX}\nA diagnostic is not a typed Git conflict"),
             };
