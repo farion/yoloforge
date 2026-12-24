@@ -329,6 +329,7 @@ class ReadBoundaries(unittest.TestCase):
             (155, 156, "release_duration"),
             (156, 157, "factory_merger_internal_failure"),
             (157, 158, "local_checkout_quiet_period"),
+            (167, 168, "chat_admin"),
         ):
             history = ('            tx.execute_batch(include_str!("../postgres/156_release_duration_history.sql"))?;\n'
                        if current == 156 else "")
@@ -340,7 +341,7 @@ class ReadBoundaries(unittest.TestCase):
                 f'            version={current};\n'
                 '        }', store)
             self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
-        self.assertIn("pub const SCHEMA_VERSION: u32 = 167;", store)
+        self.assertIn("pub const SCHEMA_VERSION: u32 = 168;", store)
         self.assertIn('if version == 161 {\n'
                       '            tx.execute_batch(include_str!("../postgres/162_conversation_order.sql"))?;', store)
         self.assertIn("if version == 158 {\n"

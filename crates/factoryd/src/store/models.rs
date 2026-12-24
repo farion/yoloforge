@@ -868,7 +868,10 @@ impl Store {
     }
 
     pub fn set_factory_models(&self, body: SetFactoryModels) -> Result<FactoryModelSettings> {
-        self.mutate(body.request_id, "models.factory", &body, |tx| {
+        self.mutate(body.request_id, "models.factory", &body,
+            |tx| Self::set_factory_models_in(tx,&body))
+    }
+    pub(super) fn set_factory_models_in(tx: &Transaction<'_>, body: &SetFactoryModels) -> Result<FactoryModelSettings> {
             let previous = factory(tx)?;
             let mut next = body.settings.clone();
             let revision = previous.as_ref().map_or(Revision(0), |v| v.revision);
@@ -918,7 +921,6 @@ impl Store {
             }
             event(tx, "models.factory_changed", "factory".into(), &next)?;
             Ok(next)
-        })
     }
 
     pub fn project_models(&self, id: ProjectId) -> Result<ProjectModelSettings> {

@@ -36,7 +36,14 @@ impl Store {
 
     pub fn run_intent_action(&self, id: TicketId, body: RunIntentAction, device: Option<DeviceId>) -> Result<Ticket> {
         let action = body.action;
-        let result = self.mutate(body.request_id, &format!("intent.action/{id}"), &body, |tx| {
+        let result = self.mutate(body.request_id, &format!("intent.action/{id}"), &body,
+            |tx| Self::run_intent_action_in(tx, id, &body, device));
+        if result.is_ok() && action != IntentAction::Accept { self.wake_scheduler(); }
+        result
+    }
+
+    pub(super) fn run_intent_action_in(tx: &Transaction<'_>, id: TicketId,
+        body: &RunIntentAction, device: Option<DeviceId>) -> Result<Ticket> {
             draft_resets::require_not_resetting(tx, id)?;
             let (raw, paused): (String, bool) = tx.query_row(
                 "SELECT t.id, p.paused
@@ -185,9 +192,6 @@ impl Store {
             scheduler::save_ticket(tx, &mut ticket)?;
             log_action(tx, &ticket, &body, current.map(|c| c.id), device)?;
             Ok(ticket)
-        });
-        if result.is_ok() && action != IntentAction::Accept { self.wake_scheduler(); }
-        result
     }
 }
 

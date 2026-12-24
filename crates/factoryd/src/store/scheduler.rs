@@ -1613,7 +1613,10 @@ impl Store {
             b.request_id,
             &format!("scheduler.configure/{id}"),
             &b,
-            |tx| {
+            |tx| Self::set_scheduler_in(tx,id,&b),
+        )
+    }
+    pub(super) fn set_scheduler_in(tx: &Transaction<'_>, id: ProjectId, b: &SetScheduler) -> Result<SchedulerPolicy> {
                 let exists: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
                     [id.to_string()],
@@ -1663,8 +1666,6 @@ impl Store {
                     event(tx, "project.session_limit", id.to_string(), &project)?;
                 }
                 Ok(p)
-            },
-        )
     }
     pub fn set_dependencies(&self, id: TicketId, b: SetDependencies) -> Result<Ticket> {
         self.mutate(

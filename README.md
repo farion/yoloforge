@@ -17,6 +17,8 @@ Desktop-Oberfläche und die Android-App bedienen denselben Zustand.
 
 Die [HTTP-API-Dokumentation mit OpenAPI und lokaler Swagger UI](docs/api/README.md)
 liegt unter `docs/api/`.
+Die [schreibende Chat-Verwaltung](docs/chat-administration.md) beschreibt Werkzeuge,
+explizite Freigaben, sichere Reparaturen und die ausgeschlossenen Release-/Deployment-Aktionen.
 Die [Datenbank-ER-Modelle für Factory und Runner](docs/database/README.md)
 liegen als LAML und SVG unter `docs/database/`.
 
