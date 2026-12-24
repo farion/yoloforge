@@ -8,6 +8,22 @@ pub(super) struct Cache {
     cursor: Option<(u64,u64)>,
     totals: ObservedTokenTotals,
     samples: BTreeMap<CommandId,Vec<Sample>>,
+    assignments: Option<Arc<Assignments>>,
+}
+
+#[derive(Default)]
+struct Assignments {
+    owners: BTreeMap<CommandId,BTreeSet<TicketId>>,
+    prompts: BTreeMap<String,CommandId>,
+    identities: BTreeMap<CommandId,(ProjectId,CommandId,u64)>,
+}
+
+// These change execution/interaction status, never immutable command identity
+// or Intent assignment. Unknown/new event kinds conservatively invalidate.
+const STATUS_ONLY_EVENTS: &[&str] = &["command.updated","question.created","question.updated"];
+
+fn assignment_refresh_required(initialized: bool, changed: bool) -> bool {
+    !initialized || changed
 }
 
 #[derive(Clone)]
@@ -136,11 +152,25 @@ impl Store {
         let dirty=tx.prepare("SELECT command_id,revision FROM token_projection_work ORDER BY revision LIMIT 64")?
             .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
-        let (previous_cursor,mut samples)={
+        let (previous_cursor,previous_assignments)={
             let cache=self.5.read().map_err(|_|StoreError::Internal)?;
             if cache.cursor==Some(cursor) && dirty.is_empty() {return Ok(());}
-            (cache.cursor,cache.samples.clone())
+            (cache.cursor,cache.assignments.clone())
         };
+        let assignment_events=if let Some((after,_))=previous_cursor {
+            tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE sequence>$1 AND sequence<=$2
+                AND kind<>ALL($3::text[]))", params![after,cursor.0,
+                    STATUS_ONLY_EVENTS.iter().map(|kind|(*kind).to_owned()).collect::<Vec<_>>()],
+                |row|row.get::<_,bool>(0))?
+        } else {true};
+        let reload=assignment_refresh_required(previous_assignments.is_some(),assignment_events);
+        if !reload && dirty.is_empty() {
+            // Progress-only events neither clone the complete sample cache nor
+            // re-read every historical ownership relationship.
+            self.5.write().map_err(|_|StoreError::Internal)?.cursor=Some(cursor);
+            return Ok(());
+        }
+        let assignments=if reload {
         let mut owners=BTreeMap::<CommandId,BTreeSet<TicketId>>::new();
         let mut stmt=tx.prepare(ASSIGNMENTS)?;
         for row in stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))? {
@@ -165,6 +195,10 @@ impl Store {
                 root.parse().map_err(|_|StoreError::Internal)?,order));
         }
         inherit_owners(&mut owners,&previous);
+        Arc::new(Assignments {owners,prompts,identities})
+        } else {previous_assignments.unwrap()};
+        let Assignments {owners,prompts,identities}=&*assignments;
+        let mut samples=self.5.read().map_err(|_|StoreError::Internal)?.samples.clone();
         let changed=dirty.iter().map(|(id,_)|id.clone()).collect::<Vec<_>>();
         let changed_ids=changed.iter().map(|id|id.parse::<CommandId>().map_err(|_|StoreError::Internal))
             .collect::<Result<Vec<_>>>()?;
@@ -206,11 +240,11 @@ impl Store {
             for sample in rows {sample.project=project;sample.root=root;sample.command_order=order;}
             true
         });
-        let totals=aggregate(samples.values().flatten().cloned().collect(),&owners,&prompts);
+        let totals=aggregate(samples.values().flatten().cloned().collect(),owners,prompts);
         tx.commit()?;
         // Publish before acknowledging. A failed acknowledgement is harmless:
         // the next pass replaces the same command samples instead of adding.
-        *self.5.write().map_err(|_|StoreError::Internal)?=Cache {cursor:Some(cursor),totals,samples};
+        *self.5.write().map_err(|_|StoreError::Internal)?=Cache {cursor:Some(cursor),totals,samples,assignments:Some(assignments)};
         if !dirty.is_empty() {
             let ack=db.projection_ack_transaction()?;
             for (id,revision) in dirty {
@@ -295,12 +329,31 @@ mod tests {
         assert!(source.contains("m.command_id=ANY($1::text[])"));
         assert!(source.contains("previous_cursor.is_none() || !changed.is_empty()"));
         assert!(source.contains("command_id=$1 AND revision=$2"));
-        assert!(source.find("Cache {cursor:Some(cursor),totals,samples}").unwrap()
+        assert!(source.find("Cache {cursor:Some(cursor),totals,samples,assignments:Some(assignments)}").unwrap()
             <source.find("let ack=db.projection_ack_transaction()").unwrap());
         let schema=include_str!("../../postgres/154_token_projection_work.sql");
         assert!(schema.contains("AFTER INSERT OR UPDATE OR DELETE ON archive_messages"));
         assert!(schema.contains("revision bigserial"));
         assert!(schema.contains("revision=excluded.revision"));
+    }
+
+    #[test]
+    fn stateless_token_assignment_refresh_does_not_follow_status_only_events() {
+        assert!(assignment_refresh_required(false,false));
+        assert!(assignment_refresh_required(false,true));
+        assert!(!assignment_refresh_required(true,false));
+        assert!(assignment_refresh_required(true,true));
+        assert!(STATUS_ONLY_EVENTS.contains(&"command.updated"));
+        for relevant in ["command.created","ticket.updated","discussion.implement",
+            "task.retried","integration.started","a.future.assignment.event"] {
+            assert!(!STATUS_ONLY_EVENTS.contains(&relevant),"Do not lose assignment changes: {relevant}");
+        }
+        let source=include_str!("usage_totals.rs").split("#[cfg(test)]").next().unwrap();
+        let skip=source.split("if !reload && dirty.is_empty() {").nth(1).unwrap()
+            .split("let assignments=if reload").next().unwrap();
+        assert!(!skip.contains("samples.clone()"));
+        assert!(skip.contains("return Ok(())"));
+        assert!(source.find("let assignments=if reload").unwrap()<source.find("tx.prepare(ASSIGNMENTS)").unwrap());
     }
 
     #[test]
