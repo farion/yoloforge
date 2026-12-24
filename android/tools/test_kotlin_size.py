@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_kotlin_size import code_lines, violations
+from check_kotlin_size import code_lines, io_path, violations
 
 
 class KotlinSizeTests(unittest.TestCase):
@@ -30,7 +30,25 @@ class KotlinSizeTests(unittest.TestCase):
             allowed.write_text("val value = 1\n" * 800)
             self.assertEqual([], list(violations(root)))
             allowed.write_text("class Outer {\nclass Inner {\n" + "val v = 1\n" * 797 + "}\n}\n")
-            self.assertEqual([(allowed, 801)], list(violations(root)))
+            self.assertEqual([(Path(io_path(allowed)), 801)], list(violations(root)))
+
+    def test_windows_paths_preserve_drive_unc_and_existing_verbatim_prefixes(self):
+        self.assertEqual(r"\\?\C:\checkout\android", io_path(r"C:\checkout\android", windows=True))
+        self.assertEqual(r"\\?\UNC\server\share\android", io_path(r"\\server\share\android", windows=True))
+        self.assertEqual(r"\\?\C:\checkout", io_path(r"\\?\C:\checkout", windows=True))
+        self.assertEqual("/checkout/android", io_path("/checkout/android", windows=False))
+
+    def test_long_checkout_paths_are_read_without_skipping_oversized_sources(self):
+        with tempfile.TemporaryDirectory(dir=io_path(tempfile.gettempdir())) as directory:
+            root = Path(io_path(directory))
+            for index in range(6):
+                root /= f"checkout-{index}-" + "x" * 40
+            source = root / "app/src/androidTest/kotlin/Large.kt"
+            source.parent.mkdir(parents=True)
+            source.write_text("fun action() = Unit\n" * 801, encoding="utf-8")
+            ordinary_root = str(root).removeprefix("\\\\?\\")
+            self.assertGreater(len(ordinary_root), 260)
+            self.assertEqual([(source, 801)], list(violations(Path(ordinary_root))))
 
     def test_every_source_set_including_kotlin_tests_is_checked(self):
         with tempfile.TemporaryDirectory() as directory:

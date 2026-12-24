@@ -6,11 +6,28 @@ moving a giant class into giant top-level functions. Tests use the same limit.
 Comments and blank lines do not count; multiline string content does.
 """
 import argparse
+import ntpath
+import os
 from pathlib import Path
 import sys
 
 LIMIT = 800
-ROOT = Path(__file__).resolve().parents[1]
+
+
+def io_path(path, *, windows=os.name == "nt"):
+    """Keep long checkout paths usable for Windows filesystem operations."""
+    path = os.fspath(path)
+    if not windows:
+        return path
+    path = ntpath.abspath(path)
+    if path.startswith(("\\\\?\\", "\\\\.\\")):
+        return path
+    if path.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + path[2:]
+    return "\\\\?\\" + path
+
+
+ROOT = Path(io_path(__file__)).resolve().parents[1]
 
 
 def code_lines(text):
@@ -73,6 +90,7 @@ def code_lines(text):
 
 def violations(root):
     # All Android source sets, including tests and future variants/modules.
+    root = Path(io_path(root))
     for path in sorted(root.glob("*/src/**/*.kt")):
         size = code_lines(path.read_text(encoding="utf-8"))
         if size > LIMIT:

@@ -624,8 +624,8 @@ public final class AppFlowTest {
                 assertTrue(projectLogo.getWidth()>0&&slot.getRight()<=heading.getLeft());
             });
             click("Zurück");waitLabel("Overview");click("Navigation öffnen");
-            selectProject("LOGO · Logoprojekt","Testprojekt");assertLabel("DEMO");
-            click("+ Intent");assertLabel("neuer Intent");assertLabel("DEMO");
+            selectProject("LOGO · Logoprojekt","Testprojekt");assertLabel("Projektlogo: Testprojekt");
+            click("+ Intent");assertLabel("neuer Intent");assertLabel("Projektlogo: Testprojekt");
             assertFalse(controlExists("Navigation öffnen"));assertFalse(controlExists("Entwurf schließen"));
             View back=windowControl("Zurück",false);
             instrument.runOnMainSync(()->assertSame(back,((ViewGroup)back.getParent()).getChildAt(0)));

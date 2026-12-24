@@ -2896,14 +2896,7 @@ impl App {
                     ui.data_mut(|d|d.insert_temp(egui::Id::new("test-statistics-button"),statistics.rect));
                 }
                 if let Some(project) = project {
-                    if project.logo.as_ref().and_then(|logo| crate::project_logo::show_image(ui, logo, 24.0)).is_none() {
-                        let label = if project.key.is_empty() { &project.name } else { &project.key };
-                        let text = RichText::new(label).size(design::PAGE_TITLE_FONT_SIZE);
-                        let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Truncate),
-                            ui.available_width() * 0.25, egui::TextStyle::Body);
-                        ui.label(galley)
-                            .on_hover_text(&project.name);
-                    }
+                    crate::project_logo::show_logo(ui, project.logo.as_ref(), &project.name, 24.0);
                     ui.label(RichText::new(egui_phosphor::regular::CARET_RIGHT).color(MUTED));
                 }
                 if let Some(role) = agent_actions {

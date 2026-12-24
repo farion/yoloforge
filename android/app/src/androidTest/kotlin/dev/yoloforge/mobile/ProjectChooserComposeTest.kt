@@ -26,6 +26,21 @@ import org.junit.Test
 class ProjectChooserComposeTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun missingLogosShowInitialsInTheTriggerAndUnselectedOptions() {
+        var selected by mutableStateOf("one")
+        val choices = listOf(ProjectChoice("one", "Erstes"), ProjectChoice("two", "Zweites"))
+        compose.setContent {
+            YoloTheme { ProjectChooserScreen(choices, selected, { true }, { selected = it }) }
+        }
+        compose.onNodeWithText("E", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("project-chooser").performClick()
+        compose.onNodeWithContentDescription("Projektlogo: Zweites", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Z", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("project-option-two").performClick()
+        compose.onNodeWithTag("project-options").assertDoesNotExist()
+        compose.onNodeWithText("Z", useUnmergedTree = true).assertExists()
+    }
+
     @Test fun recompositionOpeningAndBackDoNotSelectButExplicitClickDoes() {
         var choices by mutableStateOf(listOf(ProjectChoice("one", "Erstes"), ProjectChoice("two", "Zweites")))
         val selected = ArrayList<String>()
@@ -85,5 +100,7 @@ class ProjectChooserComposeTest {
         val withoutLogo = compose.onNodeWithTag("project-label-two", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         assertEquals(withLogo.left, withoutLogo.left, .5f)
+        compose.onNodeWithContentDescription("Projektlogo: Ohne Logo", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("O", useUnmergedTree = true).assertExists()
     }
 }
