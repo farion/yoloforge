@@ -10,8 +10,6 @@ pub(super) fn confirmed_checkout_base(db: &Connection, project: ProjectId) -> Re
 }
 use factory_protocol::project_sync as wire;
 use std::{collections::BTreeMap, fs, path::PathBuf, process::Command};
-#[path = "sync_download_cache.rs"]
-mod sync_download_cache;
 
 pub(crate) fn state(db: &Connection, id: ProjectId) -> Result<Option<wire::State>> {
     Ok(super::project_sync_storage::query(db,"WHERE p.project_id=$1",[id.to_string()])?.remove(&id))
@@ -22,7 +20,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stateless_download_restores_the_exact_candidate_pin_and_preserves_failures() {
+    fn stateless_native_git_retention_restores_exact_candidate_pin_and_preserves_failures() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
         checked(repo, &["init", "--bare", "--object-format=sha1"]).unwrap();
@@ -31,26 +29,19 @@ mod tests {
         let oid = checked(repo, &["commit-tree", &tree, "-p", &base, "-m", "candidate"]).unwrap();
         let reference = format!("refs/factory/commits/{oid}");
         assert!(!git(repo, &["show-ref", "--verify", &reference]).unwrap().0);
-        for from in [None, Some(base.as_str())] {
-            let (bundle_dir, _, len) = download_bundle(repo, &oid, from).unwrap();
-            assert!(len > 0);
+        for _ in 0..2 {
+            keep(repo,&oid).unwrap();
             assert_eq!(checked(repo, &["rev-parse", &reference]).unwrap(), oid);
-            let bundle = bundle_dir.path().join("base.bundle");
-            let bundle = factory_platform::git_path(&bundle).unwrap();
-            let heads = checked(repo, &["bundle", "list-heads", bundle.as_ref()]).unwrap();
-            assert_eq!(heads, format!("{oid} {reference}"));
-            checked(repo, &["bundle", "verify", bundle.as_ref()]).unwrap();
-            // A stale pin must not silently export a different candidate either.
             checked(repo, &["update-ref", &reference, &base]).unwrap();
         }
-        assert!(download_bundle(repo, &"0".repeat(40), None).is_err());
-        assert!(download_bundle(repo, "--all", None).is_err());
+        assert!(keep(repo, &"0".repeat(40)).is_err());
+        assert!(keep(repo, "--all").is_err());
         let blob = checked(repo, &["hash-object", "-w", "--stdin"]).unwrap();
-        assert!(download_bundle(repo, &blob, None).is_err());
+        assert!(keep(repo, &blob).is_err());
     }
 
     #[test]
-    fn stateless_sync_bundle_supports_receiver_only_and_diverged_delta_bases() {
+    fn stateless_native_fetch_supports_receiver_only_and_diverged_histories() {
         let source=tempfile::tempdir().unwrap();
         let repo=source.path();
         checked(repo,&["init","--bare"]).unwrap();
@@ -64,40 +55,24 @@ mod tests {
             let receiver=tempfile::tempdir().unwrap();
             checked(receiver.path(),&["init","--bare"]).unwrap();
             if from!=&missing {
-                let seed=source.path().join(format!("{from}.bundle"));
-                let seed=factory_platform::git_path(&seed).unwrap();
-                checked(repo,&["update-ref","refs/heads/seed",from]).unwrap();
-                checked(repo,&["bundle","create",seed.as_ref(),"refs/heads/seed"]).unwrap();
-                checked(receiver.path(),&["bundle","unbundle",seed.as_ref()]).unwrap();
+                checked(receiver.path(),&["fetch",factory_platform::git_path(repo).unwrap().as_ref(),from]).unwrap();
             }
-            let (directory,_,bytes)=download_bundle(repo,&head,Some(from)).unwrap();
-            assert!(bytes>0);
-            let path=directory.path().join("base.bundle");
-            let path=factory_platform::git_path(&path).unwrap();
-            checked(receiver.path(),&["bundle","verify",path.as_ref()]).unwrap();
-            checked(receiver.path(),&["bundle","unbundle",path.as_ref()]).unwrap();
+            checked(receiver.path(),&["fetch",factory_platform::git_path(repo).unwrap().as_ref(),&head]).unwrap();
             assert_eq!(checked(receiver.path(),&["cat-file","-t",&head]).unwrap(),"commit");
-            assert_eq!(checked(repo,&["bundle","list-heads",path.as_ref()]).unwrap(),
-                format!("{head} refs/factory/commits/{head}"));
         }
     }
 
     #[test]
     #[cfg(windows)]
-    fn stateless_git_bundle_handles_verbatim_workspace_paths() {
+    fn stateless_git_retention_handles_verbatim_workspace_paths() {
         let root=tempfile::tempdir().unwrap();
         let repo=root.path().canonicalize().unwrap();
         assert!(repo.to_str().unwrap().starts_with(r"\\?\"));
         checked(&repo,&["init","--bare","--object-format=sha1"]).unwrap();
         let tree=checked(&repo,&["mktree"]).unwrap();
         let oid=checked(&repo,&["commit-tree",&tree,"-m","long path candidate"]).unwrap();
-        let (directory,_,bytes)=download_bundle(&repo,&oid,None).unwrap();
-        assert!(bytes>0);
-        let bundle=directory.path().join("base.bundle");
-        let bundle=factory_platform::git_path(&bundle).unwrap();
-        checked(&repo,&["bundle","verify",bundle.as_ref()]).unwrap();
-        assert_eq!(checked(&repo,&["bundle","list-heads",bundle.as_ref()]).unwrap(),
-            format!("{oid} refs/factory/commits/{oid}"));
+        keep(&repo,&oid).unwrap();
+        assert_eq!(checked(&repo,&["rev-parse",&format!("refs/factory/commits/{oid}")]).unwrap(),oid);
     }
 
     #[test]
@@ -425,9 +400,8 @@ mod tests {
         save_fixture(&store, project, &wire::State { head: Some(root.clone()), revision: 1, ..Default::default() });
         let submit = |oid: &str| {
             keep(history.path(), oid).unwrap();
-            let bundle = directory.path().join(format!("{oid}.bundle"));
-            checked(history.path(), &["bundle", "create", bundle.to_str().unwrap(), &format!("refs/factory/commits/{oid}")]).unwrap();
-            store.submit_personal(project, wire::PersonalSubmission { oid: oid.into(), runner:Some(runner),desktop:None }, &bundle).unwrap()
+            checked(&repo,&["fetch",factory_platform::git_path(history.path()).unwrap().as_ref(),oid]).unwrap();
+            store.submit_personal(project, wire::PersonalSubmission { oid: oid.into(), runner:Some(runner),desktop:None }).unwrap()
         };
         let original = submit(&submitted);
         checked(&repo, &["-c", "protocol.file.allow=always", "fetch", history.path().to_str().unwrap(), &proposed]).unwrap();
@@ -483,9 +457,9 @@ mod tests {
         store.sync_projects(a).unwrap();
         let offer = |oid: &str| {
             keep(gitdir.path(), oid).unwrap();
-            let path = dir.path().join(format!("{oid}.bundle"));
-            checked(gitdir.path(), &["bundle", "create", path.to_str().unwrap(), &format!("refs/factory/commits/{oid}")]).unwrap();
-            store.sync_offer(a, project.id, wire::Input { registration: RegistrationId::new(), source: "cache".into(), oid: oid.into(), error: None }, Some(&path))
+            let repo=store.sync_repo(project.id,oid).unwrap();
+            checked(&repo,&["fetch",factory_platform::git_path(gitdir.path()).unwrap().as_ref(),oid]).unwrap();
+            store.sync_offer(a, project.id, wire::Input { registration: RegistrationId::new(), source: "cache".into(), oid: oid.into(), error: None })
         };
         assert!(offer(&root).unwrap().head.is_none());
         let wake = store.scheduler_wakeup();
@@ -501,7 +475,7 @@ mod tests {
             tx.commit().unwrap();
         }
         assert_eq!(store.sync_projects(b).unwrap()[0].state.head.as_deref(), Some(root.as_str()));
-        assert!(store.sync_download(project.id, &root, None).unwrap().2 > 0);
+        assert!(store.git_transport_repository(project.id,"sha1").unwrap().is_dir());
         store.sync_ack(b, project.id, &root).unwrap();
         assert!(wake.notified().now_or_never().is_some());
         store.sync_ack(b, project.id, &root).unwrap();
@@ -514,8 +488,7 @@ mod tests {
         assert!(wake.notified().now_or_never().is_some());
         assert_eq!(ready(&store.0.get().unwrap(), project.id, None, &root).unwrap(), vec![b]);
         assert!(offer(&left).is_err(), "Runner offers must not advance a confirmed Factory base");
-        let submission = store.submit_personal(project.id, wire::PersonalSubmission { oid: left.clone(), runner: Some(a),desktop:None },
-            &dir.path().join(format!("{left}.bundle"))).unwrap();
+        let submission = store.submit_personal(project.id, wire::PersonalSubmission { oid: left.clone(), runner: Some(a),desktop:None }).unwrap();
         assert_eq!(submission.status, wire::IntegrationStatus::Queued);
         assert_eq!(state(&store.0.get().unwrap(), project.id).unwrap().unwrap().head.as_deref(), Some(root.as_str()));
         store.integration_tick().unwrap();
@@ -921,44 +894,6 @@ pub(super) fn keep(repo: &Path, oid: &str) -> Result<()> {
     Ok(())
 }
 
-fn download_bundle(repo: &Path, oid: &str, from: Option<&str>) -> Result<(std::sync::Arc<tempfile::TempDir>, fs::File, u64)> {
-    let from=from.filter(|from|*from!=oid && valid_git_oid(from) && from.len()==oid.len());
-    sync_download_cache::get(repo,oid,from,||build_download_bundle(repo,oid,from))
-}
-
-fn build_download_bundle(repo: &Path, oid: &str, from: Option<&str>) -> Result<(tempfile::TempDir, fs::File, u64)> {
-    // The caller has already authorized this exact OID. Rebuild its retention
-    // ref from the commit object: missing/stale refs must not turn a valid
-    // candidate download into HTTP 400 or silently export a different commit.
-    keep(repo, oid)?;
-    let dir = tempfile::tempdir().map_err(|_| StoreError::Internal)?;
-    let bundle = dir.path().join("base.bundle");
-    let git_bundle=factory_platform::git_path(&bundle).map_err(|_|StoreError::Internal)?;
-    let reference = format!("refs/factory/commits/{oid}");
-    let mut args = vec!["-c","pack.threads=1","-c","pack.windowMemory=32m",
-        "bundle", "create", git_bundle.as_ref(), &reference];
-    let exclude;
-    if let Some(from) = from.filter(|from| *from != oid && valid_git_oid(from)) {
-        // Receiver-only commits are normal. Diverged bases can still exclude
-        // their reachable objects, but a descendant would exclude the entire
-        // requested head and Git refuses to create that empty bundle.
-        let available=git_output(repo,&["rev-parse","--verify","--quiet",&format!("{from}^{{commit}}")],&[])?;
-        let available=match available.status.code() {
-            Some(0)=>true,
-            Some(1) if available.stderr.is_empty()=>false,
-            _=>return Err(StoreError::Invalid("Git-Basiscommit konnte nicht geprüft werden")),
-        };
-        if available && !ancestor(repo, oid, from)? {
-            exclude = format!("^{from}");
-            args.push(&exclude);
-        }
-    }
-    checked(repo, &args)?;
-    let file = fs::File::open(bundle).map_err(|_| StoreError::Internal)?;
-    let len = file.metadata().map_err(|_| StoreError::Internal)?.len();
-    Ok((dir, file, len))
-}
-
 pub(super) fn ancestor(repo: &Path, left: &str, right: &str) -> Result<bool> {
     if left==right {return Ok(true);}
     merge_succeeded(&git_output(repo,&["merge-base","--is-ancestor",left,right],&[])?)
@@ -1260,6 +1195,18 @@ impl Store {
         Ok(repo)
     }
 
+    pub(crate) fn git_transport_repository(&self, id: ProjectId, format: &str) -> Result<PathBuf> {
+        if !matches!(format,"sha1"|"sha256") {return Err(StoreError::Invalid("Ungültiges Git-Objektformat"));}
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        project(&db,id)?;
+        let head=state(&db,id)?.and_then(|state|state.head)
+            .unwrap_or_else(||"0".repeat(if format=="sha256" {64} else {40}));
+        drop(db);
+        // Only resolves/initializes the normal project object store. Git's own
+        // HTTP backend negotiates and streams directly; no exported copy/cache.
+        self.sync_repo(id,&head)
+    }
+
     pub(crate) fn sync_comparison<'a>(&self, id: ProjectId, head: &str,
         commits: impl IntoIterator<Item = &'a str>) -> wire::CommitComparison {
         let commits = commits.into_iter().filter(|oid| *oid != head)
@@ -1341,7 +1288,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn sync_offer(&self, runner: RunnerId, id: ProjectId, input: wire::Input, bundle: Option<&Path>) -> Result<wire::State> {
+    pub(crate) fn sync_offer(&self, runner: RunnerId, id: ProjectId, input: wire::Input) -> Result<wire::State> {
         let source_key = |spec: &wire::Project| -> Result<String> {
             if spec.authoritative {
                 return Err(StoreError::Invalid("Bestätigter Factory-Stand: Änderungen müssen zur Projektintegration eingereicht werden"));
@@ -1358,7 +1305,7 @@ impl Store {
             }
         };
         if !valid_git_oid(&input.oid) {
-            return Err(StoreError::Invalid("Ungültiges Git-Bundle"));
+            return Err(StoreError::Invalid("Ungültiger Git-Commit"));
         }
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let p = project(&db, id)?;
@@ -1368,13 +1315,7 @@ impl Store {
         let repo = self.sync_repo(id, &input.oid)?;
         drop(db);
         if !git(&repo, &["cat-file", "-e", &format!("{}^{{commit}}", input.oid)])?.0 {
-            let path = bundle.ok_or(StoreError::Invalid("Git-Bundle fehlt"))?;
-            let path = factory_platform::git_path(path).map_err(|_|StoreError::Internal)?;
-            let advertised = checked(&repo, &["bundle", "list-heads", path.as_ref()])?;
-            if advertised.lines().count() != 1 || advertised.split_once(' ').map(|(oid,_)| oid) != Some(&input.oid) {
-                return Err(StoreError::Invalid("Bundle enthält nicht genau den gemeldeten Basiscommit"));
-            }
-            checked(&repo, &["bundle", "unbundle", path.as_ref()])?;
+            return Err(StoreError::Invalid("Git-Commit fehlt; zuerst über den Factory-Git-Remote pushen"));
         }
         keep(&repo, &input.oid)?;
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
@@ -1402,22 +1343,6 @@ impl Store {
         drop(connection);
         if changed { self.wake_scheduler(); }
         Ok(s)
-    }
-
-    pub(crate) fn sync_download(&self, id: ProjectId, oid: &str, from: Option<&str>) -> Result<(std::sync::Arc<tempfile::TempDir>, fs::File, u64)> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        project(&db, id)?;
-        let s = state(&db, id)?.ok_or(StoreError::NotFound)?;
-        // Conflict tips must be retrievable too: otherwise the prescribed
-        // manual merge cannot be performed on a runner that lacks those commits.
-        if !valid_git_oid(oid) || s.head.as_deref() != Some(oid) && !s.conflict.iter().any(|tip| tip == oid)
-            && !db.query_row("SELECT EXISTS(SELECT 1 FROM project_integrations WHERE project_id=$1 AND (oid=$2 OR base_oid=$2 OR resolution_oid=$2))",
-                params![id.to_string(),oid], |r| r.get::<_, bool>(0))? {
-            return Err(StoreError::WorkConflict);
-        }
-        drop(db);
-        let repo = self.sync_repo(id, oid)?;
-        download_bundle(&repo, oid, from)
     }
 
     #[cfg(test)]

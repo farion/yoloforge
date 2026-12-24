@@ -2458,6 +2458,46 @@ async fn sync_checkout_with_quiet(client: &FactoryClient, copy: &crate::persiste
 mod local_sync_tests {
     use super::*;
 
+    async fn native_sync_fixture(project:ProjectId,desktop:RequestId,edit:Option<std::path::PathBuf>)
+        -> (String,tokio::task::JoinHandle<()>,tempfile::TempDir,std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use axum::{body::Body,extract::{OriginalUri,Path,Query},http::{HeaderMap,Method},routing::{any,put},Json,Router};
+        use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
+        let directory=tempfile::tempdir().unwrap();
+        let repository=directory.path().canonicalize().unwrap();
+        factory_platform::checkout::git(&repository,&["init","--bare"]).unwrap();
+        let uploads=Arc::new(AtomicUsize::new(0));
+        let app=Router::new()
+            .route("/v1/projects/{project}/git/{*path}",any(
+                move |Path((_project,path)):Path<(String,String)>,OriginalUri(uri):OriginalUri,
+                    method:Method,headers:HeaderMap,body:Body| {
+                    let repository=repository.clone();
+                    async move {
+                        assert!(headers.get("authorization").is_some());
+                        assert_eq!(headers["x-factory-client-id"],desktop.to_string());
+                        factoryd::git_http::backend(repository,path,uri,method,headers,body).await.unwrap()
+                    }
+                }))
+            .route(&format!("/v1/projects/{project}/local-targets"),put(||async {Json(())}))
+            .route(&format!("/v1/projects/{project}/integrations"),put({
+                let uploads=uploads.clone();
+                move |Query(input):Query<project_sync::PersonalSubmission>,body:axum::body::Bytes| {
+                    let uploads=uploads.clone();let edit=edit.clone();
+                    async move {
+                        assert!(body.is_empty(),"Native Git push transfers objects before the metadata receipt");
+                        assert_eq!(input.desktop,Some(desktop));
+                        uploads.fetch_add(1,Ordering::SeqCst);
+                        if let Some(file)=edit {std::fs::write(file,"edited during upload").unwrap();}
+                        Json(serde_json::json!({"sequence":1,"source":format!("desktop/{desktop}"),
+                            "command":null,"oid":input.oid,"status":"queued","base":null,"resolution":null,"result":null}))
+                    }
+                }
+            }));
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url=format!("http://{}",listener.local_addr().unwrap());
+        let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
+        (url,server,directory,uploads)
+    }
+
     #[tokio::test]
     async fn uploaded_clean_tip_waits_without_network_or_busy_events() {
         let directory=tempfile::tempdir().unwrap();
@@ -2548,7 +2588,6 @@ mod local_sync_tests {
     #[tokio::test]
     async fn manual_takeover_preserves_edits_during_upload_and_restarts_the_quiet_period() {
         use crate::personal_checkout as checkout;
-        use std::io::{Read, Write};
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().to_str().unwrap();
         checkout::prepare(path, "main").unwrap();
@@ -2558,46 +2597,11 @@ mod local_sync_tests {
             "commit", "-m", "base"]).unwrap();
         let head = checkout::current(path).unwrap().unwrap();
         std::fs::write(dir.path().join("file"), "local edit").unwrap();
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let server = format!("http://{}", listener.local_addr().unwrap());
         let file = dir.path().join("file");
-        let worker = std::thread::spawn(move || {
-            for upload in [false, true] {
-                let (mut stream, _) = listener.accept().unwrap();
-                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-                let mut bytes = Vec::new();
-                let mut buffer = [0; 8192];
-                let end = loop {
-                    let n = stream.read(&mut buffer).unwrap();
-                    assert!(n > 0);
-                    bytes.extend_from_slice(&buffer[..n]);
-                    if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") { break end + 4; }
-                };
-                let header = String::from_utf8_lossy(&bytes[..end]).into_owned();
-                let length = header.lines().find_map(|line| line.to_ascii_lowercase()
-                    .strip_prefix("content-length:").and_then(|n| n.trim().parse::<usize>().ok())).unwrap_or(0);
-                while bytes.len() < end + length {
-                    let n = stream.read(&mut buffer).unwrap();
-                    assert!(n > 0);
-                    bytes.extend_from_slice(&buffer[..n]);
-                }
-                let body = if upload {
-                    assert!(header.contains("/integrations?"));
-                    let query = header.lines().next().unwrap().split_whitespace().nth(1).unwrap();
-                    let url = url::Url::parse(&format!("http://test{query}")).unwrap();
-                    let oid = url.query_pairs().find(|(k,_)| k == "oid").unwrap().1.into_owned();
-                    std::fs::write(&file, "edited during upload").unwrap();
-                    serde_json::json!({"sequence":1,"source":"desktop/test","oid":oid,
-                        "command":null,"status":"queued","base":null,"resolution":null,"result":null}).to_string()
-                } else {
-                    assert!(header.contains("/local-targets "));
-                    "null".into()
-                };
-                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
-            }
-        });
         let desktop = RequestId::new();
-        let copy = crate::persistence::LocalCopy { import_existing: false, project: ProjectId::new(),
+        let project=ProjectId::new();
+        let (server,worker,_remote,uploads)=native_sync_fixture(project,desktop,Some(file)).await;
+        let copy = crate::persistence::LocalCopy { import_existing: false, project,
             server: server.clone(), path: path.into() };
         let client = FactoryClient::new_desktop(&server, "desktop-sync-test-token-at-least-32-bytes", desktop).unwrap();
         let (tx, _rx) = mpsc::channel();
@@ -2607,7 +2611,8 @@ mod local_sync_tests {
         let state = || project_sync::CheckoutState { head: Some(head.clone()), branch: "main".into(), conflicted: false };
         let mut quiet = checkout::QuietPeriod::default();
         assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), Some(desktop), &mut quiet, true).await.unwrap());
-        worker.join().unwrap();
+        assert_eq!(uploads.load(std::sync::atomic::Ordering::SeqCst),1);
+        worker.abort();
         let committed = checkout::current(path).unwrap();
         assert_eq!(checkout::git(dir.path(), &["show", "HEAD:file"]).unwrap(), "local edit");
         assert_eq!(std::fs::read_to_string(dir.path().join("file")).unwrap(), "edited during upload");
@@ -2722,7 +2727,7 @@ mod local_sync_tests {
 
     #[tokio::test]
     async fn automatic_sync_submits_local_work_once_then_applies_factory_merger_result() {
-        use std::{io::{Read,Write},process::Command};
+        use std::process::Command;
         use crate::personal_checkout as checkout;
         let git=|path: &std::path::Path,args: &[&str]| {
             let out=Command::new("git").current_dir(path)
@@ -2751,45 +2756,8 @@ mod local_sync_tests {
         std::fs::write(target.path().join(".gitignore"),"secret\n").unwrap();
         std::fs::write(target.path().join("secret"),"never publish").unwrap();
 
-        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let server=format!("http://{}",listener.local_addr().unwrap());
         let project=ProjectId::new();let desktop=RequestId::new();
-        let worker=std::thread::spawn(move || {
-            let mut uploads=0;
-            for _ in 0..3 {
-                let (mut stream,_)=listener.accept().unwrap();
-                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-                let mut bytes=Vec::new();let mut buffer=[0;8192];
-                let header_end=loop {
-                    let n=stream.read(&mut buffer).unwrap();assert!(n>0);
-                    bytes.extend_from_slice(&buffer[..n]);
-                    if let Some(end)=bytes.windows(4).position(|w|w==b"\r\n\r\n") {break end+4;}
-                };
-                let header=String::from_utf8_lossy(&bytes[..header_end]).into_owned();
-                assert!(!header.contains("/git-tags"),"The Factory upgrade must use only the already deployed API");
-                let length=header.lines().find_map(|line|line.to_ascii_lowercase().strip_prefix("content-length:")
-                    .and_then(|n|n.trim().parse::<usize>().ok())).unwrap_or(0);
-                while bytes.len()<header_end+length {
-                    let n=stream.read(&mut buffer).unwrap();assert!(n>0);bytes.extend_from_slice(&buffer[..n]);
-                }
-                let body=if header.starts_with(&format!("PUT /v1/projects/{project}/integrations?")) {
-                    uploads+=1;
-                    assert!(header.contains(&format!("desktop={desktop}")));
-                    let query=header.lines().next().unwrap().split_whitespace().nth(1).unwrap();
-                    let url=url::Url::parse(&format!("http://test{query}")).unwrap();
-                    let oid=url.query_pairs().find(|(k,_)|k=="oid").unwrap().1.into_owned();
-                    assert!(bytes[header_end..].starts_with(b"# v2 git bundle\n") ||
-                        bytes[header_end..].starts_with(b"# v3 git bundle\n"));
-                    serde_json::json!({"sequence":1,"source":format!("desktop/{desktop}"),
-                        "command":null,"oid":oid,"status":"queued","base":null,"resolution":null,"result":null}).to_string()
-                } else {
-                    assert!(header.starts_with(&format!("PUT /v1/projects/{project}/local-targets ")));
-                    "null".into()
-                };
-                write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
-            }
-            uploads
-        });
+        let (server,worker,_remote,uploads)=native_sync_fixture(project,desktop,None).await;
         let copy=crate::persistence::LocalCopy {import_existing: false,server:server.clone(),project,path:path.into()};
         let client=FactoryClient::new_desktop(&server,"desktop-sync-test-token-at-least-32-bytes",desktop).unwrap();
         let (tx,_rx)=mpsc::channel();
@@ -2832,7 +2800,8 @@ mod local_sync_tests {
         assert_eq!(std::fs::read_to_string(target.path().join("file")).unwrap(),"Factory\nlocal\n");
         assert_eq!(std::fs::read_to_string(target.path().join("draft")).unwrap(),"preserved untracked work\n");
         assert_eq!(std::fs::read_to_string(target.path().join("secret")).unwrap(),"never publish");
-        assert_eq!(worker.join().unwrap(),1,"One immutable snapshot, one accepted upload");
+        assert_eq!(uploads.load(std::sync::atomic::Ordering::SeqCst),1,"One immutable snapshot, one accepted upload");
+        worker.abort();
     }
 
     #[tokio::test]

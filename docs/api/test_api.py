@@ -58,6 +58,15 @@ class ApiTests(unittest.TestCase):
                              len(self.docs[name]["paths"]))
         self.assertGreater(len(self.docs["factoryd"]["paths"]), 150)
 
+    def test_native_git_catchall_paths_use_openapi_parameter_names(self):
+        for path in ("/v1/projects/{project}/git/{path}",
+                     "/v1/runners/{runner}/git/{project}/{path}"):
+            for method in ("get", "post"):
+                op = self.docs["factoryd"]["paths"][path][method]
+                names = {param["name"] for param in op["parameters"] if param["in"] == "path"}
+                self.assertIn("path", names)
+                self.assertNotIn("*path", names)
+
     def test_refs_and_operation_ids(self):
         for doc in self.docs.values():
             ids = []
@@ -112,8 +121,13 @@ class ApiTests(unittest.TestCase):
         self.assertIn("text/event-stream", query["responses"]["200"]["content"])
         self.assertIn("after", [p["name"] for p in query["parameters"]])
         bundle = factory["/v1/runners/{id}/project-sync/{project}"]
-        self.assertIn("application/octet-stream", bundle["put"]["requestBody"]["content"])
-        self.assertIn("application/octet-stream", bundle["get"]["responses"]["200"]["content"])
+        self.assertNotIn("requestBody", bundle["put"])
+        self.assertTrue(bundle["get"]["deprecated"])
+        self.assertIn("410", bundle["get"]["responses"])
+        self.assertNotIn("200", bundle["get"]["responses"])
+        git = factory["/v1/runners/{runner}/git/{project}/{path}"]
+        self.assertIn("application/x-git-upload-pack-result", git["post"]["responses"]["200"]["content"])
+        self.assertIn("application/x-git-receive-pack-request", git["post"]["requestBody"]["content"])
 
     def test_intent_interview_is_backward_compatible(self):
         schemas = self.docs["factoryd"]["components"]["schemas"]

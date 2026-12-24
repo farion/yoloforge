@@ -17,6 +17,9 @@ async fn runner_spec_manual_upload_restart_dedup_and_later_edits() {
     fs::write(root.join("SPEC.md"),"first specification").unwrap();
     let runner=RunnerId::new();let reg=RegistrationId::new();let project=ProjectId::new();
     let uploads=Arc::new(AtomicUsize::new(0));
+    let remote_dir=tempfile::tempdir().unwrap();
+    let remote=remote_dir.path().canonicalize().unwrap().join("remote.git");
+    checkout::git(&root,&["init","--bare",remote.to_str().unwrap()]).unwrap();
     let reports=Arc::new(std::sync::Mutex::new(Vec::<wire::RunnerCheckoutReport>::new()));
     let app=Router::new()
         .route(&format!("/v1/runners/{runner}/sync/{project}/checkout"),put({
@@ -38,13 +41,14 @@ async fn runner_spec_manual_upload_restart_dedup_and_later_edits() {
                 async move {
                     assert_eq!(input.runner,Some(runner));assert!(input.desktop.is_none());
                     assert_eq!(headers.get(factory_protocol::RUNNER_HEADER).unwrap(),reg.to_string().as_str());
-                    assert!(bytes.starts_with(b"# v2 git bundle\n") || bytes.starts_with(b"# v3 git bundle\n"));
+                    assert!(bytes.is_empty(),"Only metadata follows the native Git push");
                     uploads.fetch_add(1,Ordering::SeqCst);
                     Json(serde_json::json!({"sequence":1,"source":format!("personal/{runner}"),"oid":input.oid,
                         "command":null,"status":"queued","base":null,"resolution":null,"result":null}))
                 }
             }
         }));
+    let app=crate::native_git_fixture::routes(app,remote.clone());
     let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url=format!("http://{}",listener.local_addr().unwrap());
     let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap();});
@@ -85,6 +89,7 @@ async fn runner_spec_manual_upload_restart_dedup_and_later_edits() {
     assert!(report.auto_submit_at_ms.is_none(),"submitted work waits for integration, not another quiet period");
     assert_eq!(checkout::git(&root,&["show","HEAD:SPEC.md"]).unwrap(),"first specification");
     let uploaded=checkout::current(path).unwrap().unwrap();
+    assert_eq!(checkout::git(&remote,&["rev-parse",&format!("refs/factory/incoming/{uploaded}")]).unwrap(),uploaded);
     let mut quiet=checkout::QuietPeriod::default();
     client.synchronize_checkout(project,path,false,state(),owner,&mut report,&mut quiet,true,|_|{}).await.unwrap();
     assert_eq!(uploads.load(Ordering::SeqCst),1,"restarted/manual duplicate cannot resubmit a receipt");

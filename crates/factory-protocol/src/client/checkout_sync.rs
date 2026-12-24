@@ -54,14 +54,8 @@ impl FactoryClient {
         let Some(lock) = lock else { return Ok(false); };
         let present = git::contains(&path, &head);
         if !present {
-            let dir = tempfile::tempdir()?;
-            let bundle = dir.path().join("factory.bundle");
-            let download = project_sync::Download { oid: head.clone(), from: git::current(&path)? };
-            match owner {
-                QuietOwner::Desktop(_) | QuietOwner::UnidentifiedDesktop => self.local_sync_bundle(project, &download, &bundle).await?,
-                QuietOwner::Runner(id, reg) => self.sync_bundle(id, reg, project, &download, &bundle).await?,
-            }
-            git::import(&path, &head, &bundle)?;
+            let runner=match owner {QuietOwner::Runner(id,reg)=>Some((id,reg)),_=>None};
+            self.fetch_git_commit(project,runner,std::path::Path::new(&path),&head).await?;
         }
         let observe = |quiet: &mut git::QuietPeriod, report: &mut TargetReport, force: bool| -> anyhow::Result<()> {
             let fingerprint = git::pending_contents(&path, &head, &scope)?;
@@ -103,7 +97,6 @@ impl FactoryClient {
                 }
             }
             if git::submitted(&path, &scope)?.as_ref() != Some(&oid) {
-                let (_dir, bundle) = git::bundle(&path, &head, &oid)?;
                 let (endpoint, registration, input) = match owner {
                     QuietOwner::Desktop(id) => (format!("/v1/projects/{project}/integrations"), None,
                         PersonalSubmission { oid: oid.clone(), desktop: Some(id), runner: None }),
@@ -111,7 +104,9 @@ impl FactoryClient {
                     QuietOwner::Runner(id, reg) => (format!("/v1/runners/{id}/sync/{project}/checkout/integrate"), Some(reg),
                         PersonalSubmission { oid: oid.clone(), desktop: None, runner: Some(id) }),
                 };
-                let result = self.submit_integration(&endpoint, registration, &input, &bundle).await?;
+                let runner=match owner {QuietOwner::Runner(id,reg)=>Some((id,reg)),_=>None};
+                self.push_git_objects(project,runner,std::path::Path::new(&path),std::slice::from_ref(&oid)).await?;
+                let result = self.submit_git_integration(&endpoint, registration, &input).await?;
                 ensure!(result.oid == oid, "Factory hat einen anderen lokalen Commit angenommen");
                 git::acknowledge_submission(&path, &scope, &oid)?;
             }

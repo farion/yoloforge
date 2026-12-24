@@ -65,6 +65,8 @@ mod json_encoding;
 mod question_answer_encoding_tests;
 mod project_sync_routes;
 mod git_tag_routes;
+#[doc(hidden)]
+pub mod git_http;
 mod main_delivery_routes;
 mod snapshot_work;
 use access::*;
@@ -276,6 +278,8 @@ pub fn router_with_shutdown(
             post(model_gateway::cancel),
         )
         .route("/v1/runners/{id}/project-sync", get(project_sync_routes::list))
+        .route("/v1/projects/{project}/git/{*path}", get(git_http::desktop).post(git_http::desktop))
+        .route("/v1/runners/{runner}/git/{project}/{*path}", get(git_http::runner).post(git_http::runner))
         .route("/v1/runners/{id}/sync-events", get(project_sync_routes::runner_sync_events))
         .route("/v1/sync-events", get(project_sync_routes::sync_events))
         .route("/v1/runners/{id}/checkout-verification", get(project_sync_routes::checkout_verification).post(project_sync_routes::finish_checkout_verification))

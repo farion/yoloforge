@@ -315,7 +315,9 @@ def routes(path):
     for m in re.finditer(r'\.route\(\s*"([^"]+)"\s*,', text):
         end = closing(text, m.start() + len(".route"), "(", ")")
         for method, handler in re.findall(r"\b(get|post|put|patch|delete)\(\s*([\w:]+)\s*\)", text[m.end():end]):
-            yield m[1], method, handler
+            # Axum's catch-all marker is routing syntax, not part of an
+            # OpenAPI parameter name.
+            yield re.sub(r"\{\*(\w+)\}", r"{\1}", m[1]), method, handler
 
 
 def handler_source(handler, route_file):
@@ -477,8 +479,34 @@ def document(gateway=False):
             parameters.append({"name": "Last-Event-ID", "in": "header", "required": False, "schema": {"type": "string"}})
         if "body: Body" in signature or "body: Bytes" in signature:
             op["requestBody"] = {"required": False, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}
-        if handler in ("project_sync_routes::download", "checkpoint_routes::download", "skill_routes::bundle"):
+        if handler in ("checkpoint_routes::download", "skill_routes::bundle"):
             op["responses"]["200"] = response({"type": "string", "format": "binary"}, "Binary bundle", "application/octet-stream")
+        if handler in ("project_sync_routes::download", "project_sync_routes::local_bundle",
+                       "git_tag_routes::download", "git_tag_routes::runner_download",
+                       "git_tag_routes::upload", "git_tag_routes::runner_upload"):
+            op["deprecated"] = True
+            op.pop("requestBody", None)
+            op["responses"].pop("200", None)
+            op["responses"]["410"] = response(schema("ApiError", file), "Update client: use native Git over the Factory HTTPS remote. No export is generated.")
+        if handler in ("project_sync_routes::offer", "project_sync_routes::personal_submission",
+                       "project_sync_routes::intent_submission", "project_sync_routes::runner_checkout_submission",
+                       "releases::return_result", "main_delivery_routes::offer"):
+            op.pop("requestBody", None)
+            op["description"] += " Metadata receipt only, with an empty body. Transfer objects first through the Factory Git remote."
+        if handler in ("git_http::desktop", "git_http::runner"):
+            op["description"] += " Native Git smart HTTP via git http-backend, using the existing Factory credential. Only info/refs and git-upload-pack/git-receive-pack are served. Pushes may create immutable refs/factory/incoming/<oid> only; main and tag publication require the existing workflow."
+            media = (["application/x-git-upload-pack-advertisement", "application/x-git-receive-pack-advertisement"]
+                     if method == "get" else ["application/x-git-upload-pack-result", "application/x-git-receive-pack-result"])
+            op["responses"]["200"] = {"description": "Native Git protocol stream.", "content": {
+                kind: {"schema": {"type": "string", "format": "binary"}} for kind in media}}
+            if method == "get":
+                op.pop("requestBody", None)
+                parameters.append({"name": "service", "in": "query", "required": True,
+                                   "schema": {"type": "string", "enum": ["git-upload-pack", "git-receive-pack"]}})
+            else:
+                op["requestBody"] = {"required": True, "content": {
+                    kind: {"schema": {"type": "string", "format": "binary"}}
+                    for kind in ["application/x-git-upload-pack-request", "application/x-git-receive-pack-request"]}}
         if gateway and method == "post":
             op["responses"]["200"] = {"description": "Provider-compatible JSON or SSE response.", "content": {"application/json": {"schema": {}}, "text/event-stream": {"schema": {"type": "string"}}}}
             op["requestBody"] = {"required": True, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": True, "description": "Provider-native request. Model must be permitted for this access."}}}}

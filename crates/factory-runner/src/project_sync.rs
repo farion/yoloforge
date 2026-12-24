@@ -89,37 +89,6 @@ pub(crate) fn fetch(path: &Path, source: &Path, spec: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn bundle(path: &Path, oid: &str, base: Option<&str>) -> Result<(tempfile::TempDir, PathBuf)> {
-    // The receiver's head can diverge from a reviewed snapshot. Its common
-    // ancestor is still present on the receiver and is a valid prerequisite.
-    // Resolve before exporting: the isolated export only contains oid's history.
-    let prerequisite = base.and_then(|base|
-        git(path, &["merge-base", base, oid]).ok()).filter(|base| base != oid);
-    let reference = format!("refs/factory/offers/{oid}");
-    let tmp = tempfile::tempdir()?;
-    let root = fs::canonicalize(tmp.path())?;
-    init(&root, oid)?;
-    fetch(&root, path, &format!("{oid}:{reference}"))?;
-    let pack = root.join("base.bundle");
-    let filename = git_path(&pack)?;
-    let mut args = vec!["bundle", "create", filename.as_ref(), &reference];
-    let exclude;
-    if let Some(base) = prerequisite.as_deref() {
-        exclude = format!("^{base}");
-        args.push(&exclude);
-    }
-    git_bulk(&root, &args)?;
-    Ok((tmp, pack))
-}
-
-pub(crate) fn import(path: &Path, oid: &str, bundle: &Path) -> Result<()> {
-    let name = git_path(bundle)?;
-    ensure!(git(path, &["bundle", "list-heads", &name])? == format!("{oid} refs/factory/commits/{oid}"), "Unexpected project bundle tip");
-    git_bulk(path, &["-c", "fetch.fsckObjects=true", "bundle", "unbundle", &name])?;
-    ensure!(tip(path, oid).as_deref() == Some(oid), "Expected project commit missing");
-    Ok(())
-}
-
 #[derive(Debug, PartialEq, Eq)]
 enum LocalFolder {
     Missing,
@@ -354,27 +323,19 @@ pub(crate) async fn confirm_publication(client: &FactoryClient, args: &Args, reg
     confirm_commit(client, args.id, &root, reg, spec.project_id, &commit, Some(&source), journal.path()).await
 }
 
-fn integration_bundle_base<'a>(repo: &Path, head: Option<&'a str>, pinned: &'a str) -> &'a str {
-    head.filter(|head| tip(repo, head).is_some()).unwrap_or(pinned)
-}
-
 pub(crate) async fn submit_reviewed(client: &FactoryClient, args: &Args, reg: RegistrationId,
     journal: &crate::journal::Journal, record: &crate::journal::Record) -> Result<Option<wire::Integration>> {
     let Some(spec) = record.command.workspace_spec.as_ref() else { return Ok(None); };
     let project = client.sync_projects(args.id, reg).await?.into_iter().find(|p| p.id == spec.project_id && p.authoritative)
         .context("Bestätigter Factory-Stand fehlt; die Projektquelle in Sync klären")?;
-    let (input, _dir, path) = tokio::task::block_in_place(|| -> Result<_> {
+    let (input, repository) = tokio::task::block_in_place(|| -> Result<_> {
         let candidate = crate::publication::integration_candidate(journal, record, args)?;
-        // A new Factory head need not have reached this runner yet. The
-        // command's pinned base is already shared; do not resend all history
-        // merely because background main-sync has not downloaded the new head.
-        let shared = integration_bundle_base(&candidate.repository, project.state.head.as_deref(), &candidate.shared_base);
-        let (dir, path) = bundle(&candidate.repository, &candidate.oid, Some(shared))?;
         Ok((wire::IntentSubmission { oid: candidate.oid, command: record.command.id,
-            epoch: record.command.ownership_epoch, base: candidate.resolution_base }, dir, path))
+            epoch: record.command.ownership_epoch, base: candidate.resolution_base }, candidate.repository))
     })?;
-    Ok(Some(client.submit_integration(&format!("/v1/runners/{}/sync/{}/integrate", args.id, spec.project_id),
-        Some(reg), &input, &path).await?))
+    client.push_git_objects(project.id,Some((args.id,reg)),&repository,std::slice::from_ref(&input.oid)).await?;
+    Ok(Some(client.submit_git_integration(&format!("/v1/runners/{}/sync/{}/integrate", args.id, spec.project_id),
+        Some(reg), &input).await?))
 }
 
 pub(crate) async fn fetch_personal_candidate(client: &FactoryClient, runner: RunnerId, reg: RegistrationId,
@@ -386,13 +347,10 @@ pub(crate) async fn fetch_personal_candidate(client: &FactoryClient, runner: Run
 }
 
 pub(crate) async fn fetch_integration_commit(client: &FactoryClient, runner: RunnerId, reg: RegistrationId,
-    command: &RunnerCommand, repo: &Path, oid: &str, from: Option<&str>) -> Result<()> {
+    command: &RunnerCommand, repo: &Path, oid: &str, _from: Option<&str>) -> Result<()> {
     let project = command.workspace_spec.as_ref().context("Integration workspace missing")?.project_id;
     if tokio::task::block_in_place(|| tip(repo, oid).is_none()) {
-        let dir = tempfile::tempdir()?;
-        let bundle = dir.path().join("submission.bundle");
-        client.sync_bundle(runner, reg, project, &wire::Download { oid: oid.into(), from: from.map(str::to_owned) }, &bundle).await?;
-        tokio::task::block_in_place(|| import(repo, oid, &bundle))?;
+        client.fetch_git_commit(project,Some((runner,reg)),repo,oid).await?;
     }
     tokio::task::block_in_place(|| pin_sync_commit(repo, oid))
 }
@@ -463,10 +421,10 @@ fn seed(cache: &Path) -> Result<String> {
 async fn offer(client: &FactoryClient, runner: RunnerId, reg: RegistrationId, p: &mut wire::Project,
     source: String, key: String, path: &Path, oid: String) -> Result<()> {
     if p.state.observed.get(&key) == Some(&oid) { return Ok(()); }
-    let bundle = if p.state.head.as_ref() == Some(&oid) || p.state.observed.values().any(|v| *v == oid) { None }
-        else { Some(tokio::task::block_in_place(|| bundle(path, &oid, p.state.head.as_deref()))?) };
-    p.state = client.sync_offer(runner, p.id, &wire::Input { registration: reg, source, oid, error: None },
-        bundle.as_ref().map(|(_, path)| path.as_path())).await?;
+    if p.state.head.as_ref()!=Some(&oid) && !p.state.observed.values().any(|known|known==&oid) {
+        client.push_git_objects(p.id,Some((runner,reg)),path,std::slice::from_ref(&oid)).await?;
+    }
+    p.state = client.sync_offer(runner, p.id, &wire::Input { registration: reg, source, oid, error: None }).await?;
     Ok(())
 }
 
@@ -583,15 +541,8 @@ async fn apply_base(client: &FactoryClient, runner: RunnerId, reg: RegistrationI
         init(cache, head)?;
         Ok(tip(cache, head).is_none())
     })?;
-    let bundle = if missing {
-        let request = wire::Download { oid: head.into(), from: applied.map(str::to_owned) };
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("base.bundle");
-        client.sync_bundle(runner, reg, p.id, &request, &path).await?;
-        Some((dir, path))
-    } else { None };
+    if missing {client.fetch_git_commit(p.id,Some((runner,reg)),cache,head).await?;}
     tokio::task::block_in_place(|| -> Result<()> {
-        if let Some((_, path)) = &bundle { import(cache, head, path)?; }
         pin_sync_commit(cache, head)?;
         align_cache(cache, &p.branch, head, current, applied, current)?;
         Ok(())
@@ -606,7 +557,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reviewed_bundle_excludes_shared_history_when_factory_head_diverged() {
+    fn reviewed_native_fetch_negotiates_diverged_history_without_advancing_main() {
         let tmp = tempfile::tempdir().unwrap();
         let source = tmp.path().join("source");
         let base = checkout(&source);
@@ -616,16 +567,8 @@ mod tests {
         let reviewed = commit_file(&source, "reviewed", "approved change\n");
         git(&source, &["checkout", "-b", "factory-main", &base]).unwrap();
         let factory_head = commit_file(&source, "other", "concurrent change\n");
-        assert_eq!(integration_bundle_base(&receiver, Some(&factory_head), &base), base);
-        assert_eq!(integration_bundle_base(&source, Some(&factory_head), &base), factory_head);
-        for shared in [&factory_head, &base] {
-            let (_dir, pack) = bundle(&source, &reviewed, Some(shared)).unwrap();
-            let bytes = fs::read(&pack).unwrap();
-            let header = String::from_utf8_lossy(&bytes[..bytes.iter()
-                .position(|byte| *byte == 0).unwrap_or(bytes.len())]);
-            assert!(header.lines().any(|line| line.starts_with(&format!("-{base} "))),
-                "Reviewed exports must exclude history already shared with the Factory");
-            git_bulk(&receiver, &["bundle", "unbundle", &git_path(&pack).unwrap()]).unwrap();
+        for _ in 0..2 {
+            fetch(&receiver,&source,&reviewed).unwrap();
             assert_eq!(tip(&receiver, &reviewed), Some(reviewed.clone()));
         }
         assert_eq!(tip(&source, "HEAD"), Some(factory_head));
@@ -678,7 +621,7 @@ mod tests {
 
     #[tokio::test(flavor="multi_thread")]
     async fn tag_only_changes_roundtrip_through_factory_without_an_external_remote() {
-        use axum::{body::Bytes, routing::get, Json, Router};
+        use axum::{routing::get, Json, Router};
         use factory_platform::git_tags as tags;
         use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
         let directory=tempfile::tempdir().unwrap();
@@ -713,24 +656,17 @@ mod tests {
                 let missing=tags::additions(&wanted,&present).unwrap();
                 async move {Json(missing)}
             }
-        }).put({
-            let factory=factory.clone();let head=head.clone();let packs=packs.clone();
-            move |body:Bytes| {
-                packs.fetch_add(1,Ordering::SeqCst);
-                let bundle=tempfile::NamedTempFile::new().unwrap();
-                std::fs::write(bundle.path(),body).unwrap();
-                let incoming=tags::ingest(&factory,bundle.path(),None,git_bulk).unwrap();
-                tags::publish(&factory,&incoming,git_bulk).unwrap();
-                let state=wire::TagState {head:head.clone(),tags:tags::list(&factory,git_bulk).unwrap()};
-                async move {Json(state)}
-            }
-        }).post({
-            let factory=factory.clone();let packs=packs.clone();
-            move |Json(selected):Json<wire::TagDownload>| {
-                packs.fetch_add(1,Ordering::SeqCst);
-                let (_dir,bundle)=tags::bundle(&factory,&selected.tags,selected.from.as_deref(),git_bulk).unwrap();
-                let body=std::fs::read(bundle).unwrap();
-                async move {body}
+        }));
+        let app=crate::native_git_fixture::routes(app,factory.clone()).layer(axum::middleware::from_fn({
+            let packs=packs.clone();
+            move |request:axum::extract::Request,next:axum::middleware::Next| {
+                let packs=packs.clone();
+                async move {
+                    if request.method()==axum::http::Method::POST && request.uri().path().contains("/git/") {
+                        packs.fetch_add(1,Ordering::SeqCst);
+                    }
+                    next.run(request).await
+                }
             }
         }));
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -748,9 +684,9 @@ mod tests {
         assert_eq!(tags::list(&factory,git_bulk).unwrap(),tags::list(&laptop,git_bulk).unwrap());
         assert_eq!(tags::list(&factory,git_bulk).unwrap(),tags::list(&other,git_bulk).unwrap());
         let transferred=packs.load(Ordering::SeqCst);
-        assert_eq!(transferred,2,"Only the new annotated object travels in each direction");
+        assert!(transferred>=2,"The annotated object travels through native Git in each direction");
         client.sync_git_tags(project,Some((runner,registration)),&other,git_bulk).await.unwrap();
-        assert_eq!(packs.load(Ordering::SeqCst),transferred,"An unchanged tag set transfers no bundles");
+        assert_eq!(packs.load(Ordering::SeqCst),transferred,"An unchanged tag set starts no Git transfer");
         for repo in [&factory,&laptop,&other] {assert_eq!(tip(repo,"HEAD").as_ref(),Some(&head));}
         server.abort();
     }
@@ -844,10 +780,6 @@ mod tests {
         let source = root.join("source");
         let oid = checkout(&source);
         git(&source, &["update-ref", &format!("refs/factory/commits/{oid}"), &oid]).unwrap();
-        let bundle_path = root.join("base.bundle");
-        git(&source, &["bundle", "create", git_path(&bundle_path).unwrap().as_ref(),
-            &format!("refs/factory/commits/{oid}")]).unwrap();
-        let bytes = fs::read(&bundle_path).unwrap();
         git(&source, &["commit", "--allow-empty", "-m", "newer personal head"]).unwrap();
         let personal_head = tip(&source, "HEAD");
         fs::write(source.join("base"), "personal changes\n").unwrap();
@@ -856,7 +788,6 @@ mod tests {
         let command = workspace_command(project, &oid);
         let requests = Arc::new(AtomicUsize::new(0));
         let count = requests.clone();
-        let requested_oid = oid.clone();
         let project_spec = wire::Project {
             id: project, branch: "main".into(), local: vec![], legacy: None, external: None,
             initialize: false, authoritative: true,
@@ -866,22 +797,18 @@ mod tests {
         let app = Router::new().route(
             &format!("/v1/runners/{}/project-sync", command.runner_id),
             get(move || { let spec = project_spec.clone(); async move { axum::Json(vec![spec]) } }),
-        ).route(
-            &format!("/v1/runners/{}/project-sync/{project}", command.runner_id),
-            get(move |axum::extract::Query(query): axum::extract::Query<wire::Download>| {
-                let count = count.clone();
-                let bytes = bytes.clone();
-                let expected = requested_oid.clone();
+        );
+        let app=crate::native_git_fixture::routes(app,source.clone()).layer(axum::middleware::from_fn(
+            move |request:axum::extract::Request,next:axum::middleware::Next| {
+                let count=count.clone();
                 async move {
-                    assert_eq!(query.oid, expected);
-                    assert!(query.from.is_none(), "A cold cache needs a self-contained bundle");
-                    if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                    if request.method()==axum::http::Method::GET && request.uri().path().contains("/git/")
+                        && count.fetch_add(1,Ordering::SeqCst)==0 {
                         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
                     }
-                    bytes.into_response()
+                    next.run(request).await
                 }
-            }),
-        );
+            }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = FactoryClient::new(&format!("http://{}", listener.local_addr().unwrap()), &"t".repeat(32)).unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
@@ -1145,7 +1072,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn reviewed_bundle_reads_parent_objects_from_long_windows_paths() {
+    fn reviewed_native_fetch_reads_parent_objects_from_long_windows_paths() {
         let tmp = tempfile::tempdir().unwrap();
         let mut source = fs::canonicalize(tmp.path()).unwrap();
         while source.as_os_str().len() < 210 {
@@ -1160,10 +1087,9 @@ mod tests {
             ("GIT_COMMITTER_NAME", "Test"), ("GIT_COMMITTER_EMAIL", "test@example.com"),
         ]).unwrap();
         git(&source, &["update-ref", "refs/heads/main", &head]).unwrap();
-        let (_bundle_dir, pack) = bundle(&source, &head, None).unwrap();
         let destination = fs::canonicalize(tmp.path()).unwrap().join("received");
         init(&destination, &head).unwrap();
-        git_bulk(&destination, &["bundle", "unbundle", &git_path(&pack).unwrap()]).unwrap();
+        fetch(&destination,&source,&head).unwrap();
         assert_eq!(git(&destination, &["rev-parse", &format!("{head}^")]).unwrap(), base);
         git(&destination, &["cat-file", "-e", &format!("{base}^{{commit}}")]).unwrap();
     }
@@ -1269,10 +1195,9 @@ mod tests {
         assert!(confirm_commit(&client,a.id,&a_root,a_reg,p.id,&published,Some(&a_path),
             &a_root.join("runner.db")).await.is_err(),
             "Cache offers cannot bypass explicit project integration after bootstrap");
-        let (_bundle_dir,bundle_path)=bundle(&a_path,&published,Some(&base)).unwrap();
-        client.submit_integration(&format!("/v1/projects/{}/integrations",p.id),None,
-            &wire::PersonalSubmission {oid:published.clone(),runner:Some(a.id),desktop:None},
-            &bundle_path).await.unwrap();
+        client.push_git_objects(p.id,None,&a_path,std::slice::from_ref(&published)).await.unwrap();
+        client.submit_git_integration(&format!("/v1/projects/{}/integrations",p.id),None,
+            &wire::PersonalSubmission {oid:published.clone(),runner:Some(a.id),desktop:None}).await.unwrap();
         store.integration_tick().unwrap();
         let validation=client.next_project_check(a.id,a_reg).await.unwrap().expect("integration validation job");
         assert!(client.update_project_check(a.id,a_reg,validation.id,
@@ -1390,8 +1315,7 @@ mod tests {
         git_bulk(&source, &["add", "payload.bin"]).unwrap();
         git(&source, &["commit", "-m", "Large basis"]).unwrap();
         let oid = tip(&source, "HEAD").unwrap();
-        let (_pack_dir, pack) = bundle(&source, &oid, None).unwrap();
-        assert!(fs::metadata(&pack).unwrap().len() > CHECKPOINT_BUNDLE_LIMIT as u64);
+        assert!(fs::metadata(source.join("payload.bin")).unwrap().len() > CHECKPOINT_BUNDLE_LIMIT as u64);
 
         let store = factoryd::store::Store::open_test(&root.join("server.db")).unwrap();
         let p = store.create_project(CreateProject {
@@ -1412,12 +1336,17 @@ mod tests {
             move |request: axum::extract::Request, next: axum::middleware::Next| {
                 let observed = observed.clone();
                 async move {
-                    let is_bundle = request.method() == axum::http::Method::GET
-                        && request.uri().path().contains("/project-sync/");
+                    let is_fetch = request.method() == axum::http::Method::POST
+                        && request.uri().path().ends_with("/git-upload-pack");
                     let response = next.run(request).await;
-                    if is_bundle && response.status().is_success() {
-                        let len = response.headers()[axum::http::header::CONTENT_LENGTH].to_str().unwrap().parse().unwrap();
-                        observed.store(len, Ordering::Relaxed);
+                    if is_fetch && response.status().is_success() {
+                        use futures_util::StreamExt;
+                        let (parts,body)=response.into_parts();
+                        let stream=body.into_data_stream().map(move |chunk| {
+                            if let Ok(chunk)=&chunk {observed.fetch_add(chunk.len() as u64,Ordering::Relaxed);}
+                            chunk
+                        });
+                        return axum::response::Response::from_parts(parts,axum::body::Body::from_stream(stream));
                     }
                     response
                 }
@@ -1437,9 +1366,10 @@ mod tests {
         let upstream = registration("Source runner");
         let upstream_reg = client.register(&upstream).await.unwrap().registration_id;
         client.sync_projects(upstream.id, upstream_reg).await.unwrap();
+        client.push_git_objects(p.id,Some((upstream.id,upstream_reg)),&source,std::slice::from_ref(&oid)).await.unwrap();
         client.sync_offer(upstream.id, p.id, &wire::Input {
             registration: upstream_reg, source: "cache".into(), oid: oid.clone(), error: None,
-        }, Some(&pack)).await.unwrap();
+        }).await.unwrap();
         let confirmed = tokio::time::timeout(Duration::from_secs(15), async {
             loop {
                 let spec = client.sync_projects(upstream.id, upstream_reg).await.unwrap().remove(0);
@@ -1528,8 +1458,6 @@ mod tests {
             ("GIT_COMMITTER_NAME", "Test"), ("GIT_COMMITTER_EMAIL", "test@example.com"),
         ]).unwrap();
         git(&cache, &["update-ref", "refs/heads/main", &selected]).unwrap();
-        let (_dir, pack) = bundle(&cache, &selected, Some(&base)).unwrap();
-        assert!(fs::metadata(pack).unwrap().len() > 0);
         assert!(align(&path, &cache, "main", &selected, None).is_err());
         assert_eq!(tip(&path, "HEAD").as_deref(), Some(local.as_str()));
         fs::write(path.join("file"), "dirty").unwrap();

@@ -6,7 +6,7 @@ use factory_protocol::client::ClientError;
 
 struct Captured {
     oid: String,
-    bundle: Option<(tempfile::TempDir,PathBuf)>,
+    repository: Option<PathBuf>,
 }
 
 fn recorded_result(path: &Path, job: &ReturnJob) -> Result<Option<String>> {
@@ -47,7 +47,7 @@ fn capture(root: &Path, job: &ReturnJob) -> Result<Captured> {
     // completed. Recover only the separately pinned success result in that
     // case; never infer script success from the HEAD of a failed deployment.
     if job.status==Status::Failed && !path.exists() {
-        return Ok(Captured {oid:job.base.clone(),bundle:None});
+        return Ok(Captured {oid:job.base.clone(),repository:None});
     }
     ensure!(path.is_dir(),
         "Erhaltener Release-Checkout fehlt im Runner: {}. Runner-Speicher und ursprünglichen Release-Runner prüfen",path.display());
@@ -61,17 +61,8 @@ fn capture(root: &Path, job: &ReturnJob) -> Result<Captured> {
     // Do not commit generated artifacts, rewrite main, touch the index, or
     // discard unfinished work. Only commits actually produced by the script
     // belong to this return. The base already exists in the Factory.
-    let bundle=if oid==job.base {None}
-        else {
-            // The pinned ref can be bundled directly. Do not copy the entire
-            // repository/history into a temporary bare clone for a version bump.
-            let directory=tempfile::tempdir()?;
-            let bundle=directory.path().join("release.bundle");
-            git_bulk(&path,&["bundle","create",git_path(&bundle)?.as_ref(),
-                &format!("refs/factory/release-results/{}",job.release),&format!("^{}",job.base)])?;
-            Some((directory,bundle))
-        };
-    Ok(Captured {oid,bundle})
+    let repository=(oid!=job.base).then_some(path);
+    Ok(Captured {oid,repository})
 }
 
 async fn return_one(client: &FactoryClient, runner: RunnerId, registration: RegistrationId,
@@ -80,9 +71,11 @@ async fn return_one(client: &FactoryClient, runner: RunnerId, registration: Regi
     let path=root.join(".project-releases").join(job.project.to_string()).join(job.release.to_string());
     let root=root.to_path_buf();
     let captured=crate::lifecycle::spawn_blocking(move ||capture(&root,&work)).await??;
+    if let Some(repository)=&captured.repository {
+        client.push_git_objects(job.project,Some((runner,registration)),repository,std::slice::from_ref(&captured.oid)).await?;
+    }
     let mut input=ReturnCommit {oid:captured.oid,tags_returned:false};
-    let result=client.return_release(runner,registration,job.release,&input,
-        captured.bundle.as_ref().map(|(_,bundle)|bundle.as_path())).await?;
+    let result=client.return_release(runner,registration,job.release,&input).await?;
     ensure!(result.release==job.release && result.oid==input.oid,
         "Factory-Quittung gehört nicht zum eingereichten Release-Ergebnis");
     match result.integration {
@@ -107,7 +100,7 @@ async fn return_one(client: &FactoryClient, runner: RunnerId, registration: Regi
             "Factory-Server unterstützt die Tag-Rückführung noch nicht; Main-Ergebnis bleibt bereits eingereicht");
     }
     input.tags_returned=true;
-    client.return_release(runner,registration,job.release,&input,None).await?;
+    client.return_release(runner,registration,job.release,&input).await?;
     Ok(())
 }
 
@@ -165,7 +158,7 @@ mod tests {
         let (_directory,root,job)=fixture();
         let result=capture(&root,&job).unwrap();
         assert_eq!(result.oid,job.base);
-        assert!(result.bundle.is_none(),"Unchanged releases need only an immutable receipt, no history upload");
+        assert!(result.repository.is_none(),"Unchanged releases need only an immutable receipt, no history upload");
     }
 
     #[test]
@@ -183,12 +176,12 @@ mod tests {
         for _ in 0..2 {
             let result=capture(&root,&job).unwrap();
             assert_eq!(result.oid,released);
-            let (_temp,bundle)=result.bundle.unwrap();
+            let repository=result.repository.unwrap();
             let destination=tempfile::tempdir().unwrap();
             let destination=destination.path().canonicalize().unwrap();
             crate::project_sync::init(&destination,&job.base).unwrap();
             crate::project_sync::fetch(&destination,&path,&job.base).unwrap();
-            git(&destination,&["bundle","unbundle",git_path(&bundle).unwrap().as_ref()]).unwrap();
+            crate::project_sync::fetch(&destination,&repository,&released).unwrap();
             assert_eq!(git(&destination,&["show",&format!("{released}:Cargo.toml")]).unwrap(),"version = \"0.2.111\"");
             assert_eq!(git(&path,&["rev-parse","HEAD"]).unwrap(),released);
             assert_eq!(git(&path,&["diff","--cached"]).unwrap(),staged);
@@ -241,7 +234,7 @@ mod tests {
             job.status=Status::Failed; // execution lease expired during Factory restart
             let returned=capture(&root,&job).unwrap();
             assert_eq!(returned.oid,if completed {generated.clone()} else {job.base.clone()});
-            assert_eq!(returned.bundle.is_some(),completed);
+            assert_eq!(returned.repository.is_some(),completed);
             assert_eq!(git(&path,&["rev-parse","HEAD"]).unwrap(),generated);
             assert_eq!(recorded_result(&path,&job).unwrap().is_some(),completed);
         }
@@ -271,8 +264,8 @@ mod tests {
                 async move {
                     assert_eq!(headers[factory_protocol::RUNNER_HEADER],registration.to_string());
                     assert_eq!(input.oid,expected);
-                    assert_eq!(to_bytes(body,1024*1024).await.unwrap().is_empty(),input.tags_returned,
-                        "Tag receipt reuses the accepted version, without uploading its history again");
+                    assert!(to_bytes(body,1).await.unwrap().is_empty(),
+                        "All receipts follow native Git pushes, never bundle uploads");
                     // The receipt was accepted, but its first response was lost.
                     if attempts.fetch_add(1,Ordering::SeqCst)==0 {return StatusCode::SERVICE_UNAVAILABLE.into_response();}
                     Json(serde_json::json!({"release":source.strip_prefix("release/").unwrap(),"oid":expected,
@@ -287,6 +280,9 @@ mod tests {
                 "refs/tags/partial":"e".repeat(40),
             }}))}
         }));
+        let remote=root.join("factory.git");
+        git(&root,&["init","--bare",git_path(&remote).unwrap().as_ref()]).unwrap();
+        let router=crate::native_git_fixture::routes(router,remote);
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client=FactoryClient::new(&format!("http://{}",listener.local_addr().unwrap()),"release-return-test-token-at-least-32").unwrap();
         let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap();});

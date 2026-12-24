@@ -2038,3 +2038,5 @@ mod startup_identity_tests {
         assert!(args.replace_managed_opencode);
     }
 }
+#[cfg(test)]
+mod native_git_fixture;

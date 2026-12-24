@@ -228,7 +228,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn offer_main_delivery(&self,_runner: RunnerId,_request: RequestId,_lease: RequestId,_oid: &str,_bundle: &std::path::Path)
+    pub(crate) fn offer_main_delivery(&self,_runner: RunnerId,_request: RequestId,_lease: RequestId,_oid: &str)
         -> Result<wire::Integration> {
         // An old in-flight job must not implicitly submit personal commits.
         Err(StoreError::Invalid("Lokale Änderungen nur über Einreichen zur Factory übertragen"))

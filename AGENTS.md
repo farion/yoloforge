@@ -2,6 +2,8 @@
 
 - Kaschieren ist nicht erlaubt. Fehler müssen nachhaltig an ihrer Ursache behoben werden. Falsche Architektur, unnötige Verarbeitung und verletzte Anforderungen sind zu korrigieren oder zu entfernen, nicht durch frühere Anzeigen, zusätzliche Statusmeldungen, Sonderfälle oder Workarounds zu verdecken. Eine Symptombehandlung gilt nicht als abgeschlossene Fehlerbehebung. Regressionstests müssen die Anforderung und die behobene Ursache absichern.
 
+- Bestehende Lösungen verwenden, nicht nachbauen. Wenn eine Funktion bereits durch etablierte Werkzeuge, Bibliotheken, Protokolle oder vorhandene Projektmechanismen abgedeckt ist, sind diese zu nutzen. Eigenimplementierungen und parallele Ersatzmechanismen dürfen erst nach vorheriger Besprechung und ausdrücklicher Zustimmung des Nutzers gebaut werden. Vorher sind die bestehende Lösung, die konkrete Anforderungslücke und die Gründe für eine Abweichung darzulegen. Das gilt insbesondere für Git-Transport und -Synchronisierung: native Git-Mechanismen nutzen, keine selbstgebauten Export-, Bundle- oder Synchronisierungsverfahren als Ersatz einführen.
+
 - Intents dürfen nie stehen bleiben. Es muss immer eine automatische Lösung geben. Ausnahme nur falls eine explizite Nutzerinteraktion benötigt wird oder ein konkretes technisches Problem vorliegt.
 
 - "ungeklärt", "nicht nachgewiesen", "Ausführungsnachweis" und ähnliche Formulierungen oder Begründungen sind nicht toleriert. Insbesondere sind das keine gewünschten Intent Status. Weder in der GUI noch intern. Falls solche Formulierungen vorkommen sind diese umgehend zu entfernen oder falls es sich um eine Argumentation handelt diese Argumentation als falsch und sinnfrei anzusehen.

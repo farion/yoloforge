@@ -286,36 +286,13 @@ pub(super) async fn pending_returns(State(app): State<App>, Path(runner): Path<R
     db_call(RequestId::new(),move ||store.pending_release_returns(runner)).await
 }
 
-async fn return_bundle(input:&ReturnCommit,base:&str,body:Body)->Result<Option<tempfile::TempPath>,StoreError> {
-    if input.oid==base || input.tags_returned {
-        match axum::body::to_bytes(body,1).await {
-            Ok(bytes) if bytes.is_empty()=>Ok(None),
-            _=>Err(StoreError::Invalid("Unveränderte Ergebnisse und Tag-Quittungen benötigen kein Git-Bundle")),
-        }
-    } else {
-        project_sync_routes::integration_bundle(body).await.map(Some)
-    }
-}
-
 pub(super) async fn return_result(State(app): State<App>, Path((runner,id)): Path<(RunnerId,RequestId)>,
     headers: HeaderMap, axum::extract::Query(input): axum::extract::Query<ReturnCommit>, body: Body) -> Response {
     if let Err(e)=runner_access(&app,runner,&headers).await {return *e;}
-    let store=app.store.clone();
-    let work=match tokio::task::spawn_blocking(move ||store.release_return_job(runner,id)).await {
-        Ok(Ok(work))=>work,
-        Ok(Err(error))=>return db_error(error,RequestId::new()),
-        Err(_)=>return db_error(StoreError::Internal,RequestId::new()),
-    };
-    let bundle=match return_bundle(&input,&work.base,body).await {
-        Ok(bundle)=>bundle,
-        Err(error)=>return db_error(error,RequestId::new()),
-    };
-    // Uploads can outlive a Runner registration.
-    // Drop the registry guard before importing objects: a large bundle must
-    // never hold up Runner heartbeats or registration on the whole Factory.
+    if let Err(error)=project_sync_routes::empty_git_body(body).await {return db_error(error,RequestId::new());}
     if let Err(e)=runner_access(&app,runner,&headers).await {return *e;}
     let store=app.store.clone();
-    db_call(RequestId::new(),move ||store.submit_release_return(runner,id,input,bundle.as_deref())).await
+    db_call(RequestId::new(),move ||store.submit_release_return(runner,id,input)).await
 }
 
 #[cfg(test)]
@@ -324,17 +301,10 @@ mod tests {
 
     #[tokio::test]
     async fn stateless_release_tag_receipt_accepts_empty_body_for_changed_commit_without_reuploading_objects() {
-        let base="a".repeat(40);
-        let mut input=ReturnCommit {oid:"b".repeat(40),tags_returned:true};
         for _ in 0..2 {
-            assert!(return_bundle(&input,&base,Body::empty()).await.unwrap().is_none());
+            assert!(project_sync_routes::empty_git_body(Body::empty()).await.is_ok());
         }
-        assert!(return_bundle(&input,&base,Body::from("unexpected")).await.is_err());
-        input.tags_returned=false;
-        assert!(return_bundle(&input,&base,Body::empty()).await.is_err(),
-            "The original changed result still requires an object bundle");
-        input.oid=base.clone();
-        assert!(return_bundle(&input,&base,Body::empty()).await.unwrap().is_none());
+        assert!(project_sync_routes::empty_git_body(Body::from("unexpected")).await.is_err());
     }
 }
 

@@ -69,14 +69,8 @@ pub(super) async fn apply(client: &FactoryClient, runner: RunnerId, root: &Path,
         init(&cache, head)?;
         Ok(tip(&cache, head).is_some())
     })?;
-    let bundle = if !present {
-        let directory = tempfile::tempdir()?;
-        let path = directory.path().join("repair.bundle");
-        client.sync_bundle(runner, reg, project.id, &wire::Download { oid: head.into(), from: None }, &path).await?;
-        Some((directory, path))
-    } else { None };
+    if !present {client.fetch_git_commit(project.id,Some((runner,reg)),&cache,head).await?;}
     tokio::task::block_in_place(|| -> Result<()> {
-        if let Some((_, path)) = &bundle { import(&cache, head, path)?; }
         pin_sync_commit(&cache, head)?;
         let reference = format!("refs/heads/{}", project.branch);
         let current = tip(&cache, &reference);

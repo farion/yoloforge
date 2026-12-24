@@ -11,6 +11,20 @@ Ein Zugang mit Rolle `runner` muss für die verwendete Runner-ID registriert sei
 Zugangsdaten gehören in eine private Datei, nicht in Kommandozeilenargumente.
 Serverzugriff erfolgt über HTTPS oder einen lokalen SSH-Tunnel.
 
+Die Projektsynchronisierung verwendet `git fetch`/`git push` über dieselbe
+Factory-HTTPS-Adresse und dieselben Geräte-/Runner-Zugangsdaten. Die Factory
+bindet dafür `git http-backend` ein; zusätzliche Ports, SSH-Schlüssel oder ein
+separater Git-Dienst sind nicht erforderlich. Git muss auf dem Runner installiert
+sein und wird vom nativen Paket derzeit nicht mitgeliefert. Im Serverimage ist
+Git enthalten. Factory und native Clients müssen gemeinsam aktualisiert werden;
+alte Projekt-Bundle-Endpunkte liefern einen Aktualisierungshinweis statt Exporte
+zu erzeugen. Android nutzt weiterhin die Factory-API und benötigt kein Git.
+
+Transport-Pushes dürfen ausschließlich unveränderliche Objekt-Refs beschreiben.
+Main und veröffentlichte Tags bleiben den vorhandenen Integrations- und
+Berechtigungsregeln unterworfen. Lokale Branches, Index und Arbeitsdateien werden
+durch den Transport weder gewechselt noch zurückgesetzt.
+
 Linux/macOS:
 
 ```sh

@@ -179,18 +179,23 @@ class ReadBoundaries(unittest.TestCase):
                         body.index("tx.prepare(ASSIGNMENTS)"))
         self.assertIn("sequence>$1 AND sequence<=$2", body)
 
-    def test_sync_exports_release_database_before_filesystem_and_coalesce_duplicate_work(self):
+    def test_project_sync_uses_native_git_without_export_files_or_export_cache(self):
         path = "crates/factoryd/src/store/project_sync.rs"
-        download = function(path, "sync_download")
-        self.assertLess(download.index("drop(db)"), download.index("self.sync_repo("))
-        self.assertLess(download.index("drop(db)"), download.index("download_bundle("))
-        wrapper = function(path, "download_bundle")
-        self.assertIn("sync_download_cache::get(", wrapper)
-        builder = function(path, "build_download_bundle")
-        self.assertIn("!ancestor(repo, oid, from)?", builder)
-        self.assertIn('"rev-parse","--verify","--quiet"', builder)
-        self.assertIn('"pack.threads=1"', builder)
-        self.assertIn('"pack.windowMemory=32m"', builder)
+        resolve = function(path, "git_transport_repository")
+        self.assertLess(resolve.index("drop(db)"), resolve.index("self.sync_repo("))
+        source = (ROOT / path).read_text()
+        for removed in ("fn sync_download(", "fn download_bundle(", "fn build_download_bundle(", "mod sync_download_cache"):
+            self.assertNotIn(removed, source)
+        self.assertFalse((ROOT / "crates/factoryd/src/store/sync_download_cache.rs").exists())
+        backend = function("crates/factoryd/src/git_http.rs", "backend")
+        self.assertIn('.arg("http-backend")', backend)
+        self.assertIn('ReaderStream::with_capacity', backend)
+        self.assertNotIn('"bundle"', backend)
+        self.assertNotIn('NamedTempFile', backend)
+        for operation in ("local_bundle", "download"):
+            body = function("crates/factoryd/src/project_sync_routes.rs", operation)
+            self.assertIn("git_upgrade_required()", body)
+            self.assertNotIn("spawn_blocking", body)
 
     def test_native_inventory_matches_open_message_metadata_without_opening_the_envelope(self):
         scratch = "/tmp/opencode" if Path("/tmp/opencode").is_dir() else None

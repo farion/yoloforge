@@ -31,9 +31,7 @@ pub(super) struct Offer {oid:String,lease:RequestId}
 pub(super) async fn offer(State(app): State<App>,Path((runner,request)): Path<(RunnerId,RequestId)>,
     headers: HeaderMap,Query(input): Query<Offer>,body: Body) -> Response {
     if let Err(error)=runner_access(&app,runner,&headers).await {return *error;}
-    let bundle=match project_sync_routes::integration_bundle(body).await {
-        Ok(bundle)=>bundle,Err(error)=>return db_error(error,request),
-    };
+    if let Err(error)=project_sync_routes::empty_git_body(body).await {return db_error(error,request);}
     if let Err(error)=runner_access(&app,runner,&headers).await {return *error;}
-    db_call(request,move ||app.store.offer_main_delivery(runner,request,input.lease,&input.oid,&bundle)).await
+    db_call(request,move ||app.store.offer_main_delivery(runner,request,input.lease,&input.oid)).await
 }

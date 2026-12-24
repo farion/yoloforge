@@ -4,6 +4,7 @@ use reqwest::{header, Client, StatusCode, Url};
 use std::{env, fmt, time::Duration};
 mod live;
 mod snapshot_upload;
+mod native_git;
 pub use live::EventFeed;
 
 async fn changed_sync_cursor<F, W>(after: RequestId, mut read: F) -> Result<RequestId, ClientError>
@@ -57,6 +58,7 @@ pub struct FactoryClient {
     base: String,
     ping_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
     snapshot_uploads: snapshot_upload::Uploads,
+    git_headers: std::sync::Arc<Vec<String>>,
 }
 
 #[derive(Debug)]
@@ -210,6 +212,7 @@ async fn management_timeout_is_not_reported_as_an_unreachable_factory() {
         base: format!("http://{}", listener.local_addr().unwrap()),
         ping_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
         snapshot_uploads: Default::default(),
+        git_headers: Default::default(),
     };
     let failure = client.management_request_detailed(
         "GET", "/v1/tasks/test/agent-log/orchestrator", &serde_json::Value::Null,
@@ -333,50 +336,10 @@ impl FactoryClient {
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/checkout-verification", self.base))
             .header(RUNNER_HEADER, reg.to_string()).json(result).send().await).await
     }
-    pub async fn submit_integration<T: Serialize + ?Sized>(&self, path: &str, registration: Option<RegistrationId>,
-        input: &T, bundle: &std::path::Path) -> Result<project_sync::Integration, ClientError> {
-        let file = tokio::fs::File::open(bundle).await.map_err(|_| ClientError::InvalidResponse)?;
-        let len = file.metadata().await.map_err(|_| ClientError::InvalidResponse)?.len();
-        let mut request = self.bundles.put(format!("{}{path}", self.base)).query(input);
-        if let Some(registration) = registration { request = request.header(RUNNER_HEADER, registration.to_string()); }
-        Self::decode(request.header(header::CONTENT_LENGTH, len).body(file).send().await).await
-    }
-    pub async fn sync_offer(&self, runner: RunnerId, id: ProjectId, input: &project_sync::Input, path: Option<&std::path::Path>) -> Result<project_sync::State> {
-        let request = self.bundles.put(format!("{}/v1/runners/{runner}/project-sync/{id}", self.base))
+    pub async fn sync_offer(&self, runner: RunnerId, id: ProjectId, input: &project_sync::Input) -> Result<project_sync::State> {
+        let request = self.http.put(format!("{}/v1/runners/{runner}/project-sync/{id}", self.base))
             .header(RUNNER_HEADER, input.registration.to_string()).query(input);
-        let request = if let Some(path) = path {
-            let file = tokio::fs::File::open(path).await?;
-            request.header(header::CONTENT_LENGTH, file.metadata().await?.len()).body(file)
-        } else {
-            request.body("")
-        };
-        Ok(Self::decode(request.send().await).await?)
-    }
-    pub async fn sync_bundle(&self, runner: RunnerId, reg: RegistrationId, id: ProjectId, input: &project_sync::Download, path: &std::path::Path) -> Result<()> {
-        use tokio::io::AsyncWriteExt;
-
-        let mut response = self.bundles.get(format!("{}/v1/runners/{runner}/project-sync/{id}", self.base))
-            .header(RUNNER_HEADER, reg.to_string()).query(input).send().await?.error_for_status()?;
-        let mut file = tokio::fs::File::create_new(path).await?;
-        while let Some(chunk) = tokio::time::timeout(Duration::from_secs(60), response.chunk()).await?? {
-            file.write_all(&chunk).await?;
-        }
-        file.flush().await?;
-        Ok(())
-    }
-    pub async fn local_sync_bundle(&self, project: ProjectId, input: &project_sync::Download, path: &std::path::Path) -> Result<()> {
-        use tokio::io::AsyncWriteExt;
-        let mut response=self.bundles.get(format!("{}/v1/projects/{project}/local-sync/bundle",self.base))
-            .query(input).send().await?.error_for_status()?;
-        let mut file=tokio::fs::File::create_new(path).await?;
-        let mut size=0u64;
-        while let Some(chunk)=tokio::time::timeout(Duration::from_secs(60),response.chunk()).await?? {
-            size+=chunk.len() as u64;
-            ensure!(size<=512*1024*1024,"Factory bundle exceeds 512 MiB");
-            file.write_all(&chunk).await?;
-        }
-        file.flush().await?;
-        Ok(())
+        Ok(Self::decode(request.body("").send().await).await?)
     }
     pub async fn sync_ack(&self, runner: RunnerId, id: ProjectId, input: &project_sync::Input) -> Result<(), ClientError> {
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/project-sync/{id}", self.base))
@@ -472,7 +435,6 @@ impl FactoryClient {
         runner: Option<(RunnerId, RegistrationId)>, repo: &std::path::Path,
         git: factory_platform::git_tags::Git) -> Result<project_sync::TagSync> {
         use factory_platform::git_tags as tags;
-        use tokio::io::AsyncWriteExt;
         let endpoint=match runner {
             Some((runner,_))=>format!("{}/v1/runners/{runner}/sync/{project}/git-tags",self.base),
             None=>format!("{}/v1/projects/{project}/git-tags",self.base),
@@ -495,47 +457,22 @@ impl FactoryClient {
         if !outgoing.is_empty() {
             let missing:tags::Tags=Self::decode(request(reqwest::Method::PATCH).json(&outgoing).send().await).await?;
             if !missing.is_empty() {
-                let path=repo.to_path_buf();
-                let base=remote.head.clone();
-                let (_directory,bundle)=tokio::task::spawn_blocking(move ||tags::bundle(&path,&missing,Some(&base),git)).await??;
-                let file=tokio::fs::File::open(&bundle).await?;
-                remote=Self::decode(request(reqwest::Method::PUT)
-                    .header(header::CONTENT_LENGTH,file.metadata().await?.len()).body(file).send().await).await?;
+                self.push_git_objects(project,runner,repo,&missing.values().cloned().collect::<Vec<_>>()).await?;
+                let still_missing:tags::Tags=Self::decode(request(reqwest::Method::PATCH).json(&outgoing).send().await).await?;
+                ensure!(still_missing.is_empty(),"Factory tag objects missing after native Git push");
             }
+            remote=Self::decode(request(reqwest::Method::GET).send().await).await?;
         }
         let incoming=tags::additions(&remote.tags,&local)?;
         let path=repo.to_path_buf();
-        let wanted=incoming.clone();
         let known=tokio::task::spawn_blocking(move || -> Result<tags::Tags> {
-            let available=tags::available(&path,&wanted,git);
-            tags::publish(&path,&available,git)?;
-            Ok(available)
+            let known=tags::available(&path,&incoming,git);
+            tags::publish(&path,&known,git)?;
+            Ok(known)
         }).await??;
+        let incoming=tags::additions(&remote.tags,&local)?;
         let incoming=tags::additions(&incoming,&known)?;
-        if !incoming.is_empty() {
-            let directory=tempfile::tempdir()?;
-            let bundle=directory.path().join("tags.bundle");
-            let path=repo.to_path_buf();
-            let base=remote.head.clone();
-            let from=tokio::task::spawn_blocking(move ||git(&path,&["cat-file","-e",&base]).ok().map(|_|base)).await?;
-            let selected=project_sync::TagDownload {tags:incoming.clone(),from};
-            let mut response=request(reqwest::Method::POST).json(&selected).send().await?.error_for_status()?;
-            let mut file=tokio::fs::File::create_new(&bundle).await?;
-            let mut size=0u64;
-            while let Some(chunk)=tokio::time::timeout(Duration::from_secs(60),response.chunk()).await?? {
-                size+=chunk.len() as u64;
-                ensure!(size<=512*1024*1024,"Factory tag bundle exceeds 512 MiB");
-                file.write_all(&chunk).await?;
-            }
-            file.flush().await?;
-            drop(file);
-            let path=repo.to_path_buf();
-            tokio::task::spawn_blocking(move || -> Result<()> {
-                let _directory=directory;
-                let tags=tags::ingest(&path,&bundle,Some(&incoming),git)?;
-                tags::publish(&path,&tags,git)
-            }).await??;
-        }
+        self.fetch_git_tags(project,runner,repo,&incoming).await?;
         Ok(project_sync::TagSync::Complete)
     }
 
@@ -543,7 +480,7 @@ impl FactoryClient {
     /// import newer project tags or return unrelated inherited/partial tags.
     pub async fn return_git_tags(&self,project:ProjectId,runner:RunnerId,registration:RegistrationId,
         repo:&std::path::Path,selected:factory_platform::git_tags::Tags,
-        git:factory_platform::git_tags::Git)->Result<project_sync::TagSync> {
+        _git:factory_platform::git_tags::Git)->Result<project_sync::TagSync> {
         use factory_platform::git_tags as tags;
         if selected.is_empty() {return Ok(project_sync::TagSync::Complete);}
         let endpoint=format!("{}/v1/runners/{runner}/sync/{project}/git-tags",self.base);
@@ -560,12 +497,10 @@ impl FactoryClient {
             ensure!(missing.iter().all(|(name,oid)|outgoing.get(name)==Some(oid)),
                 "Factory requested tags outside the release result");
             if !missing.is_empty() {
-                let path=repo.to_path_buf();
-                let (_directory,bundle)=tokio::task::spawn_blocking(move ||
-                    tags::bundle(&path,&missing,Some(&remote.head),git)).await??;
-                let file=tokio::fs::File::open(&bundle).await?;
-                let receipt:project_sync::TagState=Self::decode(request(reqwest::Method::PUT)
-                    .header(header::CONTENT_LENGTH,file.metadata().await?.len()).body(file).send().await).await?;
+                self.push_git_objects(project,Some((runner,registration)),repo,&missing.values().cloned().collect::<Vec<_>>()).await?;
+                let still_missing:tags::Tags=Self::decode(request(reqwest::Method::PATCH).json(&outgoing).send().await).await?;
+                ensure!(still_missing.is_empty(),"Factory release tag objects missing after native Git push");
+                let receipt:project_sync::TagState=Self::decode(request(reqwest::Method::GET).send().await).await?;
                 ensure!(selected.iter().all(|(name,oid)|receipt.tags.get(name)==Some(oid)),
                     "Factory release tag receipt missing");
             }
@@ -580,15 +515,10 @@ impl FactoryClient {
     }
 
     pub async fn return_release(&self, runner: RunnerId, registration: RegistrationId, release: RequestId,
-        input: &releases::ReturnCommit, bundle: Option<&std::path::Path>) -> Result<releases::ReturnReceipt, ClientError> {
-        let request=self.bundles.put(format!("{}/v1/runners/{runner}/releases/{release}/return",self.base))
+        input: &releases::ReturnCommit) -> Result<releases::ReturnReceipt, ClientError> {
+        let request=self.http.put(format!("{}/v1/runners/{runner}/releases/{release}/return",self.base))
             .header(RUNNER_HEADER,registration.to_string()).query(input);
-        let request=if let Some(bundle)=bundle {
-            let file=tokio::fs::File::open(bundle).await.map_err(|_|ClientError::InvalidResponse)?;
-            let len=file.metadata().await.map_err(|_|ClientError::InvalidResponse)?.len();
-            request.header(header::CONTENT_LENGTH,len).body(file)
-        } else {request.body("")};
-        Self::decode(request.send().await).await
+        Self::decode(request.body("").send().await).await
     }
 
     pub async fn release_return_failure(&self, runner: RunnerId, registration: RegistrationId, release: RequestId,
@@ -2305,6 +2235,8 @@ impl FactoryClient {
             base: url.trim_end_matches('/').to_owned(),
             ping_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
             snapshot_uploads: Default::default(),
+            git_headers: std::sync::Arc::new(headers.iter().map(|(key,value)|
+                format!("{}: {}",key.as_str(),value.to_str().expect("validated HTTP header"))).collect()),
         })
     }
 

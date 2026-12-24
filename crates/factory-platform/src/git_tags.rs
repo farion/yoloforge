@@ -1,7 +1,7 @@
 //! Lossless, additive tag transport. Git remains the sole tag store.
 //! Never peel annotated tags during transport or move an existing tag.
 use anyhow::{ensure, Context, Result};
-use std::{collections::BTreeMap, path::{Path, PathBuf}};
+use std::{collections::BTreeMap, path::Path};
 
 pub type Tags = BTreeMap<String, String>;
 pub type Git = fn(&Path, &[&str]) -> Result<String>;
@@ -56,44 +56,11 @@ pub fn additions(source: &Tags, target: &Tags) -> Result<Tags> {
     Ok(missing)
 }
 
-pub fn bundle(repo: &Path, tags: &Tags, base: Option<&str>, git: Git) -> Result<(tempfile::TempDir, PathBuf)> {
-    ensure!(!tags.is_empty(), "No tags to transfer");
-    let current = list(repo, git)?;
-    ensure!(tags.iter().all(|(name, oid)| current.get(name) == Some(oid)),
-        "Tags changed during synchronization; retrying automatically");
-    let directory = tempfile::tempdir()?;
-    let path = directory.path().join("tags.bundle");
-    let filename = crate::git_path(&path)?;
-    let mut args = vec!["bundle", "create", filename.as_ref()];
-    args.extend(tags.keys().map(String::as_str));
-    let exclude;
-    if let Some(base)=base.filter(|base|factory_core::valid_git_oid(base)
-        && git(repo,&["cat-file","-e",&format!("{base}^{{commit}}")]).is_ok()) {
-        exclude=format!("^{base}");
-        args.push(&exclude);
-    }
-    git(repo, &args)?;
-    // A concurrent tag edit must not cause another object to be published.
-    ensure!(parse(&git(repo, &["bundle", "list-heads", filename.as_ref()])?)? == *tags,
-        "Tags changed during synchronization; retrying automatically");
-    Ok((directory, path))
-}
-
 /// Objects already in the receiver need only a ref update, not another pack.
 pub fn available(repo: &Path, tags: &Tags, git: Git) -> Tags {
     tags.iter().filter(|(_,oid)|factory_core::valid_git_oid(oid)
         && git(repo,&["cat-file","-e",oid]).is_ok())
         .map(|(name,oid)|(name.clone(),oid.clone())).collect()
-}
-
-pub fn ingest(repo: &Path, path: &Path, expected: Option<&Tags>, git: Git) -> Result<Tags> {
-    let filename = crate::git_path(path)?;
-    let tags = parse(&git(repo, &["bundle", "list-heads", filename.as_ref()])?)?;
-    ensure!(!tags.is_empty(), "Empty tag bundle");
-    if let Some(expected) = expected { ensure!(&tags == expected, "Unexpected tags in bundle"); }
-    additions(&tags, &list(repo, git)?)?;
-    git(repo, &["-c", "fetch.fsckObjects=true", "bundle", "unbundle", filename.as_ref()])?;
-    Ok(tags)
 }
 
 pub fn publish(repo: &Path, tags: &Tags, git: Git) -> Result<()> {
@@ -153,11 +120,8 @@ mod tests {
         let known=available(target.path(),&tags,git);
         assert_eq!(known.len(),1,"A lightweight tag at current main needs no object pack");
         publish(target.path(),&known,git).unwrap();
-        let missing=additions(&tags,&known).unwrap();
-        let (_dir, pack) = bundle(source.path(), &missing, Some(&head), git).unwrap();
         for _ in 0..2 {
-            let imported = ingest(target.path(), &pack, Some(&missing), git).unwrap();
-            publish(target.path(), &imported, git).unwrap();
+            copy(source.path(),target.path(),git).unwrap();
             assert_eq!(list(target.path(), git).unwrap(), tags);
             assert_eq!(git(target.path(), &["rev-parse", "HEAD"]).unwrap(), head);
             assert_eq!(git(target.path(), &["status", "--porcelain"]).unwrap(), before);

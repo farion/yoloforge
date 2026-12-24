@@ -5318,6 +5318,520 @@
         }
       }
     },
+    "/v1/projects/{project}/git/{path}": {
+      "get": {
+        "operationId": "get_v1_projects_project_git_path",
+        "tags": [
+          "git_http"
+        ],
+        "summary": "Desktop",
+        "description": "Implemented by `git_http::desktop` in `crates/factoryd/src/git_http.rs`. Native Git smart HTTP via git http-backend, using the existing Factory credential. Only info/refs and git-upload-pack/git-receive-pack are served. Pushes may create immutable refs/factory/incoming/<oid> only; main and tag publication require the existing workflow.",
+        "x-rust-handler": "git_http::desktop",
+        "x-rust-source": "crates/factoryd/src/git_http.rs",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "service",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "git-upload-pack",
+                "git-receive-pack"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Native Git protocol stream.",
+            "content": {
+              "application/x-git-upload-pack-advertisement": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/x-git-receive-pack-advertisement": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_v1_projects_project_git_path",
+        "tags": [
+          "git_http"
+        ],
+        "summary": "Desktop",
+        "description": "Implemented by `git_http::desktop` in `crates/factoryd/src/git_http.rs`. Native Git smart HTTP via git http-backend, using the existing Factory credential. Only info/refs and git-upload-pack/git-receive-pack are served. Pushes may create immutable refs/factory/incoming/<oid> only; main and tag publication require the existing workflow.",
+        "x-rust-handler": "git_http::desktop",
+        "x-rust-source": "crates/factoryd/src/git_http.rs",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Native Git protocol stream.",
+            "content": {
+              "application/x-git-upload-pack-result": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/x-git-receive-pack-result": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-git-upload-pack-request": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "application/x-git-receive-pack-request": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runners/{runner}/git/{project}/{path}": {
+      "get": {
+        "operationId": "get_v1_runners_runner_git_project_path",
+        "tags": [
+          "git_http"
+        ],
+        "summary": "Runner",
+        "description": "Implemented by `git_http::runner` in `crates/factoryd/src/git_http.rs`. Native Git smart HTTP via git http-backend, using the existing Factory credential. Only info/refs and git-upload-pack/git-receive-pack are served. Pushes may create immutable refs/factory/incoming/<oid> only; main and tag publication require the existing workflow.",
+        "x-rust-handler": "git_http::runner",
+        "x-rust-source": "crates/factoryd/src/git_http.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          },
+          {
+            "name": "service",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "git-upload-pack",
+                "git-receive-pack"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Native Git protocol stream.",
+            "content": {
+              "application/x-git-upload-pack-advertisement": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/x-git-receive-pack-advertisement": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_v1_runners_runner_git_project_path",
+        "tags": [
+          "git_http"
+        ],
+        "summary": "Runner",
+        "description": "Implemented by `git_http::runner` in `crates/factoryd/src/git_http.rs`. Native Git smart HTTP via git http-backend, using the existing Factory credential. Only info/refs and git-upload-pack/git-receive-pack are served. Pushes may create immutable refs/factory/incoming/<oid> only; main and tag publication require the existing workflow.",
+        "x-rust-handler": "git_http::runner",
+        "x-rust-source": "crates/factoryd/src/git_http.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Native Git protocol stream.",
+            "content": {
+              "application/x-git-upload-pack-result": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/x-git-receive-pack-result": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-git-upload-pack-request": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "application/x-git-receive-pack-request": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/runners/{id}/sync-events": {
       "get": {
         "operationId": "get_v1_runners_id_sync_events",
@@ -5896,13 +6410,12 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Binary bundle",
+          "410": {
+            "description": "Update client: use native Git over the Factory HTTPS remote. No export is generated.",
             "content": {
-              "application/octet-stream": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "format": "binary"
+                  "$ref": "#/components/schemas/protocol.ApiError"
                 }
               }
             }
@@ -5952,7 +6465,8 @@
               }
             }
           }
-        }
+        },
+        "deprecated": true
       },
       "put": {
         "operationId": "put_v1_runners_id_project_sync_project",
@@ -5960,7 +6474,7 @@
           "project_sync_routes"
         ],
         "summary": "Offer",
-        "description": "Implemented by `project_sync_routes::offer` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "description": "Implemented by `project_sync_routes::offer` in `crates/factoryd/src/project_sync_routes.rs`. Metadata receipt only, with an empty body. Transfer objects first through the Factory Git remote.",
         "x-rust-handler": "project_sync_routes::offer",
         "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
         "parameters": [
@@ -6088,17 +6602,6 @@
                 "schema": {
                   "$ref": "#/components/schemas/protocol.ApiError"
                 }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "string",
-                "format": "binary"
               }
             }
           }
@@ -6551,7 +7054,7 @@
           "project_sync_routes"
         ],
         "summary": "Personal submission",
-        "description": "Implemented by `project_sync_routes::personal_submission` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "description": "Implemented by `project_sync_routes::personal_submission` in `crates/factoryd/src/project_sync_routes.rs`. Metadata receipt only, with an empty body. Transfer objects first through the Factory Git remote.",
         "x-rust-handler": "project_sync_routes::personal_submission",
         "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
         "parameters": [
@@ -6653,17 +7156,6 @@
                 "schema": {
                   "$ref": "#/components/schemas/protocol.ApiError"
                 }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "string",
-                "format": "binary"
               }
             }
           }
@@ -7202,7 +7694,7 @@
           "main_delivery_routes"
         ],
         "summary": "Offer",
-        "description": "Implemented by `main_delivery_routes::offer` in `crates/factoryd/src/main_delivery_routes.rs`.",
+        "description": "Implemented by `main_delivery_routes::offer` in `crates/factoryd/src/main_delivery_routes.rs`. Metadata receipt only, with an empty body. Transfer objects first through the Factory Git remote.",
         "x-rust-handler": "main_delivery_routes::offer",
         "x-rust-source": "crates/factoryd/src/main_delivery_routes.rs",
         "parameters": [
@@ -7314,17 +7806,6 @@
                 "schema": {
                   "$ref": "#/components/schemas/protocol.ApiError"
                 }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "string",
-                "format": "binary"
               }
             }
           }
@@ -8173,7 +8654,7 @@
           "project_sync_routes"
         ],
         "summary": "Runner checkout submission",
-        "description": "Implemented by `project_sync_routes::runner_checkout_submission` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "description": "Implemented by `project_sync_routes::runner_checkout_submission` in `crates/factoryd/src/project_sync_routes.rs`. Metadata receipt only, with an empty body. Transfer objects first through the Factory Git remote.",
         "x-rust-handler": "project_sync_routes::runner_checkout_submission",
         "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
         "parameters": [
@@ -8293,17 +8774,6 @@
                 "schema": {
                   "$ref": "#/components/schemas/protocol.ApiError"
                 }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "string",
-                "format": "binary"
               }
             }
           }
@@ -8432,12 +8902,12 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Success",
+          "410": {
+            "description": "Update client: use native Git over the Factory HTTPS remote. No export is generated.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/protocol.project_sync.TagState"
+                  "$ref": "#/components/schemas/protocol.ApiError"
                 }
               }
             }
@@ -8488,17 +8958,7 @@
             }
           }
         },
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "string",
-                "format": "binary"
-              }
-            }
-          }
-        }
+        "deprecated": true
       },
       "post": {
         "operationId": "post_v1_projects_id_git_tags",
@@ -8532,11 +8992,13 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Handler-specific JSON value; consult linked implementation.",
+          "410": {
+            "description": "Update client: use native Git over the Factory HTTPS remote. No export is generated.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
               }
             }
           },
@@ -8586,16 +9048,7 @@
             }
           }
         },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/protocol.project_sync.TagDownload"
-              }
-            }
-          }
-        }
+        "deprecated": true
       },
       "patch": {
         "operationId": "patch_v1_projects_id_git_tags",
@@ -8853,12 +9306,12 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Success",
+          "410": {
+            "description": "Update client: use native Git over the Factory HTTPS remote. No export is generated.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/protocol.project_sync.TagState"
+                  "$ref": "#/components/schemas/protocol.ApiError"
                 }
               }
             }
@@ -8909,17 +9362,7 @@
             }
           }
         },
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "string",
-                "format": "binary"
-              }
-            }
-          }
-        }
+        "deprecated": true
       },
       "post": {
         "operationId": "post_v1_runners_runner_sync_project_git_tags",
@@ -8971,11 +9414,13 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Handler-specific JSON value; consult linked implementation.",
+          "410": {
+            "description": "Update client: use native Git over the Factory HTTPS remote. No export is generated.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
               }
             }
           },
@@ -9025,16 +9470,7 @@
             }
           }
         },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/protocol.project_sync.TagDownload"
-              }
-            }
-          }
-        }
+        "deprecated": true
       },
       "patch": {
         "operationId": "patch_v1_runners_runner_sync_project_git_tags",
@@ -9292,11 +9728,13 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Handler-specific JSON value; consult linked implementation.",
+          "410": {
+            "description": "Update client: use native Git over the Factory HTTPS remote. No export is generated.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
               }
             }
           },
@@ -9345,7 +9783,8 @@
               }
             }
           }
-        }
+        },
+        "deprecated": true
       }
     },
     "/v1/projects/{id}/merger/open": {
@@ -9968,7 +10407,7 @@
           "project_sync_routes"
         ],
         "summary": "Intent submission",
-        "description": "Implemented by `project_sync_routes::intent_submission` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "description": "Implemented by `project_sync_routes::intent_submission` in `crates/factoryd/src/project_sync_routes.rs`. Metadata receipt only, with an empty body. Transfer objects first through the Factory Git remote.",
         "x-rust-handler": "project_sync_routes::intent_submission",
         "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
         "parameters": [
@@ -10097,17 +10536,6 @@
                 "schema": {
                   "$ref": "#/components/schemas/protocol.ApiError"
                 }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "string",
-                "format": "binary"
               }
             }
           }
@@ -15977,7 +16405,7 @@
           "releases"
         ],
         "summary": "Return result",
-        "description": "Implemented by `releases::return_result` in `crates/factoryd/src/releases.rs`.",
+        "description": "Implemented by `releases::return_result` in `crates/factoryd/src/releases.rs`. Metadata receipt only, with an empty body. Transfer objects first through the Factory Git remote.",
         "x-rust-handler": "releases::return_result",
         "x-rust-source": "crates/factoryd/src/releases.rs",
         "parameters": [
@@ -16089,17 +16517,6 @@
                 "schema": {
                   "$ref": "#/components/schemas/protocol.ApiError"
                 }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "string",
-                "format": "binary"
               }
             }
           }
@@ -48903,28 +49320,6 @@
         "required": [
           "boot_id",
           "runners"
-        ],
-        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
-      },
-      "protocol.project_sync.TagDownload": {
-        "type": "object",
-        "properties": {
-          "tags": {
-            "$ref": "#/components/schemas/protocol.project_sync.Tags"
-          },
-          "from": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "tags"
         ],
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
       },

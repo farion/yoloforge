@@ -32,6 +32,23 @@ impl Principal {
 #[cfg(test)]
 mod scoped_read_tests {
     #[test]
+    fn stateless_native_git_http_reuses_device_and_runner_identity_boundaries() {
+        let runner=RunnerId::new();let project=ProjectId::new();
+        let own=Principal {role:DeviceRole::Runner,runner_id:Some(runner),device_id:None};
+        for service in ["info/refs","git-upload-pack","git-receive-pack"] {
+            let runner_path=format!("/v1/runners/{runner}/git/{project}/{service}");
+            let desktop_path=format!("/v1/projects/{project}/git/{service}");
+            assert!(own.allows(&runner_path));
+            assert!(!own.allows(&desktop_path));
+            let other=Principal {role:DeviceRole::Runner,runner_id:Some(RunnerId::new()),device_id:None};
+            assert!(!other.allows(&runner_path));
+            let operator=Principal {role:DeviceRole::Operator,runner_id:None,device_id:None};
+            assert!(operator.allows(&desktop_path));
+            assert!(!operator.allows(&runner_path));
+        }
+    }
+
+    #[test]
     fn stateless_runner_checkout_submission_and_remote_manual_admission_are_separately_scoped() {
         let runner=RunnerId::new();let project=ProjectId::new();
         let remote=format!("/v1/projects/{project}/runner-checkouts/{runner}/integrate");

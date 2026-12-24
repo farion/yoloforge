@@ -58,12 +58,8 @@ impl Store {
             .collect::<pg::Result<Vec<_>>>().map_err(Into::into)
     }
 
-    pub(crate) fn release_return_job(&self, runner: RunnerId, release: RequestId) -> Result<ReturnJob> {
-        job(&*self.0.read().map_err(|_|StoreError::Internal)?,runner,release)
-    }
-
     pub(crate) fn submit_release_return(&self, runner: RunnerId, release: RequestId,
-        input: ReturnCommit, bundle: Option<&Path>) -> Result<ReturnReceipt> {
+        input: ReturnCommit) -> Result<ReturnReceipt> {
         if !valid_git_oid(&input.oid) {return Err(StoreError::Invalid("Ungültiger Release-Ergebniscommit"));}
         let (work,already_accepted)={
             let db=self.0.read().map_err(|_|StoreError::Internal)?;
@@ -78,8 +74,7 @@ impl Store {
             (work,receipt.is_some())
         };
         if needs_integration(&work.base,&input.oid) && !already_accepted {
-            let bundle=bundle.ok_or(StoreError::Invalid("Git-Bundle für Release-Ergebnis fehlt"))?;
-            let repo=self.import_integration(work.project,&input.oid,bundle)?;
+            let repo=self.import_integration(work.project,&input.oid)?;
             require_descendant(super::project_sync::git(&repo,
                 &["merge-base","--is-ancestor",&work.base,&input.oid])?.0)?;
         }

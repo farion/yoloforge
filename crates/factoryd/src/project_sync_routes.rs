@@ -1,11 +1,6 @@
 use super::*;
 use axum::body::Body;
 use factory_protocol::project_sync as wire;
-use futures_util::StreamExt;
-use tokio::io::AsyncWriteExt;
-use tokio_util::io::ReaderStream;
-
-const INTEGRATION_BUNDLE_LIMIT: u64 = 512 * 1024 * 1024;
 
 #[derive(serde::Deserialize)]
 pub(super) struct SyncEventQuery { after: Option<RequestId> }
@@ -138,9 +133,9 @@ pub(super) async fn runner_checkout_submission(State(app): State<App>, Path((run
     if input.runner!=Some(runner) || input.desktop.is_some() {
         return db_error(StoreError::Invalid("Einreichung gehört zu einem anderen Runner"),request);
     }
-    let bundle=match integration_bundle(body).await {Ok(bundle)=>bundle,Err(e)=>return db_error(e,request)};
+    if let Err(e)=empty_git_body(body).await {return db_error(e,request);}
     if let Err(e)=runner_access(&app,runner,&headers).await {return *e;}
-    db_call(request,move ||app.store.submit_personal(project,input,&bundle)).await
+    db_call(request,move ||app.store.submit_personal(project,input)).await
 }
 
 #[derive(serde::Deserialize)]
@@ -167,13 +162,18 @@ pub(super) async fn status(State(app): State<App>, Path(project): Path<ProjectId
 
 pub(super) async fn local_bundle(State(app): State<App>, Path(project): Path<ProjectId>,
     Query(input): Query<wire::Download>) -> Response {
-    match tokio::task::spawn_blocking(move ||app.store.sync_download(project,&input.oid,input.from.as_deref())).await {
-        Ok(Ok((dir,file,len)))=>{
-            let stream=ReaderStream::with_capacity(tokio::fs::File::from_std(file),64*1024)
-                .map(move |chunk| {let _keep_alive=&dir;chunk});
-            ([(axum::http::header::CONTENT_LENGTH,len.to_string())],Body::from_stream(stream)).into_response()
-        }
-        Ok(Err(e))=>db_error(e,RequestId::new()),Err(_)=>db_error(StoreError::Internal,RequestId::new()),
+    let _=(app,project,input);
+    git_upgrade_required()
+}
+
+pub(super) fn git_upgrade_required() -> Response {
+    error(StatusCode::GONE,ErrorCode::InvalidRequest,"Git-Synchronisierung verwendet jetzt den Factory-Git-Remote; Client aktualisieren")
+}
+
+pub(super) async fn empty_git_body(body:Body)->Result<(),StoreError> {
+    match axum::body::to_bytes(body,1).await {
+        Ok(bytes) if bytes.is_empty()=>Ok(()),
+        _=>Err(StoreError::Invalid("Git-Objekte über den Factory-Git-Remote pushen; Client aktualisieren")),
     }
 }
 
@@ -243,27 +243,6 @@ pub(super) async fn finish_checkout_verification(State(app): State<App>, Path(ru
     Json(()).into_response()
 }
 
-pub(super) async fn integration_bundle(body: Body) -> Result<tempfile::TempPath, StoreError> {
-    let (file, path) = tempfile::NamedTempFile::new().map_err(|_| StoreError::Internal)?.into_parts();
-    let mut file = tokio::fs::File::from_std(file);
-    let mut stream = body.into_data_stream();
-    let mut size = 0u64;
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(600);
-    loop {
-        match tokio::time::timeout_at(deadline, stream.next()).await {
-            Ok(Some(Ok(chunk))) => {
-                size += chunk.len() as u64;
-                if size > INTEGRATION_BUNDLE_LIMIT { return Err(StoreError::Invalid("Git-Bundle ist größer als 512 MiB")); }
-                file.write_all(&chunk).await.map_err(|_| StoreError::Internal)?;
-            }
-            Ok(None) if size != 0 => break,
-            _ => return Err(StoreError::Invalid("Unvollständiger Git-Bundle-Upload")),
-        }
-    }
-    file.flush().await.map_err(|_| StoreError::Internal)?;
-    Ok(path)
-}
-
 pub(super) async fn integrations(State(app): State<App>, Path(project): Path<ProjectId>,
     Query(input): Query<wire::IntegrationQuery>) -> Response {
     let mut storage = BTreeMap::new();
@@ -298,17 +277,17 @@ pub(super) async fn personal_submission(State(app): State<App>, Path(project): P
     if input.desktop.is_some() && desktop(&headers).ok()!=input.desktop {
         return db_error(StoreError::Invalid("Einreichung gehört zu einer anderen GUI"),request);
     }
-    let bundle = match integration_bundle(body).await { Ok(b) => b, Err(e) => return db_error(e, request) };
-    db_call(request, move || app.store.submit_personal(project, input, &bundle)).await
+    if let Err(e)=empty_git_body(body).await {return db_error(e,request);}
+    db_call(request, move || app.store.submit_personal(project, input)).await
 }
 
 pub(super) async fn intent_submission(State(app): State<App>, Path((runner, project)): Path<(RunnerId, ProjectId)>,
     headers: HeaderMap, Query(input): Query<wire::IntentSubmission>, body: Body) -> Response {
     if let Err(e) = runner_access(&app, runner, &headers).await { return *e; }
     let request = RequestId::new();
-    let bundle = match integration_bundle(body).await { Ok(b) => b, Err(e) => return db_error(e, request) };
+    if let Err(e)=empty_git_body(body).await {return db_error(e,request);}
     if let Err(e) = runner_access(&app, runner, &headers).await { return *e; }
-    db_call(request, move || app.store.submit_intent(project, runner, input, &bundle)).await
+    db_call(request, move || app.store.submit_intent(project, runner, input)).await
 }
 
 pub(super) async fn approve_resolution(State(app): State<App>, Path((project, sequence)): Path<(ProjectId, u64)>,
@@ -329,47 +308,16 @@ pub(super) async fn offer(State(app): State<App>, Path((id, project)): Path<(Run
     headers: HeaderMap, Query(input): Query<wire::Input>, body: Body) -> Response {
     if let Err(e) = runner_access(&app, id, &headers).await { return *e; }
     let request = RequestId::new();
-    let mut stream = body.into_data_stream();
-    let mut staged = None;
-    loop {
-        match tokio::time::timeout(std::time::Duration::from_secs(60), stream.next()).await {
-            Ok(Some(Ok(chunk))) if chunk.is_empty() => continue,
-            Ok(Some(Ok(chunk))) => {
-                if staged.is_none() {
-                    let Ok(file) = tempfile::NamedTempFile::new() else { return db_error(StoreError::Internal, request); };
-                    let (file, path) = file.into_parts();
-                    staged = Some((tokio::fs::File::from_std(file), path));
-                }
-                if staged.as_mut().unwrap().0.write_all(&chunk).await.is_err() {
-                    return db_error(StoreError::Internal, request);
-                }
-            }
-            Ok(None) => break,
-            _ => return db_error(StoreError::Invalid("Unvollständiger Git-Bundle-Upload"), request),
-        }
-    }
-    let bundle = if let Some((mut file, path)) = staged {
-        if file.flush().await.is_err() { return db_error(StoreError::Internal, request); }
-        drop(file);
-        Some(path)
-    } else { None };
-    // A large upload may outlive the registration that started it.
+    if let Err(e)=empty_git_body(body).await {return db_error(e,request);}
     if let Err(e) = runner_access(&app, id, &headers).await { return *e; }
-    db_call(request, move || app.store.sync_offer(id, project, input, bundle.as_deref())).await
+    db_call(request, move || app.store.sync_offer(id, project, input)).await
 }
 
 pub(super) async fn download(State(app): State<App>, Path((id, project)): Path<(RunnerId, ProjectId)>,
-    headers: HeaderMap, Query(input): Query<wire::Download>) -> Response {
+    headers: HeaderMap, Query(_input): Query<wire::Download>) -> Response {
     if let Err(e) = runner_access(&app, id, &headers).await { return *e; }
-    match tokio::task::spawn_blocking(move || app.store.sync_download(project, &input.oid, input.from.as_deref())).await {
-        Ok(Ok((dir, file, len))) => {
-            let stream = ReaderStream::with_capacity(tokio::fs::File::from_std(file), 64 * 1024)
-                .map(move |chunk| { let _keep_alive = &dir; chunk });
-            ([(axum::http::header::CONTENT_LENGTH, len.to_string())], Body::from_stream(stream)).into_response()
-        }
-        Ok(Err(e)) => db_error(e, RequestId::new()),
-        Err(_) => db_error(StoreError::Internal, RequestId::new()),
-    }
+    let _=project;
+    git_upgrade_required()
 }
 
 pub(super) async fn ack(State(app): State<App>, Path((id, project)): Path<(RunnerId, ProjectId)>,

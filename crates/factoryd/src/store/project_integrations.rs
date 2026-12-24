@@ -347,20 +347,15 @@ impl Store {
             factory_filesystem: wire::FilesystemScope::current(), runner_storage: Default::default() })
     }
 
-    pub(super) fn import_integration(&self, project: ProjectId, oid: &str, bundle: &Path) -> Result<std::path::PathBuf> {
+    pub(super) fn import_integration(&self, project: ProjectId, oid: &str) -> Result<std::path::PathBuf> {
         if !valid_git_oid(oid) { return Err(StoreError::Invalid("Ungültiger Commit")); }
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let head = base(&db, project)?;
         drop(db);
         if head.len() != oid.len() { return Err(StoreError::Invalid("Das Git-Objektformat passt nicht zur Factory")); }
         let repo = self.sync_repo(project, &head)?;
-        let path = bundle.to_str().ok_or(StoreError::Internal)?;
-        let advertised = git::checked(&repo, &["bundle", "list-heads", path])?;
-        if advertised.lines().count() != 1 || advertised.split_once(' ').map(|(oid,_)| oid) != Some(oid) {
-            return Err(StoreError::Invalid("Bundle enthält nicht genau den eingereichten Commit"));
-        }
-        if !git::git(&repo, &["cat-file", "-e", oid])?.0 {
-            git::checked(&repo, &["bundle", "unbundle", path])?;
+        if !git::git(&repo,&["cat-file","-e",&format!("{oid}^{{commit}}")])?.0 {
+            return Err(StoreError::Invalid("Git-Objekt fehlt; zuerst über den Factory-Git-Remote pushen"));
         }
         if git::checked(&repo, &["cat-file", "-t", oid])? != "commit" {
             return Err(StoreError::Invalid("Nur Commits können eingereicht werden"));
@@ -379,8 +374,8 @@ impl Store {
             params![project.to_string(),source,oid], |r| r.get(0))?)
     }
 
-    pub(crate) fn submit_personal(&self, project: ProjectId, input: wire::PersonalSubmission, bundle: &Path) -> Result<wire::Integration> {
-        self.import_integration(project, &input.oid, bundle)?;
+    pub(crate) fn submit_personal(&self, project: ProjectId, input: wire::PersonalSubmission) -> Result<wire::Integration> {
+        self.import_integration(project, &input.oid)?;
         let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = conn.transaction()?;
         let source=match (input.desktop,input.runner) {
@@ -395,7 +390,7 @@ impl Store {
         entry(&*self.0.read().map_err(|_| StoreError::Internal)?, project, id)
     }
 
-    pub(crate) fn submit_intent(&self, project: ProjectId, runner: RunnerId, input: wire::IntentSubmission, bundle: &Path) -> Result<wire::Integration> {
+    pub(crate) fn submit_intent(&self, project: ProjectId, runner: RunnerId, input: wire::IntentSubmission) -> Result<wire::Integration> {
         // Check the command before unpacking a potentially large request and
         // repeat the ownership check under the write lock before committing.
         {
@@ -403,7 +398,7 @@ impl Store {
             let db = connection.read_transaction()?;
             delivery_command(&db, project, runner, &input)?;
         }
-        let repo = self.import_integration(project, &input.oid, bundle)?;
+        let repo = self.import_integration(project, &input.oid)?;
         if let Some(pinned) = input.base.as_deref() {
             let mut connection = self.0.read().map_err(|_| StoreError::Internal)?;
             let db = connection.read_transaction()?;

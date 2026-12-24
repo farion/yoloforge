@@ -1,6 +1,6 @@
 use anyhow::{Context,Result,ensure};
 use factory_core::*;
-use factory_protocol::{client::FactoryClient,project_checks as wire,project_sync};
+use factory_protocol::{client::FactoryClient,project_checks as wire};
 use std::{path::Path,process::Stdio,sync::{Arc,atomic::{AtomicU64,Ordering}},time::Duration};
 use tokio::{io::{AsyncRead,AsyncReadExt},process::Command,sync::mpsc};
 
@@ -140,12 +140,15 @@ fn validation_command(root:&Path) -> Command {
 async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire::Job,
     offset:&AtomicU64,cache_root:&Path) -> Result<()> {
     let directory=tempfile::Builder::new().prefix("factory-validation-").tempdir()?;
-    let bundle=directory.path().join("candidate.bundle");
-    client.sync_bundle(runner,reg,job.project,&project_sync::Download {oid:job.commit.clone(),from:None},&bundle).await?;
+    let repository=crate::project_sync::repo(cache_root,job.project);
+    crate::project_sync::init(&repository,&job.commit)?;
+    if crate::project_sync::tip(&repository,&job.commit).is_none() {
+        client.fetch_git_commit(job.project,Some((runner,reg)),&repository,&job.commit).await?;
+    }
     let root=directory.path().join("source");
     let source=root.clone();
     let oid=job.commit.clone();
-    crate::lifecycle::spawn_blocking(move ||prepare(&source,&bundle,&oid)).await??;
+    crate::lifecycle::spawn_blocking(move ||prepare(&source,&repository,&oid)).await??;
     let script=root.join(wire::SCRIPT);
     let entry=crate::workspace::git(&root,&["ls-tree","-z",&job.commit,"--",wire::SCRIPT])?;
     ensure!(entry.starts_with("100644 blob ") || entry.starts_with("100755 blob "),
@@ -219,7 +222,7 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
     outcome
 }
 
-fn prepare(root:&Path,bundle:&Path,oid:&str) -> Result<()> {
+fn prepare(root:&Path,repository:&Path,oid:&str) -> Result<()> {
     ensure!(valid_git_oid(oid),"Invalid validation commit");
     std::fs::create_dir(root)?;
     // Checkout preparation is separate from the validation script's own budget.
@@ -227,8 +230,8 @@ fn prepare(root:&Path,bundle:&Path,oid:&str) -> Result<()> {
     crate::workspace::git_with_timeout(root,&["init","--quiet","--template=",
         if oid.len()==64 {"--object-format=sha256"} else {"--object-format=sha1"}],
         &[],Duration::from_secs(30))?;
-    crate::project_sync::import(root,oid,bundle)?;
-    crate::workspace::git(root,&["-c","core.hooksPath=/dev/null","checkout","--detach",oid])?;
+    crate::project_sync::fetch(root,repository,oid)?;
+    crate::workspace::git_bulk(root,&["-c","core.hooksPath=/dev/null","checkout","--detach",oid])?;
     ensure!(crate::workspace::git(root,&["rev-parse","HEAD"])?==oid,"Validation checkout differs from candidate");
     Ok(())
 }
@@ -280,12 +283,8 @@ mod tests {
         git(&["add","."]);git(&["commit","-qm","fixture"]);
         let oid=git(&["rev-parse","HEAD"]);
         std::fs::write(repo.join("value"),"uncommitted").unwrap();
-        let bundle=directory.path().join("candidate.bundle");
-        let reference=format!("refs/factory/commits/{oid}");
-        git(&["update-ref",&reference,&oid]);
-        git(&["bundle","create",crate::workspace::git_path(&bundle).unwrap().as_ref(),&reference]);
         let source=directory.path().join("validation");
-        prepare(&source,&bundle,&oid).unwrap();
+        prepare(&source,&repo,&oid).unwrap();
         assert!(!source.join(".git/hooks").exists(), "Validation must not copy Git templates");
         assert_eq!(std::fs::read_to_string(source.join("value")).unwrap(),"committed");
         assert_eq!(std::fs::read_to_string(repo.join("value")).unwrap(),"uncommitted");

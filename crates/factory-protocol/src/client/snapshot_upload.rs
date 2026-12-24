@@ -182,6 +182,7 @@ mod tests {
             bundles: Client::builder().no_proxy().build().unwrap(),
             base, ping_ms: Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
             snapshot_uploads: Default::default(),
+            git_headers: Default::default(),
         }
     }
 

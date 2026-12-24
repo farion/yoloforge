@@ -12,7 +12,7 @@ factory-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 reqwest = { workspace = true, optional = true, features = ["stream"] }
-tokio = { workspace = true, optional = true, features = ["fs", "io-util"] }
+tokio = { workspace = true, optional = true, features = ["fs", "io-util", "process"] }
 anyhow = { workspace = true, optional = true }
 pulldown-cmark = { version = "0.13", default-features = false }
 factory-platform = { workspace = true, optional = true }

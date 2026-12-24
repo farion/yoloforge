@@ -309,21 +309,21 @@ pub fn contains(path: &str, head: &str) -> bool {
     valid_git_oid(head) && git(Path::new(path),&["cat-file","-t",head]).is_ok_and(|kind|kind=="commit")
 }
 
-pub fn import(path: &str, head: &str, bundle: &Path) -> Result<()> {
+pub fn import(path: &str, head: &str, repository: &Path) -> Result<()> {
     ensure!(valid_git_oid(head),"Ungültiger Factory-Stand");
     let root=Path::new(path);
     current(path)?;
     // Canonical Windows paths use \\?\C:\...; Git fetch would interpret the
     // drive colon as a remote separator without Git-compatible path syntax.
-    let bundle=super::git_path(bundle)?;
-    git(root,&["-c","protocol.file.allow=always","fetch","--no-tags","--",
-        bundle.as_ref(),
+    let repository=super::git_path(repository)?;
+    git(root,&["-c","protocol.file.allow=always","fetch","--no-tags","--no-write-fetch-head","--",
+        repository.as_ref(),
         &format!("refs/factory/commits/{head}:refs/factory/confirmed")])?;
     Ok(())
 }
 
-pub fn apply(path: &str, head: &str, bundle: &Path) -> Result<(Option<String>,TargetPhase)> {
-    import(path,head,bundle)?;
+pub fn apply(path: &str, head: &str, repository: &Path) -> Result<(Option<String>,TargetPhase)> {
+    import(path,head,repository)?;
     advance(path,head)
 }
 
@@ -433,29 +433,6 @@ pub fn awaiting_integration(path: &str, head: &str, commit: Option<&str>, scope:
     let Some(commit)=commit.filter(|commit|*commit!=head) else {return Ok(false);};
     Ok(submitted(path,scope)?.as_deref()==Some(commit) && contains(path,head)
         && !is_ancestor(Path::new(path),commit,head)?)
-}
-pub fn bundle(path: &str, head: &str, oid: &str) -> Result<(tempfile::TempDir, PathBuf)> {
-    ensure!(valid_git_oid(oid), "Ungültiger Commit");
-    let source = checked_copy(path, head)?;
-    ensure!(git(&source, &["cat-file", "-t", oid])? == "commit", "Ungültiger Commit");
-    let temp = tempfile::tempdir()?;
-    let format = if oid.len() == 64 { "--object-format=sha256" } else { "--object-format=sha1" };
-    git(temp.path(), &["init", "--bare", format])?;
-    let reference = "refs/factory/submission";
-    // canonicalize() yields a verbatim \\?\C:\... path on Windows. Passing
-    // that as a Git remote makes its drive colon look like SSH syntax.
-    let remote=url::Url::from_directory_path(&source)
-        .map_err(|_|anyhow::anyhow!("Ungültiger Git-Pfad"))?;
-    git(temp.path(), &["-c", "protocol.file.allow=always", "fetch", "--no-tags", "--", remote.as_str(),
-        &format!("{oid}:{reference}")])?;
-    let output = temp.path().join("submission.bundle");
-    let filename = output.to_str().context("Ungültiger Bundle-Pfad")?;
-    let args = ["bundle", "create", filename, reference];
-    if oid != head && git(temp.path(), &["merge-base", "--is-ancestor", head, oid]).is_ok() {
-        let exclude = format!("^{head}");
-        git(temp.path(), &[&args[..], &[&exclude]].concat())?;
-    } else { git(temp.path(), &args)?; }
-    Ok((temp, output))
 }
 
 #[cfg(test)]
@@ -684,30 +661,28 @@ mod tests {
         git(path,&["rev-parse","HEAD"]).unwrap()
     }
 
-    fn factory_bundle(path: &Path, oid: &str, name: &str) -> PathBuf {
+    fn factory_repository(path: &Path, oid: &str) -> PathBuf {
         let reference=format!("refs/factory/commits/{oid}");
         git(path,&["update-ref",&reference,oid]).unwrap();
-        let bundle=path.join(".git").join(name);
-        git(path,&["bundle","create",bundle.to_str().unwrap(),&reference]).unwrap();
-        bundle
+        path.canonicalize().unwrap()
     }
 
     #[test]
-    fn canonical_bundle_import_uses_local_transport_without_changing_checkout() {
+    fn canonical_repository_fetch_uses_local_transport_without_changing_checkout() {
         let source=tempfile::tempdir().unwrap();
         git(source.path(),&["init","-b","main"]).unwrap();
         std::fs::write(source.path().join("file"),"Factory content").unwrap();
         let head=commit(source.path(),"Factory initial");
-        let bundle=factory_bundle(source.path(),&head,"Factory stand.bundle").canonicalize().unwrap();
+        let repository=factory_repository(source.path(),&head);
         #[cfg(windows)]
-        assert!(bundle.to_str().unwrap().starts_with(r"\\?\"));
+        assert!(repository.to_str().unwrap().starts_with(r"\\?\"));
         let local=tempfile::tempdir().unwrap();
         let path=local.path().to_str().unwrap();
         prepare(path,"main").unwrap();
         std::fs::write(local.path().join("draft"),"local edits").unwrap();
 
         for _ in 0..2 {
-            import(path,&head,&bundle).unwrap();
+            import(path,&head,&repository).unwrap();
             assert_eq!(git(local.path(),&["rev-parse","refs/factory/confirmed"]).unwrap(),head);
             assert!(contains(path,&head));
             assert_eq!(current(path).unwrap(),None);
@@ -723,7 +698,7 @@ mod tests {
             let source = tempfile::tempdir().unwrap();
             git(source.path(), &["init", "-b", "main"]).unwrap();
             let head = commit(source.path(), "Factory initial");
-            let bundle = factory_bundle(source.path(), &head, "initial.bundle");
+            let repository = factory_repository(source.path(), &head);
             let local = tempfile::tempdir().unwrap();
             let path = local.path().to_str().unwrap();
             std::fs::write(local.path().join(".gitignore"), "private\n").unwrap();
@@ -737,7 +712,7 @@ mod tests {
             std::fs::write(local.path().join("file"), "local edits").unwrap();
             prepare_import(path, "main").unwrap();
             let _lock = lock(path).unwrap();
-            import(path, &head, &bundle).unwrap();
+            import(path, &head, &repository).unwrap();
             attach_import_base(path, &head).unwrap();
             assert_eq!(std::fs::read_to_string(local.path().join("file")).unwrap(), "local edits");
             let oid = commit_all(path, &head).unwrap();
@@ -752,8 +727,9 @@ mod tests {
             }
             attach_import_base(path, &head).unwrap();
             assert_eq!(current(path).unwrap(), Some(oid.clone()), "Retries must not create another import commit");
-            let (_dir, upload) = super::bundle(path, &head, &oid).unwrap();
-            git(source.path(), &["bundle", "verify", upload.to_str().unwrap()]).unwrap();
+            git(source.path(), &["-c","protocol.file.allow=always","fetch",
+                super::super::git_path(local.path()).unwrap().as_ref(),&oid]).unwrap();
+            assert_eq!(git(source.path(),&["cat-file","-t",&oid]).unwrap(),"commit");
         }
     }
 
@@ -763,12 +739,12 @@ mod tests {
         git(source.path(), &["init", "-b", "main"]).unwrap();
         std::fs::write(source.path().join("factory"), "content").unwrap();
         let head = commit(source.path(), "Not empty");
-        let bundle = factory_bundle(source.path(), &head, "initial.bundle");
+        let repository = factory_repository(source.path(), &head);
         let local = tempfile::tempdir().unwrap();
         let path = local.path().to_str().unwrap();
         std::fs::write(local.path().join("local"), "keep").unwrap();
         prepare_import(path, "main").unwrap();
-        import(path, &head, &bundle).unwrap();
+        import(path, &head, &repository).unwrap();
         assert!(attach_import_base(path, &head).is_err());
         assert_eq!(current(path).unwrap(), None);
         assert_eq!(std::fs::read_to_string(local.path().join("local")).unwrap(), "keep");
@@ -781,16 +757,16 @@ mod tests {
         git(source.path(),&["init","-b","main"]).unwrap();
         std::fs::write(source.path().join("file"),"base").unwrap();
         let base=commit(source.path(),"base");
-        let bundle=factory_bundle(source.path(),&base,"base.bundle");
+        let repository=factory_repository(source.path(),&base);
         let target=tempfile::tempdir().unwrap();
         let path=target.path().to_str().unwrap();
         prepare(path,"main").unwrap();
-        assert_eq!(apply(path,&base,&bundle).unwrap(),(Some(base.clone()),TargetPhase::Current));
+        assert_eq!(apply(path,&base,&repository).unwrap(),(Some(base.clone()),TargetPhase::Current));
         assert_eq!(std::fs::read_to_string(target.path().join("file")).unwrap(),"base");
         std::fs::write(source.path().join("file"),"new").unwrap();
         let next=commit(source.path(),"next");
-        let bundle=factory_bundle(source.path(),&next,"next.bundle");
-        assert_eq!(apply(path,&next,&bundle).unwrap(),(Some(next.clone()),TargetPhase::Current));
+        let repository=factory_repository(source.path(),&next);
+        assert_eq!(apply(path,&next,&repository).unwrap(),(Some(next.clone()),TargetPhase::Current));
         assert_eq!(current(path).unwrap(),Some(next));
         assert_eq!(git(target.path(),&["rev-list","--count","HEAD"]).unwrap(),"2");
     }
@@ -804,20 +780,20 @@ mod tests {
         let target=tempfile::tempdir().unwrap();
         let path=target.path().to_str().unwrap();
         prepare(path,"main").unwrap();
-        apply(path,&base,&factory_bundle(source.path(),&base,"base.bundle")).unwrap();
+        apply(path,&base,&factory_repository(source.path(),&base)).unwrap();
         std::fs::write(source.path().join("file"),"Factory").unwrap();
         let next=commit(source.path(),"Factory");
-        let bundle=factory_bundle(source.path(),&next,"next.bundle");
+        let repository=factory_repository(source.path(),&next);
         std::fs::write(target.path().join("file"),"local staged").unwrap();
         git(target.path(),&["add","file"]).unwrap();
         std::fs::write(target.path().join("draft"),"local untracked").unwrap();
         let index=git(target.path(),&["write-tree"]).unwrap();
-        assert_eq!(apply(path,&next,&bundle).unwrap(),(Some(base.clone()),TargetPhase::LocalChanges));
+        assert_eq!(apply(path,&next,&repository).unwrap(),(Some(base.clone()),TargetPhase::LocalChanges));
         assert_eq!(git(target.path(),&["write-tree"]).unwrap(),index);
         assert_eq!(std::fs::read_to_string(target.path().join("file")).unwrap(),"local staged");
         assert_eq!(std::fs::read_to_string(target.path().join("draft")).unwrap(),"local untracked");
         let local=commit(target.path(),"own work");
-        assert_eq!(apply(path,&next,&bundle).unwrap(),(Some(local.clone()),TargetPhase::LocalChanges));
+        assert_eq!(apply(path,&next,&repository).unwrap(),(Some(local.clone()),TargetPhase::LocalChanges));
         assert_eq!(current(path).unwrap(),Some(local.clone()));
         assert!(contains(path,&next),"Read-only object fetch remains available on dirty/diverged copies");
         assert_eq!(commit_all(path,&next).unwrap(),local,"Submitting divergence does not require a manual pull");
@@ -882,7 +858,7 @@ mod tests {
         let base=commit(source.path(),"empty base");
         let target=tempfile::tempdir().unwrap();let path=target.path().to_str().unwrap();
         prepare(path,"main").unwrap();
-        assert_eq!(apply(path,&base,&factory_bundle(source.path(),&base,"empty.bundle")).unwrap(),
+        assert_eq!(apply(path,&base,&factory_repository(source.path(),&base)).unwrap(),
             (Some(base),TargetPhase::Current));
     }
 
@@ -894,18 +870,18 @@ mod tests {
         let base=commit(source.path(),"base");
         let target=tempfile::tempdir().unwrap();let path=target.path().to_str().unwrap();
         prepare(path,"main").unwrap();
-        apply(path,&base,&factory_bundle(source.path(),&base,"base.bundle")).unwrap();
+        apply(path,&base,&factory_repository(source.path(),&base)).unwrap();
         std::fs::write(target.path().join("secret"),"local secret").unwrap();
         std::fs::remove_file(source.path().join(".gitignore")).unwrap();
         std::fs::write(source.path().join("secret"),"Factory content").unwrap();
         let next=commit(source.path(),"incoming file");
-        assert!(apply(path,&next,&factory_bundle(source.path(),&next,"next.bundle")).is_err());
+        assert!(apply(path,&next,&factory_repository(source.path(),&next)).is_err());
         assert_eq!(current(path).unwrap(),Some(base));
         assert_eq!(std::fs::read_to_string(target.path().join("secret")).unwrap(),"local secret");
     }
 
     #[test]
-    fn bundle_contains_exact_selected_commit_without_touching_branch_or_draft() {
+    fn native_fetch_contains_exact_selected_commit_without_touching_branch_or_draft() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
         let root = path.to_str().unwrap();
@@ -921,8 +897,12 @@ mod tests {
         std::fs::write(path.join("draft"), b"not committed").unwrap();
         assert_eq!(current(root).unwrap(),Some(later.clone()));
         assert_eq!(local_phase(root,&base).unwrap().1,TargetPhase::LocalChanges);
-        let (_bundle_dir, bundle) = bundle(root, &base, &selected).unwrap();
-        assert_eq!(git(path, &["bundle", "list-heads", bundle.to_str().unwrap()]).unwrap(), format!("{selected} refs/factory/submission"));
+        let target=tempfile::tempdir().unwrap();
+        let target_path=target.path().to_str().unwrap();
+        prepare(target_path,"main").unwrap();
+        import(target_path,&selected,&factory_repository(path,&selected)).unwrap();
+        assert_eq!(git(target.path(),&["rev-parse","refs/factory/confirmed"]).unwrap(),selected);
+        assert_eq!(current(target_path).unwrap(),None);
         assert_eq!(git(path, &["rev-parse", "refs/heads/main"]).unwrap(), later);
         assert_eq!(std::fs::read(path.join("draft")).unwrap(), b"not committed");
     }
