@@ -734,20 +734,29 @@ pub(crate) fn prepare_for_review(j: &Journal, r: &Record, args: &Args, summary: 
     workspace::with_snapshot_git_budget(|| publish_or_prepare(j, r, args, summary, true))
 }
 
-pub(crate) fn integration_candidate(j: &Journal, r: &Record, args: &Args) -> Result<(PathBuf, String, Option<String>)> {
+pub(crate) struct IntegrationCandidate {
+    pub repository: PathBuf,
+    pub oid: String,
+    pub resolution_base: Option<String>,
+    pub shared_base: String,
+}
+
+pub(crate) fn integration_candidate(j: &Journal, r: &Record, args: &Args) -> Result<IntegrationCandidate> {
     if let Some(base)=project_merger_base(&r.command) {
         let expected=execution_workspace(j,r,args,false)?;
         let path=Path::new(&expected.path);
         ensure!(git(path,&["status","--porcelain","--untracked-files=normal"])?.is_empty(),"{MERGER_UNCOMMITTED_RESULT}");
         git(path,&["merge-base","--is-ancestor",base,"HEAD"])?;
-        return Ok((workspace::common_dir(path)?,git(path,&["rev-parse","HEAD"])?,None));
+        return Ok(IntegrationCandidate { repository: workspace::common_dir(path)?,
+            oid: git(path,&["rev-parse","HEAD"])?, resolution_base: None, shared_base: base.into() });
     }
     if let Some((_, base, source)) = personal_merger(&r.command) {
         let expected = execution_workspace(j, r, args, false)?;
         let path = Path::new(&expected.path);
         ensure!(git(path, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty(), "{MERGER_UNCOMMITTED_RESULT}");
         for parent in [base, source] { git(path, &["merge-base", "--is-ancestor", parent, "HEAD"])?; }
-        return Ok((workspace::common_dir(path)?, git(path, &["rev-parse", "HEAD"])?, Some(base.to_owned())));
+        return Ok(IntegrationCandidate { repository: workspace::common_dir(path)?,
+            oid: git(path, &["rev-parse", "HEAD"])?, resolution_base: Some(base.to_owned()), shared_base: base.into() });
     }
     let (plan, base) = if let Some(source) = direct_merge_source(&r.command) {
         (source_plan(j, r, source)?, None)
@@ -758,13 +767,15 @@ pub(crate) fn integration_candidate(j: &Journal, r: &Record, args: &Args) -> Res
         let expected = execution_workspace(j, r, args, false)?;
         let plan = source_plan(j, r, parent)?;
         let oid = git(Path::new(&expected.path), &["rev-parse", "HEAD"])?;
-        return Ok((plan.repository, oid, Some(base)));
+        return Ok(IntegrationCandidate { repository: plan.repository, oid,
+            resolution_base: Some(base.clone()), shared_base: base });
     };
     let snapshot = plan.snapshot.context("Missing reviewed snapshot")?;
     let source = direct_merge_source(&r.command).context("Missing reviewed source")?;
     let reference = format!("refs/yoloforge/publication-snapshots/{source}");
     ensure!(git(&plan.repository, &["rev-parse", &reference])? == snapshot, "Reviewed snapshot changed");
-    Ok((plan.repository, snapshot, base))
+    Ok(IntegrationCandidate { repository: plan.repository, oid: snapshot,
+        resolution_base: base, shared_base: plan.parent })
 }
 
 pub(crate) fn publish_approved(j: &Journal, r: &Record, args: &Args) -> Result<()> {
@@ -2112,6 +2123,12 @@ mod tests {
         })).unwrap());
         let publication = f.journal.receive(command).unwrap();
         fs::rename(&f.work, f.work.with_extension("saved")).unwrap();
+        let candidate = integration_candidate(&f.journal, &publication, &f.args).unwrap();
+        assert_eq!(candidate.shared_base, before);
+        assert!(candidate.resolution_base.is_none(),
+            "An upload prerequisite must not turn an approved snapshot into a conflict resolution");
+        assert_eq!(candidate.oid, source_plan(&f.journal, &publication, f.record.command.id)
+            .unwrap().snapshot.unwrap());
         publish_approved(&f.journal, &publication, &f.args).unwrap();
         assert_eq!(git(&f.target, &["symbolic-ref", "--short", "HEAD"]).unwrap(), "personal");
         assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), before);
