@@ -48,6 +48,7 @@ internal fun AutomationBlockScreen(
     expandedKeys: MutableSet<String>, fullLabel: String, full: (() -> Unit)?, deterministic: Boolean = false,
 ) {
     var open by remember(key, expandedKeys) { mutableStateOf(key in expandedKeys) }
+    val activityColor = if (deterministic) FactoryStyle.MUTED else FactoryStyle.PETROL
     val marker = if (deterministic || key.startsWith("git/")) Modifier.background(Color(FactoryStyle.PANEL))
         else Modifier.factoryOrigin()
     Column(marker.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
@@ -56,11 +57,11 @@ internal fun AutomationBlockScreen(
             if (open) expandedKeys.add(key) else expandedKeys.remove(key)
         }.semantics { contentDescription = title; stateDescription = if (open) "Ausgeklappt" else "Eingeklappt" }) {
             Icon(painterResource(if (open) R.drawable.ic_minus else R.drawable.ic_plus),
-                null, tint = Color(FactoryStyle.PETROL))
+                 null, tint = Color(activityColor))
             if (deterministic) Icon(painterResource(R.drawable.ic_factory), "Deterministischer Schritt",
-                Modifier.size(18.dp), tint = Color(FactoryStyle.PETROL))
+                 Modifier.size(18.dp), tint = Color(activityColor))
             Text(content.heading, Modifier.weight(1f).padding(start = 6.dp),
-                color = Color(FactoryStyle.PETROL), fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+                 color = Color(activityColor), fontFamily = FontFamily.Monospace, fontSize = 14.sp)
             content.status?.let { ComposeStatusPill(it, statusColor) }
         }
         if (open) Column(Modifier.padding(start = 22.dp)) {

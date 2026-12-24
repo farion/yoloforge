@@ -5,6 +5,13 @@ import org.json.JSONObject
 /** Revisions keep their original native turn envelope, even when a later
  * archive repeats the message. Native positions, never message clocks, order it. */
 internal object IntentHistoryProjection {
+    fun inputContent(input: JSONObject): SubmittedPromptContent {
+        val attachments = input.optJSONArray("attachments")?.let { values ->
+            (0 until values.length()).map(values::optString)
+        }.orEmpty()
+        return SubmittedPromptContent.create(IntentFlow.records(input.optJSONArray("images")), attachments, null, null)
+    }
+
     fun ownedMessages(commands: Map<String, JSONObject>, messages: List<ConversationHistory.Message>): List<ConversationHistory.Message> {
         val boundaries = commands.keys.associateBy { "msg_factory_" + it.replace("-", "") }
         val owners = mutableMapOf<String, String>()
@@ -36,5 +43,4 @@ internal object IntentHistoryProjection {
         IntentFlow.runRole(command) == "Integrator" -> "Agent Merge"
         else -> IntentFlow.runRole(command)
     }
-    fun time(value: Long): String = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(value))
 }

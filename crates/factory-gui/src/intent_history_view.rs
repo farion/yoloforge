@@ -1,6 +1,7 @@
 //! One Intent document; execution sessions and native archive cursors stay separate.
-use crate::{app::{App, MUTED, PETROL, RED}, backend::ArchiveRead, conversation, design, model::*, model_settings::Load};
+use crate::{app::{App, MUTED, RED}, backend::ArchiveRead, conversation, design, model::*, model_settings::Load};
 use factory_core::*;
+use conversation::factory_action;
 use factory_protocol::{intent_history::{Input, InputPage, ComposerMode}, TaskHistoryEntry, TaskHistoryPage};
 use std::{collections::BTreeMap, sync::Arc, time::{Instant,Duration}};
 
@@ -56,37 +57,32 @@ impl Row {
         match self {
             Self::Order(t)=>{
                 ui.strong(crate::tr!("Auftrag"));
-                ui.label(timestamp(t.created_unix_ms));
                 conversation::SubmittedPrompt::from_inputs(task_intent_source(t),&t.images,&t.files).show(ui,app,crate::app::BLUE);
             }
-            Self::Section(c,n)=>{conversation::factory_order_block(ui,|ui|{
+            Self::Section(c,n)=>{
                 let status=match c.state {
                     CommandState::Pending=>crate::tr!("Wartet auf Start"),CommandState::Accepted=>crate::tr!("Arbeitet"),
                     CommandState::Succeeded=>crate::tr!("Abgeschlossen"),CommandState::Failed=>crate::tr!("Fehlgeschlagen"),
                 };
-                ui.strong(format!("{} · {} · {} · {} · {}",phase_label(c),n,agent_role(c),timestamp(c.created_unix_ms),status));
-            });}
+                factory_action(ui,&format!("{} · {} · {} · {}",phase_label(c),n,agent_role(c),status),None);
+            }
             Self::Native(row)=>{conversation::show_display_row(ui,app,&conversation::DisplayRow::Original(row),false,false);}
-            Self::Event(e)=>{conversation::factory_order_block(ui,|ui|{
-                ui.colored_label(PETROL,format!("Factory · {}",timestamp(e.created_unix_ms)));
-                ui.add(egui::Label::new(&e.message).wrap().selectable(true));
-                if let Some(log)=&e.log {ui.add(egui::Label::new(egui::RichText::new(log).monospace()).wrap().selectable(true));}
-            });}
+            Self::Event(e)=>{factory_action(ui,&e.message,e.log.as_deref());}
             Self::Input(i,show_body)=>{
                 if *show_body {
-                    conversation::SubmittedPrompt::new(&i.prompt,i.attachments.iter().map(String::as_str))
+                    conversation::SubmittedPrompt::from_intent_input(i)
                         .show(ui,app,crate::app::BLUE);
                 }
                 let status=if i.processed_unix_ms.is_some(){crate::tr!("Verarbeitet")}
                     else if i.delivered_unix_ms.is_some(){crate::tr!("Zugestellt")}else{crate::tr!("Vorgemerkt")};
-                ui.colored_label(MUTED,format!("{} · {status}",timestamp(i.accepted_unix_ms)));
+                input_receipt(ui,status);
             }
             Self::Pending(_,prompt)=>{prompt.show(ui,app,conversation::PENDING_PROMPT_MARKER);}
-            Self::Result(_,result,_)=>{conversation::factory_order_block(ui,|ui|{
-                ui.add(egui::Label::new(egui::RichText::new(serde_json::to_string_pretty(result).unwrap_or_default()).monospace()).wrap().selectable(true));
-            });}
-            Self::Gap(c)=>{conversation::factory_order_block(ui,|ui|{
-                ui.strong(format!("{} · {}",phase_label(c),timestamp(c.created_unix_ms)));
+            Self::Result(_,result,_)=>{
+                factory_action(ui,&serde_json::to_string_pretty(result).unwrap_or_default(),None);
+            }
+            Self::Gap(c)=>{
+                factory_action(ui,phase_label(c),None);
                 if ui.button(crate::tr!("Abschnitt öffnen")).clicked() {
                     if let Some(index)=app.active_tab.checked_sub(1) {
                         if !app.tabs[index].loading.contains_key(&c.id) {
@@ -96,12 +92,19 @@ impl Row {
                         }
                     }
                 }
-            });}
+            }
         }
         let height=conversation::line_height(ui);
         ui.add_space(height);
         });
     }
+}
+fn input_receipt(ui:&mut egui::Ui,status:&str) {
+    let height=conversation::line_height(ui);
+    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(),height),
+        egui::Layout::right_to_left(egui::Align::Center),|ui|{
+            ui.colored_label(MUTED,status);
+        });
 }
 fn agent_role(c:&RunnerCommand)->&str { c.agent_spec.as_ref().map(|s|s.role.as_str()).filter(|s|!s.is_empty()).unwrap_or("Implementer") }
 fn phase_label(c:&RunnerCommand)->&'static str {
@@ -156,7 +159,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         let menu=egui::ComboBox::from_id_salt(("intent-jump",id)).selected_text(crate::tr!("Zu Abschnitt springen"))
             .show_ui(ui,|ui|{
                 for (i,c) in commands.iter().enumerate() {
-                    let option=ui.selectable_label(false,format!("{} · {} · {}",phase_label(c),i+1,timestamp(c.created_unix_ms)));
+                    let option=ui.selectable_label(false,format!("{} · {}",phase_label(c),i+1));
                     #[cfg(test)]
                     ui.data_mut(|d|d.insert_temp(egui::Id::new(("test-intent-section-choice",c.id)),option.rect));
                     if option.clicked() {jump=Some(c.id);}
@@ -398,6 +401,53 @@ mod tests {
     fn message(id:&str,sequence:u64,text:&str)->Arc<ArchivedMessage> {
         Arc::new(ArchivedMessage {sequence,sample_revision:1,captured_unix_ms:sequence,
             message:json!({"id":id,"type":"assistant","text":text,"time":{"created":1000-sequence.min(999)}})})
+    }
+
+    #[test]
+    fn supplements_render_images_and_quiet_right_aligned_receipts_without_dates() {
+        let (mut app,_,_)=setup();
+        let image=PromptImage {name:"clipboard.png".into(),mime:"image/png".into(),data:"aW1hZ2U=".into()};
+        let input:Input=serde_json::from_value(json!({"sequence":1,"request_id":RequestId::new(),
+            "command_id":null,"accepted_unix_ms":1798067298000u64,"delivered_unix_ms":null,
+            "processed_unix_ms":null,"prompt":"More candidates","images":[image],"attachments":["notes.txt"]})).unwrap();
+        let key=format!("submitted/{:016x}",egui::util::hash((&image.mime,&image.data)));
+        let ctx=app.backend.context().clone();
+        let texture=ctx.load_texture("intent-image",egui::ColorImage::filled([80,60],crate::app::BLUE),Default::default());
+        app.previews.insert(key.clone(),Some(Ok(texture)));
+        let mut right=0.;
+        let output=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(800.,600.))),..Default::default()},|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                right=ui.max_rect().right();
+                Row::Input(input.clone(),true).show(ui,&mut app);
+            });
+        });
+        let mut text=vec![];
+        for shape in &output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+        assert!(text.iter().any(|t|t=="More candidates"));
+        assert!(text.iter().any(|t|t=="Anhang: notes.txt"));
+        assert!(!text.iter().any(|t|t.contains("clipboard.png")||t.contains("2026")));
+        assert!(ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("test-image-surface",&key)))).is_some());
+        let receipt=output.shapes.iter().find_map(|s|match &s.shape {
+            egui::Shape::Text(t) if t.galley.text()==crate::tr!("Vorgemerkt")=>Some(t),_=>None,
+        }).unwrap();
+        assert!((receipt.pos.x+receipt.galley.rect.right()-right).abs()<2.);
+        assert!(receipt.galley.job.sections.iter().all(|s|s.format.color==MUTED));
+    }
+
+    #[test]
+    fn factory_actions_are_plain_icon_rows_not_prompt_blocks() {
+        let (mut app,_,_)=setup();
+        let event=TaskHistoryEntry {sequence:1,created_unix_ms:1798067298000,
+            message:"Aufgabe eingereiht".into(),level:factory_protocol::TaskHistoryLevel::Info,
+            log:Some("Original detail".into()),command_id:None,factory_order:None};
+        let ctx=app.backend.context().clone();
+        let output=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{Row::Event(event.clone()).show(ui,&mut app);});
+        });
+        let mut text=vec![];
+        for s in &output.shapes {crate::tests::shape_text(&s.shape,&mut text);}
+        assert_eq!(text,vec![egui_phosphor::regular::FACTORY,"Aufgabe eingereiht","Original detail"]);
+        assert!(!output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Vec(_))));
     }
 
     #[test]

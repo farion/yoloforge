@@ -1,5 +1,6 @@
 use super::*;
 use factory_protocol::intent_history::{self, ComposerMode, Input, InputPage, InputReceipt, SubmitInput};
+use base64::Engine as _;
 
 /// All mutations share the Store's writer transaction with command admission,
 /// completion and scheduler transitions. A stale UI never chooses the owner.
@@ -79,22 +80,45 @@ impl Store {
             Ok(Input {sequence:r.get(0)?,request_id:request.parse().map_err(|_|pg::Error::Conversion)?,
                 command_id:command.map(|s|s.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
                 accepted_unix_ms:r.get(3)?,delivered_unix_ms:r.get(4)?,processed_unix_ms:r.get(5)?,
-                prompt:String::from_utf8(r.get(6)?).map_err(|_|pg::Error::Conversion)?,attachments:vec![]})
+                prompt:String::from_utf8(r.get(6)?).map_err(|_|pg::Error::Conversion)?,attachments:vec![],images:vec![]})
         })?.collect::<pg::Result<Vec<_>>>()?;
         let next_before=if entries.len()>25 {entries.pop();entries.last().map(|e|e.sequence)} else {None};
         if !entries.is_empty() {
             let sequences=entries.iter().map(|i|i.sequence.to_string()).collect::<Vec<_>>();
-            let mut query=db.prepare("SELECT sequence,name FROM session_prompt_queue_attachments
-                WHERE sequence=ANY($1::text[]::bigint[]) ORDER BY sequence,kind,position")?;
-            for row in query.query_map([sequences],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))? {
-                let (sequence,name)=row?;
-                if let Some(input)=entries.iter_mut().find(|i|i.sequence==sequence) {input.attachments.push(name);}
+            let mut query=db.prepare("SELECT a.sequence,a.kind,a.name,a.mime,b.content FROM session_prompt_queue_attachments a
+                LEFT JOIN input_blobs b ON b.digest=a.blob_digest AND a.kind='image'
+                WHERE a.sequence=ANY($1::text[]::bigint[]) ORDER BY a.sequence,a.kind,a.position")?;
+            for row in query.query_map([sequences],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,
+                r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,Option<Vec<u8>>>(4)?)))? {
+                let (sequence,kind,name,mime,bytes)=row?;
+                if let Some(input)=entries.iter_mut().find(|i|i.sequence==sequence) {
+                    history_attachment(input,&kind,name,mime,bytes)?;
+                }
             }
         }
         drop(query);
         db.commit()?;
         Ok(InputPage {entries,next_before})
     }
+}
+
+fn history_attachment(input:&mut Input,kind:&str,name:String,mime:String,bytes:Option<Vec<u8>>)->Result<()> {
+    if kind=="image" {
+        input.images.push(PromptImage {name,mime,data:base64::engine::general_purpose::STANDARD.encode(bytes.ok_or(StoreError::Internal)?)});
+    } else {input.attachments.push(name);}
+    Ok(())
+}
+
+#[test]
+fn stateless_history_attachment_keeps_images_instead_of_reducing_them_to_names() {
+    let mut input:Input=serde_json::from_value(serde_json::json!({"sequence":1,"request_id":RequestId::new(),
+        "command_id":null,"accepted_unix_ms":1,"delivered_unix_ms":null,"processed_unix_ms":null,
+        "prompt":"More candidates","attachments":[]})).unwrap();
+    history_attachment(&mut input,"image","clipboard.png".into(),"image/png".into(),Some(b"image".to_vec())).unwrap();
+    history_attachment(&mut input,"file","notes.txt".into(),"text/plain".into(),None).unwrap();
+    assert_eq!(input.images,vec![PromptImage {name:"clipboard.png".into(),mime:"image/png".into(),data:"aW1hZ2U=".into()}]);
+    assert_eq!(input.attachments,vec!["notes.txt"]);
+    assert!(history_attachment(&mut input,"image","broken.png".into(),"image/png".into(),None).is_err());
 }
 
 pub(super) fn bind_initial(tx: &Transaction<'_>, ticket: TicketId, command: &mut RunnerCommand) -> Result<bool> {

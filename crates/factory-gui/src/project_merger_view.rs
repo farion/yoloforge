@@ -1749,8 +1749,8 @@ mod tests {
         let dialog = text(draw(vec![]));
         let header = dialog.iter().position(|line| line == crate::tr!("Factory-Log"))
             .unwrap_or_else(|| panic!("Missing Factory log dialog: {dialog:?}"));
-        let title = format!("{} · Git Merge abgeschlossen", crate::model::timestamp(5));
-        assert!(dialog[header + 1..].iter().any(|line| line == &title), "{dialog:?}");
+        let title = "Git Merge abgeschlossen";
+        assert!(dialog[header + 1..].iter().any(|line| line == title), "{dialog:?}");
         assert!(dialog[header + 1..].iter().any(|line| line == &log), "The dialog must render the complete log: {dialog:?}");
     }
 

@@ -128,14 +128,14 @@ internal fun MainActivity.intentLogRow(
 ) {
     val message = row.optString("message")
     val key = "intent-log/" + row.optLong("sequence")
-    val title = date(row.optLong("created_unix_ms")) + " · " + message
+    val title = message
     val details = ProjectAutomation.intentLog(row, message)
     if (details!!.trim { it <= ' ' }
             .isEmpty() || details!!.trim { it <= ' ' } == message.trim { it <= ' ' }) {
-        collectionContent(target, listOf(title)) { FactoryTimelineScreen(title, false) }.tag = key
+        target.addView(IntentHistoryActivityView(this, title).apply { tag = key })
         return
     }
-    automationBlock(target, key, title, details!!, FactoryStyle.PETROL, expanded, false, null)
+    automationBlock(target, key, title, details!!, FactoryStyle.MUTED, expanded, false, null, true)
 }
 
 internal fun MainActivity.automationBlock(

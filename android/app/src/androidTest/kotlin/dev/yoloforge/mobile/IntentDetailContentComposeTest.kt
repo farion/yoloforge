@@ -35,7 +35,7 @@ class IntentDetailContentComposeTest {
         var opens = 0
         var loads = 0
         compose.setContent { YoloTheme {
-            IntentHistoryScreen(state, listOf(IntentHistoryRow(entry, "Datum", "Factory-Prompt", { opens++ })), { loads++ })
+            IntentHistoryScreen(state, listOf(IntentHistoryRow(entry, "Factory-Prompt", { opens++ })), { loads++ })
         } }
         compose.onNodeWithText(entry.message, useUnmergedTree = true).assertExists()
         val image = compose.onNodeWithTag("intent-history-row").captureToImage().toPixelMap()

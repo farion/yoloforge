@@ -5,6 +5,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IntentHistoryPolicyTest {
+    @Test fun supplementsKeepImageDataForTheNormalThumbnailRenderer() {
+        val input = JSONObject("""{"images":[{"name":"clipboard.png","mime":"image/png","data":"aW1hZ2U="}],
+            "attachments":["notes.txt"]}""")
+        val content = IntentHistoryProjection.inputContent(input)
+        assertEquals(1, content.images.size)
+        assertEquals("clipboard.png", content.images.single().name)
+        assertEquals(listOf("notes.txt"), content.files)
+        assertEquals(SubmittedPromptContent.create(IntentFlow.records(input.getJSONArray("images")),
+            listOf("notes.txt"), null, null), content)
+        assertTrue(IntentHistoryProjection.inputContent(JSONObject("""{"attachments":["old.png"]}""")).images.isEmpty())
+    }
     @Test fun bothClientsUseTheSamePhaseLocks() {
         val stream = requireNotNull(javaClass.classLoader!!.getResourceAsStream("intent-prompt-modes.tsv"))
         stream.bufferedReader().useLines { lines ->
