@@ -254,6 +254,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stateless_token_assignment_history_has_a_covering_event_index() {
+        let schema=include_str!("../../postgres/169_token_assignment_event_lookup.sql");
+        assert!(schema.contains("ON events(kind,aggregate_id)"));
+        assert!(schema.contains("INCLUDE(command_id,previous_command_id,previous_root_id)"));
+        for branch in ASSIGNMENTS.split("FROM events WHERE kind IN").skip(1) {
+            let kinds=branch.split('(').nth(1).unwrap().split(')').next().unwrap();
+            for kind in kinds.split(',').map(str::trim) {
+                assert!(schema.contains(kind), "Missing assignment kind {kind}");
+            }
+        }
+        let migrations=include_str!("../store.rs");
+        assert!(migrations.contains("include_str!(\"../postgres/169_token_assignment_event_lookup.sql\")"));
+    }
+
+    #[test]
     fn stateless_totals_incremental_replacement_handles_corrections_deletion_and_replay() {
         let a=CommandId::new();
         let b=CommandId::new();

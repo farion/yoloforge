@@ -30,7 +30,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 169;
+pub const SCHEMA_VERSION: u32 = 170;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -734,8 +734,18 @@ impl Store {
             // Replay both idempotently so either upgrade path converges.
             tx.execute_batch(include_str!("../postgres/168_chat_admin.sql"))?;
             tx.execute_batch(include_str!("../postgres/168_statistics_activity_lookup.sql"))?;
+            tx.execute_batch(include_str!("../postgres/169_token_assignment_event_lookup.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=169")?;
             version=169;
+        }
+        if version == 169 {
+            // Version 169 also shipped with different migrations on each branch.
+            // Converge already-upgraded databases, not just fresh installations.
+            tx.execute_batch(include_str!("../postgres/168_chat_admin.sql"))?;
+            tx.execute_batch(include_str!("../postgres/168_statistics_activity_lookup.sql"))?;
+            tx.execute_batch(include_str!("../postgres/169_token_assignment_event_lookup.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=170")?;
+            version=170;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         intent_state::ensure_contract(&tx)

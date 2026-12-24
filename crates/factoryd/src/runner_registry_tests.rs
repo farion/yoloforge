@@ -3,6 +3,22 @@
 //! every heartbeat writer and invalidate healthy runners' active transfers.
 
 #[test]
+fn stateless_divergent_schema_169_upgrade_converges() {
+    let source = include_str!("store.rs");
+    let upgrade = source.split_once("if version == 169 {").unwrap().1
+        .split_once("anyhow::ensure!(version == SCHEMA_VERSION").unwrap().0;
+    for migration in [
+        "168_chat_admin.sql",
+        "168_statistics_activity_lookup.sql",
+        "169_token_assignment_event_lookup.sql",
+    ] {
+        assert!(upgrade.contains(migration), "Missing convergent migration: {migration}");
+    }
+    assert!(upgrade.contains("UPDATE factory_schema SET version=170"));
+    assert_eq!(crate::store::SCHEMA_VERSION, 170);
+}
+
+#[test]
 fn stateless_chat_registry_guard_is_released_before_async_work() {
     let source = include_str!("chat_tools.rs");
     let (_, after_lock) = source.split_once("let guard = app.registry.read().await;").unwrap();
@@ -11,6 +27,51 @@ fn stateless_chat_registry_guard_is_released_before_async_work() {
         "Chat authentication must release the registry before awaiting database work");
     assert!(!source.contains("then_some(guard)"),
         "Chat administration must not retain the global registry across a write");
+}
+
+#[test]
+fn stateless_presence_and_check_leases_do_not_wait_for_workflow_writers() {
+    let hardware=include_str!("store/scheduler.rs").split("pub(crate) fn observe_runner_hardware(").nth(1).unwrap()
+        .split("pub fn recover_local_projects(").next().unwrap();
+    let mcp=include_str!("store/mcp.rs").split("pub(crate) fn observe_mcp_runner(").nth(1).unwrap()
+        .split("\n    }\n").next().unwrap();
+    let merger=include_str!("store/sync_targets.rs").split("pub(crate) fn observe_merger_worker(").nth(1).unwrap()
+        .split("pub(crate) fn local_sync_state(").next().unwrap();
+    let checks=include_str!("store/project_checks.rs");
+    let renewal=checks.split("fn renew_project_check(").nth(1).unwrap()
+        .split("pub(super) fn integrator_maintenance_tick(").next().unwrap();
+    for source in [hardware,mcp,merger,renewal] {
+        assert!(source.contains(".0.observation()"));
+        assert!(source.contains(".observation_transaction()"));
+        assert!(!source.contains(".0.get()"));
+        assert!(!source.contains("event("));
+    }
+    // Renewal remains fenced to the exact runner, registration, candidate and
+    // unexpired running attempt; no heartbeat can declare a validation success.
+    for guard in ["v.runner_id=$2","v.registration=$3","v.state='running'",
+        "v.lease_until>=$4","i.status='proposed'","i.resolution_oid=v.commit_oid",
+        "FOR UPDATE OF v","offset>length"] {
+        assert!(renewal.contains(guard), "Missing lease fence: {guard}");
+    }
+    assert!(!renewal.contains("SET state="));
+    let update=checks.split("pub(crate) fn update_project_check(").nth(1).unwrap()
+        .split("fn renew_project_check(").next().unwrap();
+    assert!(update.find("input.log.is_empty()").unwrap()<update.find(".0.get()").unwrap());
+    let heartbeat=include_str!("lib.rs").split("\nasync fn heartbeat(").nth(1).unwrap()
+        .split("\nasync fn snapshot(").next().unwrap();
+    let foreground=heartbeat.split("tokio::task::spawn_blocking(move ||").nth(1).unwrap();
+    for recovery in ["autostart_runner_at","recover_local_projects","observe_claude_catalog"] {
+        assert!(!foreground.contains(recovery));
+    }
+    assert!(heartbeat.contains("app.runner_background.submit"));
+    assert!(heartbeat.contains("app.runner_catalog_background.submit"));
+    let recovery=heartbeat.split("app.runner_background.submit").nth(1).unwrap()
+        .split("if !matches!(").next().unwrap();
+    assert!(!recovery.contains("observe_claude_catalog"),
+        "A heartbeat without a catalog must not replace a pending catalog update");
+    let pool=include_str!("database/pool.rs").split("pub(crate) fn observation(").nth(1).unwrap()
+        .split("\n}").next().unwrap();
+    assert!(!pool.contains("advisory"));
 }
 
 #[test]
