@@ -2032,11 +2032,9 @@ fn navigation_row_content(
         }
         Some(RowIcon::Logo(logo)) => {
             const SIDE: f32 = 24.0;
-            if let Some(image) = logo.filter(|_| ui.is_rect_visible(rect))
-                .and_then(|logo| crate::project_logo::image_widget(ui.ctx(), logo, SIDE))
-            {
+            if ui.is_rect_visible(rect) {
                 let center = egui::pos2(rect.left() + 14.0 + SIDE / 2.0, rect.center().y);
-                image.paint_at(ui, egui::Rect::from_center_size(center, egui::Vec2::splat(SIDE)));
+                crate::project_logo::paint_logo(ui, egui::Rect::from_center_size(center, egui::Vec2::splat(SIDE)), logo, title);
             }
             SIDE + 8.0
         }
@@ -2399,9 +2397,8 @@ pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
     dialog_header_with_logo(ui, title, None)
 }
 
-pub fn dialog_header_with_logo(ui: &mut egui::Ui, title: &str, logo: Option<&factory_core::ProjectLogo>) -> egui::Response {
-    let logo = logo.and_then(|logo| crate::project_logo::image_widget(ui.ctx(), logo, HEADER_LOGO_SIZE));
-    content_header_impl(ui, title, [], None, None, false, true, logo).0.expect("dialog close button")
+pub fn dialog_header_with_logo(ui: &mut egui::Ui, title: &str, project: Option<&factory_core::Project>) -> egui::Response {
+    content_header_impl(ui, title, [], None, None, false, true, project).0.expect("dialog close button")
 }
 
 const HEADER_LOGO_SIZE: f32 = 28.0;
@@ -2442,7 +2439,7 @@ pub fn session_content_header<const N: usize>(
 fn content_header_impl<const N: usize>(
     ui: &mut egui::Ui, title: &str, actions: [(&str, &str, Option<&str>); N],
     status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
-    single_line: bool, with_close: bool, logo: Option<egui::Image<'static>>,
+    single_line: bool, with_close: bool, logo: Option<&factory_core::Project>,
 ) -> (Option<egui::Response>, [egui::Response; N], Option<egui::Response>) {
     let width = ui.available_width();
     let logo_width = logo.as_ref().map_or(0.0, |_| HEADER_LOGO_SIZE + 8.0);
@@ -2498,10 +2495,8 @@ fn content_header_impl<const N: usize>(
         // Center the logo on the title's visual axis without reserving vertical
         // space in the row; the top of the image can use the dialog padding.
         let top = title_pos.y + line_center - HEADER_LOGO_SIZE / 2.0;
-        ui.new_child(egui::UiBuilder::new().id_salt("title-logo")
-            .layout(egui::Layout::top_down(egui::Align::LEFT))
-            .max_rect(egui::Rect::from_min_size(egui::pos2(row.left(), top), egui::Vec2::splat(HEADER_LOGO_SIZE))))
-            .add(logo);
+        crate::project_logo::paint_tile(ui,
+            egui::Rect::from_min_size(egui::pos2(row.left(), top), egui::Vec2::splat(HEADER_LOGO_SIZE)), Some(logo));
     }
     let title_rect = egui::Rect::from_min_size(title_pos, galley.size());
     ui.interact(title_rect, id.with("title"), egui::Sense::hover())

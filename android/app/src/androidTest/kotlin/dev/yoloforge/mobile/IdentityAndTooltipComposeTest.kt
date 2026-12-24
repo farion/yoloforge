@@ -24,6 +24,17 @@ import org.junit.Test
 class IdentityAndTooltipComposeTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun headerWithoutUploadedLogoDisplaysProjectInitialInsteadOfKey() {
+        compose.setContent {
+            AndroidView(factory = { context -> LinearLayout(context).also {
+                FactoryStyle.projectIdentity(it, null, "  No Cause", "KEY", "Projektübersicht")
+            } })
+        }
+        compose.onNodeWithContentDescription("Projektlogo:   No Cause").assertExists()
+        compose.onNodeWithText("N", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("KEY").assertDoesNotExist()
+    }
+
     @Test fun headerSlotUsesTheOriginalLogoPixelsAndDoesNotAlsoDisplayTheAbbreviation() {
         val bitmap = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff1267a9.toInt()) }
         compose.setContent {

@@ -668,10 +668,10 @@ impl ToastKind {
 }
 
 #[derive(Debug)]
-pub(crate) struct Toast(pub String, pub Instant, pub ToastKind, pub Option<ProjectLogo>, RequestId);
+pub(crate) struct Toast(pub String, pub Instant, pub ToastKind, pub Option<(Option<ProjectLogo>, String)>, RequestId);
 
 impl Toast {
-    fn new(message: String, kind: ToastKind, logo: Option<ProjectLogo>) -> Self {
+    fn new(message: String, kind: ToastKind, logo: Option<(Option<ProjectLogo>, String)>) -> Self {
         Self(message, Instant::now(), kind, logo, RequestId::new())
     }
 }
@@ -2136,7 +2136,7 @@ impl App {
         self.push_toast(kind, self.toast_logo(project), message.into());
     }
 
-    fn push_toast(&mut self, kind: ToastKind, logo: Option<ProjectLogo>, message: String) -> RequestId {
+    fn push_toast(&mut self, kind: ToastKind, logo: Option<(Option<ProjectLogo>, String)>, message: String) -> RequestId {
         self.record_gui_log(kind.severity(), message.clone());
         let toast = Toast::new(message, kind, logo);
         let id = toast.4;
@@ -2150,9 +2150,10 @@ impl App {
         }
     }
 
-    fn toast_logo(&self, project: Option<ProjectId>) -> Option<ProjectLogo> {
+    fn toast_logo(&self, project: Option<ProjectId>) -> Option<(Option<ProjectLogo>, String)> {
         let id = project?;
-        self.available_projects().iter().find(|p| p.id == id)?.logo.clone()
+        let project = self.available_projects().iter().find(|p| p.id == id)?;
+        Some((project.logo.clone(), project.name.clone()))
     }
 
     fn request_project(&self, request: &PendingWrite) -> Option<ProjectId> {
@@ -2201,8 +2202,8 @@ impl App {
                                 ui.spacing_mut().interact_size.y = CLOSE_SIZE;
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = GAP;
-                                    if let Some(logo) = logo {
-                                        crate::project_logo::show_image(ui, logo, 24.0);
+                                    if let Some((logo, name)) = logo {
+                                        crate::project_logo::show_logo(ui, logo.as_ref(), name, 24.0);
                                     }
                                     ui.scope(|ui| {
                                         ui.set_width((ui.available_width() - CLOSE_SIZE - GAP).max(1.0));
@@ -5497,7 +5498,7 @@ mod toast_tests {
             let logo = ProjectLogo {
                 png_base64: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png.get_ref()),
             };
-            app.push_toast(ToastKind::Info, Some(logo), "Project notice".into());
+            app.push_toast(ToastKind::Info, Some((Some(logo), "Project".into())), "Project notice".into());
             let ctx = app.backend.context().clone();
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 560.0));
             for time in [0.0, 1.0, 2.0] {

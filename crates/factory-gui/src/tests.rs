@@ -1133,12 +1133,22 @@ fn toasts_use_pill_colors_and_the_originating_project_logo() {
         app.notices.clear();
         app.project_notice(kind, Some(project), title);
         assert_eq!(app.notices[0].2, kind);
-        assert_eq!(app.notices[0].3.as_ref(), Some(&logo));
+        assert_eq!(app.notices[0].3.as_ref().and_then(|(logo, _)| logo.as_ref()), Some(&logo));
         let time = (index * 2) as f64;
         let _ = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| app.draw_toasts(ctx));
         let output = ctx.run(egui::RawInput { time: Some(time + 1.0), ..Default::default() }, |ctx| app.draw_toasts(ctx));
         assert!(output.shapes.iter().any(|shape| has_stroke(&shape.shape, color)), "{kind:?}: missing status color");
     }
+    app.notices.clear();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).projects.last_mut().unwrap().logo = None;
+    app.project_notice(ToastKind::Info, Some(project), "Without uploaded logo");
+    let (_, name) = app.notices[0].3.as_ref().unwrap();
+    let initial = name.trim().chars().next().unwrap().to_uppercase().collect::<String>();
+    let _ = ctx.run(egui::RawInput { time: Some(12.0), ..Default::default() }, |ctx| app.draw_toasts(ctx));
+    let output = ctx.run(egui::RawInput { time: Some(13.0), ..Default::default() }, |ctx| app.draw_toasts(ctx));
+    let mut text = vec![];
+    for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+    assert!(text.contains(&initial));
     app.notice("Global notice");
     assert!(app.notices.last().unwrap().3.is_none());
 }
