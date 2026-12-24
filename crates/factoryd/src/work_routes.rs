@@ -389,6 +389,28 @@ pub(super) struct PollQuery {
     #[serde(default)]
     known: String,
 }
+
+fn known_commands(raw: &str) -> Option<std::collections::BTreeSet<CommandId>> {
+    raw.split(',').filter(|id| !id.is_empty()).map(str::parse::<CommandId>)
+        .collect::<Result<_, _>>().ok()
+}
+
+#[test]
+fn stateless_runner_can_return_its_complete_active_inbox_as_known_commands() {
+    for count in [0,16,17,64,256] {
+        let ids=(0..count).map(|_|CommandId::new().to_string()).collect::<Vec<_>>();
+        assert_eq!(known_commands(&ids.join(",")).unwrap().len(),count);
+    }
+    let id=CommandId::new();
+    assert_eq!(known_commands(&format!("{id},{id}")).unwrap().len(),1);
+    assert!(known_commands("invalid-command-id").is_none());
+    let source=include_str!("work_routes.rs");
+    let handler=source.split("pub(super) async fn pending_commands(").nth(1).unwrap()
+        .split("let deadline").next().unwrap();
+    assert!(!handler.contains("known.len()"));
+    assert!(handler.contains("query.wait_seconds > 20"));
+}
+
 pub(super) async fn pending_commands(
     State(app): State<App>,
     Path(id): Path<RunnerId>,
@@ -396,12 +418,10 @@ pub(super) async fn pending_commands(
     Query(query): Query<PollQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let known = query.known.split(',').filter(|id| !id.is_empty()).map(str::parse::<CommandId>)
-        .collect::<Result<std::collections::BTreeSet<_>, _>>();
-    let Ok(known) = known else {
+    let Some(known) = known_commands(&query.known) else {
         return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid command IDs");
     };
-    if query.wait_seconds > 20 || known.len() > 16 {
+    if query.wait_seconds > 20 {
         return error(
             StatusCode::BAD_REQUEST,
             ErrorCode::InvalidRequest,
